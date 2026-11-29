@@ -3,10 +3,10 @@
 static int
 foo(void)
 {
-   return 42;
+    return 42;
 }
 
 int bar(void)
 {
-   return 1;
+    return 1;
 }

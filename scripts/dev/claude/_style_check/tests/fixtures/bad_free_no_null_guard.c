@@ -5,9 +5,9 @@ extern void free(void *);
 
 void cleanup(void *a, void *b)
 {
-   if (a)
-      kfree(a, 32);
+    if (a)
+        kfree(a, 32);
 
-   if (b != NULL)
-      free(b);
+    if (b != NULL)
+        free(b);
 }

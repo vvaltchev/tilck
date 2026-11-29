@@ -198,12 +198,12 @@ static atomic_int_t runnable_tasks_count;
 
 void on_runnable(struct task *t)
 {
-   atomic_fetch_add_int(&runnable_tasks_count, 1);
+    atomic_fetch_add_int(&runnable_tasks_count, 1);
 }
 
 int get_runnable_tasks_count(void)
 {
-   return atomic_load_int(&runnable_tasks_count);
+    return atomic_load_int(&runnable_tasks_count);
 }
 ```
 
@@ -214,13 +214,13 @@ static atomic_bool_t lock_in_use;
 
 bool try_lock(void)
 {
-   bool expected = false;
-   return atomic_cas_strong_bool(&lock_in_use, &expected, true);
+    bool expected = false;
+    return atomic_cas_strong_bool(&lock_in_use, &expected, true);
 }
 
 void unlock(void)
 {
-   atomic_store_bool(&lock_in_use, false);
+    atomic_store_bool(&lock_in_use, false);
 }
 ```
 
@@ -228,8 +228,8 @@ A pointer slot accessed atomically:
 
 ```c
 struct wait_obj {
-   atomic_ptr_t __ptr;
-   ...
+    atomic_ptr_t __ptr;
+    ...
 };
 
 void *p = atomic_load_ptr(&wo->__ptr);  /* cast at the call site
@@ -240,16 +240,16 @@ A bitfield-packed `u32` updated via CAS loop:
 
 ```c
 struct ringbuf_stat {
-   union {
-      struct { u32 read_pos:14; u32 write_pos:14; u32 full:1; ... };
-      atomic_u32_t raw;
-      u32 __raw;
-   };
+    union {
+        struct { u32 read_pos:14; u32 write_pos:14; u32 full:1; ... };
+        atomic_u32_t raw;
+        u32 __raw;
+    };
 };
 
 do {
-   cs = stat;                 /* read both views */
-   ns = stat;
-   /* compute updated ns ... */
+    cs = stat;                 /* read both views */
+    ns = stat;
+    /* compute updated ns ... */
 } while (!atomic_cas_weak_u32(&stat.raw, &cs.__raw, ns.__raw));
 ```

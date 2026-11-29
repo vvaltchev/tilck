@@ -5,5 +5,5 @@ using namespace std;
 using namespace testing;
 
 class Foo {
-   int x;
+    int x;
 };

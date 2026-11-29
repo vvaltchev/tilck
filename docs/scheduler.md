@@ -328,12 +328,12 @@ the runnable tree (state == RUNNABLE), because it's the tree key.
 ```c
 disable_interrupts(&var);
 {
-   if (atomic_load(&ti->state) != TASK_STATE_SLEEPING)
-      goto out;          /* idempotent: no-op while RUNNABLE/RUNNING */
-   /* ... raise vruntime, refresh slice/deadline ... */
+    if (atomic_load(&ti->state) != TASK_STATE_SLEEPING)
+        goto out;          /* idempotent: no-op while RUNNABLE/RUNNING */
+    /* ... raise vruntime, refresh slice/deadline ... */
 }
 out:
-   enable_interrupts(&var);
+    enable_interrupts(&var);
 ```
 
 A double-wake (e.g. a kcond signaler racing the timer-driven wake on

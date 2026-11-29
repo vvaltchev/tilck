@@ -94,10 +94,10 @@ TEST_TYPES_PRETTY = ['Unit tests', 'Self tests',
 
   ```python
   load_tests_func_by_type_list = [
-     'load_list_of_unit_tests',
-     'load_list_of_kernel_self_tests',
-     'load_list_of_shell_cmd_tests',
-     'load_list_of_interactive_tests',
+      'load_list_of_unit_tests',
+      'load_list_of_kernel_self_tests',
+      'load_list_of_shell_cmd_tests',
+      'load_list_of_interactive_tests',
   ]
   ```
 
@@ -158,8 +158,8 @@ Add a `smart_config_file` block mirroring lines 40-53:
 
 ```cmake
 smart_config_file(
-   ${CMAKE_SOURCE_DIR}/tests/runners/run_unit_test
-   ${CMAKE_BINARY_DIR}/st/run_unit_test
+    ${CMAKE_SOURCE_DIR}/tests/runners/run_unit_test
+    ${CMAKE_BINARY_DIR}/st/run_unit_test
 )
 ```
 

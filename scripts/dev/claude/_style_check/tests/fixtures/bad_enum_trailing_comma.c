@@ -2,16 +2,16 @@
 
 /* Multi-line enum WITHOUT trailing comma -- violation */
 enum colour {
-   RED,
-   GREEN,
-   BLUE
+    RED,
+    GREEN,
+    BLUE
 };
 
 /* Multi-line enum WITH trailing comma -- ok */
 enum shape {
-   CIRCLE,
-   SQUARE,
-   TRIANGLE,
+    CIRCLE,
+    SQUARE,
+    TRIANGLE,
 };
 
 /* Single-line enum WITH trailing comma -- violation */

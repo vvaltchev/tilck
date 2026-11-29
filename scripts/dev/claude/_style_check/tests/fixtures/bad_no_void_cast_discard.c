@@ -4,6 +4,6 @@ int compute(void);
 
 void foo(int param)
 {
-   (void)compute();    /* discard return: violation */
-   (void)param;        /* silence unused warning: also violation */
+    (void)compute();    /* discard return: violation */
+    (void)param;        /* silence unused warning: also violation */
 }

@@ -49,12 +49,12 @@ fitting.
         - H4a (best): Style 1 -- args aligned under opening
           paren. Q1 V4 form (one arg per line) or Q1 V1 form
           (packed) depending on density.
-        - H4b: Style 2 strict -- `(` ends line, args +3
+        - H4b: Style 2 strict -- `(` ends line, args +4
           indented, `);` own line.
 
       For LONG callees:
         - H4a (best): Style 2 strict -- `(` ends line, args
-          +3 indented, `);` own line. Doesn't waste horizontal
+          +4 indented, `);` own line. Doesn't waste horizontal
           space on alignment.
         - H4b: Style 1 -- valid but indents args too far right.
 
@@ -520,10 +520,10 @@ sets the same variable to one of two values, consider this third
 form:
 
 ```c
-   int val = common_choice;       /* the usual case */
+    int val = common_choice;       /* the usual case */
 
-   if (choice != expected)
-      val = other_choice;
+    if (choice != expected)
+        val = other_choice;
 ```
 
 This works when **the default value is cheap to evaluate** (no
@@ -573,7 +573,7 @@ without earning its keep.
   line (the existing v1 narrow Style 3 detector should be widened
   per Q1's hard rule).
 - Def: open `(` MUST be on the same line as the function name;
-  Style 2 (open `(` at end of name line, args indented +3) is
+  Style 2 (open `(` at end of name line, args indented +4) is
   forbidden regardless of whether `)` is on its own line or glued.
 
 These are two separate rules with different cursor kinds.
@@ -633,8 +633,8 @@ tree.
 call(foo(1,2,3), bar(1,2,3))       /* OK: inner level symmetric */
 call(foo(1,2,3), bar(1, 2, 3))     /* FORBIDDEN: asymmetric inner */
 something_else(call(foo(1,2,3), bar(1,2,3)), 42)
-   /* OK: outer level (something_else's args) keeps default
-    * spacing; inner level (call's args) decides separately. */
+    /* OK: outer level (something_else's args) keeps default
+     * spacing; inner level (call's args) decides separately. */
 ```
 
 So the rule is "each level decides its own form; that decision
@@ -748,11 +748,11 @@ macro in the project, regardless of body width.
 
 ```c
 #define INIT_STATE(s)                                                          \
-   do {                                                                        \
-      (s)->count = 0;                                                          \
-      (s)->head = NULL;                                                        \
-      atomic_store(&(s)->ready, true);                                         \
-   } while (0)
+    do {                                                                       \
+        (s)->count = 0;                                                        \
+        (s)->head = NULL;                                                      \
+        atomic_store(&(s)->ready, true);                                       \
+    } while (0)
 ```
 
 An acceptable fallback (lower-scored): backslashes aligned to
@@ -829,9 +829,9 @@ goto-out label) **never** needs an `if (ptr)` guard before the call.
 
 ```c
 out:
-   free_bar(b);   /* b may be NULL -- free_bar handles it */
-   free_foo(a);   /* a may be NULL -- free_foo handles it */
-   return rc;
+    free_bar(b);   /* b may be NULL -- free_bar handles it */
+    free_foo(a);   /* a may be NULL -- free_foo handles it */
+    return rc;
 ```
 
 Code that includes such guards has an *idiom error*: it betrays a
@@ -859,7 +859,7 @@ if (cond_one   &&             /* && at, say, col 16             */
     cond_two   &&             /* same col 16                    */
     cond_three)               /* `)` at col 13 -- operators are */
 {                             /* past it                        */
-   ...
+    ...
 }
 ```
 
@@ -894,9 +894,9 @@ operators (`||`, `&&`) should be COLUMN-ALIGNED across the wrapped
 lines. Pad with extra space before the operator if needed.
 
 ```c
-   if (ti->state == TASK_STATE_SLEEPING ||
-       ti->state == TASK_STATE_STOPPED  ||      /* extra space to align */
-       ti->state == TASK_STATE_TRACED)
+    if (ti->state == TASK_STATE_SLEEPING ||
+        ti->state == TASK_STATE_STOPPED  ||      /* extra space to align */
+        ti->state == TASK_STATE_TRACED)
 ```
 
 Same principle as `#define` value alignment, struct field comment
@@ -980,21 +980,21 @@ group interleaving). Blank lines between groups are a soft
 preference -- penalty per missing separator, not a hard
 violation.
 
-### Switch-case: case labels indented +3 from switch (no Linux-flush)
+### Switch-case: case labels indented +4 from switch (no Linux-flush)
 
 Source: Q12 (2026-05-20).
 
-Case labels MUST be indented 3 spaces from `switch`; case bodies
-MUST be indented 3 spaces further (total 6 from switch). The
+Case labels MUST be indented one level (4 spaces) from `switch`; case
+bodies one level further (total 8 from switch). The
 Linux-kernel style of `case` flush with `switch` is forbidden.
 
 ```c
-   switch (op) {
-      case OP_READ:        /* case at +3 */
-         rc = do_read();   /* body at +6 */
-         break;
-      ...
-   }
+    switch (op) {
+        case OP_READ:         /* case at +4 */
+            rc = do_read();   /* body at +8 */
+            break;
+        ...
+    }
 ```
 
 **Linter implication:** detect SWITCH_STMT cursors and verify each
@@ -1008,11 +1008,11 @@ Source: Q12 (2026-05-20).
 When a case body declares its own locals, the case MUST be braced:
 
 ```c
-   case OP_READ: {
-      int len = ...;     /* per-case local */
-      rc = do_read(len);
-      break;
-   }
+    case OP_READ: {
+        int len = ...;     /* per-case local */
+        rc = do_read(len);
+        break;
+    }
 ```
 
 Without braces, the local declaration is technically broken in C

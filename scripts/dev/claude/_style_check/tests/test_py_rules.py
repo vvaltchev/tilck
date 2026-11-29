@@ -30,7 +30,7 @@ FIXTURES = HERE / 'fixtures'
 SPDX = '# SPDX-License-Identifier: BSD-2-Clause\n'
 
 
-def _ctx(text: str, indent: int = 3, name: str = 'snippet.py'):
+def _ctx(text: str, indent: int = 4, name: str = 'snippet.py'):
 
    ctx = CheckContext(
       file_path=Path(name),
@@ -54,7 +54,7 @@ def _fixed(rule_id: str, text: str):
    return [ d.fixes[0].new_lines[0] for d in RULES_BY_ID[rule_id].check(ctx) ]
 
 
-def _lines(rule_id: str, text: str, indent: int = 3):
+def _lines(rule_id: str, text: str, indent: int = 4):
    """The lines `rule_id` reports in `text` (dedented)."""
 
    ctx = _ctx(textwrap.dedent(text), indent)
@@ -111,11 +111,11 @@ class TestPyContext(unittest.TestCase):
 
       py = pyctx.build(textwrap.dedent('''\
          if a:
-            x = 1
+             x = 1
          elif b:
-            x = 2
+             x = 2
          else:
-            x = 3
+             x = 3
          if c: x = 4
       '''))
 
@@ -175,23 +175,23 @@ class TestHangingBracket(unittest.TestCase):
 
       self.assertEqual(_lines('py_hanging_bracket', '''\
          def f():
-            x = foo(
-               a,
-               b,
-            )
-            return {
-               'k': [
-                  1,
-               ],
-            }
+             x = foo(
+                 a,
+                 b,
+             )
+             return {
+                 'k': [
+                     1,
+                 ],
+             }
       '''), [])
 
    def test_element_column(self):
 
       self.assertEqual(_lines('py_hanging_bracket', '''\
          x = foo(
-               a,
-            b,
+                 a,
+             b,
          )
       '''), [2])
 
@@ -199,11 +199,11 @@ class TestHangingBracket(unittest.TestCase):
 
       self.assertEqual(_lines('py_hanging_bracket', '''\
          x = foo(
-            a,
-            b)
+             a,
+             b)
          y = foo(
-            a,
-            )
+             a,
+             )
       '''), [3, 6])
 
 
@@ -234,35 +234,35 @@ class TestBlankAfterBlock(unittest.TestCase):
 
       self.assertEqual(_lines('py_blank_after_block', '''\
          def f(x):
-            if x:
-               return 1
-            for y in x:
-               print(y)
-            return 2
+             if x:
+                 return 1
+             for y in x:
+                 print(y)
+             return 2
       '''), [4, 6])
 
    def test_good(self):
 
       self.assertEqual(_lines('py_blank_after_block', '''\
          def f(x):
-            for y in x:
-               if y:
-                  continue
+             for y in x:
+                 if y:
+                     continue
 
-               print(y)
+                 print(y)
 
-            if x:
-               return 1
-            else:
-               return 2
+             if x:
+                 return 1
+             else:
+                 return 2
       '''), [])
 
    def test_a_statement_completing_the_block(self):
 
       self.assertEqual(_lines('py_blank_after_block', '''\
          for x in col_names:
-            raw_stdout_write('+-')
-            raw_stdout_write(''.center(x[1], '-'))
+             raw_stdout_write('+-')
+             raw_stdout_write(''.center(x[1], '-'))
          raw_stdout_write('+\\n')
       '''), [])
 
@@ -274,36 +274,36 @@ class TestBlankAfterHeader(unittest.TestCase):
       self.assertEqual(_lines('py_blank_after_header', '''\
          def f():
 
-            x = 1
-            return x
+             x = 1
+             return x
       '''), [2])
 
    def test_groups_not_spaced(self):
 
       self.assertEqual(_lines('py_blank_after_header', '''\
          def function_with_a_long_name(argument):
-            x = 1
-            y = 2
-            z = 3
+             x = 1
+             y = 2
+             z = 3
 
-            w = 4
-            return x + y + z + w
+             w = 4
+             return x + y + z + w
       '''), [1])
 
    def test_small_body_either_way(self):
 
       self.assertEqual(_lines('py_blank_after_header', '''\
          if len(rsline) > LINE_MAX_COLS:
-            if not f in longLines:
-               longLines[f] = []
+             if not f in longLines:
+                 longLines[f] = []
 
-            longLines[f].append(i)
+             longLines[f].append(i)
          if len(rsline) > LINE_MAX_COLS:
 
-            if not f in longLines:
-               longLines[f] = []
+             if not f in longLines:
+                 longLines[f] = []
 
-            longLines[f].append(i)
+             longLines[f].append(i)
       '''), [])
 
    def test_findings_are_judged(self):
@@ -318,20 +318,20 @@ class TestBlankAfterHeader(unittest.TestCase):
 
       self.assertEqual(_lines('py_blank_after_header', '''\
          if x:
-            value = compute_something(x)
+             value = compute_something(x)
 
-            print(value)
+             print(value)
       '''), [])
 
    def test_docstring_paragraphs_are_not_groups(self):
 
       self.assertEqual(_lines('py_blank_after_header', '''\
          def a_function_with_a_long_name():
-            """The first paragraph.
+             """The first paragraph.
 
-            The second one.
-            """
-            return 1
+             The second one.
+             """
+             return 1
       '''), [])
 
    def test_multi_line_header(self):
@@ -339,7 +339,7 @@ class TestBlankAfterHeader(unittest.TestCase):
       self.assertEqual(_lines('py_blank_after_header', '''\
          def f(a,
                b):
-            return a
+             return a
       '''), [2])
 
    def test_multi_line_header_ending_in_a_bracket(self):
@@ -348,10 +348,10 @@ class TestBlankAfterHeader(unittest.TestCase):
          if (a and
              (b or c)):
 
-            x = 1
+             x = 1
          if (a and
              (b or c)):
-            x = 1
+             x = 1
       '''), [6])
 
    def test_spaced_heavy_bodies(self):
@@ -359,13 +359,13 @@ class TestBlankAfterHeader(unittest.TestCase):
       self.assertEqual(_lines('py_blank_after_header', '''\
          def f(x):
 
-            for i in x:
-               print(i)
+             for i in x:
+                 print(i)
 
          def g(x):
 
-            return foo(x,
-                       x)
+             return foo(x,
+                        x)
       '''), [])
 
    def test_spaced_like_a_peer(self):
@@ -373,17 +373,17 @@ class TestBlankAfterHeader(unittest.TestCase):
       self.assertEqual(_lines('py_blank_after_header', '''\
          def f(x):
 
-            if x:
+             if x:
 
-               a = 1
+                 a = 1
 
-               b = 2
+                 b = 2
 
-            else:
+             else:
 
-               c = 3
+                 c = 3
 
-            return a
+             return a
       '''), [])
 
 
@@ -394,19 +394,19 @@ class TestBranchSymmetry(unittest.TestCase):
       self.assertEqual(_lines('py_branch_symmetry', '''\
          if x:
 
-            a = 1
+             a = 1
          else:
-            b = 2
+             b = 2
       '''), [4])
 
    def test_compact_branch(self):
 
       self.assertEqual(_lines('py_branch_symmetry', '''\
          if x:
-            a = 1
+             a = 1
 
          else:
-            b = 2
+             b = 2
       '''), [4])
 
    def test_good(self):
@@ -414,12 +414,12 @@ class TestBranchSymmetry(unittest.TestCase):
       self.assertEqual(_lines('py_branch_symmetry', '''\
          try:
 
-            a = 1
+             a = 1
 
          except OSError:
-            b = 2
+             b = 2
          finally:
-            c = 3
+             c = 3
       '''), [])
 
 
@@ -430,15 +430,15 @@ class TestBlankBetweenDefs(unittest.TestCase):
       self.assertEqual(_lines('py_blank_between_defs', '''\
          class A:
 
-            def f(self):
-               pass
-            def g(self):
-               pass
+             def f(self):
+                 pass
+             def g(self):
+                 pass
 
 
-            # h's own comment
-            def h(self):
-               pass
+             # h's own comment
+             def h(self):
+                 pass
       '''), [5])
 
 
@@ -449,10 +449,10 @@ class TestBlankLineRuns(unittest.TestCase):
       self.assertEqual(_lines('py_blank_line_runs', '''\
          def f():
 
-            a = 1
+             a = 1
 
 
-            return a
+             return a
       '''), [4])
 
    def test_closing_a_run_of_groups(self):
@@ -460,15 +460,15 @@ class TestBlankLineRuns(unittest.TestCase):
       self.assertEqual(_lines('py_blank_line_runs', '''\
          if not text:
 
-            if a:
-               b()
+             if a:
+                 b()
 
-            c = 1
-            d = 2
+             c = 1
+             d = 2
 
 
-            time.sleep(0.1)
-            continue
+             time.sleep(0.1)
+             continue
       '''), [])
 
    def test_methods_and_classes(self):
@@ -476,20 +476,20 @@ class TestBlankLineRuns(unittest.TestCase):
       self.assertEqual(_lines('py_blank_line_runs', '''\
          class A:
 
-            def children(self):
+             def children(self):
 
-               x = 1
+                 x = 1
 
-               return x
+                 return x
 
 
-            def to_string(self):
-               return "a"
+             def to_string(self):
+                 return "a"
 
 
 
          class B:
-            pass
+             pass
       '''), [])
 
    def test_four_is_too_many(self):
@@ -497,28 +497,28 @@ class TestBlankLineRuns(unittest.TestCase):
       self.assertEqual(_lines('py_blank_line_runs', '''\
          class A:
 
-            def f(self):
+             def f(self):
 
-               x = 1
+                 x = 1
 
-               return x
+                 return x
 
 
 
 
          class B:
-            pass
+             pass
       '''), [8])
 
    def test_inside_a_string(self):
 
       self.assertEqual(_lines('py_blank_line_runs', '''\
          def f():
-            text = """first
+             text = """first
 
 
             second"""
-            return text
+             return text
       '''), [])
 
 
@@ -528,7 +528,7 @@ class TestDefDefaultSpacing(unittest.TestCase):
 
       self.assertEqual(_lines('py_def_default_spacing', '''\
          def f(a, b=1, c = 2, *, d: int=3, e: int = 4, g: Dict[str, int]=None):
-            return h(a, key = b)
+             return h(a, key = b)
       '''), [1, 1, 1])
 
    def test_fix(self):
@@ -551,7 +551,7 @@ class TestCallKwSpacing(unittest.TestCase):
          f(help = ('a long '
                    'text'))
          class A(Base, metaclass = Meta):
-            pass
+             pass
          f(**opts)
       '''), [2, 2, 5, 7])
 
@@ -574,12 +574,12 @@ class TestAnnotationSpacing(unittest.TestCase):
 
       self.assertEqual(_lines('py_annotation_spacing', '''\
          def f(a: int, b : str, c:float, d: bool = True) -> None:
-            x: int = 1
-            y : int = 2
-            z:int = 3
-            w : List[int] = [
-               1,
-            ]
+             x: int = 1
+             y : int = 2
+             z:int = 3
+             w : List[int] = [
+                 1,
+             ]
       '''), [1, 1, 3, 4, 5])
 
    def test_aligned_column(self):
@@ -614,8 +614,8 @@ class TestDictColonSpacing(unittest.TestCase):
          c = { k: [] for k in y }
          d = { k : [] for k in y }
          e = {
-            'xx':   1,
-            'yyyy': 2,
+             'xx':   1,
+             'yyyy': 2,
          }
       '''), [2, 2, 4])
 
@@ -623,18 +623,18 @@ class TestDictColonSpacing(unittest.TestCase):
 
       self.assertEqual(_fixed('py_dict_colon_spacing', textwrap.dedent('''\
          CMAKE_CONFIG = {
-            "EXTRA_VIM" : ("@EXTRA_VIM@", True),
-            "MOD_fb" : ("@MOD_fb@", True),
+             "EXTRA_VIM" : ("@EXTRA_VIM@", True),
+             "MOD_fb" : ("@MOD_fb@", True),
          }
          KEYS = {
-            "$"  : "shift-4",
-            "%"  : "shift-5",
+             "$"  : "shift-4",
+             "%"  : "shift-5",
          }
       ''')), [
-         '   "EXTRA_VIM": ("@EXTRA_VIM@", True),',
-         '   "MOD_fb": ("@MOD_fb@", True),',
-         '   "$": "shift-4",',
-         '   "%": "shift-5",',
+         '    "EXTRA_VIM": ("@EXTRA_VIM@", True),',
+         '    "MOD_fb": ("@MOD_fb@", True),',
+         '    "$": "shift-4",',
+         '    "%": "shift-5",',
       ])
 
 
@@ -743,15 +743,15 @@ class TestInlineComment(unittest.TestCase):
 
       text = textwrap.dedent('''\
          get_list_elems(
-            proc['children'].address,    # pointer to list object
-            tt.task,                # container type
-            "siblings_node"              # its node member
+             proc['children'].address,    # pointer to list object
+             tt.task,                # container type
+             "siblings_node"              # its node member
          )
       ''')
 
       self.assertEqual(_lines('py_inline_comment', text), [3])
       self.assertEqual(_fixed('py_inline_comment', text),
-                       ['   tt.task,                     # container type'])
+                       ['    tt.task,                     # container type'])
 
 
 class TestInlineCommentContinued(unittest.TestCase):
@@ -781,7 +781,7 @@ class TestBreakBeforeOperator(unittest.TestCase):
       self.assertEqual(_lines('py_break_before_operator', '''\
          if (a and
              b):
-            pass
+             pass
          x = (a
               + b)
          y = f(a,
@@ -796,13 +796,13 @@ class TestMultilineCondition(unittest.TestCase):
       self.assertEqual(_lines('py_multiline_condition', '''\
          if (g_qemu_died and not g_keyboard_interrupt and
              get_fail_reason() != Fail.timeout):
-            pass
+             pass
          while (a and
                   b):
-            pass
+             pass
          if foo(a,
                 b):
-            pass
+             pass
       '''), [5])
 
 
@@ -830,23 +830,23 @@ class TestTrailingComma(unittest.TestCase):
 
       self.assertEqual(_lines('py_trailing_comma', '''\
          a = [
-            1,
-            2,
+             1,
+             2,
          ]
          b = [
-            1,
-            2
+             1,
+             2
          ]
          c = f(
-            1,
-            2
+             1,
+             2
          )
          d = f(
-            1,
-            2,
+             1,
+             2,
          )
          e = f(x, [
-            1,
+             1,
          ])
       '''), [7, 15])
 
@@ -880,17 +880,17 @@ class TestFString(unittest.TestCase):
 
       ctx = _ctx(textwrap.dedent('''\
          raw_print(
-            "ERROR: No tests matching "
-            "the '{}' regex having timeout <= {}"
-               .format(reg, max_timeout)
+             "ERROR: No tests matching "
+             "the '{}' regex having timeout <= {}"
+                 .format(reg, max_timeout)
          )
       '''))
       fix = RULES_BY_ID['py_fstring'].check(ctx)[0].fixes[0]
 
       self.assertEqual((fix.start_line, fix.end_line), (2, 4))
       self.assertEqual(fix.new_lines, [
-         '   "ERROR: No tests matching "',
-         '   f"the \'{reg}\' regex having timeout <= {max_timeout}"',
+         '    "ERROR: No tests matching "',
+         '    f"the \'{reg}\' regex having timeout <= {max_timeout}"',
       ])
 
    def test_no_fix_when_not_proven(self):
@@ -926,11 +926,11 @@ class TestDocstring(unittest.TestCase):
 
          # Documented above.
          def f():
-            return 1
+             return 1
 
          def g():
-            """Documented inside."""
-            return 2
+             """Documented inside."""
+             return 2
       '''), [1, 8])
 
 
@@ -982,14 +982,14 @@ class TestHarmony(unittest.TestCase):
    BODY = '''\
       def foo(a, b):
 
-         x = a + b
-         y = a - b
-         z = x * y
-         w = z + 1
-         v = w + 2
-         {}
-         u = v + 3
-         return u
+          x = a + b
+          y = a - b
+          z = x * y
+          w = z + 1
+          v = w + 2
+          {}
+          u = v + 3
+          return u
    '''
 
    def test_outlier(self):

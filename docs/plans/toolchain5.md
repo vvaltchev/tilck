@@ -339,7 +339,7 @@ stops the build on exit code 2.
 ```cmake
 COMMAND ${PKGMGR_RUBY} ${PKGMGR_MAIN} -q --check-for-updates
 if (_upgrade_rc EQUAL 2)
-   message(FATAL_ERROR "Some installed toolchain packages need upgrading…")
+    message(FATAL_ERROR "Some installed toolchain packages need upgrading…")
 ```
 
 `-l` shows `stale` instead of `installed`, so the condition is visible

@@ -2,8 +2,8 @@
 #include <cstddef>
 void foo(int *p)
 {
-   if (p == NULL)
-      return;
+    if (p == NULL)
+        return;
 
-   int *q = NULL;
+    int *q = NULL;
 }

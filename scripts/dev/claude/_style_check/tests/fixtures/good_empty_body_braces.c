@@ -4,20 +4,20 @@ extern int poll_status(void);
 
 void wait_a(void)
 {
-   /* Non-empty body -- rule should not fire. */
-   while (poll_status() != 1) {
-      /* do nothing */
-   }
+    /* Non-empty body -- rule should not fire. */
+    while (poll_status() != 1) {
+        /* do nothing */
+    }
 }
 
 void wait_b(void)
 {
-   int i;
+    int i;
 
-   /* Non-empty body. */
-   for (i = 0; i < 10; i++) {
-      poll_status();
-   }
+    /* Non-empty body. */
+    for (i = 0; i < 10; i++) {
+        poll_status();
+    }
 }
 
 /*
@@ -26,7 +26,7 @@ void wait_b(void)
  */
 void wait_c(void)
 {
-   do {
-      poll_status();
-   } while (poll_status() != 2);
+    do {
+        poll_status();
+    } while (poll_status() != 2);
 }

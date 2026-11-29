@@ -18,7 +18,7 @@ FIXTURES = HERE / 'fixtures'
 
 
 def _ctx_for(file_path, parser_obj, need_tu=False, need_comments=False,
-             indent=3):
+             indent=4):
 
    source_bytes = file_path.read_bytes()
    source_text = source_bytes.decode('utf-8', errors='replace')
@@ -47,7 +47,7 @@ def _ctx_for(file_path, parser_obj, need_tu=False, need_comments=False,
    return ctx
 
 
-def _run_rule(rule, file_path, parser_obj, indent=3):
+def _run_rule(rule, file_path, parser_obj, indent=4):
 
    ctx = _ctx_for(
       file_path,
@@ -253,22 +253,20 @@ class TestRulesOnFixtures(unittest.TestCase):
    def test_switch_case_indent_step_follows_indent_opt(self):
 
       # The case-label step tracks --indent. A fixture whose cases sit
-      # at +4 is compliant under `--indent 4` but a violation under the
-      # default +3; the +3 `good_switch_case.c` is the mirror image.
+      # at +3 is compliant under `--indent 3` but a violation under the
+      # default +4; the +4 `good_switch_case.c` is the mirror image.
       r = RULES_BY_ID['switch_case_indent']
 
-      four = _run_rule(
-         r, FIXTURES / 'good_switch_case_4sp.c', self.parser, indent=4
-      )
-      self.assertEqual(four, [])
-
       three = _run_rule(
-         r, FIXTURES / 'good_switch_case_4sp.c', self.parser, indent=3
+         r, FIXTURES / 'good_switch_case_3sp.c', self.parser, indent=3
       )
-      self.assertEqual(len(three), 3)
+      self.assertEqual(three, [])
+
+      four = _run_rule(r, FIXTURES / 'good_switch_case_3sp.c', self.parser)
+      self.assertEqual(len(four), 3)
 
       mirror = _run_rule(
-         r, FIXTURES / 'good_switch_case.c', self.parser, indent=4
+         r, FIXTURES / 'good_switch_case.c', self.parser, indent=3
       )
       self.assertTrue(len(mirror) > 0)
 
@@ -286,15 +284,16 @@ class TestRulesOnFixtures(unittest.TestCase):
 
    def test_indent_depth_follows_indent_opt(self):
 
-      # The compliant fixture is 3-space code: at --indent 4 every line
-      # inside a block is a level short. Its 4-space mirror (what reindent
-      # makes of it) is the image: compliant at 4, not at 3.
+      # The 3-space mirror of the compliant fixture (what it was before
+      # the switch) is compliant at --indent 3, and at the default 4
+      # every line inside a block is a level short; the 4-space fixture
+      # is the image.
       r = RULES_BY_ID['indent_depth']
-      three = FIXTURES / 'good_indent_depth.c'
-      four = FIXTURES / 'good_indent_depth_4sp.c'
+      three = FIXTURES / 'good_indent_depth_3sp.c'
+      four = FIXTURES / 'good_indent_depth.c'
 
-      self.assertGreater(len(_run_rule(r, three, self.parser, indent=4)), 50)
-      self.assertEqual(_run_rule(r, four, self.parser, indent=4), [])
+      self.assertEqual(_run_rule(r, three, self.parser, indent=3), [])
+      self.assertGreater(len(_run_rule(r, three, self.parser)), 50)
       self.assertGreater(len(_run_rule(r, four, self.parser, indent=3)), 50)
 
    def test_bad_blank_line_after_decl_block(self):

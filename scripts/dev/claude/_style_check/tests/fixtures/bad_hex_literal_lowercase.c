@@ -5,8 +5,8 @@
 
 void foo(void)
 {
-   unsigned a = 0xDEADBEEF;
-   unsigned b = 0xabcd;  /* ok: lowercase */
-   (void)a;
-   (void)b;
+    unsigned a = 0xDEADBEEF;
+    unsigned b = 0xabcd;  /* ok: lowercase */
+    (void)a;
+    (void)b;
 }

@@ -8,20 +8,20 @@ extern int is_preemption_enabled(void);
 
 void check(struct task *ti)
 {
-   /* 4-clause heterogeneous ASSERT: state + pointer + count +
-    * function call. Fires the rule. */
-   ASSERT(ti->state == 0 &&
-          ti->process != 0 &&
-          ti->ref_count > 0 &&
-          is_preemption_enabled());
+    /* 4-clause heterogeneous ASSERT: state + pointer + count +
+     * function call. Fires the rule. */
+    ASSERT(ti->state == 0 &&
+           ti->process != 0 &&
+           ti->ref_count > 0 &&
+           is_preemption_enabled());
 }
 
 void single_clause_assert(int x)
 {
-   ASSERT(x > 0);             /* single clause: no fire */
+    ASSERT(x > 0);             /* single clause: no fire */
 }
 
 void two_clause_assert(int x)
 {
-   ASSERT(x > 0 && x < 100);  /* 2 clauses: no fire (homogeneous range) */
+    ASSERT(x > 0 && x < 100);  /* 2 clauses: no fire (homogeneous range) */
 }

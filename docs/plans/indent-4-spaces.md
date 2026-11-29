@@ -1,6 +1,6 @@
 # Moving Tilck from 3-space to 4-space indentation: plan
 
-Status: agreed, 2026-11-26; Phase 0 in progress (section 6). The numbers
+Status: agreed, 2026-11-26; Phase 0 done, Phase 1 next (section 6). The numbers
 in sections 1-2 were measured on master at 79199d4. The decisions are in
 section 4.
 
@@ -363,4 +363,23 @@ before the conversion (style_check's own code, mostly the ones you chose
 to leave). So a conversion commit must add no finding but `cols_80` ones
 (which it then fixes), and leave no width finding: `style_check check`
 before and after, compared per file and rule.
+
+**Phase 0, step 5: the switch, done.** style_check's default width is 4,
+for C and Python. Its fixtures are converted (95, each identical to what
+`reindent convert` makes of it; `bad_indent_depth.c` rewritten by hand,
+its errors on the same lines), and its tests expect 4; the 3-space
+mirrors are `good_indent_depth_3sp.c` and `good_switch_case_3sp.c`. The
+Python tests' snippets are converted, but one that holds escaped
+backslashes (alignment only). The editor configs say 4 (`.nvim.lua`,
+its own body too, `.clang-format`, `.vscode/`, but
+`c_cpp_properties.json`, already 4). The documents: CLAUDE.md's rule
+and samples, `docs/contributing.md` (4 spaces, the discussion #88 link
+removed, and a section on Python), the README's FAQ entry removed,
+style_check's README, `preferences.yaml` and preference notes (their
+historical statements kept true: "3 spaces then, 4 now"), and the code
+samples of the plans and docs. Transcripts, trees and Ruby or YAML
+samples are left as they are.
+
+From here, every file not yet converted fails `style_check check`
+until its Phase 1 commit converts it.
 

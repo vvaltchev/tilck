@@ -187,27 +187,27 @@ loss of flexibility.
 
 ```
 do_schedule():
-   if (any RT task runnable AND in-budget):
-      pick RT task by EDF
-      run with budget-tracking until budget exhausted or preemption
-   else:
-      # non-RT class dispatch, same as today
-      if (any worker runnable):
-         pick worker by priority (wth_get_runnable_thread)
-      else:
-         pick EEVDF task (sched_do_select_runnable_task)
-      else:
-         idle
+    if (any RT task runnable AND in-budget):
+        pick RT task by EDF
+        run with budget-tracking until budget exhausted or preemption
+    else:
+        # non-RT class dispatch, same as today
+        if (any worker runnable):
+            pick worker by priority (wth_get_runnable_thread)
+        else:
+            pick EEVDF task (sched_do_select_runnable_task)
+        else:
+            idle
 ```
 
 Per-tick accounting in `sched_account_ticks()` gains an RT branch:
 
 ```
 if (curr is RT):
-   decrement curr's CBS budget by elapsed time
-   if budget exhausted:
-      throttle curr (move out of runnable set until next period)
-      sched_set_need_resched()
+    decrement curr's CBS budget by elapsed time
+    if budget exhausted:
+        throttle curr (move out of runnable set until next period)
+        sched_set_need_resched()
 ```
 
 ### Syscall API

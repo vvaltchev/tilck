@@ -23,7 +23,7 @@ class SwitchCaseIndent(Rule):
 
    id = 'switch_case_indent'
    description = (
-      'Case labels indented one level (--indent width, default +3) '
+      'Case labels indented one level (--indent width, default +4) '
       'from `switch`; Linux-style case-flush-with-switch is forbidden'
    )
    layers = 'S+T'

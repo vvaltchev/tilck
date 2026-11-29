@@ -1,5 +1,5 @@
--- Tilck uses 3-space indentation.
-vim.g.indent_width = 3
+-- Tilck uses 4-space indentation.
+vim.g.indent_width = 4
 
 -- Point clangd's --query-driver at this project's own cross toolchain, so it
 -- extracts the right system includes and target triple (i686-linux-musl)
@@ -18,11 +18,11 @@ local tc_conf = io.open(vim.fn.getcwd() .. "/other/toolchain_conf")
 local tc_name = "toolchain5"
 
 if tc_conf then
-   for line in tc_conf:lines() do
-      tc_name = line:match("^TOOLCHAIN_DIR_NAME=(%S+)") or tc_name
-   end
-   tc_conf:close()
+    for line in tc_conf:lines() do
+        tc_name = line:match("^TOOLCHAIN_DIR_NAME=(%S+)") or tc_name
+    end
+    tc_conf:close()
 end
 
 vim.g.clangd_query_driver =
-   vim.fn.getcwd() .. "/" .. tc_name .. "/**/bin/*-linux-*"
+    vim.fn.getcwd() .. "/" .. tc_name .. "/**/bin/*-linux-*"

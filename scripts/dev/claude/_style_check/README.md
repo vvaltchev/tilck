@@ -278,8 +278,8 @@ direct invocation:
 
 ```bash
 PYTHONPATH=scripts/dev/claude python3 -m unittest \
-   _style_check.tests.test_rules _style_check.tests.test_parsing \
-   _style_check.tests.test_py_rules
+    _style_check.tests.test_rules _style_check.tests.test_parsing \
+    _style_check.tests.test_py_rules
 ```
 
 The fixtures are kernel-style code that no build compiles. The tests

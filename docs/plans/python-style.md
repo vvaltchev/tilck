@@ -36,8 +36,9 @@ The Python follows the same aesthetics as the C code, documented in
 carry over unchanged:
 
 - **80 columns, strictly.** No line of the corpus exceeds it.
-- **The indentation width is the project's**: 3 spaces today, 4 after the
-  switch. One block (run_all_tests:353) is indented by 2: a slip.
+- **The indentation width is the project's**: 4 spaces (3 when this was
+  written, before the switch). One block (run_all_tests:353) was
+  indented by 2: a slip.
 - **snake_case**, except in the 2018 `count_lines_of_code`.
 - **Pretty over consistent.** Every rule can yield to a prettier result,
   except the 80-column limit. That is why most rules below are weights,
@@ -110,11 +111,11 @@ those inside nested blocks. An `if` whose only statement is a nested,
 grouped `if` is flat:
 
 ```python
-   if fail_on_zero:
-      if sum(tests_to_run.values()) == 0:
+    if fail_on_zero:
+        if sum(tests_to_run.values()) == 0:
 
-         found = []
-         ...
+            found = []
+            ...
 ```
 
 Where the rule bends:
@@ -127,38 +128,38 @@ Where the rule bends:
   function):
 
   ```python
-        if resume_eip_str.find("asm_save_regs_and_schedule") == -1:
+          if resume_eip_str.find("asm_save_regs_and_schedule") == -1:
 
-           # Actual value of the stack segment
-           ss = r["ss"] & 0xffff
+              # Actual value of the stack segment
+              ss = r["ss"] & 0xffff
 
-           res += [
-              ("ss          ", fixhex16(ss)),
-           ]
-        else:
+              res += [
+                  ("ss          ", fixhex16(ss)),
+              ]
+          else:
 
-           # asm_save_regs_and_schedule() does NOT save SS on the stack.
-           # What we see there instead is its 1st argument, caller's ...
-           calc_eip = gdb.parse_and_eval("(void *){}".format(r["ss"]))
-           res.append(("[true_eip]  ", calc_eip))
+              # asm_save_regs_and_schedule() does NOT save SS on the stack.
+              # What we see there instead is its 1st argument, caller's ...
+              calc_eip = gdb.parse_and_eval("(void *){}".format(r["ss"]))
+              res.append(("[true_eip]  ", calc_eip))
   ```
 
   And a short branch next to a grouped one is often spaced too, to match
   its peer (11/17):
 
   ```python
-     if p.returncode == Fail.success.value:
+      if p.returncode == Fail.success.value:
 
-        raw_print("[ PASSED  ] after {:.2f} seconds\n".format(elapsed))
+          raw_print("[ PASSED  ] after {:.2f} seconds\n".format(elapsed))
 
-     else:
+      else:
 
-        if not show_output:
-           raw_print("")
-           direct_print(bin_output)
+          if not show_output:
+              raw_print("")
+              direct_print(bin_output)
 
-        raw_print(
-           ...
+          raw_print(
+              ...
   ```
 
 - **`try` is spaced more readily** (10 of 32 flat `try` bodies), mostly to
@@ -225,8 +226,8 @@ Where the rule bends:
 
   ```python
   send_to_vm_and_find_text(r"dp{ret}", True, [
-     "TilckDebugPanel",
-     "TERM_ROWS",
+      "TilckDebugPanel",
+      "TERM_ROWS",
   ])
   ```
 
@@ -238,11 +239,11 @@ Where the rule bends:
   past the start of the operand, at most one level:
 
   ```python
-        raw_print(
-           "ERROR: No tests matching "
-           "the '{}' regex having timeout <= {}"
-              .format(reg, max_timeout)
-        )
+          raw_print(
+              "ERROR: No tests matching "
+              "the '{}' regex having timeout <= {}"
+                  .format(reg, max_timeout)
+          )
   ```
 
 - **No backslash continuations**, as much as possible (the author: "I
@@ -252,14 +253,14 @@ Where the rule bends:
   exceptions.py join into one hanging call:
 
   ```python
-     rows = (subprocess
-               .check_output(['nm', KERNEL_FILE])
-                  .decode("utf-8")
-                     .split("\n"))
+      rows = (subprocess
+                .check_output(['nm', KERNEL_FILE])
+                   .decode("utf-8")
+                      .split("\n"))
 
-        super(IntTestScreenTextCheckFailure, self).__init__(
-           "IntTestScreenTextCheckFailure: '{}' not found".format(searched_text)
-        )
+          super(IntTestScreenTextCheckFailure, self).__init__(
+              "IntTestScreenTextCheckFailure: '{}' not found".format(searched_text)
+          )
   ```
 
   Where one is unavoidable, the backslashes of consecutive lines are
@@ -271,10 +272,10 @@ Where the rule bends:
   blank line, Python's version of C's brace on its own line:
 
   ```python
-        if (g_qemu_died and not g_keyboard_interrupt and
-            get_fail_reason() != Fail.timeout):
+          if (g_qemu_died and not g_keyboard_interrupt and
+              get_fail_reason() != Fail.timeout):
 
-           # It is unclear why ...
+              # It is unclear why ...
   ```
 
 - **Trailing commas**: hanging lists and dicts end with a comma (23 of 25
@@ -351,8 +352,8 @@ Where the rule bends:
   most important modules first, the more specific last: a judgment, not a
   script's.
 - **The file header**: shebang, then `# SPDX-License-Identifier:
-  BSD-2-Clause`, then the `# pylint: disable=...` lines (with
-  `bad-indentation` because of the 3-space width), a blank line, the imports.
+  BSD-2-Clause`, then the `# pylint: disable=...` lines (they held
+  `bad-indentation` too while the width was 3), a blank line, the imports.
 - **Sections** are separated by `###...###` rule lines, before `main()` and
   before `if __name__ == '__main__':`.
 

@@ -25,7 +25,7 @@ class FunctionDefNoStyle2(Rule):
    id = 'function_def_no_style2'
    description = (
       'Function definitions cannot use Style 2 (open paren ending the '
-      'name line with args indented +3 below). Style 1 (args aligned '
+      'name line with args a level in below). Style 1 (args aligned '
       'under opening paren) is the only acceptable wrapped form '
       'for function definitions (Q4 hard rule).'
    )

@@ -5,10 +5,10 @@ extern int do_stuff(int *);
 
 int caller(void)
 {
-   int *p;
-   int *q;
+    int *p;
+    int *q;
 
-   p = (int*) something_void();    /* asymmetric cast -- violation 1 */
-   q = (char*) p;                  /* asymmetric cast -- violation 2 */
-   return do_stuff(p) + do_stuff(q);
+    p = (int*) something_void();    /* asymmetric cast -- violation 1 */
+    q = (char*) p;                  /* asymmetric cast -- violation 2 */
+    return do_stuff(p) + do_stuff(q);
 }

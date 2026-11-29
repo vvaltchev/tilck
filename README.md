@@ -453,8 +453,6 @@ For the *full list* of questions on Tilck, check the [Q & A page] in the [Discus
 
 - [Why keeping the initrd mounted?](https://github.com/vvaltchev/tilck/discussions/86)
 
-- [Why using 3 spaces as indentation?](https://github.com/vvaltchev/tilck/discussions/88)
-
 - [Why many commit messages are so short?](https://github.com/vvaltchev/tilck/discussions/89)
 
 - [Can a lightweight X server run on Tilck today?](https://github.com/vvaltchev/tilck/discussions/81)

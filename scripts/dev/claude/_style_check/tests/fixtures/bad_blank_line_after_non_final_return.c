@@ -2,15 +2,15 @@
 
 int classify(int x)
 {
-   int rc;
+    int rc;
 
-   if (x < 0)
-      return -1;              /* violation: next line not blank */
-   rc = x;
+    if (x < 0)
+        return -1;              /* violation: next line not blank */
+    rc = x;
 
-   if (x > 100)
-      return 100;             /* violation: next line not blank */
-   rc++;
+    if (x > 100)
+        return 100;             /* violation: next line not blank */
+    rc++;
 
-   return rc;
+    return rc;
 }

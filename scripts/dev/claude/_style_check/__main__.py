@@ -116,7 +116,7 @@ def collect_files(args, repo_root: Path) -> list:
 
 def build_context(file_path: Path,
                   need_comments: bool,
-                  indent: int = 3) -> CheckContext:
+                  indent: int = 4) -> CheckContext:
    """The file's text-level context. Its parses, if a rule needs them,
    come from the Parser: see tu_contexts()."""
 
@@ -1126,13 +1126,13 @@ def build_argparser():
    check_p.add_argument(
       '--indent',
       type=_indent_arg,
-      default=3,
+      default=4,
       metavar='N',
       help=('Number of space chars per indentation level in the code '
             'base (1-8). Drives the width-sensitive rules: tab '
             'expansion (indent_spaces), each line\'s nesting depth '
             '(indent_depth) and the case-label step '
-            '(switch_case_indent). Default: 3 (Tilck style).')
+            '(switch_case_indent). Default: 4 (Tilck style).')
    )
 
    check_p.add_argument(

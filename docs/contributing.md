@@ -11,23 +11,23 @@ to quickly mention a few points:
 
   - The snake_case is used
   - The line length is *strictly* limited to 80 columns
-  - The indentation is *3 spaces* ([see here](https://github.com/vvaltchev/tilck/discussions/88))
+  - The indentation is *4 spaces*
   - The opening braces are generally on the same line for all code blocks except
     for functions bodies and the initialization of arrays:
       ```C
       void func(int x)
       {
-         if (x == 3) {
-            do_something();
-            do_something_else();
-         }
+          if (x == 3) {
+              do_something();
+              do_something_else();
+          }
       }
 
       static const char *const default_env[] =
       {
-         "OSTYPE=linux-gnu",
-         "TERM=linux",
-         /* ... */
+          "OSTYPE=linux-gnu",
+          "TERM=linux",
+          /* ... */
       };
       ```
   - An exception to the rule above is for complex `if` statements that need to be broken
@@ -36,8 +36,8 @@ to quickly mention a few points:
     if (eh->header->e_ident[EI_CLASS] != ELF_CURR_CLASS ||
         eh->header->e_machine != ELF_CURR_ARCH)
     {
-       *wrong_arch = true;
-       return -ENOEXEC;
+        *wrong_arch = true;
+        return -ENOEXEC;
     }
     ```
   - The braces should be omitted for single-statement blocks unless that generates confusion
@@ -48,23 +48,23 @@ to quickly mention a few points:
     ```C
      for (int i = (int)h->heap_data_size_log2 - 1; i >= 0 && tot < size; i--) {
 
-        const size_t sub_block_size = (1 << i);
+         const size_t sub_block_size = (1 << i);
 
-        if (!(size & sub_block_size))
-           continue;
+         if (!(size & sub_block_size))
+             continue;
 
-        /* ... */
+         /* ... */
      }
     ```
     While this looks kind of ugly:
     ```C
      for (int i = (int)h->heap_data_size_log2 - 1; i >= 0 && tot < size; i--) {
-        const size_t sub_block_size = (1 << i);
+         const size_t sub_block_size = (1 << i);
 
-        if (!(size & sub_block_size))
-           continue;
+         if (!(size & sub_block_size))
+             continue;
 
-        /* ... */
+         /* ... */
      }
      ```
      Simply because in the second case, the first line of the body gets partially hidden
@@ -74,8 +74,8 @@ to quickly mention a few points:
 
     ```C
      if (cmdline_buf[0]) {
-        mbi->flags |= MULTIBOOT_INFO_CMDLINE;
-        mbi->cmdline = (u32) cmdline_buf;
+         mbi->flags |= MULTIBOOT_INFO_CMDLINE;
+         mbi->cmdline = (u32) cmdline_buf;
      }
     ```
     The rationale for such a "complex" set of rules, is the preference for *perfectly* looking
@@ -105,10 +105,10 @@ to quickly mention a few points:
   - Assignment to all the fields of a struct is generally done with this syntax:
       ```C
       *ctx = (struct deferred_kfree_ctx) {
-         .h = h,
-         .ptr = ptr,
-         .user_size = *size,
-         .flags = flags
+          .h = h,
+          .ptr = ptr,
+          .user_size = *size,
+          .flags = flags
       };
       ```
   - When it's possible to do so, it's preferable to put the code under a lock
@@ -117,8 +117,8 @@ to quickly mention a few points:
       ulong var;
       disable_interrupts(&var); /* under #if KRN_TRACK_NESTED_INTERR */
       {
-         nested_interrupts_count--;
-         ASSERT(nested_interrupts_count >= 0);
+          nested_interrupts_count--;
+          ASSERT(nested_interrupts_count >= 0);
       }
       enable_interrupts(&var);
       ```
@@ -133,17 +133,17 @@ to quickly mention a few points:
   - Null-pointer checks are generally performed without NULL:
     ```C
     if (ptr)
-      do_something();
+        do_something();
 
     if (!ptr_b)
-      return;
+        return;
     ```
   - Long expressions involving the ternary operator `?:` should be formatted like this:
       ```C
       new_term =
-         serial_port_fwd
-            ? tty_allocate_and_init_new_serial_term(serial_port_fwd)
-            : tty_allocate_and_init_new_video_term(rows_buf);
+          serial_port_fwd
+              ? tty_allocate_and_init_new_serial_term(serial_port_fwd)
+              : tty_allocate_and_init_new_video_term(rows_buf);
       ```
   - The #defines are aligned:
     ```C
@@ -166,17 +166,17 @@ to quickly mention a few points:
     don't intermix with actual code. For example:
     ```C
     #ifndef TESTING
-    
-       #ifndef __cplusplus
-          #define NORETURN _Noreturn /* C11 no return attribute */
-       #else
-          #undef NULL
-          #define NULL nullptr
-          #define NORETURN [[ noreturn ]] /* C++11 no return attribute */
-       #endif
-    
+
+        #ifndef __cplusplus
+            #define NORETURN _Noreturn /* C11 no return attribute */
+        #else
+            #undef NULL
+            #define NULL nullptr
+            #define NORETURN [[ noreturn ]] /* C++11 no return attribute */
+        #endif
+
     #else
-       #define NORETURN
+        #define NORETURN
     #endif
     ```
 
@@ -189,3 +189,41 @@ to quickly mention a few points:
  **NOTE[2]:** project's coding style is *not* written in stone. Proposals to change it
  will be carefully considered, as long as the person advocating for the change is
  willing to invest some effort in converting the pre-existing code to the new style.
+
+
+Python
+-------------------------
+
+The Python code follows the same aesthetics as the C code: 80 columns, 4 spaces,
+snake_case, lines in harmony with their neighbours, related lines aligned in
+columns. In addition:
+
+  - Calls and literals spanning lines take the same two shapes as in C: the
+    elements aligned under the first one, or the bracket ending its line with
+    the elements one level in and the closing bracket on its own line. A list
+    or a dict in the second shape ends with a comma, a call does not:
+      ```python
+      x = some_call(a,
+                    b)
+
+      data = {
+          'key': [
+              1,
+              2,
+          ],
+      }
+      ```
+  - No backslash continuations: break inside brackets, adding parentheses where
+    there are none, and after an operator, never before it.
+  - Spaces around operators and after commas, `key=value` in calls and
+    `param=default` in definitions, `name: T` and `k: v`. An inner level can be
+    compact (`ord(c)+1`) only to keep its line within 80 columns.
+  - A comprehension on one line is padded: `[ x for x in items ]`.
+  - Blank lines separate groups of related statements, and one follows every
+    block. A header spanning lines is followed by one; a short body is usually
+    not.
+  - f-strings rather than `.format()`; comments above a definition rather than
+    a docstring.
+  - One module per `import`, the `import` lines before the `from` ones.
+
+The reasoning behind each rule is in `docs/plans/python-style.md`.

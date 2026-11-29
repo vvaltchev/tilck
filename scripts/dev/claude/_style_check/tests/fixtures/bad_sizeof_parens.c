@@ -2,6 +2,6 @@
 
 int foo(void)
 {
-   int x;
-   return sizeof x + sizeof(int);
+    int x;
+    return sizeof x + sizeof(int);
 }

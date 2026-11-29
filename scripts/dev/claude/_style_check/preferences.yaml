@@ -95,7 +95,7 @@ questions:
       - label: "h2"
         desc: >
           Break at `=`. Assignment ends first line; full call (still
-          single-line) on the next line at +3 indent. Same shape as
+          single-line) on the next line at +4 indent. Same shape as
           the elf.c fix (`const ulong stack_top = ...`).
         code: |
           context->result =
@@ -252,7 +252,7 @@ questions:
              /* ... */
           }
       - label: "3"
-        desc: Style 2 strict (`(` ends line, args indented +3, `)` on own line)
+        desc: Style 2 strict (`(` ends line, args indented +4, `)` on own line)
         code: |
           static int
           load_segment(
@@ -605,11 +605,11 @@ questions:
     date: 2026-05-20
     prompt: >
       switch over an enum with three short case bodies + default.
-      Three layouts compared: case +3 from switch, case flush with
+      Three layouts compared: case +4 from switch, case flush with
       switch (Linux-kernel style), case bodies braced per-case.
     snippets:
       - label: "1"
-        desc: case +3 from switch, body +3 from case
+        desc: case +4 from switch, body +4 from case
         code: |
           switch (op) {
              case OP_READ:
@@ -669,8 +669,8 @@ questions:
 
       1. V2 (Linux-kernel-style case-flush-with-switch) is a HARD
          rule violation. Not "less preferred" -- forbidden.
-         Probably the same family-deviation as Tilck's 3-space
-         indent vs Linux's tab/8-space: the case-flush form
+         Probably the same family-deviation as Tilck's own indent
+         (3 spaces then, 4 now) vs Linux's tab/8-space: the case-flush form
          belongs to that other style family and is rejected as a
          unit.
 
@@ -682,7 +682,7 @@ questions:
          not aesthetics.
 
       Revised model: switch-case has a hard rule (case must be
-      indented +3 from switch) and a conditional rule (per-case
+      indented +4 from switch) and a conditional rule (per-case
       braces required iff case has locals). Linter should flag V2
       shape as a hard violation and verify the brace presence
       matches the locals-present condition.
@@ -2013,7 +2013,7 @@ questions:
                  "second part with more args %s and %s\n",
                  val, str1, str2);
       - label: "2"
-        desc: Style 2 strict (`(` ends line, args indented +3, `);` own line)
+        desc: Style 2 strict (`(` ends line, args indented +4, `);` own line)
         code: |
           printk(
              "first part of the long format string %d "
@@ -2050,7 +2050,7 @@ questions:
 
       The reason: Style 1's "args aligned to opening paren"
       becomes wasteful when the opening paren is far to the
-      right. Style 2's "+3 indent" stays at column 6 regardless
+      right. Style 2's "+4 indent" stays at column 8 regardless
       of callee width.
 
       Linter implication: when ranking H4 forms, the threshold

@@ -9,8 +9,8 @@ extern int two_arg(int a, int b);
  */
 int caller_a(void)
 {
-   return do_work(111, 222,
-                  333, 444);
+    return do_work(111, 222,
+                   333, 444);
 }
 
 /*
@@ -19,16 +19,16 @@ int caller_a(void)
  */
 int caller_b(void)
 {
-   return do_work(
-      111,
-      222,
-      333,
-      444
-   );
+    return do_work(
+        111,
+        222,
+        333,
+        444
+    );
 }
 
 /* Single-line call -- never wrapped, must not trigger anything. */
 int caller_c(void)
 {
-   return two_arg(10, 20);
+    return two_arg(10, 20);
 }

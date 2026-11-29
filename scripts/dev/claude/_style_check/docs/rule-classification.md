@@ -225,7 +225,7 @@ part of the file's top-of-file include block:
 
 ```c
 #define DEFINE_KOPT(name, alias, type, default) type kopt_##name = default;
-   #include <tilck/common/cmdline_opts.h>
+    #include <tilck/common/cmdline_opts.h>
 #undef DEFINE_KOPT
 ```
 

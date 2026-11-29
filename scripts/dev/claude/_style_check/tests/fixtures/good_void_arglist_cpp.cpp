@@ -2,19 +2,19 @@
 
 int foo()
 {
-   return 42;
+    return 42;
 }
 
 int bar()
 {
-   return 1;
+    return 1;
 }
 
 extern "C" {
 
 int baz(void)
 {
-   return 0;
+    return 0;
 }
 
 }

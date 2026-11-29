@@ -145,7 +145,7 @@ the contract.)
   spec's "make it default" is already satisfied — to be confirmed with
   `build_toolchain -l`).
 - Style: the tool is host code, but follow the kernel C/C++ conventions
-  in `CLAUDE.md` (3-space indent, 80 cols, snake_case, brace rules) and
+  in `CLAUDE.md` (4-space indent, 80 cols, snake_case, brace rules) and
   run `style_check` on every file.
 
 ## 8. Commit plan (fine-grained, each compiles & is self-contained)

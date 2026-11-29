@@ -9,11 +9,11 @@ extern int compute(int);
  * site -- the rule must not interpret that as a decl block.
  */
 #define BUMP(a, b) \
-   ({ \
-      const int _a = (a); \
-      const int _b = (b); \
-      _a > _b ? _a : _b; \
-   })
+    ({ \
+        const int _a = (a); \
+        const int _b = (b); \
+        _a > _b ? _a : _b; \
+    })
 
 /*
  * Tight control-flow body: 1 decl + 1 use, conceptually one
@@ -22,14 +22,14 @@ extern int compute(int);
  */
 void tight_if(int timeout)
 {
-   int dummy = 0;
+    int dummy = 0;
 
-   if (timeout > 0) {
-      int ticks = BUMP(timeout / 7, 1);
-      use_int(ticks);
-   }
+    if (timeout > 0) {
+        int ticks = BUMP(timeout / 7, 1);
+        use_int(ticks);
+    }
 
-   (void)dummy;
+    (void)dummy;
 }
 
 /*
@@ -38,12 +38,12 @@ void tight_if(int timeout)
  */
 int with_subblock(int x)
 {
-   int a = compute(x);
+    int a = compute(x);
 
-   {
-      int tmp = a * 2;
-      return tmp + a;
-   }
+    {
+        int tmp = a * 2;
+        return tmp + a;
+    }
 }
 
 /*
@@ -55,8 +55,8 @@ int with_subblock(int x)
  */
 int tiny_function_body(int x)
 {
-   int v = BUMP(x, 0);
-   return v;
+    int v = BUMP(x, 0);
+    return v;
 }
 
 /*
@@ -65,7 +65,7 @@ int tiny_function_body(int x)
  */
 int three_stmt_body(int x)
 {
-   int v;
-   v = BUMP(x, 0);
-   return v;
+    int v;
+    v = BUMP(x, 0);
+    return v;
 }

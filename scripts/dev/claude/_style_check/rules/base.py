@@ -125,8 +125,8 @@ class CheckContext:
    # base. Drives the width-sensitive rules (tab-expansion in
    # `indent_spaces`, each line's depth in `indent_depth`, the case-label
    # step in `switch_case_indent`).
-   # Defaults to 3 (Tilck style); the CLI `--indent N` overrides it.
-   indent: int = 3
+   # Defaults to 4 (Tilck style); the CLI `--indent N` overrides it.
+   indent: int = 4
 
    # `.c.h` "implementation-include" files: included exactly once by
    # a specific .c file. Not standalone headers, so they don't need
