@@ -15,6 +15,8 @@ scripts/dev/claude/reindent verify --against REV FILE...
 
 scripts/dev/claude/reindent check FILE...            # at width 4
 scripts/dev/claude/reindent check --against REV FILE...
+
+scripts/dev/claude/reindent fit FILE...              # comments past 80
 ```
 
 The languages, by file name or shebang (`langs.py`): C and C++, assembly
@@ -90,8 +92,24 @@ What a converted file still owes that no checker reports:
 - the lines over 80 columns;
 - with `--against`, in C: the headers whose blank-line verdict the
   conversion flipped. A blank line goes after a header longer than its
-  body's first line, and a body moves one column further per level than
-  its header, so the verdict can change.
+  body's first line and none after a shorter one (one as long takes
+  either), and a body moves one column further per level than its
+  header, so the verdict can change. Lines are matched by their content,
+  so lines wrapped since do not get in the way.
+
+## fit
+
+Brings the comment lines a conversion pushed past 80 columns back under
+them, changing as few lines as it can: the words past the limit move to
+the start of the next line of the same paragraph (which may push its own
+last words on), or onto a new line with the same prefix when the
+paragraph ends there, a new line taking two words rather than one. A
+list item's lines keep its hang. A comment after code, a line with no
+space to break at, are left, and listed. `verify` passes what it does:
+the words of a comment are compared, not its lines.
+
+A wrapped comment can make a body's first line shorter than its header:
+`check --against` lists those headers too.
 
 ## Tests
 

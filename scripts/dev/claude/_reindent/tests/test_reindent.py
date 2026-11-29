@@ -6,6 +6,8 @@ import unittest
 
 from pathlib import Path
 
+from .. import check
+from .. import fit
 from .. import verify
 from ..dispatch import convert_text
 from ..langs import C, language_of
@@ -125,3 +127,79 @@ class TestVerify(unittest.TestCase):
 
 if __name__ == '__main__':
    unittest.main()
+
+
+# fit: comment lines past 80 columns, brought back with as few changed
+# lines as it can.
+class TestFit(unittest.TestCase):
+
+   PAD = ' ' * 8
+
+   def fit(self, text: str, lang: str = C):
+      out, left = fit.fit_text(text, lang)
+      self.assertIsNone(verify.verify_text(text, out, lang))
+      return out.split('\n'), left
+
+   def test_words_move_to_the_next_line(self):
+
+      text = (self.PAD + '/*\n' +
+              self.PAD + ' * ' + 'word ' * 13 + 'end of the first line\n' +
+              self.PAD + ' * and the second one.\n' +
+              self.PAD + ' */\n')
+
+      lines, left = self.fit(text)
+
+      self.assertEqual(left, [])
+      self.assertEqual(len(lines), len(text.split('\n')))
+      self.assertTrue(lines[2].endswith('line and the second one.'))
+
+   def test_no_orphan_word(self):
+
+      text = self.PAD + '/* ' + 'word ' * 13 + 'alone */\n'
+      lines, _ = self.fit(text)
+
+      self.assertTrue(all(len(ln) <= 80 for ln in lines))
+      self.assertGreater(len(lines[1].split()), 2)
+
+   def test_list_items_keep_their_hang(self):
+
+      text = (self.PAD + ' * - ' + 'item ' * 14 + 'last words\n' +
+              self.PAD + ' * - another item\n')
+
+      lines, _ = self.fit('/*\n' + text + ' */\n')
+
+      self.assertTrue(lines[2].startswith(self.PAD + ' *   '))
+      self.assertEqual(lines[3], self.PAD + ' * - another item')
+
+   def test_line_comments(self):
+
+      text = self.PAD + '// ' + 'word ' * 14 + 'last words\n'
+      lines, left = self.fit(text)
+
+      self.assertEqual(left, [])
+      self.assertTrue(lines[1].startswith(self.PAD + '// '))
+
+   def test_code_stays(self):
+
+      text = self.PAD + 'x = f(' + 'aaaa, ' * 12 + 'b); /* a comment */\n'
+      out, left = fit.fit_text(text, C)
+
+      self.assertEqual(out, text)
+      self.assertEqual(left, [1])
+
+
+# check: the header verdicts a conversion flips.
+class TestCheckFlips(unittest.TestCase):
+
+   def test_strictly_shorter_flips(self):
+
+      old = 'if (some_condition) {\n\n   x();\n}\n'
+      new = 'if (some_condition) {\n\n    some_longer_call();\n}\n'
+      self.assertEqual(len(check.check_text(new, C, 4, old)), 1)
+
+   def test_equal_takes_either(self):
+
+      # Header 28 and body 27 columns before, both 29 after.
+      old = '   for (i = 0; i < n; i++) {\n\n      abcdefghijklmnopq(i);\n'
+      new = '    for (i = 0; i < n; i++) {\n\n        abcdefghijklmnopq(i);\n'
+      self.assertEqual(check.check_text(new, C, 4, old), [])

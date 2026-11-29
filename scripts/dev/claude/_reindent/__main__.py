@@ -11,6 +11,7 @@ from pathlib import Path
 from _style_check.config import resolve_config
 
 from . import check
+from . import fit
 from . import script
 from . import verify
 from . import widths
@@ -124,6 +125,33 @@ def cmd_check(args) -> int:
    return rc
 
 
+# Comment lines past 80 columns brought back under them; what is left
+# past them is listed.
+def cmd_fit(args) -> int:
+
+   rc = 0
+
+   for name in args.files:
+
+      path = Path(name)
+      lang = language_of(path)
+
+      if lang is None:
+         continue
+
+      text = path.read_text('utf-8')
+      out, left = fit.fit_text(text, lang)
+
+      if out != text:
+         path.write_text(out, 'utf-8')
+
+      for line in left:
+         print(f'{name}:{line}: still past {fit.MAX_COLS} columns')
+         rc = 1
+
+   return rc
+
+
 def _git_show(root: Path, rev: str, rel: Path):
 
    out = subprocess.run(
@@ -172,7 +200,15 @@ def main() -> int:
                     help='the revision before the conversion, to find the '
                          'blank-line verdicts it flipped')
 
+   fitp = sub.add_parser(
+      'fit', help='bring comment lines past 80 columns back under them'
+   )
+   fitp.add_argument('files', nargs='+')
+
    args = ap.parse_args()
+
+   if args.cmd == 'fit':
+      return cmd_fit(args)
 
    if args.cmd == 'convert':
       return cmd_convert(args)

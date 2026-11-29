@@ -13,6 +13,7 @@
 #     line, and the body moves one column further per level than its
 #     header does.
 
+import difflib
 import re
 
 from typing import List, Optional, Tuple
@@ -60,29 +61,28 @@ def _flips(old: str, new: str) -> List[Finding]:
 
    a = old.split('\n')
    b = new.split('\n')
-
-   if len(a) != len(b):
-      return []
-
    out = []
 
-   for i, line in enumerate(b):
+   for k, i in _same_lines(a, b):
+
+      line = b[i]
 
       if not _HEADER.match(line):
          continue
 
-      before = _verdict(a, i)
+      before = _verdict(a, k)
       after = _verdict(b, i)
 
-      # Only what the conversion changed: right before, wrong after.
+      # Only what the conversion changed: right before, wrong after. A
+      # header as long as its body's first line takes either layout.
       if before is None or after is None:
          continue
 
-      if before[0] != before[1] or after[0] == after[1]:
+      if not _fits(*before) or _fits(*after):
          continue
 
-      blank, longer = after
-      want = 'needs' if longer else 'no longer needs'
+      blank, cmp = after
+      want = 'needs' if cmp > 0 else 'no longer needs'
       has = 'has' if blank else 'has no'
       out.append((i + 1, f'the header {want} a blank line after it and '
                          f'{has} one'))
@@ -90,8 +90,22 @@ def _flips(old: str, new: str) -> List[Finding]:
    return out
 
 
-# (a blank line follows the header, the header is longer than its body's
-# first line), or None for a header with an empty body.
+# The pairs (line before, line after) holding the same code, past the
+# indent: what a conversion moved, not what wrapping a line changed.
+def _same_lines(a: List[str], b: List[str]):
+
+   sm = difflib.SequenceMatcher(
+      None, [ x.strip() for x in a ], [ y.strip() for y in b ], autojunk=False
+   )
+
+   for blk in sm.get_matching_blocks():
+      for d in range(blk.size):
+         yield blk.a + d, blk.b + d
+
+
+# (a blank line follows the header, the header compared with its body's
+# first line: 1 longer, 0 as long, -1 shorter), or None for a header with
+# an empty body.
 def _verdict(lines: List[str], i: int):
 
    blank = i + 1 < len(lines) and not lines[i + 1].strip()
@@ -103,5 +117,12 @@ def _verdict(lines: List[str], i: int):
    if k >= len(lines) or lines[k].strip().startswith('}'):
       return None
 
-   longer = len(lines[i].rstrip()) > len(lines[k].rstrip())
-   return blank, longer
+   head = len(lines[i].rstrip())
+   body = len(lines[k].rstrip())
+   return blank, (head > body) - (head < body)
+
+
+# A blank line after a header longer than its body's first line, none
+# after a shorter one.
+def _fits(blank: bool, cmp: int) -> bool:
+   return cmp == 0 or blank == (cmp > 0)
