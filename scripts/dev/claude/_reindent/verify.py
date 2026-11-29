@@ -22,7 +22,7 @@ import tokenize
 from typing import List, Optional, Tuple
 
 from . import python
-from .langs import C, ASM, LD, PYTHON, SHELL, CMAKE
+from .langs import C, ASM, LD, PYTHON, SHELL, CMAKE, MARKDOWN
 
 _DIRECTIVE_WORDS = frozenset({
    'include', 'define', 'undef', 'if', 'ifdef', 'ifndef', 'elif', 'else',
@@ -281,7 +281,39 @@ def verify_text(old: str, new: str, lang: str) -> Optional[str]:
    if lang in (SHELL, CMAKE):
       return verify_script(old, new, lang)
 
+   if lang == MARKDOWN:
+      return verify_markdown(old, new)
+
    raise ValueError(f'no verifier for {lang}')
+
+
+# Markdown: the prose and the fences the same, and each code sample
+# verified as its language (one that names none, byte for byte).
+def verify_markdown(old: str, new: str) -> Optional[str]:
+
+   from . import markdown   # pylint: disable=import-outside-toplevel
+
+   a = list(markdown.segments(old))
+   b = list(markdown.segments(new))
+
+   if len(a) != len(b):
+      return 'the fences changed'
+
+   for (lang, x), (_, y) in zip(a, b):
+
+      if lang is None:
+
+         if x != y:
+            return f'prose or an unnamed block changed: {x[0][:60]!r}'
+
+         continue
+
+      err = verify_text('\n'.join(x), '\n'.join(y), lang)
+
+      if err:
+         return f'a {lang} sample: {err}'
+
+   return None
 
 
 # Shell and CMake: the lines a conversion must keep (heredoc bodies, the

@@ -86,6 +86,22 @@ class Converter:
 
       return old + self.delta(ref)
 
+   # The nearest line above `i`, in its block (no blank line between),
+   # whose trailing comment starts at column `col`: a comment on a line
+   # of its own at that column continues a comment column, not a level.
+   def comment_column_above(self, i: int, col: int):
+
+      k = i - 1
+
+      while k >= 0 and self.lines[k].strip():
+
+         if self.trailing[k] == col:
+            return k
+
+         k -= 1
+
+      return None
+
    # The nearest line, from the one before `i` back to `ref`, with an
    # operand starting at column `col`, or None.
    def aligned_with(self, col: int, ref: int, i: int) -> Optional[int]:
@@ -197,8 +213,11 @@ class Converter:
       if tok.type == tokenize.COMMENT and not stack:
 
          self.alone[i] = old
+         above = self.comment_column_above(i, old)
 
-         if old % self.old == 0:
+         if above is not None:
+            self.new_ind[i] = old + self.delta(above)
+         elif old % self.old == 0:
             self.new_ind[i] = self.scale_level(i)
          elif prev_code is not None:
             self.new_ind[i] = old + self.delta(prev_code)

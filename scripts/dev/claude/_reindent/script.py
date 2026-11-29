@@ -92,6 +92,22 @@ class Converter:
 
       return old + self.delta(ref)
 
+   # The nearest line above `i`, in its block (no blank line between),
+   # whose trailing comment starts at column `col`: a comment on a line
+   # of its own at that column continues a comment column, not a level.
+   def comment_column_above(self, i: int, col: int):
+
+      k = i - 1
+
+      while k >= 0 and self.lines[k].strip():
+
+         if self.trailing[k] == col:
+            return k
+
+         k -= 1
+
+      return None
+
    def aligned_with(self, col: int, ref: int, i: int) -> Optional[int]:
 
       for k in range(i - 1, ref - 1, -1):
@@ -176,7 +192,13 @@ class Converter:
       first = lx.code.lstrip()[:1]
 
       if lx.comment_only:
+
          self.alone[i] = old
+         above = self.comment_column_above(i, old)
+
+         if above is not None:
+            self.new_ind[i] = old + self.delta(above)
+            return
 
       if stack:
 

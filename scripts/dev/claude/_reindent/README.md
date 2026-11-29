@@ -18,7 +18,9 @@ scripts/dev/claude/reindent check --against REV FILE...
 ```
 
 The languages, by file name or shebang (`langs.py`): C and C++, assembly
-(`.S`), linker scripts (`.ld`), Python, shell, CMake. A file a
+(`.S`), linker scripts (`.ld`), Python, shell, CMake, and Markdown, whose
+code samples are converted as their fence's language says (a block
+naming none is reported, to be judged by hand). A file a
 `.style.yml` marks `ignore: true` (vendored code, test data) is skipped,
 and so is a Python file, or a shell or CMake one, written at another
 width than `--old`.
@@ -48,7 +50,8 @@ Each line's new indent depends on what the line is:
 
 Then what was aligned past the indent stays aligned: comments sharing a
 column over lines that moved by different amounts (trailing ones, and
-the comments on lines of their own between or under them), and the
+the comments on lines of their own between or under them, or at the
+column of a trailing comment higher in the block), and the
 backslashes that ended a run of lines at one column. Python's
 `bad-indentation` pylint pragmas, there only because pylint expects 4,
 go.

@@ -11,6 +11,7 @@ LD = 'ld'
 PYTHON = 'python'
 SHELL = 'shell'
 CMAKE = 'cmake'
+MARKDOWN = 'markdown'
 
 _EXT = {
    '.c': C,
@@ -22,6 +23,7 @@ _EXT = {
    '.py': PYTHON,
    '.sh': SHELL,
    '.cmake': CMAKE,
+   '.md': MARKDOWN,
 }
 
 

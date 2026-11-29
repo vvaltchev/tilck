@@ -303,6 +303,11 @@ class Converter:
       if lx.comment_only:
 
          self.alone[i] = old
+         above = self.comment_column_above(i, old)
+
+         if above is not None:
+            self.new_ind[i] = old + self.delta(above)
+            return
 
          if prev is not None and prev == i - 1:
 
@@ -346,6 +351,22 @@ class Converter:
          self.new_ind[i] = old + self.delta(under)
       else:
          self.new_ind[i] = self.hanging(i, ref)
+
+   # The nearest line above `i`, in its block (no blank line between),
+   # whose trailing comment starts at column `col`: a comment on a line
+   # of its own at that column continues a comment column, not a level.
+   def comment_column_above(self, i: int, col: int):
+
+      k = i - 1
+
+      while k >= 0 and self.lines[k].strip():
+
+         if self.trailing[k] == col:
+            return k
+
+         k -= 1
+
+      return None
 
    # A line inside a `(`, a `[` or an aligned `{`: under the bracket, or
    # hanging from its line, or aligned under a token of a line since.
