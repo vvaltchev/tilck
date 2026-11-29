@@ -63,6 +63,7 @@ _BODY_LAST = frozenset({
 _CASES = frozenset({K.CASE_STMT, K.DEFAULT_STMT})
 
 _PP_OPEN = re.compile(r'\s*#\s*if')
+_RAW_OPEN = re.compile(r'(?:u8|[uUL])?R"([^ ()\\\t]{0,16})\(')
 _PP_CLOSE = re.compile(r'\s*#\s*endif\b')
 
 
@@ -232,6 +233,12 @@ class _Walker:
       extra = range(max(nested, 0) + 1)
 
       if any(col0 == c + k * self.w for c in cols for k in extra):
+         self.expected[line] = col0
+         return
+
+      # A statement opening a raw string that spans lines may start at
+      # column 0, with the text pasted into the string.
+      if col0 == 0 and _opens_raw_string(self.ctx.lines[line - 1]):
          self.expected[line] = col0
          return
 
@@ -676,6 +683,16 @@ def _pp_depths(lines: List[str]) -> List[int]:
 
    out.append(depth)
    return out
+
+
+# Whether a line starts a C++ raw string literal that it does not close.
+def _opens_raw_string(text: str) -> bool:
+
+   for m in _RAW_OPEN.finditer(text):
+      if ')' + m.group(1) + '"' not in text[m.end():]:
+         return True
+
+   return False
 
 
 def _not_code(text: str) -> bool:

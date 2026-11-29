@@ -282,6 +282,16 @@ class TestRulesOnFixtures(unittest.TestCase):
          [7, 12, 17, 18, 24, 28, 32, 35, 39, 45, 48],
       )
 
+   def test_indent_depth_raw_strings(self):
+
+      # Pasted text in a raw string spanning lines starts at column 0, and
+      # the statement opening it may too; an ordinary one may not.
+      r = RULES_BY_ID['indent_depth']
+      diags = _run_rule(
+         r, FIXTURES / 'bad_indent_depth_raw.cpp', self.parser
+      )
+      self.assertEqual([ d.line for d in diags ], [26])
+
    def test_indent_depth_follows_indent_opt(self):
 
       # The 3-space mirror of the compliant fixture (what it was before
