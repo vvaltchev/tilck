@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=missing-module-docstring, missing-function-docstring
-# pylint: disable=bad-indentation, consider-using-f-string
+# pylint: disable=bad-indentation
 
 import math
 import os
@@ -53,7 +53,7 @@ def _wrap_factory(use_color: bool):
    if not use_color:
       return lambda code, s: s
 
-   return lambda code, s: '{}{}{}'.format(code, s, _RESET)
+   return lambda code, s: f'{code}{s}{_RESET}'
 
 
 def emit_jsonl(diags: List[Diagnostic], stream=None) -> None:
@@ -84,14 +84,11 @@ def _emit_context(d, all_lines, context_n, out, wrap):
 
       if ln == d.line:
          # Highlight the violation line
-         prefix = wrap(_RED + _BOLD, '>{:>4} '.format(ln))
-         out.write('   {} {}\n'.format(
-            prefix,
-            wrap(_RED, text),
-         ))
+         prefix = wrap(_RED + _BOLD, f'>{ln:>4} ')
+         out.write(f'   {prefix} {wrap(_RED, text)}\n')
       else:
-         prefix = wrap(_DIM, ' {:>4} '.format(ln))
-         out.write('   {} {}\n'.format(prefix, text))
+         prefix = wrap(_DIM, f' {ln:>4} ')
+         out.write(f'   {prefix} {text}\n')
 
 
 def _emit_fixes(d, all_lines, out, wrap):
@@ -101,16 +98,14 @@ def _emit_fixes(d, all_lines, out, wrap):
       label = 'fix'
 
       if len(d.fixes) > 1:
-         label = 'fix {}/{}'.format(i + 1, len(d.fixes))
+         label = f'fix {i + 1}/{len(d.fixes)}'
 
       desc = fix.description or ''
 
       if desc:
-         out.write('   {} {}\n'.format(
-            wrap(_GREEN + _BOLD, label + ':'), desc
-         ))
+         out.write(f"   {wrap(_GREEN + _BOLD, label + ':')} {desc}\n")
       else:
-         out.write('   {}\n'.format(wrap(_GREEN + _BOLD, label + ':')))
+         out.write(f"   {wrap(_GREEN + _BOLD, label + ':')}\n")
 
       for ln in range(fix.start_line, fix.end_line + 1):
 
@@ -119,10 +114,10 @@ def _emit_fixes(d, all_lines, out, wrap):
          if all_lines and 0 < ln <= len(all_lines):
             old = all_lines[ln - 1].rstrip('\n')
 
-         out.write('   {} {}\n'.format(wrap(_RED, '-'), old))
+         out.write(f"   {wrap(_RED, '-')} {old}\n")
 
       for new_ln in fix.new_lines:
-         out.write('   {} {}\n'.format(wrap(_GREEN, '+'), new_ln))
+         out.write(f"   {wrap(_GREEN, '+')} {new_ln}\n")
 
 
 def emit_text(diags: List[Diagnostic],
@@ -167,7 +162,7 @@ def emit_text(diags: List[Diagnostic],
 
       severity_text = wrap(_BOLD + severity_code, severity_label)
 
-      location = wrap(_CYAN, '{}:{}:{}:'.format(d.file, d.line, d.col))
+      location = wrap(_CYAN, f'{d.file}:{d.line}:{d.col}:')
       rule_text = wrap(_MAGENTA, d.rule)
 
       score_part = ''
@@ -175,34 +170,26 @@ def emit_text(diags: List[Diagnostic],
       if d.is_gradient:
          score_part = wrap(
             _DIM,
-            '  (prettiness: -{:.0f}%)'.format(d.prettiness_cost * 100),
+            f'  (prettiness: -{d.prettiness_cost * 100:.0f}%)',
          )
       elif d.score != 0.0:
          score_part = wrap(
-            _DIM, '  (score: {:+.1f})'.format(d.score)
+            _DIM, f'  (score: {d.score:+.1f})'
          )
 
-      out.write('{} {}  {}{}\n'.format(
-         location, severity_text, rule_text, score_part
-      ))
+      out.write(f'{location} {severity_text}  {rule_text}{score_part}\n')
 
-      out.write('   {}\n'.format(d.message))
+      out.write(f'   {d.message}\n')
 
       if context_lines > 0 and all_lines:
          _emit_context(d, all_lines, context_lines, out, wrap)
       elif d.snippet:
-         out.write('   {} {}\n'.format(
-            wrap(_DIM, '|'),
-            wrap(_DIM, d.snippet),
-         ))
+         out.write(f"   {wrap(_DIM, '|')} {wrap(_DIM, d.snippet)}\n")
 
       if d.fixes:
          _emit_fixes(d, all_lines, out, wrap)
       elif d.suggestion:
-         out.write('   {} {}\n'.format(
-            wrap(_GREEN, 'suggest:'),
-            d.suggestion,
-         ))
+         out.write(f"   {wrap(_GREEN, 'suggest:')} {d.suggestion}\n")
 
    if with_total:
 
@@ -212,9 +199,8 @@ def emit_text(diags: List[Diagnostic],
          out.write('\n')
          out.write(wrap(
             _BOLD,
-            'total prettiness: {:+.1f} across {} diagnostic(s)\n'.format(
-               total, len(diags)
-            )
+            f'total prettiness: {total:+.1f} '
+            f'across {len(diags)} diagnostic(s)\n'
          ))
 
    out.flush()
@@ -236,7 +222,7 @@ def emit(diags: List[Diagnostic],
          context_lines=context_lines, all_lines=all_lines,
       )
    else:
-      raise ValueError("unknown format: {}".format(fmt))
+      raise ValueError(f"unknown format: {fmt}")
 
 
 # Unified-diff output ------------------------------------------------
@@ -380,30 +366,28 @@ def emit_function_summaries(file_summary,
       tag = _VERDICT_TAG[f.verdict]
       tag_colored = wrap(_BOLD + _VERDICT_COLOR[f.verdict], tag)
 
-      lhs = '    {} (lines {}..{})'.format(
-         f.name, f.start_line, f.end_line
-      )
+      lhs = f'    {f.name} (lines {f.start_line}..{f.end_line})'
 
       parts = []
 
       if f.prettiness < 0.999:
          pct = math.floor(f.prettiness * 100)
-         parts.append('pretty {}%'.format(pct))
+         parts.append(f'pretty {pct}%')
 
       if f.total_score != 0:
-         parts.append('total {:+.1f}'.format(f.total_score))
-         parts.append('hard {}'.format(f.hard_violations))
-         parts.append('soft {}'.format(f.soft_violations))
+         parts.append(f'total {f.total_score:+.1f}')
+         parts.append(f'hard {f.hard_violations}')
+         parts.append(f'soft {f.soft_violations}')
 
       if f.hard_failure_gradients > 0:
          parts.append(wrap(
             _BOLD + _RED,
-            'gradient-HARD-FAIL {}'.format(f.hard_failure_gradients)
+            f'gradient-HARD-FAIL {f.hard_failure_gradients}'
          ))
 
       rhs = '  '.join(parts)
 
-      out.write('{}  [{}]  {}\n'.format(lhs, tag_colored, rhs))
+      out.write(f'{lhs}  [{tag_colored}]  {rhs}\n')
 
       if per_statement and len(f.diagnostics) > 1:
          _emit_worst_lines(f, out, wrap)
@@ -418,17 +402,17 @@ def emit_function_summaries(file_summary,
       if vis:
          total = sum(d.score for d in vis)
          out.write(
-            '    {} file-level diagnostic(s)'
-            ' total {:+.1f}\n'.format(len(vis), total)
+            f'    {len(vis)} file-level diagnostic(s)'
+            f' total {total:+.1f}\n'
          )
 
       if grad:
-         line = '    {} file-level gradient(s)'.format(len(grad))
+         line = f'    {len(grad)} file-level gradient(s)'
 
          if hard_grad:
             line += '  ' + wrap(
                _BOLD + _RED,
-               '(of which {} HARD-FAIL)'.format(len(hard_grad))
+               f'(of which {len(hard_grad)} HARD-FAIL)'
             )
 
          out.write(line + '\n')
@@ -438,7 +422,7 @@ def emit_function_summaries(file_summary,
    if fp < 0.999:
       pct = math.floor(fp * 100)
       out.write(
-         wrap(_BOLD, '    file prettiness: {}%\n'.format(pct))
+         wrap(_BOLD, f'    file prettiness: {pct}%\n')
       )
 
    out.flush()
@@ -476,7 +460,5 @@ def _emit_worst_lines(func, out, wrap) -> None:
       ids = sorted({d.rule for d in diags})
       rule_list = ', '.join(ids)
       out.write(
-         '         line {:>4}  total {:+.1f}  ({})\n'.format(
-            line, total, rule_list
-         )
+         f'         line {line:>4}  total {total:+.1f}  ({rule_list})\n'
       )

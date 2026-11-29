@@ -3,7 +3,6 @@
 # pylint: disable=unused-wildcard-import, bad-indentation, wildcard-import
 # pylint: disable=missing-function-docstring, wrong-import-position
 # pylint: disable=invalid-name, raise-missing-from, missing-class-docstring
-# pylint: disable=consider-using-f-string
 
 import os
 import re
@@ -166,7 +165,7 @@ def img_convert(img, newtype):
    if res.returncode != 0:
       out = res.stdout.decode('utf-8')
       err = res.stderr.decode('utf-8')
-      raise ConvertFailure("stdout: '{}'\nstderr: '{}'".format(out, err))
+      raise ConvertFailure(f"stdout: '{out}'\nstderr: '{err}'")
 
    return new_name
 
@@ -184,7 +183,7 @@ def vm_take_screenshot():
 
    global g_next_screenshot
 
-   ppm_name = "s{:03}.ppm".format(g_next_screenshot)
+   ppm_name = f"s{g_next_screenshot:03}.ppm"
    vm_cmd("screendump", filename=os.path.join(TMP_DIR, ppm_name))
    g_next_screenshot += 1
    return ppm_name
@@ -234,7 +233,7 @@ def make_and_save_text_screenshot_base(test_name, n):
    raw_print("")
    raw_print(t)
 
-   fname = "{}-{}.gz".format(test_name, n)
+   fname = f"{test_name}-{n}.gz"
 
    with gzip.open(fname, "w") as fh:
       fh.write(t.encode('utf-8'))
@@ -255,7 +254,7 @@ def get_first_different_line(screen_a, screen_b):
 
 def check_screenshot_base(test_name, n):
 
-   fname = "{}-{}.gz".format(test_name, n)
+   fname = f"{test_name}-{n}.gz"
    p = os.path.join(INTERACTIVE_EXP, fname)
 
    with gzip.open(p, "r") as fh:
@@ -303,7 +302,7 @@ def do_interactive_actions(test_name, inputs):
    for x in inputs:
 
       raw_print("\n")
-      msg_print("Sending to VM: {}".format(x))
+      msg_print(f"Sending to VM: {x}")
 
       send_string_to_vm(x)
       action_func()
@@ -384,12 +383,12 @@ def run_handle_boot():
 
 def dump_log_file(title, path):
 
-   msg_print("--- Dump {}: {} ---".format(title, path))
+   msg_print(f"--- Dump {title}: {path} ---")
 
    with open(path, 'r', errors='replace') as fh:
       raw_print(fh.read())
 
-   msg_print("--- END {} ---".format(title))
+   msg_print(f"--- END {title} ---")
 
 def dump_qemu_debug_files():
    dump_log_file("QEMU debugcon log", QEMU_DEBUG_FILE)
@@ -432,8 +431,8 @@ def run_main_body():
             if d:
                dx, tot, row, exp_row = d     # pylint: disable=unused-variable
                raw_stdout_write("\n")
-               raw_stdout_write("First diff: {}\n".format(row))
-               raw_stdout_write("Expected:   {}\n".format(exp_row))
+               raw_stdout_write(f"First diff: {row}\n")
+               raw_stdout_write(f"Expected:   {exp_row}\n")
 
       if type(e) is NoTilckHelloMessage:
          set_once_fail_reason(Fail.no_hello_message)
@@ -449,7 +448,7 @@ def run_main_body():
       if qemu_alive():
          msg_print("Note: the QEMU process is still alive")
       else:
-         msg_print("Note: QEMU died with: {}".format(g_process.returncode))
+         msg_print(f"Note: QEMU died with: {g_process.returncode}")
 
       dump_qemu_stdio_log()
 
@@ -464,7 +463,7 @@ def run_main_body():
          # errors.
          raise
 
-      msg_print("Exception: {}\n{}".format(str(e), traceback.format_exc()))
+      msg_print(f"Exception: {str(e)}\n{traceback.format_exc()}")
       set_once_fail_reason(Fail.other)
 
    except:
@@ -493,7 +492,7 @@ def dump_coverage_data_int(lines):
          if gcda_file and gcda_data:
 
             if VERBOSE:
-               msg_print("[debug] Write gcda file: {}".format(gcda_file))
+               msg_print(f"[debug] Write gcda file: {gcda_file}")
 
             if not write_gcda_file(gcda_file, gcda_data):
                return False
@@ -515,7 +514,7 @@ def dump_coverage_data_int(lines):
             if line.find(KERNEL_DUMP_GCDA_END_STR) != -1:
                break # greaceful stop
 
-            msg_print("ERROR: expected gcda file name in {}".format(line))
+            msg_print(f"ERROR: expected gcda file name in {line}")
             set_once_fail_reason(Fail.gcov_error)
             break
 
@@ -562,7 +561,7 @@ def dump_coverage_data(pts_file):
          output += buf
 
    if not output:
-      raise RuntimeError("Nothing read from {}".format(pts_file))
+      raise RuntimeError(f"Nothing read from {pts_file}")
 
    if VERBOSE:
       msg_print("[debug] Raw coverage data:")
@@ -606,7 +605,7 @@ def vm_quit():
    try:
       vm_cmd("quit")
    except QmpError as e:
-      msg_print("quit: {}".format(e))
+      msg_print(f"quit: {e}")
 
 def run():
 
@@ -622,7 +621,7 @@ def run():
       '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
       '-drive', 'id=img1,format=raw,if=none,file=' + TILCK_IMAGE,
       '-device', 'ide-hd,drive=img1,@QEMU_CHS_GEOM@',
-      '-debugcon', 'file:{}'.format(QEMU_DEBUG_FILE),
+      '-debugcon', f'file:{QEMU_DEBUG_FILE}',
       '-d', 'cpu_reset,guest_errors,trace:*monitor*',
       '-D', QEMU_DEBUG_FILE2,
       '-global', 'isa-debugcon.iobase=0x402',
@@ -654,7 +653,7 @@ def run():
 
    elapsed = time.time() - start_time
    raw_print('-' * 80)
-   msg_print("Elapsed: {:.2f} s".format(elapsed))
+   msg_print(f"Elapsed: {elapsed:.2f} s")
 
 def run_vm_session():
 
@@ -666,7 +665,7 @@ def run_vm_session():
 
    except QmpError as e:
 
-      msg_print("ERROR: {}".format(e))
+      msg_print(f"ERROR: {e}")
       dump_qemu_stdio_log()
       set_once_fail_reason(Fail.qemu_died_unexpectedly)
       g_qemu_died = not qemu_alive()
@@ -675,11 +674,11 @@ def run_vm_session():
    else:
 
       v = version["qemu"]
-      msg_print("QEMU {}.{}.{}".format(v["major"], v["minor"], v["micro"]))
+      msg_print(f'QEMU {v["major"]}.{v["minor"]}.{v["micro"]}')
 
    if pts_file:
 
-      msg_print("Serial port: {}".format(pts_file))
+      msg_print(f"Serial port: {pts_file}")
 
       try:
 
@@ -700,7 +699,7 @@ def run_vm_session():
             dump_coverage_data(pts_file)
          except Exception as e:
             fmtex = traceback.format_exc()
-            msg_print("Exception: {}\n{}".format(str(e), fmtex))
+            msg_print(f"Exception: {str(e)}\n{fmtex}")
             set_once_fail_reason(Fail.gcov_error)
 
    elif no_failures():
@@ -790,7 +789,7 @@ def check_pnm2text():
    if not found:
       msg_print("ERROR: pnm2text not found in the build directory")
       msg_print("ERROR: you might need to run `make`")
-      msg_print("Exception:\n{}".format(exTrace))
+      msg_print(f"Exception:\n{exTrace}")
       sys.exit(Fail.invalid_build_config.value)
 
 def load_tests():
@@ -821,14 +820,12 @@ def compute_matching_tests_list():
 def dump_list_matching_tests_and_timeout():
 
    if not g_matching_list:
-      msg_print("ERROR: no such test '{}'".format(g_test_name))
+      msg_print(f"ERROR: no such test '{g_test_name}'")
       sys.exit(Fail.invalid_args.value)
 
-   msg_print("Total timeout: {}s".format(g_timeout))
-   msg_print("Tests to run: {}{}".format(
-      "(ALL) " if g_matching_list == g_tests else "",
-      " ".join(g_matching_list)
-   ))
+   msg_print(f"Total timeout: {g_timeout}s")
+   all_tests = "(ALL) " if g_matching_list == g_tests else ""
+   msg_print(f"Tests to run: {all_tests}{' '.join(g_matching_list)}")
    raw_print("")
 
 def run_all_tests():
@@ -845,7 +842,7 @@ def run_all_tests():
          continue
 
       delete_old_screenshots()
-      msg_print("Interactive test: {}".format(k))
+      msg_print(f"Interactive test: {k}")
       exec(g_tests[k], globals(), {})
       raw_stdout_write("\n\n")
       g_passed_list.append(k)

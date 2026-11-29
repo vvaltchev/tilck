@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 import re
 
@@ -198,41 +198,37 @@ class NonConstLocalsTopOfBlock(Rule):
                      severity = self.severity
                      score = SCORE_STRONG_PREF
                      msg = (
-                        'non-const local "{}" declared after non-'
+                        f'non-const local "{sub.spelling}" declared after non-'
                         'declaration statements; move to top of '
                         'enclosing scope (function body, control '
-                        'body, or a {{ }} sub-block)'
-                     ).format(sub.spelling)
+                        'body, or a { } sub-block)')
 
                   elif has_init and multiline:
 
                      severity = self.severity
                      score = SCORE_MEDIUM_PREF
                      msg = (
-                        'multi-line init\'d local "{}" sits after a '
-                        'diagnostic-prelude (ASSERT/STATIC_ASSERT/'
-                        '...). The line-savings argument that '
-                        'tolerates single-line init\'d decls after '
-                        'preludes does NOT apply here: a multi-line '
-                        'initializer between the function header and '
-                        'the ASSERTs defeats the "ASSERTs as entry-'
-                        'point check" pattern. SPLIT form preferred: '
-                        '`T {} ;` at the top, `{} = ...;` after the '
-                        'ASSERTs.'
-                     ).format(sub.spelling, sub.spelling, sub.spelling)
+                        f'multi-line init\'d local "{sub.spelling}" sits after '
+                        'a diagnostic-prelude (ASSERT/STATIC_ASSERT/...). The '
+                        'line-savings argument that tolerates single-line '
+                        'init\'d decls after preludes does NOT apply here: a '
+                        'multi-line initializer between the function header '
+                        'and the ASSERTs defeats the "ASSERTs as entry-point '
+                        'check" pattern. SPLIT form preferred: `T '
+                        f'{sub.spelling} ;` at the top, '
+                        f'`{sub.spelling} = ...;` after the ASSERTs.')
 
                   elif has_init:
 
                      severity = self.severity
                      score = SCORE_SOFT
                      msg = (
-                        'init\'d local "{}" declared after a '
+                        f'init\'d local "{sub.spelling}" declared after a '
                         'diagnostic-prelude (ASSERT/STATIC_ASSERT/...) '
                         '-- consider moving this decl above the '
                         'prelude (whole decl if the initializer does '
                         'not depend on the asserted state; bare decl + '
-                        'assignment-after otherwise)'
-                     ).format(sub.spelling)
+                        'assignment-after otherwise)')
 
                   else:
 
@@ -241,13 +237,12 @@ class NonConstLocalsTopOfBlock(Rule):
                      severity = SEVERITY_ERROR
                      score = SCORE_HARD_RULE
                      msg = (
-                        'bare local "{}" declared after a diagnostic-'
-                        'prelude (ASSERT/STATIC_ASSERT/...) without an '
-                        'initializer -- move to top of the enclosing '
-                        'scope. The line-savings argument that allows '
-                        'init\'d decls after preludes does NOT apply '
-                        'when the decl has no initializer.'
-                     ).format(sub.spelling)
+                        f'bare local "{sub.spelling}" declared after a '
+                        'diagnostic-prelude (ASSERT/STATIC_ASSERT/...) without '
+                        'an initializer -- move to top of the enclosing scope. '
+                        'The line-savings argument that allows init\'d decls '
+                        'after preludes does NOT apply '
+                        'when the decl has no initializer.')
 
                   line_text = ctx.lines[sub_loc.line - 1] \
                      if sub_loc.line - 1 < len(ctx.lines) else ''

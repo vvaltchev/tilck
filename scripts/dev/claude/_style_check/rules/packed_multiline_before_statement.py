@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -145,10 +144,10 @@ class PackedMultilineBeforeStatement(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               'multi-line call with {} args packed into {} lines '
-               'is followed by a non-trivial statement at line {}; '
-               'use one arg per line for visual clarity'
-            ).format(arg_count, call_lines, following_idx + 1),
+               f'multi-line call with {arg_count} args packed into '
+               f'{call_lines} lines is followed by a non-trivial statement at '
+               f'line {following_idx + 1}; use one '
+               'arg per line for visual clarity'),
             snippet=line_text.rstrip(),
          ))
 

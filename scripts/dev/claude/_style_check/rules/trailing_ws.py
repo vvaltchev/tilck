@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 from typing import List
 
@@ -48,9 +47,8 @@ class TrailingWs(Rule):
             end_col=len(line) + 1,
             rule=self.id,
             severity=self.severity,
-            message='{} char(s) of trailing whitespace'.format(
-               len(line) - len(stripped)
-            ),
+            message=f'{len(line) - len(stripped)} '
+                    'char(s) of trailing whitespace',
             snippet=line[:80] if line else '',
             fixes=[Fix(i, i, [stripped])],
          ))

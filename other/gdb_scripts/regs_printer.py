@@ -18,7 +18,7 @@ class printer_regs:
 
       r = self.val
       resume_eip = gdb.parse_and_eval(
-         "(void *){}".format(r["kernel_resume_eip"])
+         f'(void *){r["kernel_resume_eip"]}'
       )
       resume_eip_str = str(resume_eip)
 
@@ -29,7 +29,7 @@ class printer_regs:
          eip_str = fixhex32(r["eip"])
       else:
          eip_str = gdb.parse_and_eval(
-            "(void *){}".format(eip)
+            f"(void *){eip}"
          )
 
       cs = r["cs"] & 0xffff
@@ -73,7 +73,7 @@ class printer_regs:
 
          # asm_save_regs_and_schedule() does NOT save SS on the stack.
          # What we see there instead is its 1st argument, caller's return EIP.
-         calc_eip = gdb.parse_and_eval("(void *){}".format(r["ss"]))
+         calc_eip = gdb.parse_and_eval(f'(void *){r["ss"]}')
          res.append(("[true_eip]  ", calc_eip))
 
       return res

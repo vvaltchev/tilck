@@ -41,7 +41,7 @@ class QmpCommandError(QmpError):
       self.error_class = error.get("class", "?")
       self.desc = error.get("desc", "")
       super().__init__(
-         "QMP '{}' failed: {}: {}".format(cmd, self.error_class, self.desc)
+         f"QMP '{cmd}' failed: {self.error_class}: {self.desc}"
       )
 
 class QemuGone(QmpError):
@@ -106,15 +106,14 @@ class QmpClient:
 
          if time.monotonic() >= deadline:
             raise QmpTimeout(
-               "QEMU did not connect to {} within {}s"
-               .format(self.path, self.timeout)
+               f"QEMU did not connect to {self.path} within {self.timeout}s"
             )
 
       self.conn.settimeout(self.timeout)
       greeting = self.read_message()
 
       if "QMP" not in greeting:
-         raise QmpError("Not a QMP greeting: {}".format(greeting))
+         raise QmpError(f"Not a QMP greeting: {greeting}")
 
       self.cmd("qmp_capabilities")
       return greeting["QMP"]["version"]
@@ -142,10 +141,10 @@ class QmpClient:
             chunk = self.conn.recv(65536)
          except socket.timeout:
             raise QmpTimeout(
-               "No reply from QEMU within {}s".format(self.timeout)
+               f"No reply from QEMU within {self.timeout}s"
             ) from None
          except OSError as e:
-            raise QemuGone("QMP connection lost: {}".format(e)) from None
+            raise QemuGone(f"QMP connection lost: {e}") from None
 
          if not chunk:
             raise QemuGone("QEMU closed the QMP connection")
@@ -169,7 +168,7 @@ class QmpClient:
       try:
          self.conn.sendall((json.dumps(msg) + "\n").encode("utf-8"))
       except OSError as e:
-         raise QemuGone("QMP connection lost: {}".format(e)) from None
+         raise QemuGone(f"QMP connection lost: {e}") from None
 
       while True:
 
@@ -189,7 +188,7 @@ class QmpClient:
       self.events.append(m)
 
       if VERBOSE:
-         msg_print("QMP event: {}".format(m["event"]))
+         msg_print(f'QMP event: {m["event"]}')
 
    def close(self):
 

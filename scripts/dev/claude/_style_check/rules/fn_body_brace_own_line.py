@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 from typing import List
 
@@ -131,8 +130,8 @@ class FnBodyBraceOwnLine(Rule):
             end_col=col + 1,
             rule=self.id,
             severity=self.severity,
-            message=('function "{}": body brace {{ must be on its own line').
-                     format(ext.spelling),
+            message=(f'function "{ext.spelling}": body '
+                     'brace { must be on its own line'),
             snippet=line_text.strip(),
             fixes=fixes,
          ))

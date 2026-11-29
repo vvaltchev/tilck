@@ -64,7 +64,7 @@ class WhileTrueOnly(Rule):
                rule=self.id,
                severity=self.severity,
                message=('infinite loop should use `while (true)`; '
-                        '`{}` is forbidden').format(what),
+                        f'`{what}` is forbidden'),
                snippet=line_text.strip(),
                fixes=[Fix(line, line, [fixed_line])],
             ))

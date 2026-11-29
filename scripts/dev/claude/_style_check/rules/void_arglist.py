@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 from typing import List
 
@@ -109,8 +108,8 @@ class VoidArglist(Rule):
                end_col=ext.name_col + len(ext.spelling),
                rule=self.id,
                severity=self.severity,
-               message=('function "{}": empty arg list must be (void), '
-                        'not ()').format(ext.spelling),
+               message=(f'function "{ext.spelling}": empty '
+                        'arg list must be (void), not ()'),
                snippet=line_text.strip(),
                fixes=fixes,
             ))

@@ -120,10 +120,10 @@ def build(source_text: str) -> PyContext:
       tree = ast.parse(source_text)
       tokens = list(tokenize.generate_tokens(io.StringIO(source_text).readline))
    except SyntaxError as e:
-      return PyContext([], None, 'SyntaxError: {}'.format(e.msg), lines,
+      return PyContext([], None, f'SyntaxError: {e.msg}', lines,
                        error_line=e.lineno or 0)
    except tokenize.TokenError as e:
-      return PyContext([], None, 'TokenError: {}'.format(e.args[0]), lines,
+      return PyContext([], None, f'TokenError: {e.args[0]}', lines,
                        error_line=e.args[1][0])
 
    ctx = PyContext(tokens, tree, None, lines)

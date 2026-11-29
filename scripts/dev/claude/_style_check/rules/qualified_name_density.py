@@ -1,7 +1,6 @@
 #  SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 from typing import List
 
@@ -132,9 +131,9 @@ class QualifiedNameDensity(Rule):
          rule=self.id,
          severity=self.severity,
          message=(
-            '{} `::` qualifiers in one statement{} -- flatten with '
+            f'{count} `::` qualifiers in one statement{tag} -- flatten with '
             '`using namespace`, a using-declaration, or an alias '
-            '(cumulative cost {:.2f})'.format(count, tag, cost)
+            f'(cumulative cost {cost:.2f})'
          ),
          snippet=line_text.strip(),
          is_gradient=True,

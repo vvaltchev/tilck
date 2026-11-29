@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 from typing import List
 
@@ -45,12 +44,11 @@ class Indent3sp(Rule):
             end_col=len(leading) + 1,
             rule=self.id,
             severity=self.severity,
-            message=('leading whitespace contains tab(s); use {} '
-                     'spaces').format(ctx.indent),
+            message=(f'leading whitespace contains tab(s); use {ctx.indent} '
+                     'spaces'),
             snippet=line.expandtabs(8),
             fixes=[Fix(i, i, [fixed_line],
-                        'convert leading tabs to {} spaces'.format(
-                           ctx.indent))],
+                        f'convert leading tabs to {ctx.indent} spaces')],
          ))
 
       return out

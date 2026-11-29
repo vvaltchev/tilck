@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 import os
 import re as _re
@@ -272,9 +272,8 @@ def resolve_config(file_path: Path,
 
    if hosts is not None and platform.system() not in hosts:
       cfg.parse = False
-      cfg.no_parse_reason = 'built only on {} hosts, this is {}'.format(
-         ', '.join(sorted(hosts)), platform.system()
-      )
+      cfg.no_parse_reason = (f"built only on {', '.join(sorted(hosts))} "
+                             f"hosts, this is {platform.system()}")
 
    for cfg_path in _find_configs_along_path(file_path, repo_root):
 
@@ -299,7 +298,7 @@ def resolve_config(file_path: Path,
          cfg.parse = pa
          cfg.no_parse_reason = '' if pa else \
             'its .style.yml says parse: false'
-         changed.append('parse={}'.format(str(pa).lower()))
+         changed.append(f'parse={str(pa).lower()}')
 
       dis = raw.get('disabled')
 
@@ -308,14 +307,14 @@ def resolve_config(file_path: Path,
          cfg.disabled |= new_items
 
          if new_items:
-            changed.append('disabled+={}'.format(sorted(new_items)))
+            changed.append(f'disabled+={sorted(new_items)}')
 
       en = raw.get('enabled_only')
 
       if isinstance(en, list):
          cfg.enabled_only = {str(x) for x in en if x}
          changed.append(
-            'enabled_only={}'.format(sorted(cfg.enabled_only))
+            f'enabled_only={sorted(cfg.enabled_only)}'
          )
 
       if changed:

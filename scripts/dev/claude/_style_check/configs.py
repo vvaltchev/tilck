@@ -142,7 +142,7 @@ class Config:
          with open(path, 'r', encoding='utf-8') as fh:
             data = json.load(fh)
       except (OSError, ValueError) as e:
-         raise ConfigError('cannot read {}: {}'.format(path, e)) from e
+         raise ConfigError(f'cannot read {path}: {e}') from e
 
       out = []
 
@@ -181,8 +181,7 @@ def resolve_config(arg: str, repo_root: Optional[Path]) -> Config:
       root, db_dir = p, p / 'compile_db'
    else:
       raise ConfigError(
-         '{}: no compile_db/compile_commands.json (build it first)'
-         .format(arg)
+         f'{arg}: no compile_db/compile_commands.json (build it first)'
       )
 
    return Config(_display(root, repo_root), root, db_dir)
@@ -277,7 +276,7 @@ def compiler_env(compiler: str, eflags: Tuple[str, ...], lang: str,
       b = lines.index('End of search list.')
    except ValueError as e:
       raise ConfigError(
-         '{}: cannot read its include search path'.format(compiler)
+         f'{compiler}: cannot read its include search path'
       ) from e
 
    dirs = tuple(
@@ -590,7 +589,7 @@ class ViewCache:
               'entries': entries}
 
       self.path.parent.mkdir(parents=True, exist_ok=True)
-      tmp = self.path.with_suffix('.tmp.{}'.format(os.getpid()))
+      tmp = self.path.with_suffix(f'.tmp.{os.getpid()}')
 
       with open(tmp, 'w', encoding='utf-8') as fh:
          json.dump(data, fh)

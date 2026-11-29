@@ -16,7 +16,7 @@ class printer_struct_task:
       state_regs = "(null)"
 
       if pi['pid'] != 0:
-         pi_str = "(struct process *) {}".format(bu.fixhex32(int(pi)))
+         pi_str = f"(struct process *) {bu.fixhex32(int(pi))}"
       else:
          pi_str = "<kernel_process_pi>"
 

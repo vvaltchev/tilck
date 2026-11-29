@@ -56,9 +56,8 @@ class Outlier:
    def message(self) -> str:
       delta = int(self.length - self.median)
 
-      return ('line is {} cols; function median {:.0f} (+{} delta); '
-              'IQR fence {:.0f}').format(self.length, self.median, delta,
-                                         self.fence)
+      return (f'line is {self.length} cols; function median {self.median:.0f} '
+              f'(+{delta} delta); IQR fence {self.fence:.0f}')
 
 
 def outliers(visual_lens: Sequence[int],

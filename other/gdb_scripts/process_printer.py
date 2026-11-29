@@ -24,7 +24,7 @@ class printer_struct_process:
       debug_cmdline = proc['debug_cmdline']
 
       if debug_cmdline:
-         cmdline = "\"{}\"".format(debug_cmdline.string().rstrip())
+         cmdline = f"\"{debug_cmdline.string().rstrip()}\""
       else:
          cmdline = "(null)"
 
@@ -46,7 +46,7 @@ class printer_struct_process:
          ("did_call_execve    ", proc['did_call_execve']),
          ("vforked            ", proc['vforked']),
          ("inherited_mmap_heap", proc['inherited_mmap_heap']),
-         ("str_cwd            ", "\"{}\"".format(cwd)),
+         ("str_cwd            ", f"\"{cwd}\""),
          ("handles            ", handles_arr),
          ("mi                 ", mi),
       ]

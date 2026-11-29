@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -146,9 +145,8 @@ class PragmaOnce(Rule):
                   rule=self.id,
                   severity=self.severity,
                   message=(
-                     'use "#pragma once" instead of #ifndef {} '
-                     'header guards'
-                  ).format(guard_sym),
+                     f'use "#pragma once" instead of #ifndef {guard_sym} '
+                     'header guards'),
                   snippet=head[first_code - 1].strip(),
                ))
                return out

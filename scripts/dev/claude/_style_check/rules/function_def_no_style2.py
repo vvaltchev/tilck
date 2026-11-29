@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 from pathlib import Path
 from typing import List
@@ -129,10 +129,10 @@ class FunctionDefNoStyle2(Rule):
             end_col=open_col + 1,
             rule=self.id,
             severity=self.severity,
-            message=('function definition "{}" uses Style 2 (open paren '
-                     'ending the name line); Style 2 is forbidden for '
-                     'function definitions -- use Style 1 (args aligned '
-                     'under the opening paren)').format(cursor.spelling),
+            message=(f'function definition "{cursor.spelling}" uses Style 2 '
+                     '(open paren ending the name line); Style 2 is forbidden '
+                     'for function definitions -- use Style 1 '
+                     '(args aligned under the opening paren)'),
             snippet=line_text.strip(),
          ))
 

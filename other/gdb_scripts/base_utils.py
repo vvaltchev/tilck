@@ -60,20 +60,20 @@ def to_gdb_list(arr):
       return "{}"
 
    tmp = ", ".join([ str(x) for x in arr ])
-   return gdb.parse_and_eval("{{{}}}".format(tmp))
+   return gdb.parse_and_eval(f"{{{tmp}}}")
 
 def to_gdb_list_with_field_select(arr, field, sep=", "):
    return to_gdb_list(select_field_in_list(arr, field, True))
 
 def fixhex16(n):
-   return "0x{:04x}".format(int(n))
+   return f"0x{int(n):04x}"
 
 def fixhex32(n):
-   return "0x{:08x}".format(int(n))
+   return f"0x{int(n):08x}"
 
 def fmt_type(name, gdb_val):
    addr = fixhex32(int(gdb_val.address))
-   return "*({} *) {}".format(name, addr)
+   return f"*({name} *) {addr}"
 
 def get_list_elems(list_obj_ptr, container_gdb_type, list_node_container_mem):
 

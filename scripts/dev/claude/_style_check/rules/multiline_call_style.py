@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 from pathlib import Path
 from typing import List

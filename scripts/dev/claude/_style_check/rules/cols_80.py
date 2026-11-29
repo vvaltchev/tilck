@@ -43,16 +43,14 @@ class Cols80(Rule):
 
          if over <= 3:
             hint = (
-               'over by {} col(s) -- try: compact `, ` to `,`, '
+               f'over by {over} col(s) -- try: compact `, ` to `,`, '
                'remove spaces around +/- in pointer math, '
-               'shorten a trailing comment, move {{ to own line, '
-               'reduce column padding in the block'
-            ).format(over)
+               'shorten a trailing comment, move { to own line, '
+               'reduce column padding in the block')
          else:
             hint = (
-               'over by {} cols -- consider wrapping the line '
-               'or extracting a local variable'
-            ).format(over)
+               f'over by {over} cols -- consider wrapping the line '
+               'or extracting a local variable')
 
          out.append(Diagnostic(
             file=str(ctx.file_path),
@@ -62,7 +60,7 @@ class Cols80(Rule):
             end_col=length + 1,
             rule=self.id,
             severity=self.severity,
-            message='line is {} cols (max {})'.format(length, MAX_COLS),
+            message=f'line is {length} cols (max {MAX_COLS})',
             snippet=stripped[:MAX_COLS] + ' ...',
             suggestion=hint,
          ))

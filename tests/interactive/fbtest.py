@@ -13,7 +13,7 @@ expected = os.path.join(INTERACTIVE_EXP, "fbtest.png")
 
 if not filecmp.cmp(actual, expected, False):
    raise IntTestScreenshotNoMatchFailure(
-      "<image: {}>".format(actual),
-      "<image: {}>".format(expected)
+      f"<image: {actual}>",
+      f"<image: {expected}>"
    )
 

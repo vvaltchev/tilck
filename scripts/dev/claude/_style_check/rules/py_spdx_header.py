@@ -14,7 +14,7 @@ class PySpdxHeader(PyRule):
 
    id = 'py_spdx_header'
    description = (
-      'Python files start with "{}" (after the shebang, if any)'.format(SPDX)
+      f'Python files start with "{SPDX}" (after the shebang, if any)'
    )
    layers = LAYER_RAW_TEXT
 
@@ -32,7 +32,7 @@ class PySpdxHeader(PyRule):
          return []
 
       return [self.diag(
-         ctx, n, 1, 'line {} must be "{}"'.format(n, SPDX)
+         ctx, n, 1, f'line {n} must be "{SPDX}"'
       )]
 
 

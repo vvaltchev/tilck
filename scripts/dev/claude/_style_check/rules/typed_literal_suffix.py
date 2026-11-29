@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -64,9 +63,8 @@ class TypedLiteralSuffix(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               'cast `({}){}` of a literal -- consider a typed '
-               'literal suffix instead'
-            ).format(type_name, num),
+               f'cast `({type_name}){num}` of a literal -- consider a typed '
+               'literal suffix instead'),
             snippet=line_text.strip(),
             suggestion='use a literal suffix (e.g. `0x...u`, `1ull`)',
             is_gradient=True,

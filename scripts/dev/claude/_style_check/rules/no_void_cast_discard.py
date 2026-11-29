@@ -95,8 +95,8 @@ class NoVoidCastDiscard(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               '(void){} silences an unused parameter; prefer '
-               'naming it `unused` instead'.format(ident)
+               f'(void){ident} silences an unused parameter; prefer '
+               'naming it `unused` instead'
             ),
             snippet=line_text.strip(),
             is_gradient=True,

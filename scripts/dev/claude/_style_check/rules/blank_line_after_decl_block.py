@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 from pathlib import Path
 from typing import List
@@ -160,9 +160,9 @@ class BlankLineAfterDeclBlock(Rule):
             end_col=len(first_code_text) + 1,
             rule=self.id,
             severity=self.severity,
-            message=('blank line required between the declaration '
-                     'block (last decl at line {}) and the first '
-                     'non-declaration statement').format(last_decl_line),
+            message=('blank line required between the declaration block (last '
+                     f'decl at line {last_decl_line}) and '
+                     'the first non-declaration statement'),
             snippet=first_code_text.strip(),
             fixes=[Fix(
                last_decl_line,

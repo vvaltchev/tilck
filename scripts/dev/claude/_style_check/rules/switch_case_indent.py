@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 from pathlib import Path
 from typing import List
@@ -113,10 +113,9 @@ class SwitchCaseIndent(Rule):
                end_col=actual_col + 4,    # "case"
                rule=self.id,
                severity=self.severity,
-               message=('case label at column {} -- expected column {} '
-                        '(switch at column {}, case must be at +{})').format(
-                  actual_col, expected_case_col, switch_col, ctx.indent
-               ),
+               message=(f'case label at column {actual_col} -- expected column '
+                        f'{expected_case_col} (switch at column '
+                        f'{switch_col}, case must be at +{ctx.indent})'),
                snippet=line_text.strip(),
             ))
 

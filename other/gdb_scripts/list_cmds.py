@@ -62,22 +62,20 @@ class cmd_list_tasks(gdb.Command):
             continue # Skip kernel's unused task 10000
 
          gdb.execute(
-            "print (struct task *) {}".format(bu.fixhex32(int(t)))
+            f"print (struct task *) {bu.fixhex32(int(t))}"
          )
 
          if t['tid'] > 10000:
             what_field = t['kthread_name'].string()
             what_str = 'kthread_name'
          else:
-            pid_field = "pid = {:>5}, ".format(pid)
+            pid_field = f"pid = {pid:>5}, "
             what_field = pi['debug_cmdline'].string().rstrip()
             what_str = 'cmdline'
 
          print(
-            "        "
-            "{{tid = {:>5}, {}{}, {} = {}}}\n".format(
-               tid, pid_field, state, what_str, what_field
-            )
+            f"        {{tid = {tid:>5}, {pid_field}{state}, "
+            f"{what_str} = {what_field}}}\n"
          )
 
 class cmd_list_procs(gdb.Command):
@@ -104,15 +102,12 @@ class cmd_list_procs(gdb.Command):
             continue
 
          gdb.execute(
-            "print (struct process *) {}".format(bu.fixhex32(int(pi)))
+            f"print (struct process *) {bu.fixhex32(int(pi))}"
          )
 
          print(
-            "        "
-            "{{ pid = {:>5}, cmdline = '{}' }}\n".format(
-               pid,
-               pi['debug_cmdline'].string().rstrip()
-            )
+            f"        {{ pid = {pid:>5}, cmdline = "
+            f"'{pi['debug_cmdline'].string().rstrip()}' }}\n"
          )
 
 class cmd_list_tilck_cmds(gdb.Command):

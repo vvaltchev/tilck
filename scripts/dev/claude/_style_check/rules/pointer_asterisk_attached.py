@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 import re
 
@@ -151,10 +151,9 @@ class PointerAsteriskAttached(Rule):
             end_col=col_zero + 1,
             rule=self.id,
             severity=self.severity,
-            message=('pointer `*` separated from variable name "{}" by '
-                     'whitespace -- use `Type *{}`').format(
-               cursor.spelling, cursor.spelling
-            ),
+            message=('pointer `*` separated from variable name '
+                     f'"{cursor.spelling}" by whitespace '
+                     f'-- use `Type *{cursor.spelling}`'),
             snippet=line.strip(),
             fixes=[Fix(loc.line, loc.line, [fixed_line])],
          ))
@@ -211,8 +210,7 @@ class PointerAsteriskAttached(Rule):
                severity=self.severity,
                message=(
                   'reference `&` attached to type instead of '
-                  'variable name "{}" -- use `Type &{}`'
-               ).format(var_name, var_name),
+                  f'variable name "{var_name}" -- use `Type &{var_name}`'),
                snippet=raw_line.strip(),
                fixes=[Fix(i, i, [fixed_line])],
             ))

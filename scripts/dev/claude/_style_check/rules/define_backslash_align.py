@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -32,10 +31,9 @@ class DefineBackslashAlign(Rule):
    id = 'define_backslash_align'
    description = (
       'Multi-line #define: all backslash continuations must be '
-      'at the same column.  Preferred column is {} (matching the '
+      f'at the same column.  Preferred column is {PREFERRED_COL} (matching the '
       'corpus convention); when content is too long, fall back to '
-      'body-aligned (longest line + 2).'
-   ).format(PREFERRED_COL)
+      'body-aligned (longest line + 2).')
    layers = LAYER_RAW_TEXT
    severity = SEVERITY_WARNING
    default_score = SCORE_MEDIUM_PREF
@@ -112,9 +110,8 @@ class DefineBackslashAlign(Rule):
             severity=self.severity,
             message=(
                'backslash continuations in this macro are not '
-               'column-aligned (lines {}-{}) -- align all to '
-               'column {}'
-            ).format(first_ln, last_ln, target),
+               f'column-aligned (lines {first_ln}-{last_ln}) -- align all to '
+               f'column {target}'),
             snippet=lines[entries[0][0]].rstrip(),
             fixes=[Fix(first_ln, last_ln, new_lines)],
          ))

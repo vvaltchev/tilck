@@ -71,13 +71,12 @@ def kvm_dev_unusable_reason():
    """
 
    if not sys.platform.startswith('linux'):
-      return "KVM is Linux-only (host: {})".format(sys.platform)
+      return f"KVM is Linux-only (host: {sys.platform})"
 
    if not os.path.exists(KVM_DEV):
       return (
-         "{} does not exist: the kvm module is not loaded, or the CPU has "
-         "no virtualization support, or it is disabled in the firmware"
-         .format(KVM_DEV)
+         f"{KVM_DEV} does not exist: the kvm module is not loaded, or the CPU "
+         "has no virtualization support, or it is disabled in the firmware"
       )
 
    try:
@@ -87,9 +86,9 @@ def kvm_dev_unusable_reason():
       hint = ""
 
       if e.errno in (errno.EACCES, errno.EPERM):
-         hint = " (add the user to the '{}' group?)".format(kvm_dev_group())
+         hint = f" (add the user to the '{kvm_dev_group()}' group?)"
 
-      return "cannot open {}: {}{}".format(KVM_DEV, e.strerror, hint)
+      return f"cannot open {KVM_DEV}: {e.strerror}{hint}"
 
    return None
 
@@ -115,17 +114,16 @@ def qemu_kvm_unusable_reason(qemu_bin):
    """
 
    if not shutil.which(qemu_bin):
-      return "{} not found in PATH".format(qemu_bin)
+      return f"{qemu_bin} not found in PATH"
 
    try:
       accels = qemu_accelerators(qemu_bin)
    except (OSError, subprocess.SubprocessError) as e:
-      return "'{} -accel help' failed: {}".format(qemu_bin, e)
+      return f"'{qemu_bin} -accel help' failed: {e}"
 
    if 'kvm' not in accels:
-      return "{} was built without KVM support (accelerators: {})".format(
-         qemu_bin, ", ".join(accels) or "none listed"
-      )
+      return (f'{qemu_bin} was built without KVM support '
+              f'(accelerators: {", ".join(accels) or "none listed"})')
 
    cmd = [
       qemu_bin,
@@ -145,15 +143,14 @@ def qemu_kvm_unusable_reason(qemu_bin):
          timeout=QEMU_PROBE_TIMEOUT,
       )
    except (OSError, subprocess.SubprocessError) as e:
-      return "'{}' failed: {}".format(" ".join(cmd), e)
+      return f"'{' '.join(cmd)}' failed: {e}"
 
    if p.returncode != 0:
 
       err = p.stderr.decode('utf-8', 'replace').strip().splitlines()
+      why = err[0] if err else f"exit code {p.returncode}"
 
-      return "{} cannot start in KVM mode: {}".format(
-         qemu_bin, err[0] if err else "exit code {}".format(p.returncode)
-      )
+      return f"{qemu_bin} cannot start in KVM mode: {why}"
 
    return None
 
@@ -180,7 +177,7 @@ def detect_kvm(qemu_bin):
       return
 
    if qemu_kvm_version:
-      raw_print("Assumed QEMU (KVM) version: {}".format(qemu_kvm_version))
+      raw_print(f"Assumed QEMU (KVM) version: {qemu_kvm_version}")
       return
 
    reason = kvm_dev_unusable_reason() or qemu_kvm_unusable_reason(qemu_bin)
@@ -188,9 +185,9 @@ def detect_kvm(qemu_bin):
    if reason:
       raw_print(
          "\n"
-         "*** WARNING: KVM is not usable: {} ***\n"
+         f"*** WARNING: KVM is not usable: {reason} ***\n"
          "Running the tests without hardware virtualization is slow and "
-         "inefficient.\n".format(reason)
+         "inefficient.\n"
       )
       return
 
@@ -202,12 +199,11 @@ def detect_kvm(qemu_bin):
       qemu_kvm_version = None
 
    raw_print(
-      "Detected KVM, usable by {} version {}"
-      .format(qemu_bin, get_qemu_kvm_version())
+      f"Detected KVM, usable by {qemu_bin} version {get_qemu_kvm_version()}"
    )
 
 def print_timeout_kill_vm_msg(timeout):
    msg_print(
       "The VM is alive after the timeout "
-      "of {} seconds. KILLING IT.".format(timeout)
+      f"of {timeout} seconds. KILLING IT."
    )

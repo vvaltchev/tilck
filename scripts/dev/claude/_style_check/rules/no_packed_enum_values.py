@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 from pathlib import Path
 from typing import List
@@ -102,9 +102,9 @@ class NoPackedEnumValues(Rule):
                      end_col=c_loc.column + len(c.spelling),
                      rule=self.id,
                      severity=self.severity,
-                     message=('enum value "{}" packed with another value '
-                              'on line {} -- each enumerator must be on '
-                              'its own line').format(c.spelling, c_loc.line),
+                     message=(f'enum value "{c.spelling}" packed with another '
+                              f'value on line {c_loc.line} -- each '
+                              'enumerator must be on its own line'),
                      snippet=line_text.strip(),
                   ))
 

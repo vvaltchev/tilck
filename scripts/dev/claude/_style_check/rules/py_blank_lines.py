@@ -97,8 +97,8 @@ class PyBlankAfterBlock(_BlankRule):
 
                out.append(self.diag(
                   ctx, first_b, 1,
-                  'blank line required after the `{}` block of line {}: the '
-                  'code is back at an outer level'.format(_keyword(a), a.lineno)
+                  f'blank line required after the `{_keyword(a)}` block '
+                  f'of line {a.lineno}: the code is back at an outer level'
                ))
 
       return out
@@ -167,8 +167,8 @@ class PyBlankAfterHeader(_BlankRule):
          if not spaced and pyctx.header_spans_lines(py, blk):
             out.append(self.diag(
                ctx, blk.header_line, 1,
-               'blank line required after the `{}` header: it spans '
-               'several lines'.format(blk.keyword)
+               f'blank line required after the `{blk.keyword}` '
+               'header: it spans several lines'
             ))
             continue
 
@@ -200,8 +200,8 @@ class PyBlankAfterHeader(_BlankRule):
 
             out.append(self.diag(
                ctx, blk.header_line + 1, 1,
-               'no blank line after the `{}` header: its body is a single '
-               'group'.format(blk.keyword)
+               f'no blank line after the `{blk.keyword}` '
+               'header: its body is a single group'
             ))
             continue
 
@@ -220,8 +220,8 @@ class PyBlankAfterHeader(_BlankRule):
 
          out.append(self.diag(
             ctx, blk.header_line, 1,
-            'blank line required after the `{}` header: its body is made '
-            'of groups'.format(blk.keyword)
+            f'blank line required after the `{blk.keyword}` '
+            'header: its body is made of groups'
          ))
 
       return out
@@ -349,7 +349,7 @@ class PyBlankBetweenDefs(_BlankRule):
 
                out.append(self.diag(
                   ctx, pyctx.stmt_first_line(d), 1,
-                  'no blank line before `{}`'.format(d.name)
+                  f'no blank line before `{d.name}`'
                ))
 
       return out
@@ -392,8 +392,7 @@ class PyBlankLineRuns(_BlankRule):
          if run > MAX_BLANK_RUN:
             out.append(self.diag(
                ctx, start, 1,
-               '{} blank lines in a row: a section break takes 2 or 3'
-               .format(run)
+               f'{run} blank lines in a row: a section break takes 2 or 3'
             ))
             continue
 
@@ -406,8 +405,8 @@ class PyBlankLineRuns(_BlankRule):
 
          out.append(self.diag(
             ctx, start, 1,
-            '{} blank lines in a row, with no groups around them: neither '
-            'side has blank lines of its own'.format(run)
+            f'{run} blank lines in a row, with no groups around them: neither '
+            'side has blank lines of its own'
          ))
 
       return out

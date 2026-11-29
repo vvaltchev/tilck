@@ -74,7 +74,7 @@ def main():
       if bsz and asz:
          before_funcs += 1
          after_funcs += 1
-         print("{:<60}  {:>10}".format(p[0], asz - bsz))
+         print(f"{p[0]:<60}  {asz - bsz:>10}")
       elif bsz:
          before_funcs += 1
       else:
@@ -82,23 +82,23 @@ def main():
 
    if before_funcs > after_funcs:
       print()
-      print("Symbols existing only in <before>: {}".format(f1))
+      print(f"Symbols existing only in <before>: {f1}")
       print("-" * 60)
 
       for p in darr:
          bsz, asz = p[1]
          if bsz and not asz:
-            print("{:<60}  {:>10}".format(p[0], bsz))
+            print(f"{p[0]:<60}  {bsz:>10}")
 
    if after_funcs > before_funcs:
       print()
-      print("Symbols existing only in <after>: {}".format(f2))
+      print(f"Symbols existing only in <after>: {f2}")
       print("-" * 60)
 
       for p in darr:
          bsz, asz = p[1]
          if not bsz and asz:
-            print("{:<110}  {:>10}".format(p[0], asz))
+            print(f"{p[0]:<110}  {asz:>10}")
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 from pathlib import Path
 from typing import List
@@ -82,11 +82,9 @@ class NoPackedCaseLabels(Rule):
                end_col=loc.column + 4,
                rule=self.id,
                severity=self.severity,
-               message=('multiple case labels packed on line {} (first '
-                        'at col {}, this one at col {}) -- each case '
-                        'label must be on its own line').format(
-                  line, other_col, loc.column
-               ),
+               message=(f'multiple case labels packed on line {line} (first at '
+                        f'col {other_col}, this one at col {loc.column}) '
+                        '-- each case label must be on its own line'),
                snippet=(ctx.lines[line - 1].strip()
                         if line - 1 < len(ctx.lines) else ''),
             ))

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -72,8 +71,7 @@ class IfdefDensity(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               'preprocessor conditional adds visual noise: %s'
-               % stripped
+               f'preprocessor conditional adds visual noise: {stripped}'
             ),
             snippet=stripped,
             is_gradient=True,

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=unused-wildcard-import, bad-indentation, wildcard-import
 # pylint: disable=missing-function-docstring, missing-class-docstring
-# pylint: disable=invalid-name, broad-except, consider-using-f-string
+# pylint: disable=invalid-name, broad-except
 
 import os
 import sys
@@ -186,6 +186,7 @@ def parse_diagnostics(file_path: Path, fparses) -> list:
 
       line = max(1, p.line)
       error = p.severity == _parser_mod.ERROR
+      where = f" ({'; '.join(p.where)})" if p.where else ''
 
       out.append(Diagnostic(
          file=str(file_path),
@@ -195,10 +196,7 @@ def parse_diagnostics(file_path: Path, fparses) -> list:
          end_col=1,
          rule='parse',
          severity='error' if error else 'warning',
-         message='[{}] {}{}'.format(
-            p.kind, p.message,
-            ' ({})'.format('; '.join(p.where)) if p.where else ''
-         ),
+         message=f'[{p.kind}] {p.message}{where}',
          score=SCORE_HARD_RULE if error else SCORE_SOFT,
       ))
 
@@ -213,7 +211,7 @@ def python_parse(ctx: CheckContext):
 
    if ctx.py.error:
       fp.add('syntax_error', _parser_mod.ERROR, ctx.py.error_line,
-             'Python cannot parse it: {}'.format(ctx.py.error))
+             f'Python cannot parse it: {ctx.py.error}')
 
    return fp
 
@@ -268,12 +266,12 @@ def _indent_arg(raw: str) -> int:
       val = int(raw)
    except ValueError:
       raise argparse.ArgumentTypeError(
-         "indent must be an integer, got {!r}".format(raw)
+         f"indent must be an integer, got {raw!r}"
       )
 
    if not 1 <= val <= 8:
       raise argparse.ArgumentTypeError(
-         "indent must be between 1 and 8 (got {})".format(val)
+         f"indent must be between 1 and 8 (got {val})"
       )
 
    return val
@@ -336,12 +334,12 @@ def _emit_status(file_display: str, status: str, color_mode: str,
       'SKIP': reporter._DIM + reporter._CYAN,
    }[status]
 
-   label = '[{}]'.format(_STATUS_LABEL[status])
+   label = f'[{_STATUS_LABEL[status]}]'
 
    if use_color:
       label = reporter._BOLD + code + label + reporter._RESET
 
-   stream.write('... {}\n'.format(label))
+   stream.write(f'... {label}\n')
    stream.flush()
 
 
@@ -388,7 +386,7 @@ def cmd_check(args) -> int:
       try:
          parser_obj = make_parser(args, repo_root)
       except _configs.ConfigError as e:
-         sys.stderr.write('error: {}\n'.format(e))
+         sys.stderr.write(f'error: {e}\n')
          return 1
 
    stats = _ParseStats()
@@ -409,7 +407,7 @@ def cmd_check(args) -> int:
 
       if not f.exists():
          sys.stderr.write(
-            "warning: skipping missing file {}\n".format(f)
+            f"warning: skipping missing file {f}\n"
          )
          continue
 
@@ -421,9 +419,7 @@ def cmd_check(args) -> int:
       if file_cfg.ignore:
 
          if show_progress and not args.quiet:
-            sys.stdout.write('Checking {} '.format(
-               _display_path(f, repo_root)
-            ))
+            sys.stdout.write(f'Checking {_display_path(f, repo_root)} ')
             sys.stdout.flush()
             _emit_status(
                _display_path(f, repo_root),
@@ -444,9 +440,7 @@ def cmd_check(args) -> int:
          if args.parse_only:
 
             if show_progress and not args.quiet:
-               sys.stdout.write('Checking {} '.format(
-                  _display_path(f, repo_root)
-               ))
+               sys.stdout.write(f'Checking {_display_path(f, repo_root)} ')
                _emit_status(_display_path(f, repo_root), 'SKIP',
                             args.color, sys.stdout)
 
@@ -461,9 +455,7 @@ def cmd_check(args) -> int:
       need_cm = any(r.needs_comments for r in applicable)
 
       if show_progress and not args.quiet:
-         sys.stdout.write('Checking {} '.format(
-            _display_path(f, repo_root)
-         ))
+         sys.stdout.write(f'Checking {_display_path(f, repo_root)} ')
          sys.stdout.flush()
 
       fparses = None
@@ -490,7 +482,7 @@ def cmd_check(args) -> int:
             diags = _run_rule(r, ctx, tu_ctxs)
          except Exception as e:
             sys.stderr.write(
-               "error: rule '{}' raised on {}: {}\n".format(r.id, f, e)
+               f"error: rule '{r.id}' raised on {f}: {e}\n"
             )
             continue
 
@@ -533,9 +525,7 @@ def cmd_check(args) -> int:
 
             # In quiet mode, only show files that have diagnostics.
             if visible_diags:
-               sys.stdout.write('Checking {} '.format(
-                  _display_path(f, repo_root)
-               ))
+               sys.stdout.write(f'Checking {_display_path(f, repo_root)} ')
                sys.stdout.flush()
                _emit_status(
                   _display_path(f, repo_root),
@@ -645,10 +635,8 @@ def cmd_check(args) -> int:
          use_color = reporter._decide_color(  # pylint: disable=protected-access
             args.color, sys.stdout
          )
-         line = ('total prettiness: {:+.1f} across {} '
-                 'diagnostic(s) in {} file(s)\n').format(
-            total, len(all_diags), len(files)
-         )
+         line = (f'total prettiness: {total:+.1f} across {len(all_diags)} '
+                 f'diagnostic(s) in {len(files)} file(s)\n')
 
          if use_color:
             line = reporter._BOLD + line + reporter._RESET
@@ -742,51 +730,45 @@ class _ParseStats:
          cfgs = 'none (no C or C++ file to parse)'
 
       out.write('\n')
-      out.write('configurations: {}\n'.format(cfgs))
-      out.write('parsed {} C/C++ file(s) with {} parse(s): {} failed\n'.format(
-         self.files, self.parses, self.failed - self.py_failed
-      ))
-      out.write('parsed {} Python file(s): {} failed\n'.format(
-         self.py_files, self.py_failed
-      ))
+      out.write(f'configurations: {cfgs}\n')
+      out.write(f'parsed {self.files} C/C++ file(s) with {self.parses} '
+                f'parse(s): {self.failed - self.py_failed} failed\n')
+      out.write(f'parsed {self.py_files} Python '
+                f'file(s): {self.py_failed} failed\n')
       out.write(
          'branches where libclang differs from the compiler, as '
-         'expected (compiler-specific or on CLANGD): {}\n'.format(
-            self.intended
-         )
+         f'expected (compiler-specific or on CLANGD): {self.intended}\n'
       )
 
       if self.dropped:
          out.write('compiler flags libclang does not know (dropped): '
-                   '{}\n'.format(' '.join(sorted(self.dropped))))
+                   f"{' '.join(sorted(self.dropped))}\n")
 
       reasons = {}
 
       for _, why in self.unparsed:
          reasons[why] = reasons.get(why, 0) + 1
 
-      out.write('not parsed by design: {} file(s){}\n'.format(
-         len(self.unparsed),
-         ''.join('\n   {} -- {}'.format(n, why)
-                 for why, n in sorted(reasons.items()))
-      ))
+      details = ''.join(f'\n   {n} -- {why}'
+                        for why, n in sorted(reasons.items()))
+
+      out.write(f'not parsed by design: {len(self.unparsed)} file(s)'
+                f'{details}\n')
       out.write(
-         'branches only assembly files compile: {}\n'.format(
-            len(self.asm_only)
-         )
+         f'branches only assembly files compile: {len(self.asm_only)}\n'
       )
+      hint = '' if verbose else ' -- list them with -v'
       out.write(
-         'branches no configuration compiles: {} ({} with code){}\n'
-         .format(len(self.dead), len(dead_code),
-                 '' if verbose else ' -- list them with -v')
+         f'branches no configuration compiles: {len(self.dead)} '
+         f'({len(dead_code)} with code){hint}\n'
       )
 
       if verbose:
          for p, r in self.dead:
-            out.write('   {}:{}: {}{}\n'.format(
-               _parser_mod._short(p), r.id,  # pylint: disable=protected-access
-               ' '.join(r.conditions), '' if r.code else ' (no code)'
-            ))
+            short = _parser_mod._short(p) # pylint: disable=protected-access
+            conds = ' '.join(r.conditions)
+            code = '' if r.code else ' (no code)'
+            out.write(f'   {short}:{r.id}: {conds}{code}\n')
 
 
 def _severity_tag(r) -> str:
@@ -837,9 +819,8 @@ def cmd_list_rules(args) -> int:  # pylint: disable=unused-argument
       if not buckets[t]:
          continue
 
-      sys.stdout.write('\n=== {} -- {} rule(s) ===\n'.format(
-         _TIER_LABEL[t], len(buckets[t])
-      ))
+      sys.stdout.write(f'\n=== {_TIER_LABEL[t]} -- '
+                       f'{len(buckets[t])} rule(s) ===\n')
 
       for r in buckets[t]:
          desc = r.description.split('\n')[0]
@@ -848,9 +829,7 @@ def cmd_list_rules(args) -> int:  # pylint: disable=unused-argument
             desc = desc[:67] + '...'
 
          sys.stdout.write(
-            "  {:45} [{}] (score {:+.1f}) {}\n".format(
-               r.id, r.layers, r.default_score, desc
-            )
+            f"  {r.id:45} [{r.layers}] (score {r.default_score:+.1f}) {desc}\n"
          )
 
    sys.stdout.write('\n')
@@ -862,18 +841,16 @@ def cmd_explain(args) -> int:
    r = RULES_BY_ID.get(args.rule_id)
 
    if r is None:
-      sys.stderr.write("error: no such rule: {}\n".format(args.rule_id))
+      sys.stderr.write(f"error: no such rule: {args.rule_id}\n")
       return 1
 
-   sys.stdout.write("rule:      {}\n".format(r.id))
-   sys.stdout.write("class:     {} ({} severity)\n".format(
-      _severity_tag(r), r.severity
-   ))
+   sys.stdout.write(f"rule:      {r.id}\n")
+   sys.stdout.write(f"class:     {_severity_tag(r)} ({r.severity} severity)\n")
    sys.stdout.write(
-      "score:     {:+.1f} (default per-diagnostic "
-      "prettiness penalty)\n".format(r.default_score)
+      f"score:     {r.default_score:+.1f} (default per-diagnostic "
+      "prettiness penalty)\n"
    )
-   sys.stdout.write("layers:    {}\n".format(r.layers))
+   sys.stdout.write(f"layers:    {r.layers}\n")
    sys.stdout.write("\n")
    sys.stdout.write(r.explain())
    sys.stdout.write("\n")
@@ -974,7 +951,7 @@ def _run_tests_with_coverage(verbose: bool, failfast: bool) -> int:
    )
 
    sys.stdout.write(
-      "\nHTML coverage report: {}/index.html\n".format(_HTMLCOV_DIR)
+      f"\nHTML coverage report: {_HTMLCOV_DIR}/index.html\n"
    )
    return 0
 

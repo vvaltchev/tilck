@@ -30,12 +30,12 @@ class ConvertFailure(Exception):
 
 class Pnm2TextFailure(Exception):
    def __init__(self, ret):
-      super(Pnm2TextFailure, self).__init__("Return code: {}".format(ret))
+      super(Pnm2TextFailure, self).__init__(f"Return code: {ret}")
 
 class IntTestScreenTextCheckFailure(Exception):
    def __init__(self, screen_text, searched_text):
       super(IntTestScreenTextCheckFailure, self).__init__(
-         "IntTestScreenTextCheckFailure: '{}' not found".format(searched_text)
+         f"IntTestScreenTextCheckFailure: '{searched_text}' not found"
       )
       self.screen_text = screen_text
 

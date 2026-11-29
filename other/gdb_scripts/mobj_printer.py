@@ -72,7 +72,7 @@ class printer_wait_obj:
          tidval = wobj['__data']
 
          if tidval < -1:
-            tidval = "<any child with pgid = {}>".format(-tidval)
+            tidval = f"<any child with pgid = {-tidval}>"
          elif tidval == -1:
             tidval = "<any child>"
          elif tidval == 0:

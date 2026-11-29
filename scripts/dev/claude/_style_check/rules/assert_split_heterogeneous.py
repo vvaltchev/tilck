@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -130,10 +129,9 @@ class AssertSplitHeterogeneous(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               'ASSERT with {} `&&`-conjoined clauses -- on failure '
-               'you cannot tell which clause fired; split into one '
-               'ASSERT per clause'
-            ).format(and_count + 1),
+               f'ASSERT with {and_count + 1} `&&`-conjoined clauses -- on '
+               'failure you cannot tell which clause '
+               'fired; split into one ASSERT per clause'),
             snippet=line_text.strip(),
          ))
 

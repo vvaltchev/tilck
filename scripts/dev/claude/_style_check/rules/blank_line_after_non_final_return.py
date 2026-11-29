@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -84,6 +83,7 @@ class BlankLineAfterNonFinalReturn(Rule):
 
          line_no = i + 1                # 1-based line number of return
          ret_line_text = ctx.lines[i] if i < len(ctx.lines) else ''
+         shown = next_line[:40] + ('...' if len(next_line) > 40 else '')
 
          out.append(Diagnostic(
             file=str(ctx.file_path),
@@ -93,11 +93,8 @@ class BlankLineAfterNonFinalReturn(Rule):
             end_col=len(ret_line_text) + 1,
             rule=self.id,
             severity=self.severity,
-            message=('return statement on line {} not followed by a '
-                     'blank line (next line: `{}`)').format(
-               line_no,
-               next_line[:40] + ('...' if len(next_line) > 40 else '')
-            ),
+            message=(f'return statement on line {line_no} not followed by a '
+                     f'blank line (next line: `{shown}`)'),
             snippet=ret_line_text.strip(),
             fixes=[Fix(line_no, line_no,
                         [ret_line_text.rstrip(), ''],

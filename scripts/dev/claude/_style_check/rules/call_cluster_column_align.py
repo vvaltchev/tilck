@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -200,11 +199,10 @@ class CallClusterColumnAlign(Rule):
                rule=self.id,
                severity=self.severity,
                message=(
-                  'last arg starts at column {} but the cluster '
-                  'majority starts at column {} ({}/{} lines) -- '
-                  'realign for visual consistency'
-               ).format(col + 1, majority_col + 1,
-                        majority_n, len(cluster)),
+                  f'last arg starts at column {col + 1} but the cluster '
+                  f'majority starts at column {majority_col + 1} '
+                  f'({majority_n}/{len(cluster)} lines) '
+                  '-- realign for visual consistency'),
                snippet=line_text.rstrip(),
                fixes=fixes,
                is_gradient=True,

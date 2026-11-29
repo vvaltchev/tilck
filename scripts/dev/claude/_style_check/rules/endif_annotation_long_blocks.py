@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -42,11 +41,10 @@ class EndifAnnotationLongBlocks(Rule):
 
    id = 'endif_annotation_long_blocks'
    description = (
-      'Long `#endif` blocks (span >= {} lines) require a trailing '
-      'annotation: `#endif /* COND */` (preferred) or `#endif '
-      '// COND` (also acceptable). Shorter blocks: annotation '
-      'optional. Q38 hard rule (length-based escalation).'
-   ).format(LONG_BLOCK_LINES)
+      f'Long `#endif` blocks (span >= {LONG_BLOCK_LINES} lines) require a '
+      'trailing annotation: `#endif /* COND */` (preferred) or `#endif // '
+      'COND` (also acceptable). Shorter blocks: annotation '
+      'optional. Q38 hard rule (length-based escalation).')
    layers = LAYER_RAW_TEXT
    severity = SEVERITY_WARNING
    default_score = SCORE_MEDIUM_PREF
@@ -85,14 +83,14 @@ class EndifAnnotationLongBlocks(Rule):
             continue   # annotation present -- compliant
 
          if trailing == '':
-            problem = 'bare `#endif` for a {}-line block'.format(span)
+            problem = f'bare `#endif` for a {span}-line block'
          else:
-            problem = ('`#endif` trailing content `{}` is not a valid '
-                       'annotation').format(trailing[:30])
+            problem = (f'`#endif` trailing content `{trailing[:30]}` '
+                       'is not a valid annotation')
 
          leading = line[:len(line) - len(line.lstrip())]
          tag = cond or 'CONDITION'
-         fixed_line = '{}#endif /* {} */'.format(leading, tag)
+         fixed_line = f'{leading}#endif /* {tag} */'
 
          out.append(Diagnostic(
             file=str(ctx.file_path),
@@ -102,10 +100,8 @@ class EndifAnnotationLongBlocks(Rule):
             end_col=len(line) + 1,
             rule=self.id,
             severity=self.severity,
-            message=('{} -- annotate with `/* {} */` or `// {}` '
-                     'to make the block end traceable').format(
-               problem, tag, tag
-            ),
+            message=(f'{problem} -- annotate with `/* {tag} */` or `// {tag}` '
+                     'to make the block end traceable'),
             snippet=line.rstrip(),
             fixes=[Fix(i, i, [fixed_line])],
          ))

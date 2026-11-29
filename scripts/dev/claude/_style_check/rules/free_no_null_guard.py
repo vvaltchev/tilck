@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -98,11 +97,10 @@ class FreeNoNullGuard(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               'guarded `{}({})` -- this codebase\'s free-style '
-               'functions accept NULL; drop the `if (...)` wrapper'
-            ).format(fn, var),
+               f'guarded `{fn}({var})` -- this codebase\'s free-style '
+               'functions accept NULL; drop the `if (...)` wrapper'),
             snippet=line_text.strip(),
-            suggestion='{}({});'.format(fn, var),
+            suggestion=f'{fn}({var});',
             fixes=fixes,
          ))
 

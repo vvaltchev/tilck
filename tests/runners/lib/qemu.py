@@ -76,7 +76,7 @@ def keys_for_string(s):
          j = s.find("}", i)
 
          if j < 0:
-            raise ValueError("Unterminated {{ in {!r}".format(s))
+            raise ValueError(f"Unterminated {{ in {s!r}")
 
          keys.append(s[i+1:j].split("-"))
          i = j + 1

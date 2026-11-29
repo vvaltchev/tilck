@@ -3,7 +3,6 @@
 # pylint: disable=unused-wildcard-import, bad-indentation, wildcard-import
 # pylint: disable=missing-function-docstring, wrong-import-position
 # pylint: disable=invalid-name, raise-missing-from, missing-class-docstring
-# pylint: disable=consider-using-f-string
 
 import os
 import re
@@ -118,10 +117,10 @@ def arg_type_test(s):
    tt = list(filter(lambda x: x.startswith(s), TEST_TYPES))
 
    if len(tt) == 0:
-      raise argparse.ArgumentTypeError("No such test type: '{}'".format(s))
+      raise argparse.ArgumentTypeError(f"No such test type: '{s}'")
 
    if len(tt) > 1:
-      raise argparse.ArgumentTypeError("Ambiguous test type: '{}'".format(s))
+      raise argparse.ArgumentTypeError(f"Ambiguous test type: '{s}'")
 
    return tt[0]
 
@@ -141,9 +140,9 @@ def arg_type_timeout(s):
 
    except:
 
+      names = ", ".join(list(TIMEOUTS.keys()) + INF_STR_TIMEOUTS)
       raise argparse.ArgumentTypeError(
-         "Timeout must be an integer or one of: {}"
-            .format(", ".join(list(TIMEOUTS.keys()) + INF_STR_TIMEOUTS))
+         f"Timeout must be an integer or one of: {names}"
       )
 
 def load_all_tests():
@@ -330,7 +329,7 @@ def internal_single_test_runner_thread(test_type: str,
                                        show_output: bool):
 
    raw_print(
-      "[ RUNNING ] {}: '{}' [timeout: {}]".format(test_type, test, timeout)
+      f"[ RUNNING ] {test_type}: '{test}' [timeout: {timeout}]"
    )
 
    cmdline = [
@@ -372,7 +371,7 @@ def internal_single_test_runner_thread(test_type: str,
 
    if p.returncode == Fail.success.value:
 
-      raw_print("[ PASSED  ] after {:.2f} seconds\n".format(elapsed))
+      raw_print(f"[ PASSED  ] after {elapsed:.2f} seconds\n")
 
    else:
 
@@ -381,8 +380,8 @@ def internal_single_test_runner_thread(test_type: str,
          direct_print(bin_output)
 
       raw_print(
-         "[ FAILED  ] after {:.2f} seconds with: {}\n"
-            .format(elapsed, get_fail_by_code(p.returncode))
+         f"[ FAILED  ] after {elapsed:.2f} seconds "
+         f"with: {get_fail_by_code(p.returncode)}\n"
       )
 
    return p.returncode
@@ -470,7 +469,7 @@ def list_tests(reg: str, max_timeout: int, test_type: str):
             tval = x[1]
 
             if tval != MANUAL_TEST_TIMEOUT:
-               t = "{}".format(tval)
+               t = f"{tval}"
             else:
                t = "<manual>"
 
@@ -531,7 +530,7 @@ def run_test(test_type: str,
 def coverage_run_tool(tool: str, *tool_args: str):
 
    if not os.path.isfile(tool):
-      raw_print("[coverage] ERROR: tool not found: {}".format(tool))
+      raw_print(f"[coverage] ERROR: tool not found: {tool}")
       return False
 
    p = subprocess.run([tool, *tool_args], stdin=subprocess.DEVNULL)
@@ -590,7 +589,7 @@ def generate_coverage_html():
    if not coverage_run_tool(GEN_KCOV_REPORT, '--gen'):
       sys.exit(Fail.gcov_error.value)
 
-   raw_print("[coverage] HTML report: {}/index.html".format(COVERAGE_HTML_DIR))
+   raw_print(f"[coverage] HTML report: {COVERAGE_HTML_DIR}/index.html")
 
 def run_all_tests(max_timeout: int,
                   show_output: bool,
@@ -621,22 +620,20 @@ def run_all_tests(max_timeout: int,
                   found.append(x)
 
          if not found:
-            raw_print("ERROR: No tests matching the '{}' regex.".format(reg))
+            raw_print(f"ERROR: No tests matching the '{reg}' regex.")
          else:
             raw_print(
                "ERROR: No tests matching "
-               "the '{}' regex having timeout <= {}"
-                  .format(reg, max_timeout)
+               f"the '{reg}' regex having timeout <= {max_timeout}"
             )
             raw_print(
-               "Tests matching the regex with timeout > {}:"
-                  .format(max_timeout)
+               f"Tests matching the regex with timeout > {max_timeout}:"
             )
             for x in found:
                if x[1] != MANUAL_TEST_TIMEOUT:
-                  raw_print("  {} [timeout: {}s]".format(x[0].ljust(20), x[1]))
+                  raw_print(f"  {x[0].ljust(20)} [timeout: {x[1]}s]")
                else:
-                  raw_print("  {} [manual test]".format(x[0].ljust(20)))
+                  raw_print(f"  {x[0].ljust(20)} [manual test]")
 
          sys.exit(Fail.no_tests_matching.value)
 
@@ -646,10 +643,8 @@ def dump_test_stats():
 
    for tt in TEST_TYPES:
       if tests_to_run[tt]:
-         raw_print("{} passed: {}/{}"
-                     .format(tt_pretty_names[tt],
-                             tests_passed[tt],
-                             tests_to_run[tt]))
+         raw_print(f"{tt_pretty_names[tt]} passed: "
+                   f"{tests_passed[tt]}/{tests_to_run[tt]}")
 
 def parse_args():
 
@@ -681,7 +676,7 @@ def parse_args():
       help="Run all the tests of each type in a single VM boot. "
              "Combine with -f to limit the single boot to the "
              "filter-matched tests (capped at "
-             "{} matches per type).".format(COMPACT_FILTER_MAX),
+             f"{COMPACT_FILTER_MAX} matches per type).",
    )
 
    parser.add_argument(
@@ -722,7 +717,7 @@ def parse_args():
       type=arg_type_timeout,
       default=TIMEOUTS['med'],
       help="Run only tests having timeout <= MAX_TIMEOUT "
-             "(default: {})".format(TIMEOUTS['med'])
+             f"(default: {TIMEOUTS['med']})"
    )
 
    parser.add_argument(
@@ -743,10 +738,10 @@ def list_timeouts():
 
    for tname, tval in TIMEOUTS.items():
       if tname != 'manual':
-         raw_print("{:8}: {:3} seconds".format(tname, tval))
+         raw_print(f"{tname:8}: {tval:3} seconds")
 
    for s in INF_STR_TIMEOUTS:
-      raw_print("{:8}: <no timeout>".format(s))
+      raw_print(f"{s:8}: <no timeout>")
 
 COMPACT_FILTER_MAX = 50
 
@@ -829,9 +824,9 @@ def compact_pack_tests(args):
       # does not apply to it.
       if tt != 'unit' and len(matches) > COMPACT_FILTER_MAX:
          raw_print(
-            "ERROR: -f '{}' matched {} {} tests; max in compact mode is {}. "
-            "Refusing to run -- narrow the filter or drop -c."
-               .format(reg, len(matches), tt, COMPACT_FILTER_MAX)
+            f"ERROR: -f '{reg}' matched {len(matches)} {tt} tests; max in "
+            f"compact mode is {COMPACT_FILTER_MAX}. Refusing "
+            "to run -- narrow the filter or drop -c."
          )
          sys.exit(Fail.no_tests_matching.value)
 
@@ -907,8 +902,7 @@ def main():
 
    if args.coverage:
       raw_print("")
-      raw_print("[coverage] merged coverage.info: {}/coverage.info"
-                   .format(BUILD_DIR))
+      raw_print(f"[coverage] merged coverage.info: {BUILD_DIR}/coverage.info")
       if args.html:
          generate_coverage_html()
 

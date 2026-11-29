@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -152,10 +151,9 @@ class AlignMultilineOperators(Rule):
                   rule=self.id,
                   severity=self.severity,
                   message=(
-                     'operator `{}` at column {}; other operators '
-                     'at same nesting level are at column {} -- '
-                     'pad with spaces to align'
-                  ).format(op, col, target_col),
+                     f'operator `{op}` at column {col}; other operators '
+                     f'at same nesting level are at column {target_col} -- '
+                     'pad with spaces to align'),
                   snippet=line_text,
                   fixes=[Fix(line_no, line_no, [fixed_line])],
                ))

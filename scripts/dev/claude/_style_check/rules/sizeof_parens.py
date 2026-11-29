@@ -61,13 +61,13 @@ class SizeofParens(Rule):
          if arg_match and line_text:
             arg_text = arg_match.group(1)
             old_expr = arg_match.group(0)  # "sizeof  arg"
-            new_expr = 'sizeof({})'.format(arg_text)
+            new_expr = f'sizeof({arg_text})'
             fixed_line = line_text.replace(old_expr, new_expr, 1)
 
             if fixed_line != line_text:
                fixes.append(Fix(line, line,
                                 [fixed_line.rstrip()],
-                                'add parens: sizeof({})'.format(arg_text)))
+                                f'add parens: sizeof({arg_text})'))
 
          out.append(Diagnostic(
             file=str(ctx.file_path),

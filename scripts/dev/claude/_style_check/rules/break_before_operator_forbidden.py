@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -90,9 +89,9 @@ class BreakBeforeOperatorForbidden(Rule):
             end_col=col + len(op),
             rule=self.id,
             severity=self.severity,
-            message=('operator `{}` starts a continuation line; the '
+            message=(f'operator `{op}` starts a continuation line; the '
                      'break must be AFTER the operator (operator at '
-                     'end of previous line)').format(op),
+                     'end of previous line)'),
             snippet=line_text,
          ))
 

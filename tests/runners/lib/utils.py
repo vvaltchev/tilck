@@ -82,7 +82,7 @@ def check_cmake_config(config):
       val, exp = is_cmake_opt_enabled(pair[0]), pair[1]
 
       if val != exp:
-         msg_print("INVALID CONFIG: expected {} to be `{}`".format(k, exp))
+         msg_print(f"INVALID CONFIG: expected {k} to be `{exp}`")
 
          if no_failures():
             set_once_fail_reason(Fail.invalid_build_config)
@@ -111,9 +111,9 @@ def run_gen_coverage_report_tool(gen_cov_tool):
    except Exception as e:
 
       msg_print(
-         "{} generated the exception: {}".format(gen_cov_tool, str(e))
+         f"{gen_cov_tool} generated the exception: {str(e)}"
       )
-      msg_print("Output of {} --acc:".format(gen_cov_tool))
+      msg_print(f"Output of {gen_cov_tool} --acc:")
       direct_print(getattr(e, 'output', '<no output>'))
       msg_print("--- end output ---")
       return False
@@ -134,10 +134,10 @@ def write_gcda_file(file, b64data):
    except Exception as e:
       msg_print("")
       msg_print(
-         "While writing gcda file '{}', "
-         "got exception: {}".format(file, str(e))
+         f"While writing gcda file '{file}', "
+         f"got exception: {str(e)}"
       )
-      raw_print("b64data:\n<<{}>>\n".format(b64data))
+      raw_print(f"b64data:\n<<{b64data}>>\n")
       set_once_fail_reason(Fail.gcov_error)
       return False
 

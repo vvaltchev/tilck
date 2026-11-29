@@ -3,7 +3,6 @@
 # pylint: disable=unused-wildcard-import, bad-indentation, wildcard-import
 # pylint: disable=missing-function-docstring, wrong-import-position
 # pylint: disable=invalid-name, raise-missing-from, missing-class-docstring
-# pylint: disable=consider-using-f-string
 
 import sys
 import argparse
@@ -60,7 +59,7 @@ def arg_type_timeout(s):
 def print_timeout_msg(timeout):
    msg_print(
       "gtests is alive after the timeout "
-      "of {} seconds. KILLING IT.".format(timeout)
+      f"of {timeout} seconds. KILLING IT."
    )
 
 def main():
@@ -113,7 +112,7 @@ def main():
    if any('DISABLED_' in n for n in names):
       cmd.append('--gtest_also_run_disabled_tests')
 
-   raw_print("Running gtests: {}".format(' '.join(cmd)))
+   raw_print(f"Running gtests: {' '.join(cmd)}")
    raw_print('-' * 80)
 
    try:

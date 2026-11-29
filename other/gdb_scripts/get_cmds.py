@@ -32,7 +32,7 @@ class cmd_get_task(gdb.Command):
          print("No such task")
          return
 
-      gdb.execute("print *(struct task *){}".format(int(task)))
+      gdb.execute(f"print *(struct task *){int(task)}")
 
 class cmd_get_proc(gdb.Command):
 
@@ -61,7 +61,7 @@ class cmd_get_proc(gdb.Command):
          print("No such process")
          return
 
-      gdb.execute("print *(struct process *){}".format(int(proc)))
+      gdb.execute(f"print *(struct process *){int(proc)}")
 
 class cmd_get_handle2(gdb.Command):
 
@@ -100,7 +100,7 @@ class cmd_get_handle2(gdb.Command):
          print("No such handle")
          return
 
-      gdb.execute("print *(struct fs_handle_base *){}".format(int(handle)))
+      gdb.execute(f"print *(struct fs_handle_base *){int(handle)}")
 
 class cmd_get_handle(gdb.Command):
 
@@ -130,7 +130,7 @@ class cmd_get_handle(gdb.Command):
          print("No such handle")
          return
 
-      gdb.execute("print *(struct fs_handle_base *){}".format(int(handle)))
+      gdb.execute(f"print *(struct fs_handle_base *){int(handle)}")
 
 class cmd_get_curr(gdb.Command):
 

@@ -10,7 +10,7 @@ class ConstError(TypeError):
       self.name = name
 
    def __str__(self):
-      return "Cannot re-bind '{}'".format(self.name)
+      return f"Cannot re-bind '{self.name}'"
 
 class Const:
 

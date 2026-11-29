@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -141,10 +140,8 @@ class IncludeOrder(Rule):
             end_col=len(raw) + 1,
             rule=self.id,
             severity=self.severity,
-            message=('tilck_gen_headers/ include `{}` must be the '
-                     'FIRST #include; got `{}` first instead').format(
-               path, includes[0][1]
-            ),
+            message=(f'tilck_gen_headers/ include `{path}` must be the '
+                     f'FIRST #include; got `{includes[0][1]}` first instead'),
             snippet=raw.strip(),
          ))
 
@@ -169,11 +166,9 @@ class IncludeOrder(Rule):
                end_col=len(raw) + 1,
                rule=self.id,
                severity=self.severity,
-               message=('#include `{}` (subtree `{}`) appears after a '
-                        'different subtree -- includes must be grouped '
-                        'by subtree, not interleaved').format(
-                  path, subtree
-               ),
+               message=(f'#include `{path}` (subtree `{subtree}`) appears '
+                        'after a different subtree -- includes must '
+                        'be grouped by subtree, not interleaved'),
                snippet=raw.strip(),
             ))
 

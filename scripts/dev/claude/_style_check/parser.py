@@ -319,16 +319,15 @@ class Parser:
          if failed:
             e, v = failed[0]
             out.add('compiler_failed', ERROR, 0,
-                    'the compiler cannot compile it: {}'.format(v.error),
+                    f'the compiler cannot compile it: {v.error}',
                     _describe(e, self.configs))
          elif asm_taken:
             out.asm_only = regions
          else:
+            names = ', '.join(c.name for c in self.configs) or '(none)'
             out.add('not_compiled', ERROR, 0,
-                    'no configuration compiles it: none of {} compiles it '
-                    'or a file that includes it'.format(
-                       ', '.join(c.name for c in self.configs) or '(none)'
-                    ))
+                    f'no configuration compiles it: none of {names} compiles '
+                    'it or a file that includes it')
 
          return out
 
@@ -407,17 +406,18 @@ class Parser:
 
             f = d.location.file
             in_file = f is not None and os.path.realpath(f.name) == path
-            loc = '{}:{}'.format(_short(f.name), d.location.line) if f \
+            loc = f'{_short(f.name)}:{d.location.line}' if f \
                else 'no location'
 
             out.add('clang_error', ERROR, d.location.line if in_file else 0,
-                    'libclang: {} [{}]'.format(d.spelling, loc), where)
+                    f'libclang: {d.spelling} [{loc}]', where)
 
          shown += 1
 
       if shown > self.MAX_ERRORS_SHOWN:
-         out.add('clang_error', ERROR, 0, '... and {} more libclang errors'
-                 .format(shown - self.MAX_ERRORS_SHOWN), where)
+         more = shown - self.MAX_ERRORS_SHOWN
+         out.add('clang_error', ERROR, 0,
+                 f'... and {more} more libclang errors', where)
 
       gcc = v.active[path]
       clang = self.clang_active(e, tu, path)
@@ -433,15 +433,15 @@ class Parser:
                else ('libclang', 'the compiler')
 
             out.add('divergence', ERROR, rid,
-                    '{} takes the branch at line {} (`{}`), {} does not'
-                    .format(who, rid, cond, other), where)
+                    f'{who} takes the branch at line {rid} '
+                    f'(`{cond}`), {other} does not', where)
 
          elif rid in gcc and r.code:
 
             out.add('compiler_only_code', WARNING, rid,
-                    'only the compiler takes the branch at line {} (`{}`): '
-                    'libclang, being clang, cannot parse its code as the '
-                    'compiler does'.format(rid, cond), where)
+                    f'only the compiler takes the branch at line {rid} '
+                    f'(`{cond}`): libclang, being clang, cannot '
+                    'parse its code as the compiler does', where)
 
          else:
             out.intended.append((r, e))
@@ -471,19 +471,19 @@ class Parser:
 
          if k not in seen:
             seen.add(k)
+            kind_id = c._kind_id # pylint: disable=protected-access
             out.add('unknown_kind', WARNING, c.location.line,
-                    'the clang bindings do not know cursor kind {} ({}); '
-                    'rules cannot see it -- newer bindings would'
-                    .format(c._kind_id, k))  # pylint: disable=protected-access
+                    f'the clang bindings do not know cursor kind {kind_id} '
+                    f'({k}); rules cannot see it -- newer bindings would')
 
 
 # Conditions that ask which compiler is reading the code. libclang is
 # clang, and answers them as clang: such branches may differ from the
 # compiler's. So may the ones on the tooling macro, by definition.
 _COMPILER_SPECIFIC_RE = re.compile(
-   r'\b(?:{}|__clang\w*__|__GNUC\w*__|__has_(?:builtin|attribute|feature|'
-   r'extension|cpp_attribute|c_attribute|declspec_attribute))\b'
-   .format(_configs.TOOLING_MACRO)
+   rf'\b(?:{_configs.TOOLING_MACRO}|__clang\w*__|__GNUC\w*__|__has_(?:builtin|'
+   r'attribute|feature|extension|cpp_attribute|c_attribute|'
+   r'declspec_attribute))\b'
 )
 
 
@@ -509,7 +509,7 @@ def _describe(e, configs) -> str:
    except ValueError:
       sub = e.directory
 
-   return '{}: {} in {}'.format(e.config, _short(e.file), sub)
+   return f'{e.config}: {_short(e.file)} in {sub}'
 
 
 @functools.lru_cache(maxsize=None)

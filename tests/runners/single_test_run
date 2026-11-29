@@ -3,7 +3,7 @@
 # pylint: disable=unused-wildcard-import, bad-indentation, wildcard-import
 # pylint: disable=missing-function-docstring, wrong-import-position
 # pylint: disable=invalid-name, raise-missing-from, missing-class-docstring
-# pylint: disable=consider-using-f-string, global-statement
+# pylint: disable=global-statement
 
 import re
 import sys
@@ -122,9 +122,9 @@ def handle_tilck_shell_str():
       cmd += "-dcov "
 
    if g_params.type == 'shellcmd':
-      cmd += "-c {}".format(g_params.name)
+      cmd += f"-c {g_params.name}"
    else:
-      cmd += "-c selftest {}".format(g_params.name)
+      cmd += f"-c selftest {g_params.name}"
 
    cmd += "; exit\n"
    g_process.stdin.write(cmd.encode('utf-8'))
@@ -272,12 +272,12 @@ def run_the_vm():
    if g_params.type == 'shellcmd':
 
       raw_print(
-         "Running the VM with shell command '{}'...".format(g_params.name)
+         f"Running the VM with shell command '{g_params.name}'..."
       )
 
    elif g_params.type == 'selftest':
 
-      raw_print("Running the VM with selftest '{}'...".format(g_params.name))
+      raw_print(f"Running the VM with selftest '{g_params.name}'...")
 
    else:
       sys.exit(Fail.invalid_args.value)
@@ -335,7 +335,7 @@ def run_the_vm():
          e = curr_time - checkpoint_time
 
          if e >= 1.0:
-            msg_print("WARNING: got nothing in {:.2f} sec".format(e))
+            msg_print(f"WARNING: got nothing in {e:.2f} sec")
             checkpoint_time = curr_time
 
 
@@ -346,7 +346,7 @@ def run_the_vm():
       if not read_anything:
          elapsed = time.time() - checkpoint_time
          read_anything = True
-         msg_print("First output after {:.2f} s".format(elapsed))
+         msg_print(f"First output after {elapsed:.2f} s")
 
       checkpoint_time = time.time()
       text = incomplete_line + text.decode('latin-1')
@@ -464,7 +464,7 @@ def main():
    if no_failures() and g_shell_exit_code != 0:
 
       if g_shell_exit_code is not None:
-         msg_print("Shell exited with code {}.".format(g_shell_exit_code))
+         msg_print(f"Shell exited with code {g_shell_exit_code}.")
          set_once_fail_reason(Fail.shell_no_zero_exit)
       else:
          msg_print("UNKNOWN shell exit code")

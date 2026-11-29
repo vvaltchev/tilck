@@ -26,7 +26,7 @@ class printer_user_mapping:
          if handle_n:
             handle_str = str(handle_n)
          else:
-            handle_str = "<unknown handle at: {}>".format(bu.fixhex32(int(h)))
+            handle_str = f"<unknown handle at: {bu.fixhex32(int(h))}>"
 
       return [
          ("pid       ", pi['pid']),
@@ -59,7 +59,7 @@ class printer_mappings_info:
       )
 
       for i, e in enumerate(mappings):
-         res.append(("[{}]".format(i), e.dereference()))
+         res.append((f"[{i}]", e.dereference()))
 
       return res
 

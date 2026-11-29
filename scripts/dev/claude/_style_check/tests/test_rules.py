@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 import unittest
@@ -747,9 +746,7 @@ class TestRulesNoFalsePositives(unittest.TestCase):
       diags = _run_rule(r, FIXTURES / fixture_name, self.parser)
       self.assertEqual(
          diags, [],
-         '{} fired on compliant fixture {}: {}'.format(
-            rule_id, fixture_name, diags
-         )
+         f'{rule_id} fired on compliant fixture {fixture_name}: {diags}'
       )
 
    def test_good_multiline_call_style(self):
@@ -1103,9 +1100,7 @@ class TestRulesGracefulWithoutTU(unittest.TestCase):
          diags = r.check(ctx)
          self.assertEqual(
             diags, [],
-            '{} did not gracefully early-return on tu=None: {}'.format(
-               r.id, diags
-            )
+            f'{r.id} did not gracefully early-return on tu=None: {diags}'
          )
 
 
@@ -1305,9 +1300,8 @@ class TestStyleConfig(unittest.TestCase):
          self.assertFalse(cfg.parse)
          self.assertIn('NoSuchOS', cfg.no_parse_reason)
 
-         f.write_text('/* style_check: hosts NoSuchOS, {} */\n'.format(
-            platform.system()
-         ))
+         f.write_text('/* style_check: hosts NoSuchOS, '
+                      f'{platform.system()} */\n')
          self.assertTrue(self._config.resolve_config(f, Path(td)).parse)
 
    def test_resolve_walks_up_and_merges(self):
@@ -1402,8 +1396,6 @@ class TestKindAccess(unittest.TestCase):
             for m in re.finditer(r'(\w+)\.kind\b', line):
 
                if m.group(1) not in self.ALLOWED:
-                  offenders.append('{}:{}: {}'.format(
-                     f.name, n, line.strip()
-                  ))
+                  offenders.append(f'{f.name}:{n}: {line.strip()}')
 
       self.assertEqual(offenders, [])

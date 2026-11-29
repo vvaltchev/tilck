@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -155,9 +154,8 @@ class AdjacentMultilineCalls(Rule):
          if mixed:
             msg = (
                'adjacent multi-line calls use different styles '
-               '(style {} then style {}) with no blank line -- '
-               'use the same style and add a blank separator'
-            ).format(style_a, style_b)
+               f'(style {style_a} then style {style_b}) with no blank line -- '
+               'use the same style and add a blank separator')
          else:
             msg = (
                'adjacent multi-line calls (both style 1) with '

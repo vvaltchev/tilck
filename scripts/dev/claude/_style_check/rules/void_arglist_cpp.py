@@ -131,9 +131,8 @@ class VoidArglistCpp(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               '`{}(void)` is unnecessary in C++; '
-               'use `{}()` instead'
-            ).format(ident, ident),
+               f'`{ident}(void)` is unnecessary in C++; '
+               f'use `{ident}()` instead'),
             snippet=line_text.strip(),
             fixes=fixes,
          ))

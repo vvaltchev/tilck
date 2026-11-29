@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 from pathlib import Path
 from typing import List
@@ -111,9 +111,9 @@ class PerCaseBracesWhenLocals(Rule):
             end_col=loc.column + 4,
             rule=self.id,
             severity=self.severity,
-            message=('case at line {} has a local declaration in its '
+            message=(f'case at line {loc.line} has a local declaration in its '
                      'body but is not braced -- wrap the case body in '
-                     '`{{ ... }}`').format(loc.line),
+                     '`{ ... }`'),
             snippet=line_text.strip(),
          ))
 

@@ -14,7 +14,7 @@ def help():
    print()
 
 def not_a_directory_error(d):
-   print("{} is not a directory".format(d))
+   print(f"{d} is not a directory")
 
 def get_object_files_dict(d, ex_dirs):
 
@@ -87,25 +87,25 @@ def main():
    for p in darr:
       bsz, asz = p[1]
       if bsz and asz:
-         print("{:<110}  {:>10}".format(p[0], asz - bsz))
+         print(f"{p[0]:<110}  {asz - bsz:>10}")
 
    print()
-   print("Files existing only in the <before> directory: {}".format(dir1))
+   print(f"Files existing only in the <before> directory: {dir1}")
    print("-" * 100)
 
    for p in darr:
       bsz, asz = p[1]
       if bsz and not asz:
-         print("{:<110}  {:>10}".format(p[0], bsz))
+         print(f"{p[0]:<110}  {bsz:>10}")
 
    print()
-   print("Files existing only in the <after> directory: {}".format(dir2))
+   print(f"Files existing only in the <after> directory: {dir2}")
    print("-" * 100)
 
    for p in darr:
       bsz, asz = p[1]
       if not bsz and asz:
-         print("{:<110}  {:>10}".format(p[0], asz))
+         print(f"{p[0]:<110}  {asz:>10}")
 
 
 if __name__ == '__main__':

@@ -39,23 +39,22 @@ class PyHangingBracket(PyRule):
             if col != want:
                out.append(self.diag(
                   ctx, ln, col + 1,
-                  'element at column {}, expected {} (one level past the '
-                  'line the `{}` opens on)'.format(col + 1, want + 1, b.char)
+                  f'element at column {col + 1}, expected {want + 1} '
+                  f'(one level past the line the `{b.char}` opens on)'
                ))
 
          if not b.close_alone:
             out.append(self.diag(
                ctx, b.close_line, b.close_col + 1,
-               'the closing bracket of a hanging `{}` goes on its own line'
-               .format(b.char)
+               'the closing bracket of a hanging '
+               f'`{b.char}` goes on its own line'
             ))
          elif b.close_col != b.open_line_indent:
             out.append(self.diag(
                ctx, b.close_line, b.close_col + 1,
-               'closing bracket at column {}, expected {} (the indentation '
-               'of the line the `{}` opens on)'.format(
-                  b.close_col + 1, b.open_line_indent + 1, b.char
-               )
+               f'closing bracket at column {b.close_col + 1}, expected '
+               f'{b.open_line_indent + 1} (the indentation '
+               f'of the line the `{b.char}` opens on)'
             ))
 
       return out
@@ -90,17 +89,15 @@ class PyAlignedBracket(PyRule):
             if new_elem and col != b.first_col:
                out.append(self.diag(
                   ctx, ln, col + 1,
-                  'element at column {}, expected {} (under the first '
-                  'element after the `{}`)'.format(
-                     col + 1, b.first_col + 1, b.char
-                  )
+                  f'element at column {col + 1}, expected {b.first_col + 1} '
+                  f'(under the first element after the `{b.char}`)'
                ))
 
          if b.close_alone:
             out.append(self.diag(
                ctx, b.close_line, b.close_col + 1,
-               'the closing bracket of an aligned `{}` goes after its last '
-               'element, not on a line of its own'.format(b.char)
+               f'the closing bracket of an aligned `{b.char}` goes '
+               'after its last element, not on a line of its own'
             ))
 
       return out

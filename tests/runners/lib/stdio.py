@@ -19,7 +19,7 @@ def raw_stdout_write(msg):
    sys.stdout.buffer.flush()
 
 def msg_print(msg):
-   raw_print("[{}] {}".format(runnerName, msg))
+   raw_print(f"[{runnerName}] {msg}")
 
 def set_runner_name(name):
    global runnerName

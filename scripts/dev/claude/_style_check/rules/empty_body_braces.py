@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=broad-except, consider-using-f-string
+# pylint: disable=broad-except
 
 from pathlib import Path
 from typing import List
@@ -112,10 +112,10 @@ class EmptyBodyBraces(Rule):
             end_col=loc.column + len(kw),
             rule=self.id,
             severity=self.severity,
-            message=('`{}` loop with bare `;` body -- use `{{ }}` for '
-                     'empty loop body').format(kw),
+            message=(f'`{kw}` loop with bare `;` body -- use `{{ }}` for '
+                     'empty loop body'),
             snippet=line_text.strip(),
-            suggestion='{} (...) {{ }}'.format(kw),
+            suggestion=f'{kw} (...) {{ }}',
             fixes=[Fix(loc.line, loc.line,
                         [fixed_line.rstrip()],
                         'replace bare ; with { }')],

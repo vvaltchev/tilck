@@ -55,9 +55,8 @@ class UsingNamespaceInHeader(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               '`using namespace {}` in a header pollutes '
-               'every includer\'s namespace'
-            ).format(ns_name),
+               f'`using namespace {ns_name}` in a header pollutes '
+               'every includer\'s namespace'),
             snippet=line_text.strip(),
          ))
 

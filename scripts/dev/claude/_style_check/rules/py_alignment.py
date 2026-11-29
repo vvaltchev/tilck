@@ -47,8 +47,8 @@ class PyBackslashAlign(PyRule):
             if len(run) > 1 and len(cols) > 1:
                out.append(self.diag(
                   ctx, run[0], 1,
-                  'the continuation backslashes of lines {}-{} are not '
-                  'aligned in one column'.format(run[0], run[-1])
+                  'the continuation backslashes of lines '
+                  f'{run[0]}-{run[-1]} are not aligned in one column'
                ))
 
             run = []

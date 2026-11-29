@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -117,11 +116,10 @@ class OperatorPastClosePAren(Rule):  # pylint: disable=invalid-name
                rule=self.id,
                severity=self.severity,
                message=(
-                  'operator `{}` at column {}; the condition\'s '
-                  'closing `)` is at column {} on line {} -- pad '
-                  'with spaces so the operator column is to the '
-                  'right of `)`'
-               ).format(op, op_col, close_col, close_line),
+                  f'operator `{op}` at column {op_col}; the condition\'s '
+                  f'closing `)` is at column {close_col} on line {close_line} '
+                  '-- pad with spaces so the operator '
+                  'column is to the right of `)`'),
                snippet=line_text,
                fixes=[Fix(ln_idx + 1, ln_idx + 1, [fixed])],
             ))
@@ -159,11 +157,10 @@ class OperatorPastClosePAren(Rule):  # pylint: disable=invalid-name
             rule=self.id,
             severity=self.severity,
             message=(
-               'operator `{}` at column {} is over-padded; '
-               'the condition\'s closing `)` is at column {} '
-               'on line {} -- place the operator close to '
-               'the `)`, not far past it'
-            ).format(op, op_col, close_col, close_line),
+               f'operator `{op}` at column {op_col} is over-padded; '
+               f'the condition\'s closing `)` is at column {close_col} '
+               f'on line {close_line} -- place the operator close to '
+               'the `)`, not far past it'),
             snippet=line_text,
             fixes=[Fix(ln_idx + 1, ln_idx + 1, [fixed])],
          ))

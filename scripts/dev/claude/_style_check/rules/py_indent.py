@@ -38,9 +38,7 @@ class PyIndent(PyRule):
             if width != ctx.indent:
                out.append(self.diag(
                   ctx, t.start[0], 1,
-                  'block indented by {} spaces, expected {}'.format(
-                     width, ctx.indent
-                  )
+                  f'block indented by {width} spaces, expected {ctx.indent}'
                ))
 
          elif t.type == tokenize.DEDENT:

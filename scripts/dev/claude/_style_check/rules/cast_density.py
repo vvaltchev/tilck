@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -139,7 +138,7 @@ class CastDensity(Rule):
             end_col=col + len(cast_text),
             rule=self.id,
             severity=self.severity,
-            message='C-style cast `{}`'.format(cast_text.strip()),
+            message=f'C-style cast `{cast_text.strip()}`',
             snippet=line_text.strip(),
             is_gradient=True,
             prettiness_cost=_CAST_COST,

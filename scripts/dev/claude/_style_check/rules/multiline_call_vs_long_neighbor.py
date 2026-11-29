@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
-# pylint: disable=consider-using-f-string
 
 import re
 
@@ -150,11 +149,10 @@ class MultilineCallVsLongNeighbor(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               'multi-line call (lines {}-{}) with repeating-'
+               f'multi-line call (lines {line_no}-{call_end}) with repeating-'
                'operator last arg has a long single-line '
-               'neighbor at line {} -- visual disharmony, '
-               'consider compacting or wrapping uniformly'
-            ).format(line_no, call_end, neighbor_line),
+               f'neighbor at line {neighbor_line} -- visual disharmony, '
+               'consider compacting or wrapping uniformly'),
             snippet=line_text.rstrip(),
             is_gradient=True,
             prettiness_cost=COST_MILD,

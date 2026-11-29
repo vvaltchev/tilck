@@ -149,8 +149,7 @@ class VerboseTypeName(Rule):
                           line_text[col - 1 + len(matched_text):])
             fixes.append(Fix(line, line,
                               [fixed_line.rstrip()],
-                              "replace '{}' with '{}'".format(
-                                 norm, short)))
+                              f"replace '{norm}' with '{short}'"))
 
          out.append(Diagnostic(
             file=str(ctx.file_path),
@@ -161,7 +160,7 @@ class VerboseTypeName(Rule):
             rule=self.id,
             severity=self.severity,
             message=(
-               "Use '{}' instead of '{}'".format(short, norm)
+               f"Use '{short}' instead of '{norm}'"
             ),
             snippet=line_text.strip(),
             fixes=fixes,
