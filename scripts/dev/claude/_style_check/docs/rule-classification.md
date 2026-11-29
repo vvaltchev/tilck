@@ -26,7 +26,7 @@ on cosmetics.
 
 ## Classification
 
-### HARD (-10.0, error) -- 7 rules. True defects and load-bearing visual rules.
+### HARD (-10.0, error) -- 8 rules. True defects and load-bearing visual rules.
 
 | Rule | Source |
 |------|--------|
@@ -34,6 +34,7 @@ on cosmetics.
 | `pragma_once` | Required header convention; build relies on it |
 | `spdx_header` | License/policy requirement (Tilck-authored files) |
 | `indent_spaces` | Project convention; tabs are never accepted |
+| `indent_depth` | Project convention: one level per nesting depth; a line off its depth misleads about what it belongs to |
 | `include_order` | Q13 hard: gen_headers must be first or build breaks; subtree grouping required |
 | `per_case_braces_when_locals` | Q12: C language semantics -- case labels do not introduce scope |
 | `multiline_call_style` | User-promoted from SOFT-STRONG: Style 3 must be an error, not a warning, because it's easy to overlook in review (user note 2026-05-27) |
@@ -79,7 +80,7 @@ on cosmetics.
 
 ## Total
 
-31 rules: 7 HARD + 18 SOFT-STRONG + 3 SOFT-MEDIUM + 3 SOFT-MILD.
+32 rules: 8 HARD + 18 SOFT-STRONG + 3 SOFT-MEDIUM + 3 SOFT-MILD.
 
 The accumulated prettiness for a sloppy file can easily reach
 -50 across multiple soft rules even with zero hard violations.

@@ -272,6 +272,28 @@ class TestRulesOnFixtures(unittest.TestCase):
       )
       self.assertTrue(len(mirror) > 0)
 
+   def test_bad_indent_depth(self):
+
+      # One finding per misplaced line, and none for what is under it: a
+      # brace-less body under a misplaced `if` is measured from where
+      # the `if` belongs.
+      r = RULES_BY_ID['indent_depth']
+      diags = _run_rule(r, FIXTURES / 'bad_indent_depth.c', self.parser)
+      self.assertEqual(
+         sorted(d.line for d in diags),
+         [7, 12, 17, 18, 24, 28, 32, 35, 39, 45, 48],
+      )
+
+   def test_indent_depth_follows_indent_opt(self):
+
+      # The compliant fixture is 3-space code: at --indent 4 every line
+      # inside a block is a level short.
+      r = RULES_BY_ID['indent_depth']
+      diags = _run_rule(
+         r, FIXTURES / 'good_indent_depth.c', self.parser, indent=4
+      )
+      self.assertGreater(len(diags), 50)
+
    def test_bad_blank_line_after_decl_block(self):
 
       r = RULES_BY_ID['blank_line_after_decl_block']
@@ -748,6 +770,9 @@ class TestRulesNoFalsePositives(unittest.TestCase):
          diags, [],
          f'{rule_id} fired on compliant fixture {fixture_name}: {diags}'
       )
+
+   def test_good_indent_depth(self):
+      self._assert_no_diags('indent_depth', 'good_indent_depth.c')
 
    def test_good_multiline_call_style(self):
       self._assert_no_diags(

@@ -37,7 +37,7 @@ below):
   (`static_fn_def_type_own_line`, `void_arglist`,
   `enum_trailing_comma`, `one_stmt_per_line`,
   `fn_body_brace_own_line`, `multiline_call_style`,
-  `pointer_asterisk_attached`, `switch_case_indent`,
+  `pointer_asterisk_attached`, `indent_depth`, `switch_case_indent`,
   `blank_line_after_decl_block`, `non_const_locals_top_of_block`,
   `function_def_no_style2`, `no_packed_case_labels`,
   `per_case_braces_when_locals`, `empty_body_braces`,
@@ -207,8 +207,9 @@ has its own `--help` (e.g. `style_check check --help`).
 
 # Check a code base that uses a different indentation width (1-8).
 # Default is 3 (Tilck style). Affects the width-sensitive rules:
-# tab expansion (indent_spaces), the case-label step (switch_case_indent),
-# and Python's block and bracket indentation (py_indent, py_*_bracket).
+# tab expansion (indent_spaces), each line's nesting depth (indent_depth),
+# the case-label step (switch_case_indent), and Python's block and bracket
+# indentation (py_indent, py_*_bracket).
 ./scripts/dev/claude/style_check check --indent 4 ../other-project/src/foo.c
 
 # List all rules / explain one
