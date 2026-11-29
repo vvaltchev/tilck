@@ -31,32 +31,32 @@ void selftest_time(void)
       art_drift_p = 0;
    }
 
-    /*
-     * Increase tick's actual duration by 5% in order to produce quickly a
-     * huge clock drift. Note: consider that __tick_duration is added to the
-     * current time, KRN_TIMER_HZ times per second.
-     *
-     * For example, with KRN_TIMER_HZ=100:
-     *
-     *   td == 0.01 [ideal tick duration]
-     *
-     * Increasing `td` by 5%:
-     *
-     *   td == 0.0105
-     *
-     * Now after 1 second, we have an artificial drift of:
-     *   0.0005 s * 100 = 0.05 s.
-     *
-     * After 20 seconds, we'll have a drift of 1 second.
-     *
-     * NOTE:
-     *
-     * A positive drift (calculated as: sys_ts - hw_ts) means that we're
-     * going too fast and we have to add a _negative_ adjustment.
-     *
-     * A negative drift, means that we're lagging behind and we need to add a
-     * _positive_ adjustment.
-     */
+   /*
+    * Increase tick's actual duration by 5% in order to produce quickly a
+    * huge clock drift. Note: consider that __tick_duration is added to the
+    * current time, KRN_TIMER_HZ times per second.
+    *
+    * For example, with KRN_TIMER_HZ=100:
+    *
+    *   td == 0.01 [ideal tick duration]
+    *
+    * Increasing `td` by 5%:
+    *
+    *   td == 0.0105
+    *
+    * Now after 1 second, we have an artificial drift of:
+    *   0.0005 s * 100 = 0.05 s.
+    *
+    * After 20 seconds, we'll have a drift of 1 second.
+    *
+    * NOTE:
+    *
+    * A positive drift (calculated as: sys_ts - hw_ts) means that we're
+    * going too fast and we have to add a _negative_ adjustment.
+    *
+    * A negative drift, means that we're lagging behind and we need to add a
+    * _positive_ adjustment.
+    */
 
    if (art_drift_p) {
       disable_interrupts(&var);

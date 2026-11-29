@@ -806,10 +806,10 @@ int setup_process(struct elf_program_info *pinfo,
 
       if (pi->vforked) {
 
-        /*
-         * In case of vforked processes, we cannot remove any mappings and we
-         * need some special management for the mappings info object (pi->mi).
-         */
+         /*
+          * In case of vforked processes, we cannot remove any mappings and we
+          * need some special management for the mappings info object (pi->mi).
+          */
          vforked_child_transfer_dispose_mi(pi);
 
       } else {

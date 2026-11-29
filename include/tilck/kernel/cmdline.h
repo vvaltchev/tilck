@@ -15,7 +15,7 @@ extern void (*self_test_to_run)(void);
 #undef DEFINE_KOPT
 
 #define KOPT_DEFAULT_ELEM(name, alias, type, default) \
-    { #name, #alias, KOPT_TYPE_##type, &kopt_##name },
+   { #name, #alias, KOPT_TYPE_##type, &kopt_##name },
 
 void parse_kernel_cmdline(const char *cmdline);
 

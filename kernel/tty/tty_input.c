@@ -93,14 +93,14 @@ static void tty_keypress_echo(struct tty *t, char c)
 
       if (c_term->c_lflag & ECHOE) {
 
-        /*
-         * From termios' man page:
-         *
-         *    ECHOE
-         *        If ICANON is also set, the ERASE character erases the
-         *        preceding input character, and WERASE erases the preceding
-         *        word.
-         */
+         /*
+          * From termios' man page:
+          *
+          *    ECHOE
+          *        If ICANON is also set, the ERASE character erases the
+          *        preceding input character, and WERASE erases the preceding
+          *        word.
+          */
 
 
          if (c == c_term->c_cc[VWERASE] || c == c_term->c_cc[VERASE]) {

@@ -11,11 +11,11 @@
 #include <tilck/common/arch/generic_x86/asm_consts.h>
 
 #ifndef CLANGD
-  /*
-   * HACK: include directly <ia32intrin.h> because <x86intrin.h> includes too
-   * much stuff like FPU-related funcs which don't compile on x86_64 because
-   * we have disabled FPU instructions.
-   */
+   /*
+    * HACK: include directly <ia32intrin.h> because <x86intrin.h> includes too
+    * much stuff like FPU-related funcs which don't compile on x86_64 because
+    * we have disabled FPU instructions.
+    */
    #define _X86INTRIN_H_INCLUDED    /* for GCC */
    #define _X86GPRINTRIN_H_INCLUDED /* for GCC 11 */
    #define __X86INTRIN_H            /* for clang */

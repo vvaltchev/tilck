@@ -358,7 +358,7 @@ static void process_incoming_desc(void *ctx)
 static void
 process_link_status_change(void *ctx)
 {
-    // TODO
+   // TODO
 }
 
 static enum irq_action

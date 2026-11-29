@@ -58,11 +58,11 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
 
 #else
 
-    /*
-     * We can hit this fault at MOST once in the lifetime of a task. These
-     * sanity checks ensures that, in no case, we allocated the fpu_regs
-     * and then, for any reason, we scheduled the task with FPU disabled.
-     */
+   /*
+    * We can hit this fault at MOST once in the lifetime of a task. These
+    * sanity checks ensures that, in no case, we allocated the fpu_regs
+    * and then, for any reason, we scheduled the task with FPU disabled.
+    */
 
    if (arch_fields->fpu_regs)
       goto normal_illegal_fault;

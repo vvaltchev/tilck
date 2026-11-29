@@ -13,12 +13,12 @@
    } while(0)
 
 #define HANDLE_EFI_ERROR(op)                                          \
-    do {                                                              \
-       if (EFI_ERROR(status)) {                                       \
-          Print(L"[%a] Error: %r\n", op, status);                     \
-          goto end;                                                   \
-       }                                                              \
-    } while (0)
+   do {                                                               \
+      if (EFI_ERROR(status)) {                                        \
+         Print(L"[%a] Error: %r\n", op, status);                      \
+         goto end;                                                    \
+      }                                                               \
+   } while (0)
 
 void
 JumpToKernel(void *entry_point);

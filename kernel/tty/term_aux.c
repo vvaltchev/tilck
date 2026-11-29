@@ -37,10 +37,10 @@ term_handle_full_ringbuf(term *t,
 
    } else {
 
-     /*
-      * We CANNOT possibly be in an IRQ context: we're likely in tty_write()
-      * and we can be preempted.
-      */
+      /*
+       * We CANNOT possibly be in an IRQ context: we're likely in tty_write()
+       * and we can be preempted.
+       */
 
       do {
 
