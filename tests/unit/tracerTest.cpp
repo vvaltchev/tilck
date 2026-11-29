@@ -50,9 +50,9 @@ TEST(tracer_test, save_param_buffer)
    EXPECT_CALL(mock, copy_str_from_user)
       .WillOnce(Return(-1))
       .WillOnce([] (void *dest, const void *user_ptr, size_t, size_t *) {
-            strcpy((char *)dest, (char *)user_ptr);
-            return 1;
-         });
+         strcpy((char *)dest, (char *)user_ptr);
+         return 1;
+      });
 
    // rc < 0
    EXPECT_TRUE(save_param_buffer(data, data_sz, dest_buf_1, dest_bs_1));
