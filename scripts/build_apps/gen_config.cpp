@@ -46,22 +46,22 @@ gen_globals(ostream &out, const gen_data &data)
    for (auto &[cat, opts] : data.option_categories) {
 
       out << "DEF_STATIC_SYSOBJ_TYPE(\n";
-      out << "   type_" << cat << ",\n";
+      out << "    type_" << cat << ",\n";
 
       for (const string &name : opts) {
-         out << "   &prop_" << name << ",\n";
+         out << "    &prop_" << name << ",\n";
       }
 
-      out << "   NULL\n";
+      out << "    NULL\n";
       out << ");\n";
       out << "\n";
 
       out << "DEF_STATIC_SYSOBJ(\n";
-      out << "   obj_" << cat << ",\n";
-      out << "   &type_" << cat << ",\n";
-      out << "   NULL /* hooks */,\n";
+      out << "    obj_" << cat << ",\n";
+      out << "    &type_" << cat << ",\n";
+      out << "    NULL /* hooks */,\n";
       for (const string &name : opts) {
-         out << "   &conf_" << name << ",\n";
+         out << "    &conf_" << name << ",\n";
       }
       out << ");\n";
       out << "\n";
@@ -75,22 +75,23 @@ gen_functions(ostream &out, const gen_data &data)
 void
 sysfs_create_config_obj(void)
 {
-   struct sysobj *root = &sysfs_root_obj;
-   const char *name;
+    struct sysobj *root = &sysfs_root_obj;
+    const char *name;
 
 )";
 
    for (auto &[c, opts] : data.option_categories) {
-      out << "   name = \"" << c << "\";\n";
-      out << "   if (sysfs_register_obj(NULL, root, name, &obj_" << c << "))\n";
-      out << "      goto fail;\n\n";
+      out << "    name = \"" << c << "\";\n";
+      out << "    if (sysfs_register_obj(NULL, root, name, &obj_" <<
+             c << "))\n";
+      out << "        goto fail;\n\n";
    }
 
 out << R"(
-   return; /* success */
+    return; /* success */
 
 fail:
-   sysfs_fail_to_register_obj(name);
+    sysfs_fail_to_register_obj(name);
 }
 )";
 
