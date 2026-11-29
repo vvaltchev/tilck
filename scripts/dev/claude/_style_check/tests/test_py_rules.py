@@ -82,7 +82,7 @@ class TestLanguageOf(unittest.TestCase):
 
       with tempfile.TemporaryDirectory() as d:
          for i, (first, lang) in enumerate(cases.items()):
-            p = Path(d) / 'script{}'.format(i)
+            p = Path(d) / f'script{i}'
             p.write_text(first)
             self.assertEqual(language_of(p), lang, first)
 
@@ -866,10 +866,14 @@ class TestFString(unittest.TestCase):
          msg = "{} and {:02x}".format(a, b)
          w = ("abc {{}} " "def {}").format(q)
          v = '{0!r}: {name}'.format(x, name=n)
+         c = "{}".format(d["key"])
+         e = "{{{}}}".format(tmp)
       ''')), [
          'msg = f"{a} and {b:02x}"',
          'w = ("abc {} " f"def {q}")',
          "v = f'{x!r}: {n}'",
+         'c = f\'{d["key"]}\'',
+         'e = f"{{{tmp}}}"',
       ])
 
    def test_a_multi_line_template(self):
@@ -894,7 +898,7 @@ class TestFString(unittest.TestCase):
       ctx = _ctx(textwrap.dedent('''\
          a = "{0} {0}".format(f(x))
          b = "{}".format(*args)
-         c = "{}".format(d["key"])
+         c = "it's {}".format(d["key"])
          e = "{0.name}".format(x)
          g = "{}".format(lambda: 1)
       '''))
@@ -1001,7 +1005,7 @@ class TestHarmony(unittest.TestCase):
 
    def test_continuation_lines_are_not_judged(self):
 
-      long = 'q = foo(x,\n            {})'.format('a' * 60)
+      long = f"q = foo(x,\n            {'a' * 60})"
       self.assertEqual(_lines('py_harmony', self.BODY.format(long)), [])
 
    def test_shared_model(self):
@@ -1058,7 +1062,7 @@ class TestGoodFile(unittest.TestCase):
 
       for rule in RULES_BY_ID.values():
          if rule.applies_to_file(path):
-            found += [ '{}:{}'.format(d.rule, d.line) for d in rule.check(ctx) ]
+            found += [ f'{d.rule}:{d.line}' for d in rule.check(ctx) ]
 
       self.assertEqual(found, [])
 
