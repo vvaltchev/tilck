@@ -5,7 +5,7 @@
 from typing import List
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    CheckContext,
    LAYER_COMMENTS,

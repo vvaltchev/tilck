@@ -63,13 +63,13 @@ check_a20:
    mov ax, 1
 
 .check_a20__exit:
-    pop si
-    pop di
-    pop es
-    pop ds
-    popf
+   pop si
+   pop di
+   pop es
+   pop ds
+   popf
 
-    ret
+   ret
 
 # Source: https://wiki.osdev.org/A20_Line
 enable_A20_bios:

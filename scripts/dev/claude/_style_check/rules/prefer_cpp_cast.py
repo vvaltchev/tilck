@@ -112,7 +112,7 @@ class PreferCppCast(Rule):
          has_star = '*' in cast_type
          is_type_kw = cast_type.rstrip(' *') in _TYPE_KW
          has_struct = cast_type.startswith(('struct ', 'enum ',
-                                           'union ', 'const '))
+                                            'union ', 'const '))
 
          if not has_star and not is_type_kw and not has_struct:
             # Single identifier — could be a type alias or a

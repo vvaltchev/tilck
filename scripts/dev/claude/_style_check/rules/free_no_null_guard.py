@@ -86,7 +86,7 @@ class FreeNoNullGuard(Rule):
          fixed_line = indent_str + free_part
 
          fixes = [Fix(line, end_line, [fixed_line],
-                       'remove null guard around free call')]
+                      'remove null guard around free call')]
 
          out.append(Diagnostic(
             file=str(ctx.file_path),

@@ -5,7 +5,7 @@
 from typing import List
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    Fix,
    CheckContext,
@@ -77,8 +77,8 @@ class StaticFnDefTypeOwnLine(Rule):
             type_part = line_text[:name_idx].rstrip()
             name_part = line_text[name_idx:]
             fixes.append(Fix(ext.start_line, ext.start_line,
-                              [type_part, name_part],
-                              'split return type to its own line'))
+                             [type_part, name_part],
+                             'split return type to its own line'))
 
          out.append(Diagnostic(
             file=str(ctx.file_path),

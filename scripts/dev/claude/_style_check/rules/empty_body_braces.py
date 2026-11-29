@@ -10,7 +10,7 @@ import clang.cindex
 from clang.cindex import CursorKind
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    Fix,
    CheckContext,
@@ -117,8 +117,8 @@ class EmptyBodyBraces(Rule):
             snippet=line_text.strip(),
             suggestion=f'{kw} (...) {{ }}',
             fixes=[Fix(loc.line, loc.line,
-                        [fixed_line.rstrip()],
-                        'replace bare ; with { }')],
+                       [fixed_line.rstrip()],
+                       'replace bare ; with { }')],
          ))
 
       return out

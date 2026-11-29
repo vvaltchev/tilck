@@ -7,7 +7,7 @@ import re
 from typing import List
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    Fix,
    CheckContext,

@@ -136,8 +136,8 @@ class DesignatorInitSpacing(Rule):
          if has_spacing_issue:
             fixed = re.sub(r'(\[\w+\])\s*=\s*', r'\1 = ', raw_line)
             fixes.append(Fix(lineno, lineno,
-                              [fixed.rstrip()],
-                              'add space around = in designator'))
+                             [fixed.rstrip()],
+                             'add space around = in designator'))
 
          out.append(Diagnostic(
             file=str(ctx.file_path),

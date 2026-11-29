@@ -48,7 +48,7 @@ class IndentSpaces(Rule):
                      'spaces'),
             snippet=line.expandtabs(8),
             fixes=[Fix(i, i, [fixed_line],
-                        f'convert leading tabs to {ctx.indent} spaces')],
+                       f'convert leading tabs to {ctx.indent} spaces')],
          ))
 
       return out

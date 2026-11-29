@@ -152,7 +152,7 @@ def load_config_file(path: Path) -> Dict[str, object]:
 
 
 def _find_configs_along_path(file_path: Path,
-                              repo_root: Optional[Path]) -> List[Path]:
+                             repo_root: Optional[Path]) -> List[Path]:
    """Return every `.style.yml` from repo_root down to the file's
    parent directory, ROOT-FIRST. The orchestrator applies them in
    that order so deeper configs override shallower ones."""

@@ -10,7 +10,7 @@ import clang.cindex
 from clang.cindex import CursorKind
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    CheckContext,
    SEVERITY_WARNING,

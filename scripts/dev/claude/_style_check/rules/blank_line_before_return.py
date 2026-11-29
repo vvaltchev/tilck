@@ -328,8 +328,8 @@ class BlankLineBeforeReturn(Rule):
             snippet=line_text.strip(),
             suggestion='add a blank line before this return',
             fixes=[Fix(line_no, line_no,
-                        ['', line_text.rstrip()],
-                        'insert blank line before return')],
+                       ['', line_text.rstrip()],
+                       'insert blank line before return')],
          ))
 
       return out

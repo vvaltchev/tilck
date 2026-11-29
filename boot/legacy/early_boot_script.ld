@@ -9,13 +9,13 @@ SEARCH_DIR("=/tmp/x86-i686--glibc--stable/usr/i686-buildroot-linux-gnu/lib");
 
 SECTIONS
 {
-  . = SEGMENT_START("text-segment", 0x0);
+   . = SEGMENT_START("text-segment", 0x0);
 
-  .text :
-  {
-    *(.text)
-    . = @EARLY_BOOT_SZ@;
-  }
+   .text :
+   {
+      *(.text)
+      . = @EARLY_BOOT_SZ@;
+   }
 
-  /DISCARD/ : { *(*) }
+   /DISCARD/ : { *(*) }
 }

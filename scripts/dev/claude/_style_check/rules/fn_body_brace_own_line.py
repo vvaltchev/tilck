@@ -5,7 +5,7 @@
 from typing import List
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    Fix,
    CheckContext,
@@ -119,8 +119,8 @@ class FnBodyBraceOwnLine(Rule):
             if sig_line.endswith('{'):
                sig_line = sig_line[:-1].rstrip()
                fixes.append(Fix(line, line,
-                                 [sig_line, '{'],
-                                 'move { to its own line'))
+                                [sig_line, '{'],
+                                'move { to its own line'))
 
          out.append(Diagnostic(
             file=str(ctx.file_path),

@@ -7,7 +7,7 @@ import re
 from typing import List
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    Fix,
    CheckContext,
@@ -56,8 +56,8 @@ class ElseSameLineAsBrace(Rule):
             else_rest = ctx.lines[line - 1].strip()
             merged = brace_line + ' ' + else_rest
             fixes.append(Fix(line - 1, line,
-                              [merged],
-                              'join } and else onto one line'))
+                             [merged],
+                             'join } and else onto one line'))
 
          out.append(Diagnostic(
             file=str(ctx.file_path),

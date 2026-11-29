@@ -4,8 +4,8 @@ cmake_minimum_required(VERSION 3.22)
 set(SPACE " ")
 
 function(JOIN VALUES GLUE OUTPUT)
-  string(REPLACE ";" "${GLUE}" _TMP_STR "${VALUES}")
-  set(${OUTPUT} "${_TMP_STR}" PARENT_SCOPE)
+   string(REPLACE ";" "${GLUE}" _TMP_STR "${VALUES}")
+   set(${OUTPUT} "${_TMP_STR}" PARENT_SCOPE)
 endfunction()
 
 function(PREPEND var prefix)

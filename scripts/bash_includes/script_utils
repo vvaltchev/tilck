@@ -144,11 +144,11 @@ function run_command2 {
 }
 
 pushd () {
-    command pushd "$@" > /dev/null
+   command pushd "$@" > /dev/null
 }
 
 popd () {
-    command popd "$@" > /dev/null
+   command popd "$@" > /dev/null
 }
 
 # $1 = program name

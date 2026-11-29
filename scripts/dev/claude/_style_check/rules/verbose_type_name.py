@@ -148,8 +148,8 @@ class VerboseTypeName(Rule):
                           short +
                           line_text[col - 1 + len(matched_text):])
             fixes.append(Fix(line, line,
-                              [fixed_line.rstrip()],
-                              f"replace '{norm}' with '{short}'"))
+                             [fixed_line.rstrip()],
+                             f"replace '{norm}' with '{short}'"))
 
          out.append(Diagnostic(
             file=str(ctx.file_path),

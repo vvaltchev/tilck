@@ -5,7 +5,7 @@
 from typing import List
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    Fix,
    CheckContext,
@@ -97,8 +97,8 @@ class VoidArglist(Rule):
                            + '(void)'
                            + line_text[paren_pos + 2:])
                   fixes.append(Fix(ext.name_line, ext.name_line,
-                                    [fixed],
-                                    'replace () with (void)'))
+                                   [fixed],
+                                   'replace () with (void)'))
 
             out.append(Diagnostic(
                file=str(ctx.file_path),

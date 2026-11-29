@@ -7,7 +7,7 @@ import re
 from typing import List
 
 from .base import (
-      Rule,
+   Rule,
    Diagnostic,
    Fix,
    CheckContext,
@@ -97,8 +97,8 @@ class BlankLineAfterNonFinalReturn(Rule):
                      f'blank line (next line: `{shown}`)'),
             snippet=ret_line_text.strip(),
             fixes=[Fix(line_no, line_no,
-                        [ret_line_text.rstrip(), ''],
-                        'insert blank line after return')],
+                       [ret_line_text.rstrip(), ''],
+                       'insert blank line after return')],
          ))
 
       return out
