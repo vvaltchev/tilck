@@ -47,7 +47,7 @@ def main():
    before = read_syms_dict(f1)
    after = read_syms_dict(f2)
 
-   diffs = {}  # func -> [size before, size after]
+   diffs = {} # func -> [size before, size after]
 
    for f in before:
       sz_before = before.get(f, 0)

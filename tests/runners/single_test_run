@@ -25,7 +25,7 @@ ARCH = '@ARCH@'
 QEMU_BIN = 'qemu-system-@ARCH@'
 
 CMAKE_CONFIG = {
-   "MOD_serial" : ("@MOD_serial@", True)
+   "MOD_serial": ("@MOD_serial@", True),
 }
 
 sys.path.append(RUNNERS_DIR)

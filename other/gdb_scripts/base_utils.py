@@ -8,7 +8,7 @@ BuildConfig = namedtuple(
    "BuildConfig", [
       "CMAKE_SOURCE_DIR",
       "KRN_MAX_HANDLES",
-      "BASE_VA"
+      "BASE_VA",
    ]
 )
 

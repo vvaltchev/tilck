@@ -125,7 +125,7 @@ def CountLinesInFile(f: str, ft: str) -> List[int]:
             if not f in longLines:
                longLines[f] = []
 
-            longLines[f].append( (i+1, len(rsline)) )
+            longLines[f].append((i + 1, len(rsline)))
 
          res[0] += 1
 
@@ -167,7 +167,7 @@ def PrintRow(cols: List[Any]) -> None:
    print(s)
 
 def GetEmptyPercStr(t: int, e: int) -> str:
-   return str(round(100.0 * e/t, 1)) + "%"
+   return str(round(100.0 * e / t, 1)) + "%"
 
 def PrintCounters(arr, eArr, total: int, eTot: int) -> None:
 
@@ -264,8 +264,8 @@ def main():
          print(("-" * 80))
          for f in longLines:
             for lines in longLines[f]:
-               print(("{0: <69} [{1: >3} cols]".\
-                     format(f + ":" + str(lines[0]), lines[1])))
+               print(("{0: <69} [{1: >3} cols]"
+                         .format(f + ":" + str(lines[0]), lines[1])))
       else:
          print("\nLong lines: NONE")
 

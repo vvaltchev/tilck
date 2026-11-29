@@ -65,7 +65,7 @@ def main():
    before = get_object_files_dict(dir1, ex_dirs)
    after = get_object_files_dict(dir2, ex_dirs)
 
-   diffs = {}  # file -> [size_before, size_after]
+   diffs = {} # file -> [size_before, size_after]
 
    for f in before:
       sz_before = before.get(f, 0)

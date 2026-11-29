@@ -14,7 +14,7 @@ bu.set_build_config(
    bu.BuildConfig(
       "@CMAKE_SOURCE_DIR@",
       int("@KRN_MAX_HANDLES@"),
-      int("@BASE_VA@", 16),
+      int("@BASE_VA@", 16)
    )
 )
 

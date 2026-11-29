@@ -30,7 +30,7 @@ def get_children_list(proc):
 
    return bu.get_list_elems(
       proc['children'].address,    # pointer to list object
-      tt.task,                # container type
+      tt.task,                     # container type
       "siblings_node"              # container's list node member name
    )
 
