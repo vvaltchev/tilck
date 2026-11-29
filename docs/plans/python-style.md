@@ -339,6 +339,11 @@ Where the rule bends:
   double quotes), and on keys and compared constants mostly (85/128 and
   35/48 single), not on dict keys (17/21 double) nor names, flags and paths
   (216 double, 132 single).
+- **Comments before the code, not docstrings** (the author): a function,
+  class or file is documented by `#` comments above it, so that the body
+  stays shorter. None of the corpus's 223 functions and classes, nor any of
+  its files, has a docstring. A soft rule with a low weight: a docstring
+  is not a serious problem.
 - **Imports**: one module per `import` line; the `import` lines first, then
   the `from` lines, then the project's own (24 files of 24). The order of
   the groups is a rule, unless a statement between them needs it (a
@@ -435,6 +440,7 @@ says so in its suggestion, and none has a fix:
   `# text` for prose comments only;
 - dict colons `k: v` (with a fix, as annotations);
 - f-strings instead of `.format()` on a literal (soft);
+- docstrings: a hint (-0.2) to document with comments above the `def`;
 - imports: `import`, then `from`, then the project's own (hard, a
   statement between groups excepted).
 
@@ -503,3 +509,5 @@ The second review (3.2-3.5):
     are not prose.
 16. **Operators**: spaced; compact only in an inner level, to fit.
 17. **Quotes**: PHP's rule, recorded, not checked; the code stays as it is.
+18. **Docstrings**: comments above the definition instead, a soft
+    preference; a docstring is not a serious problem.
