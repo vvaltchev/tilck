@@ -1,0 +1,439 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# pylint: disable=bad-indentation, missing-module-docstring
+# pylint: disable=missing-function-docstring
+
+# The proof that a conversion changed whitespace only: the two versions
+# of a file, lexed, give the same tokens.
+#
+# Whitespace between tokens may change freely, newlines included where
+# the language treats them as whitespace. What may not change: the
+# text of every token, string literals byte for byte, the words of every
+# comment, and, where a newline ends something (a directive, a line
+# comment, a line of assembly), the lines themselves. Two additions are
+# allowed: a backslash-newline (a line splice), and a string literal
+# split into adjacent literals.
+
+import ast
+import inspect
+import io
+import re
+import tokenize
+
+from typing import List, Optional, Tuple
+
+from . import python
+from .langs import C, ASM, LD, PYTHON, SHELL, CMAKE
+
+_DIRECTIVE_WORDS = frozenset({
+   'include', 'define', 'undef', 'if', 'ifdef', 'ifndef', 'elif', 'else',
+   'endif', 'error', 'warning', 'pragma', 'line', 'include_next', 'elifdef',
+   'elifndef',
+})
+
+_TOKEN = re.compile(
+   r'[A-Za-z_][A-Za-z_0-9]*|\.?\d(?:[\w.]|[eEpP][+-])*|'
+   r'<<=|>>=|\.\.\.|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||::|##|'
+   r'[-+*/%&|^!=<>]=|\S'
+)
+
+Token = Tuple[str, object, int] # kind, value, line
+
+
+class Mismatch(Exception):
+   pass
+
+
+def c_tokens(text: str, lang: str) -> List[Token]:
+
+   lx = _CLexer(text, lang)
+   return _merge(lx.run())
+
+
+class _CLexer:
+
+   def __init__(self, text: str, lang: str):
+      self.t = text
+      self.lang = lang
+      self.i = 0
+      self.line = 1
+      self.out: List[Token] = []
+
+   def peek(self, k: int = 0) -> str:
+      j = self.i + k
+      return self.t[j] if j < len(self.t) else ''
+
+   def run(self) -> List[Token]:
+
+      line_start = True
+
+      while self.i < len(self.t):
+
+         c = self.peek()
+
+         if c == '\\' and self.peek(1) == '\n':
+            self.i += 2
+            self.line += 1
+            continue
+
+         if c == '\n':
+
+            if self.lang == ASM:
+               self.out.append(('nl', None, self.line))
+
+            self.i += 1
+            self.line += 1
+            line_start = True
+            continue
+
+         if c in ' \t\r\f\v':
+            self.i += 1
+            continue
+
+         if line_start and c == '#' and self.directive_here():
+            self.directive()
+            continue
+
+         line_start = False
+         self.one()
+
+      return self.out
+
+   def directive_here(self) -> bool:
+
+      if self.lang != ASM:
+         return True
+
+      m = re.match(r'#\s*([A-Za-z_]+)', self.t[self.i:])
+      return bool(m) and m.group(1) in _DIRECTIVE_WORDS
+
+   # A directive is one token: its own tokens, up to the newline that
+   # ends it.
+   def directive(self):
+
+      start = self.line
+      inner = _CLexer('', self.lang)
+      inner.t = self.t
+      inner.i = self.i
+      inner.line = self.line
+
+      while inner.i < len(self.t):
+
+         c = inner.peek()
+
+         if c == '\\' and inner.peek(1) == '\n':
+            inner.i += 2
+            inner.line += 1
+            continue
+
+         if c == '\n':
+            break
+
+         if c in ' \t\r\f\v':
+            inner.i += 1
+            continue
+
+         inner.one()
+
+      self.i = inner.i
+      self.line = inner.line
+      self.out.append(('directive', tuple(_strip_lines(_merge(inner.out))),
+                       start))
+
+   # One token at the current position.
+   def one(self):
+
+      t = self.t
+      i = self.i
+      line = self.line
+
+      if t.startswith('/*', i):
+         j = t.find('*/', i + 2)
+         j = len(t) if j < 0 else j
+         self.out.append(('comment', _comment_words(t[i + 2:j]), line))
+         self.advance(j + 2)
+         return
+
+      if t.startswith('//', i) or (self.lang == ASM and t[i] == '#'):
+         j = t.find('\n', i)
+         j = len(t) if j < 0 else j
+         start = i + (1 if t[i] == '#' else 2)
+         self.out.append(('line_comment', tuple(t[start:j].split()), line))
+         self.advance(j)
+         return
+
+      m = re.match(r'(u8|[uUL])?R"([^ ()\\]{0,16})\(', t[i:])
+
+      if m and self.lang == C:
+         end = ')' + m.group(2) + '"'
+         j = t.find(end, i + m.end())
+         j = len(t) if j < 0 else j + len(end)
+         self.out.append(('raw', t[i:j], line))
+         self.advance(j)
+         return
+
+      m = re.match(r'(u8|[uUL])?"', t[i:])
+
+      if m or (t[i] == "'" and self.lang == C):
+
+         q = '"' if m else "'"
+         j = i + (m.end() if m else 1)
+
+         while j < len(t) and t[j] != q and t[j] != '\n':
+            j += 2 if t[j] == '\\' else 1
+
+         kind = 'str' if q == '"' else 'char'
+         self.out.append((kind, t[i:j + 1], line))
+         self.advance(j + 1)
+         return
+
+      m = _TOKEN.match(t, i)
+      self.out.append(('tok', m.group(0), line))
+      self.advance(m.end())
+
+   def advance(self, j: int):
+      self.line += self.t.count('\n', self.i, j)
+      self.i = j
+
+
+# Adjacent string literals are one literal; line comments one after the
+# other are one comment (a reflowed comment keeps its words).
+def _merge(tokens: List[Token]) -> List[Token]:
+
+   out: List[Token] = []
+
+   for kind, val, line in tokens:
+
+      if out and kind == 'str' and out[-1][0] == 'str':
+         prev = out[-1]
+         out[-1] = ('str', _concat(prev[1], val), prev[2])
+         continue
+
+      if out and kind == 'line_comment' and out[-1][0] == 'line_comment':
+         prev = out[-1]
+         out[-1] = ('line_comment', prev[1] + val, prev[2])
+         continue
+
+      out.append((kind, val, line))
+
+   return out
+
+
+# The words of a block comment, without the ` * ` that starts each of
+# its lines past the first (reflowing a comment moves them).
+def _comment_words(body: str) -> tuple:
+
+   lines = body.split('\n')
+   rest = [ re.sub(r'^\s*\*(?!/)', '', ln) for ln in lines[1:] ]
+   return tuple(' '.join([lines[0]] + rest).split())
+
+
+def _concat(a: str, b: str) -> str:
+
+   pa = a[:a.index('"')]
+   pb = b[:b.index('"')]
+   return pa + a[len(pa):-1] + b[len(pb) + 1:] if pa == pb else a + ' ' + b
+
+
+def _strip_lines(tokens: List[Token]) -> List[Tuple[str, object]]:
+   return [ (k, v) for k, v, _ in tokens ]
+
+
+def compare(old: List[Token], new: List[Token]) -> Optional[str]:
+
+   for k, (a, b) in enumerate(zip(old, new)):
+
+      if a[:2] != b[:2]:
+         return (f'line {a[2]} (now {b[2]}): {_show(a)} became {_show(b)}')
+
+   if len(old) != len(new):
+      longer = old if len(old) > len(new) else new
+      extra = longer[min(len(old), len(new))]
+      side = 'removed' if longer is old else 'added'
+      return f'line {extra[2]}: {_show(extra)} {side}'
+
+   return None
+
+
+def _show(tok: Token) -> str:
+
+   kind, val, _ = tok
+
+   if kind == 'directive':
+      return 'a directive (' + ' '.join(str(v) for _, v in val)[:60] + ')'
+
+   if kind in ('comment', 'line_comment'):
+      return f'a comment ({" ".join(val)[:60]})'
+
+   if kind == 'nl':
+      return 'a line break'
+
+   return repr(val)
+
+
+def verify_text(old: str, new: str, lang: str) -> Optional[str]:
+
+   if lang in (C, ASM, LD):
+      return compare(c_tokens(old, lang), c_tokens(new, lang))
+
+   if lang == PYTHON:
+      return verify_python(old, new)
+
+   if lang in (SHELL, CMAKE):
+      return verify_script(old, new, lang)
+
+   raise ValueError(f'no verifier for {lang}')
+
+
+# Shell and CMake: the lines a conversion must keep (heredoc bodies, the
+# lines of quoted strings spanning lines) byte for byte; every other line,
+# with the lines a backslash continues joined to it (a newline ends a
+# shell command, an agent may wrap one), the same but for the indent and
+# the runs of spaces outside quotes.
+def verify_script(old: str, new: str, lang: str) -> Optional[str]:
+
+   a_keep, a_code = _script_parts(old, lang)
+   b_keep, b_code = _script_parts(new, lang)
+
+   if a_keep != b_keep:
+      return 'a heredoc or a string spanning lines changed'
+
+   for (la, x), (lb, y) in zip(a_code, b_code):
+      if _squeeze(x) != _squeeze(y):
+         return f'line {la} (now {lb}): {x.strip()[:60]!r} changed'
+
+   if len(a_code) != len(b_code):
+      return f'{len(a_code)} logical lines became {len(b_code)}'
+
+   return None
+
+
+def _script_parts(text: str, lang: str):
+
+   from . import script     # pylint: disable=import-outside-toplevel
+
+   lines = text.split('\n')
+   keep_idx = set(script.Converter(lines, 3, 3, lang).verbatim_lines())
+   keep = [ lines[k] for k in sorted(keep_idx) ]
+   code = []
+   pending = None
+
+   for k, line in enumerate(lines):
+
+      if k in keep_idx:
+         continue
+
+      if pending is not None:
+         pending = (pending[0], pending[1] + ' ' + line.strip())
+      else:
+         pending = (k + 1, line)
+
+      if pending[1].rstrip().endswith('\\'):
+         pending = (pending[0], pending[1].rstrip()[:-1])
+         continue
+
+      if pending[1].strip():
+         code.append(pending)
+
+      pending = None
+
+   if pending is not None and pending[1].strip():
+      code.append(pending)
+
+   return keep, code
+
+
+def _squeeze(line: str) -> str:
+
+   out = []
+   quote = None
+
+   for c in line.strip():
+
+      if quote:
+         out.append(c)
+
+         if c == quote:
+            quote = None
+
+         continue
+
+      if c in '"\'':
+         quote = c
+
+      if c == ' ' and out and out[-1] == ' ':
+         continue
+
+      out.append(c)
+
+   return ''.join(out)
+
+
+# Python: the same syntax tree (docstrings compared as inspect.cleandoc
+# makes them, since their lines move), and the same comments, but for
+# the `bad-indentation` pylint pragmas the conversion drops.
+def verify_python(old: str, new: str) -> Optional[str]:
+
+   try:
+      new_tree = ast.parse(new)
+   except SyntaxError as e:
+      return f'line {e.lineno}: no longer parses: {e.msg}'
+
+   if _py_dump(ast.parse(old)) != _py_dump(new_tree):
+      return 'the syntax tree changed'
+
+   a = _py_comments(old)
+   b = _py_comments(new)
+
+   for (la, wa), (lb, wb) in zip(a, b):
+      if wa != wb:
+         return f'line {la} (now {lb}): comment {" ".join(wa)[:60]!r} changed'
+
+   if len(a) != len(b):
+      return 'a comment was added or removed'
+
+   return None
+
+
+def _py_dump(tree) -> str:
+
+   for node in ast.walk(tree):
+
+      body = getattr(node, 'body', None)
+
+      if not isinstance(body, list) or not body:
+         continue
+
+      if python.is_docstring(body[0]):
+         body[0].value.value = inspect.cleandoc(body[0].value.value)
+
+   return ast.dump(tree)
+
+
+def _py_comments(text: str):
+
+   out = []
+   toks = tokenize.generate_tokens(io.StringIO(text).readline)
+
+   for tok in toks:
+
+      if tok.type != tokenize.COMMENT:
+         continue
+
+      words = tuple(_unpragma(tok.string[1:]).split())
+
+      if words:
+         out.append((tok.start[0], words))
+
+   return out
+
+
+def _unpragma(text: str) -> str:
+
+   m = re.match(r'\s*pylint:\s*disable=(.*)$', text)
+
+   if not m:
+      return text
+
+   names = [ n.strip() for n in m.group(1).split(',') ]
+   names = [ n for n in names if n and n != 'bad-indentation' ]
+   return 'pylint: disable=' + ', '.join(names) if names else ''

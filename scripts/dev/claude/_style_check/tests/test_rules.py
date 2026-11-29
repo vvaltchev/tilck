@@ -287,12 +287,15 @@ class TestRulesOnFixtures(unittest.TestCase):
    def test_indent_depth_follows_indent_opt(self):
 
       # The compliant fixture is 3-space code: at --indent 4 every line
-      # inside a block is a level short.
+      # inside a block is a level short. Its 4-space mirror (what reindent
+      # makes of it) is the image: compliant at 4, not at 3.
       r = RULES_BY_ID['indent_depth']
-      diags = _run_rule(
-         r, FIXTURES / 'good_indent_depth.c', self.parser, indent=4
-      )
-      self.assertGreater(len(diags), 50)
+      three = FIXTURES / 'good_indent_depth.c'
+      four = FIXTURES / 'good_indent_depth_4sp.c'
+
+      self.assertGreater(len(_run_rule(r, three, self.parser, indent=4)), 50)
+      self.assertEqual(_run_rule(r, four, self.parser, indent=4), [])
+      self.assertGreater(len(_run_rule(r, four, self.parser, indent=3)), 50)
 
    def test_bad_blank_line_after_decl_block(self):
 

@@ -1,7 +1,8 @@
 # Moving Tilck from 3-space to 4-space indentation: plan
 
-Status: agreed, 2026-11-26. Nothing has been converted yet. The numbers
-below were measured on master at 79199d4. The decisions are in section 4.
+Status: agreed, 2026-11-26; Phase 0 in progress (section 6). The numbers
+in sections 1-2 were measured on master at 79199d4. The decisions are in
+section 4.
 
 ## 1. Scope
 
@@ -319,3 +320,42 @@ shorter comment), and so with testing.
   change their `__LINE__`. Harmless.
 - **An agent changing code instead of layout** is caught by
   `reindent verify` on every commit.
+
+## 6. Progress
+
+**Phase 0, steps 1-2: done.** style_check survives unknown cursor kinds
+(6b223bea); `indent_3sp` is `indent_spaces` (fdb07e05); `indent_depth`
+judges each line's depth (89bb38bd). At width 3 it found 70 lines off
+their depth in 18 files (a function body a level too deep, functions and
+structs at 2 or 4 spaces, single lines one column off), fixed in
+40b48f99, whitespace only. Two sites are left for a decision:
+
+- `tests/unit/tracerTest.cpp:52-55`: a gtest lambda (not your code) whose
+  body sits two levels past its `.WillOnce(` line and its `});` one;
+- `scripts/build_apps/gen_config.cpp:89`: `out << R"(` at column 0, to
+  line up with the raw string's content.
+
+**Phase 0, step 3: `scripts/dev/claude/reindent`, built** (`convert`,
+`verify`, `check`; README in `_reindent/`). Tried on the whole tree, then
+reverted:
+
+- C/C++: 568 files converted; `verify` passes on all of them;
+  `indent_depth --indent 4` finds only the two sites above. 564 lines go
+  past 80 columns and 28 headers flip their blank-line verdict (`check
+  --against`): the agents' work in Phase 1.
+- Python: 122 files; `verify` passes; `py_indent` goes from 243 findings
+  to 0, 73 lines go past 80 columns, every other count is unchanged.
+  `scripts/dev/configurator/` is already at 4 and is skipped.
+- Shell (76 files), CMake (39), assembly and linker scripts (32):
+  `verify` passes.
+- Slips the AST cannot see, found by the converter's warnings: comments
+  one column off, 4-space macro bodies, a 2-space linker script and
+  CMake function, 4-space shell and assembly bodies, misindented import
+  lines in style_check's own rules. Fixed at width 3 before the switch.
+
+**The gate of a Phase 1 commit, refined.** Some files carry findings from
+before the conversion (style_check's own code, mostly the ones you chose
+to leave). So a conversion commit must add no finding but `cols_80` ones
+(which it then fixes), and leave no width finding: `style_check check`
+before and after, compared per file and rule.
+

@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# pylint: disable=bad-indentation, missing-module-docstring
+# pylint: disable=missing-class-docstring, missing-function-docstring
+
+import unittest
+
+from pathlib import Path
+
+from .. import verify
+from ..dispatch import convert_text
+from ..langs import C, language_of
+
+GOLDEN = Path(__file__).resolve().parent / 'golden'
+
+
+# Each golden input `<name>.<ext>`, at width 3, converts to exactly
+# `<name>.4.<ext>`, and the conversion passes verify.
+class TestGolden(unittest.TestCase):
+
+   def test_golden(self):
+
+      inputs = [
+         p for p in sorted(GOLDEN.iterdir())
+         if p.is_file() and '.4.' not in p.name and p.suffix != '.yml'
+      ]
+      self.assertTrue(inputs)
+
+      for src in inputs:
+
+         with self.subTest(src.name):
+
+            expected = src.with_name(f'{src.stem}.4{src.suffix}')
+            lang = language_of(src)
+            text = src.read_text()
+            out, warnings = convert_text(text, lang, 3, 4)
+
+            self.assertEqual(warnings, [])
+            self.assertEqual(out, expected.read_text())
+            self.assertIsNone(verify.verify_text(text, out, lang))
+
+   def test_idempotent_width(self):
+
+      # Converting between equal widths changes nothing.
+      for src in GOLDEN.glob('*.4.*'):
+         text = src.read_text()
+         out, _ = convert_text(text, language_of(src), 4, 4)
+         self.assertEqual(out, text, src.name)
+
+
+# verify: what a conversion may change and what it may not.
+class TestVerify(unittest.TestCase):
+
+   def same(self, old: str, new: str, lang: str = C):
+      self.assertIsNone(verify.verify_text(old, new, lang))
+
+   def differ(self, old: str, new: str, lang: str = C):
+      self.assertIsNotNone(verify.verify_text(old, new, lang))
+
+   def test_whitespace_is_free(self):
+      self.same('int f(void)\n{\n   return 1;\n}\n',
+                'int f(void)\n{\n    return 1;\n}\n')
+
+   def test_wrapping_a_call_is_whitespace(self):
+      self.same('   x = foo(a, b);\n', '   x = foo(a,\n           b);\n')
+
+   def test_tokens_may_not_merge(self):
+      self.differ('int a = b - -c;\n', 'int a = b --c;\n')
+
+   def test_token_text_may_not_change(self):
+      self.differ('x = 1;\n', 'x = 2;\n')
+
+   def test_string_literals_are_exact(self):
+      self.differ('p("a  b");\n', 'p("a b");\n')
+
+   def test_string_may_split(self):
+      self.same('p("abcdef");\n', 'p("abc"\n  "def");\n')
+
+   def test_comment_may_reflow(self):
+      self.same('/* one two\n * three */\nx;\n',
+                '/* one two three */\nx;\n')
+
+   def test_comment_words_are_exact(self):
+      self.differ('/* one two */\n', '/* one too */\n')
+
+   def test_line_comments_may_reflow(self):
+      self.same('// one two\n// three\n', '// one\n// two three\n')
+
+   def test_directive_lines_are_fixed(self):
+      self.differ('#define A 1\nint x;\n', '#define A 1 int x;\n')
+
+   def test_directive_may_gain_a_splice(self):
+      self.same('#define A (1 + 2)\n', '#define A (1 + \\\n           2)\n')
+
+   def test_asm_lines_are_fixed(self):
+      self.differ('mov a, b\nret\n', 'mov a, b ret\n', 'asm')
+
+   def test_asm_indent_is_free(self):
+      self.same('foo:\n   ret  # done\n', 'foo:\n    ret   # done\n', 'asm')
+
+   def test_raw_strings_are_exact(self):
+      self.differ('x = R"(\n  a\n)";\n', 'x = R"(\n   a\n)";\n')
+
+   def test_python_blocks(self):
+      self.same('def f():\n   return 1\n', 'def f():\n    return 1\n', 'python')
+      self.differ('if a:\n   b()\nc()\n', 'if a:\n   b()\n   c()\n', 'python')
+
+   def test_python_strings_are_exact(self):
+      self.differ("x = '''\n  a\n'''\n", "x = '''\n    a\n'''\n", 'python')
+
+   def test_python_pragma_may_go(self):
+      self.same('# pylint: disable=bad-indentation, x\ny = 1\n',
+                '# pylint: disable=x\ny = 1\n', 'python')
+
+   def test_shell_lines_are_fixed(self):
+      self.differ('a\nb\n', 'a b\n', 'shell')
+
+   def test_shell_may_wrap_with_a_backslash(self):
+      self.same('cmd a b\n', 'cmd a \\\n   b\n', 'shell')
+
+   def test_heredocs_are_exact(self):
+      self.differ('cat <<E\n  x\nE\n', 'cat <<E\n    x\nE\n', 'shell')
+
+
+if __name__ == '__main__':
+   unittest.main()

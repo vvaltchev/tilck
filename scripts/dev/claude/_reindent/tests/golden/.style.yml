@@ -1,0 +1,3 @@
+# Inputs and expected outputs of reindent's golden tests: test data at
+# the widths the tests convert between, not code of the project.
+ignore: true

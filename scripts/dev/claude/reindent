@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#
+# scripts/dev/claude/reindent -- converts Tilck's sources from one
+# indentation width to another, keeping every alignment, and verifies
+# that a conversion changed nothing but whitespace.
+#
+# Dev-only: never called from the build system. See _reindent/README.md.
+
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PYTHONPATH="$HERE" exec python3 -m _reindent "$@"

@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# pylint: disable=bad-indentation, missing-module-docstring
+# pylint: disable=missing-function-docstring
+
+from pathlib import Path
+from typing import Optional
+
+C = 'c'
+ASM = 'asm'
+LD = 'ld'
+PYTHON = 'python'
+SHELL = 'shell'
+CMAKE = 'cmake'
+
+_EXT = {
+   '.c': C,
+   '.h': C,
+   '.cpp': C,
+   '.hpp': C,
+   '.S': ASM,
+   '.ld': LD,
+   '.py': PYTHON,
+   '.sh': SHELL,
+   '.cmake': CMAKE,
+}
+
+
+# The language of a file: by its name, else by its shebang.
+def language_of(path: Path) -> Optional[str]:
+
+   if path.name == 'CMakeLists.txt':
+      return CMAKE
+
+   if path.suffix in _EXT:
+      return _EXT[path.suffix]
+
+   try:
+      with open(path, 'rb') as f:
+         first = f.readline().decode('utf-8', 'replace')
+   except OSError:
+      return None
+
+   if not first.startswith('#!'):
+      return None
+
+   if 'python' in first:
+      return PYTHON
+
+   if 'bash' in first or first.rstrip().endswith(('/sh', ' sh', 'ash')):
+      return SHELL
+
+   return None
