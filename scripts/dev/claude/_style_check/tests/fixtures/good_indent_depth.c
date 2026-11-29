@@ -6,36 +6,36 @@
 
 struct point {
 
-   int x;
-   int y;
+    int x;
+    int y;
 
-   union {
-      int raw;
-      short half[2];
-   };
+    union {
+        int raw;
+        short half[2];
+    };
 };
 
 typedef struct {
-   int a;
+    int a;
 } pair_t;
 
 enum color {
-   red,
-   green,
+    red,
+    green,
 };
 
 static const int table[] = {
-   1, 2,
-   3, 4,
+    1, 2,
+    3, 4,
 };
 
 static const struct point corners[] =
 {
-   { .x = 0, .y = 0 },
-   {
-      .x = 1,
-      .y = 1,
-   },
+    { .x = 0, .y = 0 },
+    {
+        .x = 1,
+        .y = 1,
+    },
 };
 
 static int aligned[] = { 1, 2,
@@ -44,111 +44,111 @@ static int aligned[] = { 1, 2,
 static void
 lock_scope(int *v)
 {
-   *v = 0;
-   {
-      int t = *v + 1;
-      *v = t;
-   }
+    *v = 0;
+    {
+        int t = *v + 1;
+        *v = t;
+    }
 }
 
 int bodies(int a, int b)
 {
-   struct point p;
-   int rc = 0;
+    struct point p;
+    int rc = 0;
 
-   CHECK(a >= 0);
+    CHECK(a >= 0);
 
-   if (a)
-      rc = 1;
-   else if (b)
-      rc = 2;
-   else
-      rc = 3;
+    if (a)
+        rc = 1;
+    else if (b)
+        rc = 2;
+    else
+        rc = 3;
 
-   if (a > b) {
-      rc++;
-   } else if (a < b) {
-      rc--;
-   } else {
-      rc = 0;
-   }
+    if (a > b) {
+        rc++;
+    } else if (a < b) {
+        rc--;
+    } else {
+        rc = 0;
+    }
 
-   if (a + b > 10 &&
-       a - b < 3)
-   {
-      rc *= 2;
-   }
+    if (a + b > 10 &&
+        a - b < 3)
+    {
+        rc *= 2;
+    }
 
-   for (int i = 0; i < a; i++)
-      rc += i;
+    for (int i = 0; i < a; i++)
+        rc += i;
 
-   while (rc > 100) {
-      rc /= 2;
-   }
+    while (rc > 100) {
+        rc /= 2;
+    }
 
-   do {
-      rc++;
-   } while (rc < 5);
+    do {
+        rc++;
+    } while (rc < 5);
 
-   switch (a) {
+    switch (a) {
 
-      case 1:
-         rc = 10;
-         break;
+        case 1:
+            rc = 10;
+            break;
 
-      case 2:
-      case 3:
-         rc = 20;
-         break;
+        case 2:
+        case 3:
+            rc = 20;
+            break;
 
-      case 4: {
-         int t = b * 2;
-         rc = t;
-         break;
-      }
-
-      default:
-         {
-            int t = b * 3;
+        case 4: {
+            int t = b * 2;
             rc = t;
-         }
-         break;
-   }
+            break;
+        }
 
-   p = (struct point) {
-      .x = rc,
-      .y = 2,
-   };
+        default:
+            {
+                int t = b * 3;
+                rc = t;
+            }
+            break;
+    }
 
-   if (rc < 0)
-      goto out;
+    p = (struct point) {
+        .x = rc,
+        .y = 2,
+    };
 
-   rc = p.x * 2;
+    if (rc < 0)
+        goto out;
+
+    rc = p.x * 2;
 
 out:
-   return rc;
+    return rc;
 }
 
 int labels(int a)
 {
-   int rc = 0;
+    int rc = 0;
 
-   for (int i = 0; i < a; i++) {
+    for (int i = 0; i < a; i++) {
 
-      rc += i;
+        rc += i;
 
-   retry:
-      rc--;
+    retry:
+        rc--;
 
-      if (rc > 10)
-         goto retry;
-   }
+        if (rc > 10)
+            goto retry;
+    }
 
-   if (a)
-      goto done;
+    if (a)
+        goto done;
 
-   rc++;
+    rc++;
 
-   done:
-   return rc;
+    done:
+    return rc;
 }

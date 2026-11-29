@@ -314,11 +314,11 @@ class Converter:
             self.new_ind[i] = old + self.delta(above)
             return
 
-         if prev is not None and prev == i - 1:
-
-            if old == self.old_ind[prev] and old % self.old:
-               self.new_ind[i] = self.new_ind[prev]
-               return
+         # Not at a level: placed against the code line above it (under
+         # its `;`, or at its indent).
+         if prev is not None and prev == i - 1 and old % self.old:
+            self.new_ind[i] = old + self.delta(prev)
+            return
 
       if top is not None and first and _closes(first, top.ch):
          self.new_ind[i] = self.hanging(i, top.line)

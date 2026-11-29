@@ -31,3 +31,18 @@ int f(void)
 a/
    b/    unnamed: left alone
 ```
+
+An excerpt from inside a function:
+
+```python
+   if a:
+      b()
+```
+
+A sample already at the new width is left as it is:
+
+```c
+if (x) {
+    y();
+}
+```

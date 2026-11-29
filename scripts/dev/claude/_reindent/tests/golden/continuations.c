@@ -50,3 +50,9 @@ bool table(int r)
          (r == second && check(r))                  ||
          (r == third);
 }
+
+void pointing(void)
+{
+   for (i = 0; poll() != 2; i++);
+                            /* points at the `;` above */
+}

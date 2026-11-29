@@ -17,6 +17,7 @@ import ast
 import inspect
 import io
 import re
+import textwrap
 import tokenize
 
 from typing import List, Optional, Tuple
@@ -308,7 +309,10 @@ def verify_markdown(old: str, new: str) -> Optional[str]:
 
          continue
 
-      err = verify_text('\n'.join(x), '\n'.join(y), lang)
+      # An excerpt from inside a function starts indented.
+      a_text = textwrap.dedent('\n'.join(x))
+      b_text = textwrap.dedent('\n'.join(y))
+      err = verify_text(a_text, b_text, lang)
 
       if err:
          return f'a {lang} sample: {err}'
