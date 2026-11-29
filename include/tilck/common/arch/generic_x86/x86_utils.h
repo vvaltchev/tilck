@@ -280,10 +280,10 @@ static ALWAYS_INLINE void write_back_and_invl_cache(void)
 
 static ALWAYS_INLINE void cpuid(u32 code, u32 *a, u32 *b, u32 *c, u32 *d)
 {
-    asm("cpuid"
-        : "=a"(*a), "=b" (*b), "=c" (*c), "=d"(*d)
-        : "a"(code), "b" (0), "c" (0), "d" (0)
-        : "memory");
+   asm("cpuid"
+       : "=a"(*a), "=b" (*b), "=c" (*c), "=d"(*d)
+       : "a"(code), "b" (0), "c" (0), "d" (0)
+       : "memory");
 }
 
 static ALWAYS_INLINE ulong read_cr0(void)

@@ -122,7 +122,7 @@ static int fdt_parse_simplefb(void *fdt)
    if (!prop)
       return -EINVAL;
 
-  simplefb_height = fdt32_to_cpu(*prop);
+   simplefb_height = fdt32_to_cpu(*prop);
 
    prop = fdt_getprop(fdt, node, "stride", &len);
    if (!prop)

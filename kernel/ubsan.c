@@ -19,9 +19,9 @@ struct TypeDescriptor {
 
 struct SourceLocation {
 
-  const char *Filename;
-  u32 Line;
-  u32 Column;
+   const char *Filename;
+   u32 Line;
+   u32 Column;
 };
 
 struct TypeMismatchDataV1 {

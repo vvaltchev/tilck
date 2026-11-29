@@ -53,14 +53,14 @@ struct test_mem_reg {
 
 std::ostream& operator<<(std::ostream& os, const test_mem_reg& reg) {
 
-  return os << "reg("
-            << hex << "0x"
-            << reg.start
-            << ", " << "0x"
-            << reg.end
-            << ", "
-            << reg.type
-            << ")";
+   return os << "reg("
+             << hex << "0x"
+             << reg.start
+             << ", " << "0x"
+             << reg.end
+             << ", "
+             << reg.type
+             << ")";
 }
 
 static void reset_mem_regions()

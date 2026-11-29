@@ -419,7 +419,7 @@ int get_mapping2(pdir_t *pdir, void *vaddrp, ulong *pa_ref)
    /* Get the page entry for `vaddr` within the page table */
    p.raw = pt->entries[PTE_INDEX(0, vaddr)].raw;
    if (!p.present)
-         return -EFAULT;
+      return -EFAULT;
 
    *pa_ref = ((ulong) p.pfn << PAGE_SHIFT) |
              (vaddr & OFFSET_IN_PAGE_MASK);

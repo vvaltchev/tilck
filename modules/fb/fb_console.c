@@ -452,7 +452,7 @@ static void fb_scroll_one_line_up(void)
    bool enabled = cursor_enabled;
 
    if (enabled)
-     fb_disable_cursor();
+      fb_disable_cursor();
 
    fb_lines_shift_up(fb_offset_y + font_h,  /* source: row 1 (+ following) */
                      fb_offset_y,           /* destination: row 0 */

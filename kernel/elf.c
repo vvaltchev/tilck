@@ -705,7 +705,7 @@ find_sym_at_addr_no_ret(ulong vaddr,
                         u32 *sym_size,
                         const char **sym_name_ref)
 {
-  *sym_name_ref = find_sym_at_addr(vaddr, offset, sym_size);
+   *sym_name_ref = find_sym_at_addr(vaddr, offset, sym_size);
 }
 
 const char *

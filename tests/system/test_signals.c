@@ -1057,7 +1057,7 @@ int cmd_sig12(int argc, char **argv)
    printf("retrive the original mask, expecting no change.\n");
    rc = sigprocmask(0, NULL, &set);
 
-  if (rc) {
+   if (rc) {
       printf("sigprocmask() failed with %s (%d)\n", strerror(errno), errno);
       exit(1);
    }

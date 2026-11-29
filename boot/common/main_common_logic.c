@@ -388,36 +388,36 @@ kopt_type_to_str(enum kopt_type type)
 static void
 serialize_kopt_data(const struct kopt *opt, char *buf, size_t n)
 {
-      memset(buf, ' ', n);
+   memset(buf, ' ', n);
 
-      switch (opt->type) {
-         case KOPT_TYPE_bool:
-            buf[0] = '0' + (ulong)opt->data;
-            break;
-         case KOPT_TYPE_long:
-            itoa64((long)opt->data, buf);
-            break;
-         case KOPT_TYPE_ulong:
-            uitoa64((ulong)opt->data, buf, 10);
-            break;
-         case KOPT_TYPE_wordstr:
-            if (opt->data)
-               strncpy(buf, opt->data, n);
-            else
-               strncpy(buf, "(NULL)", n);
-            break;
+   switch (opt->type) {
+      case KOPT_TYPE_bool:
+         buf[0] = '0' + (ulong)opt->data;
+         break;
+      case KOPT_TYPE_long:
+         itoa64((long)opt->data, buf);
+         break;
+      case KOPT_TYPE_ulong:
+         uitoa64((ulong)opt->data, buf, 10);
+         break;
+      case KOPT_TYPE_wordstr:
+         if (opt->data)
+            strncpy(buf, opt->data, n);
+         else
+            strncpy(buf, "(NULL)", n);
+         break;
+   }
+
+   /* Place a NUL terminator at the end */
+   buf[n - 1] = '\0';
+
+   /* Remove the last NUL terminator so that our string is padded */
+   for (size_t j = n - 1; j > 0; j--) {
+      if (buf[j - 1] == '\0') {
+         buf[j - 1] = ' ';
+         break;
       }
-
-      /* Place a NUL terminator at the end */
-      buf[n - 1] = '\0';
-
-      /* Remove the last NUL terminator so that our string is padded */
-      for (size_t j = n - 1; j > 0; j--) {
-         if (buf[j - 1] == '\0') {
-            buf[j - 1] = ' ';
-            break;
-         }
-      }
+   }
 }
 
 static void

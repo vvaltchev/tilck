@@ -66,7 +66,7 @@ do_sysenter_call1(int sysno, void *arg1)
 
 #else
 
-  abort();
+   abort();
 
 #endif
 

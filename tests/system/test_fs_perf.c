@@ -64,7 +64,7 @@ int cmd_fs_perf1(int argc, char **argv)
    printf("Avg. creat() cost:  %4" PRIu64 " cycles\n", elapsed);
 
    for (int i = 0; i < n; i++)
-     remove_test_file_expecting_success(dest_dir, i);
+      remove_test_file_expecting_success(dest_dir, i);
 
    end = RDTSC();
    elapsed = (end - start) / n;

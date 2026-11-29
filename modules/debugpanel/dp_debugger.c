@@ -278,7 +278,7 @@ static int cmd_print(int argc, char **argv)
       vaddr += w;
    }
 
-    dp_write_raw("\n");
+   dp_write_raw("\n");
    return 0;
 }
 
@@ -294,10 +294,10 @@ static int cmd_va2pa(int argc, char **argv)
       return 0;
    }
 
-    if (!(argv[0][0] == '0' && argv[0][1] == 'x')) {
+   if (!(argv[0][0] == '0' && argv[0][1] == 'x')) {
       dp_write_raw("Expected vaddr\n");
       return 0;
-    }
+   }
 
    vaddr = tilck_strtoul(argv[0] + 2, NULL, 16, &err);
 

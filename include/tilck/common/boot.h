@@ -20,8 +20,8 @@
 
 struct tilck_extra_boot_info
 {
-  uint32_t RSDP;
-  uint32_t RT;
+   uint32_t RSDP;
+   uint32_t RT;
 };
 
 #ifdef CLANGD

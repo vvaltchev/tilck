@@ -220,8 +220,8 @@ typedef u32 gcov_unsigned_t;
 /* Information about counters for a single function.  */
 struct gcov_ctr_info
 {
-  gcov_unsigned_t num;          /* number of counters.  */
-  gcov_type *values;            /* their values.  */
+   gcov_unsigned_t num;          /* number of counters.  */
+   gcov_type *values;            /* their values.  */
 };
 
 /* Information about a single function.  This uses the trailing array
@@ -232,11 +232,11 @@ struct gcov_ctr_info
 
 struct gcov_fn_info
 {
-  const struct gcov_info *key;          /* comdat key */
-  gcov_unsigned_t ident;                /* unique ident of function */
-  gcov_unsigned_t lineno_checksum;      /* function lineo_checksum */
-  gcov_unsigned_t cfg_checksum;         /* function cfg checksum */
-  struct gcov_ctr_info ctrs[1];         /* instrumented counters */
+   const struct gcov_info *key;          /* comdat key */
+   gcov_unsigned_t ident;                /* unique ident of function */
+   gcov_unsigned_t lineno_checksum;      /* function lineo_checksum */
+   gcov_unsigned_t cfg_checksum;         /* function cfg checksum */
+   struct gcov_ctr_info ctrs[1];         /* instrumented counters */
 };
 
 /* Type of function used to merge counters.  */
@@ -245,20 +245,20 @@ typedef void (*gcov_merge_fn) (gcov_type *, gcov_unsigned_t);
 /* Information about a single object file.  */
 struct gcov_info
 {
-  gcov_unsigned_t version;      /* expected version number */
-  struct gcov_info *next;       /* link to next, used by libgcov */
-  gcov_unsigned_t stamp;        /* uniquifying time stamp */
+   gcov_unsigned_t version;      /* expected version number */
+   struct gcov_info *next;       /* link to next, used by libgcov */
+   gcov_unsigned_t stamp;        /* uniquifying time stamp */
 
 #if GCOV_GCC_VER >= 1200
    /* Introduced with commit 72e0c742bd01f8e7e6 */
    gcov_unsigned_t checksum;        /* unique object checksum */
 #endif
 
-  const char *filename;         /* output file name */
-  gcov_merge_fn merge[GCOV_COUNTERS];  /* merge functions (null for unused) */
-  unsigned n_functions;         /* number of functions */
-  const struct gcov_fn_info *const *functions; /* pointer to pointers
-                                                  to function information  */
+   const char *filename;         /* output file name */
+   gcov_merge_fn merge[GCOV_COUNTERS];  /* merge functions (null for unused) */
+   unsigned n_functions;         /* number of functions */
+   const struct gcov_fn_info *const *functions; /* pointer to pointers
+                                                   to function information  */
 };
 
 /*

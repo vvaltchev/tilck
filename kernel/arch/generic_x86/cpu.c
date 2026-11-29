@@ -303,7 +303,7 @@ handle_no_coproc_fault(regs_t *r)
        * only for machines produced before 1998.
        */
 
-       panic("x87 FPU instructions not supported on CPUs without SSE");
+      panic("x87 FPU instructions not supported on CPUs without SSE");
    }
 
    arch_fields = get_task_arch_fields(get_curr_task());

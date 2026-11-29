@@ -655,7 +655,7 @@ fat_search_entry(struct fat_hdr *hdr,
    struct fat_search_ctx ctx;
 
    if (ft == fat_unknown)
-       ft = fat_get_type(hdr);
+      ft = fat_get_type(hdr);
 
    ASSERT(*abspath == '/');
    abspath++;

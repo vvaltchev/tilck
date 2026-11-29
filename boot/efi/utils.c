@@ -36,17 +36,17 @@ void JumpToKernel(void *entry_point)
 EFI_INPUT_KEY
 WaitForKeyPress(void)
 {
-    EFI_INPUT_KEY k;
-    UINTN index;
-    EFI_EVENT event = ST->ConIn->WaitForKey;
+   EFI_INPUT_KEY k;
+   UINTN index;
+   EFI_EVENT event = ST->ConIn->WaitForKey;
 
-    BS->WaitForEvent(1,       // number of events in the array pointed by &event
-                     &event,  // pointer to events array (1 elem in our case).
-                     &index); // index of the last matching event in the array
+   BS->WaitForEvent(1,       // number of events in the array pointed by &event
+                    &event,  // pointer to events array (1 elem in our case).
+                    &index); // index of the last matching event in the array
 
-    // Read the key, allowing WaitForKey to block again.
-    ST->ConIn->ReadKeyStroke(ST->ConIn, &k);
-    return k;
+   // Read the key, allowing WaitForKey to block again.
+   ST->ConIn->ReadKeyStroke(ST->ConIn, &k);
+   return k;
 }
 
 EFI_STATUS
