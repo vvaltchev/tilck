@@ -26,7 +26,7 @@ preferences.
 The rule set is grouped roughly by detection layer (see `Architecture`
 below):
 
-- **Raw text / tokens** -- file-level layout (`cols_80`, `indent_3sp`,
+- **Raw text / tokens** -- file-level layout (`cols_80`, `indent_spaces`,
   `trailing_ws`, `spdx_header`, `pragma_once`, `include_order`,
   `endif_annotation_long_blocks`), token-shape spelling
   (`sizeof_parens`, `hex_literal_lowercase`, `no_void_cast_discard`,
@@ -207,7 +207,7 @@ has its own `--help` (e.g. `style_check check --help`).
 
 # Check a code base that uses a different indentation width (1-8).
 # Default is 3 (Tilck style). Affects the width-sensitive rules:
-# tab expansion (indent_3sp), the case-label step (switch_case_indent),
+# tab expansion (indent_spaces), the case-label step (switch_case_indent),
 # and Python's block and bracket indentation (py_indent, py_*_bracket).
 ./scripts/dev/claude/style_check check --indent 4 ../other-project/src/foo.c
 

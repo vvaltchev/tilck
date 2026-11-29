@@ -1130,7 +1130,7 @@ def build_argparser():
       metavar='N',
       help=('Number of space chars per indentation level in the code '
             'base (1-8). Drives the width-sensitive rules: tab '
-            'expansion (indent_3sp) and the case-label step '
+            'expansion (indent_spaces) and the case-label step '
             '(switch_case_indent). Default: 3 (Tilck style).')
    )
 

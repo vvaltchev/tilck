@@ -104,20 +104,20 @@ class TestRulesOnFixtures(unittest.TestCase):
       self.assertEqual(len(diags), 1)
       self.assertEqual(diags[0].rule, 'pragma_once')
 
-   def test_bad_indent_3sp(self):
+   def test_bad_indent_spaces(self):
 
-      r = RULES_BY_ID['indent_3sp']
-      diags = _run_rule(r, FIXTURES / 'bad_indent_3sp.c', self.parser)
+      r = RULES_BY_ID['indent_spaces']
+      diags = _run_rule(r, FIXTURES / 'bad_indent_spaces.c', self.parser)
       self.assertEqual(len(diags), 2)  # two tab-indented lines
 
-   def test_indent_3sp_width_follows_indent_opt(self):
+   def test_indent_spaces_width_follows_indent_opt(self):
 
       # The same tab-indented fixture, but with --indent 4: still two
       # violations, but the tab-expansion fix now emits 4 spaces and
       # the message names the configured width.
-      r = RULES_BY_ID['indent_3sp']
+      r = RULES_BY_ID['indent_spaces']
       diags = _run_rule(
-         r, FIXTURES / 'bad_indent_3sp.c', self.parser, indent=4
+         r, FIXTURES / 'bad_indent_spaces.c', self.parser, indent=4
       )
       self.assertEqual(len(diags), 2)
 
@@ -930,9 +930,9 @@ class TestRulesNoFalsePositives(unittest.TestCase):
          'good_define_backslash_align.c'
       )
 
-   def test_good_indent_3sp(self):
+   def test_good_indent_spaces(self):
       self._assert_no_diags(
-         'indent_3sp', 'good_indent_3sp.c'
+         'indent_spaces', 'good_indent_spaces.c'
       )
 
    # ----- C++ rules -----

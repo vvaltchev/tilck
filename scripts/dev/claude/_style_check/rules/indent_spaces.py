@@ -13,9 +13,9 @@ from .base import (
 )
 
 
-class Indent3sp(Rule):
+class IndentSpaces(Rule):
 
-   id = 'indent_3sp'
+   id = 'indent_spaces'
    description = ('Space-only indentation (width from --indent, default '
                   '3); never tabs in leading whitespace')
    layers = LAYER_RAW_TEXT
@@ -54,4 +54,4 @@ class Indent3sp(Rule):
       return out
 
 
-RULE = Indent3sp()
+RULE = IndentSpaces()

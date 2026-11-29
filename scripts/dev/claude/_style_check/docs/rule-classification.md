@@ -33,7 +33,7 @@ on cosmetics.
 | `cols_80` | docs/contributing.md NOTE[1]: "the sole rule with NO exceptions" |
 | `pragma_once` | Required header convention; build relies on it |
 | `spdx_header` | License/policy requirement (Tilck-authored files) |
-| `indent_3sp` | Project convention; tabs are never accepted |
+| `indent_spaces` | Project convention; tabs are never accepted |
 | `include_order` | Q13 hard: gen_headers must be first or build breaks; subtree grouping required |
 | `per_case_braces_when_locals` | Q12: C language semantics -- case labels do not introduce scope |
 | `multiline_call_style` | User-promoted from SOFT-STRONG: Style 3 must be an error, not a warning, because it's easy to overlook in review (user note 2026-05-27) |

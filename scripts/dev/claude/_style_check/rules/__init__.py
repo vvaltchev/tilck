@@ -8,7 +8,7 @@ from . import static_fn_def_type_own_line
 from . import comment_block_multiline_format
 
 # M2a -- raw-text and token rules (no libclang TU needed)
-from . import indent_3sp
+from . import indent_spaces
 from . import trailing_ws
 from . import spdx_header
 from . import hex_literal_lowercase
@@ -119,7 +119,7 @@ ALL_RULES = [
    sizeof_parens.RULE,
    static_fn_def_type_own_line.RULE,
    comment_block_multiline_format.RULE,
-   indent_3sp.RULE,
+   indent_spaces.RULE,
    trailing_ws.RULE,
    spdx_header.RULE,
    hex_literal_lowercase.RULE,
