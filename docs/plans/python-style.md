@@ -183,9 +183,14 @@ Where the rule bends:
   times, mostly before `main()` or a big function; 3 once.
 - **One blank line between methods.** A class's body is grouped when it has
   several methods, so `class X:` is followed by a blank line.
-- **A blank line after an `if` that ends in `return`, `continue`, `break` or
-  `raise`**, when more statements follow: 93/93. This is the C rule. Soft
-  like every blank-line rule, but with a higher penalty.
+- **A blank line after every block** (`if`, `for`, `while`, `with`, `try`)
+  before the next statement: 254 of 259, the `if` that ends in `return`,
+  `continue`, `break` or `raise` among them (93/93, C's rule). After a
+  nested block, the blank line makes clear the code is back at the outer
+  level (the author); a statement that completes the block stays attached
+  (the 5 others, a `raw_stdout_write('+\n')` ending the row a `for` drew).
+  So a final `return` after a block is spaced (34/34) and one after a
+  simple statement is not (5/5), whatever the length of the function.
 - **A `global` block is a declaration block**, followed by a blank line when
   the body is grouped (18/26). The 8 others are 3-line functions.
 - **Two blank lines (or three) are a section break, one level above the
@@ -226,8 +231,11 @@ Where the rule bends:
   ```
 
 - **Staircases**: a continuation line starting with `.` (a `.format(...)`
-  or a method chain) is indented one level past the line it continues
-  (10/14):
+  or a method chain) is indented past the start of what it continues, one
+  level in 12 of 14 cases, and each further link of a chain one level
+  more. The other two are 2 columns, and intentional too (the author): one
+  keeps the column of an identical chain 13 lines above. So the indent is
+  past the start of the operand, at most one level:
 
   ```python
         raw_print(
@@ -237,19 +245,30 @@ Where the rule bends:
         )
   ```
 
-- **Backslash continuations are rare (9 lines)**, and their backslashes are
-  aligned in one column, as in C macros:
+- **No backslash continuations**, as much as possible (the author: "I
+  really dislike the backslashes"). The corpus had 9: two inside brackets
+  already, where they are only dropped; the `subprocess` chains move into
+  parentheses, keeping their staircase; the `super().__init__` chains of
+  exceptions.py join into one hanging call:
 
   ```python
-     rows = subprocess                             \
-              .check_output(['nm', KERNEL_FILE])   \
-                 .decode("utf-8")                  \
-                    .split("\n")
+     rows = (subprocess
+               .check_output(['nm', KERNEL_FILE])
+                  .decode("utf-8")
+                     .split("\n"))
+
+        super(IntTestScreenTextCheckFailure, self).__init__(
+           "IntTestScreenTextCheckFailure: '{}' not found".format(searched_text)
+        )
   ```
 
-- **Multi-line conditions** go in parentheses, break after `and` / `or`, and
-  align under the parenthesis. The body starts after a blank line, Python's
-  version of C's brace on its own line:
+  Where one is unavoidable, the backslashes of consecutive lines are
+  aligned in one column, as in C macros.
+
+- **Multi-line conditions follow C's rule** (the author): in parentheses,
+  never a backslash; break after the operator (`and`, `or`, `+`, ...), never
+  before; the next lines under the first operand. The body starts after a
+  blank line, Python's version of C's brace on its own line:
 
   ```python
         if (g_qemu_died and not g_keyboard_interrupt and
@@ -258,8 +277,10 @@ Where the rule bends:
            # It is unclear why ...
   ```
 
-- **Trailing commas**: hanging lists have one (27/30). Hanging calls do not
-  (68/71). Dicts mostly do not (7/9).
+- **Trailing commas**: hanging lists and dicts end with a comma (23 of 25
+  lists, 4 of 5 dicts); hanging calls do not (68 of 69). The exceptions are
+  slips (the author): tilck_unstripped-gdb.py:17, run_interactive_test:155,
+  base_utils.py:11.
 
 ### 3.4 Spaces on a line
 
@@ -270,15 +291,20 @@ Where the rule bends:
   calls 8/16), and was converted (2158c285).
 - **Subscripts and calls are never padded inside**: `x[0]`, `f(a)` (310/310
   subscripts).
-- **Comprehensions are padded** (9/13): `[ int(x, 16) for x in raw_arr ]`,
-  `{ k: [] for k in TEST_TYPES }`. Plain literals are not (36/40):
-  `['-enable-kvm', '-cpu', 'host']`. A literal of literals can be:
-  `[ ['runall', ALL_TESTS_TIMEOUT] ]`.
-- **Binary operators are spaced**, with compact forms inside call arguments
-  (`ord('z')+1`, `tot-2`). The same per-level rule as C.
-- **Dict colons come in three forms**: `k: v` (15), `k : v` (13), and values
-  aligned in a column (32). Within one literal the form is meant to be one;
-  the `TIMEOUTS` dict mixes them, a slip.
+- **Comprehensions are padded, plain literals are not**, the author's style
+  kept over PEP 8's: `[ int(x, 16) for x in raw_arr ]`, `{ k: [] for k in
+  TEST_TYPES }`, but `['-enable-kvm', '-cpu', 'host']`. Outside the 2018
+  script, 5 of 5 comprehensions and 34 of 34 literals.
+- **Binary operators are spaced, always** (64 of 66; the two others are
+  slips of the 2018 script). C's compact form is the exception, as in C
+  (`preferences-notes.md`, compact-form-for-line-fit): an inner level may
+  drop its spaces only to keep a line that would be just over 80 columns
+  from breaking, uniformly within that level; the outer level keeps them.
+  "If unsure, break the line."
+- **Dict colons are `k: v`**, as annotations are (the author). A table may
+  pad after the colon to keep its values in a column. The corpus had
+  `k : v` in its two `CMAKE_CONFIG` dicts and a column of colons in the
+  QEMU key table.
 - **Annotations are `name: T`**, by the author's decision. The corpus had
   `x : int` (24, run_all_tests) and `x: int` (21, the other files), and was
   converted. A column of annotated assignments keeps its types aligned,
@@ -288,16 +314,37 @@ Where the rule bends:
   tests_by_type: Dict[str, List[Tuple[str,int]]] = { k: [] for k in TEST_TYPES }
   tests_to_run:  Dict[str, int]                  = { k:  0 for k in TEST_TYPES }
   ```
-- **Comments**: `# text` (310/312). An inline comment is one space after the
-  code (42/52), or aligned with its neighbours.
+- **Comments**: `# text` (287/290). The form is for prose only: an
+  annotation using the comment mechanism (`#pylint: disable=...`) and
+  commented-out code (`#raw_print(stripped)`) are not comments in that
+  sense, and keep whatever form they have. An inline comment is one space
+  after the code (37/43), not PEP 8's two; the inline comments of adjacent
+  lines go in one column (tasks.py:33, 5 columns left of its neighbours,
+  is a slip).
 - **`assert(...)` with parentheses** (6/6), as in C.
 
 ### 3.5 Other habits
 
-- **`.format()`, not f-strings**: every runner disables pylint's
-  `consider-using-f-string`.
-- **Quotes have no rule**: `"..."` for messages and format strings (132/135
-  format strings), either kind for short identifiers (365/276).
+- **f-strings, not `.format()`**: the author's decision. The corpus used
+  `.format()` only (94 calls, every runner disabling pylint's
+  `consider-using-f-string`); a `.format()` on a literal string becomes an
+  f-string, and a template kept in a variable stays `.format()`.
+- **Quotes: the author's rule, recorded only.** Not checked, not enforced,
+  and the code is left as it is, until the author decides otherwise. The
+  rule, PHP's: double quotes for strings that are interpolated or meant to
+  be (templates, text for a person, strings with escapes, CMake's `@VAR@`),
+  single quotes for true literals (keys, compared constants, names, flags).
+  PEP 8 makes no recommendation ("pick a rule and stick to it"). The corpus
+  follows it on its "interpolated" half (templates 109/110, text 181/197 in
+  double quotes), and on keys and compared constants mostly (85/128 and
+  35/48 single), not on dict keys (17/21 double) nor names, flags and paths
+  (216 double, 132 single).
+- **Imports**: one module per `import` line; the `import` lines first, then
+  the `from` lines, then the project's own (24 files of 24). The order of
+  the groups is a rule, unless a statement between them needs it (a
+  `sys.path.append()` before the project's imports). Inside a group, the
+  most important modules first, the more specific last: a judgment, not a
+  script's.
 - **The file header**: shebang, then `# SPDX-License-Identifier:
   BSD-2-Clause`, then the `# pylint: disable=...` lines (with
   `bad-indentation` because of the 3-space width), a blank line, the imports.
@@ -371,8 +418,28 @@ says so in its suggestion, and none has a fix:
   calibration it reports nothing in the corpus, as its C twin reports 1
   line in the kernel's 24k.
 
-**Not built yet**, waiting on more evidence: `py_comprehension_padding`,
-`py_multiline_condition` and `py_staircase`. Quotes stay out.
+**Decided in the second review, not built yet** (3.2-3.5):
+
+- a blank line after every block, replacing `py_blank_after_jump` (soft,
+  -3), a statement completing the block excepted;
+- comprehensions padded, plain literals not (with a fix);
+- binary operators spaced; an inner level compact only to fit 80 columns,
+  uniformly;
+- staircases: a `.` line past the start of its operand, at most one
+  level (soft);
+- multi-line conditions: break after the operator, the next lines under
+  the first operand (soft); backslash continuations avoided (soft, -3);
+- trailing commas: hanging lists and dicts end with one, hanging calls do
+  not (with a fix);
+- inline comments one space after the code, a column of them aligned;
+  `# text` for prose comments only;
+- dict colons `k: v` (with a fix, as annotations);
+- f-strings instead of `.format()` on a literal (soft);
+- imports: `import`, then `from`, then the project's own (hard, a
+  statement between groups excepted).
+
+The tree is converted along with them: the backslashes, the f-strings and
+the slips the author confirmed. Quotes are recorded only (3.5): no rule.
 
 ### Over the corpus
 
@@ -416,3 +483,23 @@ excluded (`tests/interactive/vim_text_files/.style.yml`).
 6. **An assignment and the `if` that tests it**: no rule. The blank line
    between them is optional, and may set the key statement apart
    (get_cmds.py:29).
+
+The second review (3.2-3.5):
+
+7. **Spaces inside brackets**: keep them in comprehensions, not in plain
+   literals, over PEP 8's none.
+8. **Staircases**: every one in the corpus is intentional, 2 columns or 3.
+9. **Multi-line conditions**: C's rule. Backslashes avoided; the chains
+   move into parentheses, the exceptions' `super().__init__` into one call.
+10. **Trailing commas** and **inline comments**: as the corpus does
+    (3.3, 3.4).
+11. **f-strings**: switch to them, converting the existing `.format()`
+    calls, and drop the `consider-using-f-string` disables.
+12. **Dict colons**: `k: v`.
+13. **A final `return`**: the blank line before it follows from the block
+    above it, not from the function's length (3.2).
+14. **Imports**: the group order is hard, the order inside a group soft.
+15. **Comments**: `# text` for prose; annotations and commented-out code
+    are not prose.
+16. **Operators**: spaced; compact only in an inner level, to fit.
+17. **Quotes**: PHP's rule, recorded, not checked; the code stays as it is.
