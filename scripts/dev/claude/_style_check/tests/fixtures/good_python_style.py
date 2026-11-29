@@ -24,7 +24,8 @@ class TestResult:
       self.passed = passed
 
    def __str__(self):
-      return '{}: {}'.format(self.name, 'PASSED' if self.passed else 'FAILED')
+      result = 'PASSED' if self.passed else 'FAILED'
+      return f"{self.name}: {result}"
 
 
 def find_tests(path: str, suffix: str = '.sh') -> List[str]:
@@ -60,7 +61,7 @@ def run_one(cmd, timeout):
 
 def report(results, verbose):
 
-   failed = [r for r in results if not r.passed]
+   failed = [ r for r in results if not r.passed ]
 
    if verbose:
       for r in results:
@@ -82,7 +83,7 @@ def report(results, verbose):
 def main():
 
    if len(sys.argv) < 2:
-      print('Syntax: {} <dir>'.format(sys.argv[0]))
+      print(f"Syntax: {sys.argv[0]} <dir>")
       sys.exit(1)
 
    tests = find_tests(sys.argv[1])

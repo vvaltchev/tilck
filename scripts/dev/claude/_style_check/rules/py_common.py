@@ -10,9 +10,9 @@ docs/plans/python-style.md.
 
 import ast
 
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from .base import Rule, Diagnostic, CheckContext
+from .base import Rule, Diagnostic, CheckContext, Fix, LAYER_TOKENS
 from ..languages import PYTHON
 
 
@@ -50,7 +50,7 @@ class PyRule(Rule):
          severity=self.severity,
          message=message,
          snippet=text.rstrip(),
-         suggestion=suggestion,
+         suggestion=suggestion
       )
 
 
@@ -67,3 +67,59 @@ def bodies(node):
 
    for h in getattr(node, 'handlers', []) or []:
       yield h.body
+
+
+Edit = Tuple[int, int, str] # (start col, end col, text) on one line
+
+
+class EditRule(PyRule):
+   """A rule whose findings each carry a fix made of edits to one line.
+   `sites()` yields (line, col, message, edits), each edit (line, start
+   col, end col, text); the edits of one line are gathered, so that one
+   fix rewrites every site of the rule on that line."""
+
+   layers = LAYER_TOKENS
+
+   def check_py(self, ctx: CheckContext, py) -> List[Diagnostic]:
+
+      sites = []
+      edits: Dict[int, List[Edit]] = {}
+
+      for line, col, message, line_edits in self.sites(ctx, py):
+
+         sites.append((line, col, message))
+
+         for e in line_edits:
+            edits.setdefault(e[0], []).append(e[1:])
+
+      out = []
+
+      for line, col, message in sorted(sites):
+         d = self.diag(ctx, line, col, message)
+         d.fixes = [line_fix(ctx, line, edits[line], self.id)]
+         out.append(d)
+
+      return out
+
+   def sites(self, ctx: CheckContext, py):
+      raise NotImplementedError(self.id)
+
+
+def _fix(ctx: CheckContext, line: int, edits: List[Edit], why: str) -> Fix:
+
+   text = ctx.lines[line - 1]
+
+   for start, end, new in sorted(edits, reverse=True):
+      text = text[:start] + new + text[end:]
+
+   return Fix(line, line, [text], why)
+
+
+def line_fix(ctx: CheckContext, line: int, edits: List[Edit], why: str) -> Fix:
+
+   text = ctx.lines[line - 1]
+
+   for start, end, new in sorted(edits, reverse=True):
+      text = text[:start] + new + text[end:]
+
+   return Fix(line, line, [text], why)

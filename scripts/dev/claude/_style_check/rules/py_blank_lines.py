@@ -43,11 +43,11 @@ SMALL_BODY_LINES = 4
 # Two or three blank lines are a section break; more are never seen.
 MAX_BLANK_RUN = 3
 
-COMPOUND = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With,
-            ast.AsyncWith, ast.Try, ast.FunctionDef, ast.AsyncFunctionDef,
-            ast.ClassDef)
-
-JUMPS = (ast.Return, ast.Continue, ast.Break, ast.Raise)
+# The blocks a blank line follows; definitions are py_blank_between_defs'.
+BLOCKS = tuple(getattr(ast, name) for name in (
+   'If', 'For', 'AsyncFor', 'While', 'With', 'AsyncWith', 'Try', 'TryStar',
+   'Match'
+) if hasattr(ast, name))
 
 
 class _BlankRule(PyRule):
@@ -63,13 +63,16 @@ class _BlankRule(PyRule):
                           end_line)
 
 
-class PyBlankAfterJump(_BlankRule):
+class PyBlankAfterBlock(_BlankRule):
 
-   id = 'py_blank_after_jump'
+   id = 'py_blank_after_block'
    description = (
-      'An `if` ending in return/continue/break/raise is followed by a blank '
-      'line when more statements follow (93/93 in the author\'s code: the '
-      'heaviest of the soft blank-line rules)'
+      'A block (if, for, while, with, try) is followed by a blank line '
+      'before the next statement: it makes clear the code is back at the '
+      'outer level (254 of 259 in the author\'s code, the `if` ending in a '
+      'jump among them, 93/93). A statement completing the block, calling '
+      'what the block\'s last statement calls, stays attached. The heaviest '
+      'of the soft blank-line rules'
    )
    default_score = SCORE_STRONG_PREF
 
@@ -81,25 +84,52 @@ class PyBlankAfterJump(_BlankRule):
          for body in bodies(node):
             for a, b in zip(body, body[1:]):
 
-               if not (isinstance(a, ast.If) and not a.orelse and
-                       isinstance(a.body[-1], JUMPS)):
-
+               if not isinstance(a, BLOCKS):
                   continue
 
                first_b = pyctx.stmt_first_line(b)
 
-               if not any(py.is_blank(n)
-                          for n in range(a.end_lineno + 1, first_b)):
+               if any(py.is_blank(n) for n in range(a.end_lineno + 1, first_b)):
+                  continue
 
-                  out.append(self.diag(
-                     ctx, first_b, 1,
-                     'blank line required after the `if` that ends in `{}` '
-                     '(line {})'.format(
-                        _jump_word(a.body[-1]), a.lineno
-                     )
-                  ))
+               if _completes(a, b):
+                  continue
+
+               out.append(self.diag(
+                  ctx, first_b, 1,
+                  'blank line required after the `{}` block of line {}: the '
+                  'code is back at an outer level'.format(_keyword(a), a.lineno)
+               ))
 
       return out
+
+
+# Whether `stmt` completes `block`: it calls what the block's last simple
+# statement calls (a loop drawing a row, then the row's end).
+def _completes(block, stmt) -> bool:
+
+   simple = [ s for s in ast.walk(block)
+             if isinstance(s, ast.stmt) and not isinstance(s, BLOCKS)]
+
+   if not simple:
+      return False
+
+   last = max(simple, key=lambda s: (s.end_lineno, s.end_col_offset))
+
+   def callee(s):
+
+      if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call):
+         return ast.unparse(s.value.func)
+
+      return None
+
+   return callee(stmt) is not None and callee(stmt) == callee(last)
+
+
+def _keyword(block) -> str:
+   return {ast.If: 'if', ast.For: 'for', ast.AsyncFor: 'for',
+           ast.While: 'while', ast.With: 'with', ast.AsyncWith: 'with',
+           ast.Try: 'try'}.get(type(block), 'try')
 
 
 class PyBlankAfterHeader(_BlankRule):
@@ -153,7 +183,7 @@ class PyBlankAfterHeader(_BlankRule):
             # A short branch spaced to match a peer, a try chain spaced
             # as a whole, and a short def spaced like its siblings are
             # all part of the style (python-style.md 3.1).
-            peers = [p for p in chains.get(blk.chain, []) if p is not blk]
+            peers = [ p for p in chains.get(blk.chain, []) if p is not blk ]
 
             if any(pyctx.blank_after_header(py, p) for p in peers):
                continue
@@ -223,7 +253,7 @@ def _sibling_defs(py):
    for node in ast.walk(py.tree):
       for body in bodies(node):
 
-         defs = [d for d in body
+         defs = [ d for d in body
                  if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef))]
          blks = []
 
@@ -416,11 +446,7 @@ def _has_groups(py, n: int, step: int, run: int, level: int) -> bool:
    return groups
 
 
-def _jump_word(stmt) -> str:
-   return {ast.Return: 'return', ast.Continue: 'continue',
-           ast.Break: 'break', ast.Raise: 'raise'}[type(stmt)]
-
-JUMP = PyBlankAfterJump()
+AFTER_BLOCK = PyBlankAfterBlock()
 HEADER = PyBlankAfterHeader()
 SYMMETRY = PyBranchSymmetry()
 BETWEEN_DEFS = PyBlankBetweenDefs()

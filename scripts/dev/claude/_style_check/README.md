@@ -53,19 +53,39 @@ from the user's own Python only, as `docs/plans/python-style.md` infers
 it, and each cites its section there. `cols_80` and `trailing_ws` apply
 to both languages.
 
-- **Tokens** -- `py_indent` (one `--indent` level per block, spaces
-  only), `py_hanging_bracket` and `py_aligned_bracket` (the two
-  multi-line bracket styles of C's calls), `py_backslash_align`, and
-  PEP 8's spacing: `py_call_kw_spacing` (`key=value`),
-  `py_def_default_spacing`, `py_annotation_spacing` (`name: T`), each
-  with its fix for `--diff`.
-- **Structural (ast)** -- vertical space: `py_blank_after_header`,
-  `py_branch_symmetry`, `py_blank_after_jump`, `py_blank_between_defs`,
-  `py_blank_line_runs`; forms: `py_dict_colon_uniform`,
+- **Layout** (`py_indent`, `py_bracket_layout.py`, `py_continuation.py`)
+  -- one `--indent` level per block; the two multi-line bracket styles of
+  C's calls (`py_hanging_bracket`, `py_aligned_bracket`); no backslash
+  continuations (`py_no_backslash`, and `py_backslash_align` where one is
+  unavoidable); a break after an operator, never before
+  (`py_break_before_operator`); a condition's next lines under its first
+  operand (`py_multiline_condition`); staircases (`py_staircase`); a
+  hanging list or dict ending with a comma, a hanging call not
+  (`py_trailing_comma`).
+- **Spacing** (`py_spacing.py`, `py_comments.py`) -- PEP 8's
+  `key=value`, `param=default` and `name: T` (`py_call_kw_spacing`,
+  `py_def_default_spacing`, `py_annotation_spacing`), and `k: v`
+  (`py_dict_colon_spacing`); the author's padded comprehensions
+  (`py_bracket_padding`); operators spaced, compact only to fit 80
+  columns, per bracket level (`py_operator_spacing`, C's
+  compact-form-for-line-fit); `# text` and inline comments
+  (`py_comment_form`, `py_inline_comment`). Most carry their fix for
+  `--diff`.
+- **Vertical space** (`py_blank_lines.py`) -- `py_blank_after_block`,
+  `py_blank_after_header`, `py_branch_symmetry`, `py_blank_between_defs`,
+  `py_blank_line_runs`.
+- **Idioms** (`py_idioms.py`, `py_alignment.py`) -- f-strings, not
+  `.format()` on a literal (`py_fstring`, whose fix is offered only where
+  it is proven: the f-string it writes, parsed back, is the tree
+  `.format()` means); comments above a definition rather than docstrings
+  (`py_docstring`, a hint); import groups (`py_import_order`);
   `py_assert_parens`.
 - **Raw text** -- `py_spdx_header`.
 - **Gradient** -- `py_harmony`, the model of `harmony_with_neighbors`
   (shared, in `harmony.py`) over Python's functions.
+
+The author's quote rule (`python-style.md` 3.5) is recorded there and
+deliberately not checked.
 
 **The vertical-space rules are soft, and their findings are judged, not
 applied.** Vertical space is weight (`python-style.md` 3.1): the more

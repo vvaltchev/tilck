@@ -120,7 +120,7 @@ class PyHarmony(PyRule):
                message=o.message(),
                snippet=lines[o.line - 1].rstrip(),
                is_gradient=True,
-               prettiness_cost=o.cost,
+               prettiness_cost=o.cost
             ))
 
       return out
@@ -137,7 +137,7 @@ def _nested_def_lines(fn) -> Set[int]:
       if node is fn or not isinstance(node, _DEFS):
          continue
 
-      first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+      first = min([node.lineno] + [ d.lineno for d in node.decorator_list ])
       out.update(range(first, node.end_lineno + 1))
 
    return out

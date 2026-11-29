@@ -44,10 +44,10 @@ class Block:
    """A compound statement's header and body, or one branch of an
    if/elif/else or try/except chain."""
 
-   keyword: str               # def, class, for, while, with, if, elif,
-                              # else, try, except, finally
-   header_line: int           # the line of the header's colon
-   body: list                 # the body's statements (ast nodes)
+   keyword: str                   # def, class, for, while, with, if,
+                                  # elif, else, try, except, finally
+   header_line: int               # the line of the header's colon
+   body: list                     # the body's statements (ast nodes)
    chain: Optional[int] = None    # id shared by the branches of a chain
    index: int = 0                 # position in the chain
 
@@ -74,6 +74,12 @@ class PyContext:
    token_starts: Dict[tuple, int] = field(default_factory=dict)
    token_ends: Dict[tuple, int] = field(default_factory=dict)
 
+   # token index -> index of the innermost bracket open around it (-1: none)
+   enclosing: Dict[int, int] = field(default_factory=dict)
+
+   # the lines ending in a backslash continuation
+   backslash_lines: List[int] = field(default_factory=list)
+
    # where Python's parser stopped, when `error` is set (0: unknown)
    error_line: int = 0
 
@@ -96,6 +102,15 @@ class PyContext:
 
       return -1
 
+   def prev_code(self, i: int) -> int:
+      """The index of the code token before tokens[i], or -1."""
+
+      for j in range(i - 1, -1, -1):
+         if self.tokens[j].type not in _NOT_CODE:
+            return j
+
+      return -1
+
 
 def build(source_text: str) -> PyContext:
 
@@ -112,9 +127,9 @@ def build(source_text: str) -> PyContext:
                        error_line=e.args[1][0])
 
    ctx = PyContext(tokens, tree, None, lines)
+   _find_string_lines(ctx)
    _index_tokens(ctx)
    _find_logical_lines(ctx)
-   _find_string_lines(ctx)
    _find_brackets(ctx)
    _find_blocks(ctx)
    return ctx
@@ -131,10 +146,36 @@ _NOT_CODE = (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT,
 
 def _index_tokens(ctx: PyContext):
 
+   stack = []
+   prev = None
+
    for i, t in enumerate(ctx.tokens):
-      if t.type not in _NOT_CODE:
-         ctx.token_starts[t.start] = i
-         ctx.token_ends[t.end] = i
+
+      if t.type == tokenize.OP and t.string in ')]}' and stack:
+         stack.pop()
+
+      ctx.enclosing[i] = stack[-1] if stack else -1
+
+      if t.type == tokenize.OP and t.string in '([{':
+         stack.append(i)
+
+      if t.type in _NOT_CODE:
+         continue
+
+      ctx.token_starts[t.start] = i
+      ctx.token_ends[t.end] = i
+
+      # The line changes between two code tokens and the first one is
+      # followed by a lone backslash: a backslash continuation (a comment
+      # ending in a backslash is not one).
+      if prev is not None and t.start[0] > prev.end[0]:
+
+         rest = ctx.lines[prev.end[0] - 1][prev.end[1]:]
+
+         if rest.strip() == '\\':
+            ctx.backslash_lines.append(prev.end[0])
+
+      prev = t
 
 
 def _find_string_lines(ctx: PyContext):
@@ -192,7 +233,7 @@ def _find_logical_lines(ctx: PyContext):
 
 def _find_brackets(ctx: PyContext):
 
-   toks = [t for t in ctx.tokens if t.type != tokenize.ENCODING]
+   toks = [ t for t in ctx.tokens if t.type != tokenize.ENCODING ]
    stack = []
 
    for i, t in enumerate(toks):
@@ -226,7 +267,7 @@ def _find_brackets(ctx: PyContext):
          open_line_indent=_indent_of(ctx.lines[o.start[0] - 1]),
          hanging=hanging,
          first_col=None if hanging else nxt.start[1],
-         close_alone=close_text[:t.start[1]].strip() == '',
+         close_alone=close_text[:t.start[1]].strip() == ''
       )
 
       # The first token of each physical line inside the bracket, at
@@ -319,7 +360,7 @@ def _find_blocks(ctx: PyContext):
       elif isinstance(node, ast.If):
 
          if _is_elif(ctx, node):
-            continue  # part of the chain of its first `if`
+            continue # part of the chain of its first `if`
 
          chain_id[0] += 1
          cid = chain_id[0]

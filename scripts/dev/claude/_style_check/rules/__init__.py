@@ -83,6 +83,9 @@ from . import py_bracket_layout
 from . import py_blank_lines
 from . import py_alignment
 from . import py_spacing
+from . import py_comments
+from . import py_continuation
+from . import py_idioms
 from . import py_harmony
 
 # `non_const_locals_top_of_block` was prototyped but NOT registered:
@@ -169,17 +172,29 @@ ALL_RULES = [
    py_indent.RULE,
    py_bracket_layout.HANGING,
    py_bracket_layout.ALIGNED,
-   py_blank_lines.JUMP,
+   py_blank_lines.AFTER_BLOCK,
    py_blank_lines.HEADER,
    py_blank_lines.SYMMETRY,
    py_blank_lines.BETWEEN_DEFS,
    py_blank_lines.BLANK_RUNS,
-   py_alignment.DICT_COLON,
    py_alignment.BACKSLASH,
    py_alignment.ASSERT,
    py_spacing.CALL_KW,
    py_spacing.DEF_DEFAULT,
    py_spacing.ANNOTATION,
+   py_spacing.BRACKET_PADDING,
+   py_spacing.OPERATORS,
+   py_spacing.DICT_COLON,
+   py_comments.FORM,
+   py_comments.INLINE,
+   py_continuation.NO_BACKSLASH,
+   py_continuation.BREAK_BEFORE_OPERATOR,
+   py_continuation.CONDITION,
+   py_continuation.STAIRCASE,
+   py_continuation.TRAILING_COMMA,
+   py_idioms.FSTRING,
+   py_idioms.DOCSTRING,
+   py_idioms.IMPORT_ORDER,
    py_harmony.RULE,
 ]
 

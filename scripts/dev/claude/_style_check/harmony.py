@@ -99,7 +99,7 @@ def outliers(visual_lens: Sequence[int],
       overshoot = (length - fence) / max(fence - med, 1)
       cost = min(
          COST_SIGNIFICANT,
-         COST_MILD + (COST_SIGNIFICANT - COST_MILD) * overshoot,
+         COST_MILD + (COST_SIGNIFICANT - COST_MILD) * overshoot
       )
 
       out.append(Outlier(line_no, length, med, fence, cost))
@@ -127,9 +127,9 @@ def detect_alternating(normal_entries: Sequence[Tuple[int, int]]) -> Set[int]:
 
    for i in range(len(deltas) - 1):
       alt.append(
-         deltas[i] * deltas[i + 1] < 0
-         and abs(deltas[i]) >= ALTERNATING_MIN_DELTA
-         and abs(deltas[i + 1]) >= ALTERNATING_MIN_DELTA
+         deltas[i] * deltas[i + 1] < 0 and
+         abs(deltas[i]) >= ALTERNATING_MIN_DELTA and
+         abs(deltas[i + 1]) >= ALTERNATING_MIN_DELTA
       )
 
    patterned = set()
