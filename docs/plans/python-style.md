@@ -384,13 +384,22 @@ with C.
   following elements under it, and closes after the last one;
 - `py_call_kw_spacing`: `key=value` in calls;
 - `py_def_default_spacing`: `param=default`, `param: T = default`;
-- `py_annotation_spacing`: `name: T`, a column of them kept aligned.
+- `py_annotation_spacing`: `name: T`, a column of them kept aligned;
+- `py_dict_colon_spacing`: `k: v`, a column of values kept aligned (in one
+  dict, or across dicts on adjacent lines whose colons share a column);
+- `py_bracket_padding`: a one-line comprehension padded, a plain literal,
+  a call and a subscript not, a literal of literals either way;
+- `py_import_order`: one module per `import`; the `import` lines, then the
+  `from` lines, then the relative ones, a statement between them starting
+  a new group.
 
 **Vertical space: soft warnings, judged in context (3.1).** Each finding
 says so in its suggestion, and none has a fix:
 
-- `py_blank_after_jump` (-3, the heaviest): a blank line after an `if`
-  ending in `return`/`continue`/`break`/`raise` when code follows;
+- `py_blank_after_block` (-3, the heaviest): a blank line after every
+  block before the next statement (the `if` ending in a jump among them);
+  a statement calling what the block's last statement calls completes the
+  block, and stays attached;
 - `py_blank_after_header` (-1.5): a header spanning lines is followed by a
   blank line. Otherwise a grouped body starts after a blank line and a
   flat one does not, except that:
@@ -408,12 +417,37 @@ says so in its suggestion, and none has a fix:
 - `py_branch_symmetry` (-0.2, a hint): a spaced branch followed by no
   blank line before the next `elif` / `else` / `except`, or the reverse.
 
-**Medium (-1.5) and soft (-0.5):**
+**Statements spanning lines and spacing: soft (3.3-3.4).**
 
-- `py_backslash_align`.
-- `py_dict_colon_uniform`: one colon form per literal, or the values in a
-  column.
-- `py_assert_parens`: `assert(x)` when there is no message.
+- `py_no_backslash` (-3): no backslash continuation;
+- `py_break_before_operator` (-1.5): break after an operator, never
+  before;
+- `py_multiline_condition` (-1.5): a condition's next lines under its
+  first operand, inside its parentheses;
+- `py_trailing_comma` (-1.5, with a fix): a hanging list or dict ends with
+  a comma, a hanging call does not;
+- `py_operator_spacing` (-1.5, with a fix): operators and commas spaced;
+  an inner bracket level compact only where spacing it would push its line
+  over 80, and then uniformly;
+- `py_backslash_align` (-1.5): where a backslash is unavoidable, the
+  backslashes of consecutive lines in one column;
+- `py_staircase` (-0.5): a `.` line past the start of what it continues,
+  by at most one level;
+- `py_comment_form` and `py_inline_comment` (-0.5, with fixes): `# text`
+  for prose; an inline comment one space after its code, or in the column
+  its neighbours share;
+- `py_assert_parens` (-0.5): `assert(x)` when there is no message.
+
+**Idioms: soft (3.5).**
+
+- `py_fstring` (-0.5): an f-string, not `.format()` on a literal. Its fix
+  is offered only when proven: the f-string it writes, parsed back, is the
+  syntax tree `.format()` means, each argument evaluated once and in
+  order; it switches a piece's quote when an argument needs it, reflows a
+  string that overflows 80 columns, and leaves to a person a field that
+  would not read well inline;
+- `py_docstring` (-0.2, a hint): comments above a definition, not a
+  docstring.
 
 **Gradient:**
 
@@ -423,29 +457,11 @@ says so in its suggestion, and none has a fix:
   calibration it reports nothing in the corpus, as its C twin reports 1
   line in the kernel's 24k.
 
-**Decided in the second review, not built yet** (3.2-3.5):
+Quotes are recorded only (3.5): no rule.
 
-- a blank line after every block, replacing `py_blank_after_jump` (soft,
-  -3), a statement completing the block excepted;
-- comprehensions padded, plain literals not (with a fix);
-- binary operators spaced; an inner level compact only to fit 80 columns,
-  uniformly;
-- staircases: a `.` line past the start of its operand, at most one
-  level (soft);
-- multi-line conditions: break after the operator, the next lines under
-  the first operand (soft); backslash continuations avoided (soft, -3);
-- trailing commas: hanging lists and dicts end with one, hanging calls do
-  not (with a fix);
-- inline comments one space after the code, a column of them aligned;
-  `# text` for prose comments only;
-- dict colons `k: v` (with a fix, as annotations);
-- f-strings instead of `.format()` on a literal (soft);
-- docstrings: a hint (-0.2) to document with comments above the `def`;
-- imports: `import`, then `from`, then the project's own (hard, a
-  statement between groups excepted).
-
-The tree is converted along with them: the backslashes, the f-strings and
-the slips the author confirmed. Quotes are recorded only (3.5): no rule.
+The tree was converted along with the rules: `key=value` and `name: T`
+(2158c285), the confirmed slips of both reviews (ae7acacb, c092cfbd), the
+backslashes and `k: v` (c092cfbd), and f-strings (0251aba3).
 
 ### Over the corpus
 
@@ -454,9 +470,15 @@ the slips the author confirmed. Quotes are recorded only (3.5): no rule.
 blank lines and a triple one (3.2), and 5 blank lines after headers or
 before branches that a script cannot weigh (section 6, answers 4 and 5).
 
-With the rules as the review left them, the author's code has no hard
-finding, and 3 soft ones, all judged correct: cmp_funcs_size:83 and :93
-(the title prints) and regs_printer.py:72 (the light common path).
+With the rules of both reviews, on the author's lines:
+
+- 6 hard findings, all in the 2018 count_lines_of_code: four unpadded
+  comprehensions (210-224) and two padded literals (59, 178);
+- the 3 soft ones the author judged correct: cmp_funcs_size:83 and :93
+  (the title prints) and regs_printer.py:72 (the light common path);
+- 4 compact commas with nothing to fit, not judged yet: `Tuple[str,int]`
+  (run_all_tests:90, :406, :497) and `os.path.join(folder,f)`
+  (cmp_build_dirs:41).
 
 Over the rest of the tree's Python (written after CLAUDE.md), the rules
 find what the conversion will fix: the configurator is 4-space indented
