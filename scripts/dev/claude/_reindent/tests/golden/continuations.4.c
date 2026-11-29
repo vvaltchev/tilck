@@ -42,3 +42,11 @@ calls(int a,
     return a < b &&
            b < c;
 }
+
+bool table(int r)
+{
+    return
+        r == first                                     ||
+            (r == second && check(r))                  ||
+            (r == third);
+}

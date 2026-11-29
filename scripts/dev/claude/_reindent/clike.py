@@ -43,6 +43,9 @@ _DIRECTIVES = frozenset({
 })
 
 _WORD = re.compile(r'[A-Za-z_][A-Za-z_0-9]*')
+
+# An operator ending its line past padding of two spaces or more.
+_PADDED_OP = re.compile(r'\S\s{2,}(\|\||&&|[-+*/|&^?:,])$')
 _LABEL = re.compile(r'[A-Za-z_][A-Za-z_0-9]*\s*:(?!:)')
 _ACCESS = re.compile(r'(public|private|protected)\s*:')
 
@@ -105,6 +108,7 @@ class Converter:
       # line a standalone comment is aligned with.
       self.trailing = [None] * self.n
       self.alone = [None] * self.n
+      self.trailing_op = [None] * self.n
       self.in_macro = [False] * self.n
 
    # --- arithmetic --------------------------------------------------------
@@ -255,6 +259,7 @@ class Converter:
             out.append(text)
 
       self.align_comment_columns(out)
+      self.align_operator_columns(out)
       _realign_backslashes(self.lines, out, self.in_macro)
       return out
 
@@ -432,6 +437,11 @@ class Converter:
 
       if code.endswith('\\'):
          code = code[:-1]
+
+      m = _PADDED_OP.search(lx.code.rstrip().rstrip('\\').rstrip())
+
+      if m:
+         self.trailing_op[i] = m.start(1)
 
       if lx.comment_col is not None and not lx.comment_only:
          self.trailing[i] = lx.comment_col
@@ -673,6 +683,32 @@ class Converter:
 
    # --- what stays aligned past the indent ---------------------------------
 
+   # Operators padded out to a column at the end of their lines (the
+   # `||` of a condition laid out as a table) keep sharing one.
+   def align_operator_columns(self, out: List[str]):
+
+      i = 0
+
+      while i < self.n:
+
+         col = self.trailing_op[i]
+
+         if col is None:
+            i += 1
+            continue
+
+         j = i
+
+         while j + 1 < self.n and self.trailing_op[j + 1] == col:
+            j += 1
+
+         run = range(i, j + 1)
+         target = col + max(self.delta(k) for k in run)
+         i = j + 1
+
+         for k in run:
+            out[k] = _pad_to(out[k], col + self.delta(k), target)
+
    def comment_cols(self, k: int):
       return (self.trailing[k], self.alone[k])
 
@@ -711,7 +747,7 @@ class Converter:
          for k in run:
 
             if self.trailing[k] == col:
-               out[k] = _move_comment(out[k], col + self.delta(k), target)
+               out[k] = _pad_to(out[k], col + self.delta(k), target)
                continue
 
             # Not a level: aligned, and now placed.
@@ -775,9 +811,9 @@ def _define_body(lx: _Lexed) -> _Lexed:
    return _Lexed(code=body, comment_col=lx.comment_col)
 
 
-# Moves the comment of a line from column `at` (where it is now) to
-# `target`, by changing the padding before it.
-def _move_comment(text: str, at: int, target: int) -> str:
+# Moves what starts at column `at` of a line (a comment, an operator) to
+# `target`, by widening the padding before it.
+def _pad_to(text: str, at: int, target: int) -> str:
 
    if at >= len(text) or target <= at:
       return text

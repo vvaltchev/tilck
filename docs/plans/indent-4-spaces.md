@@ -339,10 +339,14 @@ structs at 2 or 4 spaces, single lines one column off), fixed in
 `verify`, `check`; README in `_reindent/`). Tried on the whole tree, then
 reverted:
 
-- C/C++: 568 files converted; `verify` passes on all of them;
-  `indent_depth --indent 4` finds only the two sites above. 564 lines go
-  past 80 columns and 28 headers flip their blank-line verdict (`check
-  --against`): the agents' work in Phase 1.
+- C/C++: 568 files converted; `verify` passes on all of them. Every
+  rule run over the tree before (at 3) and after (at 4), compared per
+  file and rule: the conversion adds 456 findings of `cols_80` and one
+  other (two `||` padded to a column on lines that moved by different
+  amounts, since fixed in the converter), and `indent_depth` finds only
+  the two sites above. 28 headers flip their blank-line verdict
+  (`check --against`). The long lines and the flips are the agents' work
+  in Phase 1.
 - Python: 122 files; `verify` passes; `py_indent` goes from 243 findings
   to 0, 73 lines go past 80 columns, every other count is unchanged.
   `scripts/dev/configurator/` is already at 4 and is skipped.
@@ -351,7 +355,8 @@ reverted:
 - Slips the AST cannot see, found by the converter's warnings: comments
   one column off, 4-space macro bodies, a 2-space linker script and
   CMake function, 4-space shell and assembly bodies, misindented import
-  lines in style_check's own rules. Fixed at width 3 before the switch.
+  lines in style_check's own rules. Fixed at width 3 (5c128ef6,
+  56276468).
 
 **The gate of a Phase 1 commit, refined.** Some files carry findings from
 before the conversion (style_check's own code, mostly the ones you chose
