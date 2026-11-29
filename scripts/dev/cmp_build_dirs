@@ -38,7 +38,7 @@ def get_object_files_dict(d, ex_dirs):
          fname, fext = os.path.splitext(f)
 
          if fext == '.o':
-            path = os.path.join(folder,f)
+            path = os.path.join(folder, f)
             rel_path = os.path.relpath(path, d)
             obj_files[rel_path] = os.stat(path).st_size
 

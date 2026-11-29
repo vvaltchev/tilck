@@ -87,10 +87,10 @@ tt_indexes = {
 
 # Global variables
 
-tests_by_type: Dict[str, List[Tuple[str,int]]] = { k: [] for k in TEST_TYPES }
-tests_to_run:  Dict[str, int]                  = { k:  0 for k in TEST_TYPES }
-tests_passed:  Dict[str, int]                  = { k:  0 for k in TEST_TYPES }
-test_runners:  Dict[str, str]                  = { k: "" for k in TEST_TYPES }
+tests_by_type: Dict[str, List[Tuple[str, int]]] = { k: [] for k in TEST_TYPES }
+tests_to_run:  Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
+tests_passed:  Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
+test_runners:  Dict[str, str]                   = { k: "" for k in TEST_TYPES }
 
 # Set by coverage_preflight() when host-side unit-test coverage must be
 # captured right after the unit tests run; see the host-vs-cross gcov
@@ -403,7 +403,7 @@ def internal_run_test(test_type: str,
 
       return future.result()
 
-def does_test_match_criteria(x: Tuple[str,int],
+def does_test_match_criteria(x: Tuple[str, int],
                              reg: str,
                              max_timeout: int,
                              allow_manual: bool):
@@ -494,7 +494,7 @@ def get_sum(per_test_counter):
    return sum(per_test_counter[k] for k in per_test_counter)
 
 def run_test(test_type: str,
-             x: Tuple[str,int], # test, timeout
+             x: Tuple[str, int], # test, timeout
              show_output: bool):
 
    if get_sum(tests_to_run) == 0:
