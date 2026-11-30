@@ -22,3 +22,4 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `modules/serial/serial.c:69` | `return IRQ_NOT_HANDLED; /* Not an IRQ from this "device" [irq sharing] */`, 81 columns | a trailing comment with one space before it: only shorter words fit |
 | `modules/tracing/tracing.c:624,647` | `return true; /* we're fine: no need to allocate anything for this param */`, 82 columns | a trailing comment with one space before it: only shorter words fit |
 | `modules/tracing/tracing.c:635,656` | `return false; /* we failed: another fmt should be used for this syscall */`, 82 columns | as above |
+| `scripts/build_apps/mbrhack.c:752` | `bpb_space = (u32)nfo->jmp[1] - 11 + 2; /* Off. rel. to the next instr. */`, 81 columns | a trailing comment already abbreviated to fit: the comment belongs above the line |
