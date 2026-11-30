@@ -17,35 +17,35 @@
 
 int wth_create_thread_for(struct worker_thread *t)
 {
-   const int tid = kthread_create(wth_run, KTH_WORKER_THREAD, t);
+    const int tid = kthread_create(wth_run, KTH_WORKER_THREAD, t);
 
-   if (tid < 0)
-      return -ENOMEM;
+    if (tid < 0)
+        return -ENOMEM;
 
-   t->task = get_task(tid);
-   return 0;
+    t->task = get_task(tid);
+    return 0;
 }
 
 void wth_wakeup(struct worker_thread *t)
 {
-   struct worker_thread *curr_tt;
-   int exp_state = TASK_STATE_SLEEPING;
-   struct task *curr = get_curr_task();
+    struct worker_thread *curr_tt;
+    int exp_state = TASK_STATE_SLEEPING;
+    struct task *curr = get_curr_task();
 
-   t->waiting_for_jobs = false;
-   atomic_cas_strong(&t->task->state, &exp_state, TASK_STATE_RUNNABLE);
-   /*
-    * Note: we don't care whether the CAS succeeded or not. Reason:
-    * if it didn't, an IRQ preempted us and made its state RUNNABLE.
-    */
+    t->waiting_for_jobs = false;
+    atomic_cas_strong(&t->task->state, &exp_state, TASK_STATE_RUNNABLE);
+    /*
+     * Note: we don't care whether the CAS succeeded or not. Reason:
+     * if it didn't, an IRQ preempted us and made its state RUNNABLE.
+     */
 
-   curr_tt = curr->worker_thread;
+    curr_tt = curr->worker_thread;
 
-   if (!curr_tt || t->priority < curr_tt->priority)
-      sched_set_need_resched();
+    if (!curr_tt || t->priority < curr_tt->priority)
+        sched_set_need_resched();
 }
 
 void wth_wakeup_top(void)
 {
-   wth_wakeup(worker_threads[0]);
+    wth_wakeup(worker_threads[0]);
 }
