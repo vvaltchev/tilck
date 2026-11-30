@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
-# pylint: disable=bad-indentation, missing-function-docstring
+# pylint: disable=missing-function-docstring
 """
 The build configuration the tests parse their fixtures with.
 
@@ -30,71 +30,71 @@ _PARSER = None
 
 
 class NoBuild(Exception):
-   pass
+    pass
 
 
 def _donor(cfg, lang, subdir):
-   """An entry of `cfg` compiling a `lang` file under `subdir`."""
+    """An entry of `cfg` compiling a `lang` file under `subdir`."""
 
-   repo = _parser_mod.find_repo_root()
-   where = str(repo / subdir) + os.sep
+    repo = _parser_mod.find_repo_root()
+    where = str(repo / subdir) + os.sep
 
-   for e in cfg.entries:
-      if e.lang == lang and e.file.startswith(where):
-         return e
+    for e in cfg.entries:
+        if e.lang == lang and e.file.startswith(where):
+            return e
 
-   return None
+    return None
 
 
 def parser():
-   """The Parser over the fixtures' configuration, made once."""
+    """The Parser over the fixtures' configuration, made once."""
 
-   global _PARSER  # pylint: disable=global-statement
+    global _PARSER  # pylint: disable=global-statement
 
-   if _PARSER is not None:
-      return _PARSER
+    if _PARSER is not None:
+        return _PARSER
 
-   repo = _parser_mod.find_repo_root()
-   trees = _configs.discover(repo) if repo else []
+    repo = _parser_mod.find_repo_root()
+    trees = _configs.discover(repo) if repo else []
 
-   if not trees:
-      raise NoBuild(
-         'the tests parse their fixtures with the commands of a Tilck '
-         'build: build one first (./scripts/cmake_run && make)'
-      )
+    if not trees:
+        raise NoBuild(
+            'the tests parse their fixtures with the commands of a Tilck '
+            'build: build one first (./scripts/cmake_run && make)'
+        )
 
-   base = _configs.resolve_config(str(trees[0]), repo)
-   donors = {
-      'c': _donor(base, 'c', 'kernel'),
-      'c++': _donor(base, 'c++', 'tests/unit'),
-   }
+    base = _configs.resolve_config(str(trees[0]), repo)
+    donors = {
+        'c': _donor(base, 'c', 'kernel'),
+        'c++': _donor(base, 'c++', 'tests/unit'),
+    }
 
-   tmp = Path(tempfile.mkdtemp(prefix='style_check_fixtures_'))
-   atexit.register(shutil.rmtree, tmp, True)
-   db = []
+    tmp = Path(tempfile.mkdtemp(prefix='style_check_fixtures_'))
+    atexit.register(shutil.rmtree, tmp, True)
+    db = []
 
-   for f in sorted(FIXTURES.iterdir()):
+    for f in sorted(FIXTURES.iterdir()):
 
-      lang = _configs.LANG_BY_SUFFIX.get(f.suffix)
-      d = donors.get(lang)
+        lang = _configs.LANG_BY_SUFFIX.get(f.suffix)
+        d = donors.get(lang)
 
-      if d is None:
-         continue
+        if d is None:
+            continue
 
-      db.append({
-         'directory': d.directory,
-         'file': str(f),
-         'arguments': [d.compiler, *d.flags, '-c', str(f),
-                       '-o', os.devnull],
-      })
+        db.append({
+            'directory': d.directory,
+            'file': str(f),
+            'arguments': [d.compiler, *d.flags, '-c', str(f),
+                          '-o', os.devnull],
+        })
 
-   (tmp / 'compile_db').mkdir()
+    (tmp / 'compile_db').mkdir()
 
-   with open(tmp / 'compile_db' / 'compile_commands.json', 'w',
-             encoding='utf-8') as fh:
-      json.dump(db, fh)
+    with open(tmp / 'compile_db' / 'compile_commands.json', 'w',
+              encoding='utf-8') as fh:
+        json.dump(db, fh)
 
-   cfg = _configs.Config('fixtures', tmp, tmp / 'compile_db')
-   prefix = str(FIXTURES) + os.sep
-   _PARSER = _parser_mod.Parser([cfg], lambda p: p.startswith(prefix))
-   return _PARSER
+    cfg = _configs.Config('fixtures', tmp, tmp / 'compile_db')
+    prefix = str(FIXTURES) + os.sep
+    _PARSER = _parser_mod.Parser([cfg], lambda p: p.startswith(prefix))
+    return _PARSER
