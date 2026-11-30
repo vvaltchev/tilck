@@ -7,8 +7,8 @@
 
 static ALWAYS_INLINE bool use_framebuffer(void)
 {
-   extern bool __use_framebuffer;
-   return __use_framebuffer;
+    extern bool __use_framebuffer;
+    return __use_framebuffer;
 }
 
 void set_framebuffer_info_from_mbi(multiboot_info_t *mbi);
@@ -21,11 +21,11 @@ void debug_dump_glyph(u32 n);
 
 struct fb_console_info {
 
-   u16 res_x;
-   u16 res_y;
-   u16 bpp;
-   u16 font_h;
-   u16 font_w;
+    u16 res_x;
+    u16 res_y;
+    u16 bpp;
+    u16 font_h;
+    u16 font_w;
 };
 
 bool fb_is_using_opt_funcs(void);

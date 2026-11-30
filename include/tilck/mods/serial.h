@@ -15,7 +15,7 @@ void serial_wait_for_write(u16 port);
 void serial_write(u16 port, char c);
 
 #if MOD_serial
-   void early_init_serial_ports(void);
+    void early_init_serial_ports(void);
 #else
-   static inline void early_init_serial_ports(void) { }
+    static inline void early_init_serial_ports(void) { }
 #endif

@@ -12,11 +12,11 @@
 
 enum sig_state {
 
-   sig_none = 0,
-   sig_in_syscall = 2,
-   sig_in_usermode = 3,
-   sig_in_return = 4,
-   sig_in_fault = 5,
+    sig_none = 0,
+    sig_in_syscall = 2,
+    sig_in_usermode = 3,
+    sig_in_return = 4,
+    sig_in_fault = 5,
 
 } PACKED;
 
@@ -29,7 +29,7 @@ void reset_all_custom_signal_handlers(void *curr);
 
 static inline int send_signal(int tid, int signum, int flags)
 {
-   return send_signal2(tid, tid, signum, flags);
+    return send_signal2(tid, tid, signum, flags);
 }
 
 #define K_SIGACTION_MASK_WORDS                              (_NSIG / NBITS)

@@ -7,12 +7,12 @@
 
 enum acpi_init_status {
 
-   ais_failed              = -1,
-   ais_not_started         = 0,
-   ais_tables_initialized  = 1,
-   ais_tables_loaded       = 2,
-   ais_subsystem_enabled   = 3,
-   ais_fully_initialized   = 4,
+    ais_failed              = -1,
+    ais_not_started         = 0,
+    ais_tables_initialized  = 1,
+    ais_tables_loaded       = 2,
+    ais_subsystem_enabled   = 3,
+    ais_fully_initialized   = 4,
 };
 
 #if MOD_acpi
@@ -20,8 +20,8 @@ enum acpi_init_status {
 static inline enum acpi_init_status
 get_acpi_init_status(void)
 {
-   extern enum acpi_init_status acpi_init_status;
-   return acpi_init_status;
+    extern enum acpi_init_status acpi_init_status;
+    return acpi_init_status;
 }
 
 void acpi_mod_init_tables(void);
@@ -42,9 +42,9 @@ typedef u32 (*acpi_reg_callback)(void *);
 
 struct acpi_reg_callback_node {
 
-   struct list_node node;
-   acpi_reg_callback cb;
-   void *ctx;
+    struct list_node node;
+    acpi_reg_callback cb;
+    void *ctx;
 };
 
 /*
@@ -70,21 +70,21 @@ typedef u32 (*acpi_per_object_callback)(void *obj_handle,
 
 struct acpi_reg_per_object_cb_node {
 
-   struct list_node node;
-   acpi_per_object_callback cb;
-   void *ctx;
+    struct list_node node;
+    acpi_per_object_callback cb;
+    void *ctx;
 
-   const char *hid;  /* Required matching HID (if not NULL) */
-   const char *uid;  /* Required matching UID (if not NULL) */
-   const char *cls;  /* Required matching CLS (if not NULL) */
+    const char *hid;  /* Required matching HID (if not NULL) */
+    const char *uid;  /* Required matching UID (if not NULL) */
+    const char *cls;  /* Required matching CLS (if not NULL) */
 
-   /*
-    * Optional filter function.
-    * In case filtering using the fields above is not enough a filter function
-    * pointer can be provided. The callback `cb` will be called only when the
-    * filter has returned true.
-    */
-   bool (*filter)(void *obj_handle);
+    /*
+     * Optional filter function.
+     * In case filtering using the fields above is not enough a filter function
+     * pointer can be provided. The callback `cb` will be called only when the
+     * filter has returned true.
+     */
+    bool (*filter)(void *obj_handle);
 };
 
 /*

@@ -6,7 +6,7 @@
 
 static inline bool user_out_of_range(const void *user_ptr, size_t n)
 {
-   return !user_ptr || ((ulong)user_ptr + n) > BASE_VA;
+    return !user_ptr || ((ulong)user_ptr + n) > BASE_VA;
 }
 
 /*

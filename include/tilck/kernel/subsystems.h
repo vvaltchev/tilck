@@ -4,7 +4,7 @@
 
 enum subsystem {
 
-   SUBSYS_INVALID     = 0,
-   SUBSYS_VFS         = 1,
-   SUBSYS_PROCMGNT    = 2,
+    SUBSYS_INVALID     = 0,
+    SUBSYS_VFS         = 1,
+    SUBSYS_PROCMGNT    = 2,
 };
