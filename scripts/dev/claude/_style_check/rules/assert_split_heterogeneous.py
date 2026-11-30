@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
-# pylint: disable=bad-indentation, missing-module-docstring
+# pylint: disable=missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
 
 import re
@@ -7,12 +7,12 @@ import re
 from typing import List
 
 from .base import (
-   Rule,
-   Diagnostic,
-   CheckContext,
-   LAYER_TOKENS,
-   SEVERITY_WARNING,
-   SCORE_SOFT,
+    Rule,
+    Diagnostic,
+    CheckContext,
+    LAYER_TOKENS,
+    SEVERITY_WARNING,
+    SCORE_SOFT,
 )
 from .. import tokens as _tokens_mod
 
@@ -29,113 +29,113 @@ from .. import tokens as _tokens_mod
 _ASSERT_OPEN = re.compile(r'\bASSERT\s*\(')
 
 _CMP_PAT = re.compile(
-   r'^\s*(\w[\w\[\].>-]*)\s*(<=?|>=?)\s*(\w[\w\[\].>-]*)\s*$'
+    r'^\s*(\w[\w\[\].>-]*)\s*(<=?|>=?)\s*(\w[\w\[\].>-]*)\s*$'
 )
 
 
 def _is_chained_ordering(body):
-   """Return True if every &&-clause is a simple comparison and
-   adjacent clauses share an operand (chained range check like
-   a <= b && b < c && c <= d)."""
+    """Return True if every &&-clause is a simple comparison and
+    adjacent clauses share an operand (chained range check like
+    a <= b && b < c && c <= d)."""
 
-   clauses = [c.strip() for c in body.split('&&')]
-   prev_rhs = None
+    clauses = [c.strip() for c in body.split('&&')]
+    prev_rhs = None
 
-   for clause in clauses:
+    for clause in clauses:
 
-      m = _CMP_PAT.match(clause)
+        m = _CMP_PAT.match(clause)
 
-      if not m:
-         return False
-
-      lhs, op, rhs = m.group(1), m.group(2), m.group(3)
-
-      if op in ('<', '<='):
-
-         if prev_rhs is not None and lhs != prev_rhs:
+        if not m:
             return False
 
-         prev_rhs = rhs
+        lhs, op, rhs = m.group(1), m.group(2), m.group(3)
 
-      elif op in ('>', '>='):
+        if op in ('<', '<='):
 
-         if prev_rhs is not None and rhs != prev_rhs:
-            return False
+            if prev_rhs is not None and lhs != prev_rhs:
+                return False
 
-         prev_rhs = lhs
+            prev_rhs = rhs
 
-   return True
+        elif op in ('>', '>='):
+
+            if prev_rhs is not None and rhs != prev_rhs:
+                return False
+
+            prev_rhs = lhs
+
+    return True
 
 
 class AssertSplitHeterogeneous(Rule):
 
-   id = 'assert_split_heterogeneous'
-   description = (
-      'Multi-clause `ASSERT(a && b && c)` loses diagnostic '
-      'specificity on failure -- you can\'t tell WHICH clause '
-      'fired. Split into separate `ASSERT(a); ASSERT(b); '
-      'ASSERT(c);` so the failure points at the broken invariant. '
-      '(Q43; the rule fires for 3+ conjoined clauses.)'
-   )
-   layers = LAYER_TOKENS
-   severity = SEVERITY_WARNING
-   default_score = SCORE_SOFT
+    id = 'assert_split_heterogeneous'
+    description = (
+        'Multi-clause `ASSERT(a && b && c)` loses diagnostic '
+        'specificity on failure -- you can\'t tell WHICH clause '
+        'fired. Split into separate `ASSERT(a); ASSERT(b); '
+        'ASSERT(c);` so the failure points at the broken invariant. '
+        '(Q43; the rule fires for 3+ conjoined clauses.)'
+    )
+    layers = LAYER_TOKENS
+    severity = SEVERITY_WARNING
+    default_score = SCORE_SOFT
 
-   def check(self, ctx: CheckContext) -> List[Diagnostic]:
+    def check(self, ctx: CheckContext) -> List[Diagnostic]:
 
-      masked = _tokens_mod.mask_non_code(ctx.source_text)
-      out = []
+        masked = _tokens_mod.mask_non_code(ctx.source_text)
+        out = []
 
-      pos = 0
+        pos = 0
 
-      while True:
+        while True:
 
-         m = _ASSERT_OPEN.search(masked, pos)
+            m = _ASSERT_OPEN.search(masked, pos)
 
-         if not m:
-            break
+            if not m:
+                break
 
-         open_paren = m.end() - 1
-         close = _tokens_mod.find_matching_close(masked, open_paren)
+            open_paren = m.end() - 1
+            close = _tokens_mod.find_matching_close(masked, open_paren)
 
-         if close < 0:
-            pos = m.end()
-            continue
+            if close < 0:
+                pos = m.end()
+                continue
 
-         body = masked[open_paren + 1:close]
-         and_count = body.count('&&')
+            body = masked[open_paren + 1:close]
+            and_count = body.count('&&')
 
-         pos = close + 1
+            pos = close + 1
 
-         if and_count < 2:
-            continue
+            if and_count < 2:
+                continue
 
-         if '||' in body:
-            continue
+            if '||' in body:
+                continue
 
-         if _is_chained_ordering(body):
-            continue
+            if _is_chained_ordering(body):
+                continue
 
-         line, col = _tokens_mod.offset_to_line_col(masked, m.start())
-         line_text = ctx.lines[line - 1] \
-            if line - 1 < len(ctx.lines) else ''
+            line, col = _tokens_mod.offset_to_line_col(masked, m.start())
+            line_text = ctx.lines[line - 1] \
+                if line - 1 < len(ctx.lines) else ''
 
-         out.append(Diagnostic(
-            file=str(ctx.file_path),
-            line=line,
-            col=col,
-            end_line=line,
-            end_col=col + 6,
-            rule=self.id,
-            severity=self.severity,
-            message=(
-               f'ASSERT with {and_count + 1} `&&`-conjoined clauses -- on '
-               'failure you cannot tell which clause '
-               'fired; split into one ASSERT per clause'),
-            snippet=line_text.strip(),
-         ))
+            out.append(Diagnostic(
+                file=str(ctx.file_path),
+                line=line,
+                col=col,
+                end_line=line,
+                end_col=col + 6,
+                rule=self.id,
+                severity=self.severity,
+                message=(
+                    f'ASSERT with {and_count + 1} `&&`-conjoined clauses -- on '
+                    'failure you cannot tell which clause '
+                    'fired; split into one ASSERT per clause'),
+                snippet=line_text.strip(),
+            ))
 
-      return out
+        return out
 
 
 RULE = AssertSplitHeterogeneous()

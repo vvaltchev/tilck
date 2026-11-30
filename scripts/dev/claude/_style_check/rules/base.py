@@ -66,167 +66,167 @@ STATEMENT_HARD_FAIL_THRESHOLD = 3.0
 
 @dataclass
 class Fix:
-   start_line: int        # 1-based, first line of the replaced range
-   end_line: int           # 1-based, last line (inclusive)
-   new_lines: list         # replacement lines (list of str, no trailing \n)
-   description: str = ''
+    start_line: int        # 1-based, first line of the replaced range
+    end_line: int           # 1-based, last line (inclusive)
+    new_lines: list         # replacement lines (list of str, no trailing \n)
+    description: str = ''
 
 
 @dataclass
 class Diagnostic:
-   file: str
-   line: int
-   col: int
-   end_line: int
-   end_col: int
-   rule: str
-   severity: str
-   message: str
-   snippet: Optional[str] = None
-   score: float = 0.0
-   suggestion: Optional[str] = None
-   fixes: list = field(default_factory=list)  # List[Fix]
-   is_gradient: bool = False       # gradient: affects prettiness only
-   prettiness_cost: float = 0.0    # subtracted from the affected
-                                   # line; may exceed 1.0 in which
-                                   # case the line score goes
-                                   # negative -- intentional
+    file: str
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+    rule: str
+    severity: str
+    message: str
+    snippet: Optional[str] = None
+    score: float = 0.0
+    suggestion: Optional[str] = None
+    fixes: list = field(default_factory=list)  # List[Fix]
+    is_gradient: bool = False       # gradient: affects prettiness only
+    prettiness_cost: float = 0.0    # subtracted from the affected
+                                    # line; may exceed 1.0 in which
+                                    # case the line score goes
+                                    # negative -- intentional
 
-   @property
-   def is_hard_failure(self) -> bool:
-      """True when the diagnostic should be treated as a hard
-      failure: either a hard-rule violation (severity='error'), or a
-      gradient with cost >= STATEMENT_HARD_FAIL_THRESHOLD (which
-      indicates the locality is so catastrophically ugly the rule
-      escalates it on its own)."""
+    @property
+    def is_hard_failure(self) -> bool:
+        """True when the diagnostic should be treated as a hard
+        failure: either a hard-rule violation (severity='error'), or a
+        gradient with cost >= STATEMENT_HARD_FAIL_THRESHOLD (which
+        indicates the locality is so catastrophically ugly the rule
+        escalates it on its own)."""
 
-      if self.severity == 'error':
-         return True
+        if self.severity == 'error':
+            return True
 
-      if self.is_gradient and \
-         self.prettiness_cost >= STATEMENT_HARD_FAIL_THRESHOLD:
-         return True
+        if self.is_gradient and \
+           self.prettiness_cost >= STATEMENT_HARD_FAIL_THRESHOLD:
+            return True
 
-      return False
+        return False
 
 
 @dataclass
 class CheckContext:
 
-   # Always available
-   file_path: Path
-   source_bytes: bytes
-   source_text: str
-   lines: List[str]
-   is_header: bool
-   is_cpp: bool
+    # Always available
+    file_path: Path
+    source_bytes: bytes
+    source_text: str
+    lines: List[str]
+    is_header: bool
+    is_cpp: bool
 
-   # Number of space characters per indentation level in this code
-   # base. Drives the width-sensitive rules (tab-expansion in
-   # `indent_spaces`, each line's depth in `indent_depth`, the case-label
-   # step in `switch_case_indent`).
-   # Defaults to 4 (Tilck style); the CLI `--indent N` overrides it.
-   indent: int = 4
+    # Number of space characters per indentation level in this code
+    # base. Drives the width-sensitive rules (tab-expansion in
+    # `indent_spaces`, each line's depth in `indent_depth`, the case-label
+    # step in `switch_case_indent`).
+    # Defaults to 4 (Tilck style); the CLI `--indent N` overrides it.
+    indent: int = 4
 
-   # `.c.h` "implementation-include" files: included exactly once by
-   # a specific .c file. Not standalone headers, so they don't need
-   # `#pragma once` (and several other header-only rules don't apply).
-   is_c_dot_h: bool = False
+    # `.c.h` "implementation-include" files: included exactly once by
+    # a specific .c file. Not standalone headers, so they don't need
+    # `#pragma once` (and several other header-only rules don't apply).
+    is_c_dot_h: bool = False
 
-   # Multi-include / X-macro headers tagged with `/* style_check:
-   # multi-include */` near the top. Re-includable by design:
-   # exempt from `pragma_once` and similar single-include rules.
-   is_multi_include: bool = False
+    # Multi-include / X-macro headers tagged with `/* style_check:
+    # multi-include */` near the top. Re-includable by design:
+    # exempt from `pragma_once` and similar single-include rules.
+    is_multi_include: bool = False
 
-   # 'c' (C and C++) or 'python' (see languages.py)
-   language: str = LANG_C
+    # 'c' (C and C++) or 'python' (see languages.py)
+    language: str = LANG_C
 
-   # Python files: tokens, syntax tree, brackets, blocks (pyctx.PyContext)
-   py: Optional[object] = None
+    # Python files: tokens, syntax tree, brackets, blocks (pyctx.PyContext)
+    py: Optional[object] = None
 
-   # libclang artefacts -- may be None if parse failed or rule didn't need them
-   tu: Optional[object] = None
-   extents: list = field(default_factory=list)
+    # libclang artefacts -- may be None if parse failed or rule didn't need them
+    tu: Optional[object] = None
+    extents: list = field(default_factory=list)
 
-   # Comment ranges from the raw-text scanner: list of CommentRange tuples
-   comments: list = field(default_factory=list)
+    # Comment ranges from the raw-text scanner: list of CommentRange tuples
+    comments: list = field(default_factory=list)
 
 
 # Magic marker recognised in the file's first ~10 lines to opt a
 # header into multi-include mode. Either spelling is accepted.
 MULTI_INCLUDE_MARKERS = (
-   '/* style_check: multi-include */',
-   '/* style_check: re-includable */',
+    '/* style_check: multi-include */',
+    '/* style_check: re-includable */',
 )
 
 
 def detect_multi_include(lines: List[str]) -> bool:
-   """Return True iff one of the marker comments is present near
-   the top of the file. Looking at the first 10 lines covers the
-   SPDX header + optional file-comment + the marker."""
+    """Return True iff one of the marker comments is present near
+    the top of the file. Looking at the first 10 lines covers the
+    SPDX header + optional file-comment + the marker."""
 
-   for line in lines[:10]:
+    for line in lines[:10]:
 
-      s = line.strip()
+        s = line.strip()
 
-      for marker in MULTI_INCLUDE_MARKERS:
+        for marker in MULTI_INCLUDE_MARKERS:
 
-         if s == marker:
-            return True
+            if s == marker:
+                return True
 
-   return False
+    return False
 
 
 def detect_c_dot_h(path: Path) -> bool:
-   """Return True iff the path ends with `.c.h` -- Tilck's
-   convention for implementation-include files."""
+    """Return True iff the path ends with `.c.h` -- Tilck's
+    convention for implementation-include files."""
 
-   return str(path).endswith('.c.h')
+    return str(path).endswith('.c.h')
 
 
 class Rule:
 
-   # Subclasses override these
-   id: str = ''
-   description: str = ''
-   layers: str = ''
-   severity: str = SEVERITY_ERROR
+    # Subclasses override these
+    id: str = ''
+    description: str = ''
+    layers: str = ''
+    severity: str = SEVERITY_ERROR
 
-   # Default prettiness penalty applied per diagnostic. Rules may
-   # override per-diagnostic by setting `score` explicitly.
-   default_score: float = SCORE_HARD_RULE
+    # Default prettiness penalty applied per diagnostic. Rules may
+    # override per-diagnostic by setting `score` explicitly.
+    default_score: float = SCORE_HARD_RULE
 
-   # Capability requirements
-   needs_tu: bool = False
-   needs_comments: bool = False
+    # Capability requirements
+    needs_tu: bool = False
+    needs_comments: bool = False
 
-   # The languages the rule checks (languages.C, languages.PYTHON).
-   languages = frozenset({LANG_C})
+    # The languages the rule checks (languages.C, languages.PYTHON).
+    languages = frozenset({LANG_C})
 
-   # File-type filter for C: set of file extensions this rule applies
-   # to. None means: all C/C++ source files (.c, .h, .cpp, .hpp).
-   # Use {'.c'} or {'.c', '.h'} for C-only rules.
-   applies_to: Optional[set] = None  # e.g. {'.c'} or {'.h'}
+    # File-type filter for C: set of file extensions this rule applies
+    # to. None means: all C/C++ source files (.c, .h, .cpp, .hpp).
+    # Use {'.c'} or {'.c', '.h'} for C-only rules.
+    applies_to: Optional[set] = None  # e.g. {'.c'} or {'.h'}
 
-   ALL_EXTENSIONS = {'.c', '.h', '.cpp', '.hpp'}
+    ALL_EXTENSIONS = {'.c', '.h', '.cpp', '.hpp'}
 
-   def applies_to_file(self, path: Path) -> bool:
+    def applies_to_file(self, path: Path) -> bool:
 
-      lang = language_of(path)
+        lang = language_of(path)
 
-      if lang not in self.languages:
-         return False
+        if lang not in self.languages:
+            return False
 
-      if lang != LANG_C:
-         return True
+        if lang != LANG_C:
+            return True
 
-      if self.applies_to is None:
-         return path.suffix in self.ALL_EXTENSIONS
+        if self.applies_to is None:
+            return path.suffix in self.ALL_EXTENSIONS
 
-      return path.suffix in self.applies_to
+        return path.suffix in self.applies_to
 
-   def check(self, ctx: CheckContext) -> List[Diagnostic]:
-      raise NotImplementedError(self.id)
+    def check(self, ctx: CheckContext) -> List[Diagnostic]:
+        raise NotImplementedError(self.id)
 
-   def explain(self) -> str:
-      return self.description
+    def explain(self) -> str:
+        return self.description
