@@ -13,12 +13,12 @@ source $MAIN_DIR/scripts/bash_includes/script_utils
 function show_help {
 
     echo ""
-    echo "This script will create the directory other_builds and build Tilck and"
-    echo "its tests in a variety of configurations, some of which them are not"
-    echo "very common. In order to all the builds to succeed, additional "
+    echo "This script will create the directory other_builds and build Tilck"
+    echo "and its tests in a variety of configurations, some of which them are"
+    echo "not very common. In order to all the builds to succeed, additional "
     echo "packages are expected to be installed in the host system, other than"
-    echo -ne "the ones installed by the ${GREEN}build_toolchain${RATTRS} script."
-    echo -ne " In addition, the\n"
+    echo -ne "the ones installed by the ${GREEN}build_toolchain${RATTRS} "
+    echo -ne "script. In addition, the\n"
     echo "script needs to be run multiple times in order to download & build "
     echo "optional components. In particular:"
     echo ""
