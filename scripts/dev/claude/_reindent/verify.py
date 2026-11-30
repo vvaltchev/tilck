@@ -418,8 +418,8 @@ def verify_markdown(old: str, new: str) -> Optional[str]:
 # the runs of spaces outside quotes.
 def verify_script(old: str, new: str, lang: str) -> Optional[str]:
 
-    a_keep, a_code = _script_parts(old, lang)
-    b_keep, b_code = _script_parts(new, lang)
+    a_keep, a_code, a_words = _script_parts(old, lang)
+    b_keep, b_code, b_words = _script_parts(new, lang)
 
     if a_keep != b_keep:
         return 'a heredoc or a string spanning lines changed'
@@ -430,6 +430,9 @@ def verify_script(old: str, new: str, lang: str) -> Optional[str]:
 
     if len(a_code) != len(b_code):
         return f'{len(a_code)} logical lines became {len(b_code)}'
+
+    if a_words != b_words:
+        return 'the words of the comments changed'
 
     return None
 
@@ -442,12 +445,18 @@ def _script_parts(text: str, lang: str):
     keep_idx = set(script.Converter(lines, 3, 3, lang).verbatim_lines())
     keep = [ lines[k] for k in sorted(keep_idx) ]
     code = []
+    words: List[str] = []
     pending = None
 
     for k, line in enumerate(lines):
 
         if k in keep_idx:
             continue
+
+        # A comment's words, in the order of all the comments: a
+        # reflowed comment moves them between lines, and keeps them.
+        line, comment = _split_comment(line, lang)
+        words += comment.split()
 
         if pending is not None:
             pending = (pending[0], pending[1] + ' ' + line.strip())
@@ -466,7 +475,36 @@ def _script_parts(text: str, lang: str):
     if pending is not None and pending[1].strip():
         code.append(pending)
 
-    return keep, code
+    return keep, code, words
+
+
+# A line of shell or CMake split at its comment: a `#` outside quotes,
+# starting the line or after a blank (`$#` and `${#x}` are not one).
+# CMake has no single quotes.
+def _split_comment(line: str, lang: str) -> Tuple[str, str]:
+
+    quotes = '"' if lang == CMAKE else '"\''
+    quote = None
+    i = 0
+
+    while i < len(line):
+
+        c = line[i]
+
+        if c == '\\' and quote != "'":
+            i += 2
+            continue
+
+        if quote:
+            quote = None if c == quote else quote
+        elif c in quotes:
+            quote = c
+        elif c == '#' and (i == 0 or line[i - 1] in ' \t'):
+            return line[:i], line[i + 1:]
+
+        i += 1
+
+    return line, ''
 
 
 def _squeeze(line: str) -> str:

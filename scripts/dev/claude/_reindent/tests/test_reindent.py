@@ -177,6 +177,15 @@ class TestVerify(unittest.TestCase):
     def test_shell_may_wrap_with_a_backslash(self):
         self.same('cmd a b\n', 'cmd a \\\n   b\n', 'shell')
 
+    def test_script_comments_may_reflow(self):
+        self.same('ls  # one two\n    # three\n',
+                  'ls  # one\n    # two three\n', 'shell')
+        self.same('# a b\n# c\nset(x 1)\n',
+                  '# a\n# b c\nset(x 1)\n', 'cmake')
+        self.differ('ls  # one two\n', 'ls  # one too\n', 'shell')
+        self.differ('echo "a # b"\n', 'echo "a #  b"\n', 'shell')
+        self.differ('echo $# x\n', 'echo $#  y\n', 'shell')
+
     def test_heredocs_are_exact(self):
         self.differ('cat <<E\n  x\nE\n', 'cat <<E\n    x\nE\n', 'shell')
 
