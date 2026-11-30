@@ -120,7 +120,7 @@ add_custom_command(
         ${TOOL_WS}
         ${_ws_extra_deps}
     COMMENT
-        "Patching the kernel archive to allow wrapping of symbols in the same TU"
+        "Patching the kernel archive to allow wrapping symbols in the same TU"
     VERBATIM
 )
 
