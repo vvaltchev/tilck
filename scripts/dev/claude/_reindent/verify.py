@@ -545,11 +545,16 @@ def _py_comments(text: str):
          continue
 
       words = tuple(_unpragma(tok.string[1:]).split())
+      alone = not tok.line[:tok.start[1]].strip()
 
-      if words:
-         out.append((tok.start[0], words))
+      # A comment line continuing the comment of the line before is
+      # one comment with it (a reflowed comment keeps its words).
+      if words and alone and out and out[-1][2] == tok.start[0] - 1:
+         out[-1] = (out[-1][0], out[-1][1] + words, tok.start[0])
+      elif words:
+         out.append((tok.start[0], words, tok.start[0]))
 
-   return out
+   return [ (line, words) for line, words, _ in out ]
 
 
 def _unpragma(text: str) -> str:

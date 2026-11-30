@@ -159,6 +159,13 @@ class TestVerify(unittest.TestCase):
    def test_python_strings_are_exact(self):
       self.differ("x = '''\n  a\n'''\n", "x = '''\n    a\n'''\n", 'python')
 
+   def test_python_comments_may_reflow(self):
+      self.same('if a:\n   # one two\n   # three\n   b()\n',
+                'if a:\n    # one\n    # two three\n    b()\n', 'python')
+      self.same('x = 1  # one two\n      # three\n',
+                'x = 1  # one\n      # two three\n', 'python')
+      self.differ('# one two\n', '# one too\n', 'python')
+
    def test_python_pragma_may_go(self):
       self.same('# pylint: disable=bad-indentation, x\ny = 1\n',
                 '# pylint: disable=x\ny = 1\n', 'python')
