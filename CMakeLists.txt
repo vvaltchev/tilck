@@ -2003,7 +2003,7 @@ if (CMAKE_EXPORT_COMPILE_COMMANDS)
 
     add_custom_target(merge_compile_commands ALL
         COMMAND ${CMAKE_COMMAND} -E env python3
-            ${CMAKE_SOURCE_DIR}/scripts/build_scripts/merge_compile_commands.py
+            ${BUILD_SCRIPTS}/merge_compile_commands.py
             ${CMAKE_BINARY_DIR}
         DEPENDS ${_cc_merge_deps}
         COMMENT "Merging compile_commands.json from sub-projects"
@@ -2013,7 +2013,7 @@ if (CMAKE_EXPORT_COMPILE_COMMANDS)
         ExternalProject_Add_Step(gtests merge_cc
             DEPENDEES build
             COMMAND ${CMAKE_COMMAND} -E env python3
-                ${CMAKE_SOURCE_DIR}/scripts/build_scripts/merge_compile_commands.py
+                ${BUILD_SCRIPTS}/merge_compile_commands.py
                 ${CMAKE_BINARY_DIR}
             ALWAYS 1
         )
