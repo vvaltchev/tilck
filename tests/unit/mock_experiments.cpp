@@ -33,7 +33,7 @@ int experiment_foo(int);
 class MockingBar : public KernelSingleton {
 public:
 
-   MOCK_METHOD(bool, experiment_bar, (), (override));
+    MOCK_METHOD(bool, experiment_bar, (), (override));
 };
 
 
@@ -42,9 +42,9 @@ public:
  */
 TEST(experiment, gfuncs1)
 {
-   ASSERT_EQ(experiment_bar(), true);
-   ASSERT_EQ(experiment_foo(5), 50);
-   ASSERT_EQ(experiment_foo(6), 60);
+    ASSERT_EQ(experiment_bar(), true);
+    ASSERT_EQ(experiment_foo(5), 50);
+    ASSERT_EQ(experiment_foo(6), 60);
 }
 
 /*
@@ -54,12 +54,12 @@ TEST(experiment, gfuncs1)
  */
 TEST(experiment, gfuncs2)
 {
-   MockingBar mock;
+    MockingBar mock;
 
-   EXPECT_CALL(mock, experiment_bar)
-      .WillOnce(Return(false))
-      .WillOnce(Return(true));
+    EXPECT_CALL(mock, experiment_bar)
+        .WillOnce(Return(false))
+        .WillOnce(Return(true));
 
-   ASSERT_EQ(experiment_foo(5), -1);
-   ASSERT_EQ(experiment_foo(5), 50);
+    ASSERT_EQ(experiment_foo(5), -1);
+    ASSERT_EQ(experiment_foo(5), 50);
 }
