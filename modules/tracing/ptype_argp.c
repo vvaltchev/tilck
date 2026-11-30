@@ -49,56 +49,56 @@
 static unsigned
 ioctl_argp_save_size(ulong request)
 {
-   switch (request) {
+    switch (request) {
 
-      case IOCTL_TCGETS:
-      case IOCTL_TCSETS:
-      case IOCTL_TCSETSW:
-      case IOCTL_TCSETSF:
-         /* struct termios — 36 bytes on i386 musl (4*c_*flag + 1
-          * c_line + NCCS c_cc[19] + padding). Conservative 44 fits
-          * in the 64-byte slot. */
-         return 44;
+        case IOCTL_TCGETS:
+        case IOCTL_TCSETS:
+        case IOCTL_TCSETSW:
+        case IOCTL_TCSETSF:
+            /* struct termios — 36 bytes on i386 musl (4*c_*flag + 1
+             * c_line + NCCS c_cc[19] + padding). Conservative 44 fits
+             * in the 64-byte slot. */
+            return 44;
 
-      case IOCTL_TIOCGWINSZ:
-      case IOCTL_TIOCSWINSZ:
-         /* struct winsize: 4 × u16 = 8 bytes. */
-         return 8;
+        case IOCTL_TIOCGWINSZ:
+        case IOCTL_TIOCSWINSZ:
+            /* struct winsize: 4 × u16 = 8 bytes. */
+            return 8;
 
-      case IOCTL_TIOCGPGRP:
-      case IOCTL_TIOCSPGRP:
-      case IOCTL_KDGKBMODE:
-      case IOCTL_KDSKBMODE:
-      case IOCTL_KDGKBTYPE:
-         /* int *  — 4 bytes (i386) on these. */
-         return 4;
+        case IOCTL_TIOCGPGRP:
+        case IOCTL_TIOCSPGRP:
+        case IOCTL_KDGKBMODE:
+        case IOCTL_KDSKBMODE:
+        case IOCTL_KDGKBTYPE:
+            /* int *  — 4 bytes (i386) on these. */
+            return 4;
 
-      default:
-         return 0;
-   }
+        default:
+            return 0;
+    }
 }
 
 static bool
 save_param_ioctl_argp(void *data, long hlp, char *dest_buf, size_t dest_bs)
 {
-   const ulong request = (ulong)hlp;
-   const unsigned n = ioctl_argp_save_size(request);
+    const ulong request = (ulong)hlp;
+    const unsigned n = ioctl_argp_save_size(request);
 
-   if (!n || !data)
-      return true;
+    if (!n || !data)
+        return true;
 
-   const unsigned to_copy = n < dest_bs ? n : (unsigned)dest_bs;
+    const unsigned to_copy = n < dest_bs ? n : (unsigned)dest_bs;
 
-   if (copy_from_user(dest_buf, data, to_copy))
-      memcpy(dest_buf, "<fault>", 8);
+    if (copy_from_user(dest_buf, data, to_copy))
+        memcpy(dest_buf, "<fault>", 8);
 
-   return true;
+    return true;
 }
 
 const struct sys_param_type ptype_ioctl_argp = {
-   .name      = "ioctl_argp",
-   .slot_size = 64,
-   .save      = save_param_ioctl_argp,
+    .name      = "ioctl_argp",
+    .slot_size = 64,
+    .save      = save_param_ioctl_argp,
 };
 
 /* fcntl: only F_SETLK / F_SETLKW / F_GETLK take a struct flock*;
@@ -109,7 +109,7 @@ const struct sys_param_type ptype_ioctl_argp = {
  * register-value type (slot_size=0, no save). The day Tilck
  * gains flock support we add the save callback + bump slot_size. */
 const struct sys_param_type ptype_fcntl_arg = {
-   .name      = "fcntl_arg",
-   .slot_size = 0,
-   .save      = NULL,
+    .name      = "fcntl_arg",
+    .slot_size = 0,
+    .save      = NULL,
 };
