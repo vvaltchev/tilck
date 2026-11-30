@@ -60,100 +60,100 @@
 
 void selftest_rtc_uie(void)
 {
-   u64 edges[RTC_UIE_EDGES];
-   u64 probe_ns;
-   u64 total_span;
-   u64 expected_span;
-   u64 span_dev;
-   struct clock_resync_stats stats;
+    u64 edges[RTC_UIE_EDGES];
+    u64 probe_ns;
+    u64 total_span;
+    u64 expected_span;
+    u64 span_dev;
+    struct clock_resync_stats stats;
 
-   /*
-    * Probe first: on arches without a CMOS RTC (riscv64), the WEAK
-    * fallback in kernel/misc.c returns false unconditionally. Skip
-    * the test cleanly instead of hanging on the drift-kthread-resync
-    * wait below, which would never see full_resync_count tick.
-    */
-   if (!rtc_wait_for_second_edge(&probe_ns, RTC_UIE_WAIT_TIMEOUT_TICKS)) {
-      printk("rtc_uie: no RTC UIE on this platform, skipping\n");
-      se_regular_end();
-      return;
-   }
+    /*
+     * Probe first: on arches without a CMOS RTC (riscv64), the WEAK
+     * fallback in kernel/misc.c returns false unconditionally. Skip
+     * the test cleanly instead of hanging on the drift-kthread-resync
+     * wait below, which would never see full_resync_count tick.
+     */
+    if (!rtc_wait_for_second_edge(&probe_ns, RTC_UIE_WAIT_TIMEOUT_TICKS)) {
+        printk("rtc_uie: no RTC UIE on this platform, skipping\n");
+        se_regular_end();
+        return;
+    }
 
-   /*
-    * The drift-compensation kthread (kernel/datetime.c:clock_drift_adj)
-    * is itself UIE-driven. Its first compensation cycle happens at the
-    * first RTC second edge after boot and shifts __time_ns by the
-    * boot-time drift (typically ~80 ms in QEMU TCG), which inflates
-    * the delta between any two edges that straddle the compensation.
-    * After that the kthread sleeps for clock_drift_adj_loop_delay
-    * (default: 60 s), leaving __time_ns moving at real-time pace.
-    *
-    * Wait for the kthread to have done at least one compensation
-    * cycle, then wait for any in-progress adjustment to settle.
-    * After that, RTC-edge-to-RTC-edge deltas should match real time
-    * to within the measurement tolerance.
-    */
-   do {
-      kernel_sleep(KRN_TIMER_HZ / 10);
-      clock_get_resync_stats(&stats);
-   } while (stats.full_resync_count == 0);
+    /*
+     * The drift-compensation kthread (kernel/datetime.c:clock_drift_adj)
+     * is itself UIE-driven. Its first compensation cycle happens at the
+     * first RTC second edge after boot and shifts __time_ns by the
+     * boot-time drift (typically ~80 ms in QEMU TCG), which inflates
+     * the delta between any two edges that straddle the compensation.
+     * After that the kthread sleeps for clock_drift_adj_loop_delay
+     * (default: 60 s), leaving __time_ns moving at real-time pace.
+     *
+     * Wait for the kthread to have done at least one compensation
+     * cycle, then wait for any in-progress adjustment to settle.
+     * After that, RTC-edge-to-RTC-edge deltas should match real time
+     * to within the measurement tolerance.
+     */
+    do {
+        kernel_sleep(KRN_TIMER_HZ / 10);
+        clock_get_resync_stats(&stats);
+    } while (stats.full_resync_count == 0);
 
-   while (clock_in_resync())
-      kernel_sleep(KRN_TIMER_HZ / 10);
+    while (clock_in_resync())
+        kernel_sleep(KRN_TIMER_HZ / 10);
 
-   for (int i = 0; i < RTC_UIE_EDGES; i++) {
+    for (int i = 0; i < RTC_UIE_EDGES; i++) {
 
-      const bool ok =
-         rtc_wait_for_second_edge(&edges[i], RTC_UIE_WAIT_TIMEOUT_TICKS);
+        const bool ok =
+            rtc_wait_for_second_edge(&edges[i], RTC_UIE_WAIT_TIMEOUT_TICKS);
 
-      if (!ok) {
-         printk("rtc_uie: edge %d wait timed out\n", i);
-         VERIFY(ok);
-      }
+        if (!ok) {
+            printk("rtc_uie: edge %d wait timed out\n", i);
+            VERIFY(ok);
+        }
 
-      printk("rtc_uie: edge %d at __time_ns=%llu\n",
-             i, (ulonglong) edges[i]);
-   }
+        printk("rtc_uie: edge %d at __time_ns=%llu\n",
+               i, (ulonglong) edges[i]);
+    }
 
-   for (int i = 1; i < RTC_UIE_EDGES; i++) {
+    for (int i = 1; i < RTC_UIE_EDGES; i++) {
 
-      const u64 delta = edges[i] - edges[i - 1];
-      const u64 dev = delta > TS_SCALE
-                         ? delta - TS_SCALE
-                         : TS_SCALE - delta;
+        const u64 delta = edges[i] - edges[i - 1];
+        const u64 dev = delta > TS_SCALE
+                           ? delta - TS_SCALE
+                           : TS_SCALE - delta;
 
-      printk("rtc_uie: delta %d->%d = %llu ns (dev from 1s = %llu ns)\n",
-             i - 1, i,
-             (ulonglong) delta,
-             (ulonglong) dev);
-   }
+        printk("rtc_uie: delta %d->%d = %llu ns (dev from 1s = %llu ns)\n",
+               i - 1, i,
+               (ulonglong) delta,
+               (ulonglong) dev);
+    }
 
-   /*
-    * Assert on the total span rather than individual deltas. The
-    * PIT and RTC are independent clocks driven from different host
-    * timers in a VM. When the host reschedules the guest, a few
-    * PIT ticks can be delivered late, so the __time_ns snapshot
-    * captured by the UIE handler may lag real time by a handful of
-    * ticks at that instant. The next UIE snapshot catches up, so
-    * individual deltas jitter by ±several ticks (~12-20 ms at
-    * 250 Hz) while the total over N edges stays accurate. Checking
-    * the full span absorbs per-edge jitter.
-    */
-   total_span = edges[RTC_UIE_EDGES - 1] - edges[0];
-   expected_span = (u64)(RTC_UIE_EDGES - 1) * TS_SCALE;
-   span_dev = total_span > expected_span
-                ? total_span - expected_span
-                : expected_span - total_span;
+    /*
+     * Assert on the total span rather than individual deltas. The
+     * PIT and RTC are independent clocks driven from different host
+     * timers in a VM. When the host reschedules the guest, a few
+     * PIT ticks can be delivered late, so the __time_ns snapshot
+     * captured by the UIE handler may lag real time by a handful of
+     * ticks at that instant. The next UIE snapshot catches up, so
+     * individual deltas jitter by ±several ticks (~12-20 ms at
+     * 250 Hz) while the total over N edges stays accurate. Checking
+     * the full span absorbs per-edge jitter.
+     */
+    total_span = edges[RTC_UIE_EDGES - 1] - edges[0];
+    expected_span = (u64)(RTC_UIE_EDGES - 1) * TS_SCALE;
+    span_dev = total_span > expected_span
+                 ? total_span - expected_span
+                 : expected_span - total_span;
 
-   printk("rtc_uie: total span = %llu ns, expected = %llu ns, "
-          "dev = %llu ns\n",
-          (ulonglong) total_span,
-          (ulonglong) expected_span,
-          (ulonglong) span_dev);
+    printk("rtc_uie: total span = %llu ns, expected = %llu ns, "
+           "dev = %llu ns\n",
+           (ulonglong) total_span,
+           (ulonglong) expected_span,
+           (ulonglong) span_dev);
 
-   VERIFY(span_dev <= RTC_UIE_SPAN_TOLERANCE_NS);
+    VERIFY(span_dev <= RTC_UIE_SPAN_TOLERANCE_NS);
 
-   se_regular_end();
+    se_regular_end();
 }
 
 REGISTER_SELF_TEST(rtc_uie, se_med, &selftest_rtc_uie)
