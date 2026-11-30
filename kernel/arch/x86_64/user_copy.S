@@ -24,24 +24,24 @@
 
 FUNC(arch_user_copy):
 
-   mov rcx, rdx         # rcx = n   (RDI/RSI are already dest/src for movs)
-   mov r8, rcx          # r8 = n    (saved for the byte tail)
-   shr rcx, 3           # rcx = n / 8
-   rep movsq            # copy qwords (may fault -> asm_user_copy_fault)
-   mov rcx, r8
-   and rcx, 7           # rcx = n % 8
-   rep movsb            # copy tail bytes (may fault -> asm_user_copy_fault)
+    mov rcx, rdx         # rcx = n   (RDI/RSI are already dest/src for movs)
+    mov r8, rcx          # r8 = n    (saved for the byte tail)
+    shr rcx, 3           # rcx = n / 8
+    rep movsq            # copy qwords (may fault -> asm_user_copy_fault)
+    mov rcx, r8
+    and rcx, 7           # rcx = n % 8
+    rep movsb            # copy tail bytes (may fault -> asm_user_copy_fault)
 
-   xor eax, eax         # return 0: the whole copy succeeded
-   ret
+    xor eax, eax         # return 0: the whole copy succeeded
+    ret
 
 asm_user_copy_fault:
 
-   # Reached only via the fault handler redirecting RIP here. No callee-saved
-   # register was touched and RSP is unchanged, so we just return.
+    # Reached only via the fault handler redirecting RIP here. No callee-saved
+    # register was touched and RSP is unchanged, so we just return.
 
-   mov eax, 1           # return 1: a user page fault was caught mid-copy
-   ret
+    mov eax, 1           # return 1: a user page fault was caught mid-copy
+    ret
 
 END_FUNC(arch_user_copy)
 

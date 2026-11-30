@@ -26,11 +26,11 @@
 FUNC(asm_nop_loop):
 
 .loop:
-   nop
-   sub ecx, 1
-   jne .loop
+    nop
+    sub ecx, 1
+    jne .loop
 
-   ret
+    ret
 
 END_FUNC(asm_nop_loop)
 
@@ -56,78 +56,78 @@ FUNC(asm_do_bogomips_loop):
 # Try removing them and performing the loop: on my machine, the loop count
 # drops by half!
 
-   nop
-   nop
-   nop
+    nop
+    nop
+    nop
 
 .outer_loop:
-   mov    eax, BOGOMIPS_CONST
+    mov    eax, BOGOMIPS_CONST
 
 # Loop identical to asm_nop_loop(), except for the ECX -> EAX replacement
 .inner_loop:
-   nop
-   sub eax, 1
-   jne .inner_loop
+    nop
+    sub eax, 1
+    jne .inner_loop
 
-   mov eax, 1
-   lock xadd DWORD PTR [rip+__bogo_loops], eax
-   test eax, eax
-   jns .outer_loop
+    mov eax, 1
+    lock xadd DWORD PTR [rip+__bogo_loops], eax
+    test eax, eax
+    jns .outer_loop
 
-   ret
+    ret
 
 END_FUNC(asm_do_bogomips_loop)
 
 # This function initialize both the x87 FPU and SSE
 FUNC(asm_enable_sse):
 
-   mov rax, cr0
-   and rax, ~CR0_EM  # set CR0.EM = 0 [coprocessor emulation]
-   and rax, ~CR0_TS  # set CR0.TS = 0 [Task switched]
-   or rax,  CR0_MP   # set CR0.MP = 1 [coprocessor monitoring]
-   or rax,  CR0_NE   # set CR0.NE = 1 [Native Exception handling]
-   mov cr0, rax
-   fninit
+    mov rax, cr0
+    and rax, ~CR0_EM  # set CR0.EM = 0 [coprocessor emulation]
+    and rax, ~CR0_TS  # set CR0.TS = 0 [Task switched]
+    or rax,  CR0_MP   # set CR0.MP = 1 [coprocessor monitoring]
+    or rax,  CR0_NE   # set CR0.NE = 1 [Native Exception handling]
+    mov cr0, rax
+    fninit
 
-   mov rax, cr4
-   or rax, CR4_OSFXSR
-   or rax, CR4_OSXMMEXCPT
-   mov cr4, rax
+    mov rax, cr4
+    or rax, CR4_OSFXSR
+    or rax, CR4_OSXMMEXCPT
+    mov cr4, rax
 
-   ret
+    ret
 
 END_FUNC(asm_enable_sse)
 
 FUNC(asm_enable_osxsave):
 
-   mov rax, cr4
-   or rax, CR4_OSXSAVE
-   mov cr4, rax
+    mov rax, cr4
+    or rax, CR4_OSXSAVE
+    mov cr4, rax
 
-   ret
+    ret
 
 END_FUNC(asm_enable_osxsave)
 
 FUNC(asm_enable_avx):
 
-   xor rcx, rcx
-   xgetbv            # Load XCR0 in eax
-   or rax, XCR0_X87  # FPU/MMX x87 enabled [must be 1]
-   or rax, XCR0_SSE  # Set SSE enabled     [can be 0 if AVX is 0]
-   or rax, XCR0_AVX  # Set AVX enabled     [must be 1, if SSE is 1]
-   xsetbv            # Save rax back to XCR0
-   ret
+    xor rcx, rcx
+    xgetbv            # Load XCR0 in eax
+    or rax, XCR0_X87  # FPU/MMX x87 enabled [must be 1]
+    or rax, XCR0_SSE  # Set SSE enabled     [can be 0 if AVX is 0]
+    or rax, XCR0_AVX  # Set AVX enabled     [must be 1, if SSE is 1]
+    xsetbv            # Save rax back to XCR0
+    ret
 
 END_FUNC(asm_enable_avx)
 
 FUNC(__asm_fpu_cpy_single_256_nt):
-   jmp memcpy_single_256_failsafe
-   .space 128
+    jmp memcpy_single_256_failsafe
+    .space 128
 END_FUNC(__asm_fpu_cpy_single_256_nt)
 
 FUNC(__asm_fpu_cpy_single_256_nt_read):
-   jmp memcpy_single_256_failsafe
-   .space 128
+    jmp memcpy_single_256_failsafe
+    .space 128
 END_FUNC(__asm_fpu_cpy_single_256_nt_read)
 
 # Tell GNU ld to not worry about us having an executable stack
