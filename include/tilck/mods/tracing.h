@@ -11,69 +11,69 @@
 #define TRACE_PRINTK_TRUNC_STR       "{...}"
 
 enum trace_event_type {
-   te_invalid,
-   te_sys_enter,
-   te_sys_exit,
-   te_printk,
-   te_signal_delivered,
-   te_killed,
+    te_invalid,
+    te_sys_enter,
+    te_sys_exit,
+    te_printk,
+    te_signal_delivered,
+    te_killed,
 };
 
 struct syscall_event_data {
 
-   u32 sys;
-   long retval;
-   ulong args[6];
+    u32 sys;
+    long retval;
+    ulong args[6];
 
-   union {
+    union {
 
-      struct {
-         char d0[64];
-         char d1[64];
-         char d2[32];
-         char d3[16];
-      } fmt0;
+        struct {
+            char d0[64];
+            char d1[64];
+            char d2[32];
+            char d3[16];
+        } fmt0;
 
-      struct {
-         char d0[128];
-         char d1[32];
-         char d2[16];
-      } fmt1;
-   };
+        struct {
+            char d0[128];
+            char d1[32];
+            char d2[16];
+        } fmt1;
+    };
 };
 
 struct printk_event_data {
-   short level;      /* Verbosity level. Must be > 1 */
-   bool in_irq;
-   bool __unused_0;
-   char buf[192];    /* Actual log entry */
+    short level;      /* Verbosity level. Must be > 1 */
+    bool in_irq;
+    bool __unused_0;
+    char buf[192];    /* Actual log entry */
 };
 
 struct signal_event_data {
-   int signum;
+    int signum;
 };
 
 struct trace_event {
 
-   enum trace_event_type type;
-   int tid;
+    enum trace_event_type type;
+    int tid;
 
-   u64 sys_time;
+    u64 sys_time;
 
-   union {
-      struct syscall_event_data sys_ev;
-      struct printk_event_data p_ev;
-      struct signal_event_data sig_ev;
-   };
+    union {
+        struct syscall_event_data sys_ev;
+        struct printk_event_data p_ev;
+        struct signal_event_data sig_ev;
+    };
 };
 
 STATIC_ASSERT(sizeof(struct trace_event) <= 256);
 
 enum sys_param_ui_type {
 
-   ui_type_other,
-   ui_type_integer,
-   ui_type_string,
+    ui_type_other,
+    ui_type_integer,
+    ui_type_string,
 };
 
 /*
@@ -88,73 +88,75 @@ enum sys_param_ui_type {
  */
 struct sys_param_type {
 
-   const char *name;
-   u32 slot_size;
+    const char *name;
+    u32 slot_size;
 
-   enum sys_param_ui_type ui_type;
+    enum sys_param_ui_type ui_type;
 
-   /* Save callback: runs at trace-emit time (inside the syscall),
-    * copy_from_user's user-pointer data into the saved-params
-    * slot. NULL for ptypes whose entire value fits in the original
-    * arg register (e.g. ptype_int, ptype_oct, ptype_signum, ...). */
-   bool (*save)(void *ptr, long size, char *buf, size_t buf_size);
+    /* Save callback: runs at trace-emit time (inside the syscall),
+     * copy_from_user's user-pointer data into the saved-params
+     * slot. NULL for ptypes whose entire value fits in the original
+     * arg register (e.g. ptype_int, ptype_oct, ptype_signum, ...). */
+    bool (*save)(void *ptr, long size, char *buf, size_t buf_size);
 };
 
 enum sys_param_kind {
-   sys_param_in,
-   sys_param_out,
-   sys_param_in_out,
+    sys_param_in,
+    sys_param_out,
+    sys_param_in_out,
 };
 
 
 struct sys_param_info {
 
-   const char *name;
+    const char *name;
 
-   const struct sys_param_type *type;
+    const struct sys_param_type *type;
 
-   /* IN, OUT or IN/OUT */
-   enum sys_param_kind kind;
+    /* IN, OUT or IN/OUT */
+    enum sys_param_kind kind;
 
-   /* name of another (helper) param, typically a buffer size */
-   const char *helper_param_name;
+    /* name of another (helper) param, typically a buffer size */
+    const char *helper_param_name;
 
-   /* true if the retval of the func represents the real value of this buffer */
-   bool real_sz_in_ret;
+    /* true if the retval of the func represents the real value of this
+     * buffer */
+    bool real_sz_in_ret;
 
-   /* invisible: if true, the param won't be dumped (see llseek) */
-   bool invisible;
+    /* invisible: if true, the param won't be dumped (see llseek) */
+    bool invisible;
 };
 
 enum sys_saved_param_fmt {
-   sys_fmt0 = 0,
-   sys_fmt1 = 1,
+    sys_fmt0 = 0,
+    sys_fmt1 = 1,
 };
 
 struct syscall_info {
 
-   /* syscall number */
-   u32 sys_n;
+    /* syscall number */
+    u32 sys_n;
 
-   /* number of parameters */
-   u8 n_params;
+    /* number of parameters */
+    u8 n_params;
 
-   /*
-    * True if the syscall is expected to block. In other words:
-    *    => do we care about the ENTER event?
-    *
-    * exp_block = false DOES NOT mean that the syscall cannot block due to
-    * I/O like sys_rename, sys_link etc. But that that's not interesting 99.9%
-    * of the time. It's interesting instead to observe the ENTER and EXIT events
-    * for syscalls like read(), write(), select(), poll(), waitpid() etc.
-    */
-   bool exp_block;
+    /*
+     * True if the syscall is expected to block. In other words:
+     *    => do we care about the ENTER event?
+     *
+     * exp_block = false DOES NOT mean that the syscall cannot block due to
+     * I/O like sys_rename, sys_link etc. But that that's not interesting 99.9%
+     * of the time. It's interesting instead to observe the ENTER and EXIT
+     * events for syscalls like read(), write(), select(), poll(),
+     * waitpid() etc.
+     */
+    bool exp_block;
 
-   /* return type of the syscall */
-   const struct sys_param_type *ret_type;
+    /* return type of the syscall */
+    const struct sys_param_type *ret_type;
 
-   /* info about its parameters */
-   struct sys_param_info params[6];
+    /* info about its parameters */
+    struct sys_param_info params[6];
 };
 
 void
@@ -293,115 +295,115 @@ extern const struct sys_param_type ptype_wstatus;
 static ALWAYS_INLINE bool
 tracing_is_enabled_on_sys(u32 sys_n)
 {
-   extern bool *traced_syscalls;
+    extern bool *traced_syscalls;
 
-   if (sys_n >= MAX_SYSCALLS)
-      return false;
+    if (sys_n >= MAX_SYSCALLS)
+        return false;
 
-   return traced_syscalls[sys_n];
+    return traced_syscalls[sys_n];
 }
 
 static ALWAYS_INLINE bool
 exp_block(const struct syscall_info *si)
 {
-   extern bool __force_exp_block;
-   return __force_exp_block || si->exp_block;
+    extern bool __force_exp_block;
+    return __force_exp_block || si->exp_block;
 }
 
 static ALWAYS_INLINE void
 tracing_set_enabled(bool val)
 {
-   extern bool __tracing_on;
-   __tracing_on = val;
+    extern bool __tracing_on;
+    __tracing_on = val;
 }
 
 static ALWAYS_INLINE bool
 tracing_is_enabled(void)
 {
-   extern bool __tracing_on;
-   return __tracing_on;
+    extern bool __tracing_on;
+    return __tracing_on;
 }
 
 static ALWAYS_INLINE bool
 trace_printk_is_enabled(void)
 {
-   return KRN_TRACE_PRINTK_ON_BOOT || tracing_is_enabled();
+    return KRN_TRACE_PRINTK_ON_BOOT || tracing_is_enabled();
 }
 
 static ALWAYS_INLINE void
 tracing_set_force_exp_block(bool enabled)
 {
-   extern bool __force_exp_block;
-   __force_exp_block = enabled;
+    extern bool __force_exp_block;
+    __force_exp_block = enabled;
 }
 
 static ALWAYS_INLINE bool
 tracing_is_force_exp_block_enabled(void)
 {
-   extern bool __force_exp_block;
-   return __force_exp_block;
+    extern bool __force_exp_block;
+    return __force_exp_block;
 }
 
 static ALWAYS_INLINE bool
 tracing_are_dump_big_bufs_on(void)
 {
-   extern bool __tracing_dump_big_bufs;
-   return __tracing_dump_big_bufs;
+    extern bool __tracing_dump_big_bufs;
+    return __tracing_dump_big_bufs;
 }
 
 static ALWAYS_INLINE void
 tracing_set_dump_big_bufs_opt(bool enabled)
 {
-   extern bool __tracing_dump_big_bufs;
-   __tracing_dump_big_bufs = enabled;
+    extern bool __tracing_dump_big_bufs;
+    __tracing_dump_big_bufs = enabled;
 }
 
 static ALWAYS_INLINE int
 tracing_get_printk_lvl(void)
 {
-   extern int __tracing_printk_lvl;
-   return __tracing_printk_lvl;
+    extern int __tracing_printk_lvl;
+    return __tracing_printk_lvl;
 }
 
 static ALWAYS_INLINE void
 tracing_set_printk_lvl(int lvl)
 {
-   extern int __tracing_printk_lvl;
-   __tracing_printk_lvl = lvl;
+    extern int __tracing_printk_lvl;
+    __tracing_printk_lvl = lvl;
 }
 
 
 #define trace_sys_enter(sn, ...)                                      \
-   if (MOD_tracing && UNLIKELY(tracing_is_enabled())) {               \
-      if (UNLIKELY(get_curr_task()->traced))                          \
-         if (UNLIKELY(tracing_is_enabled_on_sys(sn)))                 \
-            trace_syscall_enter_int(sn, __VA_ARGS__);                 \
-   }
+    if (MOD_tracing && UNLIKELY(tracing_is_enabled())) {              \
+        if (UNLIKELY(get_curr_task()->traced))                        \
+            if (UNLIKELY(tracing_is_enabled_on_sys(sn)))              \
+                trace_syscall_enter_int(sn, __VA_ARGS__);             \
+    }
 
 #define trace_sys_exit(sn, ret, ...)                                  \
-   if (MOD_tracing && UNLIKELY(tracing_is_enabled())) {               \
-      if (UNLIKELY(get_curr_task()->traced))                          \
-         if (UNLIKELY(tracing_is_enabled_on_sys(sn)))                 \
-            trace_syscall_exit_int(sn, (long)(ret), __VA_ARGS__);     \
-   }
+    if (MOD_tracing && UNLIKELY(tracing_is_enabled())) {              \
+        if (UNLIKELY(get_curr_task()->traced))                        \
+            if (UNLIKELY(tracing_is_enabled_on_sys(sn)))              \
+                trace_syscall_exit_int(sn, (long)(ret), __VA_ARGS__); \
+    }
 
 #define trace_printk(lvl, fmt, ...)                                   \
-   if (MOD_tracing && UNLIKELY(trace_printk_is_enabled())) {          \
-      trace_printk_int((lvl), fmt, ##__VA_ARGS__);                    \
-   }
+    if (MOD_tracing && UNLIKELY(trace_printk_is_enabled())) {         \
+        trace_printk_int((lvl), fmt, ##__VA_ARGS__);                  \
+    }
 
 #define trace_printk_raw(lvl, buf, buf_sz)                            \
-   if (MOD_tracing && UNLIKELY(trace_printk_is_enabled())) {          \
-      trace_printk_raw_int((lvl), (buf), (buf_sz));                   \
-   }
+    if (MOD_tracing && UNLIKELY(trace_printk_is_enabled())) {         \
+        trace_printk_raw_int((lvl), (buf), (buf_sz));                 \
+    }
 
 
 #define trace_signal_delivered(target_tid, signum)                    \
-   if (MOD_tracing && UNLIKELY(tracing_is_enabled())) {               \
-      trace_signal_delivered_int(target_tid, signum);                 \
-   }
+    if (MOD_tracing && UNLIKELY(tracing_is_enabled())) {              \
+        trace_signal_delivered_int(target_tid, signum);               \
+    }
 
 #define trace_task_killed(signum)                                     \
-   if (MOD_tracing && UNLIKELY(tracing_is_enabled())) {               \
-      trace_task_killed_int(signum);                                  \
-   }
+    if (MOD_tracing && UNLIKELY(tracing_is_enabled())) {              \
+        trace_task_killed_int(signum);                                \
+    }
