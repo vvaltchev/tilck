@@ -12,7 +12,6 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `include/tilck/kernel/arch/{i386,riscv,x86_64}/arch_utils.h:7` | `#error Never include this header directly. #include <tilck/kernel/hal.h>.`, 81 columns | an `#error` nested two levels in: only a shorter message fits |
 | `kernel/sched.c:1244` | `const u64 selected_vruntime = atomic_load(&selected->ticks.vruntime);`, 81 columns | CLAUDE.md's own naming-ladder example: breaking one of the pair would spoil it; the ladder's fix is `sel_vruntime` |
 | `modules/fb/fb_raw.c:409,415,422` | `row++, data+=font_width_bytes` in three `for` headers | compacted to fit, as wrapping them would need braces on the `if`/`else` chain around them; a `y_end` local would read better |
-| `scripts/bash_includes/script_utils:408` | `echo "ERROR: new dir: '$newDirName' exists and it's non-empty"`, 82 columns | a message five levels in: only shorter words fit |
 | `scripts/build_toolchain:68` | `echo "Determine this script's parent directory using realpath and dirname..."`, 81 columns | a message: only shorter words fit |
 | `scripts/cmake_run:60` | `echo "   cmake_run --intr --gcov           # full coverage incl. interactive"`, 81 columns | a row of the help text: only a shorter description fits |
 | `scripts/dev/clangd-run-all-files:91,93` | `echo "----...----"`, 81 columns | a separator string: only a shorter one fits |

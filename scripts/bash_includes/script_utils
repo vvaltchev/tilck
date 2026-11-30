@@ -405,7 +405,7 @@ function extract_cachefile_tar_generic {
 
             if [ -d "$newDirName" ]; then
                 if [[ "$( ls -A $newDirName )" != "" ]]; then
-                    echo "ERROR: new dir: '$newDirName' exists and it's non-empty"
+                    echo "ERROR: new dir: '$newDirName' exists and is non-empty"
                     exit 1
                 else
                     rmdir "$newDirName"  # new dir is empty, it's OK to remove
