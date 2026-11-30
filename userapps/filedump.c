@@ -11,74 +11,74 @@
 
 int read_wrapper(int fd, char *buf, int len)
 {
-   int rc;
-   int tot = 0;
+    int rc;
+    int tot = 0;
 
-   while (tot < len) {
+    while (tot < len) {
 
-      rc = read(fd, buf + tot, len - tot);
+        rc = read(fd, buf + tot, len - tot);
 
-      if (!rc)
-         break;
+        if (!rc)
+            break;
 
-      if (rc < 0)
-         return rc;
+        if (rc < 0)
+            return rc;
 
-      tot += rc;
-   }
+        tot += rc;
+    }
 
-   return tot;
+    return tot;
 }
 
 int main(int argc, char **argv)
 {
-   int fd, bs, rc;
-   char *buf;
-   int off = 0;
+    int fd, bs, rc;
+    char *buf;
+    int off = 0;
 
-   if (argc < 3) {
-      fprintf(stderr, "Usage: %s <file> <bufsize>\n", argv[0]);
-      return 1;
-   }
+    if (argc < 3) {
+        fprintf(stderr, "Usage: %s <file> <bufsize>\n", argv[0]);
+        return 1;
+    }
 
-   bs = atoi(argv[2]);
+    bs = atoi(argv[2]);
 
-   if (bs <= 0) {
-      fprintf(stderr, "Invalid bufsize\n");
-      return 1;
-   }
+    if (bs <= 0) {
+        fprintf(stderr, "Invalid bufsize\n");
+        return 1;
+    }
 
-   fd = open(argv[1], O_RDONLY);
+    fd = open(argv[1], O_RDONLY);
 
-   if (fd < 0) {
-      perror("open");
-      return 1;
-   }
+    if (fd < 0) {
+        perror("open");
+        return 1;
+    }
 
-   buf = malloc(bs);
+    buf = malloc(bs);
 
-   if (!buf) {
-      fprintf(stderr, "out-of-memory\n");
-      return 1;
-   }
+    if (!buf) {
+        fprintf(stderr, "out-of-memory\n");
+        return 1;
+    }
 
-   do {
+    do {
 
-      uint32_t checksum;
+        uint32_t checksum;
 
-      if ((rc = read_wrapper(fd, buf, bs)) < 0) {
-         perror("read");
-         break;
-      }
+        if ((rc = read_wrapper(fd, buf, bs)) < 0) {
+            perror("read");
+            break;
+        }
 
-      checksum = crc32(0, buf, rc);
-      printf("[%08x] %08x\n", off, checksum);
+        checksum = crc32(0, buf, rc);
+        printf("[%08x] %08x\n", off, checksum);
 
-      off += rc;
+        off += rc;
 
-   } while (rc == bs);
+    } while (rc == bs);
 
-   free(buf);
-   close(fd);
-   return 0;
+    free(buf);
+    close(fd);
+    return 0;
 }
