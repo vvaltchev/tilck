@@ -52,12 +52,12 @@
 /* Mirror layout from save side: matches struct termios on i386 (we
  * captured 44 bytes, conservative for the 36-byte i386 struct). */
 struct termios_summary {
-   unsigned c_iflag;
-   unsigned c_oflag;
-   unsigned c_cflag;
-   unsigned c_lflag;
-   u8 c_line;
-   u8 c_cc[19];
+    unsigned c_iflag;
+    unsigned c_oflag;
+    unsigned c_cflag;
+    unsigned c_lflag;
+    u8 c_line;
+    u8 c_cc[19];
 };
 
 /* dump_ioctl_argp: data points into the saved-params slot; data_size
@@ -67,74 +67,74 @@ bool tr_dump_ioctl_argp(ulong orig,
                         long helper,
                         char *dst, size_t bs)
 {
-   const ulong req = (ulong)helper;
+    const ulong req = (ulong)helper;
 
-   /* NULL argp is rendered as NULL regardless of cmd. */
-   if (!orig) {
-      int rc = snprintf(dst, bs, "NULL");
-      return rc >= 0 && (size_t)rc < bs;
-   }
+    /* NULL argp is rendered as NULL regardless of cmd. */
+    if (!orig) {
+        int rc = snprintf(dst, bs, "NULL");
+        return rc >= 0 && (size_t)rc < bs;
+    }
 
-   /* The save callback may have stored "<fault>" if copy_from_user
-    * failed. Pass that through. */
-   if (data_size >= 7 && !memcmp(data, "<fault>", 7)) {
-      int rc = snprintf(dst, bs, "<fault>");
-      return rc >= 0 && (size_t)rc < bs;
-   }
+    /* The save callback may have stored "<fault>" if copy_from_user
+     * failed. Pass that through. */
+    if (data_size >= 7 && !memcmp(data, "<fault>", 7)) {
+        int rc = snprintf(dst, bs, "<fault>");
+        return rc >= 0 && (size_t)rc < bs;
+    }
 
-   switch (req) {
+    switch (req) {
 
-      case IOCTL_TCGETS:
-      case IOCTL_TCSETS:
-      case IOCTL_TCSETSW:
-      case IOCTL_TCSETSF: {
+        case IOCTL_TCGETS:
+        case IOCTL_TCSETS:
+        case IOCTL_TCSETSW:
+        case IOCTL_TCSETSF: {
 
-         const struct termios_summary *t =
-            (const struct termios_summary *)data;
+            const struct termios_summary *t =
+                (const struct termios_summary *)data;
 
-         /* Render the four flag words + the most-useful c_cc
-          * positions (VINTR=0, VQUIT=1, VERASE=2, VKILL=3, VEOF=4). */
-         int rc = snprintf(
-            dst, bs,
-            "(struct termios){ .c_iflag = 0x%x, .c_oflag = 0x%x, "
-            ".c_cflag = 0x%x, .c_lflag = 0x%x, "
-            ".c_cc = {[VINTR]=0x%02x, [VQUIT]=0x%02x, [VERASE]=0x%02x} }",
-            t->c_iflag, t->c_oflag, t->c_cflag, t->c_lflag,
-            t->c_cc[0], t->c_cc[1], t->c_cc[2]);
-         return rc >= 0 && (size_t)rc < bs;
-      }
-
-      case IOCTL_TIOCGWINSZ:
-      case IOCTL_TIOCSWINSZ: {
-
-         /* struct winsize: 4 × u16. */
-         const u16 *w = (const u16 *)data;
-         int rc = snprintf(
-            dst, bs,
-            "(struct winsize){ .ws_row = %u, .ws_col = %u, "
-            ".ws_xpixel = %u, .ws_ypixel = %u }",
-            w[0], w[1], w[2], w[3]);
-         return rc >= 0 && (size_t)rc < bs;
-      }
-
-      case IOCTL_TIOCGPGRP:
-      case IOCTL_TIOCSPGRP:
-      case IOCTL_KDGKBMODE:
-      case IOCTL_KDSKBMODE:
-      case IOCTL_KDGKBTYPE: {
-
-         const int *p = (const int *)data;
-         int rc = snprintf(dst, bs, "&%d", *p);
-         return rc >= 0 && (size_t)rc < bs;
-      }
-
-      default:
-         /* Unknown / unhandled cmd — render as raw pointer. */
-         {
-            int rc = snprintf(dst, bs, "%p", (void *)orig);
+            /* Render the four flag words + the most-useful c_cc
+             * positions (VINTR=0, VQUIT=1, VERASE=2, VKILL=3, VEOF=4). */
+            int rc = snprintf(
+                dst, bs,
+                "(struct termios){ .c_iflag = 0x%x, .c_oflag = 0x%x, "
+                ".c_cflag = 0x%x, .c_lflag = 0x%x, "
+                ".c_cc = {[VINTR]=0x%02x, [VQUIT]=0x%02x, [VERASE]=0x%02x} }",
+                t->c_iflag, t->c_oflag, t->c_cflag, t->c_lflag,
+                t->c_cc[0], t->c_cc[1], t->c_cc[2]);
             return rc >= 0 && (size_t)rc < bs;
-         }
-   }
+        }
+
+        case IOCTL_TIOCGWINSZ:
+        case IOCTL_TIOCSWINSZ: {
+
+            /* struct winsize: 4 × u16. */
+            const u16 *w = (const u16 *)data;
+            int rc = snprintf(
+                dst, bs,
+                "(struct winsize){ .ws_row = %u, .ws_col = %u, "
+                ".ws_xpixel = %u, .ws_ypixel = %u }",
+                w[0], w[1], w[2], w[3]);
+            return rc >= 0 && (size_t)rc < bs;
+        }
+
+        case IOCTL_TIOCGPGRP:
+        case IOCTL_TIOCSPGRP:
+        case IOCTL_KDGKBMODE:
+        case IOCTL_KDSKBMODE:
+        case IOCTL_KDGKBTYPE: {
+
+            const int *p = (const int *)data;
+            int rc = snprintf(dst, bs, "&%d", *p);
+            return rc >= 0 && (size_t)rc < bs;
+        }
+
+        default:
+            /* Unknown / unhandled cmd — render as raw pointer. */
+            {
+                int rc = snprintf(dst, bs, "%p", (void *)orig);
+                return rc >= 0 && (size_t)rc < bs;
+            }
+    }
 }
 
 /* dump_fcntl_arg: register-value dispatch by cmd. data/data_size
@@ -147,34 +147,34 @@ bool tr_dump_fcntl_arg(ulong orig,
                        long helper,
                        char *dst, size_t bs)
 {
-   const ulong cmd = (ulong)helper;
-   int rc;
+    const ulong cmd = (ulong)helper;
+    int rc;
 
-   switch (cmd) {
+    switch (cmd) {
 
-      case FCNTL_F_GETFD:
-      case FCNTL_F_GETFL:
-         rc = snprintf(dst, bs, "(unused)");
-         break;
+        case FCNTL_F_GETFD:
+        case FCNTL_F_GETFL:
+            rc = snprintf(dst, bs, "(unused)");
+            break;
 
-      case FCNTL_F_DUPFD:
-      case FCNTL_F_DUPFD_CLOEXEC:
-         rc = snprintf(dst, bs, "minfd=%lu", orig);
-         break;
+        case FCNTL_F_DUPFD:
+        case FCNTL_F_DUPFD_CLOEXEC:
+            rc = snprintf(dst, bs, "minfd=%lu", orig);
+            break;
 
-      case FCNTL_F_SETFD:
-         rc = snprintf(dst, bs, "%s",
-                       (orig & 1) ? "FD_CLOEXEC" : "0");
-         break;
+        case FCNTL_F_SETFD:
+            rc = snprintf(dst, bs, "%s",
+                          (orig & 1) ? "FD_CLOEXEC" : "0");
+            break;
 
-      case FCNTL_F_SETFL:
-         /* arg is the new fl_flags — same shape as O_*. Delegate
-          * to the open_flags renderer for parity. */
-         return tr_dump_from_val(TR_PT_OPEN_FLAGS, orig, helper, dst, bs);
+        case FCNTL_F_SETFL:
+            /* arg is the new fl_flags — same shape as O_*. Delegate
+             * to the open_flags renderer for parity. */
+            return tr_dump_from_val(TR_PT_OPEN_FLAGS, orig, helper, dst, bs);
 
-      default:
-         rc = snprintf(dst, bs, "0x%lx", orig);
-   }
+        default:
+            rc = snprintf(dst, bs, "0x%lx", orig);
+    }
 
-   return rc >= 0 && (size_t)rc < bs;
+    return rc >= 0 && (size_t)rc < bs;
 }
