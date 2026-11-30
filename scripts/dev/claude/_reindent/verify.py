@@ -9,9 +9,10 @@
 # the language treats them as whitespace. What may not change: the
 # text of every token, string literals byte for byte, the words of every
 # comment, and, where a newline ends something (a directive, a line
-# comment, a line of assembly), the lines themselves. Two additions are
-# allowed: a backslash-newline (a line splice), and a string literal
-# split into adjacent literals.
+# comment, a line of assembly), the lines themselves. Three additions
+# are allowed: a backslash-newline (a line splice), a string literal
+# split into adjacent literals, and braces around the one simple
+# statement an if/for/while controls.
 
 import ast
 import inspect
@@ -36,6 +37,9 @@ _TOKEN = re.compile(
    r'<<=|>>=|\.\.\.|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||::|##|'
    r'[-+*/%&|^!=<>]=|\S'
 )
+
+_CONTROL = frozenset({'if', 'for', 'while'})
+_NOT_SIMPLE = frozenset({'if', 'else', 'for', 'while', 'do', 'switch'})
 
 Token = Tuple[str, object, int] # kind, value, line
 
@@ -241,6 +245,8 @@ def _strip_lines(tokens: List[Token]) -> List[Tuple[str, object]]:
 
 def compare(old: List[Token], new: List[Token]) -> Optional[str]:
 
+   new = _drop_added_braces(old, new)
+
    for k, (a, b) in enumerate(zip(old, new)):
 
       if a[:2] != b[:2]:
@@ -251,6 +257,89 @@ def compare(old: List[Token], new: List[Token]) -> Optional[str]:
       extra = longer[min(len(old), len(new))]
       side = 'removed' if longer is old else 'added'
       return f'line {extra[2]}: {_show(extra)} {side}'
+
+   return None
+
+
+def _is(tok: Token, text: str) -> bool:
+   return tok[0] == 'tok' and tok[1] == text
+
+
+# The new tokens without the braces a fix added around the one-statement
+# body of an if/for/while (a condition wrapped over lines needs them).
+# Only a simple statement qualifies: braces around more than one, or
+# around an `if` that an `else` follows, would change what the code does.
+def _drop_added_braces(old: List[Token], new: List[Token]) -> List[Token]:
+
+   out: List[Token] = []
+   j = 0
+
+   while j < len(new):
+
+      tok = new[j]
+      here = old[len(out)] if len(out) < len(old) else None
+      added = _is(tok, '{') and not (here and _is(here, '{'))
+
+      if added and out and _closes_control_header(out):
+
+         end = _simple_statement_end(new, j + 1)
+
+         if end is not None and end + 1 < len(new) and _is(new[end + 1], '}'):
+            out.extend(new[j + 1:end + 1])
+            j = end + 2
+            continue
+
+      out.append(tok)
+      j += 1
+
+   return out
+
+
+# Whether the last token of `toks` is the `)` of an if/for/while header.
+def _closes_control_header(toks: List[Token]) -> bool:
+
+   depth = 0
+
+   for k in range(len(toks) - 1, -1, -1):
+
+      if _is(toks[k], ')'):
+         depth += 1
+      elif _is(toks[k], '('):
+         depth -= 1
+         if depth == 0:
+            prev = toks[k - 1] if k > 0 else ('', None, 0)
+            return prev[0] == 'tok' and prev[1] in _CONTROL
+
+      if depth == 0:
+         return False
+
+   return False
+
+
+# The index of the `;` ending the simple statement that starts at `k`, or
+# None when what starts there is not one.
+def _simple_statement_end(toks: List[Token], k: int) -> Optional[int]:
+
+   depth = 0
+
+   for m in range(k, len(toks)):
+
+      kind, text, _ = toks[m]
+
+      if kind != 'tok':
+         continue
+
+      if depth == 0 and text in _NOT_SIMPLE:
+         return None
+
+      if text in ('(', '[', '{'):
+         depth += 1
+      elif text in (')', ']', '}'):
+         depth -= 1
+         if depth < 0:
+            return None
+      elif text == ';' and depth == 0:
+         return m
 
    return None
 

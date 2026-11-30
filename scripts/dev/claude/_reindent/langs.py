@@ -2,6 +2,8 @@
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-function-docstring
 
+import re
+
 from pathlib import Path
 from typing import Optional
 
@@ -33,6 +35,9 @@ def language_of(path: Path) -> Optional[str]:
    if path.name == 'CMakeLists.txt':
       return CMAKE
 
+   if path.suffix == '.h' and _holds_assembly(path):
+      return ASM
+
    if path.suffix in _EXT:
       return _EXT[path.suffix]
 
@@ -52,3 +57,15 @@ def language_of(path: Path) -> Optional[str]:
       return SHELL
 
    return None
+
+
+# A header holding assembly macros (GAS `.macro`, the half that .S files
+# see under ASM_FILE): its indent follows the assembly rules.
+def _holds_assembly(path: Path) -> bool:
+
+   try:
+      text = path.read_text('utf-8', errors='replace')
+   except OSError:
+      return False
+
+   return bool(re.search(r'^\s*\.(macro|endm)\b', text, re.M))

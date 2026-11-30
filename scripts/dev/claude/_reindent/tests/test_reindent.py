@@ -2,6 +2,7 @@
 # pylint: disable=bad-indentation, missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
 
+import tempfile
 import unittest
 
 from pathlib import Path
@@ -10,7 +11,7 @@ from .. import check
 from .. import fit
 from .. import verify
 from ..dispatch import convert_text
-from ..langs import C, language_of
+from ..langs import ASM, C, language_of
 
 GOLDEN = Path(__file__).resolve().parent / 'golden'
 
@@ -51,6 +52,23 @@ class TestGolden(unittest.TestCase):
          self.assertEqual(out, text, src.name)
 
 
+# The language of a file: its name, and for a header what it holds.
+class TestLanguage(unittest.TestCase):
+
+   def lang_of_header(self, text: str) -> str:
+      with tempfile.TemporaryDirectory() as d:
+         p = Path(d) / 'x.h'
+         p.write_text(text)
+         return language_of(p)
+
+   def test_c_header(self):
+      self.assertEqual(self.lang_of_header('#define A 1\nint f(void);\n'), C)
+
+   def test_assembly_header(self):
+      text = '#define A 1\n.macro save_regs\n   push %eax\n.endm\n'
+      self.assertEqual(self.lang_of_header(text), ASM)
+
+
 # verify: what a conversion may change and what it may not.
 class TestVerify(unittest.TestCase):
 
@@ -88,6 +106,19 @@ class TestVerify(unittest.TestCase):
 
    def test_line_comments_may_reflow(self):
       self.same('// one two\n// three\n', '// one\n// two three\n')
+
+   def test_braces_may_go_around_one_statement(self):
+      self.same('if (a || b)\n   continue;\n',
+                'if (a ||\n    b)\n{\n   continue;\n}\n')
+      self.same('while (x)\n   f(x, (y));\nelse_f();\n',
+                'while (x) {\n   f(x, (y));\n}\nelse_f();\n')
+
+   def test_braces_may_not_change_the_code(self):
+      self.differ('if (a)\n   f();\ng();\n', 'if (a) {\n   f();\ng();\n}\n')
+      self.differ('if (a)\n   if (b) f();\nelse g();\n',
+                  'if (a) {\n   if (b) f();\n}\nelse g();\n')
+      self.differ('x = (a) + b;\n', 'x = (a) { + b; }\n')
+      self.differ('if (a) f();\n', 'if (a) { f(); }}\n')
 
    def test_directive_lines_are_fixed(self):
       self.differ('#define A 1\nint x;\n', '#define A 1 int x;\n')

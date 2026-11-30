@@ -20,7 +20,8 @@ scripts/dev/claude/reindent fit FILE...              # comments past 80
 ```
 
 The languages, by file name or shebang (`langs.py`): C and C++, assembly
-(`.S`), linker scripts (`.ld`), Python, shell, CMake, and Markdown, whose
+(`.S`, and a `.h` holding GAS `.macro`s for them under `ASM_FILE`),
+linker scripts (`.ld`), Python, shell, CMake, and Markdown, whose
 code samples are converted as their fence's language says (a block
 naming none is reported, to be judged by hand). A file a
 `.style.yml` marks `ignore: true` (vendored code, test data) is skipped,
@@ -79,8 +80,11 @@ revision (HEAD by default):
   byte; every other line, joined with the lines a backslash continues,
   the same but for the indent and the runs of spaces outside quotes.
 
-Allowed on top: a backslash-newline, and a string literal split into
-adjacent literals.
+Allowed on top: a backslash-newline, a string literal split into
+adjacent literals, and braces around the one simple statement an
+`if`/`for`/`while` controls (a condition wrapped over lines needs them).
+Braces around anything else, more than one statement or an `if` that an
+`else` may follow, could change the code and do not pass.
 
 ## check
 
