@@ -528,7 +528,18 @@ of "done", not polish.
    around `+`/`-` in pointer arithmetic (`buf+OFFSET`), use
    compact comma form (`,arg` instead of `, arg`), shorten a
    trailing comment, move `{` to its own line. Only wrap the line
-   when none of these recover enough columns.
+   when none of these recover enough columns. A compact form goes
+   uniformly over its level (all the commas of the argument list,
+   not one of them), and never glues two meanings of a token
+   together (`&stack_var&PAGE_MASK`).
+   **When an assignment's call does not fit, break after the `=`**
+   and keep the call whole on the next line, one level in: the
+   form is widespread in the kernel, and it is preferred to
+   wrapping the call's arguments.
+   ```c
+   size_t biggest_free_size =
+       set_free_uplevels(h, &biggest_free_node, size);
+   ```
 
 ### Summary of explicit rules (from contributing.md)
 
@@ -755,7 +766,9 @@ forces shorter, fall-back ladder:
 
 Never break the assignment statement itself as the fall-back —
 broken assignment costs more readability than the const-drop or
-abbreviation.
+abbreviation. (This is about names you choose: with the names given, a
+call that does not fit is kept whole by breaking after its `=`, as in
+the cols_80 ladder above.)
 
 ### Reference files to consult
 
