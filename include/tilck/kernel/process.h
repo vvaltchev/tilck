@@ -21,71 +21,71 @@
 
 struct kernel_alloc {
 
-   struct bintree_node node;
-   void *vaddr;
-   size_t size;
+    struct bintree_node node;
+    void *vaddr;
+    size_t size;
 };
 
 struct mappings_info;   /* defined in process_mm.h */
 
 struct process {
 
-   REF_COUNTED_OBJECT;
+    REF_COUNTED_OBJECT;
 
-   int pid;                          /* process id (tgid in the Linux kernel) */
-   int pgid;                         /* process group ID (same as in Linux)   */
-   int sid;                          /* process session ID (as in Linux)      */
-   int parent_pid;
-   pdir_t *pdir;
+    int pid;                         /* process id (tgid in the Linux kernel) */
+    int pgid;                        /* process group ID (same as in Linux)   */
+    int sid;                         /* process session ID (as in Linux)      */
+    int parent_pid;
+    pdir_t *pdir;
 
-   void *brk;
-   void *initial_brk;
-   struct mappings_info *mi;
+    void *brk;
+    void *initial_brk;
+    struct mappings_info *mi;
 
-   struct list children;
+    struct list children;
 
-   void *proc_tty;
-   bool did_call_execve;
-   bool automatic_reaping;       /* the parent explicitly ignored SIGCHLD */
-   bool vforked;                 /* after vfork(), before execve() */
-   bool did_set_tty_medium_raw;
+    void *proc_tty;
+    bool did_call_execve;
+    bool automatic_reaping;       /* the parent explicitly ignored SIGCHLD */
+    bool vforked;                 /* after vfork(), before execve() */
+    bool did_set_tty_medium_raw;
 
-   int *set_child_tid;                    /* NOTE: this is an user pointer */
+    int *set_child_tid;                    /* NOTE: this is an user pointer */
 
-   struct kmutex fslock;                  /* protects `handles` and `cwd` */
-   mode_t umask;
+    struct kmutex fslock;                  /* protects `handles` and `cwd` */
+    mode_t umask;
 
-   struct vfs_path cwd;                   /* CWD as a struct vfs_path */
-   char *debug_cmdline;                   /* debug field used by debugpanel */
+    struct vfs_path cwd;                   /* CWD as a struct vfs_path */
+    char *debug_cmdline;                   /* debug field used by debugpanel */
 
-   struct locked_file *elf;
-   fs_handle handles[KRN_MAX_HANDLES];       /* small fixed-size array */
+    struct locked_file *elf;
+    fs_handle handles[KRN_MAX_HANDLES];       /* small fixed-size array */
 
-   /*
-    * The purpose of having this opaque `arch_fields` member here is to avoid
-    * including hal.h in this header. The general idea is that, while it is OK
-    * to have architecture-specific fields in this struct, all the non-arch code
-    * should be able to work with this structure without needing to understand
-    * the arch-specific fields. It's all about trying to isolate as much as
-    * possible non-arch code from arch-specific code.
-    *
-    * NOTE: a simpler solution here might be just using a void * pointer and
-    * having those fields stored elsewhere in the kernel heap. That will
-    * certainly work, but it will require an additional kmalloc/kfree call for
-    * each task creation/destruction _and_ it will increase the likelihood of
-    * a cache miss when trying to access those fields as they won't be in a
-    * memory location contiguous with the current struct.
-    *
-    * Therefore, this approach, at the price of some complexity, achieves
-    * separation of arch from non-arch code without introducing any runtime
-    * cost for that.
-    */
-   char pi_arch[ARCH_PROC_MEMBERS_SIZE] ALIGNED_AT(ARCH_PROC_MEMBERS_ALIGN);
+    /*
+     * The purpose of having this opaque `arch_fields` member here is to avoid
+     * including hal.h in this header. The general idea is that, while it is OK
+     * to have architecture-specific fields in this struct, all the non-arch
+     * code should be able to work with this structure without needing to
+     * understand the arch-specific fields. It's all about trying to isolate as
+     * much as possible non-arch code from arch-specific code.
+     *
+     * NOTE: a simpler solution here might be just using a void * pointer and
+     * having those fields stored elsewhere in the kernel heap. That will
+     * certainly work, but it will require an additional kmalloc/kfree call for
+     * each task creation/destruction _and_ it will increase the likelihood of
+     * a cache miss when trying to access those fields as they won't be in a
+     * memory location contiguous with the current struct.
+     *
+     * Therefore, this approach, at the price of some complexity, achieves
+     * separation of arch from non-arch code without introducing any runtime
+     * cost for that.
+     */
+    char pi_arch[ARCH_PROC_MEMBERS_SIZE] ALIGNED_AT(ARCH_PROC_MEMBERS_ALIGN);
 
-   /* large members */
-   char str_cwd[MAX_PATH];                /* current working directory */
+    /* large members */
+    char str_cwd[MAX_PATH];                /* current working directory */
 
-   void *sa_handlers[_NSIG - 1];
+    void *sa_handlers[_NSIG - 1];
 };
 
 /*
@@ -94,8 +94,8 @@ struct process {
  * single allocation.
  */
 struct task_and_process {
-   struct task main_task_obj;
-   struct process process_obj;
+    struct task main_task_obj;
+    struct process process_obj;
 };
 
 STATIC_ASSERT(sizeof(struct misc_buf) <= PAGE_SIZE);
@@ -106,24 +106,24 @@ STATIC_ASSERT(OFFSET_OF(struct task_and_process, main_task_obj) == 0);
 static ALWAYS_INLINE struct task *
 get_process_task(struct process *pi)
 {
-   /*
-    * allocate_new_process() allocates `struct task` and `struct process` in one
-    * chunk placing struct process immediately after struct task.
-    *
-    * Cast goes through `void *` to silence clang's -Wcast-align:
-    * struct task can have stronger alignment than struct process
-    * (on i386, struct task contains atomic_u64_t -> 8-aligned,
-    * struct process is 4-aligned). The chunk layout above
-    * guarantees `pi` is suitably aligned for `struct task` -- the
-    * compiler can't see that invariant.
-    */
-   return (struct task *)(void *)pi - 1;
+    /*
+     * allocate_new_process() allocates `struct task` and `struct process` in
+     * one chunk placing struct process immediately after struct task.
+     *
+     * Cast goes through `void *` to silence clang's -Wcast-align:
+     * struct task can have stronger alignment than struct process
+     * (on i386, struct task contains atomic_u64_t -> 8-aligned,
+     * struct process is 4-aligned). The chunk layout above
+     * guarantees `pi` is suitably aligned for `struct task` -- the
+     * compiler can't see that invariant.
+     */
+    return (struct task *)(void *)pi - 1;
 }
 
 static ALWAYS_INLINE bool
 task_is_parent(struct task *parent, struct task *child)
 {
-   return child->pi->parent_pid == parent->pi->pid;
+    return child->pi->parent_pid == parent->pi->pid;
 }
 
 int do_fork(regs_t *user_regs, bool vfork);

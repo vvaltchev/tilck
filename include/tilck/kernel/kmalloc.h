@@ -11,7 +11,7 @@
 #define SMALL_HEAP_SIZE               (32 * KB)
 
 #define SMALL_HEAP_MD_SIZE \
-   (calculate_heap_metadata_size(SMALL_HEAP_SIZE, SMALL_HEAP_MBS))
+    (calculate_heap_metadata_size(SMALL_HEAP_SIZE, SMALL_HEAP_MBS))
 
 #define KMALLOC_FL_MULTI_STEP               (0b10000000000000000000000000000000)
 #define KMALLOC_FL_NO_ACTUAL_ALLOC          (0b01000000000000000000000000000000)
@@ -28,10 +28,10 @@ typedef bool (*virtual_alloc_and_map_func)(ulong vaddr, size_t page_count);
 typedef void (*virtual_free_and_unmap_func)(ulong vaddr, size_t page_count);
 
 #define calculate_heap_metadata_size(heap_size, min_block_size) \
-   (2 * (heap_size) / (min_block_size))
+    (2 * (heap_size) / (min_block_size))
 
 #define calculate_heap_min_block_size(heap_size, metadata_size) \
-   (2 * (heap_size) / (metadata_size))
+    (2 * (heap_size) / (metadata_size))
 
 struct kmalloc_heap;
 
@@ -84,10 +84,10 @@ per_heap_kfree(struct kmalloc_heap *h, void *ptr, size_t *size, u32 flags);
 
 struct kmalloc_acc {
 
-   u32 elem_size;
-   u32 elem_count;
-   u32 curr_elem;
-   char *buf;
+    u32 elem_size;
+    u32 elem_count;
+    u32 curr_elem;
+    char *buf;
 };
 
 void
@@ -105,13 +105,13 @@ void debug_kmalloc_inject_fail_next(void);
 static inline void *
 kmalloc(size_t size)
 {
-   return general_kmalloc(&size, 0);
+    return general_kmalloc(&size, 0);
 }
 
 static inline void
 kfree2(void *ptr, size_t size)
 {
-   general_kfree(ptr, &size, 0);
+    general_kfree(ptr, &size, 0);
 }
 
 void *
@@ -139,7 +139,7 @@ vfree2(void *ptr, size_t size);
 static inline void
 kfree(void *ptr)
 {
-   kfree2(ptr, 0);
+    kfree2(ptr, 0);
 }
 
 #define kalloc_obj(type)                 kmalloc(sizeof(type))

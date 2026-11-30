@@ -8,17 +8,17 @@
 
 struct irq_handler_node {
 
-   struct list_node node;
-   irq_handler_t handler;
-   void *context;          /* device-specific context, passed to the handler */
+    struct list_node node;
+    irq_handler_t handler;
+    void *context;          /* device-specific context, passed to the handler */
 };
 
 #define DEFINE_IRQ_HANDLER_NODE(node_name, func, ctx)                 \
-   static struct irq_handler_node node_name = {                       \
-      .node = STATIC_LIST_NODE_INIT(node_name.node),                  \
-      .handler = (func),                                              \
-      .context = (ctx),                                               \
-   };
+    static struct irq_handler_node node_name = {                      \
+        .node = STATIC_LIST_NODE_INIT(node_name.node),                \
+        .handler = (func),                                            \
+        .context = (ctx),                                             \
+    };
 
 
 void init_irq_handling();

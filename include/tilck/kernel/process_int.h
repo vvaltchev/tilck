@@ -11,13 +11,13 @@ extern char *kernel_initial_stack[KERNEL_STACK_SIZE];
 
 /* See the comments below in setup_sig_handler() */
 #define SIG_HANDLER_ALIGN_ADJUST                                      \
-   (                                                                  \
-      (                                                               \
-         + USERMODE_STACK_ALIGN                                       \
-         - sizeof(regs_t)               /* regs */                    \
-         - sizeof(ulong)                /* signum */                  \
-      ) % USERMODE_STACK_ALIGN                                        \
-   )
+    (                                                                 \
+        (                                                             \
+            + USERMODE_STACK_ALIGN                                    \
+            - sizeof(regs_t)               /* regs */                 \
+            - sizeof(ulong)                /* signum */               \
+        ) % USERMODE_STACK_ALIGN                                      \
+    )
 
 void switch_to_initial_kernel_stack(void);
 int save_regs_on_user_stack(regs_t *r);
@@ -35,12 +35,12 @@ void save_curr_fpu_ctx_if_enabled(void);
 
 static ALWAYS_INLINE void set_curr_task(struct task *ti)
 {
-   extern struct task *__current;
+    extern struct task *__current;
 
 #ifndef UNIT_TEST_ENVIRONMENT
-   DEBUG_ONLY(check_not_in_irq_handler());
-   ASSERT(!are_interrupts_enabled());
+    DEBUG_ONLY(check_not_in_irq_handler());
+    ASSERT(!are_interrupts_enabled());
 #endif
 
-   __current = ti;
+    __current = ti;
 }

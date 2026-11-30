@@ -7,7 +7,7 @@
 #include <tilck/kernel/hal_types.h>
 
 #if defined(__i386__) || defined(__riscv)
-   #define PAGE_DIR_SIZE (PAGE_SIZE)
+    #define PAGE_DIR_SIZE (PAGE_SIZE)
 #endif
 
 #define OFFSET_IN_PAGE_MASK                        (PAGE_SIZE - 1)
@@ -35,20 +35,20 @@
  */
 #if defined(__i386__) || defined(__x86_64__)
 
-   #define PA_TO_LIN_VA(pa) ((void *) ((ulong)(pa) + BASE_VA))
-   #define LIN_VA_TO_PA(va) ((ulong)(va) - BASE_VA)
+    #define PA_TO_LIN_VA(pa) ((void *) ((ulong)(pa) + BASE_VA))
+    #define LIN_VA_TO_PA(va) ((ulong)(va) - BASE_VA)
 
 #elif defined(__riscv)
 
-   extern ulong linear_va_pa_offset;
-   #define PA_TO_LIN_VA(pa) ((void *) ((ulong)(pa) + linear_va_pa_offset))
-   #define LIN_VA_TO_PA(va) ((ulong)(va) - linear_va_pa_offset)
+    extern ulong linear_va_pa_offset;
+    #define PA_TO_LIN_VA(pa) ((void *) ((ulong)(pa) + linear_va_pa_offset))
+    #define LIN_VA_TO_PA(va) ((ulong)(va) - linear_va_pa_offset)
 
 #elif defined(KERNEL_TEST)
 
-   /* Use the same BASE_VA-offset mapping as x86 for test builds */
-   #define PA_TO_LIN_VA(pa) ((void *) ((ulong)(pa) + BASE_VA))
-   #define LIN_VA_TO_PA(va) ((ulong)(va) - BASE_VA)
+    /* Use the same BASE_VA-offset mapping as x86 for test builds */
+    #define PA_TO_LIN_VA(pa) ((void *) ((ulong)(pa) + BASE_VA))
+    #define LIN_VA_TO_PA(va) ((ulong)(va) - BASE_VA)
 
 #endif
 /*
@@ -63,19 +63,19 @@
  */
 #if defined(__i386__) || defined(__x86_64__)
 
-   #define PA_TO_KERNEL_VA(pa) ((void *) ((ulong)(pa) + KERNEL_BASE_VA))
-   #define KERNEL_VA_TO_PA(va) ((ulong)(va) - KERNEL_BASE_VA)
+    #define PA_TO_KERNEL_VA(pa) ((void *) ((ulong)(pa) + KERNEL_BASE_VA))
+    #define KERNEL_VA_TO_PA(va) ((ulong)(va) - KERNEL_BASE_VA)
 
 #elif defined(__riscv)
 
-   extern ulong kernel_va_pa_offset;
-   #define PA_TO_KERNEL_VA(pa) ((void *) ((ulong)(pa) + kernel_va_pa_offset))
-   #define KERNEL_VA_TO_PA(va) ((ulong)(va) - kernel_va_pa_offset)
+    extern ulong kernel_va_pa_offset;
+    #define PA_TO_KERNEL_VA(pa) ((void *) ((ulong)(pa) + kernel_va_pa_offset))
+    #define KERNEL_VA_TO_PA(va) ((ulong)(va) - kernel_va_pa_offset)
 
 #elif defined(KERNEL_TEST)
 
-   #define PA_TO_KERNEL_VA(pa) ((void *) ((ulong)(pa) + BASE_VA))
-   #define KERNEL_VA_TO_PA(va) ((ulong)(va) - BASE_VA)
+    #define PA_TO_KERNEL_VA(pa) ((void *) ((ulong)(pa) + BASE_VA))
+    #define KERNEL_VA_TO_PA(va) ((ulong)(va) - BASE_VA)
 
 #endif
 
@@ -92,9 +92,9 @@ void early_init_paging();
  * gracefully -- see handle_cow_out_of_mem().
  */
 enum cow_result {
-   COW_NOT_A_COW = 0,    /* the fault is not a copy-on-write fault */
-   COW_RESOLVED,         /* CoW fault: the page was duplicated/committed */
-   COW_NO_MEM,           /* CoW fault: out of memory while servicing it */
+    COW_NOT_A_COW = 0,    /* the fault is not a copy-on-write fault */
+    COW_RESOLVED,         /* CoW fault: the page was duplicated/committed */
+    COW_NO_MEM,           /* CoW fault: out of memory while servicing it */
 };
 
 enum cow_result handle_potential_cow(void *r);
@@ -154,22 +154,22 @@ void release_pageframes_mapped_at(pdir_t *pdir, void *vaddr, size_t len);
 
 static ALWAYS_INLINE pdir_t *get_kernel_pdir(void)
 {
-   extern pdir_t *__kernel_pdir;
-   return __kernel_pdir;
+    extern pdir_t *__kernel_pdir;
+    return __kernel_pdir;
 }
 
 NODISCARD static ALWAYS_INLINE int
 map_kernel_page(void *vaddr, ulong paddr, u32 pg_flags)
 {
-   extern pdir_t *__kernel_pdir;
-   return map_page(__kernel_pdir, vaddr, paddr, pg_flags);
+    extern pdir_t *__kernel_pdir;
+    return map_page(__kernel_pdir, vaddr, paddr, pg_flags);
 }
 
 static ALWAYS_INLINE void
 unmap_kernel_page(void *vaddr, bool do_free)
 {
-   extern pdir_t *__kernel_pdir;
-   unmap_page(__kernel_pdir, vaddr, do_free);
+    extern pdir_t *__kernel_pdir;
+    unmap_page(__kernel_pdir, vaddr, do_free);
 }
 
 NODISCARD static ALWAYS_INLINE size_t
@@ -178,15 +178,15 @@ map_kernel_pages(void *vaddr,
                  size_t page_count,
                  u32 pg_flags)
 {
-   extern pdir_t *__kernel_pdir;
-   return map_pages(__kernel_pdir, vaddr, paddr, page_count, pg_flags);
+    extern pdir_t *__kernel_pdir;
+    return map_pages(__kernel_pdir, vaddr, paddr, page_count, pg_flags);
 }
 
 static ALWAYS_INLINE void
 unmap_kernel_pages(void *vaddr, size_t count, bool do_free)
 {
-   extern pdir_t *__kernel_pdir;
-   unmap_pages(__kernel_pdir, vaddr, count, do_free);
+    extern pdir_t *__kernel_pdir;
+    unmap_pages(__kernel_pdir, vaddr, count, do_free);
 }
 
 void *
@@ -226,18 +226,18 @@ int virtual_write(pdir_t *pdir, void *extern_va, void *src, size_t len);
 static ALWAYS_INLINE void
 debug_checked_virtual_read(pdir_t *pdir, void *ext_va, void *dest, size_t len)
 {
-   DEBUG_ONLY_UNSAFE(int rc =)
-      virtual_read(pdir, ext_va, dest, len);
+    DEBUG_ONLY_UNSAFE(int rc =)
+        virtual_read(pdir, ext_va, dest, len);
 
-   ASSERT((size_t)rc == len);
+    ASSERT((size_t)rc == len);
 }
 
 static ALWAYS_INLINE void
 debug_checked_virtual_write(pdir_t *pdir, void *ext_va, void *src, size_t len)
 {
-   DEBUG_ONLY_UNSAFE(int rc =)
-      virtual_write(pdir, ext_va, src, len);
+    DEBUG_ONLY_UNSAFE(int rc =)
+        virtual_write(pdir, ext_va, src, len);
 
-   ASSERT((size_t)rc == len);
+    ASSERT((size_t)rc == len);
 }
 

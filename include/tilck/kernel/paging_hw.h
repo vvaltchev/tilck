@@ -7,12 +7,12 @@
 
 static ALWAYS_INLINE void set_curr_pdir(pdir_t *pdir)
 {
-   __set_curr_pdir(LIN_VA_TO_PA(pdir));
+    __set_curr_pdir(LIN_VA_TO_PA(pdir));
 }
 
 static ALWAYS_INLINE pdir_t *get_curr_pdir()
 {
-   return PA_TO_LIN_VA(__get_curr_pdir());
+    return PA_TO_LIN_VA(__get_curr_pdir());
 }
 
 /*
@@ -25,13 +25,13 @@ static ALWAYS_INLINE pdir_t *get_curr_pdir()
 static ALWAYS_INLINE bool still_using_orig_pdir(void)
 {
 #ifndef UNIT_TEST_ENVIRONMENT
-   /*
-    * Use the lower-level __get_curr_pdir() function and compare the pdirs using
-    * their physical address, in order to handle the case where KRN32_LIN_VADDR
-    * is disabled.
-    */
-   return __get_curr_pdir() == KERNEL_VA_TO_PA(page_size_buf);
+    /*
+     * Use the lower-level __get_curr_pdir() function and compare the pdirs
+     * using their physical address, in order to handle the case where
+     * KRN32_LIN_VADDR is disabled.
+     */
+    return __get_curr_pdir() == KERNEL_VA_TO_PA(page_size_buf);
 #else
-   return false;
+    return false;
 #endif
 }

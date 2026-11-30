@@ -26,13 +26,13 @@ typedef void *fs_handle;
 /* Directory entry types */
 enum vfs_entry_type {
 
-   VFS_NONE       = 0,
-   VFS_FILE       = 1,
-   VFS_DIR        = 2,
-   VFS_SYMLINK    = 3,
-   VFS_CHAR_DEV   = 4,
-   VFS_BLOCK_DEV  = 5,
-   VFS_PIPE       = 6,
+    VFS_NONE       = 0,
+    VFS_FILE       = 1,
+    VFS_DIR        = 2,
+    VFS_SYMLINK    = 3,
+    VFS_CHAR_DEV   = 4,
+    VFS_BLOCK_DEV  = 5,
+    VFS_PIPE       = 6,
 };
 
 
@@ -47,25 +47,25 @@ typedef void *vfs_inode_ptr_t;
 
 #define CREATE_FS_PATH_STRUCT(name, inode_type, fs_entry_type)        \
                                                                       \
-   STATIC_ASSERT(sizeof(inode_type) == sizeof(vfs_inode_ptr_t));      \
-   STATIC_ASSERT(sizeof(fs_entry_type) == sizeof(void *));            \
+    STATIC_ASSERT(sizeof(inode_type) == sizeof(vfs_inode_ptr_t));     \
+    STATIC_ASSERT(sizeof(fs_entry_type) == sizeof(void *));           \
                                                                       \
-   struct name {                                                      \
-      inode_type inode;                                               \
-      inode_type dir_inode;                                           \
-      fs_entry_type dir_entry;                                        \
-      enum vfs_entry_type type;                                       \
-   }                                                                  \
+    struct name {                                                     \
+        inode_type inode;                                             \
+        inode_type dir_inode;                                         \
+        fs_entry_type dir_entry;                                      \
+        enum vfs_entry_type type;                                     \
+    }                                                                 \
 
 CREATE_FS_PATH_STRUCT(fs_path, vfs_inode_ptr_t, void *);
 
 struct vfs_path {
 
-   struct mnt_fs *fs;
-   struct fs_path fs_path;
+    struct mnt_fs *fs;
+    struct fs_path fs_path;
 
-   /* other fields */
-   const char *last_comp;
+    /* other fields */
+    const char *last_comp;
 };
 
 #define VFS_FS_RW             (1 << 0)  /* struct mnt_fs mounted in RW mode */
@@ -74,14 +74,14 @@ struct vfs_path {
 /* This struct is Tilck's analogue of Linux's "superblock" */
 struct mnt_fs {
 
-   REF_COUNTED_OBJECT;
+    REF_COUNTED_OBJECT;
 
-   struct locked_file *pss_lock_root;  /* Per SubSystem lock tree root */
-   const char *fs_type_name;           /* Statically allocated: do NOT free() */
-   u32 device_id;
-   u32 flags;
-   void *device_data;
-   const struct fs_ops *fsops;
+    struct locked_file *pss_lock_root; /* Per SubSystem lock tree root */
+    const char *fs_type_name;          /* Statically allocated: do NOT free() */
+    u32 device_id;
+    u32 flags;
+    void *device_data;
+    const struct fs_ops *fsops;
 };
 
 
@@ -94,20 +94,20 @@ struct mnt_fs {
  */
 
 #define FS_HANDLE_BASE_FIELDS                                         \
-   struct process *pi;                                                \
-   struct mnt_fs *fs;                                                 \
-   const struct file_ops *fops;                                       \
-   int fl_flags;                                                      \
-   u16 fd_flags;                                                      \
-   u16 spec_flags;                                                    \
-   struct locked_file *lf;                                            \
-   union {                                                            \
-      offt h_fpos;               /* file offset  */                   \
-      offt dir_pos;              /* dir position */                   \
-   };
+    struct process *pi;                                               \
+    struct mnt_fs *fs;                                                \
+    const struct file_ops *fops;                                      \
+    int fl_flags;                                                     \
+    u16 fd_flags;                                                     \
+    u16 spec_flags;                                                   \
+    struct locked_file *lf;                                           \
+    union {                                                           \
+        offt h_fpos;               /* file offset  */                 \
+        offt dir_pos;              /* dir position */                 \
+    };
 
 struct fs_handle_base {
-   FS_HANDLE_BASE_FIELDS
+    FS_HANDLE_BASE_FIELDS
 };
 
 #define MAX_FS_HANDLE_SIZE        (32 * sizeof(void *))  /* 128 or 256 bytes */
@@ -145,6 +145,6 @@ fs_handle get_fs_handle(int fd);
 static ALWAYS_INLINE bool
 is_mmap_supported(fs_handle h)
 {
-   struct fs_handle_base *hb = (struct fs_handle_base *)h;
-   return !!(hb->spec_flags & VFS_SPFL_MMAP_SUPPORTED);
+    struct fs_handle_base *hb = (struct fs_handle_base *)h;
+    return !!(hb->spec_flags & VFS_SPFL_MMAP_SUPPORTED);
 }
