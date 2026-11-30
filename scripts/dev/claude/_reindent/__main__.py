@@ -130,13 +130,15 @@ def cmd_check(args) -> int:
 def cmd_fit(args) -> int:
 
    rc = 0
+   root = _repo_root()
 
    for name in args.files:
 
       path = Path(name)
       lang = language_of(path)
 
-      if lang is None:
+      # Vendored code and test data keep their own layout, as in convert.
+      if lang is None or resolve_config(path.resolve(), root).ignore:
          continue
 
       text = path.read_text('utf-8')
