@@ -245,8 +245,9 @@ sys_mmap_pgoff(void *addr, size_t len, int prot,
         if (!(flags & MAP_ANONYMOUS))
             return -EINVAL;
 
+        /* MAP_SHARED not supported for anonymous mappings */
         if (flags & MAP_SHARED)
-            return -EINVAL; /* MAP_SHARED not supported for anonymous mappings */
+            return -EINVAL;
 
         if (!(flags & MAP_PRIVATE))
             return -EINVAL;
