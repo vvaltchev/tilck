@@ -46,7 +46,7 @@ const char *modal_msg;
  * on each panel switch.
  */
 static struct dp_screen dp_default_ctx = {
-   .row_max = INT_MAX,
+    .row_max = INT_MAX,
 };
 
 struct dp_screen *dp_ctx = &dp_default_ctx;
@@ -58,14 +58,14 @@ struct dp_screen *dp_ctx = &dp_default_ctx;
 #define DP_BUF_CHUNK_SZ    256
 
 struct dp_buf_chunk {
-   int  col;                            /* terminal column, 0 = default */
-   int  text_len;
-   char text[DP_BUF_CHUNK_SZ];
+    int  col;                            /* terminal column, 0 = default */
+    int  text_len;
+    char text[DP_BUF_CHUNK_SZ];
 };
 
 struct dp_buf_line {
-   int chunk_count;
-   struct dp_buf_chunk chunks[DP_BUF_MAX_CHUNKS];
+    int chunk_count;
+    struct dp_buf_chunk chunks[DP_BUF_MAX_CHUNKS];
 };
 
 static struct dp_buf_line dp_buf[DP_BUF_MAX_LINES];
@@ -73,64 +73,64 @@ static int dp_buf_lines;            /* highest relrow + 1 ever filled */
 
 void dp_buf_reset(void)
 {
-   for (int i = 0; i < dp_buf_lines; i++)
-      dp_buf[i].chunk_count = 0;
+    for (int i = 0; i < dp_buf_lines; i++)
+        dp_buf[i].chunk_count = 0;
 
-   dp_buf_lines = 0;
+    dp_buf_lines = 0;
 }
 
 static void
 dp_buf_append(int relrow, int col, const char *text, int text_len)
 {
-   struct dp_buf_line *L;
-   struct dp_buf_chunk *C;
+    struct dp_buf_line *L;
+    struct dp_buf_chunk *C;
 
-   if (relrow < 0 || relrow >= DP_BUF_MAX_LINES)
-      return;
+    if (relrow < 0 || relrow >= DP_BUF_MAX_LINES)
+        return;
 
-   if (relrow >= dp_buf_lines)
-      dp_buf_lines = relrow + 1;
+    if (relrow >= dp_buf_lines)
+        dp_buf_lines = relrow + 1;
 
-   L = &dp_buf[relrow];
+    L = &dp_buf[relrow];
 
-   if (L->chunk_count >= DP_BUF_MAX_CHUNKS)
-      return;
+    if (L->chunk_count >= DP_BUF_MAX_CHUNKS)
+        return;
 
-   C = &L->chunks[L->chunk_count++];
+    C = &L->chunks[L->chunk_count++];
 
-   C->col = col;
+    C->col = col;
 
-   if (text_len >= DP_BUF_CHUNK_SZ)
-      text_len = DP_BUF_CHUNK_SZ - 1;
+    if (text_len >= DP_BUF_CHUNK_SZ)
+        text_len = DP_BUF_CHUNK_SZ - 1;
 
-   C->text_len = text_len;
-   memcpy(C->text, text, (size_t)text_len);
+    C->text_len = text_len;
+    memcpy(C->text, text, (size_t)text_len);
 }
 
 void dp_write(int row, int col, const char *fmt, ...)
 {
-   char buf[DP_BUF_CHUNK_SZ];
-   va_list args;
-   int rc;
-   const int relrow = row - tui_screen_start_row;
+    char buf[DP_BUF_CHUNK_SZ];
+    va_list args;
+    int rc;
+    const int relrow = row - tui_screen_start_row;
 
-   if (relrow < 0)
-      return;        /* above the panel area; not addressable */
+    if (relrow < 0)
+        return;        /* above the panel area; not addressable */
 
-   if (relrow > dp_ctx->row_max)
-      dp_ctx->row_max = relrow;
+    if (relrow > dp_ctx->row_max)
+        dp_ctx->row_max = relrow;
 
-   va_start(args, fmt);
-   rc = vsnprintf(buf, sizeof(buf), fmt, args);
-   va_end(args);
+    va_start(args, fmt);
+    rc = vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
 
-   if (rc <= 0)
-      return;
+    if (rc <= 0)
+        return;
 
-   if ((size_t)rc >= sizeof(buf))
-      rc = (int)sizeof(buf) - 1;
+    if ((size_t)rc >= sizeof(buf))
+        rc = (int)sizeof(buf) - 1;
 
-   dp_buf_append(relrow, col, buf, rc);
+    dp_buf_append(relrow, col, buf, rc);
 }
 
 /*
@@ -159,78 +159,78 @@ void dp_buf_paint(int row_off,
                   int panel_w,
                   int static_rows)
 {
-   char spaces[DP_W];
-   const int clear_len = panel_w - 2 < (int)sizeof(spaces)
-                         ? panel_w - 2
-                         : (int)sizeof(spaces);
+    char spaces[DP_W];
+    const int clear_len = panel_w - 2 < (int)sizeof(spaces)
+                          ? panel_w - 2
+                          : (int)sizeof(spaces);
 
-   memset(spaces, ' ', (size_t)clear_len);
+    memset(spaces, ' ', (size_t)clear_len);
 
-   for (int i = 0; i < screen_rows; i++) {
+    for (int i = 0; i < screen_rows; i++) {
 
-      const int term_row = term_first_row + i;
-      const int relrow = (i < static_rows) ? i : i + row_off;
+        const int term_row = term_first_row + i;
+        const int relrow = (i < static_rows) ? i : i + row_off;
 
-      /* Position to start of content area and overwrite with spaces. */
-      term_move_cursor(term_row, panel_left_col + 1);
-      term_write_n(spaces, clear_len);
+        /* Position to start of content area and overwrite with spaces. */
+        term_move_cursor(term_row, panel_left_col + 1);
+        term_write_n(spaces, clear_len);
 
-      if (relrow >= dp_buf_lines)
-         continue;       /* row already cleared, no chunks to emit */
+        if (relrow >= dp_buf_lines)
+            continue;       /* row already cleared, no chunks to emit */
 
-      const struct dp_buf_line *L = &dp_buf[relrow];
+        const struct dp_buf_line *L = &dp_buf[relrow];
 
-      for (int c = 0; c < L->chunk_count; c++) {
+        for (int c = 0; c < L->chunk_count; c++) {
 
-         const struct dp_buf_chunk *C = &L->chunks[c];
-         const int term_col = (C->col == 0) ? panel_left_col + 2 : C->col;
+            const struct dp_buf_chunk *C = &L->chunks[c];
+            const int term_col = (C->col == 0) ? panel_left_col + 2 : C->col;
 
-         term_move_cursor(term_row, term_col);
-         term_write_n(C->text, C->text_len);
-      }
-   }
+            term_move_cursor(term_row, term_col);
+            term_write_n(C->text, C->text_len);
+        }
+    }
 }
 
 /* ----------------------- modal overlay (direct) ---------------------- */
 
 void dp_show_modal_msg(const char *msg)
 {
-   static const char common_msg[] = "Press ANY key to continue";
-   char clear_buf[DP_W+1];
-   const int max_line_len = DP_W - 2 - 2 - 2;
-   const int msg_len = (int)strlen(msg);
+    static const char common_msg[] = "Press ANY key to continue";
+    char clear_buf[DP_W+1];
+    const int max_line_len = DP_W - 2 - 2 - 2;
+    const int msg_len = (int)strlen(msg);
 
-   int row_len = msg_len < max_line_len ? msg_len : max_line_len;
+    int row_len = msg_len < max_line_len ? msg_len : max_line_len;
 
-   if (row_len < (int)sizeof(common_msg) - 1)
-      row_len = (int)sizeof(common_msg) - 1;
-   row_len += 2;
+    if (row_len < (int)sizeof(common_msg) - 1)
+        row_len = (int)sizeof(common_msg) - 1;
+    row_len += 2;
 
-   const int srow = tui_start_row + DP_H / 2 - 5 / 2;
-   const int scol = tui_cols / 2 - row_len / 2;
+    const int srow = tui_start_row + DP_H / 2 - 5 / 2;
+    const int scol = tui_cols / 2 - row_len / 2;
 
-   if (msg_len > max_line_len)
-      return; /* for the moment, no multi-line */
+    if (msg_len > max_line_len)
+        return; /* for the moment, no multi-line */
 
-   memset(clear_buf, ' ', sizeof(clear_buf) - 1);
-   clear_buf[row_len] = 0;
+    memset(clear_buf, ' ', sizeof(clear_buf) - 1);
+    clear_buf[row_len] = 0;
 
-   /* Clear the rectangle area first (overwrite whatever was there). */
-   for (int i = 0; i < 3; i++) {
-      term_move_cursor(srow + i, scol);
-      term_write("%s", clear_buf);
-   }
+    /* Clear the rectangle area first (overwrite whatever was there). */
+    for (int i = 0; i < 3; i++) {
+        term_move_cursor(srow + i, scol);
+        term_write("%s", clear_buf);
+    }
 
-   /* Draw the alert rectangle border + label. */
-   term_draw_rect_labeled("Alert", E_COLOR_BR_RED,
-                srow - 1, scol - 1, 5, row_len + 2);
+    /* Draw the alert rectangle border + label. */
+    term_draw_rect_labeled("Alert", E_COLOR_BR_RED,
+                 srow - 1, scol - 1, 5, row_len + 2);
 
-   /* The message itself. */
-   term_move_cursor(srow, scol);
-   term_write(" %s", msg);
+    /* The message itself. */
+    term_move_cursor(srow, scol);
+    term_write(" %s", msg);
 
-   /* The "Press ANY key" hint. */
-   term_move_cursor(srow + 2,
-                  tui_cols / 2 - ((int)sizeof(common_msg)-1) / 2);
-   term_write(E_COLOR_YELLOW "%s" RESET_ATTRS, common_msg);
+    /* The "Press ANY key" hint. */
+    term_move_cursor(srow + 2,
+                   tui_cols / 2 - ((int)sizeof(common_msg)-1) / 2);
+    term_write(E_COLOR_YELLOW "%s" RESET_ATTRS, common_msg);
 }

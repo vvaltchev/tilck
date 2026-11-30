@@ -15,9 +15,9 @@
 #include "tui_layout.h"       /* DP_W / DP_H + layout globals */
 
 enum dp_kb_handler_action {
-   dp_kb_handler_ok_and_stop     =  1,
-   dp_kb_handler_ok_and_continue =  0,
-   dp_kb_handler_nak             = -1,
+    dp_kb_handler_ok_and_stop     =  1,
+    dp_kb_handler_ok_and_continue =  0,
+    dp_kb_handler_nak             = -1,
 };
 
 typedef enum dp_kb_handler_action (*dp_keypress_func)(struct key_event);
@@ -32,19 +32,19 @@ typedef enum dp_kb_handler_action (*dp_keypress_func)(struct key_event);
  */
 struct dp_screen {
 
-   struct dp_screen *next;
-   int index;
-   const char *label;
+    struct dp_screen *next;
+    int index;
+    const char *label;
 
-   int static_rows;       /* pinned-at-top rows count */
-   int row_off;           /* scroll offset within the scrollable region */
-   int row_max;           /* highest panel-local relrow ever written */
+    int static_rows;       /* pinned-at-top rows count */
+    int row_off;           /* scroll offset within the scrollable region */
+    int row_max;           /* highest panel-local relrow ever written */
 
-   void (*first_setup)(void);
-   void (*draw_func)(void);
-   void (*on_dp_enter)(void);
-   void (*on_dp_exit)(void);
-   dp_keypress_func on_keypress_func;
+    void (*first_setup)(void);
+    void (*draw_func)(void);
+    void (*on_dp_enter)(void);
+    void (*on_dp_exit)(void);
+    dp_keypress_func on_keypress_func;
 };
 
 /* Panel-loop state (defined in dp_panel.c). */
