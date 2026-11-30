@@ -32,11 +32,11 @@
 
 struct idt_entry {
 
-   u16 offset_low;
-   u16 selector;
-   u8 always0;
-   u8 flags;
-   u16 offset_high;
+    u16 offset_low;
+    u16 selector;
+    u8 always0;
+    u8 flags;
+    u16 offset_high;
 
 } PACKED;
 
