@@ -309,6 +309,12 @@ class Converter:
                 j = i
 
                 while j < n and text[j] != quote:
+
+                    # `"$(... '"' ...)"`: the substitution has its quotes.
+                    if quote == '"' and text.startswith('$(', j):
+                        j = _skip_substitution(text, j)
+                        continue
+
                     j += 2 if text[j] == '\\' and quote == '"' else 1
 
                 if j >= n:
@@ -468,6 +474,51 @@ class Converter:
 # The open parentheses after a line: pushed with whether code follows
 # them on their line, popped by their `)`. A `)` with nothing open (a
 # shell `case` pattern) is no bracket.
+# The index past the `)` closing the `$(` at `j`, past the quotes and
+# the nested substitutions inside it; the end of the line when it goes on.
+def _skip_substitution(text: str, j: int) -> int:
+
+    depth = 0
+    k = j + 1
+
+    while k < len(text):
+
+        c = text[k]
+
+        if c == '\\':
+            k += 2
+        elif c == "'":
+            end = text.find("'", k + 1)
+            k = len(text) if end < 0 else end + 1
+        elif c == '"':
+            k = _skip_double_quoted(text, k + 1)
+        elif c == '(':
+            depth += 1
+            k += 1
+        elif c == ')':
+            depth -= 1
+            k += 1
+            if depth == 0:
+                return k
+        else:
+            k += 1
+
+    return len(text)
+
+
+# The index past the `"` closing a string whose text starts at `k`.
+def _skip_double_quoted(text: str, k: int) -> int:
+
+    while k < len(text) and text[k] != '"':
+
+        if text.startswith('$(', k):
+            k = _skip_substitution(text, k)
+        else:
+            k += 2 if text[k] == '\\' else 1
+
+    return min(k + 1, len(text))
+
+
 def stack_update(stack, code: str, i: int):
 
     for m in re.finditer(r'[()]', code):

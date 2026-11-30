@@ -75,6 +75,12 @@ class TestScript(unittest.TestCase):
     def convert(self, text: str) -> str:
         return convert_text(text, language_of(Path('x.cmake')), 3, 4)[0]
 
+    def test_quotes_inside_a_substitution(self):
+        text = ('if a; then\n   v="$(tr -d \'"\' <<< x)"\n'
+                '   w=1\nfi\n')
+        out = convert_text(text, language_of(Path('x.sh')), 3, 4)[0]
+        self.assertEqual(out, text.replace('   ', '    '))
+
     def test_arguments_hang_after_a_first_one(self):
         self.assertEqual(
             self.convert('opt(X\n   TYPE  BOOL\n   HELP  "a"\n         "b")\n'),
