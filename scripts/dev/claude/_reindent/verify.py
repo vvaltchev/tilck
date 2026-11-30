@@ -218,6 +218,16 @@ def _merge(tokens: List[Token]) -> List[Token]:
             out[-1] = ('line_comment', prev[1] + val, prev[2])
             continue
 
+        # Assembly keeps its newlines: a comment line continuing the
+        # comment that ended the line before is one comment with it.
+        if (kind == 'line_comment' and len(out) > 1 and
+            out[-1][0] == 'nl' and out[-2][0] == 'line_comment'):
+
+            out.pop()
+            prev = out[-1]
+            out[-1] = ('line_comment', prev[1] + val, prev[2])
+            continue
+
         out.append((kind, val, line))
 
     return out

@@ -205,6 +205,17 @@ class TestFit(unittest.TestCase):
         self.assertIsNone(verify.verify_text(text, out, lang))
         return out.split('\n'), left
 
+    def test_assembly_hash_comments(self):
+
+        text = (self.PAD + '# ' + 'word ' * 14 + 'end\n' +
+                self.PAD + 'ret\n' +
+                '#define LONG ' + 'x ' * 40 + '\n')
+
+        lines, left = self.fit(text, 'asm')
+        self.assertTrue(all(len(ln) <= 80 for ln in lines[:2]))
+        self.assertEqual(lines[1], self.PAD + '# word end')
+        self.assertEqual(left, [4])
+
     def test_words_move_to_the_next_line(self):
 
         text = (self.PAD + '/*\n' +

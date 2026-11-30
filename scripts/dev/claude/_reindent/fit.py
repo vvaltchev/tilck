@@ -24,6 +24,11 @@ MAX_COLS = 80
 _C_LINE = re.compile(r'^(\s*(?:/\*+|\*|//+)\s*)(\S.*)$')
 _HASH_LINE = re.compile(r'^(\s*#+\s*)(\S.*)$')
 
+_DIRECTIVE = re.compile(
+    r'#\s*(include|define|undef|if|ifdef|ifndef|elif|else|endif|error|'
+    r'warning|pragma|line)\b'
+)
+
 # A line that starts a list item, or is not prose: it never takes words
 # from the line above.
 _NOT_PROSE = re.compile(r'^([-*+]\s|\d+[.)]\s|[A-Z_]+:\s*$|\||\\)')
@@ -32,7 +37,6 @@ _NOT_PROSE = re.compile(r'^([-*+]\s|\d+[.)]\s|[A-Z_]+:\s*$|\||\\)')
 def fit_text(text: str, lang: str) -> Tuple[str, List[int]]:
 
     lines = text.split('\n')
-    pattern = _HASH_LINE if lang in (PYTHON, SHELL, CMAKE) else _C_LINE
     i = 0
 
     while i < len(lines):
@@ -41,7 +45,8 @@ def fit_text(text: str, lang: str) -> Tuple[str, List[int]]:
             i += 1
             continue
 
-        _break_line(lines, i, pattern)
+        _break_line(lines, i, _HASH_LINE if _hash_comment(lines[i], lang)
+                              else _C_LINE)
         i += 1
 
     left = [ k + 1 for k, ln in enumerate(lines) if len(ln) > MAX_COLS ]
@@ -54,8 +59,8 @@ def _comment_line(lines: List[str], i: int, lang: str) -> bool:
 
     body = lines[i].lstrip()
 
-    if lang in (PYTHON, SHELL, CMAKE):
-        return body.startswith('#') and not body.startswith('#!')
+    if _hash_comment(lines[i], lang):
+        return True
 
     if lang in (C, ASM, LD):
 
@@ -63,6 +68,22 @@ def _comment_line(lines: List[str], i: int, lang: str) -> bool:
             return '*/' not in body or body.rstrip().endswith('*/')
 
         return body.startswith('*') and _inside_block_comment(lines, i)
+
+    return False
+
+
+# Whether a line is a `#` comment: in Python, shell and CMake every `#`
+# line but a shebang; in assembly (GAS on x86) one that is not a
+# preprocessor directive.
+def _hash_comment(line: str, lang: str) -> bool:
+
+    body = line.lstrip()
+
+    if lang in (PYTHON, SHELL, CMAKE):
+        return body.startswith('#') and not body.startswith('#!')
+
+    if lang == ASM and body.startswith('#'):
+        return not _DIRECTIVE.match(body)
 
     return False
 
