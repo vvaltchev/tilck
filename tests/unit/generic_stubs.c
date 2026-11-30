@@ -15,7 +15,7 @@ struct task;
 
 void hw_read_clock(struct datetime *out)
 {
-   memset(out, 0, sizeof(*out));
+    memset(out, 0, sizeof(*out));
 }
 
 bool hi_vmem_avail(void) { return false; }
@@ -44,7 +44,7 @@ void set_curr_pdir(void *pdir) { }
 void arch_specific_new_proc_setup(struct process *pi,
                                   struct process *parent)
 {
-   NOT_REACHED();
+    NOT_REACHED();
 }
 void arch_specific_free_proc(struct process *pi) { NOT_REACHED(); }
 void fpu_context_begin(void) { }
@@ -54,7 +54,7 @@ void map_zero_pages(void *pdir,
                     size_t page_count,
                     u32 pg_flags)
 {
-   NOT_REACHED();
+    NOT_REACHED();
 }
 void dump_var_mtrrs(void) { }
 void set_page_rw(void *pdir, void *vaddr, bool rw) { }
@@ -95,5 +95,5 @@ void setup_sig_handler(struct task *ti,
                        ulong user_func,
                        int signum)
 {
-   NOT_REACHED();
+    NOT_REACHED();
 }
