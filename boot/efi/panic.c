@@ -14,7 +14,7 @@ NORETURN void panic(const char *fmt, ...)
     if (!gExitBootServicesCalled) {
 
         printk("\n");
-        printk("******************* UEFI BOOTLOADER PANIC ********************");
+        printk("******************* UEFI BOOTLOADER PANIC *******************");
         printk("\n");
 
         va_start(args, fmt);
