@@ -1145,7 +1145,7 @@ int cmd_sigsegv4(int argc, char **argv)
     struct generic_child_ctx ctx = {
         .sig = SIGSEGV,
         .handler = &sig_handler_call_exit,
-        .masked_sig1 = SIGSEGV, /* mask the signal: that should have no effect */
+        .masked_sig1 = SIGSEGV, /* mask the signal: it should have no effect */
         .masked_sig2 = 0,
         .main_action_cb = &gc_action_gen_gpf,
     };
@@ -1165,7 +1165,7 @@ int cmd_sigsegv5(int argc, char **argv)
     struct generic_child_ctx ctx = {
         .sig = SIGSEGV,
         .handler = &sig_handler_call_exit,
-        .masked_sig1 = SIGSEGV, /* mask the signal: that should have no effect */
+        .masked_sig1 = SIGSEGV, /* mask the signal: it should have no effect */
         .masked_sig2 = 0,
         .main_action_cb = &gc_action_gen_page_fault,
     };
