@@ -203,14 +203,14 @@ if ! [[ "$SKIP_BUILD_CHECK" == 1 ]]; then
     rm -rf *
 
     cat <<EOF > hello1.c
-   #include <stdio.h>
-   int main() { printf("hello\n"); }
-   EOF
+#include <stdio.h>
+int main() { printf("hello\n"); }
+EOF
 
    cat <<EOF > hello2.cpp
-   #include <iostream>
-   int main() { std::cout << "hello\n"; }
-   EOF
+#include <iostream>
+int main() { std::cout << "hello\n"; }
+EOF
 
    echo -n "Check CC: "
    $CC hello1.c -o hello1
