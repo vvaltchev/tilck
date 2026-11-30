@@ -632,7 +632,7 @@ alloc_for_fmt0(u32 sys, int p_idx, size_t size)
     else if (CAN_USE_SLOT(sys, 0, 0, size))
         slot = 0;
     else
-        return false; /* we failed: another fmt should be used for this syscall */
+        return false; /* we failed: another fmt is needed for this syscall */
 
     (*params_slots)[sys][p_idx] = slot;
     return true;     /* everything is alright */
@@ -653,7 +653,7 @@ alloc_for_fmt1(u32 sys, int p_idx, size_t size)
     else if (CAN_USE_SLOT(sys, 1, 0, size))
         slot = 0;
     else
-        return false; /* we failed: another fmt should be used for this syscall */
+        return false; /* we failed: another fmt is needed for this syscall */
 
     (*params_slots)[sys][p_idx] = slot;
     return true;     /* everything is alright */
