@@ -15,30 +15,30 @@ struct console_data;
 
 struct twfilter_ctx {
 
-   struct tty *t;
-   struct console_data *cd;
+    struct tty *t;
+    struct console_data *cd;
 
-   char param_bytes[64];
-   char interm_bytes[64];
-   char tmpbuf[16];
+    char param_bytes[64];
+    char interm_bytes[64];
+    char tmpbuf[16];
 
-   bool non_default_state;
-   u8 pbc; /* param bytes count */
-   u8 ibc; /* intermediate bytes count */
+    bool non_default_state;
+    u8 pbc; /* param bytes count */
+    u8 ibc; /* intermediate bytes count */
 };
 
 struct console_data {
 
-   u16 saved_cur_row;
-   u16 saved_cur_col;
-   u32 attrs;
+    u16 saved_cur_row;
+    u16 saved_cur_col;
+    u32 attrs;
 
-   u8 user_color;       /* color before attrs */
-   u8 c_set;            /* 0 = G0, 1 = G1     */
-   const s16 *c_sets_tables[2];
-   struct twfilter_ctx filter_ctx;
+    u8 user_color;       /* color before attrs */
+    u8 c_set;            /* 0 = G0, 1 = G1     */
+    const s16 *c_sets_tables[2];
+    struct twfilter_ctx filter_ctx;
 
-   term_filter *def_state_funcs;
+    term_filter *def_state_funcs;
 };
 
 static int tty_pre_filter(struct twfilter_ctx *ctx, u8 *c);
