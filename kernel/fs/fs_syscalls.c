@@ -337,8 +337,8 @@ int sys_pwrite64(int fd, const void *u_buf, size_t count, s64 off)
         count = MIN(count, IO_COPYBUF_SIZE);
 
         if (!copy_from_user(curr->io_copybuf, u_buf, count))
-            ret = (int)vfs_pwrite(h, (char *)curr->io_copybuf, count,
-                                  (offt)off);
+            ret =
+                (int)vfs_pwrite(h, (char *)curr->io_copybuf, count, (offt)off);
         else
             ret = -EFAULT;
     }

@@ -162,7 +162,7 @@ void free_mem_for_zombie_task(struct task *ti)
 #if DEBUG_CHECKS
     if (ti == get_curr_task()) {
         volatile ulong stack_var = 123;
-        if (!IN_RANGE((ulong)&stack_var & PAGE_MASK, init_st_begin,init_st_end))
+        if (!IN_RANGE((ulong)&stack_var & PAGE_MASK,init_st_begin,init_st_end))
             panic("free_mem_for_zombie_task() called w/o switch "
                   "to initial stack");
     }
