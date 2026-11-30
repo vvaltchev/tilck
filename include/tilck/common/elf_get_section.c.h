@@ -20,18 +20,18 @@
 static My_Elf_Shdr *
 elf_get_section(My_Elf_Ehdr *h, const char *section_name)
 {
-   My_Elf_Shdr *sections = (My_Elf_Shdr *) ((char *)h + h->e_shoff);
-   My_Elf_Shdr *section_header_strtab = sections + h->e_shstrndx;
+    My_Elf_Shdr *sections = (My_Elf_Shdr *) ((char *)h + h->e_shoff);
+    My_Elf_Shdr *section_header_strtab = sections + h->e_shstrndx;
 
-   for (uint32_t i = 0; i < h->e_shnum; i++) {
+    for (uint32_t i = 0; i < h->e_shnum; i++) {
 
-      My_Elf_Shdr *s = sections + i;
-      char *name = (char *)h + section_header_strtab->sh_offset + s->sh_name;
+        My_Elf_Shdr *s = sections + i;
+        char *name = (char *)h + section_header_strtab->sh_offset + s->sh_name;
 
-      if (!strcmp(name, section_name)) {
-         return s;
-      }
-   }
+        if (!strcmp(name, section_name)) {
+            return s;
+        }
+    }
 
-   return NULL;
+    return NULL;
 }

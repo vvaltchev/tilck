@@ -31,13 +31,13 @@ RUBY="$(ls "$MAIN_DIR/$TC_NAME"/linux-*/*/any/pkgs/ruby/*/bin/ruby \
 # (scripts/bash_build_toolchain takes it when it is >= 3.2), and so
 # does this.
 if [ -z "$RUBY" ]; then
-   RUBY="$(command -v ruby || true)"
+    RUBY="$(command -v ruby || true)"
 fi
 
 if [ -z "$RUBY" ]; then
-   echo "pmmutate: no bootstrap ruby under $MAIN_DIR/$TC_NAME," \
-        "and none on PATH" >&2
-   exit 1
+    echo "pmmutate: no bootstrap ruby under $MAIN_DIR/$TC_NAME," \
+         "and none on PATH" >&2
+    exit 1
 fi
 
 cmd="${1:-}"; shift || true

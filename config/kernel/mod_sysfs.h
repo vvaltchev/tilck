@@ -11,7 +11,7 @@
 #include <tilck_gen_headers/modules_config.h>
 
 #ifdef KERNEL_TEST
-   #define MOD_sysfs_actual 1
+    #define MOD_sysfs_actual 1
 #else
-   #define MOD_sysfs_actual MOD_sysfs
+    #define MOD_sysfs_actual MOD_sysfs
 #endif

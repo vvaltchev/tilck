@@ -12,8 +12,8 @@
  * text. Line N of the file is lines[N - 1].
  */
 struct source_file {
-   bool loaded = false;
-   std::vector<std::string> lines;
+    bool loaded = false;
+    std::vector<std::string> lines;
 
-   void load(const std::string &path);
+    void load(const std::string &path);
 };

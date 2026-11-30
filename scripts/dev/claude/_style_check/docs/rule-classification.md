@@ -26,14 +26,15 @@ on cosmetics.
 
 ## Classification
 
-### HARD (-10.0, error) -- 7 rules. True defects and load-bearing visual rules.
+### HARD (-10.0, error) -- 8 rules. True defects and load-bearing visual rules.
 
 | Rule | Source |
 |------|--------|
 | `cols_80` | docs/contributing.md NOTE[1]: "the sole rule with NO exceptions" |
 | `pragma_once` | Required header convention; build relies on it |
 | `spdx_header` | License/policy requirement (Tilck-authored files) |
-| `indent_3sp` | Project convention; tabs are never accepted |
+| `indent_spaces` | Project convention; tabs are never accepted |
+| `indent_depth` | Project convention: one level per nesting depth; a line off its depth misleads about what it belongs to |
 | `include_order` | Q13 hard: gen_headers must be first or build breaks; subtree grouping required |
 | `per_case_braces_when_locals` | Q12: C language semantics -- case labels do not introduce scope |
 | `multiline_call_style` | User-promoted from SOFT-STRONG: Style 3 must be an error, not a warning, because it's easy to overlook in review (user note 2026-05-27) |
@@ -79,7 +80,7 @@ on cosmetics.
 
 ## Total
 
-31 rules: 7 HARD + 18 SOFT-STRONG + 3 SOFT-MEDIUM + 3 SOFT-MILD.
+32 rules: 8 HARD + 18 SOFT-STRONG + 3 SOFT-MEDIUM + 3 SOFT-MILD.
 
 The accumulated prettiness for a sloppy file can easily reach
 -50 across multiple soft rules even with zero hard violations.
@@ -224,7 +225,7 @@ part of the file's top-of-file include block:
 
 ```c
 #define DEFINE_KOPT(name, alias, type, default) type kopt_##name = default;
-   #include <tilck/common/cmdline_opts.h>
+    #include <tilck/common/cmdline_opts.h>
 #undef DEFINE_KOPT
 ```
 
@@ -259,9 +260,14 @@ disabled:
 enabled_only:
   - sizeof_parens
   - hex_literal_lowercase
+
+# Do not parse: only the rules that read the text run. For files no
+# build compiles as they are (the last setting on the path wins).
+# Under `--parse-only` the file is shown as `[SKIP]`.
+parse: false
 ```
 
-All three keys are optional and may be combined. With both
+All four keys are optional and may be combined. With both
 `enabled_only` and `disabled` set, `enabled_only` is applied
 first (narrow to the whitelist) and `disabled` removes anything
 unwanted from that whitelist.
@@ -276,6 +282,12 @@ Vendored / system header directories carry `ignore: true`:
 
 The files in these directories preserve upstream style; nothing
 is diffed against the Tilck conventions.
+
+The CMake templates of the generated headers carry `parse: false`:
+nothing compiles them as they are (`#cmakedefine`), but their text
+follows the style like any other header.
+
+  - `config/.style.yml`
 
 ### Cascading example
 

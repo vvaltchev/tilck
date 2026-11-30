@@ -53,11 +53,11 @@
 #define SBI_CALL3(e, f, a0, a1, a2)         sbi_call(e, f, a0, a1, a2, 0, 0)
 #define SBI_CALL4(e, f, a0, a1, a2, a3)     sbi_call(e, f, a0, a1, a2, a3, 0)
 #define SBI_CALL5(e, f, a0, a1, a2, a3, a4) \
-   sbi_call(e, f, a0, a1, a2, a3, a4)
+    sbi_call(e, f, a0, a1, a2, a3, a4)
 
 struct sbiret {
-   long error;
-   long value;
+    long error;
+    long value;
 };
 
 static ALWAYS_INLINE struct sbiret
@@ -69,34 +69,34 @@ sbi_call(ulong eid,
          ulong arg3,
          ulong arg4)
 {
-   struct sbiret rc;
+    struct sbiret rc;
 
-   register ulong a0 __asm__ ("a0") = (ulong)(arg0);
-   register ulong a1 __asm__ ("a1") = (ulong)(arg1);
-   register ulong a2 __asm__ ("a2") = (ulong)(arg2);
-   register ulong a3 __asm__ ("a3") = (ulong)(arg3);
-   register ulong a4 __asm__ ("a4") = (ulong)(arg4);
-   register ulong a6 __asm__ ("a6") = (ulong)(fid);
-   register ulong a7 __asm__ ("a7") = (ulong)(eid);
+    register ulong a0 __asm__ ("a0") = (ulong)(arg0);
+    register ulong a1 __asm__ ("a1") = (ulong)(arg1);
+    register ulong a2 __asm__ ("a2") = (ulong)(arg2);
+    register ulong a3 __asm__ ("a3") = (ulong)(arg3);
+    register ulong a4 __asm__ ("a4") = (ulong)(arg4);
+    register ulong a6 __asm__ ("a6") = (ulong)(fid);
+    register ulong a7 __asm__ ("a7") = (ulong)(eid);
 
-   asmVolatile("ecall"
-               :"+r"(a0), "+r"(a1)
-               :"r"(a2), "r"(a3), "r"(a4), "r"(a6), "r"(a7)
-               :"memory");
+    asmVolatile("ecall"
+                :"+r"(a0), "+r"(a1)
+                :"r"(a2), "r"(a3), "r"(a4), "r"(a6), "r"(a7)
+                :"memory");
 
-   rc.error = a0;
-   rc.value = a1;
-   return (rc);
+    rc.error = a0;
+    rc.value = a1;
+    return (rc);
 }
 
 static ALWAYS_INLINE long sbi_set_timer(u64 value)
 {
-   return SBI_CALL1(SBI_SET_TIMER, 0, value).error;
+    return SBI_CALL1(SBI_SET_TIMER, 0, value).error;
 }
 
 static ALWAYS_INLINE long sbi_console_putchar(int ch)
 {
-   return SBI_CALL1(SBI_CONSOLE_PUTCHAR, 0, ch).error;
+    return SBI_CALL1(SBI_CONSOLE_PUTCHAR, 0, ch).error;
 }
 
 struct sbiret sbi_get_spec_version(void);

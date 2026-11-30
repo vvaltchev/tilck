@@ -13,7 +13,7 @@ void delay_us(u32 us);         /* busy-wait for `us` microseconds */
 static ALWAYS_INLINE u64
 ms_to_ticks(u64 ms)
 {
-   return ms / (1000 / KRN_TIMER_HZ);
+    return ms / (1000 / KRN_TIMER_HZ);
 }
 
 u64 get_ticks(void);
@@ -53,21 +53,21 @@ void init_timer(void);
  */
 
 enum ktimer_mode {
-   KTIMER_MODE_IRQ,
-   KTIMER_MODE_DEFERRED,
+    KTIMER_MODE_IRQ,
+    KTIMER_MODE_DEFERRED,
 };
 
 struct ktimer {
 
-   struct bintree_node tree_node;
-   u64 wakeup_at_tick;                /* 0 = not in the AVL tree */
+    struct bintree_node tree_node;
+    u64 wakeup_at_tick;                /* 0 = not in the AVL tree */
 
-   void (*fire)(struct ktimer *, void *ctx);
-   void *ctx;
-   enum ktimer_mode mode;
+    void (*fire)(struct ktimer *, void *ctx);
+    void *ctx;
+    enum ktimer_mode mode;
 
-   /* Linkage on the deferred-fire list (KTIMER_MODE_DEFERRED only) */
-   struct list_node deferred_node;
+    /* Linkage on the deferred-fire list (KTIMER_MODE_DEFERRED only) */
+    struct list_node deferred_node;
 };
 
 void ktimer_init(struct ktimer *t,

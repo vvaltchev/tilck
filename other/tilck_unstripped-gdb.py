@@ -11,11 +11,11 @@ import gdb_scripts.base_utils as bu
 # Set the build config as early as possible using the constants coming from
 # CMake (this file gets pre-processed by CMake)
 bu.set_build_config(
-   bu.BuildConfig(
-      "@CMAKE_SOURCE_DIR@",
-      int("@KRN_MAX_HANDLES@"),
-      int("@BASE_VA@", 16),
-   )
+    bu.BuildConfig(
+        "@CMAKE_SOURCE_DIR@",
+        int("@KRN_MAX_HANDLES@"),
+        int("@BASE_VA@", 16)
+    )
 )
 
 # Import the rest of our gdb_scripts
@@ -33,6 +33,6 @@ bu.init_all_custom_cmds()
 
 # Register all the regex pretty printers
 gdb.printing.register_pretty_printer(
-   gdb.current_objfile(),
-   bu.regex_pretty_printers
+    gdb.current_objfile(),
+    bu.regex_pretty_printers
 )

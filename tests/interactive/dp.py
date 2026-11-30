@@ -5,37 +5,37 @@
 # context as their runner (run_interactive_test).
 
 send_to_vm_and_find_text(r"dp{ret}", True, [
-   "TilckDebugPanel",
-   "Config",
-   "debugchecks",
+    "TilckDebugPanel",
+    "Config",
+    "debugchecks",
 ])
 
 send_to_vm_and_find_text(r"2", True, [
-   "Runtime",
-   "term_rows",
-   "hypervisor",
+    "Runtime",
+    "term_rows",
+    "hypervisor",
 ])
 
 send_to_vm_and_find_text(r"3", True, [
-   "START",
-   "END",
-   "usable physical mem",
+    "START",
+    "END",
+    "usable physical mem",
 ])
 
 send_to_vm_and_find_text(r"4", True, [
-   "Usable",
-   "Used",
-   "vaddr",
+    "Usable",
+    "Used",
+    "vaddr",
 ])
 
 send_to_vm_and_find_text(r"5", True, [
-   "pid",
-   "tty",
-   "cmdline",
+    "pid",
+    "tty",
+    "cmdline",
 ])
 
 send_to_vm_and_find_text(r"6", True, [
-   "counters",
+    "counters",
 ])
 
 send_to_vm_and_find_text(r"7", True, [])

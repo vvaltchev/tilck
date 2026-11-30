@@ -72,41 +72,41 @@
 static long
 cmd_set_filter(const char *expr)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_TRACE_SET_FILTER,
-                  (long)expr, 0L, 0L, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_TRACE_SET_FILTER,
+                   (long)expr, 0L, 0L, 0L);
 }
 
 static long
 cmd_set_enabled(int enabled)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_TRACE_SET_ENABLED,
-                  (long)enabled, 0L, 0L, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_TRACE_SET_ENABLED,
+                   (long)enabled, 0L, 0L, 0L);
 }
 
 static long
 cmd_set_task_traced(int tid, int enabled)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_TASK_SET_TRACED,
-                  (long)tid, (long)enabled, 0L, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_TASK_SET_TRACED,
+                   (long)tid, (long)enabled, 0L, 0L);
 }
 
 static long
 cmd_set_force_exp_block(int v)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_TRACE_SET_FORCE_EXP_BLOCK,
-                  (long)v, 0L, 0L, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_TRACE_SET_FORCE_EXP_BLOCK,
+                   (long)v, 0L, 0L, 0L);
 }
 
 /* ------------------------------ harness ------------------------------ */
 
 struct capture {
-   struct dp_trace_event events[MAX_CAPTURED];
-   int count;
-   int child_tid;          /* the tid we expect events from */
+    struct dp_trace_event events[MAX_CAPTURED];
+    int count;
+    int child_tid;          /* the tid we expect events from */
 };
 
 typedef void (*test_action_fn)(void *ctx);
@@ -119,9 +119,9 @@ static int n_failed;
 static void
 drain_ring(void)
 {
-   struct dp_trace_event ev;
+    struct dp_trace_event ev;
 
-   while (read(events_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { }
+    while (read(events_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { }
 }
 
 /*
@@ -141,22 +141,22 @@ drain_ring(void)
 static void
 drain_into(struct capture *cap)
 {
-   struct dp_trace_event tmp;
+    struct dp_trace_event tmp;
 
-   cap->count = 0;
+    cap->count = 0;
 
-   while (cap->count < MAX_CAPTURED) {
+    while (cap->count < MAX_CAPTURED) {
 
-      ssize_t n = read(events_fd, &tmp, sizeof(tmp));
+        ssize_t n = read(events_fd, &tmp, sizeof(tmp));
 
-      if (n != (ssize_t)sizeof(tmp))
-         break;
+        if (n != (ssize_t)sizeof(tmp))
+            break;
 
-      if (tmp.tid != cap->child_tid)
-         continue;
+        if (tmp.tid != cap->child_tid)
+            continue;
 
-      cap->events[cap->count++] = tmp;
-   }
+        cap->events[cap->count++] = tmp;
+    }
 }
 
 /*
@@ -176,96 +176,96 @@ run_traced(test_action_fn action,
            const char *filter,
            struct capture *cap)
 {
-   int ready[2], go[2];
-   pid_t cpid;
-   char b;
+    int ready[2], go[2];
+    pid_t cpid;
+    char b;
 
-   if (pipe(ready) < 0)
-      return -1;
+    if (pipe(ready) < 0)
+        return -1;
 
-   if (pipe(go) < 0) {
-      close(ready[0]);
-      close(ready[1]);
-      return -1;
-   }
+    if (pipe(go) < 0) {
+        close(ready[0]);
+        close(ready[1]);
+        return -1;
+    }
 
-   cpid = fork();
+    cpid = fork();
 
-   if (cpid < 0) {
-      close(ready[0]);
-      close(ready[1]);
-      close(go[0]);
-      close(go[1]);
-      return -1;
-   }
+    if (cpid < 0) {
+        close(ready[0]);
+        close(ready[1]);
+        close(go[0]);
+        close(go[1]);
+        return -1;
+    }
 
-   if (cpid == 0) {
+    if (cpid == 0) {
 
-      /* child */
-      close(ready[0]);
-      close(go[1]);
+        /* child */
+        close(ready[0]);
+        close(go[1]);
 
-      write(ready[1], "r", 1);    /* signal "I'm about to block" */
-      read(go[0], &b, 1);         /* wait for parent's "go" */
+        write(ready[1], "r", 1);    /* signal "I'm about to block" */
+        read(go[0], &b, 1);         /* wait for parent's "go" */
 
-      action(ctx);
-      _exit(0);
-   }
+        action(ctx);
+        _exit(0);
+    }
 
-   /* parent */
-   close(ready[1]);
-   close(go[0]);
+    /* parent */
+    close(ready[1]);
+    close(go[0]);
 
-   if (read(ready[0], &b, 1) != 1) {
-      close(ready[0]);
-      close(go[1]);
-      waitpid(cpid, NULL, 0);
-      return -1;
-   }
+    if (read(ready[0], &b, 1) != 1) {
+        close(ready[0]);
+        close(go[1]);
+        waitpid(cpid, NULL, 0);
+        return -1;
+    }
 
-   /*
-    * Child has emitted its ready byte; it's about to enter (or is
-    * already in) the blocking read on `go`. Set up tracing now.
-    * Drain anything leftover in the ring first so we only see this
-    * test's events.
-    */
-   drain_ring();
-   cap->child_tid = cpid;
+    /*
+     * Child has emitted its ready byte; it's about to enter (or is
+     * already in) the blocking read on `go`. Set up tracing now.
+     * Drain anything leftover in the ring first so we only see this
+     * test's events.
+     */
+    drain_ring();
+    cap->child_tid = cpid;
 
-   cmd_set_filter(filter);
-   cmd_set_task_traced(cpid, 1);
-   cmd_set_enabled(1);
+    cmd_set_filter(filter);
+    cmd_set_task_traced(cpid, 1);
+    cmd_set_enabled(1);
 
-   write(go[1], "g", 1);
+    write(go[1], "g", 1);
 
-   while (waitpid(cpid, NULL, 0) < 0 && errno == EINTR) { }
+    while (waitpid(cpid, NULL, 0) < 0 && errno == EINTR) { }
 
-   cmd_set_enabled(0);
-   cmd_set_task_traced(cpid, 0);
+    cmd_set_enabled(0);
+    cmd_set_task_traced(cpid, 0);
 
-   close(ready[0]);
-   close(go[1]);
+    close(ready[0]);
+    close(go[1]);
 
-   drain_into(cap);
-   return 0;
+    drain_into(cap);
+    return 0;
 }
 
 static const struct dp_trace_event *
 find_event(const struct capture *cap, int type, unsigned sys_n)
 {
-   for (int i = 0; i < cap->count; i++) {
+    for (int i = 0; i < cap->count; i++) {
 
-      const struct dp_trace_event *e = &cap->events[i];
+        const struct dp_trace_event *e = &cap->events[i];
 
-      if (e->type == type              &&
-          e->tid == cap->child_tid     &&
-          e->sys_ev.sys == sys_n)
-      {
-         return e;
-      }
-   }
+        if (e->type == type              &&
+            e->tid == cap->child_tid     &&
+            e->sys_ev.sys == sys_n)
+        {
+            return e;
+        }
+    }
 
-   return NULL;
+    return NULL;
 }
 
 /*
@@ -279,53 +279,53 @@ find_event_arg(const struct capture *cap,
                int arg_idx,
                ulong arg_value)
 {
-   for (int i = 0; i < cap->count; i++) {
+    for (int i = 0; i < cap->count; i++) {
 
-      const struct dp_trace_event *e = &cap->events[i];
+        const struct dp_trace_event *e = &cap->events[i];
 
-      if (e->type == type                           &&
-          e->tid == cap->child_tid                  &&
-          e->sys_ev.sys == sys_n                    &&
-          e->sys_ev.args[arg_idx] == arg_value)
-      {
-         return e;
-      }
-   }
+        if (e->type == type                           &&
+            e->tid == cap->child_tid                  &&
+            e->sys_ev.sys == sys_n                    &&
+            e->sys_ev.args[arg_idx] == arg_value)
+        {
+            return e;
+        }
+    }
 
-   return NULL;
+    return NULL;
 }
 
 static bool
 render_contains(const struct dp_trace_event *e, const char *needle)
 {
-   struct dp_render_ctx rctx = {0};
-   char buf[RENDER_BUF_SZ];
-   int n;
+    struct dp_render_ctx rctx = {0};
+    char buf[RENDER_BUF_SZ];
+    int n;
 
-   n = tr_render_event(e, buf, sizeof(buf), &rctx);
+    n = tr_render_event(e, buf, sizeof(buf), &rctx);
 
-   if (n <= 0)
-      return false;
+    if (n <= 0)
+        return false;
 
-   if (n >= (int)sizeof(buf))
-      n = (int)sizeof(buf) - 1;
+    if (n >= (int)sizeof(buf))
+        n = (int)sizeof(buf) - 1;
 
-   buf[n] = 0;
-   return strstr(buf, needle) != NULL;
+    buf[n] = 0;
+    return strstr(buf, needle) != NULL;
 }
 
 static void
 test_pass(const char *name)
 {
-   n_passed++;
-   printf("  [PASS] %s\n", name);
+    n_passed++;
+    printf("  [PASS] %s\n", name);
 }
 
 static void
 test_fail(const char *name, const char *reason)
 {
-   n_failed++;
-   printf("  [FAIL] %s: %s\n", name, reason);
+    n_failed++;
+    printf("  [FAIL] %s: %s\n", name, reason);
 }
 
 /* -------------------------------- tests ------------------------------ */
@@ -335,34 +335,34 @@ test_fail(const char *name, const char *reason)
 static void
 act_getpid(void *unused)
 {
-   getpid();
+    getpid();
 }
 
 static void
 test_getpid(void)
 {
-   const char *name = "getpid";
-   const struct dp_trace_event *e;
-   struct capture cap;
+    const char *name = "getpid";
+    const struct dp_trace_event *e;
+    struct capture cap;
 
-   if (run_traced(act_getpid, NULL, "getpid", &cap) < 0) {
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_getpid, NULL, "getpid", &cap) < 0) {
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   e = find_event(&cap, dp_te_sys_enter, SYS_getpid);
+    e = find_event(&cap, dp_te_sys_enter, SYS_getpid);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for SYS_getpid");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for SYS_getpid");
+        return;
+    }
 
-   if (!render_contains(e, "getpid")) {
-      test_fail(name, "render missing 'getpid'");
-      return;
-   }
+    if (!render_contains(e, "getpid")) {
+        test_fail(name, "render missing 'getpid'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -374,55 +374,55 @@ test_getpid(void)
 static void
 act_open_close(void *unused)
 {
-   int fd;
+    int fd;
 
-   fd = open("/etc/passwd", O_RDONLY | O_NONBLOCK);
+    fd = open("/etc/passwd", O_RDONLY | O_NONBLOCK);
 
-   if (fd >= 0)
-      close(fd);
+    if (fd >= 0)
+        close(fd);
 }
 
 static void
 test_open_close(void)
 {
-   const char *name = "open+close";
-   const struct dp_trace_event *e;
-   struct capture cap;
+    const char *name = "open+close";
+    const struct dp_trace_event *e;
+    struct capture cap;
 
-   if (run_traced(act_open_close, NULL, "open,openat,close", &cap) < 0) {
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_open_close, NULL, "open,openat,close", &cap) < 0) {
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   e = NULL;
+    e = NULL;
 #ifdef SYS_open
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_open);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_open);
 #endif
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_openat);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_openat);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for open/openat");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for open/openat");
+        return;
+    }
 
-   if (!render_contains(e, "/etc/passwd")) {
-      test_fail(name, "open render missing '/etc/passwd'");
-      return;
-   }
+    if (!render_contains(e, "/etc/passwd")) {
+        test_fail(name, "open render missing '/etc/passwd'");
+        return;
+    }
 
-   if (!render_contains(e, "O_NONBLOCK")) {
-      test_fail(name, "open render missing 'O_NONBLOCK'");
-      return;
-   }
+    if (!render_contains(e, "O_NONBLOCK")) {
+        test_fail(name, "open render missing 'O_NONBLOCK'");
+        return;
+    }
 
-   if (!find_event(&cap, dp_te_sys_enter, SYS_close)) {
-      test_fail(name, "no sys_enter for SYS_close");
-      return;
-   }
+    if (!find_event(&cap, dp_te_sys_enter, SYS_close)) {
+        test_fail(name, "no sys_enter for SYS_close");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 03. read — ptype_buffer with helper "count". */
@@ -430,49 +430,49 @@ test_open_close(void)
 static void
 act_read(void *ctx)
 {
-   int fd = *(int *)ctx;
-   char buf[READ_BUF_SZ];
+    int fd = *(int *)ctx;
+    char buf[READ_BUF_SZ];
 
-   read(fd, buf, sizeof(buf));
+    read(fd, buf, sizeof(buf));
 }
 
 static void
 test_read(void)
 {
-   const char *name = "read";
-   const struct dp_trace_event *e;
-   struct capture cap;
-   int fd;
+    const char *name = "read";
+    const struct dp_trace_event *e;
+    struct capture cap;
+    int fd;
 
-   fd = open("/etc/passwd", O_RDONLY);
+    fd = open("/etc/passwd", O_RDONLY);
 
-   if (fd < 0) {
-      test_fail(name, "setup: open failed");
-      return;
-   }
+    if (fd < 0) {
+        test_fail(name, "setup: open failed");
+        return;
+    }
 
-   if (run_traced(act_read, &fd, "read", &cap) < 0) {
-      close(fd);
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_read, &fd, "read", &cap) < 0) {
+        close(fd);
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   close(fd);
+    close(fd);
 
-   /*
-    * Filter is "read", so the child's sync-pipe read MAY also emit a
-    * sys_exit event (no enter, since tracing wasn't on at the sync
-    * read's start). Disambiguate by buffer size — sync read is 1 byte,
-    * action read is READ_BUF_SZ.
-    */
-   e = find_event_arg(&cap, dp_te_sys_enter, SYS_read, 2, READ_BUF_SZ);
+    /*
+     * Filter is "read", so the child's sync-pipe read MAY also emit a
+     * sys_exit event (no enter, since tracing wasn't on at the sync
+     * read's start). Disambiguate by buffer size — sync read is 1 byte,
+     * action read is READ_BUF_SZ.
+     */
+    e = find_event_arg(&cap, dp_te_sys_enter, SYS_read, 2, READ_BUF_SZ);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for SYS_read (count=64)");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for SYS_read (count=64)");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 04. write — ptype_buffer in IN direction. */
@@ -480,39 +480,39 @@ test_read(void)
 static void
 act_write(void *ctx)
 {
-   int fd = *(int *)ctx;
+    int fd = *(int *)ctx;
 
-   write(fd, "hello", 5);
+    write(fd, "hello", 5);
 }
 
 static void
 test_write(void)
 {
-   const char *name = "write";
-   struct capture cap;
-   int pipefd[2];
+    const char *name = "write";
+    struct capture cap;
+    int pipefd[2];
 
-   if (pipe(pipefd) < 0) {
-      test_fail(name, "setup: pipe failed");
-      return;
-   }
+    if (pipe(pipefd) < 0) {
+        test_fail(name, "setup: pipe failed");
+        return;
+    }
 
-   if (run_traced(act_write, &pipefd[1], "write", &cap) < 0) {
-      close(pipefd[0]);
-      close(pipefd[1]);
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_write, &pipefd[1], "write", &cap) < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   close(pipefd[0]);
-   close(pipefd[1]);
+    close(pipefd[0]);
+    close(pipefd[1]);
 
-   if (!find_event(&cap, dp_te_sys_enter, SYS_write)) {
-      test_fail(name, "no sys_enter for SYS_write");
-      return;
-   }
+    if (!find_event(&cap, dp_te_sys_enter, SYS_write)) {
+        test_fail(name, "no sys_enter for SYS_write");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -523,53 +523,53 @@ test_write(void)
 static void
 act_fcntl_getfl(void *ctx)
 {
-   int fd = *(int *)ctx;
+    int fd = *(int *)ctx;
 
-   fcntl(fd, F_GETFL);
+    fcntl(fd, F_GETFL);
 }
 
 static void
 test_fcntl_getfl(void)
 {
-   const char *name = "fcntl_getfl";
-   const struct dp_trace_event *e;
-   struct capture cap;
-   int fd;
+    const char *name = "fcntl_getfl";
+    const struct dp_trace_event *e;
+    struct capture cap;
+    int fd;
 
-   fd = open("/etc/passwd", O_RDONLY);
+    fd = open("/etc/passwd", O_RDONLY);
 
-   if (fd < 0) {
-      test_fail(name, "setup: open failed");
-      return;
-   }
+    if (fd < 0) {
+        test_fail(name, "setup: open failed");
+        return;
+    }
 
-   if (run_traced(act_fcntl_getfl, &fd, "fcntl,fcntl64", &cap) < 0) {
-      close(fd);
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_fcntl_getfl, &fd, "fcntl,fcntl64", &cap) < 0) {
+        close(fd);
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   close(fd);
+    close(fd);
 
-   e = NULL;
+    e = NULL;
 #ifdef SYS_fcntl64
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_fcntl64);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_fcntl64);
 #endif
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_fcntl);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_fcntl);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for fcntl/fcntl64");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for fcntl/fcntl64");
+        return;
+    }
 
-   if (!render_contains(e, "F_GETFL")) {
-      test_fail(name, "render missing 'F_GETFL'");
-      return;
-   }
+    if (!render_contains(e, "F_GETFL")) {
+        test_fail(name, "render missing 'F_GETFL'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 06. fcntl F_SETFL — symbolic O_NONBLOCK render via ptype_fcntl_arg. */
@@ -577,58 +577,58 @@ test_fcntl_getfl(void)
 static void
 act_fcntl_setfl(void *ctx)
 {
-   int fd = *(int *)ctx;
+    int fd = *(int *)ctx;
 
-   fcntl(fd, F_SETFL, O_NONBLOCK);
+    fcntl(fd, F_SETFL, O_NONBLOCK);
 }
 
 static void
 test_fcntl_setfl(void)
 {
-   const char *name = "fcntl_setfl";
-   const struct dp_trace_event *e;
-   struct capture cap;
-   int pipefd[2];
+    const char *name = "fcntl_setfl";
+    const struct dp_trace_event *e;
+    struct capture cap;
+    int pipefd[2];
 
-   if (pipe(pipefd) < 0) {
-      test_fail(name, "setup: pipe failed");
-      return;
-   }
+    if (pipe(pipefd) < 0) {
+        test_fail(name, "setup: pipe failed");
+        return;
+    }
 
-   if (run_traced(act_fcntl_setfl, &pipefd[0], "fcntl,fcntl64", &cap) < 0) {
-      close(pipefd[0]);
-      close(pipefd[1]);
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_fcntl_setfl, &pipefd[0], "fcntl,fcntl64", &cap) < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   close(pipefd[0]);
-   close(pipefd[1]);
+    close(pipefd[0]);
+    close(pipefd[1]);
 
-   e = NULL;
+    e = NULL;
 #ifdef SYS_fcntl64
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_fcntl64);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_fcntl64);
 #endif
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_fcntl);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_fcntl);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for fcntl/fcntl64");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for fcntl/fcntl64");
+        return;
+    }
 
-   if (!render_contains(e, "F_SETFL")) {
-      test_fail(name, "render missing 'F_SETFL'");
-      return;
-   }
+    if (!render_contains(e, "F_SETFL")) {
+        test_fail(name, "render missing 'F_SETFL'");
+        return;
+    }
 
-   if (!render_contains(e, "O_NONBLOCK")) {
-      test_fail(name, "render missing 'O_NONBLOCK'");
-      return;
-   }
+    if (!render_contains(e, "O_NONBLOCK")) {
+        test_fail(name, "render missing 'O_NONBLOCK'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 07. lseek — ptype_whence symbolic (SEEK_END). */
@@ -636,53 +636,53 @@ test_fcntl_setfl(void)
 static void
 act_lseek(void *ctx)
 {
-   int fd = *(int *)ctx;
+    int fd = *(int *)ctx;
 
-   lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_END);
 }
 
 static void
 test_lseek(void)
 {
-   const char *name = "lseek";
-   const struct dp_trace_event *e;
-   struct capture cap;
-   int fd;
+    const char *name = "lseek";
+    const struct dp_trace_event *e;
+    struct capture cap;
+    int fd;
 
-   fd = open("/etc/passwd", O_RDONLY);
+    fd = open("/etc/passwd", O_RDONLY);
 
-   if (fd < 0) {
-      test_fail(name, "setup: open failed");
-      return;
-   }
+    if (fd < 0) {
+        test_fail(name, "setup: open failed");
+        return;
+    }
 
-   if (run_traced(act_lseek, &fd, "lseek,llseek", &cap) < 0) {
-      close(fd);
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_lseek, &fd, "lseek,llseek", &cap) < 0) {
+        close(fd);
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   close(fd);
+    close(fd);
 
-   e = NULL;
+    e = NULL;
 #ifdef SYS__llseek
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS__llseek);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS__llseek);
 #endif
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_lseek);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_lseek);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for lseek/_llseek");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for lseek/_llseek");
+        return;
+    }
 
-   if (!render_contains(e, "SEEK_END")) {
-      test_fail(name, "render missing 'SEEK_END'");
-      return;
-   }
+    if (!render_contains(e, "SEEK_END")) {
+        test_fail(name, "render missing 'SEEK_END'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 08. mmap — bitmask render of prot + flags. */
@@ -690,51 +690,51 @@ test_lseek(void)
 static void
 act_mmap(void *unused)
 {
-   void *p;
+    void *p;
 
-   p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
-            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
-   if (p != MAP_FAILED)
-      munmap(p, 4096);
+    if (p != MAP_FAILED)
+        munmap(p, 4096);
 }
 
 static void
 test_mmap(void)
 {
-   const char *name = "mmap";
-   const struct dp_trace_event *e;
-   struct capture cap;
+    const char *name = "mmap";
+    const struct dp_trace_event *e;
+    struct capture cap;
 
-   if (run_traced(act_mmap, NULL, "mmap*", &cap) < 0) {
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_mmap, NULL, "mmap*", &cap) < 0) {
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   e = NULL;
+    e = NULL;
 #ifdef SYS_mmap2
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_mmap2);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_mmap2);
 #endif
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_mmap);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_mmap);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for mmap/mmap2");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for mmap/mmap2");
+        return;
+    }
 
-   if (!render_contains(e, "PROT_READ")) {
-      test_fail(name, "render missing 'PROT_READ'");
-      return;
-   }
+    if (!render_contains(e, "PROT_READ")) {
+        test_fail(name, "render missing 'PROT_READ'");
+        return;
+    }
 
-   if (!render_contains(e, "MAP_PRIVATE")) {
-      test_fail(name, "render missing 'MAP_PRIVATE'");
-      return;
-   }
+    if (!render_contains(e, "MAP_PRIVATE")) {
+        test_fail(name, "render missing 'MAP_PRIVATE'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 09. munmap — addr + length. */
@@ -742,38 +742,38 @@ test_mmap(void)
 static void
 act_munmap(void *ctx)
 {
-   void *p = *(void **)ctx;
+    void *p = *(void **)ctx;
 
-   munmap(p, 4096);
+    munmap(p, 4096);
 }
 
 static void
 test_munmap(void)
 {
-   const char *name = "munmap";
-   struct capture cap;
-   void *p;
+    const char *name = "munmap";
+    struct capture cap;
+    void *p;
 
-   p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
-            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 
-   if (p == MAP_FAILED) {
-      test_fail(name, "setup: mmap failed");
-      return;
-   }
+    if (p == MAP_FAILED) {
+        test_fail(name, "setup: mmap failed");
+        return;
+    }
 
-   if (run_traced(act_munmap, &p, "munmap", &cap) < 0) {
-      munmap(p, 4096);
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_munmap, &p, "munmap", &cap) < 0) {
+        munmap(p, 4096);
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   if (!find_event(&cap, dp_te_sys_enter, SYS_munmap)) {
-      test_fail(name, "no sys_enter for SYS_munmap");
-      return;
-   }
+    if (!find_event(&cap, dp_te_sys_enter, SYS_munmap)) {
+        test_fail(name, "no sys_enter for SYS_munmap");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 10. ioctl TIOCGWINSZ — ptype_ioctl_argp context-dispatch via cmd. */
@@ -781,36 +781,36 @@ test_munmap(void)
 static void
 act_ioctl_winsize(void *unused)
 {
-   struct winsize ws;
+    struct winsize ws;
 
-   ioctl(STDIN_FILENO, TIOCGWINSZ, &ws);
+    ioctl(STDIN_FILENO, TIOCGWINSZ, &ws);
 }
 
 static void
 test_ioctl_tiocgwinsz(void)
 {
-   const char *name = "ioctl_tiocgwinsz";
-   const struct dp_trace_event *e;
-   struct capture cap;
+    const char *name = "ioctl_tiocgwinsz";
+    const struct dp_trace_event *e;
+    struct capture cap;
 
-   if (run_traced(act_ioctl_winsize, NULL, "ioctl", &cap) < 0) {
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_ioctl_winsize, NULL, "ioctl", &cap) < 0) {
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   e = find_event(&cap, dp_te_sys_enter, SYS_ioctl);
+    e = find_event(&cap, dp_te_sys_enter, SYS_ioctl);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for SYS_ioctl");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for SYS_ioctl");
+        return;
+    }
 
-   if (!render_contains(e, "TIOCGWINSZ")) {
-      test_fail(name, "render missing 'TIOCGWINSZ'");
-      return;
-   }
+    if (!render_contains(e, "TIOCGWINSZ")) {
+        test_fail(name, "render missing 'TIOCGWINSZ'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 11. kill(getpid(), SIGCONT) — ptype_signum render. */
@@ -818,34 +818,34 @@ test_ioctl_tiocgwinsz(void)
 static void
 act_kill_self(void *unused)
 {
-   kill(getpid(), SIGCONT);
+    kill(getpid(), SIGCONT);
 }
 
 static void
 test_kill_self(void)
 {
-   const char *name = "kill_self_sigcont";
-   const struct dp_trace_event *e;
-   struct capture cap;
+    const char *name = "kill_self_sigcont";
+    const struct dp_trace_event *e;
+    struct capture cap;
 
-   if (run_traced(act_kill_self, NULL, "kill", &cap) < 0) {
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_kill_self, NULL, "kill", &cap) < 0) {
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   e = find_event(&cap, dp_te_sys_enter, SYS_kill);
+    e = find_event(&cap, dp_te_sys_enter, SYS_kill);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for SYS_kill");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for SYS_kill");
+        return;
+    }
 
-   if (!render_contains(e, "SIGCONT")) {
-      test_fail(name, "render missing 'SIGCONT'");
-      return;
-   }
+    if (!render_contains(e, "SIGCONT")) {
+        test_fail(name, "render missing 'SIGCONT'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 12. rt_sigprocmask — ptype_sigprocmask_how symbolic. */
@@ -853,46 +853,46 @@ test_kill_self(void)
 static void
 act_rt_sigprocmask(void *unused)
 {
-   /*
-    * Direct syscall — libc may wrap rt_sigprocmask in ways that vary
-    * across versions; the raw syscall keeps the test predictable.
-    */
-   syscall(SYS_rt_sigprocmask, SIG_BLOCK, NULL, NULL, sizeof(sigset_t));
+    /*
+     * Direct syscall — libc may wrap rt_sigprocmask in ways that vary
+     * across versions; the raw syscall keeps the test predictable.
+     */
+    syscall(SYS_rt_sigprocmask, SIG_BLOCK, NULL, NULL, sizeof(sigset_t));
 }
 
 static void
 test_rt_sigprocmask(void)
 {
-   const char *name = "rt_sigprocmask";
-   const struct dp_trace_event *e;
-   struct capture cap;
+    const char *name = "rt_sigprocmask";
+    const struct dp_trace_event *e;
+    struct capture cap;
 
-   if (run_traced(act_rt_sigprocmask, NULL,
-                  "rt_sigprocmask,sigprocmask", &cap) < 0)
-   {
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_rt_sigprocmask, NULL,
+                   "rt_sigprocmask,sigprocmask", &cap) < 0)
+    {
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   e = NULL;
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_rt_sigprocmask);
+    e = NULL;
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_rt_sigprocmask);
 #ifdef SYS_sigprocmask
-   if (!e)
-      e = find_event(&cap, dp_te_sys_enter, SYS_sigprocmask);
+    if (!e)
+        e = find_event(&cap, dp_te_sys_enter, SYS_sigprocmask);
 #endif
 
-   if (!e) {
-      test_fail(name, "no sys_enter for rt_sigprocmask/sigprocmask");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for rt_sigprocmask/sigprocmask");
+        return;
+    }
 
-   if (!render_contains(e, "SIG_BLOCK")) {
-      test_fail(name, "render missing 'SIG_BLOCK'");
-      return;
-   }
+    if (!render_contains(e, "SIG_BLOCK")) {
+        test_fail(name, "render missing 'SIG_BLOCK'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 13. poll — pollfd struct + nfds + timeout. */
@@ -900,50 +900,50 @@ test_rt_sigprocmask(void)
 static void
 act_poll(void *ctx)
 {
-   int fd = *(int *)ctx;
-   struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    int fd = *(int *)ctx;
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
 
-   poll(&pfd, 1, 0);
+    poll(&pfd, 1, 0);
 }
 
 static void
 test_poll(void)
 {
-   const char *name = "poll";
-   struct capture cap;
-   int pipefd[2];
+    const char *name = "poll";
+    struct capture cap;
+    int pipefd[2];
 
-   if (pipe(pipefd) < 0) {
-      test_fail(name, "setup: pipe failed");
-      return;
-   }
+    if (pipe(pipefd) < 0) {
+        test_fail(name, "setup: pipe failed");
+        return;
+    }
 
-   if (run_traced(act_poll, &pipefd[0], "poll,ppoll", &cap) < 0) {
-      close(pipefd[0]);
-      close(pipefd[1]);
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_poll, &pipefd[0], "poll,ppoll", &cap) < 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   close(pipefd[0]);
-   close(pipefd[1]);
+    close(pipefd[0]);
+    close(pipefd[1]);
 
-   {
-      const struct dp_trace_event *e = NULL;
+    {
+        const struct dp_trace_event *e = NULL;
 #ifdef SYS_poll
-      if (!e)
-         e = find_event(&cap, dp_te_sys_enter, SYS_poll);
+        if (!e)
+            e = find_event(&cap, dp_te_sys_enter, SYS_poll);
 #endif
-      if (!e)
-         e = find_event(&cap, dp_te_sys_enter, SYS_ppoll);
+        if (!e)
+            e = find_event(&cap, dp_te_sys_enter, SYS_ppoll);
 
-      if (!e) {
-         test_fail(name, "no sys_enter for poll/ppoll");
-         return;
-      }
-   }
+        if (!e) {
+            test_fail(name, "no sys_enter for poll/ppoll");
+            return;
+        }
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 14. chdir — ptype_path render. */
@@ -951,34 +951,34 @@ test_poll(void)
 static void
 act_chdir(void *unused)
 {
-   chdir("/etc");
+    chdir("/etc");
 }
 
 static void
 test_chdir(void)
 {
-   const char *name = "chdir";
-   const struct dp_trace_event *e;
-   struct capture cap;
+    const char *name = "chdir";
+    const struct dp_trace_event *e;
+    struct capture cap;
 
-   if (run_traced(act_chdir, NULL, "chdir", &cap) < 0) {
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_chdir, NULL, "chdir", &cap) < 0) {
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   e = find_event(&cap, dp_te_sys_enter, SYS_chdir);
+    e = find_event(&cap, dp_te_sys_enter, SYS_chdir);
 
-   if (!e) {
-      test_fail(name, "no sys_enter for SYS_chdir");
-      return;
-   }
+    if (!e) {
+        test_fail(name, "no sys_enter for SYS_chdir");
+        return;
+    }
 
-   if (!render_contains(e, "/etc")) {
-      test_fail(name, "render missing '/etc'");
-      return;
-   }
+    if (!render_contains(e, "/etc")) {
+        test_fail(name, "render missing '/etc'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 15. dup2 — fd pair (oldfd, newfd). */
@@ -986,51 +986,51 @@ test_chdir(void)
 static void
 act_dup2(void *ctx)
 {
-   int fd = *(int *)ctx;
-   int n = dup2(fd, 7);
+    int fd = *(int *)ctx;
+    int n = dup2(fd, 7);
 
-   if (n >= 0 && n != fd)
-      close(n);
+    if (n >= 0 && n != fd)
+        close(n);
 }
 
 static void
 test_dup2(void)
 {
-   const char *name = "dup2";
-   struct capture cap;
-   int fd;
+    const char *name = "dup2";
+    struct capture cap;
+    int fd;
 
-   fd = open("/etc/passwd", O_RDONLY);
+    fd = open("/etc/passwd", O_RDONLY);
 
-   if (fd < 0) {
-      test_fail(name, "setup: open failed");
-      return;
-   }
+    if (fd < 0) {
+        test_fail(name, "setup: open failed");
+        return;
+    }
 
-   if (run_traced(act_dup2, &fd, "dup2,dup3", &cap) < 0) {
-      close(fd);
-      test_fail(name, "harness failed");
-      return;
-   }
+    if (run_traced(act_dup2, &fd, "dup2,dup3", &cap) < 0) {
+        close(fd);
+        test_fail(name, "harness failed");
+        return;
+    }
 
-   close(fd);
+    close(fd);
 
-   {
-      const struct dp_trace_event *e = NULL;
+    {
+        const struct dp_trace_event *e = NULL;
 #ifdef SYS_dup2
-      if (!e)
-         e = find_event(&cap, dp_te_sys_enter, SYS_dup2);
+        if (!e)
+            e = find_event(&cap, dp_te_sys_enter, SYS_dup2);
 #endif
-      if (!e)
-         e = find_event(&cap, dp_te_sys_enter, SYS_dup3);
+        if (!e)
+            e = find_event(&cap, dp_te_sys_enter, SYS_dup3);
 
-      if (!e) {
-         test_fail(name, "no sys_enter for dup2/dup3");
-         return;
-      }
-   }
+        if (!e) {
+            test_fail(name, "no sys_enter for dup2/dup3");
+            return;
+        }
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* ----------------------------- driver -------------------------------- */
@@ -1038,50 +1038,50 @@ test_dup2(void)
 int
 tr_run_tier1_tests(void)
 {
-   if (tr_meta_init() < 0) {
-      fprintf(stderr, "tracer --test: tr_meta_init failed\n");
-      return 2;
-   }
+    if (tr_meta_init() < 0) {
+        fprintf(stderr, "tracer --test: tr_meta_init failed\n");
+        return 2;
+    }
 
-   events_fd = open(EVENTS_PATH, O_RDONLY | O_NONBLOCK);
+    events_fd = open(EVENTS_PATH, O_RDONLY | O_NONBLOCK);
 
-   if (events_fd < 0) {
-      fprintf(stderr,
-              "tracer --test: open %s failed (errno=%d)\n",
-              EVENTS_PATH, errno);
-      return 2;
-   }
+    if (events_fd < 0) {
+        fprintf(stderr,
+                "tracer --test: open %s failed (errno=%d)\n",
+                EVENTS_PATH, errno);
+        return 2;
+    }
 
-   /*
-    * Force ENTER+EXIT for every traced syscall. By default the kernel
-    * may suppress the ENTER event for non-blocking syscalls. ENTER
-    * carries the IN-direction param previews we want to assert on, so
-    * the test pipeline insists on both halves.
-    */
-   cmd_set_force_exp_block(1);
+    /*
+     * Force ENTER+EXIT for every traced syscall. By default the kernel
+     * may suppress the ENTER event for non-blocking syscalls. ENTER
+     * carries the IN-direction param previews we want to assert on, so
+     * the test pipeline insists on both halves.
+     */
+    cmd_set_force_exp_block(1);
 
-   printf("tracer --test: Tier 1 (live syscalls)\n");
+    printf("tracer --test: Tier 1 (live syscalls)\n");
 
-   test_getpid();
-   test_open_close();
-   test_read();
-   test_write();
-   test_fcntl_getfl();
-   test_fcntl_setfl();
-   test_lseek();
-   test_mmap();
-   test_munmap();
-   test_ioctl_tiocgwinsz();
-   test_kill_self();
-   test_rt_sigprocmask();
-   test_poll();
-   test_chdir();
-   test_dup2();
+    test_getpid();
+    test_open_close();
+    test_read();
+    test_write();
+    test_fcntl_getfl();
+    test_fcntl_setfl();
+    test_lseek();
+    test_mmap();
+    test_munmap();
+    test_ioctl_tiocgwinsz();
+    test_kill_self();
+    test_rt_sigprocmask();
+    test_poll();
+    test_chdir();
+    test_dup2();
 
-   cmd_set_force_exp_block(0);
-   close(events_fd);
-   events_fd = -1;
+    cmd_set_force_exp_block(0);
+    close(events_fd);
+    events_fd = -1;
 
-   printf("\n%d/%d PASS\n", n_passed, n_passed + n_failed);
-   return n_failed == 0 ? 0 : 1;
+    printf("\n%d/%d PASS\n", n_passed, n_passed + n_failed);
+    return n_failed == 0 ? 0 : 1;
 }

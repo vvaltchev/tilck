@@ -61,32 +61,32 @@
 
 #if __riscv_xlen == 32
 
-   /* Size of region mapped by a page global directory */
-   #define PGDIR_SHIFT     22
-   #define PGDIR_SIZE      (1UL << PGDIR_SHIFT)
+    /* Size of region mapped by a page global directory */
+    #define PGDIR_SHIFT     22
+    #define PGDIR_SIZE      (1UL << PGDIR_SHIFT)
 
-   #define L0_PAGE_SHIFT   PAGE_SHIFT
-   #define L1_PAGE_SHIFT   PGDIR_SHIFT
-   #define L1_PAGE_SIZE    PGDIR_SIZE
-   #define RV_PAGE_LEVEL   1
+    #define L0_PAGE_SHIFT   PAGE_SHIFT
+    #define L1_PAGE_SHIFT   PGDIR_SHIFT
+    #define L1_PAGE_SIZE    PGDIR_SIZE
+    #define RV_PAGE_LEVEL   1
 
 #else
 
-   #define PGDIR_SHIFT     30
+    #define PGDIR_SHIFT     30
 
-   /* Size of region mapped by a page global directory */
-   #define PGDIR_SIZE      (1UL << PGDIR_SHIFT)
-   #define PMD_SHIFT       21
+    /* Size of region mapped by a page global directory */
+    #define PGDIR_SIZE      (1UL << PGDIR_SHIFT)
+    #define PMD_SHIFT       21
 
-   /* Size of region mapped by a page middle directory */
-   #define PMD_SIZE        (1UL << PMD_SHIFT)
+    /* Size of region mapped by a page middle directory */
+    #define PMD_SIZE        (1UL << PMD_SHIFT)
 
-   #define L0_PAGE_SHIFT   PAGE_SHIFT
-   #define L1_PAGE_SHIFT   PMD_SHIFT
-   #define L1_PAGE_SIZE    PMD_SIZE
-   #define L2_PAGE_SHIFT   PGDIR_SHIFT
-   #define L2_PAGE_SIZE    PGDIR_SIZE
-   #define RV_PAGE_LEVEL   2
+    #define L0_PAGE_SHIFT   PAGE_SHIFT
+    #define L1_PAGE_SHIFT   PMD_SHIFT
+    #define L1_PAGE_SIZE    PMD_SIZE
+    #define L2_PAGE_SHIFT   PGDIR_SHIFT
+    #define L2_PAGE_SIZE    PGDIR_SIZE
+    #define RV_PAGE_LEVEL   2
 
 #endif
 
@@ -107,10 +107,10 @@
 #define PTE_SHIFT(level)         (PAGE_SHIFT + (9*(level)))
 
 #define PTE_INDEX(level, vaddr)  \
-   ((((ulong)(vaddr)) >> PTE_SHIFT(level)) & (PTRS_PER_PT - 1))
+    ((((ulong)(vaddr)) >> PTE_SHIFT(level)) & (PTRS_PER_PT - 1))
 
 #define MAKE_BIG_PAGE(paddr) \
-   (_PAGE_BASE | _PAGE_WRITE | _PAGE_GLOBAL | (PFN(paddr) << _PAGE_PFN_SHIFT))
+    (_PAGE_BASE | _PAGE_WRITE | _PAGE_GLOBAL | (PFN(paddr) << _PAGE_PFN_SHIFT))
 
 #define BASE_VADDR_PD_IDX                (USERMODE_VADDR_END >> PGDIR_SHIFT)
 
@@ -124,31 +124,31 @@
  */
 union riscv_page {
 
-   struct {
-      ulong present : 1;
-      ulong rd : 1;
-      ulong wr : 1;
-      ulong ex : 1;
-      ulong usr : 1;
-      ulong global : 1;
-      ulong access : 1;
-      ulong dirty : 1;
-      ulong reserved : 2;
+    struct {
+        ulong present : 1;
+        ulong rd : 1;
+        ulong wr : 1;
+        ulong ex : 1;
+        ulong usr : 1;
+        ulong global : 1;
+        ulong access : 1;
+        ulong dirty : 1;
+        ulong reserved : 2;
 #if __riscv_xlen == 64
-      ulong pfn : 44;
-      ulong custom : 10;
+        ulong pfn : 44;
+        ulong custom : 10;
 #else
-      ulong pfn : 22;
-      ulong custom : 0;
+        ulong pfn : 22;
+        ulong custom : 0;
 #endif
-   };
+    };
 
-   ulong raw;
+    ulong raw;
 };
 
 // A page table
 struct riscv_page_table {
-   union riscv_page entries[PTRS_PER_PT];
+    union riscv_page entries[PTRS_PER_PT];
 };
 
 STATIC_ASSERT(sizeof(struct riscv_page_table) == PAGE_DIR_SIZE);

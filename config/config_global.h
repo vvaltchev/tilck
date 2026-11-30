@@ -21,6 +21,8 @@
 #define VER_PATCH_STR          "@tilck_VERSION_PATCH@"
 
 #define ARCH_GCC_TC            "@ARCH_GCC_TC@"
+#define GCC_TC_VER_MAJOR       @GCC_TC_VER_MAJOR@
+#define GCC_TC_VER_MINOR       @GCC_TC_VER_MINOR@
 #define PROJ_BUILD_DIR         "@CMAKE_BINARY_DIR@"
 #define BUILDTYPE_STR          "@CMAKE_BUILD_TYPE@"
 
@@ -43,35 +45,35 @@
 /* ----------- Convenience defines ------------ */
 
 #if DEBUG_CHECKS
-   #ifdef NDEBUG
-      #undef NDEBUG
-   #endif
+    #ifdef NDEBUG
+        #undef NDEBUG
+    #endif
 #endif
 
 #ifdef KERNEL_TEST
-   #define KERNEL_TEST_INT 1
+    #define KERNEL_TEST_INT 1
 #else
-   #define KERNEL_TEST_INT 0
+    #define KERNEL_TEST_INT 0
 #endif
 
 #ifdef TILCK_RELEASE_BUILD
-   #define IS_RELEASE_BUILD 1
+    #define IS_RELEASE_BUILD 1
 #else
-   #define IS_RELEASE_BUILD 0
+    #define IS_RELEASE_BUILD 0
 #endif
 
 /* ----------- Derived constants ----------- */
 
 #if defined(TESTING) || defined(KERNEL_TEST)
 
-   extern void *base_va;
+    extern void *base_va;
 
-   /* For the unit tests, we need to override the following defines */
-   #undef BASE_VA
-   #undef LINEAR_MAPPING_MB
+    /* For the unit tests, we need to override the following defines */
+    #undef BASE_VA
+    #undef LINEAR_MAPPING_MB
 
-   #define BASE_VA                    ((ulong)base_va)
-   #define LINEAR_MAPPING_MB          (128u)
+    #define BASE_VA                    ((ulong)base_va)
+    #define LINEAR_MAPPING_MB          (128u)
 
 #endif
 

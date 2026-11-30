@@ -151,12 +151,12 @@ PyPI dependency with its own asyncio machinery, for four commands.
 
 ```python
 class QmpClient:
-   def __init__(self, timeout):       # mkdtemp, bind, listen
-   qemu_arg -> "unix:<path>"          # what to put after -qmp
-   def accept(self):                  # accept, greeting, qmp_capabilities;
-                                      # returns the greeting's version dict
-   def cmd(self, name, **args):       # -> the "return" value
-   def close(self):                   # close sockets, rmtree the dir
+    def __init__(self, timeout):       # mkdtemp, bind, listen
+    qemu_arg -> "unix:<path>"          # what to put after -qmp
+    def accept(self):                  # accept, greeting, qmp_capabilities;
+                                       # returns the greeting's version dict
+    def cmd(self, name, **args):       # -> the "return" value
+    def close(self):                   # close sockets, rmtree the dir
 ```
 
 Framing: replies and events are JSON objects on a byte stream. Use
@@ -198,26 +198,26 @@ KEY_HOLD_TIME_MS = 20       # explicit; QEMU's own default is 10
 KEY_BURST_MAX    = 128      # queue holds 1024 entries, 4 per key
 
 def vm_send_keys(key_lists):
-   for chunk in chunks(key_lists, KEY_BURST_MAX):
-      for keys in chunk:
-         g_qmp.cmd("send-key",
-                   keys = [{"type": "qcode", "data": k} for k in keys],
-                   **{"hold-time": KEY_HOLD_TIME_MS})
-      time.sleep(len(chunk) * 2 * KEY_HOLD_TIME_MS / 1000.0)
+    for chunk in chunks(key_lists, KEY_BURST_MAX):
+        for keys in chunk:
+            g_qmp.cmd("send-key",
+                      keys = [{"type": "qcode", "data": k} for k in keys],
+                      **{"hold-time": KEY_HOLD_TIME_MS})
+        time.sleep(len(chunk) * 2 * KEY_HOLD_TIME_MS / 1000.0)
 
 def send_string_to_vm(s):
-   vm_send_keys(qemu.keys_for_string(s))
+    vm_send_keys(qemu.keys_for_string(s))
 
 def vm_take_screenshot():
-   path = os.path.join(TMP_DIR, "s{:03}.ppm".format(g_next_screenshot))
-   g_qmp.cmd("screendump", filename = path)   # returns after the write
-   ...
+    path = os.path.join(TMP_DIR, "s{:03}.ppm".format(g_next_screenshot))
+    g_qmp.cmd("screendump", filename = path)   # returns after the write
+    ...
 
 def qemu_serial_pty():
-   for c in g_qmp.cmd("query-chardev"):
-      if c["label"] == "serial0" and c["filename"].startswith("pty:"):
-         return c["filename"][len("pty:"):]
-   raise ...
+    for c in g_qmp.cmd("query-chardev"):
+        if c["label"] == "serial0" and c["filename"].startswith("pty:"):
+            return c["filename"][len("pty:"):]
+    raise ...
 ```
 
 Pacing model. Today the guest's typing rhythm is a side effect of

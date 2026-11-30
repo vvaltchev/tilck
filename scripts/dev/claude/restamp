@@ -26,28 +26,28 @@ TILCK_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 
 # The pkgmgr's own Ruby, wherever the layout says packages live.
 find_ruby() {
-   local pkgs
-   pkgs=$("$TILCK_ROOT/scripts/build_toolchain" --print-layout 2>/dev/null |
-          sed -n 's/^PKGS_HOST_DISTRO=//p' | tail -1)
-   local r
-   for r in "$pkgs"/ruby/*/bin/ruby; do
-      [ -x "$r" ] && { echo "$r"; return 0; }
-   done
-   # ...and the system's, when the bootstrap decided it was good
-   # enough to run the package manager with. This tool has to work
-   # wherever the package manager does.
-   if command -v ruby > /dev/null; then
-      command -v ruby
-      return 0
-   fi
+    local pkgs
+    pkgs=$("$TILCK_ROOT/scripts/build_toolchain" --print-layout 2>/dev/null |
+           sed -n 's/^PKGS_HOST_DISTRO=//p' | tail -1)
+    local r
+    for r in "$pkgs"/ruby/*/bin/ruby; do
+        [ -x "$r" ] && { echo "$r"; return 0; }
+    done
+    # ...and the system's, when the bootstrap decided it was good
+    # enough to run the package manager with. This tool has to work
+    # wherever the package manager does.
+    if command -v ruby > /dev/null; then
+        command -v ruby
+        return 0
+    fi
 
-   echo "restamp: no ruby under $pkgs and none on PATH" >&2
-   return 1
+    echo "restamp: no ruby under $pkgs and none on PATH" >&2
+    return 1
 }
 
 run_ruby() {
-   local mode="$1" filter="${2:-}"
-   MODE="$mode" FILTER="$filter" ROOT="$TILCK_ROOT" "$(find_ruby)" -e '
+    local mode="$1" filter="${2:-}"
+    MODE="$mode" FILTER="$filter" ROOT="$TILCK_ROOT" "$(find_ruby)" -e '
 require ENV["ROOT"] + "/scripts/pkgmgr/main"
 
 mode   = ENV["MODE"]
@@ -91,19 +91,19 @@ end
 }
 
 case "${1:-check}" in
-   check)
-      run_ruby check "${2:-}"
-      ;;
-   apply)
-      echo "restamp: rewriting build records WITHOUT rebuilding." >&2
-      echo "restamp: only correct if you know the recipes are equivalent." >&2
-      run_ruby apply "${2:-}"
-      ;;
-   -h|--help|help)
-      sed -n '/^# Usage:/,/^#$/p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'
-      ;;
-   *)
-      echo "restamp: unknown sub-command '$1'" >&2
-      exit 1
-      ;;
+    check)
+        run_ruby check "${2:-}"
+        ;;
+    apply)
+        echo "restamp: rewriting build records WITHOUT rebuilding." >&2
+        echo "restamp: only correct if you know the recipes are equivalent." >&2
+        run_ruby apply "${2:-}"
+        ;;
+    -h|--help|help)
+        sed -n '/^# Usage:/,/^#$/p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'
+        ;;
+    *)
+        echo "restamp: unknown sub-command '$1'" >&2
+        exit 1
+        ;;
 esac

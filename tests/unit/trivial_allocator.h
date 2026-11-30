@@ -7,14 +7,14 @@
 
 struct TrivialAllocatorData {
 
-   char *buf;
-   size_t used;
-   size_t buf_size;
+    char *buf;
+    size_t used;
+    size_t buf_size;
 
-   ~TrivialAllocatorData()
-   {
-      free(buf);
-   }
+    ~TrivialAllocatorData()
+    {
+        free(buf);
+    }
 };
 
 template <class T>
@@ -22,68 +22,68 @@ class MyTrivialAllocator {
 
 public:
 
-   using value_type = T;
-   std::shared_ptr<TrivialAllocatorData> data;
+    using value_type = T;
+    std::shared_ptr<TrivialAllocatorData> data;
 
-   MyTrivialAllocator() noexcept { }
-   MyTrivialAllocator(size_t sz) noexcept
-   {
-      if (sz == 0)
-         return;
+    MyTrivialAllocator() noexcept { }
+    MyTrivialAllocator(size_t sz) noexcept
+    {
+        if (sz == 0)
+            return;
 
-      data = std::make_shared<TrivialAllocatorData>();
-      data->buf = reinterpret_cast<char *>(malloc(sz));
+        data = std::make_shared<TrivialAllocatorData>();
+        data->buf = reinterpret_cast<char *>(malloc(sz));
 
-      if (!data->buf) {
-         data.reset();
-         return;
-      }
+        if (!data->buf) {
+            data.reset();
+            return;
+        }
 
-      data->buf_size = sz;
-      data->used = 0;
-   }
+        data->buf_size = sz;
+        data->used = 0;
+    }
 
-   ~MyTrivialAllocator() noexcept = default;
+    ~MyTrivialAllocator() noexcept = default;
 
-   template<class U>
-   MyTrivialAllocator(const MyTrivialAllocator<U>& rhs) noexcept
-   {
-      data = rhs.data;
-   }
+    template<class U>
+    MyTrivialAllocator(const MyTrivialAllocator<U>& rhs) noexcept
+    {
+        data = rhs.data;
+    }
 
-   T *allocate (std::size_t elems_count)
-   {
-      const size_t n = elems_count * sizeof(value_type);
+    T *allocate (std::size_t elems_count)
+    {
+        const size_t n = elems_count * sizeof(value_type);
 
-      if (!data)
-         return nullptr;
+        if (!data)
+            return nullptr;
 
-      if (data->used + n > data->buf_size) {
-         return nullptr;
-      }
+        if (data->used + n > data->buf_size) {
+            return nullptr;
+        }
 
-      T *ret = reinterpret_cast<T *>(data->buf + data->used);
-      data->used += n;
-      return ret;
-   }
+        T *ret = reinterpret_cast<T *>(data->buf + data->used);
+        data->used += n;
+        return ret;
+    }
 
-   void deallocate (T* p, std::size_t n)
-   {
-      /* do nothing */
-   }
+    void deallocate (T* p, std::size_t n)
+    {
+        /* do nothing */
+    }
 };
 
 template <class T, class U>
 bool operator==(const MyTrivialAllocator<T>& a,
                 const MyTrivialAllocator<U>& b) noexcept
 {
-   return true;
+    return true;
 }
 
 template <class T, class U>
 bool operator!=(const MyTrivialAllocator<T>& a,
                 const MyTrivialAllocator<U>& b) noexcept
 {
-   return false;
+    return false;
 }
 

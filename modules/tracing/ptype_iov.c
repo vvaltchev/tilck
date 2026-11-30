@@ -20,45 +20,45 @@
 static bool
 save_param_iov(void *data, long iovcnt, char *dest_buf, size_t dest_bs)
 {
-   struct iovec *u_iovec = data;
-   struct iovec iovec[4];
-   bool ok;
+    struct iovec *u_iovec = data;
+    struct iovec iovec[4];
+    bool ok;
 
-   ASSERT(dest_bs >= 128);
+    ASSERT(dest_bs >= 128);
 
-   if (iovcnt <= 0)
-      return false;
+    if (iovcnt <= 0)
+        return false;
 
-   iovcnt = MIN(iovcnt, 4);
+    iovcnt = MIN(iovcnt, 4);
 
-   if (copy_from_user(iovec, u_iovec, sizeof(iovec[0]) * (size_t)iovcnt))
-      return false;
+    if (copy_from_user(iovec, u_iovec, sizeof(iovec[0]) * (size_t)iovcnt))
+        return false;
 
-   for (int i = 0; i < iovcnt; i++) {
+    for (int i = 0; i < iovcnt; i++) {
 
-      ((long *)(void *)(dest_buf + 0))[i] = (long)iovec[i].iov_len;
-      ((ulong *)(void *)(dest_buf + 32))[i] = (ulong)iovec[i].iov_base;
+        ((long *)(void *)(dest_buf + 0))[i] = (long)iovec[i].iov_len;
+        ((ulong *)(void *)(dest_buf + 32))[i] = (ulong)iovec[i].iov_base;
 
-      ok = ptype_buffer.save(iovec[i].iov_base,
-                             (long)iovec[i].iov_len,
-                             dest_buf + 64 + 16 * i,
-                             16);
+        ok = ptype_buffer.save(iovec[i].iov_base,
+                               (long)iovec[i].iov_len,
+                               dest_buf + 64 + 16 * i,
+                               16);
 
-      if (!ok)
-         return false;
-   }
+        if (!ok)
+            return false;
+    }
 
-   return false;
+    return false;
 }
 
 const struct sys_param_type ptype_iov_in = {
-   .name      = "iov",
-   .slot_size = 128,
-   .save      = save_param_iov,
+    .name      = "iov",
+    .slot_size = 128,
+    .save      = save_param_iov,
 };
 
 const struct sys_param_type ptype_iov_out = {
-   .name      = "iov",
-   .slot_size = 128,
-   .save      = save_param_iov,
+    .name      = "iov",
+    .slot_size = 128,
+    .save      = save_param_iov,
 };

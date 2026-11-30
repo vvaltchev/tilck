@@ -8,5 +8,5 @@
 static void
 sysfs_fail_to_register_obj(const char *name)
 {
-   panic("sysfs: unable to register object '%s'", name);
+    panic("sysfs: unable to register object '%s'", name);
 }

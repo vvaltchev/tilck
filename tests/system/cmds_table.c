@@ -9,8 +9,8 @@
 
 static struct test_cmd_entry _cmds_table[] =
 {
-   #include "cmds_table.h"
-   {NULL, NULL, 0, 0}
+    #include "cmds_table.h"
+    {NULL, NULL, 0, 0}
 };
 
 struct test_cmd_entry *cmds_table = _cmds_table;

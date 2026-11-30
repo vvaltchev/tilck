@@ -12,10 +12,10 @@ sys_mount(const char *user_source,
           unsigned long mountflags,
           const void *user_data)
 {
-   return -ENOSYS;
+    return -ENOSYS;
 }
 
 int sys_umount(const char *target, int flags)
 {
-   return -ENOSYS;
+    return -ENOSYS;
 }

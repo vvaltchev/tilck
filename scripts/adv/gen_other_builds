@@ -12,57 +12,57 @@ source $MAIN_DIR/scripts/bash_includes/script_utils
 
 function show_help {
 
-   echo ""
-   echo "This script will create the directory other_builds and build Tilck and"
-   echo "its tests in a variety of configurations, some of which them are not"
-   echo "very common. In order to all the builds to succeed, additional "
-   echo "packages are expected to be installed in the host system, other than"
-   echo -ne "the ones installed by the ${GREEN}build_toolchain${RATTRS} script."
-   echo -ne " In addition, the\n"
-   echo "script needs to be run multiple times in order to download & build "
-   echo "optional components. In particular:"
-   echo ""
-   echo "   - clang and clang++"
-   echo "         [Use your package manager to install that on your system]"
-   echo ""
-   echo "   - gtest"
-   echo "         [Get with: build_toolchain -s build_gtest]"
-   echo ""
-   echo "   - gmock"
-   echo "         [Get with: build_toolchain -s build_gmock]"
-   echo ""
-   echo "   - lcov"
-   echo "         [Get with: build_toolchain -s build_lcov]"
-   echo ""
-   echo "   - expect (debian package name) [optional]"
-   echo "         [necessary for 'unbuffer' to work, which is useful to see"
-   echo "          the build progress in color, while redirecting the output"
-   echo "          with 'tee'.]"
-   echo ""
-   echo "Build configurations that will be generated and built:"
+    echo ""
+    echo "This script will create the directory other_builds and build Tilck"
+    echo "and its tests in a variety of configurations, some of which are not"
+    echo "very common. In order for all the builds to succeed, additional "
+    echo "packages are expected to be installed in the host system, other than"
+    echo -ne "the ones installed by the ${GREEN}build_toolchain${RATTRS} "
+    echo -ne "script. In addition, the\n"
+    echo "script needs to be run multiple times in order to download & build "
+    echo "optional components. In particular:"
+    echo ""
+    echo "   - clang and clang++"
+    echo "         [Use your package manager to install that on your system]"
+    echo ""
+    echo "   - gtest"
+    echo "         [Get with: build_toolchain -s build_gtest]"
+    echo ""
+    echo "   - gmock"
+    echo "         [Get with: build_toolchain -s build_gmock]"
+    echo ""
+    echo "   - lcov"
+    echo "         [Get with: build_toolchain -s build_lcov]"
+    echo ""
+    echo "   - expect (debian package name) [optional]"
+    echo "         [necessary for 'unbuffer' to work, which is useful to see"
+    echo "          the build progress in color, while redirecting the output"
+    echo "          with 'tee'.]"
+    echo ""
+    echo "Build configurations that will be generated and built:"
 
-   for x in $MAIN_DIR/scripts/build_generators/*; do
-      echo "   - $(basename $x)"
-   done
+    for x in $MAIN_DIR/scripts/build_generators/*; do
+        echo "   - $(basename $x)"
+    done
 
-   echo ""
-   echo -ne "${RED}WARNING${RATTRS}: if you're new to Tilck, that's probably "
-   echo -ne "${RED}not${RATTRS} the script you're looking\nfor. "
-   echo -ne "${BROWN}Check out${RATTRS} the docs/building.md file for info "
-   echo -ne "about how to build Tilck and\nthe docs/testing.md file for info "
-   echo -ne "about how to run its tests.\n"
-   echo ""
+    echo ""
+    echo -ne "${RED}WARNING${RATTRS}: if you're new to Tilck, that's probably "
+    echo -ne "${RED}not${RATTRS} the script you're looking\nfor. "
+    echo -ne "${BROWN}Check out${RATTRS} the docs/building.md file for info "
+    echo -ne "about how to build Tilck and\nthe docs/testing.md file for info "
+    echo -ne "about how to run its tests.\n"
+    echo ""
 }
 
 function ask_confirm {
 
-   show_help
-   echo -n "Proceed [y/N] ? "
-   read answer
+    show_help
+    echo -n "Proceed [y/N] ? "
+    read answer
 
-   if [[ "$answer" != "y" ]]; then
-      exit 0
-   fi
+    if [[ "$answer" != "y" ]]; then
+        exit 0
+    fi
 }
 
 #############################################
@@ -72,12 +72,12 @@ function ask_confirm {
 set -e
 
 if [[ "$1" == "-h" || "$1" == "--help" ]]; then
-   show_help
-   exit 0
+    show_help
+    exit 0
 fi
 
 if [[ "$1" != "-y" ]]; then
-   ask_confirm
+    ask_confirm
 fi
 
 mkdir -p $MAIN_DIR/other_builds
@@ -85,29 +85,29 @@ cd $MAIN_DIR/other_builds
 
 if which bash &> /dev/null; then
 
-   # The `which` command is present
-   if which unbuffer &> /dev/null; then
+    # The `which` command is present
+    if which unbuffer &> /dev/null; then
 
-      # The command `unbuffer` is present, let's use it
-      UNBUFFER="unbuffer"
-   fi
+        # The command `unbuffer` is present, let's use it
+        UNBUFFER="unbuffer"
+    fi
 fi
 
 for gen_script in $MAIN_DIR/scripts/build_generators/*; do
 
-   name=$(basename $gen_script)
-   echo "************ Build: $name ************"
-   mkdir -p $name
-   pushd $name
+    name=$(basename $gen_script)
+    echo "************ Build: $name ************"
+    mkdir -p $name
+    pushd $name
 
-   $UNBUFFER $gen_script | tee cmake.log
+    $UNBUFFER $gen_script | tee cmake.log
 
-   if ! [ -f skipped ]; then
-      $UNBUFFER make -j 4 | tee build.log
-      $UNBUFFER make -j 4 gtests | tee build_gtests.log
-   fi
+    if ! [ -f skipped ]; then
+        $UNBUFFER make -j 4 | tee build.log
+        $UNBUFFER make -j 4 gtests | tee build_gtests.log
+    fi
 
-   popd
+    popd
 
 done
 

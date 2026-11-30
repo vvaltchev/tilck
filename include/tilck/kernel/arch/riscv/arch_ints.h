@@ -14,21 +14,21 @@ extern soft_int_handler_t fault_handlers[32];
 
 static ALWAYS_INLINE int int_to_irq(int int_num)
 {
-   return int_num >= 32 ? int_num - 32 : -1;
+    return int_num >= 32 ? int_num - 32 : -1;
 }
 
 static ALWAYS_INLINE bool is_irq(int int_num)
 {
-   return int_num >= 32;
+    return int_num >= 32;
 }
 
 static ALWAYS_INLINE bool is_timer_irq(int int_num)
 {
-   return int_to_irq(int_num) == IRQ_S_TIMER;
+    return int_to_irq(int_num) == IRQ_S_TIMER;
 }
 
 static ALWAYS_INLINE bool is_fault(int int_num)
 {
-   return IN_RANGE(int_num, 0, 32);
+    return IN_RANGE(int_num, 0, 32);
 }
 

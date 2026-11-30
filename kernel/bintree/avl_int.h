@@ -23,13 +23,13 @@
 static ALWAYS_INLINE struct bintree_node *
 obj_to_bintree_node(void *obj, long offset)
 {
-   return (struct bintree_node *)((void *)obj + offset);
+    return (struct bintree_node *)((void *)obj + offset);
 }
 
 static ALWAYS_INLINE void *
 bintree_node_to_obj(struct bintree_node *node, long offset)
 {
-   return (void *)node - offset;
+    return (void *)node - offset;
 }
 
 /*
@@ -39,13 +39,13 @@ bintree_node_to_obj(struct bintree_node *node, long offset)
 static ALWAYS_INLINE struct bintree_node *
 obj_to_bintree_node_checked(void *obj, long offset)
 {
-   return obj ? obj_to_bintree_node(obj, offset) : NULL;
+    return obj ? obj_to_bintree_node(obj, offset) : NULL;
 }
 
 static ALWAYS_INLINE void *
 bintree_node_to_obj_checked(struct bintree_node *node, long offset)
 {
-   return node ? bintree_node_to_obj(node, offset) : NULL;
+    return node ? bintree_node_to_obj(node, offset) : NULL;
 }
 
 #define OBJTN(o) (obj_to_bintree_node_checked((o), bintree_offset))
@@ -67,9 +67,9 @@ bintree_node_to_obj_checked(struct bintree_node *node, long offset)
 static inline void
 update_height(struct bintree_node *node, long bintree_offset)
 {
-   node->height = (u16)MAX(
-      HEIGHT(node->left_obj), HEIGHT(node->right_obj)
-   ) + 1;
+    node->height = (u16)MAX(
+        HEIGHT(node->left_obj), HEIGHT(node->right_obj)
+    ) + 1;
 }
 
 #define UPDATE_HEIGHT(n) update_height((n), bintree_offset)
@@ -96,22 +96,22 @@ update_height(struct bintree_node *node, long bintree_offset)
  *      when the code is changed often enough
  */
 #define AVL_BUILD_PATH_TO_OBJ()                                       \
-   do {                                                               \
-      ASSERT(root_obj_ref != NULL);                                   \
-      STACK_PUSH(root_obj_ref);                                       \
+    do {                                                              \
+        ASSERT(root_obj_ref != NULL);                                 \
+        STACK_PUSH(root_obj_ref);                                     \
                                                                       \
-      while (*STACK_TOP()) {                                          \
+        while (*STACK_TOP()) {                                        \
                                                                       \
-         long c;                                                      \
-         void **obj_ref = STACK_TOP();                                \
-         struct bintree_node *node = OBJTN_NN(*obj_ref);              \
+            long c;                                                   \
+            void **obj_ref = STACK_TOP();                             \
+            struct bintree_node *node = OBJTN_NN(*obj_ref);           \
                                                                       \
-         if (!(c = CMP(*obj_ref, obj_or_value)))                      \
-            break;                                                    \
+            if (!(c = CMP(*obj_ref, obj_or_value)))                   \
+                break;                                                \
                                                                       \
-         STACK_PUSH(c < 0 ? &node->right_obj : &node->left_obj);      \
-      }                                                               \
-   } while (0)
+            STACK_PUSH(c < 0 ? &node->right_obj : &node->left_obj);   \
+        }                                                             \
+    } while (0)
 
 static bool balance(void **obj_ref, long bintree_offset);
 

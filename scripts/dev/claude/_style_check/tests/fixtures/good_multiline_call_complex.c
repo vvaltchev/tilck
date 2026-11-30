@@ -10,15 +10,15 @@ extern int two_arg(int, int);
  */
 int compose(int x)
 {
-   return two_arg(x,
-                  (x > 0)
-                     ? compute(x, x + 1)
-                     : compute(0, 0));
+    return two_arg(x,
+                   (x > 0)
+                      ? compute(x, x + 1)
+                      : compute(0, 0));
 }
 
 /* Call with two args on the SAME continuation line (style 1, packed). */
 int packed_continuation(int x)
 {
-   return compute(x,
-                  x + 1);
+    return compute(x,
+                   x + 1);
 }

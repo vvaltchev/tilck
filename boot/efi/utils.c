@@ -8,13 +8,13 @@
 
 void JumpToKernel(void *entry_point)
 {
-   /* Jump to the kernel */
-   asmVolatile("jmp *%%ecx"
-               : /* no output */
-               : "a" (MULTIBOOT_BOOTLOADER_MAGIC),
-                 "b" (gMbi),
-                 "c" (entry_point)
-               : /* no clobber */);
+    /* Jump to the kernel */
+    asmVolatile("jmp *%%ecx"
+                : /* no output */
+                : "a" (MULTIBOOT_BOOTLOADER_MAGIC),
+                  "b" (gMbi),
+                  "c" (entry_point)
+                : /* no clobber */);
 }
 
 #elif defined(BITS64)
@@ -24,7 +24,7 @@ void switch_to_pm32_and_jump_to_kernel(multiboot_info_t *mbi, void *entry);
 
 void JumpToKernel(void *entry_point)
 {
-   switch_to_pm32_and_jump_to_kernel(gMbi, entry_point);
+    switch_to_pm32_and_jump_to_kernel(gMbi, entry_point);
 }
 
 #else
@@ -55,73 +55,73 @@ LoadFileFromDisk(EFI_FILE_PROTOCOL *fProt,
                  UINTN *fileSz,
                  CHAR16 *filePath)
 {
-   UINTN pagesCount, fileInfoBufSz, readSz;
-   char fileInfoBuf[sizeof(EFI_FILE_INFO) + 64];
-   EFI_FILE_PROTOCOL *fileHandle = NULL;
-   EFI_STATUS status = EFI_SUCCESS;
-   EFI_FILE_INFO *nfo = (void *)fileInfoBuf;
+    UINTN pagesCount, fileInfoBufSz, readSz;
+    char fileInfoBuf[sizeof(EFI_FILE_INFO) + 64];
+    EFI_FILE_PROTOCOL *fileHandle = NULL;
+    EFI_STATUS status = EFI_SUCCESS;
+    EFI_FILE_INFO *nfo = (void *)fileInfoBuf;
 
-   status = fProt->Open(fProt, &fileHandle, filePath, EFI_FILE_MODE_READ, 0);
-   HANDLE_EFI_ERROR("fileProt->Open");
+    status = fProt->Open(fProt, &fileHandle, filePath, EFI_FILE_MODE_READ, 0);
+    HANDLE_EFI_ERROR("fileProt->Open");
 
-   fileInfoBufSz = sizeof(fileInfoBuf);
-   status = fProt->GetInfo(fileHandle, &gEfiFileInfoGuid, &fileInfoBufSz, nfo);
-   HANDLE_EFI_ERROR("fileProt->GetInfo");
+    fileInfoBufSz = sizeof(fileInfoBuf);
+    status = fProt->GetInfo(fileHandle, &gEfiFileInfoGuid, &fileInfoBufSz, nfo);
+    HANDLE_EFI_ERROR("fileProt->GetInfo");
 
-   readSz = (UINTN)nfo->FileSize;
-   *fileSz = pow2_round_up_at(readSz, PAGE_SIZE);
-   pagesCount = *fileSz / PAGE_SIZE;
+    readSz = (UINTN)nfo->FileSize;
+    *fileSz = pow2_round_up_at(readSz, PAGE_SIZE);
+    pagesCount = *fileSz / PAGE_SIZE;
 
-   status = BS->AllocatePages(AllocateAnyPages,
-                              EfiLoaderData,
-                              pagesCount,
-                              paddr);
-   HANDLE_EFI_ERROR("AllocatePages");
+    status = BS->AllocatePages(AllocateAnyPages,
+                               EfiLoaderData,
+                               pagesCount,
+                               paddr);
+    HANDLE_EFI_ERROR("AllocatePages");
 
-   status = fProt->Read(fileHandle, &readSz, TO_PTR(*paddr));
-   HANDLE_EFI_ERROR("fileProt->Read");
+    status = fProt->Read(fileHandle, &readSz, TO_PTR(*paddr));
+    HANDLE_EFI_ERROR("fileProt->Read");
 
 end:
 
-   if (fileHandle) {
-      fileHandle->Close(fileHandle);
-   }
+    if (fileHandle) {
+        fileHandle->Close(fileHandle);
+    }
 
-   return status;
+    return status;
 }
 
 EFI_STATUS
 GetMemoryMap(UINTN *mapkey)
 {
-   EFI_STATUS status;
-   UINT32 desc_ver;
+    EFI_STATUS status;
+    UINT32 desc_ver;
 
-   gMmap_size = sizeof(gMmap);
-   status = BS->GetMemoryMap(&gMmap_size,gMmap,mapkey,&gDesc_size,&desc_ver);
-   HANDLE_EFI_ERROR("BS->GetMemoryMap");
+    gMmap_size = sizeof(gMmap);
+    status = BS->GetMemoryMap(&gMmap_size,gMmap,mapkey,&gDesc_size,&desc_ver);
+    HANDLE_EFI_ERROR("BS->GetMemoryMap");
 
 end:
-   return status;
+    return status;
 }
 
 EFI_MEMORY_DESCRIPTOR *
 GetMemDescForAddress(EFI_PHYSICAL_ADDRESS paddr)
 {
-   EFI_MEMORY_DESCRIPTOR *desc = (void *)gMmap;
+    EFI_MEMORY_DESCRIPTOR *desc = (void *)gMmap;
 
-   do {
+    do {
 
-      UINT64 start = desc->PhysicalStart;
-      UINT64 end = start + desc->NumberOfPages * PAGE_SIZE;
+        UINT64 start = desc->PhysicalStart;
+        UINT64 end = start + desc->NumberOfPages * PAGE_SIZE;
 
-      if (IN_RANGE(paddr, start, end))
-         return desc;
+        if (IN_RANGE(paddr, start, end))
+            return desc;
 
-      desc = (void *)desc + gDesc_size;
+        desc = (void *)desc + gDesc_size;
 
-   } while ((UINTN)desc < (UINTN)gMmap + gMmap_size);
+    } while ((UINTN)desc < (UINTN)gMmap + gMmap_size);
 
-   return NULL;
+    return NULL;
 }
 
 void
@@ -130,8 +130,8 @@ ShowProgress(SIMPLE_TEXT_OUTPUT_INTERFACE *ConOut,
              UINTN curr,
              UINTN tot)
 {
-   ConOut->SetCursorPosition(ConOut, 0, ConOut->Mode->CursorRow);
-   Print(L"%s%u%%", PrefixStr, 100 * curr / tot);
+    ConOut->SetCursorPosition(ConOut, 0, ConOut->Mode->CursorRow);
+    Print(L"%s%u%%", PrefixStr, 100 * curr / tot);
 }
 
 
@@ -141,36 +141,36 @@ ReadAlignedBlock(EFI_BLOCK_IO_PROTOCOL *blockio,
                  UINTN len,     /* length in bytes, aligned to blockSize */
                  void *buf)
 {
-   const UINT32 blockSize = blockio->Media->BlockSize;
-   const UINT32 mediaId = blockio->Media->MediaId;
-   EFI_STATUS status = EFI_SUCCESS;
+    const UINT32 blockSize = blockio->Media->BlockSize;
+    const UINT32 mediaId = blockio->Media->MediaId;
+    EFI_STATUS status = EFI_SUCCESS;
 
-   if (offset % blockSize) {
-      status = EFI_INVALID_PARAMETER;
-      goto end;
-   }
+    if (offset % blockSize) {
+        status = EFI_INVALID_PARAMETER;
+        goto end;
+    }
 
-   if (len < blockSize || (len % blockSize)) {
-      status = EFI_BAD_BUFFER_SIZE;
-      goto end;
-   }
+    if (len < blockSize || (len % blockSize)) {
+        status = EFI_BAD_BUFFER_SIZE;
+        goto end;
+    }
 
-   status = blockio->ReadBlocks(blockio,
-                                mediaId,
-                                offset / blockSize,   /* offset in blocks */
-                                len,                  /* length in bytes  */
-                                buf);
+    status = blockio->ReadBlocks(blockio,
+                                 mediaId,
+                                 offset / blockSize,   /* offset in blocks */
+                                 len,                  /* length in bytes  */
+                                 buf);
 
-   if (EFI_ERROR(status)) {
+    if (EFI_ERROR(status)) {
 
-      Print(L"offset: %u\n", offset);
-      Print(L"length: %u\n", len);
-      Print(L"logical part: %u\n", blockio->Media->LogicalPartition);
-      HANDLE_EFI_ERROR("ReadBlocks");
-   }
+        Print(L"offset: %u\n", offset);
+        Print(L"length: %u\n", len);
+        Print(L"logical part: %u\n", blockio->Media->LogicalPartition);
+        HANDLE_EFI_ERROR("ReadBlocks");
+    }
 
 end:
-   return status;
+    return status;
 }
 
 EFI_STATUS
@@ -181,67 +181,67 @@ ReadDiskWithProgress(SIMPLE_TEXT_OUTPUT_INTERFACE *ConOut,
                      UINTN BufferSize,
                      void *Buffer)
 {
-   const UINTN ChunkSize = 256 * KB;
-   const UINTN ChunkCount = BufferSize / ChunkSize;
-   const UINTN rem = BufferSize - ChunkCount * ChunkSize;
-   EFI_STATUS status = EFI_SUCCESS;
+    const UINTN ChunkSize = 256 * KB;
+    const UINTN ChunkCount = BufferSize / ChunkSize;
+    const UINTN rem = BufferSize - ChunkCount * ChunkSize;
+    EFI_STATUS status = EFI_SUCCESS;
 
-   for (u32 chunk = 0; chunk < ChunkCount; chunk++) {
+    for (u32 chunk = 0; chunk < ChunkCount; chunk++) {
 
-      if (chunk > 0) {
-         ShowProgress(ST->ConOut,
-                      loadingStr,
-                      chunk * ChunkSize,
-                      BufferSize);
-      }
+        if (chunk > 0) {
+            ShowProgress(ST->ConOut,
+                         loadingStr,
+                         chunk * ChunkSize,
+                         BufferSize);
+        }
 
-      status = ReadAlignedBlock(blockio, Offset, ChunkSize, Buffer);
-      HANDLE_EFI_ERROR("ReadAlignedBlock");
+        status = ReadAlignedBlock(blockio, Offset, ChunkSize, Buffer);
+        HANDLE_EFI_ERROR("ReadAlignedBlock");
 
-      Offset += ChunkSize;
-      Buffer += ChunkSize;
-   }
+        Offset += ChunkSize;
+        Buffer += ChunkSize;
+    }
 
-   if (rem > 0) {
-      status = ReadAlignedBlock(blockio, Offset, rem, Buffer);
-      HANDLE_EFI_ERROR("ReadAlignedBlock");
-   }
+    if (rem > 0) {
+        status = ReadAlignedBlock(blockio, Offset, rem, Buffer);
+        HANDLE_EFI_ERROR("ReadAlignedBlock");
+    }
 
-   ShowProgress(ST->ConOut,
-                loadingStr,
-                BufferSize,
-                BufferSize);
+    ShowProgress(ST->ConOut,
+                 loadingStr,
+                 BufferSize,
+                 BufferSize);
 
 end:
-   return status;
+    return status;
 }
 
 EFI_DEVICE_PATH *
 DevicePathGetLastValidNode(EFI_DEVICE_PATH *dp)
 {
-   EFI_DEVICE_PATH *curr = dp;
-   EFI_DEVICE_PATH *prev = dp;
+    EFI_DEVICE_PATH *curr = dp;
+    EFI_DEVICE_PATH *prev = dp;
 
-   for (; !IsDevicePathEnd(curr); curr = NextDevicePathNode(curr)) {
-      prev = curr;
-   }
+    for (; !IsDevicePathEnd(curr); curr = NextDevicePathNode(curr)) {
+        prev = curr;
+    }
 
-   return prev;
+    return prev;
 }
 
 void
 TruncateDevicePath(EFI_DEVICE_PATH *dp)
 {
-   EFI_DEVICE_PATH *lastDp = DevicePathGetLastValidNode(dp);
-   SetDevicePathEndNode(lastDp);
+    EFI_DEVICE_PATH *lastDp = DevicePathGetLastValidNode(dp);
+    SetDevicePathEndNode(lastDp);
 }
 
 EFI_DEVICE_PATH *
 GetCopyOfParentDevicePathNode(EFI_DEVICE_PATH *dp)
 {
-   EFI_DEVICE_PATH *parent = DuplicateDevicePath(dp);
-   TruncateDevicePath(parent);
-   return parent;
+    EFI_DEVICE_PATH *parent = DuplicateDevicePath(dp);
+    TruncateDevicePath(parent);
+    return parent;
 }
 
 EFI_STATUS
@@ -249,20 +249,20 @@ GetHandlerForDevicePath(EFI_DEVICE_PATH *dp,
                         EFI_GUID *supportedProt,
                         EFI_HANDLE *refHandle)
 {
-   EFI_STATUS status = EFI_SUCCESS;
-   EFI_DEVICE_PATH *dpCopy = dp;
+    EFI_STATUS status = EFI_SUCCESS;
+    EFI_DEVICE_PATH *dpCopy = dp;
 
-   status = BS->LocateDevicePath(supportedProt, &dpCopy, refHandle);
-   HANDLE_EFI_ERROR("LocateDevicePath");
+    status = BS->LocateDevicePath(supportedProt, &dpCopy, refHandle);
+    HANDLE_EFI_ERROR("LocateDevicePath");
 
-   if (!IsDevicePathEnd(dpCopy)) {
-      Print(L"ERROR: Cannot get a handler for device path:\n");
-      Print(L"    \"%s\"\n", DevicePathToStr(dp));
-      Print(L"ERROR: Closest match:\n");
-      Print(L"    \"%s\"\n", DevicePathToStr(dpCopy));
-      status = EFI_ABORTED;
-   }
+    if (!IsDevicePathEnd(dpCopy)) {
+        Print(L"ERROR: Cannot get a handler for device path:\n");
+        Print(L"    \"%s\"\n", DevicePathToStr(dp));
+        Print(L"ERROR: Closest match:\n");
+        Print(L"    \"%s\"\n", DevicePathToStr(dpCopy));
+        status = EFI_ABORTED;
+    }
 
 end:
-   return status;
+    return status;
 }

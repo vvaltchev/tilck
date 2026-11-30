@@ -21,9 +21,9 @@
 #cmakedefine01    KRN_PRINTK_ON_CURR_TTY
 
 #ifdef KERNEL_TEST
-   #define MOD_console_actual 1
+    #define MOD_console_actual 1
 #else
-   #define MOD_console_actual MOD_console
+    #define MOD_console_actual MOD_console
 #endif
 
 /*

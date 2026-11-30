@@ -12,33 +12,33 @@
 
 #ifndef USERMODE_APP
 
-   /*
-    * NOTE: this case exists ONLY to make the file to compile!
-    * The bootloaders and the kernel MUST have their custom panic() function.
-    */
-   #include <tilck/common/printk.h>
-   #define abort() while (true)
-   #define printf printk
-   #define vprintf vprintk
+    /*
+     * NOTE: this case exists ONLY to make the file to compile!
+     * The bootloaders and the kernel MUST have their custom panic() function.
+     */
+    #include <tilck/common/printk.h>
+    #define abort() while (true)
+    #define printf printk
+    #define vprintf vprintk
 
 #else
 
-   #include <stdio.h>
-   #include <string.h>
-   #include <stdlib.h>
-   #include <stdarg.h>
+    #include <stdio.h>
+    #include <string.h>
+    #include <stdlib.h>
+    #include <stdarg.h>
 
 #endif
 
 NORETURN WEAK void panic(const char *fmt, ...)
 {
-   printf("\n********************* PANIC *********************\n");
+    printf("\n********************* PANIC *********************\n");
 
-   va_list args;
-   va_start(args, fmt);
-   vprintf(fmt, args);
-   va_end(args);
+    va_list args;
+    va_start(args, fmt);
+    vprintf(fmt, args);
+    va_end(args);
 
-   printf("\n");
-   abort();
+    printf("\n");
+    abort();
 }

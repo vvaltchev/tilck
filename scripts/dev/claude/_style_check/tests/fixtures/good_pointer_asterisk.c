@@ -3,8 +3,8 @@
 #include <stddef.h>
 
 struct foo {
-   int *attached_field;
-   const char *also_attached;
+    int *attached_field;
+    const char *also_attached;
 };
 
 /* Function pointer -- exempt from the attached-asterisk rule. */
@@ -15,10 +15,10 @@ extern int **g_pp;
 
 int helper(int *attached_param, const struct foo *cfg)
 {
-   int *local = attached_param;
-   work_fn fn = NULL;
+    int *local = attached_param;
+    work_fn fn = NULL;
 
-   (void)fn;
-   (void)cfg;
-   return local ? *local : 0;
+    (void)fn;
+    (void)cfg;
+    return local ? *local : 0;
 }

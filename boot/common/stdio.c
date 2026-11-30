@@ -11,39 +11,39 @@
 int
 read_line(char *buf, int buf_sz)
 {
-   int c;
-   int len = 0;
+    int c;
+    int len = 0;
 
-   for (char *s = buf; *s; s++) {
-      printk("%c", *s);
-      len++;
-   }
+    for (char *s = buf; *s; s++) {
+        printk("%c", *s);
+        len++;
+    }
 
-   while (true) {
+    while (true) {
 
-      c = intf->read_key();
+        c = intf->read_key();
 
-      if (c == '\r' || c == '\n') {
-         printk("\n");
-         break;
-      }
+        if (c == '\r' || c == '\n') {
+            printk("\n");
+            break;
+        }
 
-      if (!isprint(c)) {
+        if (!isprint(c)) {
 
-         if (c == '\b' && len > 0) {
-            printk("\b \b");
-            len--;
-         }
+            if (c == '\b' && len > 0) {
+                printk("\b \b");
+                len--;
+            }
 
-         continue;
-      }
+            continue;
+        }
 
-      if (len < buf_sz - 1) {
-         printk("%c", c);
-         buf[len++] = c;
-      }
-   }
+        if (len < buf_sz - 1) {
+            printk("%c", c);
+            buf[len++] = c;
+        }
+    }
 
-   buf[len] = 0;
-   return len;
+    buf[len] = 0;
+    return len;
 }

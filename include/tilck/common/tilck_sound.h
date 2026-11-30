@@ -20,17 +20,17 @@
 /* Used with TILCK_IOCTL_SOUND_GET_INFO */
 struct tilck_sound_card_info {
 
-   char name[32];
-   u32 max_sample_rate;
-   u32 max_bits;
-   u32 max_channels;
+    char name[32];
+    u32 max_sample_rate;
+    u32 max_bits;
+    u32 max_channels;
 };
 
 /* Used with TILCK_IOCTL_SOUND_SETUP */
 struct tilck_sound_params {
 
-   u16 sample_rate;  /* 44100, 22050 etc.  */
-   u8 bits;          /* 8 or 16 */
-   u8 channels;      /* 1 or 2 */
-   u8 sign;          /* 0 = unsigned, 1 = signed */
+    u16 sample_rate;  /* 44100, 22050 etc.  */
+    u8 bits;          /* 8 or 16 */
+    u8 channels;      /* 1 or 2 */
+    u8 sign;          /* 0 = unsigned, 1 = signed */
 };

@@ -108,35 +108,35 @@
  */
 void hw_timer_setup(u32 interval, struct hw_timer_info *out)
 {
-   const u32 hz = TS_SCALE / interval;
-   u32 divisor;
-   u64 num;
+    const u32 hz = TS_SCALE / interval;
+    u32 divisor;
+    u64 num;
 
-   ASSERT(IN_RANGE_INC(hz, 18, 1000));
-   ASSERT(out != NULL);
+    ASSERT(IN_RANGE_INC(hz, 18, 1000));
+    ASSERT(out != NULL);
 
-   /*
-    * Round-nearest divisor in milliHz units. The "+ 500*hz" is the
-    * half-step bias for round-to-nearest in the scaled space:
-    * dividing by (1000 * hz) gives the divisor in raw PIT counts.
-    */
-   divisor = (PIT_FREQ_MHZ + 500u * hz) / (1000u * hz);
+    /*
+     * Round-nearest divisor in milliHz units. The "+ 500*hz" is the
+     * half-step bias for round-to-nearest in the scaled space:
+     * dividing by (1000 * hz) gives the divisor in raw PIT counts.
+     */
+    divisor = (PIT_FREQ_MHZ + 500u * hz) / (1000u * hz);
 
-   /*
-    * ns per tick = divisor * TS_SCALE / PIT_FREQ. Working in
-    * milliHz means a leading * 1000 in the numerator and PIT_FREQ
-    * appears as PIT_FREQ_MHZ in the denominator. u64 is needed
-    * for the product (worst case: 65535 * 1e9 * 1000 ≈ 6.6e16).
-    */
-   num = (u64)divisor * TS_SCALE * 1000u;
+    /*
+     * ns per tick = divisor * TS_SCALE / PIT_FREQ. Working in
+     * milliHz means a leading * 1000 in the numerator and PIT_FREQ
+     * appears as PIT_FREQ_MHZ in the denominator. u64 is needed
+     * for the product (worst case: 65535 * 1e9 * 1000 ≈ 6.6e16).
+     */
+    num = (u64)divisor * TS_SCALE * 1000u;
 
-   out->ns_per_tick   = (u32)(num / PIT_FREQ_MHZ);
-   out->frac_per_tick = (u32)(num % PIT_FREQ_MHZ);
-   out->frac_denom    = PIT_FREQ_MHZ;
+    out->ns_per_tick   = (u32)(num / PIT_FREQ_MHZ);
+    out->frac_per_tick = (u32)(num % PIT_FREQ_MHZ);
+    out->frac_denom    = PIT_FREQ_MHZ;
 
-   ASSERT(out->ns_per_tick < UINT32_MAX);
+    ASSERT(out->ns_per_tick < UINT32_MAX);
 
-   outb(PIT_CMD_PORT, PIT_MODE_BIN | PIT_MODE_2 | PIT_ACC_LOHI | PIT_CH0);
-   outb(PIT_CH0_PORT, divisor & 0xff);            /* Set low byte of divisor */
-   outb(PIT_CH0_PORT, (divisor >> 8) & 0xff);     /* Set high byte of divisor */
+    outb(PIT_CMD_PORT, PIT_MODE_BIN | PIT_MODE_2 | PIT_ACC_LOHI | PIT_CH0);
+    outb(PIT_CH0_PORT, divisor & 0xff);           /* Set low byte of divisor */
+    outb(PIT_CH0_PORT, (divisor >> 8) & 0xff);    /* Set high byte of divisor */
 }

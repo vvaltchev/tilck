@@ -74,22 +74,22 @@ NODISCARD bool i8042_enable_ports(void);
 
 static inline u8 i8042_read_status(void)
 {
-   return inb(I8042_STATUS_PORT);
+    return inb(I8042_STATUS_PORT);
 }
 
 static inline u8 i8042_read_data(void)
 {
-   return inb(I8042_DATA_PORT);
+    return inb(I8042_DATA_PORT);
 }
 
 static inline NODISCARD bool
 i8042_has_pending_data(void)
 {
-   return !!(inb(I8042_STATUS_PORT) & I8042_STATUS_OUTPUT_FULL);
+    return !!(inb(I8042_STATUS_PORT) & I8042_STATUS_OUTPUT_FULL);
 }
 
 static inline NODISCARD bool
 i8042_is_ready_for_cmd(void)
 {
-   return !(inb(I8042_STATUS_PORT) & I8042_STATUS_INPUT_FULL);
+    return !(inb(I8042_STATUS_PORT) & I8042_STATUS_INPUT_FULL);
 }

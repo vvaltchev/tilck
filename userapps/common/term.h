@@ -46,7 +46,7 @@
 
 /* Direct-emit functions (write to STDOUT_FILENO immediately). */
 void term_write(const char *fmt, ...)
-   __attribute__((format(printf, 1, 2)));
+    __attribute__((format(printf, 1, 2)));
 
 void term_write_n(const char *buf, int len);
 
@@ -72,12 +72,12 @@ void term_draw_rect_labeled(const char *label,
 static inline const char *
 term_sign_color(long val)
 {
-   return val > 0
-            ? E_COLOR_GREEN
-            : val < 0 ? E_COLOR_BR_RED : TERM_DEFAULT_COLOR;
+    return val > 0
+                ? E_COLOR_GREEN
+                : val < 0 ? E_COLOR_BR_RED : TERM_DEFAULT_COLOR;
 }
 
 static inline long term_int_abs(long val)
 {
-   return val >= 0 ? val : -val;
+    return val >= 0 ? val : -val;
 }

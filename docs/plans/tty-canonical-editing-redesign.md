@@ -130,10 +130,10 @@ line numbers drift — search by name.
 - `tty_keypress_handle_canon_mode()`:
   ```c
   if (c == c_cc[VERASE])
-     tty_inbuf_drop_last_written_elem(t);   // erase path
+      tty_inbuf_drop_last_written_elem(t);   // erase path
   else {
-     tty_inbuf_write_elem(t, c, block);     // writes input_ringbuf + echoes
-     if (line_delim) { end_line_delim_count++; kcond_signal_one(input_cond); }
+      tty_inbuf_write_elem(t, c, block);     // writes input_ringbuf + echoes
+      if (line_delim) { end_line_delim_count++; kcond_signal_one(input_cond); }
   }
   ```
   KEY: **VERASE is consumed here. It is never written to `input_ringbuf`.** So

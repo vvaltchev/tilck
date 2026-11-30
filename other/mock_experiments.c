@@ -4,14 +4,14 @@
 
 bool experiment_bar(void)
 {
-   return true;
+    return true;
 }
 
 int experiment_foo(int n)
 {
 
-   if (!experiment_bar())
-      return -1;
+    if (!experiment_bar())
+        return -1;
 
-   return n * 10;
+    return n * 10;
 }

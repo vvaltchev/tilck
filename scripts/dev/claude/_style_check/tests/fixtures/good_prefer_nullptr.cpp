@@ -4,8 +4,8 @@
 
 void foo(int *p)
 {
-   if (p == nullptr)
-      return;
+    if (p == nullptr)
+        return;
 
-   int *q = nullptr;
+    int *q = nullptr;
 }

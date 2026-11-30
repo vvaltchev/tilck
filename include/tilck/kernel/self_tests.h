@@ -10,37 +10,37 @@
 #define SELF_TEST_MAX_NAME_LEN       31
 
 enum se_kind {
-   se_manual,
-   se_short,
-   se_med,
-   se_medlong,
-   se_long
+    se_manual,
+    se_short,
+    se_med,
+    se_medlong,
+    se_long
 };
 
 struct self_test {
-   struct list_node node;
-   const char *name;
-   void (*func)(void);
-   enum se_kind kind;
+    struct list_node node;
+    const char *name;
+    void (*func)(void);
+    enum se_kind kind;
 };
 
 #define REGISTER_SELF_TEST(__name, __kind, __func)                    \
                                                                       \
-   static struct self_test se_##__name##_inst = {                     \
-      .name = #__name,                                                \
-      .kind = __kind,                                                 \
-      .func = __func                                                  \
-   };                                                                 \
+    static struct self_test se_##__name##_inst = {                    \
+        .name = #__name,                                              \
+        .kind = __kind,                                               \
+        .func = __func                                                \
+    };                                                                \
                                                                       \
-   __attribute__((constructor))                                       \
-   static void __register_se_##__name(void) {                         \
-      se_register(&se_##__name##_inst);                               \
-   }
+    __attribute__((constructor))                                      \
+    static void __register_se_##__name(void) {                        \
+        se_register(&se_##__name##_inst);                             \
+    }
 
 #if KERNEL_SELFTESTS
-   void init_self_tests(void);
+    void init_self_tests(void);
 #else
-   static inline void init_self_tests(void) { }
+    static inline void init_self_tests(void) { }
 #endif
 
 struct self_test *se_find(const char *name);

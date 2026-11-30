@@ -8,12 +8,12 @@
 
 #ifdef __TILCK_EFI_BOOTLOADER__
 
-   typedef ulong video_mode_t;
-   #define LOADING_INITRD_STR_U     CONCAT(L, LOADING_INITRD_STR)
+    typedef ulong video_mode_t;
+    #define LOADING_INITRD_STR_U     CONCAT(L, LOADING_INITRD_STR)
 
 #else
 
-   typedef u16 video_mode_t;
+    typedef u16 video_mode_t;
 
 #endif
 
@@ -22,34 +22,34 @@
 
 struct generic_video_mode_info {
 
-   u16 xres;
-   u16 yres;
-   u8 bpp;
-   bool is_text_mode;
-   bool is_usable;
+    u16 xres;
+    u16 yres;
+    u8 bpp;
+    bool is_text_mode;
+    bool is_usable;
 };
 
 struct bootloader_intf {
 
-   /* Methods that must be implemented by each bootloader */
-   int (*read_key)(void);
-   void (*write_char)(char c);
-   void (*clear_screen)(void);
-   void (*set_color)(u8 color);
+    /* Methods that must be implemented by each bootloader */
+    int (*read_key)(void);
+    void (*write_char)(char c);
+    void (*clear_screen)(void);
+    void (*set_color)(u8 color);
 
-   video_mode_t (*get_curr_video_mode)(void);
-   bool (*set_curr_video_mode)(video_mode_t);
-   void (*get_all_video_modes)(video_mode_t **modes, int *count);
-   bool (*get_mode_info)(video_mode_t m, struct generic_video_mode_info *gi);
+    video_mode_t (*get_curr_video_mode)(void);
+    bool (*set_curr_video_mode)(video_mode_t);
+    void (*get_all_video_modes)(video_mode_t **modes, int *count);
+    bool (*get_mode_info)(video_mode_t m, struct generic_video_mode_info *gi);
 
-   bool (*load_kernel_file)(const char *path, void **paddr);
-   bool (*load_initrd)(void);
+    bool (*load_kernel_file)(const char *path, void **paddr);
+    bool (*load_initrd)(void);
 
-   char *(*get_cmdline_buf)(u32 *buf_sz);
+    char *(*get_cmdline_buf)(u32 *buf_sz);
 
-   /* Const configuration values that must be provided */
-   video_mode_t text_mode;
-   bool efi;
+    /* Const configuration values that must be provided */
+    video_mode_t text_mode;
+    bool efi;
 };
 
 void init_common_bootloader_code(const struct bootloader_intf *);

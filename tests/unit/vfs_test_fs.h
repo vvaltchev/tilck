@@ -10,29 +10,29 @@ using namespace std;
 
 struct tfs_entry {
 
-   const char *name;
-   vfs_entry_type type;
-   const char *symlink;
-   tfs_entry *parent;
-   int ref_count;
-   map<string, tfs_entry *> children;
+    const char *name;
+    vfs_entry_type type;
+    const char *symlink;
+    tfs_entry *parent;
+    int ref_count;
+    map<string, tfs_entry *> children;
 
-   tfs_entry *set_parents() {
+    tfs_entry *set_parents() {
 
-      for (auto &p : children) {
-         p.second->parent = this;
-         p.second->set_parents();
-      }
+        for (auto &p : children) {
+            p.second->parent = this;
+            p.second->set_parents();
+        }
 
-      return this;
-   }
+        return this;
+    }
 
-   void reset_refcounts() {
-      for (auto &p : children) {
-         p.second->ref_count = 0;
-         p.second->reset_refcounts();
-      }
-   }
+    void reset_refcounts() {
+        for (auto &p : children) {
+            p.second->ref_count = 0;
+            p.second->reset_refcounts();
+        }
+    }
 };
 
 
@@ -51,32 +51,32 @@ void test_fs_check_refcounts(tfs_entry *node);
 
 inline struct mnt_fs create_test_fs(const char *name, tfs_entry *root)
 {
-   struct mnt_fs fs {
+    struct mnt_fs fs {
 
-      .ref_count        = { .v = 1 },
-      .pss_lock_root    = nullptr,
-      .fs_type_name     = name,
-      .device_id        = 0,
-      .flags            = 0,
-      .device_data      = root,
-      .fsops            = &static_fsops_testfs,
-   };
+        .ref_count        = { .v = 1 },
+        .pss_lock_root    = nullptr,
+        .fs_type_name     = name,
+        .device_id        = 0,
+        .flags            = 0,
+        .device_data      = root,
+        .fsops            = &static_fsops_testfs,
+    };
 
-   return fs;
+    return fs;
 }
 
 inline tfs_entry *
 path(tfs_entry *e, initializer_list<const char *> comps)
 {
-   for (auto comp_name : comps) {
+    for (auto comp_name : comps) {
 
-      auto it = e->children.find(comp_name);
+        auto it = e->children.find(comp_name);
 
-      if (it == e->children.end())
-         return nullptr;
+        if (it == e->children.end())
+            return nullptr;
 
-      e = it->second;
-   }
+        e = it->second;
+    }
 
-   return e;
+    return e;
 }

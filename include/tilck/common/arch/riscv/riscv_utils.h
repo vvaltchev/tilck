@@ -4,7 +4,7 @@
 #pragma once
 
 #if !defined(__riscv)
-   #error This header can be used only for riscv architectures.
+    #error This header can be used only for riscv architectures.
 #endif
 
 #include <tilck/common/basic_defs.h>
@@ -41,62 +41,62 @@
 
 #define csr_swap(csr, val)                                            \
 ({                                                                    \
-   ulong __v = (ulong)(val);                                          \
-   asmVolatile("csrrw %0, " __STR(csr) ", %1"                         \
-               : "=r" (__v) : "rK" (__v)                              \
-               : "memory");                                           \
-   __v;                                                               \
+    ulong __v = (ulong)(val);                                         \
+    asmVolatile("csrrw %0, " __STR(csr) ", %1"                        \
+                : "=r" (__v) : "rK" (__v)                             \
+                : "memory");                                          \
+    __v;                                                              \
 })
 
 #define csr_read(csr)                                                 \
 ({                                                                    \
-   volatile ulong __v;                                                \
-   asmVolatile("csrr %0, " __STR(csr)                                 \
-               : "=r" (__v) :                                         \
-               : "memory");                                           \
-   __v;                                                               \
+    volatile ulong __v;                                               \
+    asmVolatile("csrr %0, " __STR(csr)                                \
+                : "=r" (__v) :                                        \
+                : "memory");                                          \
+    __v;                                                              \
 })
 
 #define csr_write(csr, val)                                           \
 ({                                                                    \
-   ulong __v = (ulong)(val);                                          \
-   asmVolatile("csrw " __STR(csr) ", %0"                              \
-               : : "rK" (__v)                                         \
-               : "memory");                                           \
+    ulong __v = (ulong)(val);                                         \
+    asmVolatile("csrw " __STR(csr) ", %0"                             \
+                : : "rK" (__v)                                        \
+                : "memory");                                          \
 })
 
 #define csr_read_set(csr, val)                                        \
 ({                                                                    \
-   ulong __v = (ulong)(val);                                          \
-   asmVolatile("csrrs %0, " __STR(csr) ", %1"                         \
-               : "=r" (__v) : "rK" (__v)                              \
-               : "memory");                                           \
-   __v;                                                               \
+    ulong __v = (ulong)(val);                                         \
+    asmVolatile("csrrs %0, " __STR(csr) ", %1"                        \
+                : "=r" (__v) : "rK" (__v)                             \
+                : "memory");                                          \
+    __v;                                                              \
 })
 
 #define csr_set(csr, val)                                             \
 ({                                                                    \
-   ulong __v = (ulong)(val);                                          \
-   asmVolatile("csrs " __STR(csr) ", %0"                              \
-               : : "rK" (__v)                                         \
-               : "memory");                                           \
+    ulong __v = (ulong)(val);                                         \
+    asmVolatile("csrs " __STR(csr) ", %0"                             \
+                : : "rK" (__v)                                        \
+                : "memory");                                          \
 })
 
 #define csr_read_clear(csr, val)                                      \
 ({                                                                    \
-   ulong __v = (ulong)(val);                                          \
-   asmVolatile("csrrc %0, " __STR(csr) ", %1"                         \
-               : "=r" (__v) : "rK" (__v)                              \
-               : "memory");                                           \
-   __v;                                                               \
+    ulong __v = (ulong)(val);                                         \
+    asmVolatile("csrrc %0, " __STR(csr) ", %1"                        \
+                : "=r" (__v) : "rK" (__v)                             \
+                : "memory");                                          \
+    __v;                                                              \
 })
 
 #define csr_clear(csr, val)                                           \
 ({                                                                    \
-   ulong __v = (ulong)(val);                                          \
-   asmVolatile("csrc " __STR(csr) ", %0"                              \
-               : : "rK" (__v)                                         \
-               : "memory");                                           \
+    ulong __v = (ulong)(val);                                         \
+    asmVolatile("csrc " __STR(csr) ", %0"                             \
+                : : "rK" (__v)                                        \
+                : "memory");                                          \
 })
 
 
@@ -110,61 +110,61 @@
 
 static ALWAYS_INLINE bool are_interrupts_enabled(void)
 {
-   return !!(csr_read(CSR_SSTATUS) & SR_SIE);
+    return !!(csr_read(CSR_SSTATUS) & SR_SIE);
 }
 
 static ALWAYS_INLINE void disable_interrupts(ulong *var)
 {
-   *var = csr_read(CSR_SSTATUS);
+    *var = csr_read(CSR_SSTATUS);
 
-   if (*var & SR_SIE) {
-      csr_clear(CSR_SSTATUS, SR_SIE);
-   }
+    if (*var & SR_SIE) {
+        csr_clear(CSR_SSTATUS, SR_SIE);
+    }
 }
 
 static ALWAYS_INLINE void enable_interrupts(ulong *var)
 {
-   if (*var & SR_SIE) {
-      csr_set(CSR_SSTATUS, SR_SIE);
-   }
+    if (*var & SR_SIE) {
+        csr_set(CSR_SSTATUS, SR_SIE);
+    }
 }
 
 static ALWAYS_INLINE void disable_interrupts_forced(void)
 {
-   csr_clear(CSR_SSTATUS, SR_SIE);
+    csr_clear(CSR_SSTATUS, SR_SIE);
 }
 
 static ALWAYS_INLINE void enable_interrupts_forced(void)
 {
-   csr_set(CSR_SSTATUS, SR_SIE);
+    csr_set(CSR_SSTATUS, SR_SIE);
 }
 
 #endif /* !UNIT_TEST_ENVIRONMENT */
 
 static ALWAYS_INLINE void hw_fpu_enable(void)
 {
-   csr_set(CSR_SSTATUS, SR_FS_CLEAN);
+    csr_set(CSR_SSTATUS, SR_FS_CLEAN);
 }
 
 static ALWAYS_INLINE void hw_fpu_disable(void)
 {
-   csr_clear(CSR_SSTATUS, SR_FS);
+    csr_clear(CSR_SSTATUS, SR_FS);
 }
 
 static ALWAYS_INLINE bool hw_is_fpu_enabled(void)
 {
-   return !!(csr_read(CSR_SSTATUS) & SR_FS);
+    return !!(csr_read(CSR_SSTATUS) & SR_FS);
 }
 
 static ALWAYS_INLINE void __set_curr_pdir(ulong paddr)
 {
-   csr_write(CSR_SATP, (paddr >> PAGE_SHIFT) | SATP_MODE);
-   asmVolatile("sfence.vma" : : : "memory");
+    csr_write(CSR_SATP, (paddr >> PAGE_SHIFT) | SATP_MODE);
+    asmVolatile("sfence.vma" : : : "memory");
 }
 
 static ALWAYS_INLINE ulong __get_curr_pdir()
 {
-   return (csr_read(CSR_SATP) & SATP_PPN) << PAGE_SHIFT;
+    return (csr_read(CSR_SATP) & SATP_PPN) << PAGE_SHIFT;
 }
 
 /*
@@ -172,64 +172,64 @@ static ALWAYS_INLINE ulong __get_curr_pdir()
  */
 static ALWAYS_INLINE void invalidate_page_hw(ulong vaddr)
 {
-   asmVolatile("sfence.vma %0" : : "r" (vaddr) : "memory");
+    asmVolatile("sfence.vma %0" : : "r" (vaddr) : "memory");
 }
 
 static ALWAYS_INLINE void flush_icache_all(void)
 {
-   asmVolatile("fence.i" : : : "memory");
+    asmVolatile("fence.i" : : : "memory");
 }
 
 static ALWAYS_INLINE void halt(void)
 {
-   asmVolatile("wfi" : : : "memory");
+    asmVolatile("wfi" : : : "memory");
 }
 
 static ALWAYS_INLINE bool in_hypervisor(void)
 {
-   // TODO: implement in_hypervisor() for RISCV
-   return false;
+    // TODO: implement in_hypervisor() for RISCV
+    return false;
 }
 
 static ALWAYS_INLINE u64 rdtime(void)
 {
 #if __riscv_xlen == 64
-   u64 n;
-   asmVolatile(
-      "rdtime %0"
-      : "=r" (n));
-   return n;
+    u64 n;
+    asmVolatile(
+        "rdtime %0"
+        : "=r" (n));
+    return n;
 #else
-   u32 lo, hi, tmp;
-   asmVolatile(
-      "1:\n"
-      "rdtimeh %0\n"
-      "rdtime %1\n"
-      "rdtimeh %2\n"
-      "bne %0, %2, 1b"
-      : "=&r" (hi), "=&r" (lo), "=&r" (tmp));
-   return ((u64)hi << 32) | lo;
+    u32 lo, hi, tmp;
+    asmVolatile(
+        "1:\n"
+        "rdtimeh %0\n"
+        "rdtime %1\n"
+        "rdtimeh %2\n"
+        "bne %0, %2, 1b"
+        : "=&r" (hi), "=&r" (lo), "=&r" (tmp));
+    return ((u64)hi << 32) | lo;
 #endif
 }
 
 static ALWAYS_INLINE u64 __rdtsc(void)
 {
 #if __riscv_xlen == 64
-   u64 n;
-   asmVolatile(
-      "rdcycle %0"
-      : "=r" (n));
-   return n;
+    u64 n;
+    asmVolatile(
+        "rdcycle %0"
+        : "=r" (n));
+    return n;
 #else
-   u32 lo, hi, tmp;
-   asmVolatile(
-      "1:\n"
-      "rdcycleh %0\n"
-      "rdcycle %1\n"
-      "rdcycleh %2\n"
-      "bne %0, %2, 1b"
-      : "=&r" (hi), "=&r" (lo), "=&r" (tmp));
-   return ((u64)hi << 32) | lo;
+    u32 lo, hi, tmp;
+    asmVolatile(
+        "1:\n"
+        "rdcycleh %0\n"
+        "rdcycle %1\n"
+        "rdcycleh %2\n"
+        "bne %0, %2, 1b"
+        : "=&r" (hi), "=&r" (lo), "=&r" (tmp));
+    return ((u64)hi << 32) | lo;
 #endif
 }
 

@@ -3,6 +3,6 @@
 
 void foo(unsigned long x)
 {
-   unsigned long y = x + 1;
-   (void)y;
+    unsigned long y = x + 1;
+    (void)y;
 }

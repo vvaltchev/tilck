@@ -8,40 +8,40 @@
 
 enum user_mapping_type {
 
-   USER_MAPPING_NONE  = 0,
-   USER_MAPPING_MMAP,      /* mmap()ed region; lives in the mmap_heap        */
-   USER_MAPPING_PROG,      /* ELF PT_LOAD segment (text/rodata/data+bss)     */
-   USER_MAPPING_STACK,     /* main-thread user stack                         */
-   USER_MAPPING_HEAP,      /* brk() heap; its `len` tracks pi->brk           */
-   USER_MAPPING_VDSO,      /* kernel's vdso-like page (read-only, exec)      */
+    USER_MAPPING_NONE  = 0,
+    USER_MAPPING_MMAP,      /* mmap()ed region; lives in the mmap_heap        */
+    USER_MAPPING_PROG,      /* ELF PT_LOAD segment (text/rodata/data+bss)     */
+    USER_MAPPING_STACK,     /* main-thread user stack                         */
+    USER_MAPPING_HEAP,      /* brk() heap; its `len` tracks pi->brk           */
+    USER_MAPPING_VDSO,      /* kernel's vdso-like page (read-only, exec)      */
 };
 
 struct user_mapping {
 
-   struct list_node pi_node;
-   struct list_node inode_node;
-   struct process *pi;
+    struct list_node pi_node;
+    struct list_node inode_node;
+    struct process *pi;
 
-   fs_handle h;
-   size_t len;
-   size_t off;
+    fs_handle h;
+    size_t len;
+    size_t off;
 
-   union {
-      void *vaddrp;
-      ulong vaddr;
-   };
+    union {
+        void *vaddrp;
+        ulong vaddr;
+    };
 
-   int prot;
-   enum user_mapping_type type;
+    int prot;
+    enum user_mapping_type type;
 
 };
 
 struct mappings_info {
 
-   struct kmalloc_heap *mmap_heap;
-   size_t mmap_heap_size;
-   struct list mappings;
-   struct user_mapping *brk_region;   /* the USER_MAPPING_HEAP entry (brk) */
+    struct kmalloc_heap *mmap_heap;
+    size_t mmap_heap_size;
+    struct list mappings;
+    struct user_mapping *brk_region;   /* the USER_MAPPING_HEAP entry (brk) */
 };
 
 struct user_mapping *

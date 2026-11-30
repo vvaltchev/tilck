@@ -14,10 +14,10 @@
 #define TTY_READ_BS   4096
 
 struct tty_handle_extra {
-   offt read_pos;
-   offt read_buf_used;
-   char *read_buf;
-   bool read_allowed_to_return;
+    offt read_pos;
+    offt read_buf_used;
+    char *read_buf;
+    bool read_allowed_to_return;
 };
 
 STATIC_ASSERT(sizeof(struct tty_handle_extra) <= DEVFS_EXTRA_SIZE);

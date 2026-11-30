@@ -8,9 +8,9 @@
 
 struct elf_symbol_info {
 
-   void *vaddr;
-   u32 size;
-   const char *name;
+    void *vaddr;
+    u32 size;
+    const char *name;
 };
 
 void call_kernel_global_ctors(void);

@@ -3,7 +3,7 @@
 
 int foo(ulong x)
 {
-   int a = (int)x;
-   long b = (long)a;
-   return (int)(b + (long)a);
+    int a = (int)x;
+    long b = (long)a;
+    return (int)(b + (long)a);
 }

@@ -45,30 +45,30 @@ TOP=20
 RUNS=1
 
 while [ $# -gt 0 ]; do
-   case "$1" in
-      -i) INTERVAL="$2"; shift 2 ;;
-      -n) TOP="$2"; shift 2 ;;
-      -r) RUNS="$2"; shift 2 ;;
-      --) shift; break ;;
-      -h|--help|help)
-         sed -n '/^# Usage:/,/^#$/p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'
-         exit 0
-         ;;
-      *) break ;;
-   esac
+    case "$1" in
+        -i) INTERVAL="$2"; shift 2 ;;
+        -n) TOP="$2"; shift 2 ;;
+        -r) RUNS="$2"; shift 2 ;;
+        --) shift; break ;;
+        -h|--help|help)
+            sed -n '/^# Usage:/,/^#$/p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'
+            exit 0
+            ;;
+        *) break ;;
+    esac
 done
 
 [ $# -gt 0 ] || set -- -l -q
 
 find_ruby() {
-   local pkgs r
-   pkgs=$("$TILCK_ROOT/scripts/build_toolchain" --print-layout 2>/dev/null |
-          sed -n 's/^PKGS_HOST_DISTRO=//p' | tail -1)
-   for r in "$pkgs"/ruby/*/bin/ruby; do
-      [ -x "$r" ] && { echo "$r"; return 0; }
-   done
-   echo "pmprof: no pkgmgr ruby under $pkgs" >&2
-   return 1
+    local pkgs r
+    pkgs=$("$TILCK_ROOT/scripts/build_toolchain" --print-layout 2>/dev/null |
+           sed -n 's/^PKGS_HOST_DISTRO=//p' | tail -1)
+    for r in "$pkgs"/ruby/*/bin/ruby; do
+        [ -x "$r" ] && { echo "$r"; return 0; }
+    done
+    echo "pmprof: no pkgmgr ruby under $pkgs" >&2
+    return 1
 }
 
 INTERVAL="$INTERVAL" TOP="$TOP" RUNS="$RUNS" ROOT="$TILCK_ROOT" "$(find_ruby)" -e '

@@ -11,11 +11,11 @@
 
 struct basic_battery_info {
 
-   ulong design_cap;
-   const char *power_unit;
-   const char *bif_method;    /* _BIF or _BIX */
-   u32 lfc_idx;               /* Last Full Charge Capacity Property Index */
-   bool has_BIX;
+    ulong design_cap;
+    const char *power_unit;
+    const char *bif_method;    /* _BIF or _BIX */
+    u32 lfc_idx;               /* Last Full Charge Capacity Property Index */
+    bool has_BIX;
 };
 
 void

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
-# pylint: disable=unused-wildcard-import, bad-indentation, wildcard-import
+# pylint: disable=unused-wildcard-import, wildcard-import
 # pylint: disable=missing-function-docstring, wrong-import-position
 # pylint: disable=invalid-name, raise-missing-from, missing-class-docstring
-# pylint: disable=consider-using-f-string
 
 import os
 import re
@@ -32,8 +31,9 @@ TEST_GCOV = '@TEST_GCOV@'
 KERNEL_GCOV = '@KERNEL_GCOV@'
 COVERAGE_HTML_DIR = '@COVERAGE_HTML_DIR@'
 GEN_KCOV_REPORT = '@CMAKE_BINARY_DIR@/scripts/generate_kernel_coverage_report'
-GEN_TEST_COV_REPORT = \
-   '@CMAKE_BINARY_DIR@/tests/unit/scripts/generate_test_coverage_report'
+GEN_TEST_COV_REPORT = (
+    '@CMAKE_BINARY_DIR@/tests/unit/scripts/generate_test_coverage_report'
+)
 
 sys.path.append(RUNNERS_DIR)
 from lib.utils import *
@@ -48,11 +48,11 @@ MANUAL_TEST_TIMEOUT = 10000
 
 # Must match with `enum se_kind` in self_tests.h
 TIMEOUTS = {
-   'manual' : MANUAL_TEST_TIMEOUT,
-   'short': 12,
-   'med': 36,
-   'medlong': 72,
-   'long': 108,
+    'manual': MANUAL_TEST_TIMEOUT,
+    'short': 12,
+    'med': 36,
+    'medlong': 72,
+    'long': 108,
 }
 
 
@@ -67,30 +67,30 @@ ordered_timeouts = sorted(list(INV_TIMEOUTS.keys()))
 ALL_TESTS_TIMEOUT   = 4 * TIMEOUTS['med']
 
 load_tests_func_by_type_list = [
-   'load_list_of_unit_tests',
-   'load_list_of_kernel_self_tests',
-   'load_list_of_shell_cmd_tests',
-   'load_list_of_interactive_tests',
+    'load_list_of_unit_tests',
+    'load_list_of_kernel_self_tests',
+    'load_list_of_shell_cmd_tests',
+    'load_list_of_interactive_tests',
 ]
 
 tt_pretty_names = {
-   val: TEST_TYPES_PRETTY[i] for i, val in enumerate(TEST_TYPES)
+    val: TEST_TYPES_PRETTY[i] for i, val in enumerate(TEST_TYPES)
 }
 
 load_tests_func_by_type = {
-   val: load_tests_func_by_type_list[i] for i, val in enumerate(TEST_TYPES)
+    val: load_tests_func_by_type_list[i] for i, val in enumerate(TEST_TYPES)
 }
 
 tt_indexes = {
-   val : i for i, val in enumerate(TEST_TYPES)
+    val: i for i, val in enumerate(TEST_TYPES)
 }
 
 # Global variables
 
-tests_by_type : Dict[str, List[Tuple[str,int]]] = { k: [] for k in TEST_TYPES }
-tests_to_run  : Dict[str, int]                  = { k:  0 for k in TEST_TYPES }
-tests_passed  : Dict[str, int]                  = { k:  0 for k in TEST_TYPES }
-test_runners  : Dict[str, str]                  = { k: "" for k in TEST_TYPES }
+tests_by_type: Dict[str, List[Tuple[str, int]]] = { k: [] for k in TEST_TYPES }
+tests_to_run:  Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
+tests_passed:  Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
+test_runners:  Dict[str, str]                   = { k: "" for k in TEST_TYPES }
 
 # Set by coverage_preflight() when host-side unit-test coverage must be
 # captured right after the unit tests run; see the host-vs-cross gcov
@@ -99,821 +99,816 @@ g_capture_unit_cov = False
 
 def timeout_name(val):
 
-   if val in INV_TIMEOUTS:
-      return INV_TIMEOUTS[val]
+    if val in INV_TIMEOUTS:
+        return INV_TIMEOUTS[val]
 
-   for t in ordered_timeouts:
+    for t in ordered_timeouts:
 
-      if val <= t:
-         return INV_TIMEOUTS[t]
+        if val <= t:
+            return INV_TIMEOUTS[t]
 
-   return "(other)"
+    return "(other)"
 
 def arg_type_test(s):
 
-   if s in TEST_TYPES:
-      return s
+    if s in TEST_TYPES:
+        return s
 
-   tt = list(filter(lambda x: x.startswith(s), TEST_TYPES))
+    tt = list(filter(lambda x: x.startswith(s), TEST_TYPES))
 
-   if len(tt) == 0:
-      raise argparse.ArgumentTypeError("No such test type: '{}'".format(s))
+    if len(tt) == 0:
+        raise argparse.ArgumentTypeError(f"No such test type: '{s}'")
 
-   if len(tt) > 1:
-      raise argparse.ArgumentTypeError("Ambiguous test type: '{}'".format(s))
+    if len(tt) > 1:
+        raise argparse.ArgumentTypeError(f"Ambiguous test type: '{s}'")
 
-   return tt[0]
+    return tt[0]
 
 def arg_type_timeout(s):
 
-   if s in TIMEOUTS:
-      return TIMEOUTS[s]
+    if s in TIMEOUTS:
+        return TIMEOUTS[s]
 
-   if s in INF_STR_TIMEOUTS:
-      return 0
+    if s in INF_STR_TIMEOUTS:
+        return 0
 
-   # OK, at this point 's' must be an integer
+    # OK, at this point 's' must be an integer
 
-   try:
+    try:
 
-      return int(s)
+        return int(s)
 
-   except:
+    except:
 
-      raise argparse.ArgumentTypeError(
-         "Timeout must be an integer or one of: {}"
-            .format(", ".join(list(TIMEOUTS.keys()) + INF_STR_TIMEOUTS))
-      )
+        names = ", ".join(list(TIMEOUTS.keys()) + INF_STR_TIMEOUTS)
+        raise argparse.ArgumentTypeError(
+            f"Timeout must be an integer or one of: {names}"
+        )
 
 def load_all_tests():
 
-   for tt in TEST_TYPES:
-      tests_by_type[tt] = globals()[load_tests_func_by_type[tt]]()
+    for tt in TEST_TYPES:
+        tests_by_type[tt] = globals()[load_tests_func_by_type[tt]]()
 
 def load_list_of_unit_tests():
 
-   result = []
+    result = []
 
-   try:
+    try:
 
-      output = subprocess.check_output(
-         [GTESTS_FILE, '--gtest_list_tests']
-      ).decode("utf-8")
+        output = subprocess.check_output(
+            [GTESTS_FILE, '--gtest_list_tests']
+        ).decode("utf-8")
 
-   except (FileNotFoundError, subprocess.CalledProcessError):
+    except (FileNotFoundError, subprocess.CalledProcessError):
 
-      # The gtests binary hasn't been built (it is EXCLUDE_FROM_ALL and
-      # needs the host gtest deps) or it failed to list its tests. Either
-      # way just return an empty list, like the interactive loader does
-      # when its own feature is absent.
-      return []
+        # The gtests binary hasn't been built (it is EXCLUDE_FROM_ALL and
+        # needs the host gtest deps) or it failed to list its tests. Either
+        # way just return an empty list, like the interactive loader does
+        # when its own feature is absent.
+        return []
 
-   suite = None
-   seen = set()
+    suite = None
+    seen = set()
 
-   for line in output.split("\n"):
+    for line in output.split("\n"):
 
-      if not line.strip():
-         continue
+        if not line.strip():
+            continue
 
-      if not line.startswith(" "):
-         # Suite line: a test-suite name terminated by a '.'. For value-
-         # parametric tests the instantiation prefix is part of it
-         # (e.g. "do_nothing/mem_regions_test.").
-         suite = line.strip().rstrip(".")
-         continue
+        if not line.startswith(" "):
+            # Suite line: a test-suite name terminated by a '.'. For value-
+            # parametric tests the instantiation prefix is part of it
+            # (e.g. "do_nothing/mem_regions_test.").
+            suite = line.strip().rstrip(".")
+            continue
 
-      # Test-case line: drop the trailing " # GetParam() = ..." comment
-      # and the "/N" parametric index, folding every instance of a
-      # parametric test into a single entry.
-      case = re.sub(r'\s+#.*$', '', line.strip())
-      base = case.split("/")[0]
-      key = (suite, base)
+        # Test-case line: drop the trailing " # GetParam() = ..." comment
+        # and the "/N" parametric index, folding every instance of a
+        # parametric test into a single entry.
+        case = re.sub(r'\s+#.*$', '', line.strip())
+        base = case.split("/")[0]
+        key = (suite, base)
 
-      if key in seen:
-         continue
+        if key in seen:
+            continue
 
-      seen.add(key)
-      name = suite + "." + base
+        seen.add(key)
+        name = suite + "." + base
 
-      # `DISABLED_` tests (on the case or the suite) are the unit-test
-      # equivalent of manual self-tests: always listed, only run with -a.
-      is_disabled = base.startswith("DISABLED_") or \
-                    suite.rsplit("/", 1)[-1].startswith("DISABLED_")
+        # `DISABLED_` tests (on the case or the suite) are the unit-test
+        # equivalent of manual self-tests: always listed, only run with -a.
+        is_disabled = (base.startswith("DISABLED_") or
+                       suite.rsplit("/", 1)[-1].startswith("DISABLED_"))
 
-      timeout = MANUAL_TEST_TIMEOUT if is_disabled else TIMEOUTS['short']
-      result.append([name, timeout])
+        timeout = MANUAL_TEST_TIMEOUT if is_disabled else TIMEOUTS['short']
+        result.append([name, timeout])
 
-   test_runners["unit"] = "@CMAKE_BINARY_DIR@/st/run_unit_test"
-   return sorted(result, key = lambda x: (x[1], x[0]))
+    test_runners["unit"] = "@CMAKE_BINARY_DIR@/st/run_unit_test"
+    return sorted(result, key=lambda x: (x[1], x[0]))
 
 def load_list_of_interactive_tests():
 
-   result = []
-   rit = os.path.join(BUILD_DIR, 'st', 'run_interactive_test')
+    result = []
+    rit = os.path.join(BUILD_DIR, 'st', 'run_interactive_test')
 
-   try:
+    try:
 
-      output = subprocess.check_output([rit, '-l']).decode("utf-8")
+        output = subprocess.check_output([rit, '-l']).decode("utf-8")
 
-   except subprocess.CalledProcessError as e:
+    except subprocess.CalledProcessError as e:
 
-      if e.returncode == Fail.invalid_build_config.value:
-         # That's perfectly fine: this build has not been configured for
-         # running interactive tests. Just return an empty list.
-         return []
+        if e.returncode == Fail.invalid_build_config.value:
+            # That's perfectly fine: this build has not been configured for
+            # running interactive tests. Just return an empty list.
+            return []
 
-      if e.returncode == Fail.invalid_system_config.value:
-         # That's also possible (i.e. ImageMagick is not installed). Return
-         # an empty list as above
-         return []
+        if e.returncode == Fail.invalid_system_config.value:
+            # That's also possible (i.e. ImageMagick is not installed). Return
+            # an empty list as above
+            return []
 
-      # Oops, something weird happened: we cannot ignore the error.
-      raise
+        # Oops, something weird happened: we cannot ignore the error.
+        raise
 
-   arr = output.split("\n")
+    arr = output.split("\n")
 
-   for r in arr:
+    for r in arr:
 
-      r = r.strip()
+        r = r.strip()
 
-      if r:
-         result.append([r, TIMEOUTS['medlong']])
+        if r:
+            result.append([r, TIMEOUTS['medlong']])
 
-   test_runners["interactive"] = "@CMAKE_BINARY_DIR@/st/run_interactive_test"
-   return result
+    test_runners["interactive"] = "@CMAKE_BINARY_DIR@/st/run_interactive_test"
+    return result
 
 def load_list_of_shell_cmd_tests():
 
-   result = []
+    result = []
 
-   with open(SHELLCMDS_TABLE, 'r') as fh:
+    with open(SHELLCMDS_TABLE, 'r') as fh:
 
-      lines = fh.readlines()
+        lines = fh.readlines()
 
-      for line in lines:
+        for line in lines:
 
-         line = line.strip()
-         m = re.match(r'CMD_ENTRY\((\w+),\s*(\w+),\s*(false|true)\)', line)
+            line = line.strip()
+            m = re.match(r'CMD_ENTRY\((\w+),\s*(\w+),\s*(false|true)\)', line)
 
-         if not m:
-            continue
+            if not m:
+                continue
 
-         name = m[1]
-         timeout_str = m[2].lower()
-         enabled_str = m[3]
+            name = m[1]
+            timeout_str = m[2].lower()
+            enabled_str = m[3]
 
-         if enabled_str == 'true':
-            if timeout_str.startswith("tt_"):
-               t = timeout_str[3:]
-               result.append([name, TIMEOUTS[t]])
+            if enabled_str == 'true':
+                if timeout_str.startswith("tt_"):
+                    t = timeout_str[3:]
+                    result.append([name, TIMEOUTS[t]])
 
-   test_runners["shellcmd"] = "@CMAKE_BINARY_DIR@/st/single_test_run"
-   return sorted(result, key = lambda x: x[1])
+    test_runners["shellcmd"] = "@CMAKE_BINARY_DIR@/st/single_test_run"
+    return sorted(result, key=lambda x: x[1])
 
 class kernel_selftest_struct(ctypes.Structure):
-   _fields_ = [
-      ("node", ctypes.c_char * 8 * (ARCH_BITS // 32)),
-      ("name", ctypes.c_char * 4 * (ARCH_BITS // 32)),
-      ("func", ctypes.c_char * 4 * (ARCH_BITS // 32)),
-      ("kind", ctypes.c_int),
-   ]
+    _fields_ = [
+        ("node", ctypes.c_char * 8 * (ARCH_BITS // 32)),
+        ("name", ctypes.c_char * 4 * (ARCH_BITS // 32)),
+        ("func", ctypes.c_char * 4 * (ARCH_BITS // 32)),
+        ("kind", ctypes.c_int),
+    ]
 
 def get_sym_data(sym):
 
-   raw = subprocess                                                      \
-            .check_output([ELFHACK, KERNEL_FILE, '--dump-sym', sym])     \
-               .decode('utf-8')
+    raw = (subprocess
+              .check_output([ELFHACK, KERNEL_FILE, '--dump-sym', sym])
+                 .decode('utf-8'))
 
-   raw_arr = raw.split(' ')[:-1] # skip the last '\n' char
-   data = [ int('0x' + x, 16) for x in raw_arr ]
-   return bytes(data)
+    raw_arr = raw.split(' ')[:-1] # skip the last '\n' char
+    data = [ int('0x' + x, 16) for x in raw_arr ]
+    return bytes(data)
 
 def get_selftest_obj(sym):
-   return kernel_selftest_struct.from_buffer_copy(get_sym_data(sym))
+    return kernel_selftest_struct.from_buffer_copy(get_sym_data(sym))
 
 def load_list_of_kernel_self_tests():
 
-   result = []
-   rows = subprocess                             \
-            .check_output(['nm', KERNEL_FILE])   \
-               .decode("utf-8")                  \
-                  .split("\n")
+    result = []
+    rows = (subprocess
+              .check_output(['nm', KERNEL_FILE])
+                 .decode("utf-8")
+                    .split("\n"))
 
-   for row in rows:
+    for row in rows:
 
-      row = row.rstrip()
+        row = row.rstrip()
 
-      if not row:
-         continue
+        if not row:
+            continue
 
-      _, _, name = row.split(' ')
-      m = re.match(r'^se_(.+)_inst$', name)
+        _, _, name = row.split(' ')
+        m = re.match(r'^se_(.+)_inst$', name)
 
-      if not m:
-         continue
+        if not m:
+            continue
 
-      sym_name = name
-      test_name = m.group(1)
-      obj = get_selftest_obj(sym_name)
-      tt = TIMEOUTS_BY_KIND_NUM[obj.kind]
-      result.append([test_name, tt])
+        sym_name = name
+        test_name = m.group(1)
+        obj = get_selftest_obj(sym_name)
+        tt = TIMEOUTS_BY_KIND_NUM[obj.kind]
+        result.append([test_name, tt])
 
-   test_runners["selftest"] = "@CMAKE_BINARY_DIR@/st/single_test_run"
-   return sorted(result, key = lambda x: x[1])
+    test_runners["selftest"] = "@CMAKE_BINARY_DIR@/st/single_test_run"
+    return sorted(result, key=lambda x: x[1])
 
 
-def internal_single_test_runner_thread(test_type : str,
-                                       test : str,
-                                       timeout : int,
-                                       show_output : bool):
+def internal_single_test_runner_thread(test_type: str,
+                                       test: str,
+                                       timeout: int,
+                                       show_output: bool):
 
-   raw_print(
-      "[ RUNNING ] {}: '{}' [timeout: {}]".format(test_type, test, timeout)
-   )
+    raw_print(
+        f"[ RUNNING ] {test_type}: '{test}' [timeout: {timeout}]"
+    )
 
-   cmdline = [
-      test_runners[test_type],
-      test_type,
-      test,
-      str(timeout),
-      get_qemu_kvm_version(),
-   ]
+    cmdline = [
+        test_runners[test_type],
+        test_type,
+        test,
+        str(timeout),
+        get_qemu_kvm_version(),
+    ]
 
-   start_time = time.time()
+    start_time = time.time()
 
-   p = subprocess.Popen(
-      cmdline,
-      stdin = subprocess.DEVNULL,
-      stdout = subprocess.PIPE,
-      stderr = subprocess.STDOUT,
-   )
+    p = subprocess.Popen(
+        cmdline,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT
+    )
 
-   if show_output:
-     raw_print("")
+    if show_output:
+        raw_print("")
 
-   bin_output = b''
+    bin_output = b''
 
-   while p.poll() is None:
+    while p.poll() is None:
 
-      bintext = p.stdout.read()
+        bintext = p.stdout.read()
 
-      if not bintext:
-         time.sleep(0.1)
-         continue
+        if not bintext:
+            time.sleep(0.1)
+            continue
 
-      if show_output:
-         direct_print(bintext)
-      else:
-         bin_output += bintext
+        if show_output:
+            direct_print(bintext)
+        else:
+            bin_output += bintext
 
-   elapsed = time.time() - start_time
+    elapsed = time.time() - start_time
 
-   if p.returncode == Fail.success.value:
+    if p.returncode == Fail.success.value:
 
-      raw_print("[ PASSED  ] after {:.2f} seconds\n".format(elapsed))
+        raw_print(f"[ PASSED  ] after {elapsed:.2f} seconds\n")
 
-   else:
+    else:
 
-      if not show_output:
-         raw_print("")
-         direct_print(bin_output)
+        if not show_output:
+            raw_print("")
+            direct_print(bin_output)
 
-      raw_print(
-         "[ FAILED  ] after {:.2f} seconds with: {}\n"
-            .format(elapsed, get_fail_by_code(p.returncode))
-      )
+        raw_print(
+            f"[ FAILED  ] after {elapsed:.2f} seconds "
+            f"with: {get_fail_by_code(p.returncode)}\n"
+        )
 
-   return p.returncode
+    return p.returncode
 
-def internal_run_test(test_type : str,
-                      test : str,
-                      timeout : int,
-                      show_output : bool = False):
+def internal_run_test(test_type: str,
+                      test: str,
+                      timeout: int,
+                      show_output: bool = False):
 
-   with ft.ThreadPoolExecutor(max_workers = 1) as executor:
+    with ft.ThreadPoolExecutor(max_workers=1) as executor:
 
-      future = executor.submit(
-         internal_single_test_runner_thread,
-         test_type,
-         test,
-         timeout,
-         show_output
-      )
+        future = executor.submit(
+            internal_single_test_runner_thread,
+            test_type,
+            test,
+            timeout,
+            show_output
+        )
 
-      return future.result()
+        return future.result()
 
-def does_test_match_criteria(x : Tuple[str,int],
-                             reg : str,
-                             max_timeout : int,
-                             allow_manual : bool):
+def does_test_match_criteria(x: Tuple[str, int],
+                             reg: str,
+                             max_timeout: int,
+                             allow_manual: bool):
 
-   name : str = x[0]
-   timeout : int = x[1]
-   is_runall = name in ['runall', 'runall_manual']
-   is_manual = timeout == MANUAL_TEST_TIMEOUT
-   timeout_check = timeout <= max_timeout
-   manual_check = not is_manual or allow_manual
-   matches_filter = re.match(reg, name) and (timeout_check or manual_check)
+    name: str = x[0]
+    timeout: int = x[1]
+    is_runall = name in ['runall', 'runall_manual']
+    is_manual = timeout == MANUAL_TEST_TIMEOUT
+    timeout_check = timeout <= max_timeout
+    manual_check = not is_manual or allow_manual
+    matches_filter = re.match(reg, name) and (timeout_check or manual_check)
 
-   return is_runall or (matches_filter and manual_check)
+    return is_runall or (matches_filter and manual_check)
 
-def list_tests(reg : str, max_timeout : int, test_type : str):
+def list_tests(reg: str, max_timeout: int, test_type: str):
 
-   # Size the name column to the longest name that will be shown (min 30)
-   # so the table stays aligned even with the long fully-qualified
-   # unit-test names.
-   name_w = 30
+    # Size the name column to the longest name that will be shown (min 30)
+    # so the table stays aligned even with the long fully-qualified
+    # unit-test names.
+    name_w = 30
 
-   for tt in TEST_TYPES:
+    for tt in TEST_TYPES:
 
-      if test_type and tt != test_type:
-         continue
+        if test_type and tt != test_type:
+            continue
 
-      for x in tests_by_type[tt]:
-         if does_test_match_criteria(x, reg, max_timeout, True):
-            name_w = max(name_w, len(x[0]) + 1)
+        for x in tests_by_type[tt]:
+            if does_test_match_criteria(x, reg, max_timeout, True):
+                name_w = max(name_w, len(x[0]) + 1)
 
-   col_names : List[Tuple[str, int]] = [
-      ('test name', name_w),
-      ('test type', 12),
-      ('timeout', 10),
-   ]
-   raw_stdout_write("\n")
+    col_names: List[Tuple[str, int]] = [
+        ('test name', name_w),
+        ('test type', 12),
+        ('timeout', 10),
+    ]
+    raw_stdout_write("\n")
 
-   for x in col_names:
-      raw_stdout_write('+-')
-      raw_stdout_write(''.center(x[1], '-'))
-   raw_stdout_write('+\n')
+    for x in col_names:
+        raw_stdout_write('+-')
+        raw_stdout_write(''.center(x[1], '-'))
+    raw_stdout_write('+\n')
 
-   for x in col_names:
-      raw_stdout_write('| ')
-      raw_stdout_write(x[0].center(x[1], ' '))
-   raw_stdout_write('|\n')
+    for x in col_names:
+        raw_stdout_write('| ')
+        raw_stdout_write(x[0].center(x[1], ' '))
+    raw_stdout_write('|\n')
 
-   for x in col_names:
-      raw_stdout_write('+-')
-      raw_stdout_write(''.center(x[1], '-'))
-   raw_stdout_write('+\n')
+    for x in col_names:
+        raw_stdout_write('+-')
+        raw_stdout_write(''.center(x[1], '-'))
+    raw_stdout_write('+\n')
 
-   for tt in TEST_TYPES:
+    for tt in TEST_TYPES:
 
-      count = 0
+        count = 0
 
-      if test_type and tt != test_type:
-         continue
+        if test_type and tt != test_type:
+            continue
 
-      for x in tests_by_type[tt]:
-         if does_test_match_criteria(x, reg, max_timeout, True):
+        for x in tests_by_type[tt]:
+            if does_test_match_criteria(x, reg, max_timeout, True):
 
-            tval = x[1]
+                tval = x[1]
 
-            if tval != MANUAL_TEST_TIMEOUT:
-               t = "{}".format(tval)
-            else:
-               t = "<manual>"
+                if tval != MANUAL_TEST_TIMEOUT:
+                    t = f"{tval}"
+                else:
+                    t = "<manual>"
 
-            raw_stdout_write('| ')
-            raw_stdout_write(x[0].ljust(col_names[0][1]))
-            raw_stdout_write('| ')
-            raw_stdout_write(tt.ljust(col_names[1][1]))
-            raw_stdout_write('| ')
-            raw_stdout_write(t.ljust(col_names[2][1]))
-            raw_stdout_write('|\n')
-            count += 1
+                raw_stdout_write('| ')
+                raw_stdout_write(x[0].ljust(col_names[0][1]))
+                raw_stdout_write('| ')
+                raw_stdout_write(tt.ljust(col_names[1][1]))
+                raw_stdout_write('| ')
+                raw_stdout_write(t.ljust(col_names[2][1]))
+                raw_stdout_write('|\n')
+                count += 1
 
-      if count > 0:
-         for x in col_names:
-            raw_stdout_write('+-')
-            raw_stdout_write(''.center(x[1], '-'))
-         raw_stdout_write('+\n')
+        if count > 0:
+            for x in col_names:
+                raw_stdout_write('+-')
+                raw_stdout_write(''.center(x[1], '-'))
+            raw_stdout_write('+\n')
 
-   raw_stdout_write('\n')
+    raw_stdout_write('\n')
 
 def get_sum(per_test_counter):
-   return sum(per_test_counter[k] for k in per_test_counter)
+    return sum(per_test_counter[k] for k in per_test_counter)
 
-def run_test(test_type : str,
-             x : Tuple[str,int],  # test, timeout
-             show_output : bool):
+def run_test(test_type: str,
+             x: Tuple[str, int], # test, timeout
+             show_output: bool):
 
-   if get_sum(tests_to_run) == 0:
-      raw_print("")
+    if get_sum(tests_to_run) == 0:
+        raw_print("")
 
-   tests_to_run[test_type] += 1
-   ret = internal_run_test(test_type, x[0], x[1], show_output)
+    tests_to_run[test_type] += 1
+    ret = internal_run_test(test_type, x[0], x[1], show_output)
 
-   if ret == Fail.success.value:
+    if ret == Fail.success.value:
 
-      tests_passed[test_type] += 1
+        tests_passed[test_type] += 1
 
-   elif ret == Fail.shell_unknown_exit_code.value:
+    elif ret == Fail.shell_unknown_exit_code.value:
 
-      # From time to time, the per-second message by the "sched alive thread"
-      # interleaves the shell's exit code like that:
-      #
-      # [init] the shell with [    2.139] ---- Sched alive thread: 2 ----
-      # pid 2 exited with status: 0
-      #
-      # And this prevents the runner to correctly parse shell's exit code,
-      # resulting in a false positive failure.
-      #
-      # To mitigate this problem, let's re-run the test just once, if it has
-      # failed with: shell_unknown_exit_code.
+        # From time to time, the per-second message by the "sched alive thread"
+        # interleaves the shell's exit code like that:
+        #
+        # [init] the shell with [    2.139] ---- Sched alive thread: 2 ----
+        # pid 2 exited with status: 0
+        #
+        # And this prevents the runner to correctly parse shell's exit code,
+        # resulting in a false positive failure.
+        #
+        # To mitigate this problem, let's re-run the test just once, if it has
+        # failed with: shell_unknown_exit_code.
 
-      ret = internal_run_test(test_type, x[0], x[1], show_output)
+        ret = internal_run_test(test_type, x[0], x[1], show_output)
 
-      if ret == Fail.success.value:
-         tests_passed[test_type] += 1
+        if ret == Fail.success.value:
+            tests_passed[test_type] += 1
 
 
-def coverage_run_tool(tool : str, *tool_args : str):
+def coverage_run_tool(tool: str, *tool_args: str):
 
-   if not os.path.isfile(tool):
-      raw_print("[coverage] ERROR: tool not found: {}".format(tool))
-      return False
+    if not os.path.isfile(tool):
+        raw_print(f"[coverage] ERROR: tool not found: {tool}")
+        return False
 
-   p = subprocess.run([tool, *tool_args], stdin = subprocess.DEVNULL)
-   return p.returncode == 0
+    p = subprocess.run([tool, *tool_args], stdin=subprocess.DEVNULL)
+    return p.returncode == 0
 
 def coverage_preflight():
 
-   """
-   Prepare a --coverage run: verify this is a gcov build, wire the in-VM
-   runners to dump + merge kernel coverage, and clear any stale data so the
-   resulting coverage.info reflects only this run.
-   """
+    """
+    Prepare a --coverage run: verify this is a gcov build, wire the in-VM
+    runners to dump + merge kernel coverage, and clear any stale data so the
+    resulting coverage.info reflects only this run.
+    """
 
-   global g_capture_unit_cov
+    global g_capture_unit_cov
 
-   test_cov = is_cmake_opt_enabled(TEST_GCOV)
-   kern_cov = is_cmake_opt_enabled(KERNEL_GCOV)
+    test_cov = is_cmake_opt_enabled(TEST_GCOV)
+    kern_cov = is_cmake_opt_enabled(KERNEL_GCOV)
 
-   if not test_cov and not kern_cov:
-      raw_print(
-         "ERROR: --coverage needs a gcov build. "
-         "Reconfigure with: cmake_run --gcov"
-      )
-      sys.exit(Fail.invalid_build_config.value)
+    if not test_cov and not kern_cov:
+        raw_print(
+            "ERROR: --coverage needs a gcov build. "
+            "Reconfigure with: cmake_run --gcov"
+        )
+        sys.exit(Fail.invalid_build_config.value)
 
-   # The in-VM runners (single_test_run / run_interactive_test) dump the
-   # kernel's gcda over serial and merge them (generate_kernel_coverage_report
-   # --acc) only when these are set in the environment.
-   if kern_cov:
-      os.environ['DUMP_COV'] = '1'
-      os.environ['REPORT_COV'] = '1'
+    # The in-VM runners (single_test_run / run_interactive_test) dump the
+    # kernel's gcda over serial and merge them (generate_kernel_coverage_report
+    # --acc) only when these are set in the environment.
+    if kern_cov:
+        os.environ['DUMP_COV'] = '1'
+        os.environ['REPORT_COV'] = '1'
 
-   # Host-side unit-test gcda are captured with the host gcov; the in-VM
-   # gcda with the cross gcov. Each capture deletes every gcda file, so the
-   # host capture must run before any in-VM one. 'unit' is the first test
-   # type, so capturing right after it runs is both correct and sufficient.
-   g_capture_unit_cov = test_cov
+    # Host-side unit-test gcda are captured with the host gcov; the in-VM
+    # gcda with the cross gcov. Each capture deletes every gcda file, so the
+    # host capture must run before any in-VM one. 'unit' is the first test
+    # type, so capturing right after it runs is both correct and sufficient.
+    g_capture_unit_cov = test_cov
 
-   raw_print("[coverage] cleaning previous coverage data")
+    raw_print("[coverage] cleaning previous coverage data")
 
-   if not coverage_run_tool(GEN_KCOV_REPORT, '--clean'):
-      sys.exit(Fail.gcov_error.value)
+    if not coverage_run_tool(GEN_KCOV_REPORT, '--clean'):
+        sys.exit(Fail.gcov_error.value)
 
 def capture_unit_coverage():
 
-   raw_print("[coverage] capturing unit-test coverage (host gcov)")
+    raw_print("[coverage] capturing unit-test coverage (host gcov)")
 
-   if not coverage_run_tool(GEN_TEST_COV_REPORT, '--acc'):
-      raw_print("[coverage] ERROR: failed to capture unit-test coverage")
-      sys.exit(Fail.gcov_error.value)
+    if not coverage_run_tool(GEN_TEST_COV_REPORT, '--acc'):
+        raw_print("[coverage] ERROR: failed to capture unit-test coverage")
+        sys.exit(Fail.gcov_error.value)
 
 def generate_coverage_html():
 
-   raw_print("[coverage] generating the HTML report")
+    raw_print("[coverage] generating the HTML report")
 
-   if not coverage_run_tool(GEN_KCOV_REPORT, '--gen'):
-      sys.exit(Fail.gcov_error.value)
+    if not coverage_run_tool(GEN_KCOV_REPORT, '--gen'):
+        sys.exit(Fail.gcov_error.value)
 
-   raw_print("[coverage] HTML report: {}/index.html".format(COVERAGE_HTML_DIR))
+    raw_print(f"[coverage] HTML report: {COVERAGE_HTML_DIR}/index.html")
 
-def run_all_tests(max_timeout : int,
-                  show_output : bool,
-                  reg : str,
-                  fail_on_zero : bool,
-                  test_type : str,
-                  allow_manual : bool):
+def run_all_tests(max_timeout: int,
+                  show_output: bool,
+                  reg: str,
+                  fail_on_zero: bool,
+                  test_type: str,
+                  allow_manual: bool):
 
-   for tt in TEST_TYPES:
+    for tt in TEST_TYPES:
 
-      if test_type and tt != test_type:
-         continue
+        if test_type and tt != test_type:
+            continue
 
-      for x in tests_by_type[tt]:
-         if does_test_match_criteria(x, reg, max_timeout, allow_manual):
-            run_test(tt, x, show_output)
+        for x in tests_by_type[tt]:
+            if does_test_match_criteria(x, reg, max_timeout, allow_manual):
+                run_test(tt, x, show_output)
 
-      if g_capture_unit_cov and tt == 'unit' and tests_to_run['unit'] > 0:
-         capture_unit_coverage()
+        if g_capture_unit_cov and tt == 'unit' and tests_to_run['unit'] > 0:
+            capture_unit_coverage()
 
-   if fail_on_zero:
-      if sum(tests_to_run.values()) == 0:
+    if fail_on_zero:
+        if sum(tests_to_run.values()) == 0:
 
-         found = []
-         for tt in TEST_TYPES:
-            for x in tests_by_type[tt]:
-               if re.match(reg, x[0]):
-                  found.append(x)
+            found = []
+            for tt in TEST_TYPES:
+                for x in tests_by_type[tt]:
+                    if re.match(reg, x[0]):
+                        found.append(x)
 
-         if not found:
-            raw_print("ERROR: No tests matching the '{}' regex.".format(reg))
-         else:
-            raw_print(
-               "ERROR: No tests matching "
-               "the '{}' regex having timeout <= {}"
-                  .format(reg, max_timeout)
-            )
-            raw_print(
-               "Tests matching the regex with timeout > {}:"
-                  .format(max_timeout)
-            )
-            for x in found:
-               if x[1] != MANUAL_TEST_TIMEOUT:
-                  raw_print("  {} [timeout: {}s]".format(x[0].ljust(20), x[1]))
-               else:
-                  raw_print("  {} [manual test]".format(x[0].ljust(20)))
+            if not found:
+                raw_print(f"ERROR: No tests matching the '{reg}' regex.")
+            else:
+                raw_print(
+                    "ERROR: No tests matching "
+                    f"the '{reg}' regex having timeout <= {max_timeout}"
+                )
+                raw_print(
+                    f"Tests matching the regex with timeout > {max_timeout}:"
+                )
+                for x in found:
+                    if x[1] != MANUAL_TEST_TIMEOUT:
+                        raw_print(f"  {x[0].ljust(20)} [timeout: {x[1]}s]")
+                    else:
+                        raw_print(f"  {x[0].ljust(20)} [manual test]")
 
-         sys.exit(Fail.no_tests_matching.value)
+            sys.exit(Fail.no_tests_matching.value)
 
 def dump_test_stats():
 
-   raw_print('-' * 80)
+    raw_print('-' * 80)
 
-   for tt in TEST_TYPES:
-      if tests_to_run[tt]:
-         raw_print("{} passed: {}/{}"
-                     .format(tt_pretty_names[tt],
-                             tests_passed[tt],
-                             tests_to_run[tt]))
+    for tt in TEST_TYPES:
+        if tests_to_run[tt]:
+            raw_print(f"{tt_pretty_names[tt]} passed: "
+                      f"{tests_passed[tt]}/{tests_to_run[tt]}")
 
 def parse_args():
 
-   parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser()
 
-   g = parser.add_mutually_exclusive_group()
+    g = parser.add_mutually_exclusive_group()
 
-   g.add_argument(
-      "-l", "--list-tests",
-      action = "store_true",
-      help = "List all tests matching the criteria (dry-run)"
-   )
+    g.add_argument(
+        "-l", "--list-tests",
+        action="store_true",
+        help="List all tests matching the criteria (dry-run)"
+    )
 
-   g.add_argument(
-      "-L", "--list-all-tests",
-      action = "store_true",
-      help = "List all tests, no matter their timeout (same as -l -t any)"
-   )
+    g.add_argument(
+        "-L", "--list-all-tests",
+        action="store_true",
+        help="List all tests, no matter their timeout (same as -l -t any)"
+    )
 
-   g.add_argument(
-      "-j", "--list-timeouts",
-      action = "store_true",
-      help = "List the predefined timeout values with labels usable with -t"
-   )
+    g.add_argument(
+        "-j", "--list-timeouts",
+        action="store_true",
+        help="List the predefined timeout values with labels usable with -t"
+    )
 
-   parser.add_argument(
-      "-c", "--compact-run",
-      action = "store_true",
-      help = "Run all the tests of each type in a single VM boot. "
-             "Combine with -f to limit the single boot to the "
-             "filter-matched tests (capped at "
-             "{} matches per type).".format(COMPACT_FILTER_MAX),
-   )
+    parser.add_argument(
+        "-c", "--compact-run",
+        action="store_true",
+        help="Run all the tests of each type in a single VM boot. "
+              "Combine with -f to limit the single boot to the "
+              "filter-matched tests (capped at "
+              f"{COMPACT_FILTER_MAX} matches per type).",
+    )
 
-   parser.add_argument(
-      "-o", "--show-output",
-      action = "store_true",
-      help = "Show test's output even in case of success"
-   )
+    parser.add_argument(
+        "-o", "--show-output",
+        action="store_true",
+        help="Show test's output even in case of success"
+    )
 
-   parser.add_argument(
-      "--coverage",
-      action = "store_true",
-      help = "Collect a single merged coverage.info from every test type "
-             "that runs (needs a gcov build: cmake_run --gcov)."
-   )
+    parser.add_argument(
+        "--coverage",
+        action="store_true",
+        help="Collect a single merged coverage.info from every test type "
+              "that runs (needs a gcov build: cmake_run --gcov)."
+    )
 
-   parser.add_argument(
-      "--html",
-      action = "store_true",
-      help = "With --coverage, also generate the HTML coverage report."
-   )
+    parser.add_argument(
+        "--html",
+        action="store_true",
+        help="With --coverage, also generate the HTML coverage report."
+    )
 
-   parser.add_argument(
-      "-a", "--allow-manual",
-      action = "store_true",
-      help = "Allow manual tests to be run by this script. "
-             "Warning: some manual tests make the kernel to panic and that "
-             "will be interpreted as a failure by this test runner."
-   )
-   parser.add_argument(
-      "-f", "--filter",
-      type = str,
-      default = ".*",
-      help = "Run only tests matching the given regex filter"
-   )
+    parser.add_argument(
+        "-a", "--allow-manual",
+        action="store_true",
+        help="Allow manual tests to be run by this script. "
+              "Warning: some manual tests make the kernel to panic and that "
+              "will be interpreted as a failure by this test runner."
+    )
+    parser.add_argument(
+        "-f", "--filter",
+        type=str,
+        default=".*",
+        help="Run only tests matching the given regex filter"
+    )
 
-   parser.add_argument(
-      "-t", "--max-timeout",
-      type = arg_type_timeout,
-      default = TIMEOUTS['med'],
-      help = "Run only tests having timeout <= MAX_TIMEOUT "
-             "(default: {})".format(TIMEOUTS['med'])
-   )
+    parser.add_argument(
+        "-t", "--max-timeout",
+        type=arg_type_timeout,
+        default=TIMEOUTS['med'],
+        help="Run only tests having timeout <= MAX_TIMEOUT "
+              f"(default: {TIMEOUTS['med']})"
+    )
 
-   parser.add_argument(
-      "-T", "--test_type",
-      type = arg_type_test,
-      help = "Run only tests of the given type. Minimal prefixes are "
-             "accepted (e.g. 'se' is interpreted as selftest)."
-   )
+    parser.add_argument(
+        "-T", "--test_type",
+        type=arg_type_test,
+        help="Run only tests of the given type. Minimal prefixes are "
+              "accepted (e.g. 'se' is interpreted as selftest)."
+    )
 
-   try:
-      args = parser.parse_args()
-   except SystemExit:
-      sys.exit(Fail.invalid_args.value)
+    try:
+        args = parser.parse_args()
+    except SystemExit:
+        sys.exit(Fail.invalid_args.value)
 
-   return args
+    return args
 
 def list_timeouts():
 
-   for tname, tval in TIMEOUTS.items():
-      if tname != 'manual':
-         raw_print("{:8}: {:3} seconds".format(tname, tval))
+    for tname, tval in TIMEOUTS.items():
+        if tname != 'manual':
+            raw_print(f"{tname:8}: {tval:3} seconds")
 
-   for s in INF_STR_TIMEOUTS:
-      raw_print("{:8}: <no timeout>".format(s))
+    for s in INF_STR_TIMEOUTS:
+        raw_print(f"{s:8}: <no timeout>")
 
 COMPACT_FILTER_MAX = 50
 
 def compact_pack_tests(args):
 
-   """
-   In -c (compact-run) mode, override tests_by_type so that each test
-   type runs as a *single* VM boot. Without -f, that single boot just
-   invokes the kernel-side runall path -- the historical behavior.
+    """
+    In -c (compact-run) mode, override tests_by_type so that each test
+    type runs as a *single* VM boot. Without -f, that single boot just
+    invokes the kernel-side runall path -- the historical behavior.
 
-   With -f, the inner runners would otherwise ignore the filter (they
-   have no per-test loop of their own), so we resolve the regex here
-   and hand the inner runner a packed list of test names instead. The
-   shellcmd inner runner becomes `runall N1 N2 ...` (cmd_runall picks
-   only the listed names) and the selftest inner runner becomes
-   `N1 N2 ...` (cmd_selftest loops through them, one sysenter each).
-   The unit inner runner likewise becomes `N1 N2 ...` and runs them
-   all in a single gtests process (one combined --gtest_filter).
+    With -f, the inner runners would otherwise ignore the filter (they
+    have no per-test loop of their own), so we resolve the regex here
+    and hand the inner runner a packed list of test names instead. The
+    shellcmd inner runner becomes `runall N1 N2 ...` (cmd_runall picks
+    only the listed names) and the selftest inner runner becomes
+    `N1 N2 ...` (cmd_selftest loops through them, one sysenter each).
+    The unit inner runner likewise becomes `N1 N2 ...` and runs them
+    all in a single gtests process (one combined --gtest_filter).
 
-   Capped at COMPACT_FILTER_MAX matches per type to keep argv inside
-   the in-VM runners' modest buffer sizes; if you actually need to
-   blast through more than that, drop -f and run the full compact
-   pass instead. The unit runner is exempt from the cap (a single
-   host process handles any number of names).
-   """
+    Capped at COMPACT_FILTER_MAX matches per type to keep argv inside
+    the in-VM runners' modest buffer sizes; if you actually need to
+    blast through more than that, drop -f and run the full compact
+    pass instead. The unit runner is exempt from the cap (a single
+    host process handles any number of names).
+    """
 
-   has_filter = args.filter != '.*'
+    has_filter = args.filter != '.*'
 
-   if not has_filter:
+    if not has_filter:
 
-      tests_by_type['shellcmd'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
-      if is_cmake_opt_enabled(KERNEL_SELFTESTS):
-         tests_by_type['selftest'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
+        tests_by_type['shellcmd'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
+        if is_cmake_opt_enabled(KERNEL_SELFTESTS):
+            tests_by_type['selftest'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
 
-      # The unit runner runs the whole gtests binary in one process on
-      # `runall`; only pack it when the binary is actually present.
-      if tests_by_type['unit']:
-         tests_by_type['unit'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
+        # The unit runner runs the whole gtests binary in one process on
+        # `runall`; only pack it when the binary is actually present.
+        if tests_by_type['unit']:
+            tests_by_type['unit'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
 
-      return
+        return
 
-   reg = args.filter
+    reg = args.filter
 
-   for tt in TEST_TYPES:
+    for tt in TEST_TYPES:
 
-      if tt == 'selftest' and not is_cmake_opt_enabled(KERNEL_SELFTESTS):
-         tests_by_type[tt] = []
-         continue
-
-      matches = []
-
-      for x in tests_by_type[tt]:
-
-         name, timeout = x[0], x[1]
-         is_manual = timeout == MANUAL_TEST_TIMEOUT
-
-         if not re.match(reg, name):
+        if tt == 'selftest' and not is_cmake_opt_enabled(KERNEL_SELFTESTS):
+            tests_by_type[tt] = []
             continue
 
-         if is_manual and not args.allow_manual:
+        matches = []
+
+        for x in tests_by_type[tt]:
+
+            name, timeout = x[0], x[1]
+            is_manual = timeout == MANUAL_TEST_TIMEOUT
+
+            if not re.match(reg, name):
+                continue
+
+            if is_manual and not args.allow_manual:
+                continue
+
+            matches.append(x)
+
+        if not matches:
+            tests_by_type[tt] = []
             continue
 
-         matches.append(x)
+        # Interactive tests have their own runner and inherently boot one
+        # VM per test; compact-run can't fold them into a single boot. Keep
+        # the matched ones as individual entries -- this still respects -f,
+        # whereas the global filter reset below ('.*') would otherwise let
+        # every interactive test run.
+        if tt == 'interactive':
+            tests_by_type[tt] = matches
+            continue
 
-      if not matches:
-         tests_by_type[tt] = []
-         continue
+        # The unit runner consumes all packed names in a single gtests
+        # process, so the argv-buffer cap that protects the in-VM runners
+        # does not apply to it.
+        if tt != 'unit' and len(matches) > COMPACT_FILTER_MAX:
+            raw_print(
+                f"ERROR: -f '{reg}' matched {len(matches)} {tt} tests; max in "
+                f"compact mode is {COMPACT_FILTER_MAX}. Refusing "
+                "to run -- narrow the filter or drop -c."
+            )
+            sys.exit(Fail.no_tests_matching.value)
 
-      # Interactive tests have their own runner and inherently boot one
-      # VM per test; compact-run can't fold them into a single boot. Keep
-      # the matched ones as individual entries -- this still respects -f,
-      # whereas the global filter reset below ('.*') would otherwise let
-      # every interactive test run.
-      if tt == 'interactive':
-         tests_by_type[tt] = matches
-         continue
+        names_str = ' '.join(m[0] for m in matches)
+        # Sum of per-test timeouts + a generous boot/teardown margin.
+        packed_timeout = sum(m[1] for m in matches) + 30
 
-      # The unit runner consumes all packed names in a single gtests
-      # process, so the argv-buffer cap that protects the in-VM runners
-      # does not apply to it.
-      if tt != 'unit' and len(matches) > COMPACT_FILTER_MAX:
-         raw_print(
-            "ERROR: -f '{}' matched {} {} tests; max in compact mode is {}. "
-            "Refusing to run -- narrow the filter or drop -c."
-               .format(reg, len(matches), tt, COMPACT_FILTER_MAX)
-         )
-         sys.exit(Fail.no_tests_matching.value)
+        if tt == 'shellcmd':
+            packed_name = 'runall ' + names_str
+        else:
+            packed_name = names_str
 
-      names_str = ' '.join(m[0] for m in matches)
-      # Sum of per-test timeouts + a generous boot/teardown margin.
-      packed_timeout = sum(m[1] for m in matches) + 30
+        tests_by_type[tt] = [ [packed_name, packed_timeout] ]
 
-      if tt == 'shellcmd':
-         packed_name = 'runall ' + names_str
-      else:
-         packed_name = names_str
-
-      tests_by_type[tt] = [ [packed_name, packed_timeout] ]
-
-   # After packing, the entries in tests_by_type[*] are synthetic and
-   # won't match the original regex; bypass the per-test filter check
-   # downstream.
-   args.filter = '.*'
+    # After packing, the entries in tests_by_type[*] are synthetic and
+    # won't match the original regex; bypass the per-test filter check
+    # downstream.
+    args.filter = '.*'
 
 def main():
 
-   set_runner_name("test runner")
-   load_all_tests()
-   args = parse_args()
+    set_runner_name("test runner")
+    load_all_tests()
+    args = parse_args()
 
-   if args.compact_run:
-      compact_pack_tests(args)
+    if args.compact_run:
+        compact_pack_tests(args)
 
-   if args.list_timeouts:
-      list_timeouts()
-      sys.exit(0)
+    if args.list_timeouts:
+        list_timeouts()
+        sys.exit(0)
 
-   if args.list_all_tests:
-      args.max_timeout = MANUAL_TEST_TIMEOUT
-      args.list_tests = True
+    if args.list_all_tests:
+        args.max_timeout = MANUAL_TEST_TIMEOUT
+        args.list_tests = True
 
-   if args.max_timeout == 0:
-      args.max_timeout = MANUAL_TEST_TIMEOUT
+    if args.max_timeout == 0:
+        args.max_timeout = MANUAL_TEST_TIMEOUT
 
-   if args.list_tests:
-      list_tests(args.filter, args.max_timeout, args.test_type)
-      sys.exit(0)
+    if args.list_tests:
+        list_tests(args.filter, args.max_timeout, args.test_type)
+        sys.exit(0)
 
-   if args.html and not args.coverage:
-      raw_print("ERROR: --html requires --coverage")
-      sys.exit(Fail.invalid_args.value)
+    if args.html and not args.coverage:
+        raw_print("ERROR: --html requires --coverage")
+        sys.exit(Fail.invalid_args.value)
 
-   if args.coverage:
-      coverage_preflight()
+    if args.coverage:
+        coverage_preflight()
 
-   # Unit tests run on the host with no VM, so a unit-only run needs no
-   # KVM probe; and the VM runners use KVM only for the x86 archs.
-   if args.test_type != 'unit' and ARCH in ['i386', 'x86_64']:
-      detect_kvm('qemu-system-' + ARCH)
+    # Unit tests run on the host with no VM, so a unit-only run needs no
+    # KVM probe; and the VM runners use KVM only for the x86 archs.
+    if args.test_type != 'unit' and ARCH in ['i386', 'x86_64']:
+        detect_kvm('qemu-system-' + ARCH)
 
-   if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
-      unrunnable_build_graceful_exit()
+    if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
+        unrunnable_build_graceful_exit()
 
-   try:
+    try:
 
-      run_all_tests(args.max_timeout,
-                    args.show_output,
-                    args.filter,
-                    not args.compact_run,
-                    args.test_type,
-                    args.allow_manual)
+        run_all_tests(args.max_timeout,
+                      args.show_output,
+                      args.filter,
+                      not args.compact_run,
+                      args.test_type,
+                      args.allow_manual)
 
-   except KeyboardInterrupt:
-      msg_print("KeyboardInterrupt")
-      sys.exit(Fail.user_interruption.value)
+    except KeyboardInterrupt:
+        msg_print("KeyboardInterrupt")
+        sys.exit(Fail.user_interruption.value)
 
-   dump_test_stats()
+    dump_test_stats()
 
-   if args.coverage:
-      raw_print("")
-      raw_print("[coverage] merged coverage.info: {}/coverage.info"
-                   .format(BUILD_DIR))
-      if args.html:
-         generate_coverage_html()
+    if args.coverage:
+        raw_print("")
+        raw_print(f"[coverage] merged coverage.info: {BUILD_DIR}/coverage.info")
+        if args.html:
+            generate_coverage_html()
 
-   if get_sum(tests_passed) != get_sum(tests_to_run):
-      sys.exit(Fail.some_tests_failed.value)
+    if get_sum(tests_passed) != get_sum(tests_to_run):
+        sys.exit(Fail.some_tests_failed.value)
 
 ###############################
 if __name__ == '__main__':
-   main()
+    main()

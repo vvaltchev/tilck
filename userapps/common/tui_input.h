@@ -42,8 +42,8 @@
 #define TUI_KEY_SEQ_MAX     8
 
 struct key_event {
-   char print_char;             /* single-byte char, 0 if ESC sequence */
-   char seq[TUI_KEY_SEQ_MAX];    /* NUL-terminated raw ESC seq, "" if char */
+    char print_char;             /* single-byte char, 0 if ESC sequence */
+    char seq[TUI_KEY_SEQ_MAX];    /* NUL-terminated raw ESC seq, "" if char */
 };
 
 /*

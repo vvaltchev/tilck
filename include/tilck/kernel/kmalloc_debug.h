@@ -6,32 +6,32 @@
 
 struct debug_kmalloc_heap_info {
 
-   ulong vaddr;
-   size_t size;
-   size_t mem_allocated;
-   size_t min_block_size;
-   size_t alloc_block_size;
-   int region;
+    ulong vaddr;
+    size_t size;
+    size_t mem_allocated;
+    size_t min_block_size;
+    size_t alloc_block_size;
+    int region;
 };
 
 struct kmalloc_small_heaps_stats {
 
-   int tot_count;
-   int peak_count;
-   int not_full_count;
-   int peak_not_full_count;
-   int empty_count;
-   int lifetime_created_heaps_count;
+    int tot_count;
+    int peak_count;
+    int not_full_count;
+    int peak_not_full_count;
+    int empty_count;
+    int lifetime_created_heaps_count;
 };
 
 struct debug_kmalloc_chunks_ctx {
-   struct bintree_walk_ctx ctx;
+    struct bintree_walk_ctx ctx;
 };
 
 struct debug_kmalloc_stats {
 
-   struct kmalloc_small_heaps_stats small_heaps;
-   size_t chunk_sizes_count;
+    struct kmalloc_small_heaps_stats small_heaps;
+    size_t chunk_sizes_count;
 };
 
 bool

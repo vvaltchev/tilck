@@ -4,5 +4,5 @@
 #include <string>
 
 class Foo {
-   std::string name;
+    std::string name;
 };

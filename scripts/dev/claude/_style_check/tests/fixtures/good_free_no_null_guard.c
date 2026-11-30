@@ -5,6 +5,6 @@ extern void free(void *);
 
 void cleanup(void *a, void *b)
 {
-   kfree(a, 32);
-   free(b);
+    kfree(a, 32);
+    free(b);
 }

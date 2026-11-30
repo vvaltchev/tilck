@@ -7,13 +7,13 @@
 
 extern "C" {
 
-   #include <tilck/kernel/errno.h>
-   #include <tilck/kernel/fs/vfs.h>
-   #include <tilck/kernel/sched.h>
-   #include <tilck/kernel/process.h>
-   #include <tilck/kernel/fs/fat32.h>
-   #include <tilck/kernel/test/vfs.h>
-   #include "kernel/fs/fs_int.h"
+    #include <tilck/kernel/errno.h>
+    #include <tilck/kernel/fs/vfs.h>
+    #include <tilck/kernel/sched.h>
+    #include <tilck/kernel/process.h>
+    #include <tilck/kernel/fs/fat32.h>
+    #include <tilck/kernel/test/vfs.h>
+    #include "kernel/fs/fs_int.h"
 }
 
 #define TEST_FATPART_FILE     PROJ_BUILD_DIR "/test_fatpart"
@@ -26,13 +26,13 @@ class vfs_test_base : public ::testing::Test {
 
 protected:
 
-   void SetUp() override {
+    void SetUp() override {
 
-      init_kmalloc_for_tests();
-   }
+        init_kmalloc_for_tests();
+    }
 
-   void TearDown() override {
+    void TearDown() override {
 
-      /* do nothing, for the moment */
-   }
+        /* do nothing, for the moment */
+    }
 };

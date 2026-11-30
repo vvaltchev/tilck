@@ -7,20 +7,20 @@
 
 struct module {
 
-   const char *name;
-   int priority;
-   void (*init)(void);
+    const char *name;
+    int priority;
+    void (*init)(void);
 };
 
 void init_modules(void);
 void register_module(struct module *m);
 
 #define REGISTER_MODULE(m)                                            \
-   __attribute__((constructor))                                       \
-   static void __register_module(void)                                \
-   {                                                                  \
-      register_module(m);                                             \
-   }
+    __attribute__((constructor))                                      \
+    static void __register_module(void)                               \
+    {                                                                 \
+        register_module(m);                                           \
+    }
 
 
 /*           Order of initialization of Tilck's modules            */

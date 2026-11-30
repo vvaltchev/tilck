@@ -7,25 +7,25 @@
 
 #ifdef STATIC_TILCK_ASM_STRING
 
-   /* Some targets demand those symbols to be static to avoid link conflicts */
-   #define EXTERN static
+    /* Some targets demand those symbols to be static to avoid link conflicts */
+    #define EXTERN static
 
 #else
 
-   /*
-    * This nice trick allows the code for the following functions to be emitted,
-    * when not inlined, in only one translation unit, the one that declare them
-    * as "extern". This is a little better than just using static inline because
-    * avoids code duplication when the compiler decide to not inline a given
-    * function. Compared to using static + ALWAYS_INLINE this gives the compiler
-    * the maximum freedom to optimize.
-    */
+    /*
+     * This nice trick allows the code for the following functions to be
+     * emitted, when not inlined, in only one translation unit, the one that
+     * declare them as "extern". This is a little better than just using static
+     * inline because avoids code duplication when the compiler decide to not
+     * inline a given function. Compared to using static + ALWAYS_INLINE this
+     * gives the compiler the maximum freedom to optimize.
+     */
 
-   #ifdef __STRING_UTIL_C__
-      #define EXTERN extern
-   #else
-      #define EXTERN
-   #endif
+    #ifdef __STRING_UTIL_C__
+        #define EXTERN extern
+    #else
+        #define EXTERN
+    #endif
 
 #endif
 
@@ -52,60 +52,60 @@ int isspace(int c);
 #endif
 
 EXTERN inline bool isalpha_lower(int c) {
-   return IN_RANGE_INC(c, 'a', 'z');
+    return IN_RANGE_INC(c, 'a', 'z');
 }
 
 EXTERN inline bool isalpha_upper(int c) {
-   return IN_RANGE_INC(c, 'A', 'Z');
+    return IN_RANGE_INC(c, 'A', 'Z');
 }
 
 EXTERN inline int isalpha(int c) {
-   return isalpha_lower(c) || isalpha_upper(c);
+    return isalpha_lower(c) || isalpha_upper(c);
 }
 
 EXTERN inline int tolower(int c) {
-   return isalpha_upper(c) ? c + 32 : c;
+    return isalpha_upper(c) ? c + 32 : c;
 }
 
 EXTERN inline int toupper(int c) {
-   return isalpha_lower(c) ? c - 32 : c;
+    return isalpha_lower(c) ? c - 32 : c;
 }
 
 EXTERN inline int isdigit(int c) {
-   return IN_RANGE_INC(c, '0', '9');
+    return IN_RANGE_INC(c, '0', '9');
 }
 
 EXTERN inline int isprint(int c) {
-   return IN_RANGE_INC(c, ' ', '~');
+    return IN_RANGE_INC(c, ' ', '~');
 }
 
 #if defined(__i386__) || defined(__x86_64__)
 
-   #include <tilck/common/arch/generic_x86/asm_x86_strings.h>
+    #include <tilck/common/arch/generic_x86/asm_x86_strings.h>
 
 #elif defined(KERNEL_TEST)
 
-   /*
-    * Non-x86 KERNEL_TEST: use system string functions since no
-    * arch-optimized inline implementations are available.
-    */
-   #include <string.h>
-   void *memset16(u16 *s, u16 val, size_t n);
-   void *memset32(u32 *s, u32 val, size_t n);
-   void *memcpy16(void *dest, const void *src, size_t n);
-   void *memcpy32(void *dest, const void *src, size_t n);
+    /*
+     * Non-x86 KERNEL_TEST: use system string functions since no
+     * arch-optimized inline implementations are available.
+     */
+    #include <string.h>
+    void *memset16(u16 *s, u16 val, size_t n);
+    void *memset32(u32 *s, u32 val, size_t n);
+    void *memcpy16(void *dest, const void *src, size_t n);
+    void *memcpy32(void *dest, const void *src, size_t n);
 
 #elif defined(__riscv)
 
-   #include <tilck/common/arch/riscv/asm_riscv_strings.h>
+    #include <tilck/common/arch/riscv/asm_riscv_strings.h>
 
 #endif
 
 #undef EXTERN
 
 #ifdef __MOD_ACPICA__
-   long strtol(const char *__restrict, char **__restrict, int base);
-   ulong strtoul(const char *__restrict, char **__restrict, int base);
+    long strtol(const char *__restrict, char **__restrict, int base);
+    ulong strtoul(const char *__restrict, char **__restrict, int base);
 #endif
 
 #else
@@ -117,11 +117,11 @@ EXTERN inline int isprint(int c) {
 #endif // #if !defined(TESTING) && !defined(USERMODE_APP)
 
 static ALWAYS_INLINE bool slash_or_nul(char c) {
-   return !c || c == '/';
+    return !c || c == '/';
 }
 
 static inline bool is_dot_or_dotdot(const char *n, int nl) {
-   return (n[0] == '.' && (nl == 1 || (n[1] == '.' && nl == 2)));
+    return (n[0] == '.' && (nl == 1 || (n[1] == '.' && nl == 2)));
 }
 
 int stricmp(const char *s1, const char *s2);

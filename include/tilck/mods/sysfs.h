@@ -16,137 +16,137 @@ struct sysobj;
  */
 enum sysfs_buf_type {
 
-   /*
-    * No buffer. read() and write() call load()/store() directly each
-    * time. read() returns the data once and then EOF for the rest of
-    * the open. No seek(). Typical use: scalar config options.
-    *
-    * `get_buf_sz` is ignored and may be NULL.
-    */
-   SYSFS_BUF_ONESHOT = 0,
+    /*
+     * No buffer. read() and write() call load()/store() directly each
+     * time. read() returns the data once and then EOF for the rest of
+     * the open. No seek(). Typical use: scalar config options.
+     *
+     * `get_buf_sz` is ignored and may be NULL.
+     */
+    SYSFS_BUF_ONESHOT = 0,
 
-   /*
-    * Large mutable buffer. The file backed by this property supports
-    * seek(); its contents are loaded once on open() (via load()) and
-    * stored once on close() (via store()). Suitable for big blobs of
-    * MUTABLE data. Example: kernel coverage files.
-    *
-    * `get_buf_sz` MUST be non-NULL and MUST return a positive value
-    * (the buffer size in bytes).
-    */
-   SYSFS_BUF_BUFFERED,
+    /*
+     * Large mutable buffer. The file backed by this property supports
+     * seek(); its contents are loaded once on open() (via load()) and
+     * stored once on close() (via store()). Suitable for big blobs of
+     * MUTABLE data. Example: kernel coverage files.
+     *
+     * `get_buf_sz` MUST be non-NULL and MUST return a positive value
+     * (the buffer size in bytes).
+     */
+    SYSFS_BUF_BUFFERED,
 
-   /*
-    * Immutable seekable buffer. No per-handle buffer is allocated;
-    * load() is called with an offset on every read(). Backing data is
-    * assumed to be immutable for the lifetime of the sysobj. Allows
-    * mmap() (via get_data_ptr). Example: kernel symbol table.
-    *
-    * `get_buf_sz` MUST be non-NULL and MUST return a positive value
-    * (the total size of the immutable region).
-    */
-   SYSFS_BUF_IMMUTABLE,
+    /*
+     * Immutable seekable buffer. No per-handle buffer is allocated;
+     * load() is called with an offset on every read(). Backing data is
+     * assumed to be immutable for the lifetime of the sysobj. Allows
+     * mmap() (via get_data_ptr). Example: kernel symbol table.
+     *
+     * `get_buf_sz` MUST be non-NULL and MUST return a positive value
+     * (the total size of the immutable region).
+     */
+    SYSFS_BUF_IMMUTABLE,
 
-   /*
-    * Stream semantics: load() is called once per read() (and store()
-    * once per write()), there is no buffering, no EOF while the file
-    * is open, no seek, no mmap. The load() implementation is allowed
-    * to block (e.g. via kcond_wait) until data is available, mirroring
-    * POSIX read() semantics on a pipe or socket. seek() returns
-    * -ESPIPE.
-    *
-    * `get_buf_sz` is ignored and may be NULL.
-    *
-    * Example application: tracer event stream at /syst/tracing/events.
-    */
-   SYSFS_BUF_STREAM,
+    /*
+     * Stream semantics: load() is called once per read() (and store()
+     * once per write()), there is no buffering, no EOF while the file
+     * is open, no seek, no mmap. The load() implementation is allowed
+     * to block (e.g. via kcond_wait) until data is available, mirroring
+     * POSIX read() semantics on a pipe or socket. seek() returns
+     * -ESPIPE.
+     *
+     * `get_buf_sz` is ignored and may be NULL.
+     *
+     * Example application: tracer event stream at /syst/tracing/events.
+     */
+    SYSFS_BUF_STREAM,
 };
 
 struct sysobj_prop_type {
 
-   /* See enum sysfs_buf_type. */
-   enum sysfs_buf_type buf_type;
+    /* See enum sysfs_buf_type. */
+    enum sysfs_buf_type buf_type;
 
-   /*
-    * Get the size of a buffer able to contain all the data returned by load().
-    * Required (and must return a positive value) for SYSFS_BUF_BUFFERED and
-    * SYSFS_BUF_IMMUTABLE; ignored (may be NULL) for SYSFS_BUF_ONESHOT.
-    */
-   offt (*get_buf_sz)(struct sysobj *obj, void *data);
+    /*
+     * Get the size of a buffer able to contain all the data returned by load().
+     * Required (and must return a positive value) for SYSFS_BUF_BUFFERED and
+     * SYSFS_BUF_IMMUTABLE; ignored (may be NULL) for SYSFS_BUF_ONESHOT.
+     */
+    offt (*get_buf_sz)(struct sysobj *obj, void *data);
 
-   /*
-    * Load the property data at offset `off` into the `buf` buffer, assumed to
-    * be at least `sz` bytes large. The `off` argument can be > 0 only for
-    * SYSFS_BUF_IMMUTABLE; it is always 0 in the other cases.
-    *
-    * Returns the number of bytes loaded into `buf` or an error in case the
-    * value is < 0.
-    */
-   offt (*load)(struct sysobj *obj, void *data, void *buf, offt sz, offt off);
+    /*
+     * Load the property data at offset `off` into the `buf` buffer, assumed to
+     * be at least `sz` bytes large. The `off` argument can be > 0 only for
+     * SYSFS_BUF_IMMUTABLE; it is always 0 in the other cases.
+     *
+     * Returns the number of bytes loaded into `buf` or an error in case the
+     * value is < 0.
+     */
+    offt (*load)(struct sysobj *obj, void *data, void *buf, offt sz, offt off);
 
-   /*
-    * Store data into `buf` into the property rappresented by `prop_data`.
-    * The `buf` buffer is assumed to be at least `sz` large.
-    *
-    * Returns the number of bytes actually read from `buf` or an error in case
-    * the value is < 0.
-    */
-   offt (*store)(struct sysobj *obj, void *data, void *buf, offt sz);
+    /*
+     * Store data into `buf` into the property rappresented by `prop_data`.
+     * The `buf` buffer is assumed to be at least `sz` large.
+     *
+     * Returns the number of bytes actually read from `buf` or an error in case
+     * the value is < 0.
+     */
+    offt (*store)(struct sysobj *obj, void *data, void *buf, offt sz);
 
-   /*
-    * Get the underlying data pointer (allows mmap to work).
-    * At the moment, that is supported only for SYSFS_BUF_IMMUTABLE.
-    */
-   void *(*get_data_ptr)(struct sysobj *obj, void *data);
+    /*
+     * Get the underlying data pointer (allows mmap to work).
+     * At the moment, that is supported only for SYSFS_BUF_IMMUTABLE.
+     */
+    void *(*get_data_ptr)(struct sysobj *obj, void *data);
 };
 
 struct sysobj_prop {
 
-   const char *name;                /* actual name of a file in sysfs */
-   const struct sysobj_prop_type *type;
+    const char *name;                /* actual name of a file in sysfs */
+    const struct sysobj_prop_type *type;
 };
 
 struct sysobj_type {
 
-   const char *name;                /* internal name, not visible in sysfs */
-   struct sysobj_prop **properties; /* pointer to a NULL-terminated array of
-                                       pointers to sysobj_prop objects */
+    const char *name;                /* internal name, not visible in sysfs */
+    struct sysobj_prop **properties; /* pointer to a NULL-terminated array of
+                                        pointers to sysobj_prop objects */
 };
 
 struct sysobj_type_data_pair {
 
-   struct sysobj_type *type;
-   void *data;
+    struct sysobj_type *type;
+    void *data;
 };
 
 
 struct sysobj_hooks {
 
-   offt (*pre_load)(struct sysobj *, struct sysobj_prop *, void *);
-   void (*post_load)(struct sysobj *, struct sysobj_prop *, void *);
-   offt (*pre_store)(struct sysobj *, struct sysobj_prop *, void *);
-   void (*post_store)(struct sysobj *, struct sysobj_prop *, void *);
+    offt (*pre_load)(struct sysobj *, struct sysobj_prop *, void *);
+    void (*post_load)(struct sysobj *, struct sysobj_prop *, void *);
+    offt (*pre_store)(struct sysobj *, struct sysobj_prop *, void *);
+    void (*post_store)(struct sysobj *, struct sysobj_prop *, void *);
 };
 
 struct sysobj {
 
-   /* Sysfs public fields */
-   struct list_node node;
-   struct list children_list;
-   struct sysobj_type *type;
-   struct sysobj_hooks *hooks;
-   void **prop_data;
+    /* Sysfs public fields */
+    struct list_node node;
+    struct list children_list;
+    struct sysobj_type *type;
+    struct sysobj_hooks *hooks;
+    void **prop_data;
 
-   /* Fields completely managed by the upper layers */
-   void *extra;
+    /* Fields completely managed by the upper layers */
+    void *extra;
 
-   /* Sysfs internal fields */
-   bool prop_data_owned;
-   bool type_owned;
-   bool object_owned; /* sysfs allocated the object */
-   struct sysfs_inode *inode;
-   struct sysfs_entry *entry;
-   struct sysobj *parent;
+    /* Sysfs internal fields */
+    bool prop_data_owned;
+    bool type_owned;
+    bool object_owned; /* sysfs allocated the object */
+    struct sysfs_inode *inode;
+    struct sysfs_entry *entry;
+    struct sysobj *parent;
 };
 
 /*

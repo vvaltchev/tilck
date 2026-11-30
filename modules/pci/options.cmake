@@ -7,9 +7,9 @@
 # MOD_pci) when the module is off.
 
 tilck_option(KRN_PCI_VENDORS_LIST
-   TYPE     BOOL
-   CATEGORY "Modules"
-   DEFAULT  OFF
-   DEPENDS  MOD_pci
-   HELP     "Compile-in the full PCI vendors list"
+    TYPE     BOOL
+    CATEGORY "Modules"
+    DEFAULT  OFF
+    DEPENDS  MOD_pci
+    HELP     "Compile-in the full PCI vendors list"
 )

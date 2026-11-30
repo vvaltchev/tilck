@@ -22,24 +22,24 @@
 
 FUNC(arch_user_copy):
 
-   beqz a2, 2f
+    beqz a2, 2f
 1:
-   lb   t0, 0(a1)       # load byte  (may fault -> asm_user_copy_fault)
-   sb   t0, 0(a0)       # store byte (may fault -> asm_user_copy_fault)
-   addi a0, a0, 1
-   addi a1, a1, 1
-   addi a2, a2, -1
-   bnez a2, 1b
+    lb   t0, 0(a1)       # load byte  (may fault -> asm_user_copy_fault)
+    sb   t0, 0(a0)       # store byte (may fault -> asm_user_copy_fault)
+    addi a0, a0, 1
+    addi a1, a1, 1
+    addi a2, a2, -1
+    bnez a2, 1b
 2:
-   li   a0, 0           # return 0: the whole copy succeeded
-   ret
+    li   a0, 0           # return 0: the whole copy succeeded
+    ret
 
 asm_user_copy_fault:
 
-   # Reached only via the fault handler redirecting sepc here. No callee-saved
-   # register was touched and the stack is unchanged, so we just return.
+    # Reached only via the fault handler redirecting sepc here. No callee-saved
+    # register was touched and the stack is unchanged, so we just return.
 
-   li   a0, 1           # return 1: a user page fault was caught mid-copy
-   ret
+    li   a0, 1           # return 1: a user page fault was caught mid-copy
+    ret
 
 END_FUNC(arch_user_copy)

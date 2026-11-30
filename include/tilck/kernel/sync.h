@@ -10,16 +10,16 @@ struct task;
 
 enum wo_type {
 
-   WOBJ_NONE = 0,
-   WOBJ_KMUTEX,
-   WOBJ_KCOND,
-   WOBJ_TASK,
-   WOBJ_SEM,
+    WOBJ_NONE = 0,
+    WOBJ_KMUTEX,
+    WOBJ_KCOND,
+    WOBJ_TASK,
+    WOBJ_SEM,
 
-   /* Special "meta-object" types */
+    /* Special "meta-object" types */
 
-   WOBJ_MWO_WAITER, /* struct multi_obj_waiter */
-   WOBJ_MWO_ELEM    /* a pointer to this wobj is castable to mwobj_elem */
+    WOBJ_MWO_WAITER, /* struct multi_obj_waiter */
+    WOBJ_MWO_ELEM    /* a pointer to this wobj is castable to mwobj_elem */
 };
 
 #define NO_EXTRA                 0
@@ -47,14 +47,14 @@ enum wo_type {
 
 struct wait_obj {
 
-   union {
-      atomic_ptr_t __ptr;            /* ptr to the object we're waiting for */
-      long __data;                   /* data field (id) describing the obj  */
-   };
+    union {
+        atomic_ptr_t __ptr;            /* ptr to the object we're waiting for */
+        long __data;                   /* data field (id) describing the obj  */
+    };
 
-   u32 extra;                        /* extra info about the waiting reason  */
-   enum wo_type type;                /* type of the object we're waiting for */
-   struct list_node wait_list_node;  /* node in waited object's waiting list */
+    u32 extra;                        /* extra info about the waiting reason  */
+    enum wo_type type;                /* type of the object we're waiting for */
+    struct list_node wait_list_node;  /* node in waited object's waiting list */
 };
 
 struct multi_obj_waiter;
@@ -65,22 +65,22 @@ struct multi_obj_waiter;
  */
 struct mwobj_elem {
 
-   struct wait_obj wobj;
-   struct task *ti;                    /* Task owning this wait obj */
-   struct multi_obj_waiter *waiter;    /* Back-ptr to the containing waiter.
-                                        * Needed by the signaler so it can
-                                        * splice us into waiter->signaled_list
-                                        * without scanning all elems. */
-   struct list_node signaled_node;     /* Link in waiter->signaled_list when
-                                        * a signal has fired on this elem. */
-   void *saved_ptr;                    /* Original wobj.__ptr (the waited
-                                        * kcond) — wait_obj_reset() on signal
-                                        * clears wobj.__ptr, so we stash it
-                                        * here to allow a clean re-arm. */
-   struct list *saved_wait_list;       /* Original wait_list, same reason. */
-   enum wo_type type;                  /* Actual object type. NOTE: wobj.type
-                                        * cannot be used because it have to be
-                                        * equal to WOBJ_MULTI_ELEM. */
+    struct wait_obj wobj;
+    struct task *ti;                    /* Task owning this wait obj */
+    struct multi_obj_waiter *waiter;    /* Back-ptr to the containing waiter.
+                                         * Needed by the signaler so it can
+                                         * splice us into waiter->signaled_list
+                                         * without scanning all elems. */
+    struct list_node signaled_node;     /* Link in waiter->signaled_list when
+                                         * a signal has fired on this elem. */
+    void *saved_ptr;                    /* Original wobj.__ptr (the waited
+                                         * kcond) — wait_obj_reset() on signal
+                                         * clears wobj.__ptr, so we stash it
+                                         * here to allow a clean re-arm. */
+    struct list *saved_wait_list;       /* Original wait_list, same reason. */
+    enum wo_type type;                  /* Actual object type. NOTE: wobj.type
+                                         * cannot be used because it have to be
+                                         * equal to WOBJ_MULTI_ELEM. */
 };
 
 /*
@@ -95,9 +95,9 @@ struct mwobj_elem {
  */
 struct multi_obj_waiter {
 
-   int count;                    /* number of `struct mwobj_elem` elements */
-   struct list signaled_list;    /* elems on which a signal has fired */
-   struct mwobj_elem elems[];    /* variable-size array */
+    int count;                    /* number of `struct mwobj_elem` elements */
+    struct list signaled_list;    /* elems on which a signal has fired */
+    struct mwobj_elem elems[];    /* variable-size array */
 };
 
 void wait_obj_set(struct wait_obj *wo,
@@ -111,13 +111,13 @@ void *wait_obj_reset(struct wait_obj *wo);
 static ALWAYS_INLINE void *
 wait_obj_get_ptr(struct wait_obj *wo)
 {
-   return atomic_load(&wo->__ptr);
+    return atomic_load(&wo->__ptr);
 }
 
 static ALWAYS_INLINE long
 wait_obj_get_data(struct wait_obj *wo)
 {
-   return wo->__data;
+    return wo->__data;
 }
 
 void prepare_to_wait_on(enum wo_type type,
@@ -147,9 +147,9 @@ void prepare_to_wait_on_multi_obj(struct multi_obj_waiter *w);
 
 struct ksem {
 
-   int max;
-   volatile int counter;
-   struct list wait_list;
+    int max;
+    volatile int counter;
+    struct list wait_list;
 };
 
 #define KSEM_NO_MAX                             -1
@@ -157,11 +157,11 @@ struct ksem {
 #define KSEM_NO_WAIT                             0
 
 #define STATIC_KSEM_INIT(s, val, max)                                 \
-   {                                                                  \
-      .max = (max),                                                   \
-      .counter = (val),                                               \
-      .wait_list = STATIC_LIST_INIT(s.wait_list),                     \
-   }
+    {                                                                 \
+        .max = (max),                                                 \
+        .counter = (val),                                             \
+        .wait_list = STATIC_LIST_INIT(s.wait_list),                   \
+    }
 
 void ksem_init(struct ksem *s, int val, int max);
 void ksem_destroy(struct ksem *s);
@@ -174,35 +174,35 @@ int ksem_signal(struct ksem *s, int units);
 
 struct kmutex {
 
-   struct task *owner_task;
-   u32 flags;
-   u32 lock_count; // Valid when the mutex is recursive
-   struct list wait_list;
+    struct task *owner_task;
+    u32 flags;
+    u32 lock_count; // Valid when the mutex is recursive
+    struct list wait_list;
 
 #if KMUTEX_STATS_ENABLED
-   u32 num_waiters;
-   u32 max_num_waiters;
+    u32 num_waiters;
+    u32 max_num_waiters;
 #endif
 };
 
 #define STATIC_KMUTEX_INIT(m, fl)                                     \
-   {                                                                  \
-      .owner_task = NULL,                                             \
-      .flags = 0,                                                     \
-      .lock_count = 0,                                                \
-      .wait_list = STATIC_LIST_INIT(m.wait_list),                     \
-   }
+    {                                                                 \
+        .owner_task = NULL,                                           \
+        .flags = 0,                                                   \
+        .lock_count = 0,                                              \
+        .wait_list = STATIC_LIST_INIT(m.wait_list),                   \
+    }
 
 #define KMUTEX_FL_RECURSIVE                                (1 << 0)
 
 #if KERNEL_SELFTESTS
 
-   /*
-    * Magic kmutex flag, existing only when self tests are compiled-in and
-    * designed specifically for selftest_kmutex_ord_med(). See the comments
-    * in se_kmutex.c for more about it.
-    */
-   #define KMUTEX_FL_ALLOW_LOCK_WITH_PREEMPT_DISABLED      (1 << 1)
+    /*
+     * Magic kmutex flag, existing only when self tests are compiled-in and
+     * designed specifically for selftest_kmutex_ord_med(). See the comments
+     * in se_kmutex.c for more about it.
+     */
+    #define KMUTEX_FL_ALLOW_LOCK_WITH_PREEMPT_DISABLED      (1 << 1)
 #endif
 
 void kmutex_init(struct kmutex *m, u32 flags);
@@ -221,13 +221,13 @@ bool kmutex_is_curr_task_holding_lock(struct kmutex *m);
 
 struct kcond {
 
-   struct list wait_list;
+    struct list wait_list;
 };
 
 #define STATIC_KCOND_INIT(s)                                          \
-   {                                                                  \
-      .wait_list = STATIC_LIST_INIT(s.wait_list),                     \
-   }
+    {                                                                 \
+        .wait_list = STATIC_LIST_INIT(s.wait_list),                   \
+    }
 
 #define KCOND_WAIT_FOREVER 0
 

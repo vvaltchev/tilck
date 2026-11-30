@@ -18,10 +18,10 @@
 
 struct vfs_dent64 {
 
-   tilck_ino_t ino;
-   enum vfs_entry_type type;
-   u8 name_len;               /* NODE: includes the final '\0' */
-   const char *name;
+    tilck_ino_t ino;
+    enum vfs_entry_type type;
+    u8 name_len;               /* NODE: includes the final '\0' */
+    const char *name;
 };
 
 typedef int (*get_dents_func_cb) (struct vfs_dent64 *, void *);
@@ -120,71 +120,71 @@ typedef void           (*func_syncfs)       (struct mnt_fs *);
  */
 struct fs_ops {
 
-   func_get_entry get_entry;
-   func_get_inode get_inode;
-   func_open open;
-   func_close on_close;
-   func_close on_close_last_handle;
-   func_on_dup_cb on_dup_cb;
-   func_getdents getdents;
-   func_unlink unlink;
-   func_stat stat;
-   func_mkdir mkdir;
-   func_rmdir rmdir;
-   func_symlink symlink;
-   func_readlink readlink;
-   func_trunc truncate;
-   func_chmod chmod;
-   func_rename rename;
-   func_link link;
-   func_futimens futimens;
-   func_rr_inode retain_inode;
-   func_rr_inode release_inode;
-   func_syncfs syncfs;
+    func_get_entry get_entry;
+    func_get_inode get_inode;
+    func_open open;
+    func_close on_close;
+    func_close on_close_last_handle;
+    func_on_dup_cb on_dup_cb;
+    func_getdents getdents;
+    func_unlink unlink;
+    func_stat stat;
+    func_mkdir mkdir;
+    func_rmdir rmdir;
+    func_symlink symlink;
+    func_readlink readlink;
+    func_trunc truncate;
+    func_chmod chmod;
+    func_rename rename;
+    func_link link;
+    func_futimens futimens;
+    func_rr_inode retain_inode;
+    func_rr_inode release_inode;
+    func_syncfs syncfs;
 
-   /* file system structure lock funcs */
-   func_fslock_t fs_exlock;
-   func_fslock_t fs_exunlock;
-   func_fslock_t fs_shlock;
-   func_fslock_t fs_shunlock;
+    /* file system structure lock funcs */
+    func_fslock_t fs_exlock;
+    func_fslock_t fs_exunlock;
+    func_fslock_t fs_shlock;
+    func_fslock_t fs_shunlock;
 
-   /* per-file lock funcs */
-   func_exlock_noblk exlock_noblk;     /* if NULL -> -ENOLOCK  */
-   func_exlock_noblk exunlock;         /* if NULL -> 0         */
+    /* per-file lock funcs */
+    func_exlock_noblk exlock_noblk;     /* if NULL -> -ENOLOCK  */
+    func_exlock_noblk exunlock;         /* if NULL -> 0         */
 };
 
 struct file_ops {
 
-   /* Main funcs, all optional */
-   func_read read;                     /* if NULL -> -EBADF  */
-   func_write write;                   /* if NULL -> -EBADF  */
-   func_ioctl ioctl;                   /* if NULL -> -ENOTTY */
-   func_seek seek;                     /* if NULL -> -ESPIPE */
-   func_mmap mmap;                     /* if NULL -> -ENODEV */
-   func_munmap munmap;                 /* if NULL -> -ENODEV */
-   func_fsync sync;                    /* if NULL -> -EROFS or 0 */
-   func_fsync datasync;                /* if NULL -> -EROFS or 0 */
+    /* Main funcs, all optional */
+    func_read read;                    /* if NULL -> -EBADF  */
+    func_write write;                  /* if NULL -> -EBADF  */
+    func_ioctl ioctl;                  /* if NULL -> -ENOTTY */
+    func_seek seek;                    /* if NULL -> -ESPIPE */
+    func_mmap mmap;                    /* if NULL -> -ENODEV */
+    func_munmap munmap;                /* if NULL -> -ENODEV */
+    func_fsync sync;                   /* if NULL -> -EROFS or 0 */
+    func_fsync datasync;               /* if NULL -> -EROFS or 0 */
 
-   func_readv readv;                   /* if NULL, emulated in non-atomic way */
-   func_writev writev;                 /* if NULL, emulated in non-atomic way */
+    func_readv readv;                  /* if NULL, emulated in non-atomic way */
+    func_writev writev;                /* if NULL, emulated in non-atomic way */
 
-   func_handle_fault handle_fault;     /* if NULL -> false     */
+    func_handle_fault handle_fault;    /* if NULL -> false     */
 
-   /*
-    * Optional, r/w/e ready funcs
-    *
-    * NOTE[1]: implementing at least the read and write ones is essential in
-    * order to support select() and poll().
-    *
-    * NOTE[2]: `except` here stands for `unfetched exceptional condition`.
-    */
-   func_rwe_ready read_ready;          /* if NULL, return true */
-   func_rwe_ready write_ready;         /* if NULL, return true */
-   func_rwe_ready except_ready;        /* if NULL, return true */
+    /*
+     * Optional, r/w/e ready funcs
+     *
+     * NOTE[1]: implementing at least the read and write ones is essential in
+     * order to support select() and poll().
+     *
+     * NOTE[2]: `except` here stands for `unfetched exceptional condition`.
+     */
+    func_rwe_ready read_ready;         /* if NULL, return true */
+    func_rwe_ready write_ready;        /* if NULL, return true */
+    func_rwe_ready except_ready;       /* if NULL, return true */
 
-   func_get_rwe_cond get_rready_cond;  /* if NULL, return NULL */
-   func_get_rwe_cond get_wready_cond;  /* if NULL, return NULL */
-   func_get_rwe_cond get_except_cond;  /* if NULL, return NULL */
+    func_get_rwe_cond get_rready_cond; /* if NULL, return NULL */
+    func_get_rwe_cond get_wready_cond; /* if NULL, return NULL */
+    func_get_rwe_cond get_except_cond; /* if NULL, return NULL */
 };
 
 int vfs_stat64(const char *path, struct k_stat64 *statbuf, bool res_last_sl);
@@ -230,28 +230,28 @@ int vfs_exunlock(struct mnt_fs *fs, vfs_inode_ptr_t i);
 
 static inline void vfs_retain_inode(struct mnt_fs *fs, vfs_inode_ptr_t inode)
 {
-   fs->fsops->retain_inode(fs, inode);
+    fs->fsops->retain_inode(fs, inode);
 }
 
 static inline void vfs_release_inode(struct mnt_fs *fs, vfs_inode_ptr_t inode)
 {
-   fs->fsops->release_inode(fs, inode);
+    fs->fsops->release_inode(fs, inode);
 }
 
 static inline void vfs_retain_inode_at(struct vfs_path *p)
 {
-   vfs_retain_inode(p->fs, p->fs_path.inode);
+    vfs_retain_inode(p->fs, p->fs_path.inode);
 }
 
 static inline void vfs_release_inode_at(struct vfs_path *p)
 {
-   vfs_release_inode(p->fs, p->fs_path.inode);
+    vfs_release_inode(p->fs, p->fs_path.inode);
 }
 
 static ALWAYS_INLINE struct mnt_fs *get_fs(fs_handle h)
 {
-   ASSERT(h != NULL);
-   return ((struct fs_handle_base *)h)->fs;
+    ASSERT(h != NULL);
+    return ((struct fs_handle_base *)h)->fs;
 }
 
 static ALWAYS_INLINE void
@@ -261,13 +261,13 @@ vfs_get_entry(struct mnt_fs *fs,
               ssize_t name_len,
               struct fs_path *fs_path)
 {
-   fs->fsops->get_entry(fs, inode, name, name_len, fs_path);
+    fs->fsops->get_entry(fs, inode, name, name_len, fs_path);
 }
 
 static ALWAYS_INLINE void
 vfs_get_root_entry(struct mnt_fs *fs, struct fs_path *fs_path)
 {
-   vfs_get_entry(fs, NULL, NULL, 0, fs_path);
+    vfs_get_entry(fs, NULL, NULL, 0, fs_path);
 }
 
 /* Whole-struct mnt_fs locks */

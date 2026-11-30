@@ -14,10 +14,10 @@
 
 struct mem_region {
 
-   u64 addr;
-   u64 len;
-   u32 type;  /* multiboot_memory_map_t's type */
-   u32 extra; /* bit mask */
+    u64 addr;
+    u64 len;
+    u32 type;  /* multiboot_memory_map_t's type */
+    u32 extra; /* bit mask */
 };
 
 void system_mmap_add_ramdisk(ulong start_paddr, ulong end_paddr);
@@ -32,27 +32,27 @@ void dump_memory_map(void);
 static ALWAYS_INLINE int
 get_mem_regions_count(void)
 {
-   extern int mem_regions_count;
-   return mem_regions_count;
+    extern int mem_regions_count;
+    return mem_regions_count;
 }
 
 static ALWAYS_INLINE void
 get_mem_region(int n, struct mem_region *r)
 {
-   extern struct mem_region mem_regions[MAX_MEM_REGIONS];
-   *r = mem_regions[n];
+    extern struct mem_region mem_regions[MAX_MEM_REGIONS];
+    *r = mem_regions[n];
 }
 
 static ALWAYS_INLINE ulong
 get_phys_mem_mb(void)
 {
-   extern u32 __mem_upper_kb;
-   return __mem_upper_kb >> 10;
+    extern u32 __mem_upper_kb;
+    return __mem_upper_kb >> 10;
 }
 
 static ALWAYS_INLINE u64
 get_phys_mem_size(void)
 {
-   extern u32 __mem_upper_kb;
-   return ((u64)__mem_upper_kb) << 10;
+    extern u32 __mem_upper_kb;
+    return ((u64)__mem_upper_kb) << 10;
 }

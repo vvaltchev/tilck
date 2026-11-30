@@ -28,27 +28,27 @@ typedef long (*syscall_type)();
 
 struct syscall {
 
-   union {
-      void *func;
-      syscall_type fptr;
-   };
+    union {
+        void *func;
+        syscall_type fptr;
+    };
 
-   u32 flags;
+    u32 flags;
 };
 
 static void unknown_syscall_int(regs_t *r, u32 sn)
 {
-   trace_printk(5, "Unknown syscall %i", (int)sn);
-   r->rax = (ulong) -ENOSYS;
+    trace_printk(5, "Unknown syscall %i", (int)sn);
+    r->rax = (ulong) -ENOSYS;
 }
 
 static void __unknown_syscall(void)
 {
-   struct task *curr = get_curr_task();
-   regs_t *r = curr->state_regs;
-   const u32 sn = r->rax;
+    struct task *curr = get_curr_task();
+    regs_t *r = curr->state_regs;
+    const u32 sn = r->rax;
 
-   unknown_syscall_int(r, sn);
+    unknown_syscall_int(r, sn);
 }
 
 #define DECL_SYS(func, flags) { {func}, flags }
@@ -66,27 +66,27 @@ static void __unknown_syscall(void)
  */
 static struct syscall syscalls[MAX_SYSCALLS] =
 {
-   [TILCK_CMD_SYSCALL] = DECL_SYS(sys_tilck_cmd, 0),
+    [TILCK_CMD_SYSCALL] = DECL_SYS(sys_tilck_cmd, 0),
 };
 
 void *get_syscall_func_ptr(u32 n)
 {
-   NOT_IMPLEMENTED();
-   return syscalls[n].fptr;
+    NOT_IMPLEMENTED();
+    return syscalls[n].fptr;
 }
 
 int get_syscall_num(void *func)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void handle_syscall(regs_t *r)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void init_syscall_interfaces(void)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 

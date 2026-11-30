@@ -5,19 +5,19 @@
 #include <tilck/kernel/sync.h>
 
 struct wjob {
-   void (*func)(void *);
-   void *arg;
+    void (*func)(void *);
+    void *arg;
 };
 
 struct worker_thread {
 
-   const char *name;
-   struct wjob *jobs;
-   struct safe_ringbuf rb;
-   struct task *task;
-   struct kcond completion;
-   int priority;              /* 0 is the max priority */
-   volatile bool waiting_for_jobs;
+    const char *name;
+    struct wjob *jobs;
+    struct safe_ringbuf rb;
+    struct task *task;
+    struct kcond completion;
+    int priority;              /* 0 is the max priority */
+    volatile bool waiting_for_jobs;
 };
 
 extern struct worker_thread *worker_threads[WTH_MAX_THREADS];

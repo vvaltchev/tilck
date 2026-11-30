@@ -10,24 +10,24 @@ namespace util {
 inline bool
 starts_with(const std::string &s, const char *prefix)
 {
-   const size_t n = std::char_traits<char>::length(prefix);
-   return s.size() >= n && s.compare(0, n, prefix) == 0;
+    const size_t n = std::char_traits<char>::length(prefix);
+    return s.size() >= n && s.compare(0, n, prefix) == 0;
 }
 
 /* Directory part of a relative path ("" when there is no '/'). */
 inline std::string
 dir_of(const std::string &path)
 {
-   const size_t slash = path.rfind('/');
-   return slash == std::string::npos ? std::string() : path.substr(0, slash);
+    const size_t slash = path.rfind('/');
+    return slash == std::string::npos ? std::string() : path.substr(0, slash);
 }
 
 /* Last path component. */
 inline std::string
 base_of(const std::string &path)
 {
-   const size_t slash = path.rfind('/');
-   return slash == std::string::npos ? path : path.substr(slash + 1);
+    const size_t slash = path.rfind('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
 /*

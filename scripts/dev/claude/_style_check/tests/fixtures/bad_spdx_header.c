@@ -2,5 +2,5 @@
 
 void foo(void)
 {
-   return;
+    return;
 }

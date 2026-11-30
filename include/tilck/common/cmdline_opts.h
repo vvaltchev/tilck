@@ -10,7 +10,7 @@
  */
 
 #if !defined(DEFINE_KOPT) && defined(CLANGD)
-   #define DEFINE_KOPT(name, alias, type, def)
+    #define DEFINE_KOPT(name, alias, type, def)
 #endif
 
 /*          name              ,alias, type,    default            */

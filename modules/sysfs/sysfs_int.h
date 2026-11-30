@@ -13,93 +13,93 @@ struct sysfs_inode;
 
 #define SYSFS_ENTRY_SIZE                       128
 #define SYSFS_ENTRY_MAX_LEN (                                         \
-   SYSFS_ENTRY_SIZE                                                   \
-   - sizeof(struct bintree_node)                                      \
-   - sizeof(struct list_node)                                         \
-   - sizeof(struct ramfs_inode *)                                     \
-   - sizeof(u8)                                                       \
+    SYSFS_ENTRY_SIZE                                                  \
+    - sizeof(struct bintree_node)                                     \
+    - sizeof(struct list_node)                                        \
+    - sizeof(struct ramfs_inode *)                                    \
+    - sizeof(u8)                                                      \
 )
 
 struct sysfs_entry {
-   struct bintree_node node;
-   struct list_node lnode;
-   struct sysfs_inode *inode;
-   u8 name_len;                     /* NOTE: includes the final \0 */
-   char name[SYSFS_ENTRY_MAX_LEN];
+    struct bintree_node node;
+    struct list_node lnode;
+    struct sysfs_inode *inode;
+    u8 name_len;                     /* NOTE: includes the final \0 */
+    char name[SYSFS_ENTRY_MAX_LEN];
 };
 
 STATIC_ASSERT(sizeof(struct sysfs_entry) == SYSFS_ENTRY_SIZE);
 
 struct sysfs_inode {
 
-   REF_COUNTED_OBJECT;
+    REF_COUNTED_OBJECT;
 
-   enum vfs_entry_type type;
-   tilck_ino_t ino;
+    enum vfs_entry_type type;
+    tilck_ino_t ino;
 
-   union {
+    union {
 
-      struct {
+        struct {
 
-         struct sysobj *obj;
-         struct sysobj_prop *prop;
-         void *prop_data;
+            struct sysobj *obj;
+            struct sysobj_prop *prop;
+            void *prop_data;
 
-      } file;
+        } file;
 
-      struct {
+        struct {
 
-         offt num_entries;
-         struct ramfs_entry *entries_tree_root;
-         struct list entries_list;
-         struct sysobj *obj;
+            offt num_entries;
+            struct ramfs_entry *entries_tree_root;
+            struct list entries_list;
+            struct sysobj *obj;
 
-      } dir;
+        } dir;
 
-      struct {
+        struct {
 
-         u32 path_len;
-         char *path;
+            u32 path_len;
+            char *path;
 
-      } symlink;
-   };
+        } symlink;
+    };
 };
 
 struct sysfs_data {
 
-   struct sysfs_inode *root;
+    struct sysfs_inode *root;
 
-   struct rwlock_wp rwlock;
-   tilck_ino_t next_inode;
-   time_t wrt_time;
-   struct list dirty_handles;
+    struct rwlock_wp rwlock;
+    tilck_ino_t next_inode;
+    time_t wrt_time;
+    struct list dirty_handles;
 };
 
 struct sysfs_handle {
 
-   /* struct fs_handle_base */
-   FS_HANDLE_BASE_FIELDS
+    /* struct fs_handle_base */
+    FS_HANDLE_BASE_FIELDS
 
-   enum vfs_entry_type type;
-   struct sysfs_inode *inode;
+    enum vfs_entry_type type;
+    struct sysfs_inode *inode;
 
-   union {
+    union {
 
-      struct {
+        struct {
 
-         char *data;
-         offt data_len;
-         offt data_max_len;
-         struct list_node dirty_node;
+            char *data;
+            offt data_len;
+            offt data_max_len;
+            struct list_node dirty_node;
 
-      } file;
+        } file;
 
-      struct {
+        struct {
 
-         struct sysfs_entry *dpos;
+            struct sysfs_entry *dpos;
 
-      } dir;
-   };
+        } dir;
+    };
 };
 
 CREATE_FS_PATH_STRUCT(sysfs_path, struct sysfs_inode *, struct sysfs_entry *);

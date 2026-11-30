@@ -49,47 +49,47 @@ void __real_general_kfree(void *ptr, size_t *size, u32 flags);
 
 void panic(const char *fmt, ...)
 {
-   va_list args;
+    va_list args;
 
-   printf("\n--- KERNEL PANIC ---\n");
+    printf("\n--- KERNEL PANIC ---\n");
 
-   va_start(args, fmt);
-   vprintf(fmt, args);
-   va_end(args);
+    va_start(args, fmt);
+    vprintf(fmt, args);
+    va_end(args);
 
-   printf("\n--- END PANIC MESSAGE ---\n");
-   abort();
+    printf("\n--- END PANIC MESSAGE ---\n");
+    abort();
 }
 
 void __wrap_tilck_vprintk(u32 flags, const char *fmt, va_list args)
 {
-   if (suppress_printk)
-      return;
+    if (suppress_printk)
+        return;
 
-   vprintf(fmt, args);
+    vprintf(fmt, args);
 }
 
 void __wrap_assert_failed(const char *expr, const char *file, int line)
 {
-   printf("Kernel assertion '%s' FAILED in %s:%d\n", expr, file, line);
-   abort();
+    printf("Kernel assertion '%s' FAILED in %s:%d\n", expr, file, line);
+    abort();
 }
 
 void __wrap_not_reached(const char *file, int line)
 {
-   printf("Kernel NOT_REACHED statement in %s:%d\n", file, line);
-   abort();
+    printf("Kernel NOT_REACHED statement in %s:%d\n", file, line);
+    abort();
 }
 
 void __wrap_not_implemented(const char *file, int line)
 {
-   printf("Kernel NOT_IMPLEMENTED at %s:%d\n", file, line);
-   abort();
+    printf("Kernel NOT_IMPLEMENTED at %s:%d\n", file, line);
+    abort();
 }
 
 int __wrap_fat_ramdisk_prepare_for_mmap(void *hdr, size_t rd_size)
 {
-   return -1;
+    return -1;
 }
 
 int __wrap_wth_create_thread_for(void *t) { return 0; }
@@ -98,14 +98,14 @@ void __wrap_check_in_irq_handler(void) { /* do nothing */ }
 
 void __wrap_kmutex_lock(struct kmutex *m)
 {
-   ASSERT(m->owner_task == NULL);
-   m->owner_task = get_curr_task();
+    ASSERT(m->owner_task == NULL);
+    m->owner_task = get_curr_task();
 }
 
 void __wrap_kmutex_unlock(struct kmutex *m)
 {
-   ASSERT(m->owner_task == get_curr_task());
-   m->owner_task = NULL;
+    ASSERT(m->owner_task == get_curr_task());
+    m->owner_task = NULL;
 }
 
 /*
@@ -118,32 +118,32 @@ void __wrap_kmutex_unlock(struct kmutex *m)
 
 void *__wrap_general_kmalloc(size_t *size, u32 flags)
 {
-   if (mock_kmalloc)
-      return malloc(*size);
+    if (mock_kmalloc)
+        return malloc(*size);
 
-   return __real_general_kmalloc(size, 0);
+    return __real_general_kmalloc(size, 0);
 }
 
 void __wrap_general_kfree(void *ptr, size_t *size, u32 flags)
 {
-   if (mock_kmalloc)
-      return free(ptr);
+    if (mock_kmalloc)
+        return free(ptr);
 
-   return __real_general_kfree(ptr, size, 0);
+    return __real_general_kfree(ptr, size, 0);
 }
 
 void *__wrap_kmalloc_get_first_heap(size_t *size)
 {
-   static void *buf;
+    static void *buf;
 
-   if (!buf) {
-      buf = aligned_alloc(KMALLOC_MAX_ALIGN, KMALLOC_FIRST_HEAP_SIZE);
-      VERIFY(buf);
-      VERIFY( ((ulong)buf & (KMALLOC_MAX_ALIGN - 1)) == 0 );
-   }
+    if (!buf) {
+        buf = aligned_alloc(KMALLOC_MAX_ALIGN, KMALLOC_FIRST_HEAP_SIZE);
+        VERIFY(buf);
+        VERIFY( ((ulong)buf & (KMALLOC_MAX_ALIGN - 1)) == 0 );
+    }
 
-   if (size)
-      *size = KMALLOC_FIRST_HEAP_SIZE;
+    if (size)
+        *size = KMALLOC_FIRST_HEAP_SIZE;
 
-   return buf;
+    return buf;
 }

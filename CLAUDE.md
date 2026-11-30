@@ -528,11 +528,22 @@ of "done", not polish.
    around `+`/`-` in pointer arithmetic (`buf+OFFSET`), use
    compact comma form (`,arg` instead of `, arg`), shorten a
    trailing comment, move `{` to its own line. Only wrap the line
-   when none of these recover enough columns.
+   when none of these recover enough columns. A compact form goes
+   uniformly over its level (all the commas of the argument list,
+   not one of them), and never glues two meanings of a token
+   together (`&stack_var&PAGE_MASK`).
+   **When an assignment's call does not fit, break after the `=`**
+   and keep the call whole on the next line, one level in: the
+   form is widespread in the kernel, and it is preferred to
+   wrapping the call's arguments.
+   ```c
+   size_t biggest_free_size =
+       set_free_uplevels(h, &biggest_free_node, size);
+   ```
 
 ### Summary of explicit rules (from contributing.md)
 
-- **3 spaces** indentation (not tabs)
+- **4 spaces** indentation (not tabs)
 - **80 columns** strict line limit (no exceptions).
   **Fixing an over-80-col line is NOT just breaking the line.**
   When a line is part of a columnar pattern (macro tables, aligned
@@ -586,12 +597,12 @@ gets the diff rejected.
   ```c
   void foo(void)
   {
-     int a, b;
-     ...
-     {
-        int temp = compute_thing();
-        ... uses temp ...
-     }
+      int a, b;
+      ...
+      {
+          int temp = compute_thing();
+          ... uses temp ...
+      }
   }
   ```
   `const` locals are softer: mid-function const computed from in-flight
@@ -614,8 +625,8 @@ gets the diff rejected.
 
   rc = copy_from_user(&t->c_term, argp, sizeof(struct termios));
   if (rc < 0) {
-     t->c_term = saved;
-     return -EFAULT;
+      t->c_term = saved;
+      return -EFAULT;
   }
   ```
   ```c
@@ -662,12 +673,12 @@ very_long_expression(arg1,
 ```
 
 **Style 2 — indented continuation, `);` on own line.** Use when
-style 1 doesn't fit. Open `(` ends the first line; args at +3
+style 1 doesn't fit. Open `(` ends the first line; args at +4
 indent; closing `);` on its own line, aligned with the wrapping
 statement.
 ```c
 context_switch = asm_save_regs_and_schedule(
-   __builtin_extract_return_addr(__builtin_return_address(0))
+    __builtin_extract_return_addr(__builtin_return_address(0))
 );
 ```
 
@@ -675,7 +686,7 @@ context_switch = asm_save_regs_and_schedule(
 top-heavy, no closing-paren symmetry:
 ```c
 this_is_a_long_expression(
-   arg, arg, arg);    /* WRONG */
+    arg, arg, arg);    /* WRONG */
 ```
 
 **Cross-function uniformity.** When related calls/defs cluster on
@@ -697,7 +708,7 @@ even for single-statement body (overrides the "omit braces" rule).
 if (this + is + a + very + long +
     multi + line + expression)
 {
-   do_something();
+    do_something();
 }
 ```
 
@@ -705,11 +716,11 @@ Never:
 ```c
 if (cond +                          /* WRONG: { on cond line */
     more) {
-   ...
+    ...
 }
 if (cond +                          /* WRONG: brace-less w/ wrapped cond */
     more)
-   do_something();
+    do_something();
 ```
 
 Reason: with a wrapped condition, a bare body statement is hard to
@@ -725,10 +736,10 @@ flatten the condition. Three alternatives, picked on context:
 ```c
 /* (a) extract sub-expressions to named locals — best when 1-2 exprs */
 if (curr_state == TASK_STATE_RUNNING) {
-   const u64 curr_vruntime = atomic_load(&curr->ticks.vruntime);
-   const u64 selected_vruntime = atomic_load(&selected->ticks.vruntime);
-   if (curr_vruntime < selected_vruntime)
-      selected = curr;
+    const u64 curr_vruntime = atomic_load(&curr->ticks.vruntime);
+    const u64 selected_vruntime = atomic_load(&selected->ticks.vruntime);
+    if (curr_vruntime < selected_vruntime)
+        selected = curr;
 }
 
 /* (b) convenience pointer one level up — best when block reads
@@ -736,7 +747,7 @@ if (curr_state == TASK_STATE_RUNNING) {
 struct sched_ticks *const ct = &curr->ticks;
 struct sched_ticks *const st = &selected->ticks;
 if (atomic_load(&ct->vruntime) < atomic_load(&st->vruntime))
-   selected = curr;
+    selected = curr;
 
 /* (c) accept brace-on-own-line — when factoring just rearranges ugliness */
 ```
@@ -755,7 +766,9 @@ forces shorter, fall-back ladder:
 
 Never break the assignment statement itself as the fall-back —
 broken assignment costs more readability than the const-drop or
-abbreviation.
+abbreviation. (This is about names you choose: with the names given, a
+call that does not fit is kept whole by breaking after its `=`, as in
+the cols_80 ladder above.)
 
 ### Reference files to consult
 
@@ -776,9 +789,9 @@ release + UBSAN config and one riscv64 build:
 
 ```bash
 CMAKE_ARGS='-DKERNEL_UBSAN=1 -DKRN_HANG_DETECTION=1 -DKRN_MINIMAL_TIME_SLICE=1' \
-   ./scripts/build_generators/gcc_rel && make -j
+    ./scripts/build_generators/gcc_rel && make -j
 CMAKE_ARGS='-DARCH=riscv64 -DKERNEL_UBSAN=1 -DKRN_HANG_DETECTION=1 -DKRN_MINIMAL_TIME_SLICE=1' \
-   ./scripts/build_generators/gcc     && make -j
+    ./scripts/build_generators/gcc     && make -j
 ```
 
 Full sweep: `./scripts/adv/gen_other_builds`. CI flags layered on
@@ -805,8 +818,8 @@ whenever the debug-only code consists only of statements:
 
 ```c
 if (DEBUG_CHECKS) {
-   verify_invariant(thing);
-   trace_log("foo");
+    verify_invariant(thing);
+    trace_log("foo");
 }
 ```
 
@@ -832,12 +845,12 @@ release while its body dead-code-eliminates:
 ```c
 void selftest_cow_oom(void)
 {
-   if (!DEBUG_CHECKS) {
-      printk("cow_oom: needs DEBUG_CHECKS=1\n");
-      se_regular_end();
-      return;
-   }
-   ... real test, freely using debug-only hooks ...
+    if (!DEBUG_CHECKS) {
+        printk("cow_oom: needs DEBUG_CHECKS=1\n");
+        se_regular_end();
+        return;
+    }
+    ... real test, freely using debug-only hooks ...
 }
 ```
 
@@ -857,8 +870,8 @@ which removes its argument). Pattern in `kernel/kmalloc/kmalloc.c`
 static bool kmalloc_inject_fail_next;
 void debug_kmalloc_inject_fail_next(void)
 {
-   if (DEBUG_CHECKS)
-      kmalloc_inject_fail_next = true;
+    if (DEBUG_CHECKS)
+        kmalloc_inject_fail_next = true;
 }
 /* general_kmalloc(), hot path: */
 if (DEBUG_CHECKS && kmalloc_inject_fail_next && *size >= PAGE_SIZE) { ... }
@@ -1168,8 +1181,8 @@ out=`./ex1`
 
 ```sh
 if ! [ -f /bin/tcc ]; then
-   echo "No TinyCC in /bin/tcc: skipping the test"
-   exit 0
+    echo "No TinyCC in /bin/tcc: skipping the test"
+    exit 0
 fi
 ```
 

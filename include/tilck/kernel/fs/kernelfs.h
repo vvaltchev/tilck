@@ -4,20 +4,20 @@
 #include <tilck/kernel/fs/vfs_base.h>
 
 #define KOBJ_BASE_FIELDS                                              \
-   REF_COUNTED_OBJECT;                                                \
-   void (*on_handle_close)(fs_handle h);                              \
-   void (*on_handle_dup)(fs_handle h);                                \
-   void (*destory_obj)(struct kobj_base *);
+    REF_COUNTED_OBJECT;                                               \
+    void (*on_handle_close)(fs_handle h);                             \
+    void (*on_handle_dup)(fs_handle h);                               \
+    void (*destory_obj)(struct kobj_base *);
 
 struct kobj_base {
 
-   KOBJ_BASE_FIELDS
+    KOBJ_BASE_FIELDS
 };
 
 struct kfs_handle {
 
-   FS_HANDLE_BASE_FIELDS
-   struct kobj_base *kobj;
+    FS_HANDLE_BASE_FIELDS
+    struct kobj_base *kobj;
 };
 
 STATIC_ASSERT(sizeof(struct kfs_handle) <= MAX_FS_HANDLE_SIZE);

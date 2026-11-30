@@ -24,66 +24,66 @@ static char pagebuf[4096];
 
 void create_test_file1(void)
 {
-   int fd, rc;
+    int fd, rc;
 
-   fd = open("/tmp/test1", O_CREAT | O_WRONLY, 0644);
-   DEVSHELL_CMD_ASSERT(fd > 0);
+    fd = open("/tmp/test1", O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
 
-   printf("writing 'a'...\n");
-   memset(pagebuf, 'a', 3 * KB);
-   rc = write(fd, pagebuf, 3 * KB);
-   DEVSHELL_CMD_ASSERT(rc == 3 * KB);
+    printf("writing 'a'...\n");
+    memset(pagebuf, 'a', 3 * KB);
+    rc = write(fd, pagebuf, 3 * KB);
+    DEVSHELL_CMD_ASSERT(rc == 3 * KB);
 
-   printf("writing 'b'...\n");
-   memset(pagebuf, 'b', 3 * KB);
-   rc = write(fd, pagebuf, 3 * KB);
-   DEVSHELL_CMD_ASSERT(rc == 3 * KB);
+    printf("writing 'b'...\n");
+    memset(pagebuf, 'b', 3 * KB);
+    rc = write(fd, pagebuf, 3 * KB);
+    DEVSHELL_CMD_ASSERT(rc == 3 * KB);
 
-   printf("writing 'c'...\n");
-   memset(pagebuf, 'c', 3 * KB);
-   rc = write(fd, pagebuf, 3 * KB);
-   DEVSHELL_CMD_ASSERT(rc == 3 * KB);
+    printf("writing 'c'...\n");
+    memset(pagebuf, 'c', 3 * KB);
+    rc = write(fd, pagebuf, 3 * KB);
+    DEVSHELL_CMD_ASSERT(rc == 3 * KB);
 
-   close(fd);
+    close(fd);
 }
 
 void write_on_test_file1(void)
 {
-   int fd, rc;
-   off_t off;
-   char buf[32] = "hello world";
+    int fd, rc;
+    off_t off;
+    char buf[32] = "hello world";
 
-   fd = open("/tmp/test1", O_WRONLY);
-   DEVSHELL_CMD_ASSERT(fd > 0);
+    fd = open("/tmp/test1", O_WRONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
 
-   rc = write(fd, buf, 32);
-   DEVSHELL_CMD_ASSERT(rc == 32);
+    rc = write(fd, buf, 32);
+    DEVSHELL_CMD_ASSERT(rc == 32);
 
-   off = lseek(fd, 4096, SEEK_SET);
-   DEVSHELL_CMD_ASSERT(off == 4096);
+    off = lseek(fd, 4096, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(off == 4096);
 
-   rc = write(fd, "XXX", 3);
-   DEVSHELL_CMD_ASSERT(rc == 3);
+    rc = write(fd, "XXX", 3);
+    DEVSHELL_CMD_ASSERT(rc == 3);
 
-   close(fd);
+    close(fd);
 }
 
 static void read_past_end(void)
 {
-   int rc, fd;
-   off_t off;
-   char buf[32] = { [0 ... 30] = 'a', [31] = 0 };
+    int rc, fd;
+    off_t off;
+    char buf[32] = { [0 ... 30] = 'a', [31] = 0 };
 
-   fd = open("/tmp/test1", O_RDONLY);
-   DEVSHELL_CMD_ASSERT(fd > 0);
+    fd = open("/tmp/test1", O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
 
-   off = lseek(fd, 64 * KB, SEEK_SET);
-   printf("off: %d\n", (int)off);
+    off = lseek(fd, 64 * KB, SEEK_SET);
+    printf("off: %d\n", (int)off);
 
-   rc = read(fd, buf, sizeof(buf));
-   DEVSHELL_CMD_ASSERT(rc == 0);
-   printf("buf: '%s'\n", buf);
-   close(fd);
+    rc = read(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    printf("buf: '%s'\n", buf);
+    close(fd);
 }
 
 /*
@@ -91,12 +91,12 @@ static void read_past_end(void)
  */
 int cmd_fs1(int argc, char **argv)
 {
-   create_test_file1();
-   write_on_test_file1();
-   read_past_end();
-   // TODO: add a function here to check how EXACTLY the file should look like
-   unlink("/tmp/test1");
-   return 0;
+    create_test_file1();
+    write_on_test_file1();
+    read_past_end();
+    // TODO: add a function here to check how EXACTLY the file should look like
+    unlink("/tmp/test1");
+    return 0;
 }
 
 /*
@@ -104,51 +104,51 @@ int cmd_fs1(int argc, char **argv)
  */
 int cmd_fs2(int argc, char **argv)
 {
-   int fd, rc;
-   char buf[32];
-   struct stat statbuf;
+    int fd, rc;
+    char buf[32];
+    struct stat statbuf;
 
-   fd = creat("/tmp/test2", 0644);
-   DEVSHELL_CMD_ASSERT(fd > 0);
+    fd = creat("/tmp/test2", 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
 
-   rc = write(fd, "test\n", 5);
-   DEVSHELL_CMD_ASSERT(rc == 5);
-   close(fd);
+    rc = write(fd, "test\n", 5);
+    DEVSHELL_CMD_ASSERT(rc == 5);
+    close(fd);
 
-   /*
-    * Being creat(path, mode) equivalent to:
-    *    open(path, O_CREAT|O_WRONLY|O_TRUNC, mode)
-    * we expect creat() to succeed even if the file already exists.
-    */
+    /*
+     * Being creat(path, mode) equivalent to:
+     *    open(path, O_CREAT|O_WRONLY|O_TRUNC, mode)
+     * we expect creat() to succeed even if the file already exists.
+     */
 
-   rc = creat("/tmp/test2", 0644);
-   DEVSHELL_CMD_ASSERT(rc > 0);
-   close(rc);
+    rc = creat("/tmp/test2", 0644);
+    DEVSHELL_CMD_ASSERT(rc > 0);
+    close(rc);
 
-   /*
-    * Now, since creat() implies O_TRUNC, we have to check that the file has
-    * been actually truncated.
-    */
+    /*
+     * Now, since creat() implies O_TRUNC, we have to check that the file has
+     * been actually truncated.
+     */
 
-   fd = open("/tmp/test2", O_RDONLY);
-   DEVSHELL_CMD_ASSERT(fd > 0);
-   rc = read(fd, buf, sizeof(buf));
-   DEVSHELL_CMD_ASSERT(rc == 0);
-   close(fd);
+    fd = open("/tmp/test2", O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    rc = read(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(fd);
 
-   rc = stat("/tmp/test2", &statbuf);
-   DEVSHELL_CMD_ASSERT(rc == 0);
-   DEVSHELL_CMD_ASSERT(statbuf.st_size == 0);
-   DEVSHELL_CMD_ASSERT(statbuf.st_blocks == 0);
+    rc = stat("/tmp/test2", &statbuf);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(statbuf.st_size == 0);
+    DEVSHELL_CMD_ASSERT(statbuf.st_blocks == 0);
 
-   /* Instead, this open() call using O_EXCL is expected to FAIL */
-   rc = open("/tmp/test2", O_CREAT | O_EXCL | O_WRONLY, 0644);
+    /* Instead, this open() call using O_EXCL is expected to FAIL */
+    rc = open("/tmp/test2", O_CREAT | O_EXCL | O_WRONLY, 0644);
 
-   DEVSHELL_CMD_ASSERT(rc < 0);
-   DEVSHELL_CMD_ASSERT(errno == EEXIST);
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EEXIST);
 
-   unlink("/tmp/test2");
-   return 0;
+    unlink("/tmp/test2");
+    return 0;
 }
 
 /*
@@ -157,92 +157,92 @@ int cmd_fs2(int argc, char **argv)
  */
 int cmd_fs3(int argc, char **argv)
 {
-   struct linux_dirent64 *de;
-   char dentsbuf[192];
-   int fd, rc;
-   int last_n;
-   DIR *d;
-   int off = 0;
+    struct linux_dirent64 *de;
+    char dentsbuf[192];
+    int fd, rc;
+    int last_n;
+    DIR *d;
+    int off = 0;
 
-   if (!running_on_tilck()) {
-      not_on_tilck_message();
-      return 0;
-   }
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
 
-   rc = mkdir("/tmp/r", 0755);
-   DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = mkdir("/tmp/r", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
 
-   for (int i = 0; i < 20; i++)
-      create_test_file("/tmp/r", i);
+    for (int i = 0; i < 20; i++)
+        create_test_file("/tmp/r", i);
 
-   d = opendir("/tmp/r");
-   DEVSHELL_CMD_ASSERT(d != NULL);
+    d = opendir("/tmp/r");
+    DEVSHELL_CMD_ASSERT(d != NULL);
 
-   fd = dirfd(d);
-   rc = getdents64(fd, (void *)dentsbuf, sizeof(dentsbuf));
-   DEVSHELL_CMD_ASSERT(rc > 0);
+    fd = dirfd(d);
+    rc = getdents64(fd, (void *)dentsbuf, sizeof(dentsbuf));
+    DEVSHELL_CMD_ASSERT(rc > 0);
 
-   printf("getdents64: %d\n", rc);
+    printf("getdents64: %d\n", rc);
 
-   for (de = (void *) dentsbuf, off = 0; off < rc; off += de->d_reclen) {
-      de = (void *)(dentsbuf + off);
-      // printf("entry: '%s'\n", de->d_name);
-   }
+    for (de = (void *) dentsbuf, off = 0; off < rc; off += de->d_reclen) {
+        de = (void *)(dentsbuf + off);
+        // printf("entry: '%s'\n", de->d_name);
+    }
 
-   last_n = atoi(de->d_name + 5); /* skip "test_" */
-   printf("last entry: '%s' (%d)\n", de->d_name, last_n);
+    last_n = atoi(de->d_name + 5); /* skip "test_" */
+    printf("last entry: '%s' (%d)\n", de->d_name, last_n);
 
-   /*
-    * The next elem, at least on Tilck's ramfs, will be "test_${last_n+1}"
-    * because the getdents64 keep the creation order. Remove that elem.
-    */
+    /*
+     * The next elem, at least on Tilck's ramfs, will be "test_${last_n+1}"
+     * because the getdents64 keep the creation order. Remove that elem.
+     */
 
-   printf("Remove the next entry: test_%03d\n", last_n + 1);
-   remove_test_file_expecting_success("/tmp/r", last_n + 1);
+    printf("Remove the next entry: test_%03d\n", last_n + 1);
+    remove_test_file_expecting_success("/tmp/r", last_n + 1);
 
-   /*
-    * Now, if this special case has been handled correctly, we should continue
-    * from last_n + 2.
-    */
+    /*
+     * Now, if this special case has been handled correctly, we should continue
+     * from last_n + 2.
+     */
 
-   rc = getdents64(fd, (void *)dentsbuf, sizeof(dentsbuf));
-   DEVSHELL_CMD_ASSERT(rc > 0);
+    rc = getdents64(fd, (void *)dentsbuf, sizeof(dentsbuf));
+    DEVSHELL_CMD_ASSERT(rc > 0);
 
-   printf("getdents64: %d\n", rc);
+    printf("getdents64: %d\n", rc);
 
-   if (getenv("TILCK")) {
+    if (getenv("TILCK")) {
 
-      /*
-       * Tilck's RAMFS keep the creation order: that's why we can reason about
-       * which dentry will the next one. In general, that's not possible.
-       */
+        /*
+         * Tilck's RAMFS keep the creation order: that's why we can reason about
+         * which dentry will the next one. In general, that's not possible.
+         */
 
-      de = (void *) dentsbuf;
-      printf("Next entry: '%s'\n", de->d_name);
-      DEVSHELL_CMD_ASSERT(atoi(de->d_name + 5) == last_n + 2);
-      printf("The next dentry was last_n + 2 as expected\n");
-   }
+        de = (void *) dentsbuf;
+        printf("Next entry: '%s'\n", de->d_name);
+        DEVSHELL_CMD_ASSERT(atoi(de->d_name + 5) == last_n + 2);
+        printf("The next dentry was last_n + 2 as expected\n");
+    }
 
-   rc = closedir(d);
-   DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = closedir(d);
+    DEVSHELL_CMD_ASSERT(rc == 0);
 
-   for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 20; i++) {
 
-      if (i != last_n+1) {
+        if (i != last_n+1) {
 
-         remove_test_file_expecting_success("/tmp/r", i);
+            remove_test_file_expecting_success("/tmp/r", i);
 
-      } else {
+        } else {
 
-         rc = remove_test_file("/tmp/r", i);
-         DEVSHELL_CMD_ASSERT(rc < 0);
-         DEVSHELL_CMD_ASSERT(errno == ENOENT);
-      }
-   }
+            rc = remove_test_file("/tmp/r", i);
+            DEVSHELL_CMD_ASSERT(rc < 0);
+            DEVSHELL_CMD_ASSERT(errno == ENOENT);
+        }
+    }
 
-   rc = rmdir("/tmp/r");
-   DEVSHELL_CMD_ASSERT(rc == 0);
-   return 0;
+    rc = rmdir("/tmp/r");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
 }
 
 static void
@@ -254,37 +254,37 @@ fs4_aux_read_dents(DIR *d,        /* dir handle */
                    const char *v, /* if j >= 0, check name[j] == v */
                    bool cdots)    /* check that '.' and '..' exist */
 {
-   struct dirent *de;
+    struct dirent *de;
 
-   for (int i = s; n >= 0 ? (i < s + n) : 1; i++) {
+    for (int i = s; n >= 0 ? (i < s + n) : 1; i++) {
 
-      if (telldir(d) != dposs[i]) {
-         printf("telldir != dposs for i = %d\n", i);
-         printf("telldir: %ld\n", telldir(d));
-         printf("dposs:   %ld\n", dposs[i]);
-         exit(1);
-      }
+        if (telldir(d) != dposs[i]) {
+            printf("telldir != dposs for i = %d\n", i);
+            printf("telldir: %ld\n", telldir(d));
+            printf("dposs:   %ld\n", dposs[i]);
+            exit(1);
+        }
 
-      de = readdir(d);
+        de = readdir(d);
 
-      if (n >= 0)
-         DEVSHELL_CMD_ASSERT(de != NULL);
-      else if (!de)
-         break;
+        if (n >= 0)
+            DEVSHELL_CMD_ASSERT(de != NULL);
+        else if (!de)
+            break;
 
-      // printf("dposs[%3d]: %11ld, entry: %s\n", i, dposs[i], de->d_name);
+        // printf("dposs[%3d]: %11ld, entry: %s\n", i, dposs[i], de->d_name);
 
-      if (cdots) {
-         if (i == 0)
-            DEVSHELL_CMD_ASSERT(strcmp(de->d_name, ".") == 0);
+        if (cdots) {
+            if (i == 0)
+                DEVSHELL_CMD_ASSERT(strcmp(de->d_name, ".") == 0);
 
-         if (i == 1)
-            DEVSHELL_CMD_ASSERT(strcmp(de->d_name, "..") == 0);
-      }
+            if (i == 1)
+                DEVSHELL_CMD_ASSERT(strcmp(de->d_name, "..") == 0);
+        }
 
-      if (j >= 0 && i == j)
-         DEVSHELL_CMD_ASSERT(strcmp(de->d_name, v) == 0);
-   }
+        if (j >= 0 && i == j)
+            DEVSHELL_CMD_ASSERT(strcmp(de->d_name, v) == 0);
+    }
 }
 
 static void
@@ -294,58 +294,58 @@ generic_fs_dir_seek_test(DIR *d,
                          const int seek_n2,
                          bool cdots)
 {
-   const size_t max_entries = n_files + 3; /* n + "." + ".." + end (!de) */
-   char saved_entry_name[256];
-   long dposs[max_entries];
-   struct dirent *de;
+    const size_t max_entries = n_files + 3; /* n + "." + ".." + end (!de) */
+    char saved_entry_name[256];
+    long dposs[max_entries];
+    struct dirent *de;
 
-   DEVSHELL_CMD_ASSERT(seek_n < n_files);
-   DEVSHELL_CMD_ASSERT(seek_n2 < n_files);
+    DEVSHELL_CMD_ASSERT(seek_n < n_files);
+    DEVSHELL_CMD_ASSERT(seek_n2 < n_files);
 
-   printf("Reading dir entries...\n");
+    printf("Reading dir entries...\n");
 
-   for (u32 i = 0; i < max_entries; i++) {
+    for (u32 i = 0; i < max_entries; i++) {
 
-      dposs[i] = telldir(d);
-      de = readdir(d);
+        dposs[i] = telldir(d);
+        de = readdir(d);
 
-      if (!de) {
-         printf("Done (%d dirents)\n", i);
+        if (!de) {
+            printf("Done (%d dirents)\n", i);
 
-         if (cdots)
-            DEVSHELL_CMD_ASSERT(i >= n_files+2);
+            if (cdots)
+                DEVSHELL_CMD_ASSERT(i >= n_files+2);
 
-         break;
-      }
+            break;
+        }
 
-      if (i == seek_n)
-         strcpy(saved_entry_name, de->d_name);
+        if (i == seek_n)
+            strcpy(saved_entry_name, de->d_name);
 
-      // printf("dposs[%3d]: %11ld, entry: %s\n", i, dposs[i], de->d_name);
-   }
+        // printf("dposs[%3d]: %11ld, entry: %s\n", i, dposs[i], de->d_name);
+    }
 
-   printf("seek to the position of entry #%d: %ld\n", seek_n, dposs[seek_n]);
-   seekdir(d, dposs[seek_n]);
+    printf("seek to the position of entry #%d: %ld\n", seek_n, dposs[seek_n]);
+    seekdir(d, dposs[seek_n]);
 
-   fs4_aux_read_dents(d, dposs, seek_n, -1, seek_n, saved_entry_name, cdots);
+    fs4_aux_read_dents(d, dposs, seek_n, -1, seek_n, saved_entry_name, cdots);
 
-   printf("seek to the position of entry #%d: %ld\n", seek_n2, dposs[seek_n2]);
-   seekdir(d, dposs[seek_n2]);
+    printf("seek to the position of entry #%d: %ld\n", seek_n2, dposs[seek_n2]);
+    seekdir(d, dposs[seek_n2]);
 
-   fs4_aux_read_dents(d, dposs, seek_n2, 4, -1, NULL, cdots);
+    fs4_aux_read_dents(d, dposs, seek_n2, 4, -1, NULL, cdots);
 
-   seekdir(d, 0);
-   printf("seek to the position of entry #0: 0\n");
-   DEVSHELL_CMD_ASSERT(telldir(d) == 0);
+    seekdir(d, 0);
+    printf("seek to the position of entry #0: 0\n");
+    DEVSHELL_CMD_ASSERT(telldir(d) == 0);
 
-   fs4_aux_read_dents(d, dposs, 0, 4, -1, NULL, cdots);
+    fs4_aux_read_dents(d, dposs, 0, 4, -1, NULL, cdots);
 
-   printf("Do rewinddir()...\n");
-   rewinddir(d);
-   DEVSHELL_CMD_ASSERT(telldir(d) == 0);
+    printf("Do rewinddir()...\n");
+    rewinddir(d);
+    DEVSHELL_CMD_ASSERT(telldir(d) == 0);
 
-   fs4_aux_read_dents(d, dposs, 0, 4, -1, NULL, cdots);
-   printf("Everything looks good\n");
+    fs4_aux_read_dents(d, dposs, 0, 4, -1, NULL, cdots);
+    printf("Everything looks good\n");
 }
 
 /*
@@ -353,39 +353,39 @@ generic_fs_dir_seek_test(DIR *d,
  */
 int cmd_fs4(int argc, char **argv)
 {
-   const int n_files = 100;
-   int rc;
-   DIR *d;
+    const int n_files = 100;
+    int rc;
+    DIR *d;
 
-   if (!running_on_tilck()) {
-      not_on_tilck_message();
-      return 0;
-   }
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
 
-   /* preparing the test environment */
-   rc = mkdir("/tmp/r", 0755);
-   DEVSHELL_CMD_ASSERT(rc == 0);
+    /* preparing the test environment */
+    rc = mkdir("/tmp/r", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
 
-   for (int i = 0; i < n_files; i++)
-      create_test_file("/tmp/r", i);
+    for (int i = 0; i < n_files; i++)
+        create_test_file("/tmp/r", i);
 
-   d = opendir("/tmp/r");
-   DEVSHELL_CMD_ASSERT(d != NULL);
+    d = opendir("/tmp/r");
+    DEVSHELL_CMD_ASSERT(d != NULL);
 
-   /* ---------------- actual test's code --------------------- */
+    /* ---------------- actual test's code --------------------- */
 
-   generic_fs_dir_seek_test(d, n_files, 90, 4, true);
+    generic_fs_dir_seek_test(d, n_files, 90, 4, true);
 
-   /* ---------------- clean up the test environment ----------- */
-   rc = closedir(d);
-   DEVSHELL_CMD_ASSERT(rc == 0);
+    /* ---------------- clean up the test environment ----------- */
+    rc = closedir(d);
+    DEVSHELL_CMD_ASSERT(rc == 0);
 
-   for (int i = 0; i < n_files; i++)
-      remove_test_file_expecting_success("/tmp/r", i);
+    for (int i = 0; i < n_files; i++)
+        remove_test_file_expecting_success("/tmp/r", i);
 
-   rc = rmdir("/tmp/r");
-   DEVSHELL_CMD_ASSERT(rc == 0);
-   return 0;
+    rc = rmdir("/tmp/r");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
 }
 
 /*
@@ -393,28 +393,28 @@ int cmd_fs4(int argc, char **argv)
  */
 int cmd_fs5(int argc, char **argv)
 {
-   const int n_files = 100;
-   DIR *d;
-   int rc;
+    const int n_files = 100;
+    DIR *d;
+    int rc;
 
-   if (!running_on_tilck()) {
-      not_on_tilck_message();
-      return 0;
-   }
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
 
-   if (!FAT_TEST_DIR) {
-      printf(PFX "[SKIP] because FAT_TEST_DIR == 0\n");
-      return 0;
-   }
+    if (!FAT_TEST_DIR) {
+        printf(PFX "[SKIP] because FAT_TEST_DIR == 0\n");
+        return 0;
+    }
 
-   d = opendir("/tdir");
-   DEVSHELL_CMD_ASSERT(d != NULL);
+    d = opendir("/tdir");
+    DEVSHELL_CMD_ASSERT(d != NULL);
 
-   generic_fs_dir_seek_test(d, n_files, 90, 4, true);
+    generic_fs_dir_seek_test(d, n_files, 90, 4, true);
 
-   rc = closedir(d);
-   DEVSHELL_CMD_ASSERT(rc == 0);
-   return 0;
+    rc = closedir(d);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
 }
 
 /*
@@ -422,20 +422,20 @@ int cmd_fs5(int argc, char **argv)
  */
 int cmd_fs6(int argc, char **argv)
 {
-   DIR *d;
-   int rc;
+    DIR *d;
+    int rc;
 
-   if (!running_on_tilck()) {
-      not_on_tilck_message();
-      return 0;
-   }
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
 
-   d = opendir("/dev");
-   DEVSHELL_CMD_ASSERT(d != NULL);
+    d = opendir("/dev");
+    DEVSHELL_CMD_ASSERT(d != NULL);
 
-   generic_fs_dir_seek_test(d, 13, 5, 2, false);
+    generic_fs_dir_seek_test(d, 13, 5, 2, false);
 
-   rc = closedir(d);
-   DEVSHELL_CMD_ASSERT(rc == 0);
-   return 0;
+    rc = closedir(d);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
 }

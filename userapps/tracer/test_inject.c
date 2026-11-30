@@ -75,17 +75,17 @@
 static long
 cmd_set_test_mode(int on)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_TRACE_SET_TEST_MODE,
-                  (long)on, 0L, 0L, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_TRACE_SET_TEST_MODE,
+                   (long)on, 0L, 0L, 0L);
 }
 
 static long
 cmd_inject_event(const struct dp_trace_event *ev)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_TRACE_INJECT_EVENT,
-                  (long)ev, 0L, 0L, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_TRACE_INJECT_EVENT,
+                   (long)ev, 0L, 0L, 0L);
 }
 
 /* ------------------------------ harness ------------------------------ */
@@ -103,9 +103,9 @@ static int n_failed;
 static void
 drain_ring(void)
 {
-   struct dp_trace_event ev;
+    struct dp_trace_event ev;
 
-   while (read(events_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { }
+    while (read(events_fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { }
 }
 
 /*
@@ -117,9 +117,9 @@ drain_ring(void)
 static void
 mkev(struct dp_trace_event *e, int type, int tid)
 {
-   memset(e, 0, sizeof(*e));
-   e->type = type;
-   e->tid = tid;
+    memset(e, 0, sizeof(*e));
+    e->type = type;
+    e->tid = tid;
 }
 
 /*
@@ -137,12 +137,12 @@ mkev(struct dp_trace_event *e, int type, int tid)
 static int
 slot_offset(unsigned sys_n, int param_idx)
 {
-   const struct tr_wire_syscall *si = tr_get_sys_info(sys_n);
+    const struct tr_wire_syscall *si = tr_get_sys_info(sys_n);
 
-   if (!si || param_idx >= si->n_params || si->slots[param_idx] < 0)
-      return -1;
+    if (!si || param_idx >= si->n_params || si->slots[param_idx] < 0)
+        return -1;
 
-   return tr_fmt_offsets[si->fmt][si->slots[param_idx]];
+    return tr_fmt_offsets[si->fmt][si->slots[param_idx]];
 }
 
 /*
@@ -162,25 +162,25 @@ slot_offset(unsigned sys_n, int param_idx)
 static int
 read_skip_strays(const char *name, struct dp_trace_event *out)
 {
-   char r[80];
+    char r[80];
 
-   while (true) {
+    while (true) {
 
-      ssize_t n = read(events_fd, out, sizeof(*out));
+        ssize_t n = read(events_fd, out, sizeof(*out));
 
-      if (n != (ssize_t)sizeof(*out)) {
-         snprintf(r, sizeof(r),
-                  "read failed (n=%ld, errno=%d)", (long)n, errno);
-         n_failed++;
-         printf("  [FAIL] %s: %s\n", name, r);
-         return -1;
-      }
+        if (n != (ssize_t)sizeof(*out)) {
+            snprintf(r, sizeof(r),
+                     "read failed (n=%ld, errno=%d)", (long)n, errno);
+            n_failed++;
+            printf("  [FAIL] %s: %s\n", name, r);
+            return -1;
+        }
 
-      if (out->tid == INJ_TID || out->tid == INJ_TID2)
-         return 0;
+        if (out->tid == INJ_TID || out->tid == INJ_TID2)
+            return 0;
 
-      /* Kernel-side event raced in — skip and keep reading. */
-   }
+        /* Kernel-side event raced in — skip and keep reading. */
+    }
 }
 
 /*
@@ -193,76 +193,76 @@ inject_and_read(const char *name,
                 const struct dp_trace_event *e,
                 struct dp_trace_event *out)
 {
-   char r[80];
+    char r[80];
 
-   drain_ring();
+    drain_ring();
 
-   if (cmd_inject_event(e) < 0) {
-      snprintf(r, sizeof(r), "cmd_inject_event failed (errno=%d)", errno);
-      n_failed++;
-      printf("  [FAIL] %s: %s\n", name, r);
-      return -1;
-   }
+    if (cmd_inject_event(e) < 0) {
+        snprintf(r, sizeof(r), "cmd_inject_event failed (errno=%d)", errno);
+        n_failed++;
+        printf("  [FAIL] %s: %s\n", name, r);
+        return -1;
+    }
 
-   return read_skip_strays(name, out);
+    return read_skip_strays(name, out);
 }
 
 static bool
 render_contains(const struct dp_trace_event *e, const char *needle)
 {
-   char buf[RENDER_BUF_SZ];
-   int n;
-   struct dp_render_ctx rctx = {0};
+    char buf[RENDER_BUF_SZ];
+    int n;
+    struct dp_render_ctx rctx = {0};
 
-   n = tr_render_event(e, buf, sizeof(buf), &rctx);
+    n = tr_render_event(e, buf, sizeof(buf), &rctx);
 
-   if (n <= 0)
-      return false;
+    if (n <= 0)
+        return false;
 
-   if (n >= (int)sizeof(buf))
-      n = (int)sizeof(buf) - 1;
+    if (n >= (int)sizeof(buf))
+        n = (int)sizeof(buf) - 1;
 
-   buf[n] = 0;
+    buf[n] = 0;
 
-   if (strstr(buf, needle) == NULL) {
+    if (strstr(buf, needle) == NULL) {
 
-      /*
-       * Debug: print the render so the test author can see why the
-       * assertion failed. Strip ANSI escapes from the dump so the
-       * output is readable in QEMU's text-mode console.
-       */
-      printf("    render: ");
-      for (int i = 0; i < n; i++) {
+        /*
+         * Debug: print the render so the test author can see why the
+         * assertion failed. Strip ANSI escapes from the dump so the
+         * output is readable in QEMU's text-mode console.
+         */
+        printf("    render: ");
+        for (int i = 0; i < n; i++) {
 
-         if (buf[i] == '\x1b') {
+            if (buf[i] == '\x1b') {
 
-            /* Skip a CSI escape like \x1b[31m. */
-            while (i < n && buf[i] != 'm' && buf[i] != 'H')
-               i++;
-            continue;
-         }
+                /* Skip a CSI escape like \x1b[31m. */
+                while (i < n && buf[i] != 'm' && buf[i] != 'H')
+                    i++;
+                continue;
+            }
 
-         putchar(buf[i]);
-      }
-      putchar('\n');
-      return false;
-   }
+            putchar(buf[i]);
+        }
+        putchar('\n');
+        return false;
+    }
 
-   return true;
+    return true;
 }
 
 static void
 test_pass(const char *name)
 {
-   n_passed++;
-   printf("  [PASS] %s\n", name);
+    n_passed++;
+    printf("  [PASS] %s\n", name);
 }
 
 static void
 test_fail(const char *name, const char *reason)
 {
-   n_failed++;
-   printf("  [FAIL] %s: %s\n", name, reason);
+    n_failed++;
+    printf("  [FAIL] %s: %s\n", name, reason);
 }
 
 /* -------------------------------- tests ------------------------------ */
@@ -272,149 +272,149 @@ test_fail(const char *name, const char *reason)
 static void
 test_inj_sys_enter_getpid(void)
 {
-   const char *name = "inj_sys_enter_getpid";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_sys_enter_getpid";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_getpid;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_getpid;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (back.type != dp_te_sys_enter) {
-      test_fail(name, "type mismatch");
-      return;
-   }
+    if (back.type != dp_te_sys_enter) {
+        test_fail(name, "type mismatch");
+        return;
+    }
 
-   if (back.tid != INJ_TID || back.sys_ev.sys != SYS_getpid) {
-      test_fail(name, "tid/sys mismatch");
-      return;
-   }
+    if (back.tid != INJ_TID || back.sys_ev.sys != SYS_getpid) {
+        test_fail(name, "tid/sys mismatch");
+        return;
+    }
 
-   if (!render_contains(&back, "getpid")) {
-      test_fail(name, "render missing 'getpid'");
-      return;
-   }
+    if (!render_contains(&back, "getpid")) {
+        test_fail(name, "render missing 'getpid'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 02: sys_exit with a non-trivial retval. */
 static void
 test_inj_sys_exit_retval(void)
 {
-   const char *name = "inj_sys_exit_retval";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_sys_exit_retval";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_exit, INJ_TID);
-   ev.sys_ev.sys = SYS_getpid;
-   ev.sys_ev.retval = 42;
+    mkev(&ev, dp_te_sys_exit, INJ_TID);
+    ev.sys_ev.sys = SYS_getpid;
+    ev.sys_ev.retval = 42;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (back.type != dp_te_sys_exit || back.sys_ev.retval != 42) {
-      test_fail(name, "type/retval mismatch");
-      return;
-   }
+    if (back.type != dp_te_sys_exit || back.sys_ev.retval != 42) {
+        test_fail(name, "type/retval mismatch");
+        return;
+    }
 
-   if (!render_contains(&back, "42")) {
-      test_fail(name, "render missing '42'");
-      return;
-   }
+    if (!render_contains(&back, "42")) {
+        test_fail(name, "render missing '42'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 03: sys_exit with -ENOENT — verifies the errno-name decode. */
 static void
 test_inj_sys_exit_errno(void)
 {
-   const char *name = "inj_sys_exit_errno";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_sys_exit_errno";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_exit, INJ_TID);
-   ev.sys_ev.sys = SYS_chdir;
-   ev.sys_ev.retval = -ENOENT;
+    mkev(&ev, dp_te_sys_exit, INJ_TID);
+    ev.sys_ev.sys = SYS_chdir;
+    ev.sys_ev.retval = -ENOENT;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "ENOENT")) {
-      test_fail(name, "render missing 'ENOENT'");
-      return;
-   }
+    if (!render_contains(&back, "ENOENT")) {
+        test_fail(name, "render missing 'ENOENT'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 04: printk single-line event. */
 static void
 test_inj_printk_single(void)
 {
-   const char *name = "inj_printk_single";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_printk_single";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_printk, INJ_TID);
-   ev.p_ev.level = 5;
-   strcpy(ev.p_ev.buf, "hello injected printk\n");
+    mkev(&ev, dp_te_printk, INJ_TID);
+    ev.p_ev.level = 5;
+    strcpy(ev.p_ev.buf, "hello injected printk\n");
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "hello injected printk")) {
-      test_fail(name, "render missing 'hello injected printk'");
-      return;
-   }
+    if (!render_contains(&back, "hello injected printk")) {
+        test_fail(name, "render missing 'hello injected printk'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 05: signal_delivered event with SIGTERM. */
 static void
 test_inj_signal_delivered(void)
 {
-   const char *name = "inj_signal_delivered";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_signal_delivered";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_signal_delivered, INJ_TID);
-   ev.sig_ev.signum = SIGTERM;
+    mkev(&ev, dp_te_signal_delivered, INJ_TID);
+    ev.sig_ev.signum = SIGTERM;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (back.type != dp_te_signal_delivered) {
-      test_fail(name, "type mismatch");
-      return;
-   }
+    if (back.type != dp_te_signal_delivered) {
+        test_fail(name, "type mismatch");
+        return;
+    }
 
-   if (!render_contains(&back, "SIGTERM")) {
-      test_fail(name, "render missing 'SIGTERM'");
-      return;
-   }
+    if (!render_contains(&back, "SIGTERM")) {
+        test_fail(name, "render missing 'SIGTERM'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 06: killed event with SIGKILL. */
 static void
 test_inj_killed(void)
 {
-   const char *name = "inj_killed";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_killed";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_killed, INJ_TID);
-   ev.sig_ev.signum = SIGKILL;
+    mkev(&ev, dp_te_killed, INJ_TID);
+    ev.sig_ev.signum = SIGKILL;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "SIGKILL")) {
-      test_fail(name, "render missing 'SIGKILL'");
-      return;
-   }
+    if (!render_contains(&back, "SIGKILL")) {
+        test_fail(name, "render missing 'SIGKILL'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -424,23 +424,23 @@ test_inj_killed(void)
 static void
 test_inj_ptype_signum(void)
 {
-   const char *name = "inj_ptype_signum";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ptype_signum";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_kill;
-   ev.sys_ev.args[0] = 1234;
-   ev.sys_ev.args[1] = SIGUSR1;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_kill;
+    ev.sys_ev.args[0] = 1234;
+    ev.sys_ev.args[1] = SIGUSR1;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "SIGUSR1")) {
-      test_fail(name, "render missing 'SIGUSR1'");
-      return;
-   }
+    if (!render_contains(&back, "SIGUSR1")) {
+        test_fail(name, "render missing 'SIGUSR1'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -450,22 +450,22 @@ test_inj_ptype_signum(void)
 static void
 test_inj_ptype_open_flags(void)
 {
-   const char *name = "inj_ptype_open_flags";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ptype_open_flags";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_pipe2;
-   ev.sys_ev.args[1] = O_RDONLY | O_NONBLOCK;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_pipe2;
+    ev.sys_ev.args[1] = O_RDONLY | O_NONBLOCK;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "O_NONBLOCK")) {
-      test_fail(name, "render missing 'O_NONBLOCK'");
-      return;
-   }
+    if (!render_contains(&back, "O_NONBLOCK")) {
+        test_fail(name, "render missing 'O_NONBLOCK'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 09: ptype_mmap_prot — driven through MMAP_SYSCALL_N (SYS_mmap2 on
@@ -473,51 +473,51 @@ test_inj_ptype_open_flags(void)
 static void
 test_inj_ptype_mmap_prot(void)
 {
-   const char *name = "inj_ptype_mmap_prot";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ptype_mmap_prot";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = MMAP_SYSCALL_N;
-   ev.sys_ev.args[2] = PROT_READ | PROT_WRITE;
-   ev.sys_ev.args[3] = MAP_PRIVATE | MAP_ANONYMOUS;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = MMAP_SYSCALL_N;
+    ev.sys_ev.args[2] = PROT_READ | PROT_WRITE;
+    ev.sys_ev.args[3] = MAP_PRIVATE | MAP_ANONYMOUS;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "PROT_READ")) {
-      test_fail(name, "render missing 'PROT_READ'");
-      return;
-   }
+    if (!render_contains(&back, "PROT_READ")) {
+        test_fail(name, "render missing 'PROT_READ'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 10: ptype_mmap_flags — same event, different assertion. */
 static void
 test_inj_ptype_mmap_flags(void)
 {
-   const char *name = "inj_ptype_mmap_flags";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ptype_mmap_flags";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = MMAP_SYSCALL_N;
-   ev.sys_ev.args[2] = PROT_READ;
-   ev.sys_ev.args[3] = MAP_PRIVATE | MAP_ANONYMOUS;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = MMAP_SYSCALL_N;
+    ev.sys_ev.args[2] = PROT_READ;
+    ev.sys_ev.args[3] = MAP_PRIVATE | MAP_ANONYMOUS;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "MAP_PRIVATE")) {
-      test_fail(name, "render missing 'MAP_PRIVATE'");
-      return;
-   }
+    if (!render_contains(&back, "MAP_PRIVATE")) {
+        test_fail(name, "render missing 'MAP_PRIVATE'");
+        return;
+    }
 
-   if (!render_contains(&back, "MAP_ANONYMOUS")) {
-      test_fail(name, "render missing 'MAP_ANONYMOUS'");
-      return;
-   }
+    if (!render_contains(&back, "MAP_ANONYMOUS")) {
+        test_fail(name, "render missing 'MAP_ANONYMOUS'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 11: ptype_whence — SYS_lseek args[2] (universal: (fd, offset,
@@ -526,44 +526,44 @@ test_inj_ptype_mmap_flags(void)
 static void
 test_inj_ptype_whence(void)
 {
-   const char *name = "inj_ptype_whence";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ptype_whence";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_lseek;
-   ev.sys_ev.args[2] = SEEK_END;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_lseek;
+    ev.sys_ev.args[2] = SEEK_END;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "SEEK_END")) {
-      test_fail(name, "render missing 'SEEK_END'");
-      return;
-   }
+    if (!render_contains(&back, "SEEK_END")) {
+        test_fail(name, "render missing 'SEEK_END'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 12: ptype_sigprocmask_how — args[0]. */
 static void
 test_inj_ptype_sigprocmask_how(void)
 {
-   const char *name = "inj_ptype_sigprocmask_how";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ptype_sigprocmask_how";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_rt_sigprocmask;
-   ev.sys_ev.args[0] = SIG_BLOCK;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_rt_sigprocmask;
+    ev.sys_ev.args[0] = SIG_BLOCK;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "SIG_BLOCK")) {
-      test_fail(name, "render missing 'SIG_BLOCK'");
-      return;
-   }
+    if (!render_contains(&back, "SIG_BLOCK")) {
+        test_fail(name, "render missing 'SIG_BLOCK'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -576,32 +576,32 @@ test_inj_ptype_sigprocmask_how(void)
 static void
 test_inj_ptype_path(void)
 {
-   const char *name = "inj_ptype_path";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ptype_path";
+    struct dp_trace_event ev, back;
 
-   int off = slot_offset(SYS_chdir, 0);
+    int off = slot_offset(SYS_chdir, 0);
 
-   if (off < 0) {
-      test_fail(name, "no slot for SYS_chdir param 0");
-      return;
-   }
+    if (off < 0) {
+        test_fail(name, "no slot for SYS_chdir param 0");
+        return;
+    }
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_chdir;
-   ev.sys_ev.args[0] = 0xdeadbeef;   /* would-be user ptr */
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_chdir;
+    ev.sys_ev.args[0] = 0xdeadbeef;   /* would-be user ptr */
 
-   const char path[] = "/tmp/injected_path";
-   memcpy(&ev.sys_ev.saved_params[off], path, sizeof(path));
+    const char path[] = "/tmp/injected_path";
+    memcpy(&ev.sys_ev.saved_params[off], path, sizeof(path));
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "/tmp/injected_path")) {
-      test_fail(name, "render missing path");
-      return;
-   }
+    if (!render_contains(&back, "/tmp/injected_path")) {
+        test_fail(name, "render missing path");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -613,30 +613,30 @@ test_inj_ptype_path(void)
 static void
 test_inj_fault_marker(void)
 {
-   const char *name = "inj_fault_marker";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_fault_marker";
+    struct dp_trace_event ev, back;
 
-   int off = slot_offset(SYS_chdir, 0);
+    int off = slot_offset(SYS_chdir, 0);
 
-   if (off < 0) {
-      test_fail(name, "no slot for SYS_chdir param 0");
-      return;
-   }
+    if (off < 0) {
+        test_fail(name, "no slot for SYS_chdir param 0");
+        return;
+    }
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_chdir;
-   ev.sys_ev.args[0] = 0xdeadbeef;        /* would-be user ptr */
-   memcpy(&ev.sys_ev.saved_params[off], "<fault>", 8);
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_chdir;
+    ev.sys_ev.args[0] = 0xdeadbeef;        /* would-be user ptr */
+    memcpy(&ev.sys_ev.saved_params[off], "<fault>", 8);
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "<fault>")) {
-      test_fail(name, "render missing '<fault>'");
-      return;
-   }
+    if (!render_contains(&back, "<fault>")) {
+        test_fail(name, "render missing '<fault>'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -646,34 +646,34 @@ test_inj_fault_marker(void)
 static void
 test_inj_ptype_wstatus(void)
 {
-   const char *name = "inj_ptype_wstatus";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ptype_wstatus";
+    struct dp_trace_event ev, back;
 
-   /* wstatus is wait4's param 1 (see tracing_metadata.c). */
-   int off = slot_offset(SYS_wait4, 1);
+    /* wstatus is wait4's param 1 (see tracing_metadata.c). */
+    int off = slot_offset(SYS_wait4, 1);
 
-   if (off < 0) {
-      test_fail(name, "no slot for SYS_wait4 param 1");
-      return;
-   }
+    if (off < 0) {
+        test_fail(name, "no slot for SYS_wait4 param 1");
+        return;
+    }
 
-   mkev(&ev, dp_te_sys_exit, INJ_TID);
-   ev.sys_ev.sys = SYS_wait4;
-   ev.sys_ev.retval = 1234;       /* pid waited for */
-   ev.sys_ev.args[1] = 0xdeadbeef; /* would-be wstatus user ptr */
-   /* WIFEXITED with code 7 → low byte 0x00, high byte 0x07. */
-   const int wstatus = 7 << 8;
-   memcpy(&ev.sys_ev.saved_params[off], &wstatus, sizeof(wstatus));
+    mkev(&ev, dp_te_sys_exit, INJ_TID);
+    ev.sys_ev.sys = SYS_wait4;
+    ev.sys_ev.retval = 1234;       /* pid waited for */
+    ev.sys_ev.args[1] = 0xdeadbeef; /* would-be wstatus user ptr */
+    /* WIFEXITED with code 7 → low byte 0x00, high byte 0x07. */
+    const int wstatus = 7 << 8;
+    memcpy(&ev.sys_ev.saved_params[off], &wstatus, sizeof(wstatus));
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "WIFEXITED")) {
-      test_fail(name, "render missing 'WIFEXITED'");
-      return;
-   }
+    if (!render_contains(&back, "WIFEXITED")) {
+        test_fail(name, "render missing 'WIFEXITED'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -683,70 +683,70 @@ test_inj_ptype_wstatus(void)
 static void
 test_inj_ioctl_argp(void)
 {
-   const char *name = "inj_ioctl_argp";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_ioctl_argp";
+    struct dp_trace_event ev, back;
 
-   /* argp is ioctl's param 2 (context-dependent on `request`). */
-   int off = slot_offset(SYS_ioctl, 2);
+    /* argp is ioctl's param 2 (context-dependent on `request`). */
+    int off = slot_offset(SYS_ioctl, 2);
 
-   if (off < 0) {
-      test_fail(name, "no slot for SYS_ioctl argp");
-      return;
-   }
+    if (off < 0) {
+        test_fail(name, "no slot for SYS_ioctl argp");
+        return;
+    }
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_ioctl;
-   ev.sys_ev.args[1] = 0x5413;       /* TIOCGWINSZ */
-   ev.sys_ev.args[2] = 0xdeadbeef;   /* would-be argp user ptr */
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_ioctl;
+    ev.sys_ev.args[1] = 0x5413;       /* TIOCGWINSZ */
+    ev.sys_ev.args[2] = 0xdeadbeef;   /* would-be argp user ptr */
 
-   /* struct winsize: 4 × u16. */
-   const u16 ws[4] = { 25, 80, 0, 0 };
-   memcpy(&ev.sys_ev.saved_params[off], ws, sizeof(ws));
+    /* struct winsize: 4 × u16. */
+    const u16 ws[4] = { 25, 80, 0, 0 };
+    memcpy(&ev.sys_ev.saved_params[off], ws, sizeof(ws));
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "TIOCGWINSZ")) {
-      test_fail(name, "render missing 'TIOCGWINSZ'");
-      return;
-   }
+    if (!render_contains(&back, "TIOCGWINSZ")) {
+        test_fail(name, "render missing 'TIOCGWINSZ'");
+        return;
+    }
 
-   /* Assert on the struct decode so we catch a regression in
-    * tr_dump_ioctl_argp, not just the cmd name in ptype_ioctl_cmd. */
-   if (!render_contains(&back, "ws_row = 25")) {
-      test_fail(name, "render missing 'ws_row = 25'");
-      return;
-   }
+    /* Assert on the struct decode so we catch a regression in
+     * tr_dump_ioctl_argp, not just the cmd name in ptype_ioctl_cmd. */
+    if (!render_contains(&back, "ws_row = 25")) {
+        test_fail(name, "render missing 'ws_row = 25'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* 17: ptype_fcntl_cmd renders as F_SETFL when args[1] = 4 (F_SETFL). */
 static void
 test_inj_fcntl_cmd(void)
 {
-   const char *name = "inj_fcntl_cmd";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_fcntl_cmd";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = FCNTL_SYSCALL_N;        /* SYS_fcntl64 / SYS_fcntl */
-   ev.sys_ev.args[1] = 4;                  /* F_SETFL */
-   ev.sys_ev.args[2] = O_NONBLOCK;         /* the fcntl_arg */
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = FCNTL_SYSCALL_N;        /* SYS_fcntl64 / SYS_fcntl */
+    ev.sys_ev.args[1] = 4;                  /* F_SETFL */
+    ev.sys_ev.args[2] = O_NONBLOCK;         /* the fcntl_arg */
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (!render_contains(&back, "F_SETFL")) {
-      test_fail(name, "render missing 'F_SETFL'");
-      return;
-   }
+    if (!render_contains(&back, "F_SETFL")) {
+        test_fail(name, "render missing 'F_SETFL'");
+        return;
+    }
 
-   if (!render_contains(&back, "O_NONBLOCK")) {
-      test_fail(name, "render missing 'O_NONBLOCK'");
-      return;
-   }
+    if (!render_contains(&back, "O_NONBLOCK")) {
+        test_fail(name, "render missing 'O_NONBLOCK'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -757,31 +757,31 @@ test_inj_fcntl_cmd(void)
 static void
 test_inj_unknown_sys_n(void)
 {
-   const char *name = "inj_unknown_sys_n";
-   struct dp_trace_event ev, back;
+    const char *name = "inj_unknown_sys_n";
+    struct dp_trace_event ev, back;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = 9999;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = 9999;
 
-   if (inject_and_read(name, &ev, &back) < 0)
-      return;
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
 
-   if (back.sys_ev.sys != 9999) {
-      test_fail(name, "sys_n round-trip mismatch");
-      return;
-   }
+    if (back.sys_ev.sys != 9999) {
+        test_fail(name, "sys_n round-trip mismatch");
+        return;
+    }
 
-   /*
-    * The renderer prints something like "syscall_9999()" for unknown
-    * IDs. Assert just on the number — exact format may vary across
-    * future renderer tweaks.
-    */
-   if (!render_contains(&back, "9999")) {
-      test_fail(name, "render missing '9999'");
-      return;
-   }
+    /*
+     * The renderer prints something like "syscall_9999()" for unknown
+     * IDs. Assert just on the number — exact format may vary across
+     * future renderer tweaks.
+     */
+    if (!render_contains(&back, "9999")) {
+        test_fail(name, "render missing '9999'");
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -791,44 +791,44 @@ test_inj_unknown_sys_n(void)
 static void
 test_inj_tid_roundtrip(void)
 {
-   const char *name = "inj_tid_roundtrip";
-   struct dp_trace_event ev_a, ev_b, back_a, back_b;
-   char r[80];
+    const char *name = "inj_tid_roundtrip";
+    struct dp_trace_event ev_a, ev_b, back_a, back_b;
+    char r[80];
 
-   mkev(&ev_a, dp_te_sys_enter, INJ_TID);
-   ev_a.sys_ev.sys = SYS_getpid;
+    mkev(&ev_a, dp_te_sys_enter, INJ_TID);
+    ev_a.sys_ev.sys = SYS_getpid;
 
-   mkev(&ev_b, dp_te_sys_enter, INJ_TID2);
-   ev_b.sys_ev.sys = SYS_getpid;
+    mkev(&ev_b, dp_te_sys_enter, INJ_TID2);
+    ev_b.sys_ev.sys = SYS_getpid;
 
-   drain_ring();
+    drain_ring();
 
-   if (cmd_inject_event(&ev_a) < 0 || cmd_inject_event(&ev_b) < 0) {
-      test_fail(name, "inject failed");
-      return;
-   }
+    if (cmd_inject_event(&ev_a) < 0 || cmd_inject_event(&ev_b) < 0) {
+        test_fail(name, "inject failed");
+        return;
+    }
 
-   /*
-    * Use read_skip_strays() rather than bare read(): a trace_printk()
-    * from a kernel thread (clock_drift_adj, signal-handler setup, ...)
-    * can race into the ring between our drain_ring()/injects and
-    * these reads, and a bare read would return that stray event as
-    * back_a — causing a false "tid round-trip mismatch". Same hazard
-    * inject_and_read() exists to paper over.
-    */
-   if (read_skip_strays(name, &back_a) < 0 ||
-       read_skip_strays(name, &back_b) < 0)
-      return;   /* read_skip_strays already called test_fail */
+    /*
+     * Use read_skip_strays() rather than bare read(): a trace_printk()
+     * from a kernel thread (clock_drift_adj, signal-handler setup, ...)
+     * can race into the ring between our drain_ring()/injects and
+     * these reads, and a bare read would return that stray event as
+     * back_a — causing a false "tid round-trip mismatch". Same hazard
+     * inject_and_read() exists to paper over.
+     */
+    if (read_skip_strays(name, &back_a) < 0 ||
+        read_skip_strays(name, &back_b) < 0)
+        return;   /* read_skip_strays already called test_fail */
 
-   if (back_a.tid != INJ_TID || back_b.tid != INJ_TID2) {
-      snprintf(r, sizeof(r),
-               "tid round-trip mismatch (got %d, %d; want %d, %d)",
-               back_a.tid, back_b.tid, INJ_TID, INJ_TID2);
-      test_fail(name, r);
-      return;
-   }
+    if (back_a.tid != INJ_TID || back_b.tid != INJ_TID2) {
+        snprintf(r, sizeof(r),
+                 "tid round-trip mismatch (got %d, %d; want %d, %d)",
+                 back_a.tid, back_b.tid, INJ_TID, INJ_TID2);
+        test_fail(name, r);
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /*
@@ -838,30 +838,30 @@ test_inj_tid_roundtrip(void)
 static void
 test_inj_gate(void)
 {
-   const char *name = "inj_gate_eperm";
-   struct dp_trace_event ev;
-   long rc;
+    const char *name = "inj_gate_eperm";
+    struct dp_trace_event ev;
+    long rc;
 
-   mkev(&ev, dp_te_sys_enter, INJ_TID);
-   ev.sys_ev.sys = SYS_getpid;
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = SYS_getpid;
 
-   cmd_set_test_mode(0);
-   rc = cmd_inject_event(&ev);
-   cmd_set_test_mode(1);
+    cmd_set_test_mode(0);
+    rc = cmd_inject_event(&ev);
+    cmd_set_test_mode(1);
 
-   if (rc >= 0) {
-      test_fail(name, "inject succeeded with test mode off");
-      return;
-   }
+    if (rc >= 0) {
+        test_fail(name, "inject succeeded with test mode off");
+        return;
+    }
 
-   if (errno != EPERM) {
-      char r[80];
-      snprintf(r, sizeof(r), "expected EPERM, got errno=%d", errno);
-      test_fail(name, r);
-      return;
-   }
+    if (errno != EPERM) {
+        char r[80];
+        snprintf(r, sizeof(r), "expected EPERM, got errno=%d", errno);
+        test_fail(name, r);
+        return;
+    }
 
-   test_pass(name);
+    test_pass(name);
 }
 
 /* ----------------------------- drivers -------------------------------- */
@@ -869,57 +869,57 @@ test_inj_gate(void)
 int
 tr_run_tier2_tests(void)
 {
-   if (tr_meta_init() < 0) {
-      fprintf(stderr, "tracer --test: tr_meta_init failed\n");
-      return 2;
-   }
+    if (tr_meta_init() < 0) {
+        fprintf(stderr, "tracer --test: tr_meta_init failed\n");
+        return 2;
+    }
 
-   events_fd = open(EVENTS_PATH, O_RDONLY | O_NONBLOCK);
+    events_fd = open(EVENTS_PATH, O_RDONLY | O_NONBLOCK);
 
-   if (events_fd < 0) {
-      fprintf(stderr,
-              "tracer --test: open %s failed (errno=%d)\n",
-              EVENTS_PATH, errno);
-      return 2;
-   }
+    if (events_fd < 0) {
+        fprintf(stderr,
+                "tracer --test: open %s failed (errno=%d)\n",
+                EVENTS_PATH, errno);
+        return 2;
+    }
 
-   if (cmd_set_test_mode(1) < 0) {
-      fprintf(stderr,
-              "tracer --test: cmd_set_test_mode failed (errno=%d) — "
-              "is MOD_tracing built in?\n", errno);
-      close(events_fd);
-      return 2;
-   }
+    if (cmd_set_test_mode(1) < 0) {
+        fprintf(stderr,
+                "tracer --test: cmd_set_test_mode failed (errno=%d) — "
+                "is MOD_tracing built in?\n", errno);
+        close(events_fd);
+        return 2;
+    }
 
-   printf("tracer --test: Tier 2 (event injection)\n");
+    printf("tracer --test: Tier 2 (event injection)\n");
 
-   test_inj_sys_enter_getpid();
-   test_inj_sys_exit_retval();
-   test_inj_sys_exit_errno();
-   test_inj_printk_single();
-   test_inj_signal_delivered();
-   test_inj_killed();
-   test_inj_ptype_signum();
-   test_inj_ptype_open_flags();
-   test_inj_ptype_mmap_prot();
-   test_inj_ptype_mmap_flags();
-   test_inj_ptype_whence();
-   test_inj_ptype_sigprocmask_how();
-   test_inj_ptype_path();
-   test_inj_fault_marker();
-   test_inj_ptype_wstatus();
-   test_inj_ioctl_argp();
-   test_inj_fcntl_cmd();
-   test_inj_unknown_sys_n();
-   test_inj_tid_roundtrip();
-   test_inj_gate();
+    test_inj_sys_enter_getpid();
+    test_inj_sys_exit_retval();
+    test_inj_sys_exit_errno();
+    test_inj_printk_single();
+    test_inj_signal_delivered();
+    test_inj_killed();
+    test_inj_ptype_signum();
+    test_inj_ptype_open_flags();
+    test_inj_ptype_mmap_prot();
+    test_inj_ptype_mmap_flags();
+    test_inj_ptype_whence();
+    test_inj_ptype_sigprocmask_how();
+    test_inj_ptype_path();
+    test_inj_fault_marker();
+    test_inj_ptype_wstatus();
+    test_inj_ioctl_argp();
+    test_inj_fcntl_cmd();
+    test_inj_unknown_sys_n();
+    test_inj_tid_roundtrip();
+    test_inj_gate();
 
-   cmd_set_test_mode(0);
-   close(events_fd);
-   events_fd = -1;
+    cmd_set_test_mode(0);
+    close(events_fd);
+    events_fd = -1;
 
-   printf("\n%d/%d PASS\n", n_passed, n_passed + n_failed);
-   return n_failed == 0 ? 0 : 1;
+    printf("\n%d/%d PASS\n", n_passed, n_passed + n_failed);
+    return n_failed == 0 ? 0 : 1;
 }
 
 /*
@@ -941,113 +941,113 @@ tr_run_tier2_tests(void)
 int
 tr_run_stress_test(void)
 {
-   char render_buf[RENDER_BUF_SZ];
-   int n_read = 0;
-   int n_bad = 0;
-   int last_counter = -1;
-   bool monotone = true;
+    char render_buf[RENDER_BUF_SZ];
+    int n_read = 0;
+    int n_bad = 0;
+    int last_counter = -1;
+    bool monotone = true;
 
-   if (tr_meta_init() < 0) {
-      fprintf(stderr, "tracer --test: tr_meta_init failed\n");
-      return 2;
-   }
+    if (tr_meta_init() < 0) {
+        fprintf(stderr, "tracer --test: tr_meta_init failed\n");
+        return 2;
+    }
 
-   events_fd = open(EVENTS_PATH, O_RDONLY | O_NONBLOCK);
+    events_fd = open(EVENTS_PATH, O_RDONLY | O_NONBLOCK);
 
-   if (events_fd < 0) {
-      fprintf(stderr,
-              "tracer --test: open %s failed (errno=%d)\n",
-              EVENTS_PATH, errno);
-      return 2;
-   }
+    if (events_fd < 0) {
+        fprintf(stderr,
+                "tracer --test: open %s failed (errno=%d)\n",
+                EVENTS_PATH, errno);
+        return 2;
+    }
 
-   if (cmd_set_test_mode(1) < 0) {
-      fprintf(stderr,
-              "tracer --test: cmd_set_test_mode failed (errno=%d)\n",
-              errno);
-      close(events_fd);
-      return 2;
-   }
+    if (cmd_set_test_mode(1) < 0) {
+        fprintf(stderr,
+                "tracer --test: cmd_set_test_mode failed (errno=%d)\n",
+                errno);
+        close(events_fd);
+        return 2;
+    }
 
-   printf("tracer --test --stress: injecting %d events\n", STRESS_NEVENTS);
+    printf("tracer --test --stress: injecting %d events\n", STRESS_NEVENTS);
 
-   drain_ring();
+    drain_ring();
 
-   for (int i = 0; i < STRESS_NEVENTS; i++) {
+    for (int i = 0; i < STRESS_NEVENTS; i++) {
 
-      struct dp_trace_event ev;
-      mkev(&ev, dp_te_sys_enter, INJ_TID);
-      ev.sys_ev.sys = SYS_getpid;
-      ev.sys_ev.args[0] = (ulong)i;   /* sequence counter */
+        struct dp_trace_event ev;
+        mkev(&ev, dp_te_sys_enter, INJ_TID);
+        ev.sys_ev.sys = SYS_getpid;
+        ev.sys_ev.args[0] = (ulong)i;   /* sequence counter */
 
-      if (cmd_inject_event(&ev) < 0) {
-         fprintf(stderr, "inject failed at i=%d errno=%d\n", i, errno);
-         cmd_set_test_mode(0);
-         close(events_fd);
-         return 1;
-      }
-   }
+        if (cmd_inject_event(&ev) < 0) {
+            fprintf(stderr, "inject failed at i=%d errno=%d\n", i, errno);
+            cmd_set_test_mode(0);
+            close(events_fd);
+            return 1;
+        }
+    }
 
-   /* Drain and validate. */
-   while (true) {
+    /* Drain and validate. */
+    while (true) {
 
-      struct dp_trace_event back;
-      struct dp_render_ctx rctx = {0};
-      int counter;
-      ssize_t n = read(events_fd, &back, sizeof(back));
+        struct dp_trace_event back;
+        struct dp_render_ctx rctx = {0};
+        int counter;
+        ssize_t n = read(events_fd, &back, sizeof(back));
 
-      if (n != (ssize_t)sizeof(back))
-         break;
+        if (n != (ssize_t)sizeof(back))
+            break;
 
-      n_read++;
+        n_read++;
 
-      if (back.type != dp_te_sys_enter  ||
-          back.tid != INJ_TID           ||
-          back.sys_ev.sys != SYS_getpid)
-      {
-         n_bad++;
-         continue;
-      }
+        if (back.type != dp_te_sys_enter  ||
+            back.tid != INJ_TID           ||
+            back.sys_ev.sys != SYS_getpid)
+        {
+            n_bad++;
+            continue;
+        }
 
-      counter = (int)back.sys_ev.args[0];
+        counter = (int)back.sys_ev.args[0];
 
-      if (counter < 0 || counter >= STRESS_NEVENTS)
-         n_bad++;
+        if (counter < 0 || counter >= STRESS_NEVENTS)
+            n_bad++;
 
-      if (counter <= last_counter)
-         monotone = false;
+        if (counter <= last_counter)
+            monotone = false;
 
-      last_counter = counter;
+        last_counter = counter;
 
-      /*
-       * Render every event and discard the output — the goal is to
-       * surface any renderer crash, not to inspect the text.
-       */
-      tr_render_event(&back, render_buf, sizeof(render_buf), &rctx);
-   }
+        /*
+         * Render every event and discard the output — the goal is to
+         * surface any renderer crash, not to inspect the text.
+         */
+        tr_render_event(&back, render_buf, sizeof(render_buf), &rctx);
+    }
 
-   cmd_set_test_mode(0);
-   close(events_fd);
-   events_fd = -1;
+    cmd_set_test_mode(0);
+    close(events_fd);
+    events_fd = -1;
 
-   printf("  drained %d events (%d bad, monotone=%s)\n",
-          n_read, n_bad, monotone ? "yes" : "no");
+    printf("  drained %d events (%d bad, monotone=%s)\n",
+           n_read, n_bad, monotone ? "yes" : "no");
 
-   if (n_read == 0) {
-      printf("  [FAIL] no events drained\n");
-      return 1;
-   }
+    if (n_read == 0) {
+        printf("  [FAIL] no events drained\n");
+        return 1;
+    }
 
-   if (n_bad > 0) {
-      printf("  [FAIL] %d events had wrong type/tid/sys_n\n", n_bad);
-      return 1;
-   }
+    if (n_bad > 0) {
+        printf("  [FAIL] %d events had wrong type/tid/sys_n\n", n_bad);
+        return 1;
+    }
 
-   if (!monotone) {
-      printf("  [FAIL] event counter not monotonically increasing\n");
-      return 1;
-   }
+    if (!monotone) {
+        printf("  [FAIL] event counter not monotonically increasing\n");
+        return 1;
+    }
 
-   printf("  [PASS] stress test\n");
-   return 0;
+    printf("  [PASS] stress test\n");
+    return 0;
 }

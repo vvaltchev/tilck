@@ -2,6 +2,6 @@
 
 void foo(void)
 {
-   int x = 1;
-   (void)x;
+    int x = 1;
+    (void)x;
 }

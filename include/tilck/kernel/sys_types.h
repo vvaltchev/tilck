@@ -9,7 +9,7 @@
 #include <features.h>   // system header
 
 #if defined(__GLIBC__) && !defined(__USE_LARGEFILE64)
-   #define __USE_LARGEFILE64
+    #define __USE_LARGEFILE64
 #endif
 
 #include <sys/types.h>    // system header
@@ -33,11 +33,11 @@
  * may not be defined by sys/resource.h
  */
 #ifndef RUSAGE_THREAD
-   #define RUSAGE_THREAD 1
+    #define RUSAGE_THREAD 1
 #endif
 
 #ifndef AT_EMPTY_PATH
-   #define AT_EMPTY_PATH 0x1000
+    #define AT_EMPTY_PATH 0x1000
 #endif
 
 #define MAX_SYSCALLS 500
@@ -46,23 +46,23 @@ typedef u64 tilck_ino_t;
 
 /* From the man page of getdents64() */
 struct linux_dirent64 {
-   u64            d_ino;    /* 64-bit inode number */
-   u64            d_off;    /* 64-bit offset to next structure */
-   unsigned short d_reclen; /* Size of this dirent */
-   unsigned char  d_type;   /* File type */
-   char           d_name[]; /* Filename (null-terminated) */
+    u64            d_ino;    /* 64-bit inode number */
+    u64            d_off;    /* 64-bit offset to next structure */
+    unsigned short d_reclen; /* Size of this dirent */
+    unsigned char  d_type;   /* File type */
+    char           d_name[]; /* Filename (null-terminated) */
 };
 
 struct k_sigaction {
 
-   union {
-      void (*handler)(int);
-      void (*sigact_handler)(int, void * /* siginfo */, void *);
-   };
+    union {
+        void (*handler)(int);
+        void (*sigact_handler)(int, void * /* siginfo */, void *);
+    };
 
-   ulong sa_flags;
-   void (*restorer)(void);
-   ulong sa_mask[K_SIGACTION_MASK_WORDS];
+    ulong sa_flags;
+    void (*restorer)(void);
+    ulong sa_mask[K_SIGACTION_MASK_WORDS];
 };
 
 /*
@@ -71,8 +71,8 @@ struct k_sigaction {
  */
 struct k_timeval {
 
-   long tv_sec;
-   long tv_usec;
+    long tv_sec;
+    long tv_usec;
 };
 
 /*
@@ -81,36 +81,36 @@ struct k_timeval {
  */
 struct k_utimbuf {
 
-   long actime;
-   long modtime;
+    long actime;
+    long modtime;
 };
 
 struct k_rusage {
 
-   struct k_timeval ru_utime;
-   struct k_timeval ru_stime;
+    struct k_timeval ru_utime;
+    struct k_timeval ru_stime;
 
 /* linux extentions */
-   long ru_maxrss;
-   long ru_ixrss;
-   long ru_idrss;
-   long ru_isrss;
-   long ru_minflt;
-   long ru_majflt;
-   long ru_nswap;
-   long ru_inblock;
-   long ru_oublock;
-   long ru_msgsnd;
-   long ru_msgrcv;
-   long ru_nsignals;
-   long ru_nvcsw;
-   long ru_nivcsw;
+    long ru_maxrss;
+    long ru_ixrss;
+    long ru_idrss;
+    long ru_isrss;
+    long ru_minflt;
+    long ru_majflt;
+    long ru_nswap;
+    long ru_inblock;
+    long ru_oublock;
+    long ru_msgsnd;
+    long ru_msgrcv;
+    long ru_nsignals;
+    long ru_nvcsw;
+    long ru_nivcsw;
 
-   long reserved[16];
+    long reserved[16];
 };
 
 #ifdef BITS32
-   STATIC_ASSERT(sizeof(struct k_rusage) == 136);
+    STATIC_ASSERT(sizeof(struct k_rusage) == 136);
 #endif
 
 /*
@@ -118,8 +118,8 @@ struct k_rusage {
  */
 struct k_timespec32 {
 
-   s32 tv_sec;
-   long tv_nsec;
+    s32 tv_sec;
+    long tv_nsec;
 };
 
 /*
@@ -127,8 +127,8 @@ struct k_timespec32 {
  */
 struct k_timespec64 {
 
-   s64 tv_sec;
-   long tv_nsec;
+    s64 tv_sec;
+    long tv_nsec;
 };
 
 
@@ -148,44 +148,44 @@ struct k_timespec64 {
  * used by libmusl? Using statx() and struct statx.
  */
 struct k_stat64 {
-   u64 st_dev;
-   u32 __st_dev_padding;
-   ulong __st_ino_truncated;
-   u32 st_mode;
-   u32 st_nlink;
-   ulong st_uid;
-   ulong st_gid;
-   u64 st_rdev;
-   u32 __st_rdev_padding;
-   s64 st_size;
-   ulong st_blksize;
-   s64 st_blocks;
-   struct k_timespec32 st_atim;
-   struct k_timespec32 st_mtim;
-   struct k_timespec32 st_ctim;
-   u64 st_ino;
+    u64 st_dev;
+    u32 __st_dev_padding;
+    ulong __st_ino_truncated;
+    u32 st_mode;
+    u32 st_nlink;
+    ulong st_uid;
+    ulong st_gid;
+    u64 st_rdev;
+    u32 __st_rdev_padding;
+    s64 st_size;
+    ulong st_blksize;
+    s64 st_blocks;
+    struct k_timespec32 st_atim;
+    struct k_timespec32 st_mtim;
+    struct k_timespec32 st_ctim;
+    u64 st_ino;
 };
 
 #elif defined(__riscv) && __riscv_xlen == 32
 
 struct k_stat64 {
-   u64 st_dev;
-   u64 st_ino;
-   u32 st_mode;
-   u32 st_nlink;
-   u32 st_uid;
-   u32 st_gid;
-   u64 st_rdev;
-   u64 __pad1;
-   s64 st_size;
-   int st_blksize;
-   int __pad2;
-   s64 st_blocks;
-   struct k_timespec32 st_atim;
-   struct k_timespec32 st_mtim;
-   struct k_timespec32 st_ctim;
-   u32 __unused4;
-   u32 __unused5;
+    u64 st_dev;
+    u64 st_ino;
+    u32 st_mode;
+    u32 st_nlink;
+    u32 st_uid;
+    u32 st_gid;
+    u64 st_rdev;
+    u64 __pad1;
+    s64 st_size;
+    int st_blksize;
+    int __pad2;
+    s64 st_blocks;
+    struct k_timespec32 st_atim;
+    struct k_timespec32 st_mtim;
+    struct k_timespec32 st_ctim;
+    u32 __unused4;
+    u32 __unused5;
 };
 
 #elif defined(__x86_64__)
@@ -195,43 +195,43 @@ struct k_stat64 {
  * Note: it's called simply "stat" in the Linux kernel.
  */
 struct k_stat64 {
-   ulong st_dev;
-   ulong st_ino;
-   ulong st_nlink;
-   u32 st_mode;
-   u32 st_uid;
-   u32 st_gid;
-   u32 __pad0;
-   ulong st_rdev;
-   long st_size;
-   long st_blksize;
-   long st_blocks;
-   struct k_timespec64 st_atim;
-   struct k_timespec64 st_mtim;
-   struct k_timespec64 st_ctim;
-   long __pad3[3];
+    ulong st_dev;
+    ulong st_ino;
+    ulong st_nlink;
+    u32 st_mode;
+    u32 st_uid;
+    u32 st_gid;
+    u32 __pad0;
+    ulong st_rdev;
+    long st_size;
+    long st_blksize;
+    long st_blocks;
+    struct k_timespec64 st_atim;
+    struct k_timespec64 st_mtim;
+    struct k_timespec64 st_ctim;
+    long __pad3[3];
 };
 
 #elif (defined(__riscv) && __riscv_xlen == 64) || defined(__aarch64__)
 
 struct k_stat64 {
-   ulong st_dev;
-   ulong st_ino;
-   u32 st_mode;
-   u32 st_nlink;
-   u32 st_uid;
-   u32 st_gid;
-   ulong st_rdev;
-   ulong __pad1;
-   long st_size;
-   int st_blksize;
-   int __pad2;
-   long st_blocks;
-   struct k_timespec64 st_atim;
-   struct k_timespec64 st_mtim;
-   struct k_timespec64 st_ctim;
-   u32 __unused4;
-   u32 __unused5;
+    ulong st_dev;
+    ulong st_ino;
+    u32 st_mode;
+    u32 st_nlink;
+    u32 st_uid;
+    u32 st_gid;
+    ulong st_rdev;
+    ulong __pad1;
+    long st_size;
+    int st_blksize;
+    int __pad2;
+    long st_blocks;
+    struct k_timespec64 st_atim;
+    struct k_timespec64 st_mtim;
+    struct k_timespec64 st_ctim;
+    u32 __unused4;
+    u32 __unused5;
 };
 
 #endif /* __i386__ */
@@ -244,55 +244,55 @@ struct k_stat64 {
  * because Tilck kernel code references them directly.
  */
 #ifndef __O_DIRECTORY
-   #define __O_DIRECTORY  0200000
+    #define __O_DIRECTORY  0200000
 #endif
 
 #ifndef __O_TMPFILE
-   #define __O_TMPFILE  020000000
+    #define __O_TMPFILE  020000000
 #endif
 
 #ifndef __O_DIRECT
-   #define __O_DIRECT     040000
+    #define __O_DIRECT     040000
 #endif
 
 #ifndef __O_NOATIME
-   #define __O_NOATIME  01000000
+    #define __O_NOATIME  01000000
 #endif
 
 #ifndef __O_PATH
-   #define __O_PATH    010000000
+    #define __O_PATH    010000000
 #endif
 
 #ifndef O_LARGEFILE
-   #define O_LARGEFILE    0100000
+    #define O_LARGEFILE    0100000
 #endif
 
 #ifndef O_DIRECTORY
-   #define O_DIRECTORY __O_DIRECTORY
+    #define O_DIRECTORY __O_DIRECTORY
 #endif
 
 #ifndef O_TMPFILE
-   #define O_TMPFILE (__O_TMPFILE | O_DIRECTORY)
+    #define O_TMPFILE (__O_TMPFILE | O_DIRECTORY)
 #endif
 
 #ifndef O_DIRECT
-   #define O_DIRECT __O_DIRECT
+    #define O_DIRECT __O_DIRECT
 #endif
 
 #ifndef O_NOATIME
-   #define O_NOATIME __O_NOATIME
+    #define O_NOATIME __O_NOATIME
 #endif
 
 #ifndef O_PATH
-   #define O_PATH __O_PATH
+    #define O_PATH __O_PATH
 #endif
 
 #define FCNTL_CHANGEABLE_FL (                                         \
-   O_APPEND      |                                                    \
-   O_ASYNC       |                                                    \
-   O_DIRECT      |                                                    \
-   O_NOATIME     |                                                    \
-   O_NONBLOCK                                                         \
+    O_APPEND      |                                                   \
+    O_ASYNC       |                                                   \
+    O_DIRECT      |                                                   \
+    O_NOATIME     |                                                   \
+    O_NONBLOCK                                                        \
 )
 
 #define EXITCODE(ret, sig)    ((ret) << 8 | (sig))

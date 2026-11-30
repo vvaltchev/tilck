@@ -10,5 +10,5 @@
 
 void init_cpu_exception_handling(void)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }

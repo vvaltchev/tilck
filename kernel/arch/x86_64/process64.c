@@ -27,49 +27,49 @@
 void
 setup_usermode_task_regs(regs_t *r, void *entry, void *stack_addr)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void
 arch_specific_new_proc_setup(struct process *pi, struct process *parent)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void
 arch_specific_free_proc(struct process *pi)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void
 kthread_create_init_regs_arch(regs_t *r, void *func)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void
 kthread_create_setup_initial_stack(struct task *ti, regs_t *r, void *arg)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void
 save_curr_fpu_ctx_if_enabled(void)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void
 arch_usermode_task_switch(struct task *ti)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 void
 set_kernel_stack(ulong addr)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }
 
 int
@@ -78,5 +78,5 @@ setup_sig_handler(struct task *ti,
                   ulong user_func,
                   int signum)
 {
-   NOT_IMPLEMENTED();
+    NOT_IMPLEMENTED();
 }

@@ -7,16 +7,16 @@
 just_run_vim_and_exit()
 
 do_interactive_actions(
-   "vim1",
-   [
-      r"vim /usr/lib/vim/samples/numbers.txt{ret}",
-      r"{esc}:29{ret}",
-      r"{down}",
-      r"{down}",
-      r"{down}",
-      r"{esc}:3{ret}",
-      r"{up}",
-      r"{up}",
-      r"{esc}:q{ret}",
-   ]
+    "vim1",
+    [
+        r"vim /usr/lib/vim/samples/numbers.txt{ret}",
+        r"{esc}:29{ret}",
+        r"{down}",
+        r"{down}",
+        r"{down}",
+        r"{esc}:3{ret}",
+        r"{up}",
+        r"{up}",
+        r"{esc}:q{ret}",
+    ]
 )

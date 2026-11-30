@@ -58,30 +58,30 @@
 
 struct generic_safe_ringbuf_stat {
 
-   union {
+    union {
 
-      struct {
-         u32 read_pos : 15;
-         u32 write_pos : 15;
-         u32 full : 1;
-         u32 avail_bit : 1;
-      };
+        struct {
+            u32 read_pos : 15;
+            u32 write_pos : 15;
+            u32 full : 1;
+            u32 avail_bit : 1;
+        };
 
-      atomic_u32_t raw;
-      u32 __raw;
-   };
+        atomic_u32_t raw;
+        u32 __raw;
+    };
 
 };
 
 struct safe_ringbuf {
 
-   u16 max_elems;
-   u16 elem_size;
-   struct generic_safe_ringbuf_stat s;
-   u8 *buf;
+    u16 max_elems;
+    u16 elem_size;
+    struct generic_safe_ringbuf_stat s;
+    u8 *buf;
 
 #if DEBUG_CHECKS
-   atomic_int_t nested_writes;
+    atomic_int_t nested_writes;
 #endif
 };
 

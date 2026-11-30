@@ -19,7 +19,7 @@
 
 /* Append a formatted string at panel-local (row, col). */
 void dp_write(int row, int col, const char *fmt, ...)
-   __attribute__((format(printf, 3, 4)));
+    __attribute__((format(printf, 3, 4)));
 
 /*
  * Buffered-emit convenience macros. dp_writeln expects a local

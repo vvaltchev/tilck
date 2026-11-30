@@ -8,35 +8,35 @@
 
 NORETURN void panic(const char *fmt, ...)
 {
-   UINTN mapkey;
-   va_list args;
+    UINTN mapkey;
+    va_list args;
 
-   if (!gExitBootServicesCalled) {
+    if (!gExitBootServicesCalled) {
 
-      printk("\n");
-      printk("******************* UEFI BOOTLOADER PANIC ********************");
-      printk("\n");
+        printk("\n");
+        printk("******************* UEFI BOOTLOADER PANIC *******************");
+        printk("\n");
 
-      va_start(args, fmt);
-      vprintk(fmt, args);
-      va_end(args);
+        va_start(args, fmt);
+        vprintk(fmt, args);
+        va_end(args);
 
-      printk("\n");
+        printk("\n");
 
-      if (GetMemoryMap(&mapkey) == EFI_SUCCESS) {
+        if (GetMemoryMap(&mapkey) == EFI_SUCCESS) {
 
-         if (BS->ExitBootServices(gImageHandle, mapkey) != EFI_SUCCESS)
-            Print(L"Error in panic: ExitBootServices() failed.\n");
+            if (BS->ExitBootServices(gImageHandle, mapkey) != EFI_SUCCESS)
+                Print(L"Error in panic: ExitBootServices() failed.\n");
 
-      } else {
+        } else {
 
-         Print(L"Error in panic: GetMemoryMap() failed.\n");
-      }
-   }
+            Print(L"Error in panic: GetMemoryMap() failed.\n");
+        }
+    }
 
-   disable_interrupts_forced();
+    disable_interrupts_forced();
 
-   while (true) {
-      halt();
-   }
+    while (true) {
+        halt();
+    }
 }

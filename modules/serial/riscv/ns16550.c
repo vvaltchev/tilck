@@ -57,17 +57,17 @@
 
 /* Line Control Register (LCR) */
 
-                           /* bits:        xx */
+                                    /* bits:        xx */
 #define LCR_5_BITS                 0b00000000
 #define LCR_6_BITS                 0b00000001
 #define LCR_7_BITS                 0b00000010
 #define LCR_8_BITS                 0b00000011
 
-                           /* bits:       x  */
+                                    /* bits:       x  */
 #define LCR_1_STOP_BIT             0b00000000
 #define LCR_1_5_OR_2_STOP_BITS     0b00000100
 
-                           /* bits:    xxx   */
+                                    /* bits:    xxx   */
 #define LCR_NO_PARITY              0b00000000
 #define LCR_ODD_PARITY             0b00001000
 #define LCR_EVEN_PARITY            0b00011000
@@ -111,218 +111,218 @@
 #define MSR_CD                     0b10000000 /* Carrier Detect */
 
 struct ns16550 {
-   void *base;
-   ulong paddr;
-   ulong size;
-   int irq;
+    void *base;
+    ulong paddr;
+    ulong size;
+    int irq;
 
-   ulong uartclk;
-   int reg_width;
-   int reg_shift;
-   int reg_offset;
-   struct clock *clk;
-   struct clock *pclk;
+    ulong uartclk;
+    int reg_width;
+    int reg_shift;
+    int reg_offset;
+    struct clock *clk;
+    struct clock *pclk;
 };
 
 static void ns16550_reg_wr(struct ns16550 *uart, int offset, int value)
 {
-   u8 *addr;
+    u8 *addr;
 
-   offset *= 1 << uart->reg_shift;
-   addr = (u8 *)uart->base + offset + uart->reg_offset;
+    offset *= 1 << uart->reg_shift;
+    addr = (u8 *)uart->base + offset + uart->reg_offset;
 
-   if (uart->reg_width == 4)
-      mmio_writel(value, addr);
-   else
-      mmio_writeb(value, addr);
+    if (uart->reg_width == 4)
+        mmio_writel(value, addr);
+    else
+        mmio_writeb(value, addr);
 }
 
 static int ns16550_reg_rd(struct ns16550 *uart, int offset)
 {
-   u8 *addr;
+    u8 *addr;
 
-   offset *= 1 << uart->reg_shift;
-   addr = (u8 *)uart->base + offset + uart->reg_offset;
+    offset *= 1 << uart->reg_shift;
+    addr = (u8 *)uart->base + offset + uart->reg_offset;
 
-   if (uart->reg_width == 4)
-      return mmio_readl(addr);
+    if (uart->reg_width == 4)
+        return mmio_readl(addr);
 
-   return mmio_readb(addr);
+    return mmio_readb(addr);
 }
 
 static bool ns16550_read_ready(void *priv)
 {
-   struct ns16550 *uart = priv;
-   return !!(ns16550_reg_rd(uart, UART_LSR) & LSR_DATA_READY);
+    struct ns16550 *uart = priv;
+    return !!(ns16550_reg_rd(uart, UART_LSR) & LSR_DATA_READY);
 }
 
 static void ns16550_wait_for_read(void *priv)
 {
-   struct ns16550 *uart = priv;
-   while (!ns16550_read_ready(uart)) { }
+    struct ns16550 *uart = priv;
+    while (!ns16550_read_ready(uart)) { }
 }
 
 static char ns16550_read(void *priv)
 {
-   char c;
-   struct ns16550 *uart = priv;
+    char c;
+    struct ns16550 *uart = priv;
 
-   ns16550_wait_for_read(uart);
-   c = (char)ns16550_reg_rd(uart, UART_RBR);
-   ns16550_reg_wr(uart, UART_IER, IER_RCV_AVAIL_INTR);
-   return c;
+    ns16550_wait_for_read(uart);
+    c = (char)ns16550_reg_rd(uart, UART_RBR);
+    ns16550_reg_wr(uart, UART_IER, IER_RCV_AVAIL_INTR);
+    return c;
 }
 
 static bool ns16550_write_ready(void *priv)
 {
-   struct ns16550 *uart = priv;
-   return !!(ns16550_reg_rd(uart, UART_LSR) & LSR_EMPTY_TR_REG);
+    struct ns16550 *uart = priv;
+    return !!(ns16550_reg_rd(uart, UART_LSR) & LSR_EMPTY_TR_REG);
 }
 
 static void ns16550_wait_for_write(void *priv)
 {
-   struct ns16550 *uart = priv;
-   while (!ns16550_write_ready(uart)) { }
+    struct ns16550 *uart = priv;
+    while (!ns16550_write_ready(uart)) { }
 }
 
 static void ns16550_write(void *priv, char c)
 {
-   struct ns16550 *uart = priv;
-   ns16550_wait_for_write(uart);
-   ns16550_reg_wr(uart, UART_THR,(u8)c);
+    struct ns16550 *uart = priv;
+    ns16550_wait_for_write(uart);
+    ns16550_reg_wr(uart, UART_THR,(u8)c);
 }
 
 static void ns16550_clear_irq(void *priv)
 {
-   struct ns16550 *uart = priv;
+    struct ns16550 *uart = priv;
 
-   if (ns16550_reg_rd(uart, UART_IIR) & IIR_RCV_AVAIL)
-      ns16550_reg_wr(uart, UART_IER, IER_NO_INTR);
+    if (ns16550_reg_rd(uart, UART_IIR) & IIR_RCV_AVAIL)
+        ns16550_reg_wr(uart, UART_IER, IER_NO_INTR);
 }
 
 static void ns16550_set_baud_divisor(struct ns16550 *uart, int baud_divisor)
 {
-   int lcr_val = ns16550_reg_rd(uart, UART_LCR) & ~LCR_SET_DIV_LATCH_ACC_BIT;
+    int lcr_val = ns16550_reg_rd(uart, UART_LCR) & ~LCR_SET_DIV_LATCH_ACC_BIT;
 
-   ns16550_reg_wr(uart, UART_LCR, LCR_SET_DIV_LATCH_ACC_BIT | lcr_val);
-   ns16550_reg_wr(uart, UART_DLL, baud_divisor & 0xff);
-   ns16550_reg_wr(uart, UART_DLH, (baud_divisor >> 8) & 0xff);
-   ns16550_reg_wr(uart, UART_LCR, lcr_val);
+    ns16550_reg_wr(uart, UART_LCR, LCR_SET_DIV_LATCH_ACC_BIT | lcr_val);
+    ns16550_reg_wr(uart, UART_DLL, baud_divisor & 0xff);
+    ns16550_reg_wr(uart, UART_DLH, (baud_divisor >> 8) & 0xff);
+    ns16550_reg_wr(uart, UART_LCR, lcr_val);
 }
 
 static void ns16550_uart_init(struct ns16550 *uart, int baud_divisor)
 {
-   ns16550_reg_wr(uart, UART_IER, IER_NO_INTR);
-   ns16550_reg_wr(uart, UART_MCR, MCR_DTR | MCR_RTS);
-   ns16550_reg_wr(uart, UART_FCR, FCR_ENABLE_FIFOs     |
-                                  FCR_CLEAR_RECV_FIFO  |
-                                  FCR_CLEAR_TR_FIFO);
-   ns16550_reg_wr(uart, UART_LCR, LCR_8_BITS | LCR_1_STOP_BIT | LCR_NO_PARITY);
+    ns16550_reg_wr(uart, UART_IER, IER_NO_INTR);
+    ns16550_reg_wr(uart, UART_MCR, MCR_DTR | MCR_RTS);
+    ns16550_reg_wr(uart, UART_FCR, FCR_ENABLE_FIFOs     |
+                                   FCR_CLEAR_RECV_FIFO  |
+                                   FCR_CLEAR_TR_FIFO);
+    ns16550_reg_wr(uart, UART_LCR, LCR_8_BITS | LCR_1_STOP_BIT | LCR_NO_PARITY);
 
-   /*
-    * TODO: Since tilck does not currently implement the "clock" framework,
-    * if it is not specify the clock frequency at the uart node of the device
-    * tree, then we just do not touch the baud divisor register.
-    */
-   if (baud_divisor)
-      ns16550_set_baud_divisor(uart, baud_divisor);
+    /*
+     * TODO: Since tilck does not currently implement the "clock" framework,
+     * if it is not specify the clock frequency at the uart node of the device
+     * tree, then we just do not touch the baud divisor register.
+     */
+    if (baud_divisor)
+        ns16550_set_baud_divisor(uart, baud_divisor);
 
-   ns16550_reg_wr(uart, UART_IER, IER_RCV_AVAIL_INTR);
+    ns16550_reg_wr(uart, UART_IER, IER_RCV_AVAIL_INTR);
 }
 
 static int
 fdt_parse_ns16550(void *fdt, int node, struct ns16550 *uart)
 {
-   int len, rc;
-   const fdt32_t *val;
-   u64 addr, size;
+    int len, rc;
+    const fdt32_t *val;
+    u64 addr, size;
 
-   if (node < 0 || !uart || !fdt)
-      return -ENODEV;
+    if (node < 0 || !uart || !fdt)
+        return -ENODEV;
 
-   rc = fdt_get_node_addr_size(fdt, node, 0, &addr, &size);
-   if (rc < 0 || !addr || !size)
-      return -ENODEV;
+    rc = fdt_get_node_addr_size(fdt, node, 0, &addr, &size);
+    if (rc < 0 || !addr || !size)
+        return -ENODEV;
 
-   uart->paddr = addr;
-   uart->size = size;
+    uart->paddr = addr;
+    uart->size = size;
 
-   /* set default */
-   uart->reg_width = 1;
-   uart->reg_shift = 0;
-   uart->reg_offset = 0;
-   uart->uartclk = 0;
+    /* set default */
+    uart->reg_width = 1;
+    uart->reg_shift = 0;
+    uart->reg_offset = 0;
+    uart->uartclk = 0;
 
-   val = fdt_getprop(fdt, node, "reg-io-width", &len);
-   if (val)
-      uart->reg_width = fdt32_to_cpu(*val);
+    val = fdt_getprop(fdt, node, "reg-io-width", &len);
+    if (val)
+        uart->reg_width = fdt32_to_cpu(*val);
 
-   val = fdt_getprop(fdt, node, "reg-shift", &len);
-   if (val)
-      uart->reg_shift = fdt32_to_cpu(*val);
+    val = fdt_getprop(fdt, node, "reg-shift", &len);
+    if (val)
+        uart->reg_shift = fdt32_to_cpu(*val);
 
-   val = fdt_getprop(fdt, node, "reg-offset", &len);
-   if (val)
-      uart->reg_offset = fdt32_to_cpu(*val);
+    val = fdt_getprop(fdt, node, "reg-offset", &len);
+    if (val)
+        uart->reg_offset = fdt32_to_cpu(*val);
 
-   val = fdt_getprop(fdt, node, "clock-frequency", &len);
-   if (val)
-      uart->uartclk = fdt32_to_cpu(*val);
+    val = fdt_getprop(fdt, node, "clock-frequency", &len);
+    if (val)
+        uart->uartclk = fdt32_to_cpu(*val);
 
-   return 0;
+    return 0;
 }
 
 struct fdt_serial_ops ns16550_ops = {
-   .rx_rdy = ns16550_read_ready,
-   .rx_c = ns16550_read,
-   .tx_c = ns16550_write,
-   .clr_i = ns16550_clear_irq,
+    .rx_rdy = ns16550_read_ready,
+    .rx_c = ns16550_read,
+    .tx_c = ns16550_write,
+    .clr_i = ns16550_clear_irq,
 };
 
 int ns16550_init(void *fdt, int node, const struct fdt_match *match)
 {
-   struct ns16550 *uart;
-   int rc;
+    struct ns16550 *uart;
+    int rc;
 
-   uart = kzalloc_obj(struct ns16550);
-   if (!uart) {
-      printk("ns16550: ERROR: nomem!\n");
-      return -ENOMEM;
-   }
+    uart = kzalloc_obj(struct ns16550);
+    if (!uart) {
+        printk("ns16550: ERROR: nomem!\n");
+        return -ENOMEM;
+    }
 
-   rc = fdt_parse_ns16550(fdt, node, uart);
-   if (rc)
-      goto bad;
+    rc = fdt_parse_ns16550(fdt, node, uart);
+    if (rc)
+        goto bad;
 
-   uart->base = ioremap(uart->paddr, uart->size);
-   if (!uart->base) {
-      printk("ns16550: ERROR: ioremap failed for %p\n", (void *)uart->paddr);
-      rc = -EIO;
-      goto bad;
-   }
+    uart->base = ioremap(uart->paddr, uart->size);
+    if (!uart->base) {
+        printk("ns16550: ERROR: ioremap failed for %p\n", (void *)uart->paddr);
+        rc = -EIO;
+        goto bad;
+    }
 
-   uart->irq = irqchip_alloc_irq(fdt, node, 0);
-   if (uart->irq < 0) {
-      printk("ns16550: ERROR: cannot alloc globle irq number!\n");
-      rc = -EINVAL;
-      goto bad;
-   }
+    uart->irq = irqchip_alloc_irq(fdt, node, 0);
+    if (uart->irq < 0) {
+        printk("ns16550: ERROR: cannot alloc globle irq number!\n");
+        rc = -EINVAL;
+        goto bad;
+    }
 
-   ns16550_uart_init(uart, uart->uartclk / (16 * 115200));
-   fdt_serial_register(uart, &ns16550_ops, uart->irq,
-                       fdt_serial_generic_irq_handler);
-   return 0;
+    ns16550_uart_init(uart, uart->uartclk / (16 * 115200));
+    fdt_serial_register(uart, &ns16550_ops, uart->irq,
+                        fdt_serial_generic_irq_handler);
+    return 0;
 
 bad:
-   kfree(uart);
-   return rc;
+    kfree(uart);
+    return rc;
 }
 
 static const struct fdt_match ns16550_ids[] = {
-   {.compatible = "snps,dw-apb-uart"},
-   {.compatible = "ns16550a"},
-   {.compatible = "ns16550"},
-   { }
+    {.compatible = "snps,dw-apb-uart"},
+    {.compatible = "ns16550a"},
+    {.compatible = "ns16550"},
+    { }
 };
 
 REGISTER_FDT_SERIAL(ns16550, ns16550_ids, ns16550_init)

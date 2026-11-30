@@ -11,18 +11,18 @@
 .global double_fault_handler_asm
 
 .macro fault number
-   FUNC(fault\number):
-   push 0
-   push \number
-   jmp asm_fault_entry
-   END_FUNC(fault\number)
+    FUNC(fault\number):
+    push 0
+    push \number
+    jmp asm_fault_entry
+    END_FUNC(fault\number)
 .endm
 
 .macro fault_with_err_code number
-   FUNC(fault\number):
-   push \number
-   jmp asm_fault_entry
-   END_FUNC(fault\number)
+    FUNC(fault\number):
+    push \number
+    jmp asm_fault_entry
+    END_FUNC(fault\number)
 .endm
 
 fault 0 # Divide By Zero Exception
@@ -67,43 +67,44 @@ fault 31
 .altmacro
 
 .macro insert_fault_addr num
-   .long fault\num
+    .long fault\num
 .endm
 
 .align 4
 fault_entry_points:
 .set i, 0
 .rept 32
-   insert_fault_addr %i
-   .set i, i+1
+    insert_fault_addr %i
+    .set i, i+1
 .endr
 
 FUNC(double_fault_handler_asm):
 
-   cld                      # Set DF = 0, as C compilers by default assume that.
-   jmp double_fault_handler # Direct jmp, no call: the callee won't return
+    cld                      # Set DF = 0, as C compilers by default
+                             # assume that.
+    jmp double_fault_handler # Direct jmp, no call: the callee won't return
 
 END_FUNC(double_fault_handler_asm)
 
 
 FUNC(asm_fault_entry):
 
-   kernel_entry_common
-   push_custom_flags (0)
+    kernel_entry_common
+    push_custom_flags (0)
 
-   push offset fault_entry_resume
-   mov eax, esp
-   cld            # Set DF = 0, as C compilers by default assume that.
-   push eax
-   call fault_entry
+    push offset fault_entry_resume
+    mov eax, esp
+    cld            # Set DF = 0, as C compilers by default assume that.
+    push eax
+    call fault_entry
 
-   add esp, 8     # Discard the previousy-pushed 'eax' and kernel_resume_eip
+    add esp, 8     # Discard the previousy-pushed 'eax' and kernel_resume_eip
 
 # NOTE: this must be identical to `soft_interrupt_resume` defined in
 # syscall_entry.S. Here it's simply copy-pasted to save an extra jump.
 fault_entry_resume:
-   pop_custom_flags
-   kernel_exit_common
+    pop_custom_flags
+    kernel_exit_common
 
 END_FUNC(asm_fault_entry)
 

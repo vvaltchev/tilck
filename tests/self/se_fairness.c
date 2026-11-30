@@ -106,9 +106,9 @@
  * it, but not so tight that the stress build's noise floor does.
  */
 #if KRN_MINIMAL_TIME_SLICE
-   #define FAIRNESS_TOLERANCE_PCT   25
+    #define FAIRNESS_TOLERANCE_PCT   25
 #else
-   #define FAIRNESS_TOLERANCE_PCT   10
+    #define FAIRNESS_TOLERANCE_PCT   10
 #endif
 
 static atomic_int_t fairness_stop_flag;
@@ -118,115 +118,115 @@ static u64 fairness_end_ticks[FAIRNESS_THREADS];
 
 static void fairness_thread(void *arg)
 {
-   const int idx = (int)(ulong)arg;
-   ulong var;
+    const int idx = (int)(ulong)arg;
+    ulong var;
 
-   /* Barrier: wait until every participant has been scheduled at
-    * least once, so they all start measuring from the same point. */
-   atomic_fetch_add(&fairness_ready_count, 1);
-   while (atomic_load(&fairness_ready_count) < FAIRNESS_THREADS)
-      kernel_yield();
+    /* Barrier: wait until every participant has been scheduled at
+     * least once, so they all start measuring from the same point. */
+    atomic_fetch_add(&fairness_ready_count, 1);
+    while (atomic_load(&fairness_ready_count) < FAIRNESS_THREADS)
+        kernel_yield();
 
-   /*
-    * Read ticks.total atomically wrt the timer IRQ writer. u64
-    * isn't atomic on i386 and sched_account_ticks() bumps total
-    * from IRQ context; a torn read would skew the snapshot by the
-    * size of the carry. We're curr here, so disable_interrupts is
-    * enough -- no other CPU exists.
-    */
-   disable_interrupts(&var);
-   {
-      fairness_start_ticks[idx] = get_curr_task()->ticks.total;
-   }
-   enable_interrupts(&var);
+    /*
+     * Read ticks.total atomically wrt the timer IRQ writer. u64
+     * isn't atomic on i386 and sched_account_ticks() bumps total
+     * from IRQ context; a torn read would skew the snapshot by the
+     * size of the carry. We're curr here, so disable_interrupts is
+     * enough -- no other CPU exists.
+     */
+    disable_interrupts(&var);
+    {
+        fairness_start_ticks[idx] = get_curr_task()->ticks.total;
+    }
+    enable_interrupts(&var);
 
-   /*
-    * CPU-bound work: spin in a small empty loop, checking the
-    * stop flag at the top of every iteration. The volatile counter
-    * keeps the compiler from elaborating the loop away.
-    */
-   while (!atomic_load(&fairness_stop_flag)) {
+    /*
+     * CPU-bound work: spin in a small empty loop, checking the
+     * stop flag at the top of every iteration. The volatile counter
+     * keeps the compiler from elaborating the loop away.
+     */
+    while (!atomic_load(&fairness_stop_flag)) {
 
-      for (volatile int i = 0; i < 1024; i++) { }
-   }
+        for (volatile int i = 0; i < 1024; i++) { }
+    }
 
-   disable_interrupts(&var);
-   {
-      fairness_end_ticks[idx] = get_curr_task()->ticks.total;
-   }
-   enable_interrupts(&var);
+    disable_interrupts(&var);
+    {
+        fairness_end_ticks[idx] = get_curr_task()->ticks.total;
+    }
+    enable_interrupts(&var);
 }
 
 void selftest_fairness(void)
 {
-   int tids[FAIRNESS_THREADS];
-   u64 ticks_used[FAIRNESS_THREADS];
-   u64 total = 0;
-   u64 min_used = (u64) -1;
-   u64 max_used = 0;
+    int tids[FAIRNESS_THREADS];
+    u64 ticks_used[FAIRNESS_THREADS];
+    u64 total = 0;
+    u64 min_used = (u64) -1;
+    u64 max_used = 0;
 
-   atomic_store(&fairness_stop_flag, 0);
-   atomic_store(&fairness_ready_count, 0);
+    atomic_store(&fairness_stop_flag, 0);
+    atomic_store(&fairness_ready_count, 0);
 
-   for (int i = 0; i < FAIRNESS_THREADS; i++) {
+    for (int i = 0; i < FAIRNESS_THREADS; i++) {
 
-      fairness_start_ticks[i] = 0;
-      fairness_end_ticks[i] = 0;
-      tids[i] = kthread_create(fairness_thread, 0, TO_PTR(i));
-      VERIFY(tids[i] > 0);
-   }
+        fairness_start_ticks[i] = 0;
+        fairness_end_ticks[i] = 0;
+        tids[i] = kthread_create(fairness_thread, 0, TO_PTR(i));
+        VERIFY(tids[i] > 0);
+    }
 
-   /* Wait for all participants to clear the barrier before timing. */
-   while (atomic_load(&fairness_ready_count) < FAIRNESS_THREADS)
-      kernel_yield();
+    /* Wait for all participants to clear the barrier before timing. */
+    while (atomic_load(&fairness_ready_count) < FAIRNESS_THREADS)
+        kernel_yield();
 
-   /* Measurement window. */
-   kernel_sleep(FAIRNESS_DURATION_TICKS);
+    /* Measurement window. */
+    kernel_sleep(FAIRNESS_DURATION_TICKS);
 
-   /* Tell them to exit; threads snapshot end_ticks before returning. */
-   atomic_store(&fairness_stop_flag, 1);
-   kthread_join_all(tids, FAIRNESS_THREADS, true);
+    /* Tell them to exit; threads snapshot end_ticks before returning. */
+    atomic_store(&fairness_stop_flag, 1);
+    kthread_join_all(tids, FAIRNESS_THREADS, true);
 
-   /*
-    * All snapshots are now committed and the workers are gone.
-    * Compute per-thread "ticks spent in the work loop" and the
-    * statistics across them.
-    */
-   for (int i = 0; i < FAIRNESS_THREADS; i++) {
+    /*
+     * All snapshots are now committed and the workers are gone.
+     * Compute per-thread "ticks spent in the work loop" and the
+     * statistics across them.
+     */
+    for (int i = 0; i < FAIRNESS_THREADS; i++) {
 
-      ticks_used[i] = fairness_end_ticks[i] - fairness_start_ticks[i];
-      total += ticks_used[i];
+        ticks_used[i] = fairness_end_ticks[i] - fairness_start_ticks[i];
+        total += ticks_used[i];
 
-      if (ticks_used[i] < min_used)
-         min_used = ticks_used[i];
+        if (ticks_used[i] < min_used)
+            min_used = ticks_used[i];
 
-      if (ticks_used[i] > max_used)
-         max_used = ticks_used[i];
-   }
+        if (ticks_used[i] > max_used)
+            max_used = ticks_used[i];
+    }
 
-   const u64 avg = total / FAIRNESS_THREADS;
-   const u64 spread = max_used - min_used;
-   const u64 spread_pct = avg ? (spread * 100) / avg : 0;
+    const u64 avg = total / FAIRNESS_THREADS;
+    const u64 spread = max_used - min_used;
+    const u64 spread_pct = avg ? (spread * 100) / avg : 0;
 
-   for (int i = 0; i < FAIRNESS_THREADS; i++) {
+    for (int i = 0; i < FAIRNESS_THREADS; i++) {
 
-      const u64 c = ticks_used[i];
-      const u64 dev = c > avg ? c - avg : avg - c;
-      const u64 dev_pct = avg ? (dev * 100) / avg : 0;
+        const u64 c = ticks_used[i];
+        const u64 dev = c > avg ? c - avg : avg - c;
+        const u64 dev_pct = avg ? (dev * 100) / avg : 0;
 
-      printk("fairness: tid=%d ticks=%llu (dev=%llu%%)\n",
-             tids[i],
-             (ulonglong) c,
-             (ulonglong) dev_pct);
-   }
+        printk("fairness: tid=%d ticks=%llu (dev=%llu%%)\n",
+               tids[i],
+               (ulonglong) c,
+               (ulonglong) dev_pct);
+    }
 
-   printk("fairness: avg=%llu spread=%llu (%llu%%)\n",
-          (ulonglong) avg,
-          (ulonglong) spread,
-          (ulonglong) spread_pct);
+    printk("fairness: avg=%llu spread=%llu (%llu%%)\n",
+           (ulonglong) avg,
+           (ulonglong) spread,
+           (ulonglong) spread_pct);
 
-   VERIFY(spread_pct <= FAIRNESS_TOLERANCE_PCT);
-   se_regular_end();
+    VERIFY(spread_pct <= FAIRNESS_TOLERANCE_PCT);
+    se_regular_end();
 }
 
 REGISTER_SELF_TEST(fairness, se_med, &selftest_fairness)

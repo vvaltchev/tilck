@@ -10,17 +10,17 @@ struct kb_dev;
 
 struct key_event {
 
-   bool pressed : 1;
-   u32 key : 23;
-   char print_char : 8;
+    bool pressed : 1;
+    u32 key : 23;
+    char print_char : 8;
 };
 
 STATIC_ASSERT(sizeof(struct key_event) == sizeof(u32));
 
 enum kb_handler_action {
-   kb_handler_ok_and_stop = 1,
-   kb_handler_ok_and_continue = 0,
-   kb_handler_nak = -1,
+    kb_handler_ok_and_stop = 1,
+    kb_handler_ok_and_continue = 0,
+    kb_handler_nak = -1,
 };
 
 typedef enum kb_handler_action
@@ -28,19 +28,19 @@ typedef enum kb_handler_action
 
 struct keypress_handler_elem {
 
-   struct list_node node;
-   keypress_func handler;
+    struct list_node node;
+    keypress_func handler;
 };
 
 struct kb_dev {
 
-   struct list_node node;
-   const char *driver_name;
+    struct list_node node;
+    const char *driver_name;
 
-   bool (*is_pressed)(u32 key);
-   void (*register_handler)(struct keypress_handler_elem *e);
-   bool (*scancode_to_ansi_seq)(u32 key, u8 modifiers, char *seq);
-   u8 (*translate_to_mediumraw)(struct key_event ke);
+    bool (*is_pressed)(u32 key);
+    void (*register_handler)(struct keypress_handler_elem *e);
+    bool (*scancode_to_ansi_seq)(u32 key, u8 modifiers, char *seq);
+    u8 (*translate_to_mediumraw)(struct key_event ke);
 };
 
 void register_keyboard_device(struct kb_dev *kbdev);
@@ -51,26 +51,26 @@ int kb_get_fn_key_pressed(u32 key);
 static ALWAYS_INLINE struct key_event
 make_key_event(u32 key, char print_char, bool pressed)
 {
-   return (struct key_event) {
-      .pressed = pressed,
-      .key = key,
-      .print_char = print_char,
-   };
+    return (struct key_event) {
+        .pressed = pressed,
+        .key = key,
+        .print_char = print_char,
+    };
 }
 
 static inline bool kb_is_ctrl_pressed(struct kb_dev *kb)
 {
-   return kb->is_pressed(KEY_LEFT_CTRL) || kb->is_pressed(KEY_RIGHT_CTRL);
+    return kb->is_pressed(KEY_LEFT_CTRL) || kb->is_pressed(KEY_RIGHT_CTRL);
 }
 
 static inline bool kb_is_alt_pressed(struct kb_dev *kb)
 {
-   return kb->is_pressed(KEY_LEFT_ALT) || kb->is_pressed(KEY_RIGHT_ALT);
+    return kb->is_pressed(KEY_LEFT_ALT) || kb->is_pressed(KEY_RIGHT_ALT);
 }
 
 static inline bool kb_is_shift_pressed(struct kb_dev *kb)
 {
-   return kb->is_pressed(KEY_L_SHIFT) || kb->is_pressed(KEY_R_SHIFT);
+    return kb->is_pressed(KEY_L_SHIFT) || kb->is_pressed(KEY_R_SHIFT);
 }
 
 #define KB_MOD_NONE   0
@@ -83,11 +83,11 @@ static inline bool kb_is_shift_pressed(struct kb_dev *kb)
  */
 static inline bool kb_exact_match_modifiers(struct kb_dev *kb, u8 match)
 {
-   return kb_get_current_modifiers(kb) == match;
+    return kb_get_current_modifiers(kb) == match;
 }
 
 static inline bool kb_partial_match_modifiers(struct kb_dev *kb, u8 match_mask)
 {
-   ASSERT(match_mask != 0);
-   return !!(kb_get_current_modifiers(kb) & match_mask);
+    ASSERT(match_mask != 0);
+    return !!(kb_get_current_modifiers(kb) & match_mask);
 }

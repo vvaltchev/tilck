@@ -8,25 +8,25 @@
  */
 enum vga_color {
 
-   /* regular (darker) colors */
-   COLOR_BLACK          =  0,
-   COLOR_BLUE           =  1,
-   COLOR_GREEN          =  2,
-   COLOR_CYAN           =  3,
-   COLOR_RED            =  4,
-   COLOR_MAGENTA        =  5,
-   COLOR_YELLOW         =  6,     /* on VGA this is kind-of brown */
-   COLOR_WHITE          =  7,     /* light gray */
+    /* regular (darker) colors */
+    COLOR_BLACK          =  0,
+    COLOR_BLUE           =  1,
+    COLOR_GREEN          =  2,
+    COLOR_CYAN           =  3,
+    COLOR_RED            =  4,
+    COLOR_MAGENTA        =  5,
+    COLOR_YELLOW         =  6,     /* on VGA this is kind-of brown */
+    COLOR_WHITE          =  7,     /* light gray */
 
-   /* brighter colors */
-   COLOR_BRIGHT_BLACK   =  8,    /* dark gray */
-   COLOR_BRIGHT_BLUE    =  9,
-   COLOR_BRIGHT_GREEN   = 10,
-   COLOR_BRIGHT_CYAN    = 11,
-   COLOR_BRIGHT_RED     = 12,
-   COLOR_BRIGHT_MAGENTA = 13,
-   COLOR_BRIGHT_YELLOW  = 14,
-   COLOR_BRIGHT_WHITE   = 15,
+    /* brighter colors */
+    COLOR_BRIGHT_BLACK   =  8,    /* dark gray */
+    COLOR_BRIGHT_BLUE    =  9,
+    COLOR_BRIGHT_GREEN   = 10,
+    COLOR_BRIGHT_CYAN    = 11,
+    COLOR_BRIGHT_RED     = 12,
+    COLOR_BRIGHT_MAGENTA = 13,
+    COLOR_BRIGHT_YELLOW  = 14,
+    COLOR_BRIGHT_WHITE   = 15,
 };
 
 #define make_color(fg, bg) ((u8)(((fg) | (bg) << 4)))

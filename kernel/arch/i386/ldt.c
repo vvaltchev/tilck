@@ -10,10 +10,10 @@
 
 void load_ldt(u32 entry_index_in_gdt, u32 dpl)
 {
-   ASSERT(!are_interrupts_enabled());
+    ASSERT(!are_interrupts_enabled());
 
-   asmVolatile("lldt %w0"
-               : /* no output */
-               : "q" (X86_SELECTOR(entry_index_in_gdt, TABLE_GDT, dpl))
-               : "memory");
+    asmVolatile("lldt %w0"
+                : /* no output */
+                : "q" (X86_SELECTOR(entry_index_in_gdt, TABLE_GDT, dpl))
+                : "memory");
 }

@@ -13,84 +13,84 @@
 /* style_check: disable blank_line_after_decl_block */
 void simple_test_kthread(void *arg)
 {
-   u32 i;
+    u32 i;
 
-   DEBUG_SAVE_ESP();
+    DEBUG_SAVE_ESP();
 
-   printk("[kthread] This is a kernel thread, arg = %p\n", arg);
+    printk("[kthread] This is a kernel thread, arg = %p\n", arg);
 
-   for (i = 0; i < 128*MB; i++) {
+    for (i = 0; i < 128*MB; i++) {
 
-      DEBUG_CHECK_ESP();
+        DEBUG_CHECK_ESP();
 
-      if (!(i % (8*MB))) {
+        if (!(i % (8*MB))) {
 
-         printk("[kthread] i = %i\n", i/MB);
+            printk("[kthread] i = %i\n", i/MB);
 
-         if (se_is_stop_requested())
-            break;
-      }
-   }
+            if (se_is_stop_requested())
+                break;
+        }
+    }
 
-   printk("[kthread] completed\n");
+    printk("[kthread] completed\n");
 }
 
 void selftest_kthread(void)
 {
-   int tid = kthread_create(simple_test_kthread, 0, (void *)1);
+    int tid = kthread_create(simple_test_kthread, 0, (void *)1);
 
-   if (tid < 0)
-      panic("Unable to create the simple test kthread");
+    if (tid < 0)
+        panic("Unable to create the simple test kthread");
 
-   kthread_join(tid, true);
+    kthread_join(tid, true);
 
-   if (se_is_stop_requested())
-      se_interrupted_end();
-   else
-      se_regular_end();
+    if (se_is_stop_requested())
+        se_interrupted_end();
+    else
+        se_regular_end();
 }
 
 REGISTER_SELF_TEST(kthread, se_med, &selftest_kthread)
 
 void selftest_sleep(void)
 {
-   u64 after;
-   u64 elapsed;
-   const u64 wait_ticks = KRN_TIMER_HZ;
-   u64 before = get_ticks();
+    u64 after;
+    u64 elapsed;
+    const u64 wait_ticks = KRN_TIMER_HZ;
+    u64 before = get_ticks();
 
-   kernel_sleep(wait_ticks);
+    kernel_sleep(wait_ticks);
 
-   after = get_ticks();
-   elapsed = after - before;
+    after = get_ticks();
+    elapsed = after - before;
 
-   printk("[sleeping_kthread] elapsed ticks: %" PRIu64
-          " (expected: %" PRIu64 ")\n", elapsed, wait_ticks);
+    printk("[sleeping_kthread] elapsed ticks: %" PRIu64
+           " (expected: %" PRIu64 ")\n", elapsed, wait_ticks);
 
-   VERIFY((elapsed - wait_ticks) <= KRN_TIMER_HZ/10);
-   se_regular_end();
+    VERIFY((elapsed - wait_ticks) <= KRN_TIMER_HZ/10);
+    se_regular_end();
 }
 
 REGISTER_SELF_TEST(sleep, se_short, &selftest_sleep)
 
 void selftest_join(void)
 {
-   int tid;
+    int tid;
 
-   printk("[selftest join] create the simple thread\n");
+    printk("[selftest join] create the simple thread\n");
 
-   if ((tid = kthread_create(simple_test_kthread, 0, (void *)0xAA0011FF)) < 0)
-      panic("Unable to create simple_test_kthread");
+    if ((tid = kthread_create(simple_test_kthread, 0, (void *)0xAA0011FF)) < 0)
+        panic("Unable to create simple_test_kthread");
 
-   printk("[selftest join] join()\n");
-   kthread_join(tid, true);
+    printk("[selftest join] join()\n");
+    kthread_join(tid, true);
 
-   printk("[selftest join] kernel thread exited\n");
+    printk("[selftest join] kernel thread exited\n");
 
-   if (se_is_stop_requested())
-      se_interrupted_end();
-   else
-      se_regular_end();
+    if (se_is_stop_requested())
+        se_interrupted_end();
+    else
+        se_regular_end();
 }
 
 REGISTER_SELF_TEST(join, se_med, &selftest_join)

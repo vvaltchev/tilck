@@ -4,7 +4,7 @@
 #include <tilck/common/basic_defs.h>
 
 extern "C" {
-   void initialize_test_kernel_heap();
-   extern bool mock_kmalloc;
-   extern bool suppress_printk;
+    void initialize_test_kernel_heap();
+    extern bool mock_kmalloc;
+    extern bool suppress_printk;
 }

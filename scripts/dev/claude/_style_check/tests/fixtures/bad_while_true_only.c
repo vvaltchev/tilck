@@ -5,14 +5,14 @@ extern void do_b(void);
 
 void foo(void)
 {
-   while (1) {
-      do_a();
-   }
+    while (1) {
+        do_a();
+    }
 }
 
 void bar(void)
 {
-   for (;;) {
-      do_b();
-   }
+    for (;;) {
+        do_b();
+    }
 }

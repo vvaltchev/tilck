@@ -20,27 +20,27 @@ void tty_inbuf_reset(struct tty *t);
 
 struct tty {
 
-   term *tstate;
-   const struct term_interface *tintf;
-   struct term_params tparams;
-   void *console_data;
-   void *devfile;
-   char dev_filename[16];
+    term *tstate;
+    const struct term_interface *tintf;
+    struct term_params tparams;
+    void *console_data;
+    void *devfile;
+    char dev_filename[16];
 
-   int minor;
-   int fg_pgid;
+    int minor;
+    int fg_pgid;
 
-   struct ringbuf input_ringbuf;
-   struct kcond input_cond;     /* signal when we can read from input_rb */
-   struct kcond output_cond;    /* signal when we can write to input_rb */
-   int end_line_delim_count;
+    struct ringbuf input_ringbuf;
+    struct kcond input_cond;     /* signal when we can read from input_rb */
+    struct kcond output_cond;    /* signal when we can write to input_rb */
+    int end_line_delim_count;
 
-   bool mediumraw_mode;
-   u8 curr_color;
-   u16 serial_port_fwd;
+    bool mediumraw_mode;
+    u8 curr_color;
+    u16 serial_port_fwd;
 
-   char *input_buf;
-   u32 kd_gfx_mode;
-   tty_ctrl_sig_func *ctrl_handlers;
-   struct termios c_term;
+    char *input_buf;
+    u32 kd_gfx_mode;
+    tty_ctrl_sig_func *ctrl_handlers;
+    struct termios c_term;
 };

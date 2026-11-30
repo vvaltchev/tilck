@@ -8,8 +8,8 @@ struct tty;
 
 static ALWAYS_INLINE struct tty *get_curr_tty(void)
 {
-   extern struct tty *__curr_tty;
-   return __curr_tty;
+    extern struct tty *__curr_tty;
+    return __curr_tty;
 }
 
 void tty_send_keyevent(struct tty *t, struct key_event ke, bool block);
@@ -25,7 +25,7 @@ void tty_write_on_all_ttys(const char *buf, size_t size);
 
 static inline int get_curr_tty_num(void)
 {
-   return tty_get_num(get_curr_tty());
+    return tty_get_num(get_curr_tty());
 }
 
 /* Used only by the debug panel */

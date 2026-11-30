@@ -20,52 +20,52 @@
 STATIC bool
 save_param_buffer(void *data, long data_sz, char *dest_buf, size_t dest_bs)
 {
-   if (data_sz == -1) {
+    if (data_sz == -1) {
 
-      /* Assume `data` is a C string. */
-      int rc = copy_str_from_user(dest_buf, data, dest_bs, NULL);
+        /* Assume `data` is a C string. */
+        int rc = copy_str_from_user(dest_buf, data, dest_bs, NULL);
 
-      if (rc < 0) {
+        if (rc < 0) {
 
-         /* Reading from `data` caused a PAGE fault. */
-         memcpy(dest_buf, "<fault>", 8);
+            /* Reading from `data` caused a PAGE fault. */
+            memcpy(dest_buf, "<fault>", 8);
 
-      } else if (rc > 0) {
+        } else if (rc > 0) {
 
-         /* The user buffer is bigger than our reserved space:
-          * truncate it. */
-         dest_buf[dest_bs - 1] = 0;
-      }
+            /* The user buffer is bigger than our reserved space:
+             * truncate it. */
+            dest_buf[dest_bs - 1] = 0;
+        }
 
-   } else {
+    } else {
 
-      ASSERT(data_sz >= 0);
-      const size_t actual_sz = MIN((size_t)data_sz, dest_bs);
+        ASSERT(data_sz >= 0);
+        const size_t actual_sz = MIN((size_t)data_sz, dest_bs);
 
-      if (copy_from_user(dest_buf, data, actual_sz))
-         memcpy(dest_buf, "<fault>", 8);
-   }
+        if (copy_from_user(dest_buf, data, actual_sz))
+            memcpy(dest_buf, "<fault>", 8);
+    }
 
-   return true;
+    return true;
 }
 
 const struct sys_param_type ptype_buffer = {
-   .name      = "char *",
-   .slot_size = 32,
-   .ui_type   = ui_type_string,
-   .save      = save_param_buffer,
+    .name      = "char *",
+    .slot_size = 32,
+    .ui_type   = ui_type_string,
+    .save      = save_param_buffer,
 };
 
 const struct sys_param_type ptype_big_buf = {
-   .name      = "char *",
-   .slot_size = 128,
-   .ui_type   = ui_type_string,
-   .save      = save_param_buffer,
+    .name      = "char *",
+    .slot_size = 128,
+    .ui_type   = ui_type_string,
+    .save      = save_param_buffer,
 };
 
 const struct sys_param_type ptype_path = {
-   .name      = "char *",
-   .slot_size = 64,
-   .ui_type   = ui_type_string,
-   .save      = save_param_buffer,
+    .name      = "char *",
+    .slot_size = 64,
+    .ui_type   = ui_type_string,
+    .save      = save_param_buffer,
 };
