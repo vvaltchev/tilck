@@ -4,21 +4,21 @@ cmake_minimum_required(VERSION 3.22)
 if (${KERNEL_SYSCC} AND ${ARCH} STREQUAL "i386"
                     AND NOT CMAKE_C_COMPILER_ID STREQUAL "GNU")
 
-   # Clang does not accept -march=i686; use --target instead.
-   # The assembler / objcopy / strip / ar / ranlib for this build
-   # are already taken from the cross-toolchain by
-   # other/cmake/linux-syscc.cmake.
-   set(CMAKE_C_FLAGS "--target=i686-linux-musl")
-   set(CMAKE_CXX_FLAGS "--target=i686-linux-musl ${KERNEL_CXX_FLAGS}")
+    # Clang does not accept -march=i686; use --target instead.
+    # The assembler / objcopy / strip / ar / ranlib for this build
+    # are already taken from the cross-toolchain by
+    # other/cmake/linux-syscc.cmake.
+    set(CMAKE_C_FLAGS "--target=i686-linux-musl")
+    set(CMAKE_CXX_FLAGS "--target=i686-linux-musl ${KERNEL_CXX_FLAGS}")
 
 else()
 
-   # For both SYSCC (GCC) and non-SYSCC (toolchain) builds, apply ARCH_GCC_FLAGS.
-   # The old set_cross_compiler() macro did this; now that toolchain files only
-   # set compiler paths, we must set the flags here.
-   set(CMAKE_C_FLAGS "${ARCH_GCC_FLAGS}")
-   set(CMAKE_CXX_FLAGS "${ARCH_GCC_FLAGS} ${KERNEL_CXX_FLAGS}")
-   set(CMAKE_ASM_FLAGS "${ARCH_GCC_FLAGS}")
+    # For both SYSCC (GCC) and non-SYSCC (toolchain) builds, apply
+    # ARCH_GCC_FLAGS. The old set_cross_compiler() macro did this; now that
+    # toolchain files only set compiler paths, we must set the flags here.
+    set(CMAKE_C_FLAGS "${ARCH_GCC_FLAGS}")
+    set(CMAKE_CXX_FLAGS "${ARCH_GCC_FLAGS} ${KERNEL_CXX_FLAGS}")
+    set(CMAKE_ASM_FLAGS "${ARCH_GCC_FLAGS}")
 
 endif()
 
@@ -48,15 +48,15 @@ endif()
 #
 if (${KERNEL_SYSCC} AND (KERNEL_FORCE_TC_ISYSTEM OR
                           CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin"))
-   include_directories(SYSTEM ${GCC_TC_ISYSTEM})
-   include_directories(SYSTEM ${GCC_TC_SYSROOT}/include/c++/${GCC_TC_VER})
-   include_directories(SYSTEM
-      ${GCC_TC_SYSROOT}/include/c++/${GCC_TC_VER}/${GCC_TC_LIBC_DIRNAME})
+    include_directories(SYSTEM ${GCC_TC_ISYSTEM})
+    include_directories(SYSTEM ${GCC_TC_SYSROOT}/include/c++/${GCC_TC_VER})
+    include_directories(SYSTEM
+        ${GCC_TC_SYSROOT}/include/c++/${GCC_TC_VER}/${GCC_TC_LIBC_DIRNAME})
 endif()
 
 smart_config_file(
-   ${PROJ_ROOT}/scripts/templates/generate_coverage_report
-   ${BUILD_DIR}/scripts/generate_kernel_coverage_report
+    ${PROJ_ROOT}/scripts/templates/generate_coverage_report
+    ${BUILD_DIR}/scripts/generate_kernel_coverage_report
 )
 
 add_subdirectory(${ARCH})
