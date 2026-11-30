@@ -42,9 +42,9 @@ extern struct dp_task_info dp_tasks_buf[MAX_DP_TASKS];
 extern int dp_tasks_count;
 
 enum task_dump_str_t {
-   TDS_HEADER,
-   TDS_ROW_FMT,
-   TDS_HLINE,
+    TDS_HEADER,
+    TDS_ROW_FMT,
+    TDS_HLINE,
 };
 
 /*

@@ -33,26 +33,26 @@ int tui_screen_rows;
 
 void tui_init_layout(void)
 {
-   struct winsize ws = {0};
+    struct winsize ws = {0};
 
-   if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row && ws.ws_col) {
-      tui_rows = ws.ws_row;
-      tui_cols = ws.ws_col;
-   } else {
-      /* Fallback if the TTY won't tell us its size */
-      tui_rows = 25;
-      tui_cols = 80;
-   }
+    if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row && ws.ws_col) {
+        tui_rows = ws.ws_row;
+        tui_cols = ws.ws_col;
+    } else {
+        /* Fallback if the TTY won't tell us its size */
+        tui_rows = 25;
+        tui_cols = 80;
+    }
 
-   /*
-    * The panel is centered horizontally and roughly vertically, with
-    * the same margin layout the kernel-side dp_enter() uses.
-    */
-   tui_start_row = (tui_rows - DP_H) / 2 + 1;
-   tui_start_col = (tui_cols - DP_W) / 2 + 1;
-   tui_end_row   = tui_start_row + DP_H;
-   tui_screen_start_row = tui_start_row + 3;
-   tui_screen_rows = (DP_H - 2 - (tui_screen_start_row - tui_start_row));
+    /*
+     * The panel is centered horizontally and roughly vertically, with
+     * the same margin layout the kernel-side dp_enter() uses.
+     */
+    tui_start_row = (tui_rows - DP_H) / 2 + 1;
+    tui_start_col = (tui_cols - DP_W) / 2 + 1;
+    tui_end_row   = tui_start_row + DP_H;
+    tui_screen_start_row = tui_start_row + 3;
+    tui_screen_rows = (DP_H - 2 - (tui_screen_start_row - tui_start_row));
 }
 
 static struct termios saved_termios;
@@ -60,37 +60,37 @@ static bool termios_saved;
 
 void tui_term_setup(void)
 {
-   struct termios t;
+    struct termios t;
 
-   if (tcgetattr(STDIN_FILENO, &saved_termios) == 0) {
+    if (tcgetattr(STDIN_FILENO, &saved_termios) == 0) {
 
-      termios_saved = true;
-      t = saved_termios;
+        termios_saved = true;
+        t = saved_termios;
 
-      /* Raw mode: no canonical input, no echo, no signal generation,
-       * pass through control chars. Mirrors the kernel-side
-       * tty_set_raw_mode behavior the in-kernel dp relied on. */
-      t.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
-      t.c_oflag &= ~(OPOST);
-      t.c_cflag |= (CS8);
-      t.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
+        /* Raw mode: no canonical input, no echo, no signal generation,
+         * pass through control chars. Mirrors the kernel-side
+         * tty_set_raw_mode behavior the in-kernel dp relied on. */
+        t.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+        t.c_oflag &= ~(OPOST);
+        t.c_cflag |= (CS8);
+        t.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
 
-      tcsetattr(STDIN_FILENO, TCSAFLUSH, &t);
-   }
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &t);
+    }
 
-   tui_set_input_blocking(false);
-   term_cursor_enable(false);
-   term_alt_buffer_enter();
+    tui_set_input_blocking(false);
+    term_cursor_enable(false);
+    term_alt_buffer_enter();
 }
 
 void tui_term_restore(void)
 {
-   term_alt_buffer_exit();
-   term_cursor_enable(true);
-   tui_set_input_blocking(true);
+    term_alt_buffer_exit();
+    term_cursor_enable(true);
+    tui_set_input_blocking(true);
 
-   if (termios_saved) {
-      tcsetattr(STDIN_FILENO, TCSAFLUSH, &saved_termios);
-      termios_saved = false;
-   }
+    if (termios_saved) {
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &saved_termios);
+        termios_saved = false;
+    }
 }
