@@ -325,19 +325,19 @@ def _emit_status(file_display: str, status: str, color_mode: str,
     stays plain so terminals without color rendering still get the
     text."""
 
-    use_color = reporter._decide_color(color_mode, stream)  # pylint: disable=protected-access
+    use_color = reporter.decide_color(color_mode, stream)
 
     code = {
-        'OK':   reporter._GREEN,
-        'WARN': reporter._YELLOW,
-        'FAIL': reporter._RED,
-        'SKIP': reporter._DIM + reporter._CYAN,
+        'OK':   reporter.GREEN,
+        'WARN': reporter.YELLOW,
+        'FAIL': reporter.RED,
+        'SKIP': reporter.DIM + reporter.CYAN,
     }[status]
 
     label = f'[{_STATUS_LABEL[status]}]'
 
     if use_color:
-        label = reporter._BOLD + code + label + reporter._RESET
+        label = reporter.BOLD + code + label + reporter.RESET
 
     stream.write(f'... {label}\n')
     stream.flush()
@@ -632,14 +632,12 @@ def cmd_check(args) -> int:
 
         if total != 0.0:
 
-            use_color = reporter._decide_color(  # pylint: disable=protected-access
-                args.color, sys.stdout
-            )
+            use_color = reporter.decide_color(args.color, sys.stdout)
             line = (f'total prettiness: {total:+.1f} across {len(all_diags)} '
                     f'diagnostic(s) in {len(files)} file(s)\n')
 
             if use_color:
-                line = reporter._BOLD + line + reporter._RESET
+                line = reporter.BOLD + line + reporter.RESET
 
             sys.stdout.write(line)
 

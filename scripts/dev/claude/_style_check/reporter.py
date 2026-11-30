@@ -16,18 +16,18 @@ from .rules.base import Diagnostic
 # ANSI escape codes. Kept narrow on purpose -- we only want enough
 # distinct hues to give each piece of a diagnostic its own visual
 # slot (location, severity, rule, message, snippet, suggestion).
-_RESET   = '\x1b[0m'
-_BOLD    = '\x1b[1m'
-_DIM     = '\x1b[2m'
-_RED     = '\x1b[31m'
-_GREEN   = '\x1b[32m'
-_YELLOW  = '\x1b[33m'
-_BLUE    = '\x1b[34m'
-_MAGENTA = '\x1b[35m'
-_CYAN    = '\x1b[36m'
+RESET   = '\x1b[0m'
+BOLD    = '\x1b[1m'
+DIM     = '\x1b[2m'
+RED     = '\x1b[31m'
+GREEN   = '\x1b[32m'
+YELLOW  = '\x1b[33m'
+BLUE    = '\x1b[34m'
+MAGENTA = '\x1b[35m'
+CYAN    = '\x1b[36m'
 
 
-def _decide_color(mode: str, stream) -> bool:
+def decide_color(mode: str, stream) -> bool:
     """Resolve --color={auto,always,never} to a boolean. `auto` is
     on when stdout is a TTY and NO_COLOR is not set in the
     environment (https://no-color.org convention)."""
@@ -52,7 +52,7 @@ def _wrap_factory(use_color: bool):
     if not use_color:
         return lambda code, s: s
 
-    return lambda code, s: f'{code}{s}{_RESET}'
+    return lambda code, s: f'{code}{s}{RESET}'
 
 
 def emit_jsonl(diags: List[Diagnostic], stream=None) -> None:
@@ -83,10 +83,10 @@ def _emit_context(d, all_lines, context_n, out, wrap):
 
         if ln == d.line:
             # Highlight the violation line
-            prefix = wrap(_RED + _BOLD, f'>{ln:>4} ')
-            out.write(f'   {prefix} {wrap(_RED, text)}\n')
+            prefix = wrap(RED + BOLD, f'>{ln:>4} ')
+            out.write(f'   {prefix} {wrap(RED, text)}\n')
         else:
-            prefix = wrap(_DIM, f' {ln:>4} ')
+            prefix = wrap(DIM, f' {ln:>4} ')
             out.write(f'   {prefix} {text}\n')
 
 
@@ -102,9 +102,9 @@ def _emit_fixes(d, all_lines, out, wrap):
         desc = fix.description or ''
 
         if desc:
-            out.write(f"   {wrap(_GREEN + _BOLD, label + ':')} {desc}\n")
+            out.write(f"   {wrap(GREEN + BOLD, label + ':')} {desc}\n")
         else:
-            out.write(f"   {wrap(_GREEN + _BOLD, label + ':')}\n")
+            out.write(f"   {wrap(GREEN + BOLD, label + ':')}\n")
 
         for ln in range(fix.start_line, fix.end_line + 1):
 
@@ -113,10 +113,10 @@ def _emit_fixes(d, all_lines, out, wrap):
             if all_lines and 0 < ln <= len(all_lines):
                 old = all_lines[ln - 1].rstrip('\n')
 
-            out.write(f"   {wrap(_RED, '-')} {old}\n")
+            out.write(f"   {wrap(RED, '-')} {old}\n")
 
         for new_ln in fix.new_lines:
-            out.write(f"   {wrap(_GREEN, '+')} {new_ln}\n")
+            out.write(f"   {wrap(GREEN, '+')} {new_ln}\n")
 
 
 def emit_text(diags: List[Diagnostic],
@@ -138,7 +138,7 @@ def emit_text(diags: List[Diagnostic],
     """
 
     out = stream if stream is not None else sys.stdout
-    use_color = _decide_color(color_mode, out)
+    use_color = decide_color(color_mode, out)
     wrap = _wrap_factory(use_color)
 
     for i, d in enumerate(diags):
@@ -152,28 +152,28 @@ def emit_text(diags: List[Diagnostic],
         # it to error-equivalent severity. Surface that with the same
         # red treatment as a hard violation.
         if d.is_hard_failure:
-            severity_code = _RED
+            severity_code = RED
             severity_label = 'error' if d.severity == 'error' else \
                 'HARD-FAIL'
         else:
-            severity_code = _YELLOW
+            severity_code = YELLOW
             severity_label = d.severity
 
-        severity_text = wrap(_BOLD + severity_code, severity_label)
+        severity_text = wrap(BOLD + severity_code, severity_label)
 
-        location = wrap(_CYAN, f'{d.file}:{d.line}:{d.col}:')
-        rule_text = wrap(_MAGENTA, d.rule)
+        location = wrap(CYAN, f'{d.file}:{d.line}:{d.col}:')
+        rule_text = wrap(MAGENTA, d.rule)
 
         score_part = ''
 
         if d.is_gradient:
             score_part = wrap(
-                _DIM,
+                DIM,
                 f'  (prettiness: -{d.prettiness_cost * 100:.0f}%)',
             )
         elif d.score != 0.0:
             score_part = wrap(
-                _DIM, f'  (score: {d.score:+.1f})'
+                DIM, f'  (score: {d.score:+.1f})'
             )
 
         out.write(f'{location} {severity_text}  {rule_text}{score_part}\n')
@@ -183,12 +183,12 @@ def emit_text(diags: List[Diagnostic],
         if context_lines > 0 and all_lines:
             _emit_context(d, all_lines, context_lines, out, wrap)
         elif d.snippet:
-            out.write(f"   {wrap(_DIM, '|')} {wrap(_DIM, d.snippet)}\n")
+            out.write(f"   {wrap(DIM, '|')} {wrap(DIM, d.snippet)}\n")
 
         if d.fixes:
             _emit_fixes(d, all_lines, out, wrap)
         elif d.suggestion:
-            out.write(f"   {wrap(_GREEN, 'suggest:')} {d.suggestion}\n")
+            out.write(f"   {wrap(GREEN, 'suggest:')} {d.suggestion}\n")
 
     if with_total:
 
@@ -197,7 +197,7 @@ def emit_text(diags: List[Diagnostic],
         if total != 0.0 and len(diags) > 1:
             out.write('\n')
             out.write(wrap(
-                _BOLD,
+                BOLD,
                 f'total prettiness: {total:+.1f} '
                 f'across {len(diags)} diagnostic(s)\n'
             ))
@@ -310,10 +310,10 @@ def emit_diff(diags: List[Diagnostic],
 # Per-function summary block ----------------------------------------
 
 _VERDICT_COLOR = {
-    'clean':  _GREEN,
-    'drift':  _YELLOW,
-    'ugly':   _YELLOW,
-    'broken': _RED,
+    'clean':  GREEN,
+    'drift':  YELLOW,
+    'ugly':   YELLOW,
+    'broken': RED,
 }
 
 _VERDICT_TAG = {
@@ -345,7 +345,7 @@ def emit_function_summaries(file_summary,
     labels for instant visual grouping."""
 
     out = stream if stream is not None else sys.stdout
-    use_color = _decide_color(color_mode, out)
+    use_color = decide_color(color_mode, out)
     wrap = _wrap_factory(use_color)
 
     touched = [
@@ -358,12 +358,12 @@ def emit_function_summaries(file_summary,
 
     out.write('\n')
     header = '  per-function prettiness summary:'
-    out.write(wrap(_BOLD, header) + '\n')
+    out.write(wrap(BOLD, header) + '\n')
 
     for f in touched:
 
         tag = _VERDICT_TAG[f.verdict]
-        tag_colored = wrap(_BOLD + _VERDICT_COLOR[f.verdict], tag)
+        tag_colored = wrap(BOLD + _VERDICT_COLOR[f.verdict], tag)
 
         lhs = f'    {f.name} (lines {f.start_line}..{f.end_line})'
 
@@ -380,7 +380,7 @@ def emit_function_summaries(file_summary,
 
         if f.hard_failure_gradients > 0:
             parts.append(wrap(
-                _BOLD + _RED,
+                BOLD + RED,
                 f'gradient-HARD-FAIL {f.hard_failure_gradients}'
             ))
 
@@ -410,7 +410,7 @@ def emit_function_summaries(file_summary,
 
             if hard_grad:
                 line += '  ' + wrap(
-                    _BOLD + _RED,
+                    BOLD + RED,
                     f'(of which {len(hard_grad)} HARD-FAIL)'
                 )
 
@@ -421,7 +421,7 @@ def emit_function_summaries(file_summary,
     if fp < 0.999:
         pct = math.floor(fp * 100)
         out.write(
-            wrap(_BOLD, f'    file prettiness: {pct}%\n')
+            wrap(BOLD, f'    file prettiness: {pct}%\n')
         )
 
     out.flush()
