@@ -13,22 +13,23 @@
 
 struct block_node {
 
-   union {
+    union {
 
-      struct {
-         // 1 if the block has been split. Check its children.
-         u8 split : 1;
+        struct {
+            // 1 if the block has been split. Check its children.
+            u8 split : 1;
 
-         // 1 means obviously completely full
-         // 0 means completely empty if split=0, or partially empty if split=1
-         u8 full : 1;
+            // 1 means obviously completely full
+            // 0 means completely empty if split=0, or partially empty
+            // if split=1
+            u8 full : 1;
 
-         u8 allocated : 1;    // only for nodes with size = alloc_block_size
-         u8 alloc_failed : 1; // only for nodes with size = alloc_block_size
+            u8 allocated : 1;    // only for nodes with size = alloc_block_size
+            u8 alloc_failed : 1; // only for nodes with size = alloc_block_size
 
-         u8 unused : 4; // Free unused (for now) bits.
-      };
+            u8 unused : 4; // Free unused (for now) bits.
+        };
 
-      u8 raw;
-   };
+        u8 raw;
+    };
 };

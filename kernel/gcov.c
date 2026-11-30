@@ -191,23 +191,23 @@ typedef u32 gcov_unsigned_t;
  * toolchain's GCC, the compiler of every other build of this tree.
  */
 #if defined(__GNUC__) && !defined(__clang__)
-   #define GCOV_GCC_VER    (__GNUC__ * 100 + __GNUC_MINOR__)
+    #define GCOV_GCC_VER    (__GNUC__ * 100 + __GNUC_MINOR__)
 #else
-   #define GCOV_GCC_VER    (GCC_TC_VER_MAJOR * 100 + GCC_TC_VER_MINOR)
+    #define GCOV_GCC_VER    (GCC_TC_VER_MAJOR * 100 + GCC_TC_VER_MINOR)
 #endif
 
 #if GCOV_GCC_VER >= 1400
-   #define GCOV_COUNTERS 9
+    #define GCOV_COUNTERS 9
 #elif GCOV_GCC_VER >= 1000
-   #define GCOV_COUNTERS 8
+    #define GCOV_COUNTERS 8
 #elif GCOV_GCC_VER >= 700
-   #define GCOV_COUNTERS 9
+    #define GCOV_COUNTERS 9
 #elif GCOV_GCC_VER >= 500
-   #define GCOV_COUNTERS 10
+    #define GCOV_COUNTERS 10
 #elif GCOV_GCC_VER >= 409
-   #define GCOV_COUNTERS 9
+    #define GCOV_COUNTERS 9
 #else
-   #define GCOV_COUNTERS 8
+    #define GCOV_COUNTERS 8
 #endif
 
 /*
@@ -220,8 +220,8 @@ typedef u32 gcov_unsigned_t;
 /* Information about counters for a single function.  */
 struct gcov_ctr_info
 {
-   gcov_unsigned_t num;          /* number of counters.  */
-   gcov_type *values;            /* their values.  */
+    gcov_unsigned_t num;          /* number of counters.  */
+    gcov_type *values;            /* their values.  */
 };
 
 /* Information about a single function.  This uses the trailing array
@@ -232,11 +232,11 @@ struct gcov_ctr_info
 
 struct gcov_fn_info
 {
-   const struct gcov_info *key;          /* comdat key */
-   gcov_unsigned_t ident;                /* unique ident of function */
-   gcov_unsigned_t lineno_checksum;      /* function lineo_checksum */
-   gcov_unsigned_t cfg_checksum;         /* function cfg checksum */
-   struct gcov_ctr_info ctrs[1];         /* instrumented counters */
+    const struct gcov_info *key;          /* comdat key */
+    gcov_unsigned_t ident;                /* unique ident of function */
+    gcov_unsigned_t lineno_checksum;      /* function lineo_checksum */
+    gcov_unsigned_t cfg_checksum;         /* function cfg checksum */
+    struct gcov_ctr_info ctrs[1];         /* instrumented counters */
 };
 
 /* Type of function used to merge counters.  */
@@ -245,20 +245,20 @@ typedef void (*gcov_merge_fn) (gcov_type *, gcov_unsigned_t);
 /* Information about a single object file.  */
 struct gcov_info
 {
-   gcov_unsigned_t version;      /* expected version number */
-   struct gcov_info *next;       /* link to next, used by libgcov */
-   gcov_unsigned_t stamp;        /* uniquifying time stamp */
+    gcov_unsigned_t version;      /* expected version number */
+    struct gcov_info *next;       /* link to next, used by libgcov */
+    gcov_unsigned_t stamp;        /* uniquifying time stamp */
 
 #if GCOV_GCC_VER >= 1200
-   /* Introduced with commit 72e0c742bd01f8e7e6 */
-   gcov_unsigned_t checksum;        /* unique object checksum */
+    /* Introduced with commit 72e0c742bd01f8e7e6 */
+    gcov_unsigned_t checksum;        /* unique object checksum */
 #endif
 
-   const char *filename;         /* output file name */
-   gcov_merge_fn merge[GCOV_COUNTERS];  /* merge functions (null for unused) */
-   unsigned n_functions;         /* number of functions */
-   const struct gcov_fn_info *const *functions; /* pointer to pointers
-                                                   to function information  */
+    const char *filename;         /* output file name */
+    gcov_merge_fn merge[GCOV_COUNTERS];  /* merge functions (null for unused) */
+    unsigned n_functions;         /* number of functions */
+    const struct gcov_fn_info *const *functions; /* pointer to pointers
+                                                    to function information  */
 };
 
 /*
@@ -270,9 +270,9 @@ struct gcov_info
 static int files_count;
 
 #if KERNEL_GCOV || defined(KERNEL_TEST)
-   #define FILE_ARRAY_SIZE 1024
+    #define FILE_ARRAY_SIZE 1024
 #else
-   #define FILE_ARRAY_SIZE 1
+    #define FILE_ARRAY_SIZE 1
 #endif
 
 static struct gcov_info *files_array[FILE_ARRAY_SIZE];
@@ -287,15 +287,15 @@ void __gcov_exit(void) { }
 
 void __gcov_init(struct gcov_info *info)
 {
-   if (!gi_list) {
-      gi_list = info;
-   } else {
-      info->next = gi_list;
-      gi_list = info;
-   }
+    if (!gi_list) {
+        gi_list = info;
+    } else {
+        info->next = gi_list;
+        gi_list = info;
+    }
 
-   files_array[files_count++] = info;
-   gcov_reset_counters(info);
+    files_array[files_count++] = info;
+    gcov_reset_counters(info);
 }
 
 #endif
@@ -315,41 +315,41 @@ void __gcov_init(struct gcov_info *info)
 
 /* Convert a counter index to a tag.  */
 #define GCOV_TAG_FOR_COUNTER(COUNT)                             \
-   (GCOV_TAG_COUNTER_BASE + ((gcov_unsigned_t)(COUNT) << 17))
+    (GCOV_TAG_COUNTER_BASE + ((gcov_unsigned_t)(COUNT) << 17))
 
 // ----------------------------------------------------------------
 
 static u32 compute_gcda_file_size(const struct gcov_info *info)
 {
-   const struct gcov_ctr_info *counters;
+    const struct gcov_ctr_info *counters;
 
-   u32 size = 0;
+    u32 size = 0;
 
-   // file header
-   size += 3 * sizeof(u32);
+    // file header
+    size += 3 * sizeof(u32);
 
 #if GCOV_GCC_VER >= 1200
-   size += 1 * sizeof(u32);  /* checksum */
+    size += 1 * sizeof(u32);  /* checksum */
 #endif
 
-   for (u32 i = 0; i < info->n_functions; i++) {
+    for (u32 i = 0; i < info->n_functions; i++) {
 
-      // function tag & checksums
-      size += 5 * sizeof(u32);
-      counters = info->functions[i]->ctrs;
+        // function tag & checksums
+        size += 5 * sizeof(u32);
+        counters = info->functions[i]->ctrs;
 
-      for (u32 j = 0; j < GCOV_COUNTERS; j++) {
+        for (u32 j = 0; j < GCOV_COUNTERS; j++) {
 
-         if (!info->merge[j])
-            continue; /* no merge func -> the counter is NOT used */
+            if (!info->merge[j])
+                continue; /* no merge func -> the counter is NOT used */
 
-         size += 2 * sizeof(u32);
-         size += counters->num * sizeof(u64);
-         counters++;
-      }
-   }
+            size += 2 * sizeof(u32);
+            size += counters->num * sizeof(u64);
+            counters++;
+        }
+    }
 
-   return size;
+    return size;
 }
 
 // ----------------------------------------------------------------
@@ -357,7 +357,7 @@ static u32 compute_gcda_file_size(const struct gcov_info *info)
 
 int tilck_sys_gcov_get_file_count(void)
 {
-   return files_count;
+    return files_count;
 }
 
 int tilck_sys_gcov_get_file_info(int fn,
@@ -365,128 +365,128 @@ int tilck_sys_gcov_get_file_info(int fn,
                                  u32 fname_buf_size,
                                  u32 *user_fsize)
 {
-   int rc;
+    int rc;
 
-   if (fn < 0 || fn >= files_count)
-      return -EINVAL;
+    if (fn < 0 || fn >= files_count)
+        return -EINVAL;
 
-   const struct gcov_info *gi = files_array[fn];
-   const u32 fname_len = (u32)strlen(gi->filename);
+    const struct gcov_info *gi = files_array[fn];
+    const u32 fname_len = (u32)strlen(gi->filename);
 
-   if (fname_buf_size < fname_len + 1) {
-      return -ENOBUFS;
-   }
+    if (fname_buf_size < fname_len + 1) {
+        return -ENOBUFS;
+    }
 
-   rc = copy_to_user(user_fname_buf, gi->filename, fname_len + 1);
+    rc = copy_to_user(user_fname_buf, gi->filename, fname_len + 1);
 
-   if (rc != 0)
-      return rc;
+    if (rc != 0)
+        return rc;
 
-   if (user_fsize != NULL) {
-      u32 s = compute_gcda_file_size(gi);
-      rc = copy_to_user(user_fsize, &s, sizeof(s));
+    if (user_fsize != NULL) {
+        u32 s = compute_gcda_file_size(gi);
+        rc = copy_to_user(user_fsize, &s, sizeof(s));
 
-      if (rc != 0)
-         return rc;
-   }
+        if (rc != 0)
+            return rc;
+    }
 
-   return 0;
+    return 0;
 }
 
 static void gcov_reset_counters(struct gcov_info *gi)
 {
-   const struct gcov_ctr_info *counters;
+    const struct gcov_ctr_info *counters;
 
-   for (u32 i = 0; i < gi->n_functions; i++) {
+    for (u32 i = 0; i < gi->n_functions; i++) {
 
-      counters = gi->functions[i]->ctrs;
+        counters = gi->functions[i]->ctrs;
 
-      for (u32 j = 0; j < GCOV_COUNTERS; j++) {
+        for (u32 j = 0; j < GCOV_COUNTERS; j++) {
 
-         if (!gi->merge[j])
-            continue; /* no merge func -> the counter is NOT used */
+            if (!gi->merge[j])
+                continue; /* no merge func -> the counter is NOT used */
 
-         bzero(&counters->values[0], counters->num * sizeof(gcov_type));
-         counters++;
-      }
-   }
+            bzero(&counters->values[0], counters->num * sizeof(gcov_type));
+            counters++;
+        }
+    }
 }
 
 static void gcov_dump_file_to_buf(const struct gcov_info *gi, void *buf)
 {
-   const struct gcov_fn_info *func;
-   const struct gcov_ctr_info *counters;
-   u32 *ptr = buf;
+    const struct gcov_fn_info *func;
+    const struct gcov_ctr_info *counters;
+    u32 *ptr = buf;
 
-   // Header
-   *ptr++ = GCOV_DATA_MAGIC;
-   *ptr++ = gi->version;
-   *ptr++ = gi->stamp;
+    // Header
+    *ptr++ = GCOV_DATA_MAGIC;
+    *ptr++ = gi->version;
+    *ptr++ = gi->stamp;
 
 #if GCOV_GCC_VER >= 1200
-   *ptr++ = 0; /* checksum of the compilation unit */
+    *ptr++ = 0; /* checksum of the compilation unit */
 #endif
 
-   for (u32 i = 0; i < gi->n_functions; i++) {
+    for (u32 i = 0; i < gi->n_functions; i++) {
 
-      func = gi->functions[i];
+        func = gi->functions[i];
 
-      *ptr++ = GCOV_TAG_FUNCTION;
+        *ptr++ = GCOV_TAG_FUNCTION;
 
 #if GCOV_GCC_VER >= 1200
-      *ptr++ = GCOV_TAG_FUNCTION_LENGTH * 4; /* bytes */
+        *ptr++ = GCOV_TAG_FUNCTION_LENGTH * 4; /* bytes */
 #else
-      *ptr++ = GCOV_TAG_FUNCTION_LENGTH * 1; /* words */
+        *ptr++ = GCOV_TAG_FUNCTION_LENGTH * 1; /* words */
 #endif
 
-      *ptr++ = func->ident;
-      *ptr++ = func->lineno_checksum;
-      *ptr++ = func->cfg_checksum;
+        *ptr++ = func->ident;
+        *ptr++ = func->lineno_checksum;
+        *ptr++ = func->cfg_checksum;
 
-      counters = func->ctrs;
+        counters = func->ctrs;
 
-      for (u32 j = 0; j < GCOV_COUNTERS; j++) {
+        for (u32 j = 0; j < GCOV_COUNTERS; j++) {
 
-         if (!gi->merge[j])
-            continue; /* no merge func -> the counter is NOT used */
+            if (!gi->merge[j])
+                continue; /* no merge func -> the counter is NOT used */
 
-         *ptr++ = GCOV_TAG_FOR_COUNTER(j);
+            *ptr++ = GCOV_TAG_FOR_COUNTER(j);
 
 #if GCOV_GCC_VER >= 1200
-         *ptr++ = GCOV_TAG_COUNTER_LENGTH(counters->num) * 4; /* bytes */
+            *ptr++ = GCOV_TAG_COUNTER_LENGTH(counters->num) * 4; /* bytes */
 #else
-         *ptr++ = GCOV_TAG_COUNTER_LENGTH(counters->num) * 1; /* words */
+            *ptr++ = GCOV_TAG_COUNTER_LENGTH(counters->num) * 1; /* words */
 #endif
 
-         for (u32 k = 0; k < counters->num; k++) {
-            u64 val = counters->values[k];
-            *ptr++ = val & 0xffffffffull;
-            *ptr++ = val >> 32;
-         }
+            for (u32 k = 0; k < counters->num; k++) {
+                u64 val = counters->values[k];
+                *ptr++ = val & 0xffffffffull;
+                *ptr++ = val >> 32;
+            }
 
-         counters++;
+            counters++;
 
-      } // for (u32 j = 0; j < GCOV_COUNTERS; j++)
-   } // for (u32 i = 0; i < info->n_functions; i++)
+        } // for (u32 j = 0; j < GCOV_COUNTERS; j++)
+    } // for (u32 i = 0; i < info->n_functions; i++)
 }
 
 int tilck_sys_gcov_get_file(int fn, char *user_buf)
 {
-   u32 rc;
+    u32 rc;
 
-   if (fn < 0 || fn >= files_count)
-      return -EINVAL;
+    if (fn < 0 || fn >= files_count)
+        return -EINVAL;
 
-   const struct gcov_info *gi = files_array[fn];
+    const struct gcov_info *gi = files_array[fn];
 
-   rc = fault_resumable_call(ALL_FAULTS_MASK,         // mask
-                             &gcov_dump_file_to_buf,  // func
-                             2,                       // #args
-                             gi,                      // arg1
-                             user_buf);               // arg2
+    rc = fault_resumable_call(ALL_FAULTS_MASK,         // mask
+                              &gcov_dump_file_to_buf,  // func
+                              2,                       // #args
+                              gi,                      // arg1
+                              user_buf);               // arg2
 
-   if (rc != 0)
-      return -EFAULT;
+    if (rc != 0)
+        return -EFAULT;
 
-   return 0;
+    return 0;
 }
