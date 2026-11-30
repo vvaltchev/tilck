@@ -5,10 +5,10 @@ import sys
 from .lang_aux import Const, ReloadAsConstModule
 
 def env_bool(x):
-   return Const(os.environ.get(x, '0') == '1')
+    return Const(os.environ.get(x, '0') == '1')
 
 def env_int(x, val):
-   return Const(int(os.environ.get(x, str(val))))
+    return Const(int(os.environ.get(x, str(val))))
 
 VM_MEMORY_SIZE_IN_MB = env_int('TILCK_VM_MEM', 128)
 GEN_TEST_DATA = env_bool('GEN_TEST_DATA')

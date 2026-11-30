@@ -7,12 +7,12 @@
 just_run_vim_and_exit()
 
 do_interactive_actions(
-   "vim2",
-   [
-      r"cd /usr/lib/vim/samples{ret}vim perl.pl{ret}",
-      r"{esc}:open python.py{ret}",
-      r"{esc}:open ruby.rb{ret}",
-      r"{esc}:open shell.sh{ret}",
-      r"{esc}:q{ret}cd /{ret}",
-   ]
+    "vim2",
+    [
+        r"cd /usr/lib/vim/samples{ret}vim perl.pl{ret}",
+        r"{esc}:open python.py{ret}",
+        r"{esc}:open ruby.rb{ret}",
+        r"{esc}:open shell.sh{ret}",
+        r"{esc}:q{ret}cd /{ret}",
+    ]
 )

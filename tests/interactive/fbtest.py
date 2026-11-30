@@ -12,8 +12,8 @@ actual = img_convert(s, "png")
 expected = os.path.join(INTERACTIVE_EXP, "fbtest.png")
 
 if not filecmp.cmp(actual, expected, False):
-   raise IntTestScreenshotNoMatchFailure(
-      f"<image: {actual}>",
-      f"<image: {expected}>"
-   )
+    raise IntTestScreenshotNoMatchFailure(
+        f"<image: {actual}>",
+        f"<image: {expected}>"
+    )
 

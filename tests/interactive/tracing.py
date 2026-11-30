@@ -12,18 +12,18 @@ send_to_vm_and_find_text(r"{ret}", True, [])
 
 # Enter in the debug panel
 send_to_vm_and_find_text(r"dp{ret}", True, [
-   "TilckDebugPanel",
-   "Config",
-   "debugchecks",
+    "TilckDebugPanel",
+    "Config",
+    "debugchecks",
 ])
 
 # Select the tasks tab (the Runtime panel landed at index 1 so the
 # Tasks tab is now '5'; sysfs-style 'debugchecks' replaced the old
 # CMake-style DEBUG_CHECKS in the Config screen).
 send_to_vm_and_find_text(r"5", True, [
-   "pid",
-   "tty",
-   "cmdline",
+    "pid",
+    "tty",
+    "cmdline",
 ])
 
 # Enter in select mode
@@ -49,11 +49,11 @@ send_to_vm_and_find_text(r"ls{ret}", True, [])
 
 # Switch back to tty2 and check the tracing output
 send_to_vm_and_find_text(r"{alt-f2}", True, [
-   "open",
-   "wait4",
-   "close",
-   "poll",
-   "writev",
+    "open",
+    "wait4",
+    "close",
+    "poll",
+    "writev",
 ])
 
 # Stop the actual tracing
