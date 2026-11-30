@@ -18,3 +18,4 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `kernel/user.c:464` | `push_on_user_stack(r, 0); // mandatory final NULL pointer (end of 'env' ptrs)`, 81 columns | a trailing comment with one space before it: only shorter words fit |
 | `modules/debugpanel/dp_debugger.c:336` | `dp_write_raw("----...----\n");`, 81 columns | a separator string: split, it would read badly |
 | `modules/fb/fb_console.c:284` | `batt_charge_pm = -2; /* Unrecoverable error (anything != out of memory) */`, 82 columns | a trailing comment on a brace-less `else if` body: only shorter words fit |
+| `modules/fb/fb_raw.c:409,415,422` | `row++, data+=font_width_bytes` in three `for` headers | compacted to fit, as wrapping them would need braces on the `if`/`else` chain around them; a `y_end` local would read better |
