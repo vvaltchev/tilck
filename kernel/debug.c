@@ -12,10 +12,10 @@
 #include <tilck/kernel/self_tests.h>
 
 #if KRN_HANG_DETECTION
-   #include <tilck/kernel/process.h>
-   #include <tilck/kernel/sync.h>
-   #include <tilck/kernel/list.h>
-   #include <tilck/kernel/pipe.h>
+    #include <tilck/kernel/process.h>
+    #include <tilck/kernel/sync.h>
+    #include <tilck/kernel/list.h>
+    #include <tilck/kernel/pipe.h>
 #endif
 
 #include <elf.h>         // system header
@@ -66,13 +66,13 @@ static volatile bool sched_alive_thread_enabled = true;
 /* One-word names for the kernel's wait-object kinds. Keep in sync with
  * enum wo_type. Indexed by ti->wobj.type. */
 static const char *const wobj_type_str[] = {
-   [WOBJ_NONE]       = "none",
-   [WOBJ_KMUTEX]     = "kmutex",
-   [WOBJ_KCOND]      = "kcond",
-   [WOBJ_TASK]       = "task",
-   [WOBJ_SEM]        = "sem",
-   [WOBJ_MWO_WAITER] = "mwo_w",
-   [WOBJ_MWO_ELEM]   = "mwo_e",
+    [WOBJ_NONE]       = "none",
+    [WOBJ_KMUTEX]     = "kmutex",
+    [WOBJ_KCOND]      = "kcond",
+    [WOBJ_TASK]       = "task",
+    [WOBJ_SEM]        = "sem",
+    [WOBJ_MWO_WAITER] = "mwo_w",
+    [WOBJ_MWO_ELEM]   = "mwo_e",
 };
 
 /*
@@ -114,125 +114,125 @@ static const char *const wobj_type_str[] = {
  */
 static int dump_task_state_cb(void *obj, void *arg)
 {
-   struct task *ti = obj;
-   const char *name = "?";
+    struct task *ti = obj;
+    const char *name = "?";
 
-   if (is_kernel_thread(ti)) {
-      name = ti->kthread_name ? ti->kthread_name : "kthread";
-   } else if (ti->pi && ti->pi->debug_cmdline) {
-      name = ti->pi->debug_cmdline;
-   }
+    if (is_kernel_thread(ti)) {
+        name = ti->kthread_name ? ti->kthread_name : "kthread";
+    } else if (ti->pi && ti->pi->debug_cmdline) {
+        name = ti->pi->debug_cmdline;
+    }
 
-   printk(NO_PREFIX "  tid=%d pid=%d name=%s state=%s",
-          ti->tid,
-          ti->pi ? ti->pi->pid : 0,
-          name,
-          task_state_str[atomic_load(&ti->state)]);
+    printk(NO_PREFIX "  tid=%d pid=%d name=%s state=%s",
+           ti->tid,
+           ti->pi ? ti->pi->pid : 0,
+           name,
+           task_state_str[atomic_load(&ti->state)]);
 
-   if (ti->wobj.type != WOBJ_NONE) {
+    if (ti->wobj.type != WOBJ_NONE) {
 
-      void *p = wait_obj_get_ptr(&ti->wobj);
-      const char *wt =
-         ti->wobj.type < ARRAY_SIZE(wobj_type_str)
-            ? wobj_type_str[ti->wobj.type]
-            : "?";
+        void *p = wait_obj_get_ptr(&ti->wobj);
+        const char *wt =
+            ti->wobj.type < ARRAY_SIZE(wobj_type_str)
+              ? wobj_type_str[ti->wobj.type]
+              : "?";
 
-      printk(NO_PREFIX " wobj=%s(%p)", wt, p);
+        printk(NO_PREFIX " wobj=%s(%p)", wt, p);
 
-      /*
-       * Per-kind decode. Each branch prints what's most likely to
-       * pinpoint a wedge: who holds the lock (kmutex), what the
-       * counter is (sem), how many waiters are queued (kcond), what
-       * tid we're waiting on (task). Add new branches here when a new
-       * sync primitive's lost-wakeup pattern shows up.
-       */
-      if (ti->wobj.type == WOBJ_KMUTEX && p) {
-         struct kmutex *m = p;
-         struct task *o = m->owner_task;
-         if (o)
-            printk(NO_PREFIX " owner_tid=%d", o->tid);
-      } else if (ti->wobj.type == WOBJ_SEM && p) {
-         struct ksem *s = p;
-         printk(NO_PREFIX " sem_counter=%d need_units=%u",
-                s->counter, ti->wobj.extra);
-      } else if (ti->wobj.type == WOBJ_KCOND && p) {
-         struct kcond *c = p;
-         struct wait_obj *wo;
-         int n_waiters = 0;
-         list_for_each_ro(wo, &c->wait_list, wait_list_node)
-            n_waiters++;
-         printk(NO_PREFIX " cond_waiters=%d", n_waiters);
-      } else if (ti->wobj.type == WOBJ_TASK) {
-         printk(NO_PREFIX " waiting_tid=%ld", wait_obj_get_data(&ti->wobj));
-      }
-   }
+        /*
+         * Per-kind decode. Each branch prints what's most likely to
+         * pinpoint a wedge: who holds the lock (kmutex), what the
+         * counter is (sem), how many waiters are queued (kcond), what
+         * tid we're waiting on (task). Add new branches here when a new
+         * sync primitive's lost-wakeup pattern shows up.
+         */
+        if (ti->wobj.type == WOBJ_KMUTEX && p) {
+            struct kmutex *m = p;
+            struct task *o = m->owner_task;
+            if (o)
+                printk(NO_PREFIX " owner_tid=%d", o->tid);
+        } else if (ti->wobj.type == WOBJ_SEM && p) {
+            struct ksem *s = p;
+            printk(NO_PREFIX " sem_counter=%d need_units=%u",
+                   s->counter, ti->wobj.extra);
+        } else if (ti->wobj.type == WOBJ_KCOND && p) {
+            struct kcond *c = p;
+            struct wait_obj *wo;
+            int n_waiters = 0;
+            list_for_each_ro(wo, &c->wait_list, wait_list_node)
+                n_waiters++;
+            printk(NO_PREFIX " cond_waiters=%d", n_waiters);
+        } else if (ti->wobj.type == WOBJ_TASK) {
+            printk(NO_PREFIX " waiting_tid=%ld", wait_obj_get_data(&ti->wobj));
+        }
+    }
 
-   if (ti->primary_timer.wakeup_at_tick > 0)
-      printk(NO_PREFIX " timer=%llu",
-             (ulonglong)ti->primary_timer.wakeup_at_tick);
+    if (ti->primary_timer.wakeup_at_tick > 0)
+        printk(NO_PREFIX " timer=%llu",
+               (ulonglong)ti->primary_timer.wakeup_at_tick);
 
-   if (ti->timer_ready)
-      printk(NO_PREFIX " timer_ready");
+    if (ti->timer_ready)
+        printk(NO_PREFIX " timer_ready");
 
-   if (ti->stop_pending)
-      printk(NO_PREFIX " stop_pending");
+    if (ti->stop_pending)
+        printk(NO_PREFIX " stop_pending");
 
-   printk(NO_PREFIX "\n");
+    printk(NO_PREFIX "\n");
 
-   /*
-    * For user tasks, list any open fds that are pipe ends — including
-    * the read/write side. This is what tells us, when a reader is
-    * stuck, whether some other process still holds the write end open
-    * (so EOF will never come) vs. nobody does (so the kernel must
-    * have lost the EOF broadcast).
-    *
-    * Only pipes are decoded today; other handle types could grow a
-    * similar fops-comparison helper if a future investigation calls
-    * for it.
-    */
-   if (!is_kernel_thread(ti) && ti->pi) {
-      for (int fd = 0; fd < KRN_MAX_HANDLES; fd++) {
-         fs_handle h = ti->pi->handles[fd];
-         bool is_write_end;
-         struct pipe *pipe_p;
+    /*
+     * For user tasks, list any open fds that are pipe ends — including
+     * the read/write side. This is what tells us, when a reader is
+     * stuck, whether some other process still holds the write end open
+     * (so EOF will never come) vs. nobody does (so the kernel must
+     * have lost the EOF broadcast).
+     *
+     * Only pipes are decoded today; other handle types could grow a
+     * similar fops-comparison helper if a future investigation calls
+     * for it.
+     */
+    if (!is_kernel_thread(ti) && ti->pi) {
+        for (int fd = 0; fd < KRN_MAX_HANDLES; fd++) {
+            fs_handle h = ti->pi->handles[fd];
+            bool is_write_end;
+            struct pipe *pipe_p;
 
-         if (!h)
-            continue;
+            if (!h)
+                continue;
 
-         pipe_p = debug_get_pipe_for_handle(h, &is_write_end);
-         if (pipe_p)
-            printk(NO_PREFIX "    fd=%d %s pipe(%p)\n",
-                   fd, is_write_end ? "WR" : "RD", pipe_p);
-      }
-   }
+            pipe_p = debug_get_pipe_for_handle(h, &is_write_end);
+            if (pipe_p)
+                printk(NO_PREFIX "    fd=%d %s pipe(%p)\n",
+                       fd, is_write_end ? "WR" : "RD", pipe_p);
+        }
+    }
 
-   /*
-    * If the task is parked on a kcond or kmutex, see if that pointer
-    * matches one of the live pipes' conds/mutex; if so, dump that
-    * pipe's bookkeeping and recent op history alongside the task line.
-    * Indented for readability of the per-task block.
-    */
-   if (ti->wobj.type == WOBJ_KCOND || ti->wobj.type == WOBJ_KMUTEX) {
-      void *p = wait_obj_get_ptr(&ti->wobj);
-      if (p)
-         debug_dump_pipe_state_for_obj(p);
-   }
-   return 0;
+    /*
+     * If the task is parked on a kcond or kmutex, see if that pointer
+     * matches one of the live pipes' conds/mutex; if so, dump that
+     * pipe's bookkeeping and recent op history alongside the task line.
+     * Indented for readability of the per-task block.
+     */
+    if (ti->wobj.type == WOBJ_KCOND || ti->wobj.type == WOBJ_KMUTEX) {
+        void *p = wait_obj_get_ptr(&ti->wobj);
+        if (p)
+            debug_dump_pipe_state_for_obj(p);
+    }
+    return 0;
 }
 
 void debug_dump_all_tasks_state(void)
 {
-   disable_preemption();
-   {
-      printk("==== Task state dump (curr_tid=%d, switches=%llu) ====\n",
-             get_curr_tid(),
-             (ulonglong)g_total_task_switches);
+    disable_preemption();
+    {
+        printk("==== Task state dump (curr_tid=%d, switches=%llu) ====\n",
+               get_curr_tid(),
+               (ulonglong)g_total_task_switches);
 
-      iterate_over_tasks(&dump_task_state_cb, NULL);
+        iterate_over_tasks(&dump_task_state_cb, NULL);
 
-      printk("==== End task dump ====\n");
-   }
-   enable_preemption();
+        printk("==== End task dump ====\n");
+    }
+    enable_preemption();
 }
 
 #endif /* KRN_HANG_DETECTION */
@@ -240,84 +240,84 @@ void debug_dump_all_tasks_state(void)
 static void sched_alive_thread(void *unused)
 {
 #if KRN_HANG_DETECTION
-   u64 last_total_switches = 0;
+    u64 last_total_switches = 0;
 #endif
 
-   for (int counter = 0; ; counter++) {
+    for (int counter = 0; ; counter++) {
 
-      if (sched_alive_thread_enabled) {
+        if (sched_alive_thread_enabled) {
 
 #if KRN_HANG_DETECTION
-         /*
-          * Rich heartbeat: print the switch delta over the last
-          * interval, and if it falls below the wedge threshold (after
-          * the initial warm-up), dump every task's state. Then run the
-          * existing self-test progress checks.
-          */
-         u64 cur = g_total_task_switches;
-         u64 delta = cur - last_total_switches;
-         last_total_switches = cur;
+            /*
+             * Rich heartbeat: print the switch delta over the last
+             * interval, and if it falls below the wedge threshold (after
+             * the initial warm-up), dump every task's state. Then run the
+             * existing self-test progress checks.
+             */
+            u64 cur = g_total_task_switches;
+            u64 delta = cur - last_total_switches;
+            last_total_switches = cur;
 
-         printk("---- Sched alive thread: %d (switches: %llu) ----\n",
-                counter, (ulonglong)delta);
+            printk("---- Sched alive thread: %d (switches: %llu) ----\n",
+                   counter, (ulonglong)delta);
 
-         if (KERNEL_SELFTESTS) {
+            if (KERNEL_SELFTESTS) {
 
-            if (counter > SAT_WARMUP_INTERVALS     &&
-                delta < SAT_STUCK_SWITCH_THRESHOLD)
-            {
-               printk(
-                  "[hang-detector] only %llu switches in last interval; "
-                  "dumping task states\n",
-                  (ulonglong)delta
-               );
-               debug_dump_all_tasks_state();
+                if (counter > SAT_WARMUP_INTERVALS     &&
+                    delta < SAT_STUCK_SWITCH_THRESHOLD)
+                {
+                    printk(
+                        "[hang-detector] only %llu switches in last interval; "
+                        "dumping task states\n",
+                        (ulonglong)delta
+                    );
+                    debug_dump_all_tasks_state();
+                }
+
+                if (counter % 2) {
+                    debug_check_for_deadlock();
+                    debug_check_for_any_progress();
+                }
             }
-
-            if (counter % 2) {
-               debug_check_for_deadlock();
-               debug_check_for_any_progress();
-            }
-         }
 #else
-         /*
-          * Plain heartbeat. Built without the hang detector — keep the
-          * original "alive" trace and the self-test progress checks.
-          */
-         printk("---- Sched alive thread: %d ----\n", counter);
+            /*
+             * Plain heartbeat. Built without the hang detector — keep the
+             * original "alive" trace and the self-test progress checks.
+             */
+            printk("---- Sched alive thread: %d ----\n", counter);
 
-         if (KERNEL_SELFTESTS && (counter % 2)) {
-            debug_check_for_deadlock();
-            debug_check_for_any_progress();
-         }
+            if (KERNEL_SELFTESTS && (counter % 2)) {
+                debug_check_for_deadlock();
+                debug_check_for_any_progress();
+            }
 #endif
-      }
+        }
 
 #if KRN_HANG_DETECTION
-      kernel_sleep(SAT_INTERVAL_TICKS);
+        kernel_sleep(SAT_INTERVAL_TICKS);
 #else
-      kernel_sleep(KRN_TIMER_HZ);
+        kernel_sleep(KRN_TIMER_HZ);
 #endif
-   }
+    }
 }
 
 void init_extra_debug_features(void)
 {
-   if (kopt_sched_alive_thread)
-      if (kthread_create(&sched_alive_thread, 0, NULL) < 0)
-         panic("Unable to create a kthread for sched_alive_thread()");
+    if (kopt_sched_alive_thread)
+        if (kthread_create(&sched_alive_thread, 0, NULL) < 0)
+            panic("Unable to create a kthread for sched_alive_thread()");
 }
 
 int set_sched_alive_thread_enabled(bool enabled)
 {
-   sched_alive_thread_enabled = enabled;
-   return 0;
+    sched_alive_thread_enabled = enabled;
+    return 0;
 }
 
 void kmain_early_checks(void)
 {
-   if (KERNEL_FORCE_TC_ISYSTEM)
-      panic("Builds with KERNEL_FORCE_TC_ISYSTEM=1 are not supposed to run");
+    if (KERNEL_FORCE_TC_ISYSTEM)
+        panic("Builds with KERNEL_FORCE_TC_ISYSTEM=1 are not supposed to run");
 }
 
 #if SLOW_DEBUG_REF_COUNT
@@ -335,30 +335,30 @@ void *debug_refcount_obj = (void *)0;
 /* Return the new value */
 int __retain_obj(atomic_int_t *ref_count)
 {
-   int ret = atomic_fetch_add(ref_count, 1) + 1;
+    int ret = atomic_fetch_add(ref_count, 1) + 1;
 
-   if (!debug_refcount_obj || ref_count == debug_refcount_obj) {
-      printk(RC_UP_COLOR "refcount at %p: %d -> %d" RC_COLOR_RESET "\n",
-             ref_count, ret-1, ret);
-   }
+    if (!debug_refcount_obj || ref_count == debug_refcount_obj) {
+        printk(RC_UP_COLOR "refcount at %p: %d -> %d" RC_COLOR_RESET "\n",
+               ref_count, ret-1, ret);
+    }
 
-   return ret;
+    return ret;
 }
 
 /* Return the new value */
 int __release_obj(atomic_int_t *ref_count)
 {
-   int ret;
-   int old = atomic_fetch_sub(ref_count, 1);
+    int ret;
+    int old = atomic_fetch_sub(ref_count, 1);
 
-   ASSERT(old > 0);
-   ret = old - 1;
+    ASSERT(old > 0);
+    ret = old - 1;
 
-   if (!debug_refcount_obj || ref_count == debug_refcount_obj) {
-      printk(RC_DOWN_COLOR "refcount at %p: %d -> %d" RC_COLOR_RESET "\n",
-             ref_count, old, ret);
-   }
+    if (!debug_refcount_obj || ref_count == debug_refcount_obj) {
+        printk(RC_DOWN_COLOR "refcount at %p: %d -> %d" RC_COLOR_RESET "\n",
+               ref_count, old, ret);
+    }
 
-   return ret;
+    return ret;
 }
 #endif
