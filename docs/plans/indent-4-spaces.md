@@ -387,7 +387,7 @@ until its Phase 1 commit converts it.
 **Phase 1: done, without agents.** The trial showed that what the
 conversion leaves is mostly judgment (which wrap, which compact form,
 when a line belongs in the follow-ups), so it was done in one hand
-rather than eight. 130 commits of whole files:
+rather than eight. 131 commits of whole files:
 
 - C and C++, 83 commits (496 files), after the trial's two: `reindent
   fit` for 475 comment lines; 189 code lines by hand, with CLAUDE.md's
@@ -413,7 +413,8 @@ braces around one statement. Two of those bugs had left five shell and
 CMake files partly or wholly at width 3; 54e18758 converts them.
 
 What only other words can fix is in `indent-4-spaces-followups.md`
-(36 rows), among them `scripts/adv/build_all_musl_toolchains`, broken
-before the conversion (a here-document that never ends).
+(35 rows). `scripts/adv/build_all_musl_toolchains`, broken since
+f9bf90d9 (two here-documents that never ended, their `EOF` indented),
+is fixed by c22b43fd; e8bb4238 converts the rest of it.
 
-**Phase 2.** `.git-blame-ignore-revs` lists the 130 commits.
+**Phase 2.** `.git-blame-ignore-revs` lists the 131 commits.

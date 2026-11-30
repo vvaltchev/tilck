@@ -140,3 +140,4 @@ d9ade15d1400db8c96e3a9ac53e4f106a6e157d1 # [style] 4 spaces: kernel/arch/x86_64:
 62273b9c0c6f9f84c97911f0509d30afecad215d # [style] 4 spaces: userapps/devshell: i386.S, riscv64.S, x86_64.S
 19aa153f8243948ff873e61d54a06e8e4c5bb336 # [style] 4 spaces: userapps/extra/README.md
 54e18758f12db09c9db763f8873931bfdfe7c50e # [style] 4 spaces: what the shell and CMake commits missed
+e8bb423815138fc9056fca2921cf904399f16947 # [style] 4 spaces: the rest of build_all_musl_toolchains

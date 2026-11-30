@@ -24,7 +24,6 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `modules/serial/serial.c:69` | `return IRQ_NOT_HANDLED; /* Not an IRQ from this "device" [irq sharing] */`, 81 columns | a trailing comment with one space before it: only shorter words fit |
 | `modules/tracing/tracing.c:624,647` | `return true; /* we're fine: no need to allocate anything for this param */`, 82 columns | a trailing comment with one space before it: only shorter words fit |
 | `modules/tracing/tracing.c:635,656` | `return false; /* we failed: another fmt should be used for this syscall */`, 82 columns | as above |
-| `scripts/adv/build_all_musl_toolchains:205` | a here-document never ends: its `EOF` is indented under a plain `<<EOF`, so bash takes the rest of the file into it (`bash -n` fails, at width 3 too) | not a width matter: the script is broken as it is, and the lines after the here-document stay at width 3 until it is fixed (`<<-EOF` with tabs, or the `EOF` at column 0) |
 | `scripts/adv/gen_other_builds:16,20` | two lines of the help text printed by `echo`, 81 columns | printed text: only the text re-wrapped, its output with it, fits |
 | `scripts/adv/test_all_other_builds:18,28` | two lines of the help text printed by `echo`, 81 columns | printed text: only the text re-wrapped, its output with it, fits |
 | `scripts/bash_includes/script_utils:408` | `echo "ERROR: new dir: '$newDirName' exists and it's non-empty"`, 82 columns | a message five levels in: only shorter words fit |
