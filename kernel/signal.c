@@ -966,8 +966,8 @@ ulong sys_rt_sigreturn(void)
 
         user_sp = regs_get_usersp(r);
         user_sp +=
-            sizeof(ulong)               /* compensate the "push signum" above    */
-            + SIG_HANDLER_ALIGN_ADJUST; /* compensate the forced stack alignment */
+            sizeof(ulong)               /* undo the "push signum" above    */
+            + SIG_HANDLER_ALIGN_ADJUST; /* undo the forced stack alignment */
         regs_set_usersp(r, user_sp);
 
         if (!process_signals(curr, sig_in_return, r)) {
