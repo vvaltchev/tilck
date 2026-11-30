@@ -30,11 +30,11 @@ Integration rules
          ```CMake
          if (NOT "${CMAKE_PROJECT_NAME}" STREQUAL "tilck")
 
-            project(Cool3rdPartyProject C)
+             project(Cool3rdPartyProject C)
 
          else()
 
-            message(STATUS "Building Cool3rdPartyProject as part of Tilck")
+             message(STATUS "Building Cool3rdPartyProject as part of Tilck")
 
          endif()
          ```
@@ -45,7 +45,7 @@ Integration rules
 
          ```CMake
          if (${CMAKE_PROJECT_NAME} STREQUAL "tilck")
-            tilck_add_extra_app(${CMAKE_CURRENT_BINARY_DIR}/SomeOutputDir/app1)
+             tilck_add_extra_app(${CMAKE_CURRENT_BINARY_DIR}/SomeOutputDir/app1)
          endif()
          ```
 
