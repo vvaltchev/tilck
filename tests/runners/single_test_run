@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
-# pylint: disable=unused-wildcard-import, bad-indentation, wildcard-import
+# pylint: disable=unused-wildcard-import, wildcard-import
 # pylint: disable=missing-function-docstring, wrong-import-position
 # pylint: disable=invalid-name, raise-missing-from, missing-class-docstring
 # pylint: disable=global-statement
@@ -25,7 +25,7 @@ ARCH = '@ARCH@'
 QEMU_BIN = 'qemu-system-@ARCH@'
 
 CMAKE_CONFIG = {
-   "MOD_serial": ("@MOD_serial@", True),
+    "MOD_serial": ("@MOD_serial@", True),
 }
 
 sys.path.append(RUNNERS_DIR)
@@ -39,7 +39,7 @@ r_notInBase64Char = re.compile(r'[^A-Za-z0-9+/=]')
 
 # Runtime-generated types
 TestParamsType = namedtuple(
-   'TestParamsType', ['type', 'name', 'timeout']
+    'TestParamsType', ['type', 'name', 'timeout']
 )
 
 # Other constants
@@ -65,416 +65,416 @@ g_gcda_file = None
 
 def set_once_shell_exit_code(val: int):
 
-   global g_shell_exit_code
+    global g_shell_exit_code
 
-   if g_shell_exit_code is None:
-      g_shell_exit_code = val
+    if g_shell_exit_code is None:
+        g_shell_exit_code = val
 
 def set_once_qemu_process(p):
-   global g_process
-   assert(g_process is None)
-   g_process = p
+    global g_process
+    assert(g_process is None)
+    g_process = p
 
 def append_to_output(s: str):
-   global g_output
-   g_output += s
+    global g_output
+    g_output += s
 
 def write_gcda_file_wrapper():
 
-   global g_gcda_file, g_gcda_buf
+    global g_gcda_file, g_gcda_buf
 
-   if not write_gcda_file(g_gcda_file, g_gcda_buf):
-      g_process.send_signal(signal.SIGINT)
+    if not write_gcda_file(g_gcda_file, g_gcda_buf):
+        g_process.send_signal(signal.SIGINT)
 
-   g_gcda_file = None
-   g_gcda_buf = None
+    g_gcda_file = None
+    g_gcda_buf = None
 
 def handle_hello_msg(line: str):
 
-   global g_hello_msg_found
+    global g_hello_msg_found
 
-   if not g_hello_msg_found:
-      g_hello_msg_found = True
-      raw_print(line)
-      return
+    if not g_hello_msg_found:
+        g_hello_msg_found = True
+        raw_print(line)
+        return
 
-   # Bad case
-   msg_print("")
-   msg_print("Detected TWICE the kernel hello msg: the machine rebooted.")
-   msg_print("KILLING the VM.")
+    # Bad case
+    msg_print("")
+    msg_print("Detected TWICE the kernel hello msg: the machine rebooted.")
+    msg_print("KILLING the VM.")
 
-   set_once_fail_reason(Fail.reboot)
-   g_process.send_signal(signal.SIGINT)
+    set_once_fail_reason(Fail.reboot)
+    g_process.send_signal(signal.SIGINT)
 
 def handle_tilck_shell_str():
 
-   global g_shell_cmdline_found
+    global g_shell_cmdline_found
 
-   if g_shell_cmdline_found:
-      return
+    if g_shell_cmdline_found:
+        return
 
-   g_shell_cmdline_found = True
-   msg_print("Shell cmd found, writing command to stdin!")
+    g_shell_cmdline_found = True
+    msg_print("Shell cmd found, writing command to stdin!")
 
-   cmd = "kill -SIGURG 1; devshell "
+    cmd = "kill -SIGURG 1; devshell "
 
-   if DUMP_COV:
-      cmd += "-dcov "
+    if DUMP_COV:
+        cmd += "-dcov "
 
-   if g_params.type == 'shellcmd':
-      cmd += f"-c {g_params.name}"
-   else:
-      cmd += f"-c selftest {g_params.name}"
+    if g_params.type == 'shellcmd':
+        cmd += f"-c {g_params.name}"
+    else:
+        cmd += f"-c selftest {g_params.name}"
 
-   cmd += "; exit\n"
-   g_process.stdin.write(cmd.encode('utf-8'))
-   g_process.stdin.flush()
-   msg_print("Shell cmd written to stdin")
+    cmd += "; exit\n"
+    g_process.stdin.write(cmd.encode('utf-8'))
+    g_process.stdin.flush()
+    msg_print("Shell cmd written to stdin")
 
 def process_line(line: str):
 
-   global g_dumping_gcda_files
-   global g_gcda_buf
-   global g_gcda_file
+    global g_dumping_gcda_files
+    global g_gcda_buf
+    global g_gcda_file
 
-   stripped = line.rstrip()
-   #raw_print(stripped)
+    stripped = line.rstrip()
+    #raw_print(stripped)
 
-   if stripped and stripped.find('[init]') != -1:
+    if stripped and stripped.find('[init]') != -1:
 
-      m = re.search(
-         r'the shell with pid ([0-9]+) exited with status: ([0-9]+)',
-         stripped
-      )
+        m = re.search(
+            r'the shell with pid ([0-9]+) exited with status: ([0-9]+)',
+            stripped
+        )
 
-      if m:
-         set_once_shell_exit_code(int(m.group(2)))
-         g_dumping_gcda_files = False
-         raw_print(stripped)
-         return
+        if m:
+            set_once_shell_exit_code(int(m.group(2)))
+            g_dumping_gcda_files = False
+            raw_print(stripped)
+            return
 
-   if not g_hello_msg_found:
-      if stripped.find(KERNEL_HELLO_MSG) != -1:
-         handle_hello_msg(stripped)
-         return
+    if not g_hello_msg_found:
+        if stripped.find(KERNEL_HELLO_MSG) != -1:
+            handle_hello_msg(stripped)
+            return
 
-   if not g_shell_cmdline_found:
-      if stripped.find(TILCK_SHELL_STR) != -1:
-         handle_tilck_shell_str()
-         return
+    if not g_shell_cmdline_found:
+        if stripped.find(TILCK_SHELL_STR) != -1:
+            handle_tilck_shell_str()
+            return
 
-   if not g_dumping_gcda_files:
+    if not g_dumping_gcda_files:
 
-      append_to_output(stripped + "\n")
-      raw_print(stripped)
+        append_to_output(stripped + "\n")
+        raw_print(stripped)
 
-      if stripped.find(KERNEL_DUMP_GCDA_STR) != -1:
-         g_dumping_gcda_files = True
+        if stripped.find(KERNEL_DUMP_GCDA_STR) != -1:
+            g_dumping_gcda_files = True
 
-      return
+        return
 
-   # Dumping gcda file
+    # Dumping gcda file
 
-   if not stripped:
-      return
+    if not stripped:
+        return
 
-   if r_notInBase64Char.search(stripped[0]):
+    if r_notInBase64Char.search(stripped[0]):
 
-      if g_gcda_file:
-         write_gcda_file_wrapper()
+        if g_gcda_file:
+            write_gcda_file_wrapper()
 
-      g_dumping_gcda_files = False
-      raw_print(stripped)
-      return
+        g_dumping_gcda_files = False
+        raw_print(stripped)
+        return
 
-   m = re.search(r'file: (.+)', stripped)
+    m = re.search(r'file: (.+)', stripped)
 
-   if m:
+    if m:
 
-      if g_gcda_file:
-         write_gcda_file_wrapper()
+        if g_gcda_file:
+            write_gcda_file_wrapper()
 
-      g_gcda_file = m.group(1)
-      g_gcda_buf = ''
+        g_gcda_file = m.group(1)
+        g_gcda_buf = ''
 
-   else:
-      g_gcda_buf += stripped
+    else:
+        g_gcda_buf += stripped
 
 def process_text(text: str, first_output: bool):
 
-   # python's split always leaves an empty element in case of a trailing
-   # delimiter. For example:
-   #
-   #     "a,b,c,".split(",")
-   #
-   # produces
-   #
-   #     ["a", "b", "c", ""]
-   #
-   # Therefore, it's always OK to discard the last line and return it, to
-   # be used for the next (which will be appended to it).
+    # python's split always leaves an empty element in case of a trailing
+    # delimiter. For example:
+    #
+    #     "a,b,c,".split(",")
+    #
+    # produces
+    #
+    #     ["a", "b", "c", ""]
+    #
+    # Therefore, it's always OK to discard the last line and return it, to
+    # be used for the next (which will be appended to it).
 
-   lines = text.split("\n")
+    lines = text.split("\n")
 
-   if first_output:
+    if first_output:
 
-      # Unfortunately, newer versions of QEMU (like 4.x+) dump of ESC sequences
-      # when the serial port is used as "monitor" in order to clear the screen,
-      # move the cursor to 1,1 etc. We *MUST* skip those sequences because we
-      # really really don't want the screen to be cleared between one test run
-      # and another.
+        # Unfortunately, newer versions of QEMU (like 4.x+) dump of ESC
+        # sequences when the serial port is used as "monitor" in order to clear
+        # the screen, move the cursor to 1,1 etc. We *MUST* skip those sequences
+        # because we really really don't want the screen to be cleared between
+        # one test run and another.
 
-      if lines[0].startswith("\033c"):
+        if lines[0].startswith("\033c"):
 
-         i = lines[0].find("SeaBIOS")
+            i = lines[0].find("SeaBIOS")
 
-         if i != -1:
-            lines[0] = lines[0][i:] # Skip until SeaBIOS
-         else:
-            lines[0] = lines[0][2:] # Just skip the ESC c sequence
+            if i != -1:
+                lines[0] = lines[0][i:] # Skip until SeaBIOS
+            else:
+                lines[0] = lines[0][2:] # Just skip the ESC c sequence
 
-   for ln in lines[:-1]:
-      process_line(ln)
+    for ln in lines[:-1]:
+        process_line(ln)
 
-   return lines[-1]
+    return lines[-1]
 
 def run_the_vm():
 
-   global g_dumping_gcda_files
-   global g_gcda_buf
-   global g_gcda_file
+    global g_dumping_gcda_files
+    global g_gcda_buf
+    global g_gcda_file
 
-   arch_opts_str = "@QEMU_ARCH_OPTS@"
-   if ARCH in ['riscv64']:
-      arch_opts_str = arch_opts_str.replace("-serial stdio", "")
-      arch_opts_str = arch_opts_str.replace("-device ramfb", "")
+    arch_opts_str = "@QEMU_ARCH_OPTS@"
+    if ARCH in ['riscv64']:
+        arch_opts_str = arch_opts_str.replace("-serial stdio", "")
+        arch_opts_str = arch_opts_str.replace("-device ramfb", "")
 
-   arch_opts = list(filter(None, arch_opts_str.split(' ')))
-   common_opts = list(filter(None, "@QEMU_COMMON_OPTS@".split(' ')))
-   args = [
-      QEMU_BIN,
-      '-m', str(VM_MEMORY_SIZE_IN_MB),
-      '-vga', 'none',
-      '-nographic',
-      '-drive', 'id=img1,format=raw,if=none,file=@IMG_FILE@',
-      *common_opts,
-      *arch_opts,
-   ]
+    arch_opts = list(filter(None, arch_opts_str.split(' ')))
+    common_opts = list(filter(None, "@QEMU_COMMON_OPTS@".split(' ')))
+    args = [
+        QEMU_BIN,
+        '-m', str(VM_MEMORY_SIZE_IN_MB),
+        '-vga', 'none',
+        '-nographic',
+        '-drive', 'id=img1,format=raw,if=none,file=@IMG_FILE@',
+        *common_opts,
+        *arch_opts,
+    ]
 
-   if ARCH in ['i386', 'x86_64']:
-      args += [
-         '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
-      ]
+    if ARCH in ['i386', 'x86_64']:
+        args += [
+            '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
+        ]
 
-   if is_kvm_installed():
-      args += ['-enable-kvm', '-cpu', 'host']
+    if is_kvm_installed():
+        args += ['-enable-kvm', '-cpu', 'host']
 
-   if g_params.type == 'shellcmd':
+    if g_params.type == 'shellcmd':
 
-      raw_print(
-         f"Running the VM with shell command '{g_params.name}'..."
-      )
+        raw_print(
+            f"Running the VM with shell command '{g_params.name}'..."
+        )
 
-   elif g_params.type == 'selftest':
+    elif g_params.type == 'selftest':
 
-      raw_print(f"Running the VM with selftest '{g_params.name}'...")
+        raw_print(f"Running the VM with selftest '{g_params.name}'...")
 
-   else:
-      sys.exit(Fail.invalid_args.value)
+    else:
+        sys.exit(Fail.invalid_args.value)
 
-   if VERBOSE:
-      raw_print(" ".join(args))
+    if VERBOSE:
+        raw_print(" ".join(args))
 
-   raw_print('-' * 80)
-   raw_print("")
+    raw_print('-' * 80)
+    raw_print("")
 
-   # Run the QEMU process by using a PIPE for its stdout
-   p = subprocess.Popen(args,
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.PIPE,
-                        bufsize=0)
-   set_once_qemu_process(p)
+    # Run the QEMU process by using a PIPE for its stdout
+    p = subprocess.Popen(args,
+                         stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE,
+                         bufsize=0)
+    set_once_qemu_process(p)
 
-   # Make the `stdout` file descriptor non-blocking
-   fh_set_blocking_mode(g_process.stdout, False)
+    # Make the `stdout` file descriptor non-blocking
+    fh_set_blocking_mode(g_process.stdout, False)
 
-   read_anything = False
-   first_output = True
-   boot_time = time.time()
-   checkpoint_time = boot_time
-   incomplete_line = ''
+    read_anything = False
+    first_output = True
+    boot_time = time.time()
+    checkpoint_time = boot_time
+    incomplete_line = ''
 
-   while True:
+    while True:
 
-      text = g_process.stdout.read()
+        text = g_process.stdout.read()
 
-      # In python 3, read() will return None when there's nothing to read on
-      # a non-blocking stream. On python 2 instead, it used to throw an IOError
-      # and return None only in case of EOF. Now, apprently, there's no way to
-      # detect the EOF case. Therefore, g_process.poll() is used. It returns
-      # process' exit-code if the process terminated, otherwise None.
-      if not text:
+        # In python 3, read() will return None when there's nothing to read on
+        # a non-blocking stream. On python 2 instead, it used to throw an
+        # IOError and return None only in case of EOF. Now, apprently, there's
+        # no way to detect the EOF case. Therefore, g_process.poll() is used. It
+        # returns process' exit-code if the process terminated, otherwise None.
+        if not text:
 
-         if g_process.poll() is not None:
+            if g_process.poll() is not None:
 
-            if incomplete_line:
-               process_line(incomplete_line)
+                if incomplete_line:
+                    process_line(incomplete_line)
 
-            break # The process exited, we have to stop reading
+                break # The process exited, we have to stop reading
 
-         if not read_anything:
+            if not read_anything:
+                time.sleep(0.1)
+                continue
+
+            if not g_shell_cmdline_found:
+                if incomplete_line.find(TILCK_SHELL_STR) != -1:
+                    if incomplete_line.endswith(':/# '):
+                        handle_tilck_shell_str()
+
+            curr_time = time.time()
+            e = curr_time - checkpoint_time
+
+            if e >= 1.0:
+                msg_print(f"WARNING: got nothing in {e:.2f} sec")
+                checkpoint_time = curr_time
+
+
             time.sleep(0.1)
             continue
 
-         if not g_shell_cmdline_found:
-            if incomplete_line.find(TILCK_SHELL_STR) != -1:
-               if incomplete_line.endswith(':/# '):
-                  handle_tilck_shell_str()
+        # We got some text to process...
+        if not read_anything:
+            elapsed = time.time() - checkpoint_time
+            read_anything = True
+            msg_print(f"First output after {elapsed:.2f} s")
 
-         curr_time = time.time()
-         e = curr_time - checkpoint_time
+        checkpoint_time = time.time()
+        text = incomplete_line + text.decode('latin-1')
+        incomplete_line = process_text(text, first_output)
 
-         if e >= 1.0:
-            msg_print(f"WARNING: got nothing in {e:.2f} sec")
-            checkpoint_time = curr_time
+        if read_anything:
+            first_output = False
 
-
-         time.sleep(0.1)
-         continue
-
-      # We got some text to process...
-      if not read_anything:
-         elapsed = time.time() - checkpoint_time
-         read_anything = True
-         msg_print(f"First output after {elapsed:.2f} s")
-
-      checkpoint_time = time.time()
-      text = incomplete_line + text.decode('latin-1')
-      incomplete_line = process_text(text, first_output)
-
-      if read_anything:
-         first_output = False
-
-   raw_print('-' * 80)
+    raw_print('-' * 80)
 
 def generate_coverage_if_enabled():
 
-   if not DUMP_COV or not REPORT_COV:
-      return # Just do nothing
+    if not DUMP_COV or not REPORT_COV:
+        return # Just do nothing
 
-   if not run_gen_coverage_report_tool(GEN_KCOV_REPORT):
-      sys.exit(Fail.gcov_error.value)
+    if not run_gen_coverage_report_tool(GEN_KCOV_REPORT):
+        sys.exit(Fail.gcov_error.value)
 
 def arg_type_timeout(s):
 
-   try:
+    try:
 
-      value = int(s)
+        value = int(s)
 
-      if value <= 0:
-         raise TypeError()
+        if value <= 0:
+            raise TypeError()
 
-   except:
+    except:
 
-      raise argparse.ArgumentTypeError("expected a positive integer")
+        raise argparse.ArgumentTypeError("expected a positive integer")
 
-   return value
+    return value
 
 ###############################################################################
 
 def main():
 
-   global g_params
-   set_runner_name("single test runner")
+    global g_params
+    set_runner_name("single test runner")
 
-   parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser()
 
-   parser.add_argument(
-      'test_type',
-      choices=['selftest', 'shellcmd'],
-      help='type of the test'
-   )
+    parser.add_argument(
+        'test_type',
+        choices=['selftest', 'shellcmd'],
+        help='type of the test'
+    )
 
-   parser.add_argument(
-      'test_name',
-      type=str,
-      help='name of the test to run'
-   )
+    parser.add_argument(
+        'test_name',
+        type=str,
+        help='name of the test to run'
+    )
 
-   parser.add_argument(
-      'timeout',
-      type=arg_type_timeout,
-      help='max test run time before timeout (seconds)'
-   )
+    parser.add_argument(
+        'timeout',
+        type=arg_type_timeout,
+        help='max test run time before timeout (seconds)'
+    )
 
-   parser.add_argument(
-      'qemu_kvm_version',
-      nargs="?",
-      help=argparse.SUPPRESS
-   )
+    parser.add_argument(
+        'qemu_kvm_version',
+        nargs="?",
+        help=argparse.SUPPRESS
+    )
 
-   try:
-      args = parser.parse_args()
-   except SystemExit:
-      sys.exit(Fail.invalid_args.value)
+    try:
+        args = parser.parse_args()
+    except SystemExit:
+        sys.exit(Fail.invalid_args.value)
 
-   check_cmake_config(CMAKE_CONFIG)
-   g_params = TestParamsType(args.test_type, args.test_name, args.timeout)
+    check_cmake_config(CMAKE_CONFIG)
+    g_params = TestParamsType(args.test_type, args.test_name, args.timeout)
 
-   if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
-      unrunnable_build_graceful_exit()
+    if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
+        unrunnable_build_graceful_exit()
 
-   if ARCH in ['i386', 'x86_64']:
+    if ARCH in ['i386', 'x86_64']:
 
-      if args.qemu_kvm_version:
-         set_qemu_kvm_version(args.qemu_kvm_version)
+        if args.qemu_kvm_version:
+            set_qemu_kvm_version(args.qemu_kvm_version)
 
-      detect_kvm(QEMU_BIN)
+        detect_kvm(QEMU_BIN)
 
-   thread = threading.Thread(target=run_the_vm)
-   thread.start()
+    thread = threading.Thread(target=run_the_vm)
+    thread.start()
 
-   try:
-      thread.join(g_params.timeout)
-   except KeyboardInterrupt:
-      msg_print("KeyboardInterrupt")
-      sys.exit(Fail.user_interruption.value)
+    try:
+        thread.join(g_params.timeout)
+    except KeyboardInterrupt:
+        msg_print("KeyboardInterrupt")
+        sys.exit(Fail.user_interruption.value)
 
-   if thread.is_alive():
+    if thread.is_alive():
 
-      # If we get here, after `g_params.timeout`, the test is still running
+        # If we get here, after `g_params.timeout`, the test is still running
 
-      if g_dumping_gcda_files:
-         # If we're just dumping the GCDA file, wait a little more
-         thread.join(30)
+        if g_dumping_gcda_files:
+            # If we're just dumping the GCDA file, wait a little more
+            thread.join(30)
 
-      if thread.is_alive():
-         # We have to fail with timeout
-         set_once_fail_reason(Fail.timeout)
-         print_timeout_kill_vm_msg(g_params.timeout)
-         g_process.send_signal(signal.SIGINT)
-         thread.join()
+        if thread.is_alive():
+            # We have to fail with timeout
+            set_once_fail_reason(Fail.timeout)
+            print_timeout_kill_vm_msg(g_params.timeout)
+            g_process.send_signal(signal.SIGINT)
+            thread.join()
 
-   if g_gcda_file:
-      write_gcda_file_wrapper()
+    if g_gcda_file:
+        write_gcda_file_wrapper()
 
-   if g_output.find("KERNEL PANIC") != -1:
-      set_once_fail_reason(Fail.panic)
+    if g_output.find("KERNEL PANIC") != -1:
+        set_once_fail_reason(Fail.panic)
 
-   if no_failures() and g_shell_exit_code != 0:
+    if no_failures() and g_shell_exit_code != 0:
 
-      if g_shell_exit_code is not None:
-         msg_print(f"Shell exited with code {g_shell_exit_code}.")
-         set_once_fail_reason(Fail.shell_no_zero_exit)
-      else:
-         msg_print("UNKNOWN shell exit code")
-         set_once_fail_reason(Fail.shell_unknown_exit_code)
+        if g_shell_exit_code is not None:
+            msg_print(f"Shell exited with code {g_shell_exit_code}.")
+            set_once_fail_reason(Fail.shell_no_zero_exit)
+        else:
+            msg_print("UNKNOWN shell exit code")
+            set_once_fail_reason(Fail.shell_unknown_exit_code)
 
-   if no_failures():
-      generate_coverage_if_enabled()
+    if no_failures():
+        generate_coverage_if_enabled()
 
-   sys.exit(get_fail_reason().value)
+    sys.exit(get_fail_reason().value)
 
 ###############################
 if __name__ == '__main__':
-   main()
+    main()
