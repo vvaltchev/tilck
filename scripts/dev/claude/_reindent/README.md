@@ -86,10 +86,11 @@ revision (HEAD by default):
   comments by their words.
 
 Allowed on top: a backslash-newline, a string literal split into
-adjacent literals (in C and Python), and braces around the one simple statement an
-`if`/`for`/`while` controls (a condition wrapped over lines needs them).
-Braces around anything else, more than one statement or an `if` that an
-`else` may follow, could change the code and do not pass.
+adjacent literals (in C and Python), and braces around the one simple
+statement an `if`/`for`/`while` controls (a condition wrapped over
+lines needs them). Braces around anything else, more than one
+statement or an `if` that an `else` may follow, could change the code
+and do not pass.
 
 ## check
 
