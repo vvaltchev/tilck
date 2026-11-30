@@ -1,0 +1,142 @@
+# Commits that changed only the layout of the code, for `git blame` to
+# look past: a line they touched is blamed on the commit before them.
+#
+# GitHub's blame view reads this file. For git itself:
+#
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+#
+# The move from 3-space to 4-space indentation, planned in
+# docs/plans/indent-4-spaces.md: whitespace only, with the few additions
+# its verifier allows (a split string literal, a continuation backslash,
+# braces around one statement whose condition was wrapped).
+
+beff2d46e9f8e8dc23304cf933ddd993933cecdc # [style] 4 spaces: kmalloc.c, fs_syscalls.c, fb_console.c, signal.c, process.c
+f71b38bf4cf82237f84f22df5c2e394430a819fd # [style] Whitespace: two of the conversion trial's long-line fixes
+d5d94f100140e5232774a6521884ad8e08b7dee8 # [style] 4 spaces: 9 files in boot/
+c38b8d21ec5317d39f372c3cc9f6c84e7805ee8e # [style] 4 spaces: 9 files in boot/
+b5d61c920c06c9251f305db18b084dfd45987c59 # [style] 4 spaces: 9 files in boot/legacy/stage3/
+cb377a43163d0447691a7d447df0d617dac0ab36 # [style] 4 spaces: 6 files in common/
+8f3010896a60125bdbcb650efe785190215f4e98 # [style] 4 spaces: common/string_util.c
+3fbcd0321cfc9d86924e31cc12989fca24625db2 # [style] 4 spaces: 11 files in config/, other/
+702c70ba06d87b0d4be8fb31bfa790f3bb5fd554 # [style] 4 spaces: 11 files in include/tilck/
+2e80e56f33b005c3ee47477f029f99f76d9e41a8 # [style] 4 spaces: 22 files in include/tilck/common/
+11fdd2f9615e6df30c86573f9505e15e4cf707fc # [style] 4 spaces: 29 files in include/tilck/
+237622490b738bd93c133fbb0259db32272b3511 # [style] 4 spaces: 20 files in include/tilck/kernel/
+78ea109ec503e0ae76861677048dd6401e7c2c66 # [style] 4 spaces: 24 files in include/tilck/
+bc5f8d740d8e2d894a8b01e9c0c48c80fa5e6fde # [style] 4 spaces: include/tilck/mods/tracing.h
+e885982211abd416226eb94df6a5760fde232065 # [style] 4 spaces: 9 files in kernel/arch/generic_x86/
+fe9ba6e2b35cd1e392b43c6d9bbcc917469da119 # [style] 4 spaces: 5 files in kernel/arch/generic_x86/
+980d7d0c02b679669655118d80c03d6c00450729 # [style] 4 spaces: 4 files in kernel/arch/i386/
+e1f13ed9b820a1a47ad9c6766e66ee17f119e88a # [style] 4 spaces: 9 files in kernel/arch/
+65c2270dc9b8b367995dcabb8580884e5a859165 # [style] 4 spaces: 8 files in kernel/arch/riscv/
+119c67c0d8b6dd3bac97abd940ca62a46e52144c # [style] 4 spaces: 4 files in kernel/arch/riscv/
+bde45d4d60d33568e75e99877e1edc0e81ff75e1 # [style] 4 spaces: 18 files in kernel/
+240179e55e62bb64e58d18bf4684a391b5d76d38 # [style] 4 spaces: 5 files in kernel/
+d30eda8b172eebaa0ecc30c29c59f4c500e66cdc # [style] 4 spaces: kernel: elf.c, execve.c
+fd66474f91c8db2fb99bfaa828ff062160ebe6db # [style] 4 spaces: kernel: exit.c, fork.c, fs/devfs.c
+ec702741fa7cafe606c922573d309e55b5f66f47 # [style] 4 spaces: 10 files in kernel/fs/
+e9e2c33cf9a35d917e1f81ed997a855ba0ca9783 # [style] 4 spaces: 9 files in kernel/fs/
+9bcdfcc155dd99b460e3ce7cf28c10064a16e7e7 # [style] 4 spaces: 9 files in kernel/
+d8986847ea94b66835e9f504a371f57d69246409 # [style] 4 spaces: 7 files in kernel/
+a525cf7db7b7db9a022b8dcd0d8140d2e62a3c00 # [style] 4 spaces: 4 files in kernel/
+efd47ec0cf1927ed1514c7134b4b25e35b5fdb9b # [style] 4 spaces: 4 files in kernel/
+b8acb9e73b436412162d2c27bda5f4536643448c # [style] 4 spaces: 5 files in kernel/
+4b847b677f6e27a0f10b37445d8e5b9664ee8619 # [style] 4 spaces: kernel/sched.c
+e4876a18e8bbe0afc213130762279ca554a085a9 # [style] 4 spaces: 4 files in kernel/
+a3922549e43e1952004a8fd13e6d168af196d4ff # [style] 4 spaces: 5 files in kernel/
+a52227ead2269a2fff93117bbc7d86b02dc2bf0e # [style] 4 spaces: 4 files in kernel/tty/
+5acba8d46b76e54da858bfb2a945037a1988e3b2 # [style] 4 spaces: 5 files in kernel/
+02da2561388720464622186a81b14c99a7af3b72 # [style] 4 spaces: 5 files in kernel/vfs/
+91f4ffb8929090bb1a2433ddf57f8b6bddc4b020 # [style] 4 spaces: 6 files in kernel/
+ea1b9449409e00314465ee898d07fa7c46b8ab76 # [style] 4 spaces: 5 files in modules/acpi/
+d734bf51bd3207bc64d194383ef090676d0221a2 # [style] 4 spaces: 7 files in modules/
+bd16e440c76b8dfa723847e2b785dd17321f07a4 # [style] 4 spaces: 6 files in modules/console/
+a276ae5efc054f9b3a2005095ed24631c35f9d44 # [style] 4 spaces: 4 files in modules/
+482c625c2fa97bf65303f0210684a22d2b2ee28f # [style] 4 spaces: modules: debugpanel/dp_debugger.c, e1000/e1000.c
+09abaabb71c30574ebc819f85df4ee34d9234c06 # [style] 4 spaces: 8 files in modules/
+48753c0ceda62e9198df8a32f60fc177aad6cf05 # [style] 4 spaces: 4 files in modules/
+f153d23d56ee37e836ff604677465948973c2c48 # [style] 4 spaces: 4 files in modules/pci/generic_x86/
+36d51b213f2d60f3b5ea31b4bf57d4b513305385 # [style] 4 spaces: modules/pci/generic_x86/pci_vendors.c.h
+dc352cfd5b2375d8101c336b29060a47f945f638 # [style] 4 spaces: 6 files in modules/
+0fc289d4742f931e1656041a2bab7ec495f3b1bc # [style] 4 spaces: 10 files in modules/
+34f1c7d3460f9fdd104012762bcab8cf79bbccf5 # [style] 4 spaces: 5 files in modules/sysfs/
+2e932db1ae11071d6b8577b9352dabfbd7b688f7 # [style] 4 spaces: 6 files in modules/
+f2b43cb9ad0d78dabae3793f77fd21c33494fc50 # [style] 4 spaces: modules/tracing: tracing.c, tracing_cmd.c
+07cac3f5f9403d7d03bf3aa24f0f59360ae06502 # [style] 4 spaces: modules/tracing/tracing_metadata.c
+cb49b342cade1dd0102a3e7510ee28b3b6f65fde # [style] 4 spaces: modules/tracing/tracing_types.c
+348886a2b126686070235b527657434391960fe3 # [style] 4 spaces: 3 files in scripts/build_apps/
+bb839842cbf2c47dface9f5b8fcd5df650b3b7b7 # [style] 4 spaces: scripts/build_apps/mbrhack.c
+a78600bfa3c2580b537d8b734c48dbe09fb1d646 # [style] 4 spaces: scripts/build_apps/pnm2text.c
+c659873d1fbe5da5b2365b71ef81fb0d0157e958 # [style] 4 spaces: 9 files in tests/self/
+b1adbe3c2f79eb6f9efb54e7001c3b32ae3a67ec # [style] 4 spaces: 7 files in tests/self/
+b594daea587e0929b8e3c3c324204dbe3d303812 # [style] 4 spaces: 7 files in tests/
+cdaf9d8315295a1cdbd8b5a35aba05aeef7f9913 # [style] 4 spaces: tests/system: test_fs2.c, test_fs_perf.c, test_misc.c
+bf4d0b2c5acb07c2bd4ad76d7e9d0a5ea34cd3f5 # [style] 4 spaces: tests/system: test_mm.c, test_null.c, test_pipe.c
+818ef1bea5ea8a54228f8beddea6a15a7366b494 # [style] 4 spaces: tests/system: test_poll.c, test_select.c
+64d1d31b87fa0eb27d470c415507efb9d91e5bdd # [style] 4 spaces: tests/system/test_signals.c
+afcd43725f3265fbf0c0b4432c3926fbf30bfd52 # [style] 4 spaces: 4 files in tests/
+86c891cab268a501234aee585186bc93264b13a5 # [style] 4 spaces: 3 files in tests/unit/
+a15639f09a0441d48315e66fde665beeb8958b96 # [style] 4 spaces: 6 files in tests/unit/
+718fb67c0309b74f449c4eccb374ea98d4eed96d # [style] 4 spaces: tests/unit: kmalloc_test.cpp, list_test.cpp
+25afe8d0d6f10c7549057538886d0380561eadb0 # [style] 4 spaces: 7 files in tests/unit/
+7ebfbb9acaeb1e4aab352885969ab8930b64e275 # [style] 4 spaces: tests/unit/ringbuf_test.cpp
+a53a4952c881580f3159637a3133d2d0fb16f3c3 # [style] 4 spaces: 5 files in tests/unit/
+97cb4272670976ed22f1604c2e1edad9bff522fc # [style] 4 spaces: 5 files in tests/unit/
+408fbe406bc49ea62abb66d5d9ad1f56d5ea3046 # [style] 4 spaces: 5 files in tests/unit/
+d02b923667c2bde504307919b168bc6642c40f73 # [style] 4 spaces: 4 files in tools/coverage-viewer/
+00a363c840c87c162ba66834285dec0d67803f9d # [style] 4 spaces: 9 files in tools/coverage-viewer/
+77016016bbb4a12a448a45aadaf04a60e3aef48c # [style] 4 spaces: 9 files in userapps/
+807efccaec513f241520eb89bec63258b81690c9 # [style] 4 spaces: 9 files in userapps/
+bcf9547242c88ab3351d16a471e8a400beaa1623 # [style] 4 spaces: 7 files in userapps/dp/
+461e89a99a939bcc89d2d4e2f89a2004c7973e52 # [style] 4 spaces: 4 files in userapps/
+c2f624b03fe4f6c23f2a3280a540d88436a4528d # [style] 4 spaces: userapps: play.c, termtest.c, tracer/main.c
+4717764877f049075409a0cd0a918aa04d9b32ba # [style] 4 spaces: userapps/tracer/screen_tracing.c
+8b9ccc309cccba789ec2788ec62e0be38cb3d977 # [style] 4 spaces: userapps/tracer/test_inject.c
+e8af7751b17e17bb3bee9451bfe4cb99bdf4cf0f # [style] 4 spaces: userapps/tracer/test_live.c
+917b364e648556ec58902b4171ba0b13cc087697 # [style] 4 spaces: userapps/tracer: tr_dump.c, tr_dump_ioctl.c, tr_meta.c
+31b29675c68dc380448ed11aa132999e06f29911 # [style] 4 spaces: userapps/tracer/tr_render.c
+2af9116ab4d8cfbb32fe0ce92a8969d43ac2d92d # [style] 4 spaces: 11 files in other/
+f1591ec272f6bc082278c537d4df43f5a6187d10 # [style] 4 spaces: 8 files in scripts/
+3e9d2377ba49c688b56710149ec4919cc712b226 # [style] 4 spaces: 3 files in scripts/dev/claude/_reindent/
+9334ec77c2fa6e59ddfd08872aac4c15a81c6f9c # [style] 4 spaces: 3 files in scripts/dev/claude/
+ef26ada8e0854b506058f510d85f969efada4bb8 # [style] 4 spaces: scripts/dev/claude/_style_check/__main__.py
+62d4f239b0284765df7d59d0512ee78bdfc2836d # [style] 4 spaces: 4 files in scripts/dev/claude/_style_check/
+8c702777439436731893b2e6bee4ca3b966a421a # [style] 4 spaces: 6 files in scripts/dev/claude/_style_check/
+03828cce322176b745f9b7e699b2de09d99d2704 # [style] 4 spaces: 7 files in scripts/dev/claude/_style_check/
+fa4451ecafcc6939f778a76ace9ec9fb436ff020 # [style] 4 spaces: 10 files in scripts/dev/claude/_style_check/rules/
+5d8a2cf11a848f7c0a9d506fe59178fa464661cc # [style] 4 spaces: 9 files in scripts/dev/claude/_style_check/rules/
+9dd39e60c4d453d4f1120c459c1121fc06516d9e # [style] 4 spaces: 6 files in scripts/dev/claude/_style_check/rules/
+a3027dbbc3a01c98205376ef7cd6e0673e19801e # [style] 4 spaces: 7 files in scripts/dev/claude/_style_check/rules/
+e504fc4c0f18fa52851bc2d61dcd03555c2b9846 # [style] 4 spaces: 9 files in scripts/dev/claude/_style_check/rules/
+28f084d1b1fb62865abc6f17cdd1709b68520835 # [style] 4 spaces: 7 files in scripts/dev/claude/_style_check/rules/
+0d5acef78df7e1ed00a0094c8696f8a979c4f61f # [style] 4 spaces: 6 files in scripts/dev/claude/_style_check/rules/
+7ea3036217a84994cad5330438bc90421564306a # [style] 4 spaces: 12 files in scripts/dev/claude/_style_check/
+e53211746945d19a1626391468914dab490aa004 # [style] 4 spaces: scripts/dev/claude/_style_check/tests/test_py_rules.py
+ca3957d339b7c0048a1e680494b73fc9f14e87f2 # [style] 4 spaces: scripts/dev/claude/_style_check/tests/test_rules.py
+098ee2701363e190aad6baa211d10aa7c7ce7972 # [style] 4 spaces: 5 files in scripts/dev/
+dd4dbcbd5a657751530f60b86438762d08432d4d # [style] 4 spaces: 13 files in tests/
+19ec2985967db421c049e2a3a1771ff3b40567c7 # [style] 4 spaces: tests/runners/run_all_tests
+dea016601fede7991c761915636c52322106602a # [style] 4 spaces: tests/runners: run_interactive_test, run_unit_test
+ad97313a61b6d25d22259026c51f0fd1a9d435da # [style] 4 spaces: tests/runners/single_test_run
+68ff669cf8a4eafef9f577b572089a7c56e784d2 # [style] 4 spaces: 4 files in scripts/
+2d242bb643a1cf2be08973f9c2744e24ba58e1b7 # [style] 4 spaces: 12 files in scripts/
+4c58c8269baf87fd5fd1e585f28ccdd3b12a0a20 # [style] 4 spaces: 13 files in scripts/
+42cc8227f6ac43a67069b2d06c997626116d15e4 # [style] 4 spaces: 15 files in scripts/
+4eac465d75a36e1721349ac809dfd4b96391c98b # [style] 4 spaces: sysroot: etc/start, usr/bin/vim
+27b71bfdbdabe6f7025c96fa4b81d864ba87637e # [style] 4 spaces: 4 files in tests/
+a10ec6c197db1dfede4dff84e820598c29869596 # [style] 4 spaces: CMakeLists.txt
+e2eb243a782343f4ed7e4329b4966dac92cf73d0 # [style] 4 spaces: 3 files in boot/
+7c0f5d28857382f6a07bb952fcb2f695ff210d6f # [style] 4 spaces: 6 files in kernel/
+2494be076c7d28cc58691630711eb932b14c44d0 # [style] 4 spaces: modules: acpi/acpi.cmake, fb/fb.cmake
+2ecf80e6ac701edf186766b007697e677b4fe652 # [style] 4 spaces: 10 files in other/
+b770fccd9e7e3046f6e9f1d3c22a2d45cdfd4ad6 # [style] 4 spaces: other/cmake/wrapped_syms.cmake
+0898eadb9bc5714a6c81bb6f5fb7e44a940739a7 # [style] 4 spaces: scripts/build_apps/CMakeLists.txt
+64b47cf9a65825716f04d537553fbdc3e2c465f1 # [style] 4 spaces: tests/unit/CMakeLists.txt
+43e59e9a572d8916562c5ed4d8ef13f47538b16f # [style] 4 spaces: tools/coverage-viewer/CMakeLists.txt
+8ddd3eb24e56a2e1694cb3dce71db8e4a24a50c7 # [style] 4 spaces: userapps: CMakeLists.txt, extra/CMakeLists.txt
+4ad9ddecf14c63ff6162a88a7c3e1f5451ce825d # [style] 4 spaces: 7 files in boot/
+0dba76b98054f189f0d7e20e0f86c2438b42e806 # [style] 4 spaces: 20 files in kernel/arch/
+d9ade15d1400db8c96e3a9ac53e4f106a6e157d1 # [style] 4 spaces: kernel/arch/x86_64: misc.S, start.S, user_copy.S
+62273b9c0c6f9f84c97911f0509d30afecad215d # [style] 4 spaces: userapps/devshell: i386.S, riscv64.S, x86_64.S
+19aa153f8243948ff873e61d54a06e8e4c5bb336 # [style] 4 spaces: userapps/extra/README.md
+54e18758f12db09c9db763f8873931bfdfe7c50e # [style] 4 spaces: what the shell and CMake commits missed

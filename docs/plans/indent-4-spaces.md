@@ -383,3 +383,37 @@ samples are left as they are.
 From here, every file not yet converted fails `style_check check`
 until its Phase 1 commit converts it.
 
+
+**Phase 1: done, without agents.** The trial showed that what the
+conversion leaves is mostly judgment (which wrap, which compact form,
+when a line belongs in the follow-ups), so it was done in one hand
+rather than eight. 130 commits of whole files:
+
+- C and C++, 83 commits (496 files), after the trial's two: `reindent
+  fit` for 475 comment lines; 189 code lines by hand, with CLAUDE.md's
+  `cols_80` ladder; braces around one `continue` whose condition had
+  to wrap (`kernel/arch/generic_x86/mmap.c`), blank lines after the
+  headers the conversion made longer than their body's first line.
+  Compared with width 3, style_check finds nothing new over the 587
+  files but the follow-ups. Built for i386, riscv64 and x86_64; the
+  gtests pass.
+- Python, 23 commits (133 files): adjacent string literals re-split
+  (a scratch script, checked by `verify`), the rest by hand. The test
+  runners print the same; style_check's and reindent's tests pass.
+- Shell (50 files), CMake (31), assembly and linker scripts (33), one
+  Markdown file: 22 commits. i386, riscv64 and x86_64 build;
+  `build_toolchain` prints the same.
+
+The converter and its verifier learned on the way (each with a test):
+assembly headers, pylint pragmas only in comments, Python, shell and
+assembly comments reflowed over lines, CMake compared by its tokens,
+CMake arguments hanging after a first one (by at most two levels, from
+the line they continue), quotes inside a `$(...)` in a string, and
+braces around one statement. Two of those bugs had left five shell and
+CMake files partly or wholly at width 3; 54e18758 converts them.
+
+What only other words can fix is in `indent-4-spaces-followups.md`
+(36 rows), among them `scripts/adv/build_all_musl_toolchains`, broken
+before the conversion (a here-document that never ends).
+
+**Phase 2.** `.git-blame-ignore-revs` lists the 130 commits.
