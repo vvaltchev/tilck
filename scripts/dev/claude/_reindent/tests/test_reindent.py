@@ -81,6 +81,10 @@ class TestScript(unittest.TestCase):
             'opt(X\n    TYPE  BOOL\n    HELP  "a"\n          "b")\n'
         )
 
+    def test_arguments_too_deep_to_hang(self):
+        text = 'string(CONCAT m "a"\n' + ' ' * 12 + '"b")\n'
+        self.assertEqual(self.convert(text), text)
+
     def test_arguments_aligned_under_the_first_one(self):
         text = 'if (1)\n   file(GLOB x\n        "y")\nendif()\n'
         self.assertEqual(

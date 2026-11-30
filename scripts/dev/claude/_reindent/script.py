@@ -82,13 +82,16 @@ class Converter:
         self.warn(i, f'indent {old} is not a multiple of {self.old}')
         return old
 
-    def hanging(self, i: int, ref: int) -> int:
+    # Hanging from line `ref` by a whole number of levels, at most `most`
+    # of them: rescaled; anything else moves with `ref`.
+    def hanging(self, i: int, ref: int, most: int = 0) -> int:
 
         old = self.old_ind[i]
         off = old - self.old_ind[ref]
+        levels = off // self.old
 
-        if off > 0 and off % self.old == 0:
-            return self.new_ind[ref] + off // self.old * self.new
+        if off > 0 and off % self.old == 0 and (not most or levels <= most):
+            return self.new_ind[ref] + levels * self.new
 
         return old + self.delta(ref)
 
@@ -214,7 +217,8 @@ class Converter:
             elif under is not None:
                 self.new_ind[i] = old + self.delta(under)
             else:
-                self.new_ind[i] = self.hanging(i, opener)
+                # Deeper than two levels, it was meant to align.
+                self.new_ind[i] = self.hanging(i, opener, most=2)
 
             return
 
