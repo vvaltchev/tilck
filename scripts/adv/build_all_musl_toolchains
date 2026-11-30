@@ -207,34 +207,34 @@ if ! [[ "$SKIP_BUILD_CHECK" == 1 ]]; then
 int main() { printf("hello\n"); }
 EOF
 
-   cat <<EOF > hello2.cpp
+    cat <<EOF > hello2.cpp
 #include <iostream>
 int main() { std::cout << "hello\n"; }
 EOF
 
-   echo -n "Check CC: "
-   $CC hello1.c -o hello1
-   if ldd ./hello1 2>&1 | grep "not a dynamic executable" &> /dev/null; then
-      echo "[ OK ]"
-   else
-      echo "[FAIL]"
-      exit 1
-   fi
+    echo -n "Check CC: "
+    $CC hello1.c -o hello1
+    if ldd ./hello1 2>&1 | grep "not a dynamic executable" &> /dev/null; then
+        echo "[ OK ]"
+    else
+        echo "[FAIL]"
+        exit 1
+    fi
 
-   echo -n "Check CXX: "
-   $CXX hello2.cpp -o hello2
-   if ldd ./hello2 2>&1 | grep "not a dynamic executable" &> /dev/null; then
-      echo "[ OK ]"
-   else
-      echo "[FAIL]"
-      exit 1
-   fi
+    echo -n "Check CXX: "
+    $CXX hello2.cpp -o hello2
+    if ldd ./hello2 2>&1 | grep "not a dynamic executable" &> /dev/null; then
+        echo "[ OK ]"
+    else
+        echo "[FAIL]"
+        exit 1
+    fi
 
-   echo
-   echo
+    echo
+    echo
 
-   popd &> /dev/null
-   rm -rf /tmp/build-toolchains-tests
+    popd &> /dev/null
+    rm -rf /tmp/build-toolchains-tests
 fi
 
 set -e
@@ -244,39 +244,39 @@ count=$(ls | wc -l)
 
 for x in *; do
 
-   echo "Config: $x [$i/$count]"
-   echo "--------------------------------------------------------------------"
-   cat "$x";
-   echo "--------------------------------------------------------------------"
+    echo "Config: $x [$i/$count]"
+    echo "--------------------------------------------------------------------"
+    cat "$x";
+    echo "--------------------------------------------------------------------"
 
-   echo "Copy config file into $musl"
-   cp "$x" "$musl/config.mak"
+    echo "Copy config file into $musl"
+    cp "$x" "$musl/config.mak"
 
-   pushd "$musl" &> /dev/null
+    pushd "$musl" &> /dev/null
 
-   echo "Clean"
-   make clean &> /dev/null
-   rm -f build.log
-   rm -f install.log
-   rm -rf output
+    echo "Clean"
+    make clean &> /dev/null
+    rm -f build.log
+    rm -f install.log
+    rm -rf output
 
-   echo "Build with make -j $par"
-   time make -j $par &> build.log
+    echo "Build with make -j $par"
+    time make -j $par &> build.log
 
-   echo "Install"
-   time make install &> install.log
+    echo "Install"
+    time make install &> install.log
 
-   echo "Package the toolchain bundle"
-   $package -d "$bundles" "$(realpath ./output)"
+    echo "Package the toolchain bundle"
+    $package -d "$bundles" "$(realpath ./output)"
 
-   echo "Done."
-   echo "--------------------------------------------------------------------"
-   popd &> /dev/null
-   echo
-   echo
-   echo
+    echo "Done."
+    echo "--------------------------------------------------------------------"
+    popd &> /dev/null
+    echo
+    echo
+    echo
 
-   i=$((i+1))
+    i=$((i+1))
 done
 popd &> /dev/null
 
