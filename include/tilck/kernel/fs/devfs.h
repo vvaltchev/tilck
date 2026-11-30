@@ -13,44 +13,44 @@ typedef void (*func_destroy_per_handle_extra)(int minor, void *extra);
 
 struct devfs_file_info {
 
-   const struct file_ops *fops;
-   u16 spec_flags;
+    const struct file_ops *fops;
+    u16 spec_flags;
 
-   func_create_per_handle_extra create_extra;
-   func_on_dup_per_handle_extra on_dup_extra;
-   func_destroy_per_handle_extra destroy_extra;
+    func_create_per_handle_extra create_extra;
+    func_on_dup_per_handle_extra on_dup_extra;
+    func_destroy_per_handle_extra destroy_extra;
 };
 
 struct devfs_file {
 
-   enum vfs_entry_type type;     /* Must be FIRST, because of devfs_dir */
+    enum vfs_entry_type type;     /* Must be FIRST, because of devfs_dir */
 
-   struct list_node dir_node;
-   struct devfs_file_info nfo;
+    struct list_node dir_node;
+    struct devfs_file_info nfo;
 
-   u16 dev_major;
-   u16 dev_minor;
-   const char *name;
-   tilck_ino_t inode;
+    u16 dev_major;
+    u16 dev_minor;
+    const char *name;
+    tilck_ino_t inode;
 };
 
 struct devfs_handle {
 
-   /* struct fs_handle_base */
-   FS_HANDLE_BASE_FIELDS
+    /* struct fs_handle_base */
+    FS_HANDLE_BASE_FIELDS
 
-   /* devfs-specific fields */
-   enum vfs_entry_type type;
+    /* devfs-specific fields */
+    enum vfs_entry_type type;
 
-   union {
+    union {
 
-      struct devfs_file *dpos;               /* valid only if type == VFS_DIR */
+        struct devfs_file *dpos;             /* valid only if type == VFS_DIR */
 
-      struct {
-         struct devfs_file *file;            /* valid only if type != VFS_DIR */
-         char extra[DEVFS_EXTRA_SIZE] ALIGNED_AT(sizeof(void *));
-      };
-   };
+        struct {
+            struct devfs_file *file;         /* valid only if type != VFS_DIR */
+            char extra[DEVFS_EXTRA_SIZE] ALIGNED_AT(sizeof(void *));
+        };
+    };
 
 };
 
@@ -63,9 +63,9 @@ typedef int
 
 struct driver_info {
 
-   u16 major;
-   const char *name;
-   func_create_device_file create_dev_file;
+    u16 major;
+    const char *name;
+    func_create_device_file create_dev_file;
 };
 
 

@@ -25,29 +25,29 @@
 #define MAX_TREE_HEIGHT       32
 
 struct bintree_node {
-   void *left_obj;   // pointer to the left container obj
-   void *right_obj;  // pointer to the right container obj
-   u16 height;
+    void *left_obj;   // pointer to the left container obj
+    void *right_obj;  // pointer to the right container obj
+    u16 height;
 };
 
 static inline void bintree_node_init(struct bintree_node *node)
 {
-   *node = (struct bintree_node) {
-      .left_obj = NULL,
-      .right_obj = NULL,
-      .height = 0,
-   };
+    *node = (struct bintree_node) {
+        .left_obj = NULL,
+        .right_obj = NULL,
+        .height = 0,
+    };
 }
 
 #include <tilck/common/norec.h>
 
 struct bintree_walk_ctx {
 
-   DECLARE_SHADOW_STACK(MAX_TREE_HEIGHT, 1)
-   long bintree_offset;
-   void *obj;
-   bool reverse;
-   bool next_called;
+    DECLARE_SHADOW_STACK(MAX_TREE_HEIGHT, 1)
+    long bintree_offset;
+    void *obj;
+    bool reverse;
+    bool next_called;
 };
 
 #undef STACK_VAR
@@ -135,13 +135,13 @@ bintree_remove_ptr_internal(void **root_obj_ref,
 
 
 #define bintree_insert(rootref, obj, cmpfun, struct_type, elem_name)  \
-   bintree_insert_internal((void **)(rootref), (void*)obj, cmpfun,    \
-                           OFFSET_OF(struct_type, elem_name))
+    bintree_insert_internal((void **)(rootref), (void*)obj, cmpfun,   \
+                            OFFSET_OF(struct_type, elem_name))
 
 #define bintree_insert_ptr(rootref, obj, struct_type, elem_name, field_name) \
-   bintree_insert_ptr_internal((void **)(rootref), (void*)obj,               \
-                               OFFSET_OF(struct_type, elem_name),            \
-                               OFFSET_OF(struct_type, field_name))
+    bintree_insert_ptr_internal((void **)(rootref), (void*)obj,              \
+                                OFFSET_OF(struct_type, elem_name),           \
+                                OFFSET_OF(struct_type, field_name))
 
 /*
  * Find the object with key `value` according to objval_cmpfun.
@@ -155,9 +155,9 @@ bintree_remove_ptr_internal(void **root_obj_ref,
  * treats `value` as a value, not as a pointer to a value and that's hard-coded.
  */
 #define bintree_find(root_obj, value, objval_cmpfun, struct_type, elem_name) \
-   bintree_find_internal((void*)(root_obj),                                  \
-                         (value), (objval_cmpfun),                           \
-                         OFFSET_OF(struct_type, elem_name))
+    bintree_find_internal((void*)(root_obj),                                 \
+                          (value), (objval_cmpfun),                          \
+                          OFFSET_OF(struct_type, elem_name))
 
 /*
  * Find the object with key `value`, where value is a pointer-sized integer.
@@ -165,44 +165,44 @@ bintree_remove_ptr_internal(void **root_obj_ref,
  * (`field_name`) of each obj to the given value.
  */
 #define bintree_find_ptr(root_obj, value, struct_type, elem_name, field_name) \
-   bintree_find_ptr_internal((void*)(root_obj),                               \
-                             TO_PTR(value),                                   \
-                             OFFSET_OF(struct_type, elem_name),               \
-                             OFFSET_OF(struct_type, field_name))
+    bintree_find_ptr_internal((void*)(root_obj),                              \
+                              TO_PTR(value),                                  \
+                              OFFSET_OF(struct_type, elem_name),              \
+                              OFFSET_OF(struct_type, field_name))
 
 #define bintree_remove(rootref, value, objval_cmpfun, struct_type, elem_name) \
-   bintree_remove_internal((void**)(rootref),                                 \
-                           (value), (objval_cmpfun),                          \
-                           OFFSET_OF(struct_type, elem_name))
+    bintree_remove_internal((void**)(rootref),                                \
+                            (value), (objval_cmpfun),                         \
+                            OFFSET_OF(struct_type, elem_name))
 
 #define bintree_remove_ptr(rootref, value, struct_type, elem_name, field_name) \
-   bintree_remove_ptr_internal((void**)(rootref),                              \
-                           (value),                                            \
-                           OFFSET_OF(struct_type, elem_name),                  \
-                           OFFSET_OF(struct_type, field_name))
+    bintree_remove_ptr_internal((void**)(rootref),                             \
+                            (value),                                           \
+                            OFFSET_OF(struct_type, elem_name),                 \
+                            OFFSET_OF(struct_type, field_name))
 
 #define bintree_in_order_visit(root_obj, cb, cb_arg, struct_type, elem_name) \
-   bintree_in_order_visit_internal((void *)(root_obj),                       \
-                                   (cb), (cb_arg),                           \
-                                   OFFSET_OF(struct_type, elem_name),        \
-                                   false)
+    bintree_in_order_visit_internal((void *)(root_obj),                      \
+                                    (cb), (cb_arg),                          \
+                                    OFFSET_OF(struct_type, elem_name),       \
+                                    false)
 
 #define bintree_in_rorder_visit(root_obj, cb, cb_arg, struct_type, elem_name) \
-   bintree_in_order_visit_internal((void *)(root_obj),                        \
-                                   (cb), (cb_arg),                            \
-                                   OFFSET_OF(struct_type, elem_name),         \
-                                   true)
+    bintree_in_order_visit_internal((void *)(root_obj),                       \
+                                    (cb), (cb_arg),                           \
+                                    OFFSET_OF(struct_type, elem_name),        \
+                                    true)
 
 #define bintree_get_first_obj(root_obj, struct_type, elem_name)       \
-   bintree_get_first_obj_internal((void *)(root_obj),                 \
-                                  OFFSET_OF(struct_type, elem_name))
+    bintree_get_first_obj_internal((void *)(root_obj),                \
+                                   OFFSET_OF(struct_type, elem_name))
 
 #define bintree_get_last_obj(root_obj, struct_type, elem_name)        \
-   bintree_get_last_obj_internal((void *)(root_obj),                  \
-                                 OFFSET_OF(struct_type, elem_name))
+    bintree_get_last_obj_internal((void *)(root_obj),                 \
+                                  OFFSET_OF(struct_type, elem_name))
 
-#define bintree_in_order_visit_start(ctx, obj, struct_type, elem_name, rev) \
-   bintree_in_order_visit_start_internal(ctx,                               \
-                                         (void*)(obj),                      \
-                                         OFFSET_OF(struct_type, elem_name), \
-                                         rev)
+#define bintree_in_order_visit_start(ctx, obj, struct_type, elem_name, rev)  \
+    bintree_in_order_visit_start_internal(ctx,                               \
+                                          (void*)(obj),                      \
+                                          OFFSET_OF(struct_type, elem_name), \
+                                          rev)

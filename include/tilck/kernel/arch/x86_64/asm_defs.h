@@ -5,13 +5,13 @@
 #include <tilck/common/arch/generic_x86/asm_consts.h>
 
 #if KERNEL_STACK_PAGES == 1
-   #define ASM_KERNEL_STACK_SZ      4096
+    #define ASM_KERNEL_STACK_SZ      4096
 #elif KERNEL_STACK_PAGES == 2
-   #define ASM_KERNEL_STACK_SZ      8192
+    #define ASM_KERNEL_STACK_SZ      8192
 #elif KERNEL_STACK_PAGES == 4
-   #define ASM_KERNEL_STACK_SZ      16384
+    #define ASM_KERNEL_STACK_SZ      16384
 #else
-   #error Unsupported value of KERNEL_STACK_PAGES
+    #error Unsupported value of KERNEL_STACK_PAGES
 #endif
 
 

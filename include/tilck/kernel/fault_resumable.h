@@ -8,22 +8,22 @@
 
 static inline bool in_fault_resumable_code(void)
 {
-   return get_curr_task()->faults_resume_mask != 0;
+    return get_curr_task()->faults_resume_mask != 0;
 }
 
 static inline bool is_fault_resumable(int fault_num)
 {
-   ASSERT(fault_num <= 31);
-   return (1u << fault_num) & get_curr_task()->faults_resume_mask;
+    ASSERT(fault_num <= 31);
+    return (1u << fault_num) & get_curr_task()->faults_resume_mask;
 }
 
 static inline int get_fault_num(u32 r)
 {
-   for (int i = 0; i < 32; i++)
-      if (r & (1 << i))
-         return i;
+    for (int i = 0; i < 32; i++)
+        if (r & (1 << i))
+            return i;
 
-   return -1;
+    return -1;
 }
 
 void handle_resumable_fault(regs_t *r);
