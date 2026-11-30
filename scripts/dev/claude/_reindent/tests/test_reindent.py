@@ -69,6 +69,23 @@ class TestLanguage(unittest.TestCase):
       self.assertEqual(self.lang_of_header(text), ASM)
 
 
+# The Python converter's own decisions.
+class TestPython(unittest.TestCase):
+
+   def convert(self, text: str) -> str:
+      return convert_text(text, language_of(Path('x.py')), 3, 4)[0]
+
+   def test_pragma_goes(self):
+      self.assertEqual(
+         self.convert('# pylint: disable=bad-indentation, x\ny = 1\n'),
+         '# pylint: disable=x\ny = 1\n'
+      )
+
+   def test_pragma_in_a_string_stays(self):
+      text = "s = ('# pylint: disable=bad-indentation, x',\n     1)\n"
+      self.assertEqual(self.convert(text), text)
+
+
 # verify: what a conversion may change and what it may not.
 class TestVerify(unittest.TestCase):
 

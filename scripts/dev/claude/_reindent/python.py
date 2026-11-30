@@ -363,14 +363,16 @@ def _operand(ch: str) -> bool:
 
 # Removes `bad-indentation` from the pylint pragmas: it was there only
 # because pylint expects 4. A pragma left with nothing to disable goes,
-# and so does its line.
+# and so does its line. Only comments are pragmas: the same text in a
+# string literal stays.
 def _drop_pragmas(lines: List[str]) -> List[str]:
 
    out = []
+   comments = _comment_columns('\n'.join(lines))
 
-   for text in lines:
+   for i, text in enumerate(lines):
 
-      m = _PRAGMA.search(text)
+      m = _PRAGMA.match(text, comments[i]) if i in comments else None
 
       if not m or 'bad-indentation' not in m.group(1):
          out.append(text)
@@ -386,3 +388,16 @@ def _drop_pragmas(lines: List[str]) -> List[str]:
          out.append(head)
 
    return out
+
+
+# The column of the comment on each line that has one (0-based lines).
+def _comment_columns(text: str) -> Dict[int, int]:
+
+   cols = {}
+   tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+
+   for tok in tokens:
+      if tok.type == tokenize.COMMENT:
+         cols[tok.start[0] - 1] = tok.start[1]
+
+   return cols
