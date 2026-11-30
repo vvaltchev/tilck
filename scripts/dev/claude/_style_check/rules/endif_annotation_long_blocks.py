@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
-# pylint: disable=bad-indentation, missing-module-docstring
+# pylint: disable=missing-module-docstring
 # pylint: disable=missing-class-docstring, missing-function-docstring
 
 import re
@@ -7,13 +7,13 @@ import re
 from typing import List
 
 from .base import (
-   Rule,
-   Diagnostic,
-   Fix,
-   CheckContext,
-   LAYER_RAW_TEXT,
-   SEVERITY_WARNING,
-   SCORE_MEDIUM_PREF,
+    Rule,
+    Diagnostic,
+    Fix,
+    CheckContext,
+    LAYER_RAW_TEXT,
+    SEVERITY_WARNING,
+    SCORE_MEDIUM_PREF,
 )
 
 # Q38 rule:
@@ -39,74 +39,74 @@ LONG_BLOCK_LINES = 100
 
 class EndifAnnotationLongBlocks(Rule):
 
-   id = 'endif_annotation_long_blocks'
-   description = (
-      f'Long `#endif` blocks (span >= {LONG_BLOCK_LINES} lines) require a '
-      'trailing annotation: `#endif /* COND */` (preferred) or `#endif // '
-      'COND` (also acceptable). Shorter blocks: annotation '
-      'optional. Q38 hard rule (length-based escalation).')
-   layers = LAYER_RAW_TEXT
-   severity = SEVERITY_WARNING
-   default_score = SCORE_MEDIUM_PREF
+    id = 'endif_annotation_long_blocks'
+    description = (
+        f'Long `#endif` blocks (span >= {LONG_BLOCK_LINES} lines) require a '
+        'trailing annotation: `#endif /* COND */` (preferred) or `#endif // '
+        'COND` (also acceptable). Shorter blocks: annotation '
+        'optional. Q38 hard rule (length-based escalation).')
+    layers = LAYER_RAW_TEXT
+    severity = SEVERITY_WARNING
+    default_score = SCORE_MEDIUM_PREF
 
-   def check(self, ctx: CheckContext) -> List[Diagnostic]:
+    def check(self, ctx: CheckContext) -> List[Diagnostic]:
 
-      stack = []     # list of (start_line, cond_text)
-      out = []
+        stack = []     # list of (start_line, cond_text)
+        out = []
 
-      for i, line in enumerate(ctx.lines, start=1):
+        for i, line in enumerate(ctx.lines, start=1):
 
-         m_if = _IF_PAT.match(line)
+            m_if = _IF_PAT.match(line)
 
-         if m_if:
-            cond = m_if.group(2).strip()
-            stack.append((i, cond))
-            continue
+            if m_if:
+                cond = m_if.group(2).strip()
+                stack.append((i, cond))
+                continue
 
-         m_endif = _ENDIF_PAT.match(line)
+            m_endif = _ENDIF_PAT.match(line)
 
-         if not m_endif:
-            continue
+            if not m_endif:
+                continue
 
-         if not stack:
-            continue   # stray #endif -- a different rule's concern
+            if not stack:
+                continue   # stray #endif -- a different rule's concern
 
-         start_line, cond = stack.pop()
-         span = i - start_line + 1
+            start_line, cond = stack.pop()
+            span = i - start_line + 1
 
-         if span < LONG_BLOCK_LINES:
-            continue
+            if span < LONG_BLOCK_LINES:
+                continue
 
-         trailing = m_endif.group(1).strip()
+            trailing = m_endif.group(1).strip()
 
-         if trailing and _ANNOT_PAT.match(trailing):
-            continue   # annotation present -- compliant
+            if trailing and _ANNOT_PAT.match(trailing):
+                continue   # annotation present -- compliant
 
-         if trailing == '':
-            problem = f'bare `#endif` for a {span}-line block'
-         else:
-            problem = (f'`#endif` trailing content `{trailing[:30]}` '
-                       'is not a valid annotation')
+            if trailing == '':
+                problem = f'bare `#endif` for a {span}-line block'
+            else:
+                problem = (f'`#endif` trailing content `{trailing[:30]}` '
+                           'is not a valid annotation')
 
-         leading = line[:len(line) - len(line.lstrip())]
-         tag = cond or 'CONDITION'
-         fixed_line = f'{leading}#endif /* {tag} */'
+            leading = line[:len(line) - len(line.lstrip())]
+            tag = cond or 'CONDITION'
+            fixed_line = f'{leading}#endif /* {tag} */'
 
-         out.append(Diagnostic(
-            file=str(ctx.file_path),
-            line=i,
-            col=1,
-            end_line=i,
-            end_col=len(line) + 1,
-            rule=self.id,
-            severity=self.severity,
-            message=(f'{problem} -- annotate with `/* {tag} */` or `// {tag}` '
-                     'to make the block end traceable'),
-            snippet=line.rstrip(),
-            fixes=[Fix(i, i, [fixed_line])],
-         ))
+            out.append(Diagnostic(
+                file=str(ctx.file_path),
+                line=i,
+                col=1,
+                end_line=i,
+                end_col=len(line) + 1,
+                rule=self.id,
+                severity=self.severity,
+                message=(f'{problem} -- annotate with `/* {tag} */` or '
+                         f'`// {tag}` to make the block end traceable'),
+                snippet=line.rstrip(),
+                fixes=[Fix(i, i, [fixed_line])],
+            ))
 
-      return out
+        return out
 
 
 RULE = EndifAnnotationLongBlocks()
