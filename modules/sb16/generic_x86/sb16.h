@@ -38,11 +38,11 @@
 #define DSP_16_BIT_CONT    0xD6
 
 struct sb16_info {
-   u8 *buf;
-   ulong buf_paddr;
-   u8 irq;
-   u8 ver_major;
-   u8 ver_minor;
+    u8 *buf;
+    ulong buf_paddr;
+    u8 irq;
+    u8 ver_major;
+    u8 ver_minor;
 };
 
 extern struct sb16_info sb16_info;
@@ -56,25 +56,25 @@ void sb16_generate_test_sound(void);
 
 static inline void sb16_irq_ack(void)
 {
-   extern u16 sb16_curr_ack_cmd;
-   inb(sb16_curr_ack_cmd);
+    extern u16 sb16_curr_ack_cmd;
+    inb(sb16_curr_ack_cmd);
 }
 
 static inline void sb16_pause(void)
 {
-   extern u8 sb16_curr_pause_cmd;
-   outb(DSP_WRITE, sb16_curr_pause_cmd);
+    extern u8 sb16_curr_pause_cmd;
+    outb(DSP_WRITE, sb16_curr_pause_cmd);
 }
 
 static inline void sb16_continue(void)
 {
-   extern u8 sb16_curr_cont_cmd;
-   outb(DSP_WRITE, sb16_curr_cont_cmd);
+    extern u8 sb16_curr_cont_cmd;
+    outb(DSP_WRITE, sb16_curr_cont_cmd);
 }
 
 
 #if SB16_DBG_ENABLED
-   #define SB16_DBG(...) printk(__VA_ARGS__)
+    #define SB16_DBG(...) printk(__VA_ARGS__)
 #else
-   #define SB16_DBG(...) { }
+    #define SB16_DBG(...) { }
 #endif
