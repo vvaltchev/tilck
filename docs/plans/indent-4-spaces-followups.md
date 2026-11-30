@@ -7,5 +7,6 @@ its own, with the freedom whitespace does not give, and so with testing.
 
 | Where | What | Why whitespace is not enough |
 |-------|------|------------------------------|
-| `modules/fb/fb_console.c:284` | `batt_charge_pm = -2; /* Unrecoverable error (anything != out of memory) */`, 82 columns | a trailing comment on a brace-less `else if` body: only shorter words fit |
+| `boot/efi/panic.c:17` | `printk("******************* UEFI BOOTLOADER PANIC ********************");`, 81 columns | a banner string: only a shorter banner fits, and splitting it would read badly |
 | `kernel/signal.c:969-970` | the two lines of `user_sp += sizeof(ulong) /* ... */ + SIG_HANDLER_ALIGN_ADJUST; /* ... */`, 83 columns | a table of comments padded to one column: the longer comment ("compensate the forced stack alignment") does not fit at any padding |
+| `modules/fb/fb_console.c:284` | `batt_charge_pm = -2; /* Unrecoverable error (anything != out of memory) */`, 82 columns | a trailing comment on a brace-less `else if` body: only shorter words fit |

@@ -40,116 +40,116 @@ struct mem_info g_meminfo;
 bool
 load_kernel_file(const char *filepath)
 {
-   struct fat_entry *e;
-   ulong free_space;
-   size_t len;
-   struct fat_hdr *hdr = (struct fat_hdr *)bp_paddr;
+    struct fat_entry *e;
+    ulong free_space;
+    size_t len;
+    struct fat_hdr *hdr = (struct fat_hdr *)bp_paddr;
 
-   if (!(e = fat_search_entry(hdr, fat_get_type(hdr), filepath, NULL))) {
-      printk("ERROR: Unable to open '%s'\n", filepath);
-      return false;
-   }
+    if (!(e = fat_search_entry(hdr, fat_get_type(hdr), filepath, NULL))) {
+        printk("ERROR: Unable to open '%s'\n", filepath);
+        return false;
+    }
 
-   free_space = get_high_usable_mem(&g_meminfo, e->DIR_FileSize);
+    free_space = get_high_usable_mem(&g_meminfo, e->DIR_FileSize);
 
-   if (IN_RANGE(free_space, bp_paddr, bp_size))
-      free_space = 0; /* The kernel would overlap with the bootpart */
+    if (IN_RANGE(free_space, bp_paddr, bp_size))
+        free_space = 0; /* The kernel would overlap with the bootpart */
 
-   if (!free_space) {
-      printk("ERROR: No free memory for the kernel file\n");
-      return false;
-   }
+    if (!free_space) {
+        printk("ERROR: No free memory for the kernel file\n");
+        return false;
+    }
 
-   kernel_file_pa = 0;
-   kernel_file_sz = 0;
-   len = fat_read_whole_file(hdr, e, (void *)free_space, e->DIR_FileSize);
+    kernel_file_pa = 0;
+    kernel_file_sz = 0;
+    len = fat_read_whole_file(hdr, e, (void *)free_space, e->DIR_FileSize);
 
-   if (len != e->DIR_FileSize) {
-      printk("ERROR: Couldn't read the whole file\n");
-      return false;
-   }
+    if (len != e->DIR_FileSize) {
+        printk("ERROR: Couldn't read the whole file\n");
+        return false;
+    }
 
-   kernel_file_pa = free_space;
-   kernel_file_sz = e->DIR_FileSize;
-   return true;
+    kernel_file_pa = free_space;
+    kernel_file_sz = e->DIR_FileSize;
+    return true;
 }
 
 static void
 check_cpu_features(void)
 {
-   get_cpu_features();
+    get_cpu_features();
 
-   if (!x86_cpu_features.edx1.pse)
-      panic("Sorry, but your CPU is too old: no PSE (page size extension)");
+    if (!x86_cpu_features.edx1.pse)
+        panic("Sorry, but your CPU is too old: no PSE (page size extension)");
 }
 
 void bootloader_main(void)
 {
-   multiboot_info_t *mbi;
-   void *entry;
-   bool success;
+    multiboot_info_t *mbi;
+    void *entry;
+    bool success;
 
-   init_common_bootloader_code(&legacy_boot_intf);
-   vga_set_video_mode(VGA_COLOR_TEXT_MODE_80x25);
-   init_bt();
+    init_common_bootloader_code(&legacy_boot_intf);
+    vga_set_video_mode(VGA_COLOR_TEXT_MODE_80x25);
+    init_bt();
 
-   /* Sanity check: the variables in BSS should be zero-filled */
-   ASSERT(!sectors_per_track);
-   ASSERT(!heads_per_cylinder);
-   ASSERT(!cylinders_count);
+    /* Sanity check: the variables in BSS should be zero-filled */
+    ASSERT(!sectors_per_track);
+    ASSERT(!heads_per_cylinder);
+    ASSERT(!cylinders_count);
 
-   write_bootloader_hello_msg();
+    write_bootloader_hello_msg();
 
-   /* Sanity check: realmode_call should be able to return all reg values */
-   test_rm_call_working();
+    /* Sanity check: realmode_call should be able to return all reg values */
+    test_rm_call_working();
 
-   /* Check if the CPU has the minimum set of features we need */
-   check_cpu_features();
+    /* Check if the CPU has the minimum set of features we need */
+    check_cpu_features();
 
-   read_memory_map(ma_buf, sizeof(ma_buf), &g_meminfo);
+    read_memory_map(ma_buf, sizeof(ma_buf), &g_meminfo);
 
-   if (BOOTLOADER_POISON_MEMORY)
-      poison_usable_memory(&g_meminfo);
+    if (BOOTLOADER_POISON_MEMORY)
+        poison_usable_memory(&g_meminfo);
 
-   alloc_mbi();
+    alloc_mbi();
 
-   success =
-      read_drive_params(current_device,
-                        &sectors_per_track,
-                        &heads_per_cylinder,
-                        &cylinders_count);
+    success =
+        read_drive_params(current_device,
+                          &sectors_per_track,
+                          &heads_per_cylinder,
+                          &cylinders_count);
 
-   if (!success)
-      panic("read_write_params failed");
+    if (!success)
+        panic("read_write_params failed");
 
-   /* Load the BOOTPART from which we'll load the kernel */
-   success =
-      load_fat_ramdisk(LOADING_BOOTPART_STR,
-                       BOOTPART_SEC,
-                       KERNEL_PADDR,
-                       &bp_paddr,
-                       &bp_size,
-                       false);       /* alloc_extra_page */
+    /* Load the BOOTPART from which we'll load the kernel */
+    success =
+        load_fat_ramdisk(LOADING_BOOTPART_STR,
+                         BOOTPART_SEC,
+                         KERNEL_PADDR,
+                         &bp_paddr,
+                         &bp_size,
+                         false);       /* alloc_extra_page */
 
-   if (!success)
-      goto boot_aborted;
+    if (!success)
+        goto boot_aborted;
 
-   success = common_bootloader_logic();
+    success = common_bootloader_logic();
 
-   if (!success)
-      goto boot_aborted;
+    if (!success)
+        goto boot_aborted;
 
-   entry = load_kernel_image();
-   mbi = setup_multiboot_info(initrd_paddr, initrd_size);
+    entry = load_kernel_image();
+    mbi = setup_multiboot_info(initrd_paddr, initrd_size);
 
-   /* Jump to the kernel */
-   asmVolatile("jmp *%%ecx"
-               : /* no output */
-               : "a" (MULTIBOOT_BOOTLOADER_MAGIC),
-                 "b" (mbi),
-                 "c" (entry)
-               : /* no clobber */);
+    /* Jump to the kernel */
+    asmVolatile("jmp *%%ecx"
+                : /* no output */
+                : "a" (MULTIBOOT_BOOTLOADER_MAGIC),
+                  "b" (mbi),
+                  "c" (entry)
+                : /* no clobber */);
 
 boot_aborted:
-   panic("Boot aborted");
+    panic("Boot aborted");
 }
