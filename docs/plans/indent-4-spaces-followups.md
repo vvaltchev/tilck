@@ -16,7 +16,6 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `kernel/signal.c:969-970` | the two lines of `user_sp += sizeof(ulong) /* ... */ + SIG_HANDLER_ALIGN_ADJUST; /* ... */`, 83 columns | a table of comments padded to one column: the longer comment ("compensate the forced stack alignment") does not fit at any padding |
 | `modules/debugpanel/dp_debugger.c:336` | `dp_write_raw("----...----\n");`, 81 columns | a separator string: split, it would read badly |
 | `modules/fb/fb_raw.c:409,415,422` | `row++, data+=font_width_bytes` in three `for` headers | compacted to fit, as wrapping them would need braces on the `if`/`else` chain around them; a `y_end` local would read better |
-| `modules/tracing/tracing.c:624,647` | `return true; /* we're fine: no need to allocate anything for this param */`, 82 columns | a trailing comment with one space before it: only shorter words fit |
 | `modules/tracing/tracing.c:635,656` | `return false; /* we failed: another fmt should be used for this syscall */`, 82 columns | as above |
 | `scripts/adv/gen_other_builds:16,20` | two lines of the help text printed by `echo`, 81 columns | printed text: only the text re-wrapped, its output with it, fits |
 | `scripts/adv/test_all_other_builds:18,28` | two lines of the help text printed by `echo`, 81 columns | printed text: only the text re-wrapped, its output with it, fits |

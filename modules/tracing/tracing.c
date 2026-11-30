@@ -621,7 +621,7 @@ alloc_for_fmt0(u32 sys, int p_idx, size_t size)
     s8 slot = NO_SLOT;
 
     if (!size)
-        return true; /* we're fine: no need to allocate anything for this param */
+        return true; /* we're fine: no need to allocate for this param */
 
     if (CAN_USE_SLOT(sys, 0, 3, size))
         slot = 3;
@@ -644,7 +644,7 @@ alloc_for_fmt1(u32 sys, int p_idx, size_t size)
     s8 slot = NO_SLOT;
 
     if (!size)
-        return true; /* we're fine: no need to allocate anything for this param */
+        return true; /* we're fine: no need to allocate for this param */
 
     if (CAN_USE_SLOT(sys, 1, 2, size))
         slot = 2;
