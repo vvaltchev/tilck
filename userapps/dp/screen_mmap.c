@@ -56,157 +56,157 @@ static int row;
 static const char *
 extra_to_str(unsigned extra)
 {
-   switch (extra) {
-      case 0:                          return "    ";
-      case MEM_REG_EXTRA_RAMDISK:      return "RDSK";
-      case MEM_REG_EXTRA_KERNEL:       return "KRNL";
-      case MEM_REG_EXTRA_LOWMEM:       return "LMRS";
-      case MEM_REG_EXTRA_FRAMEBUFFER:  return "FBUF";
-      case MEM_REG_EXTRA_DMA:          return "DMA ";
-   }
-   return "MIXD";
+    switch (extra) {
+        case 0:                          return "    ";
+        case MEM_REG_EXTRA_RAMDISK:      return "RDSK";
+        case MEM_REG_EXTRA_KERNEL:       return "KRNL";
+        case MEM_REG_EXTRA_LOWMEM:       return "LMRS";
+        case MEM_REG_EXTRA_FRAMEBUFFER:  return "FBUF";
+        case MEM_REG_EXTRA_DMA:          return "DMA ";
+    }
+    return "MIXD";
 }
 
 /* Mirrors x86's MEM_TYPE_* (UC, WC, R1, R2, WT, WP, WB, UC-). */
 static const char *mtrr_type_str[8] = {
-   "UC ", "WC ", "?? ", "?? ", "WT ", "WP ", "WB ", "UC-",
+    "UC ", "WC ", "?? ", "?? ", "WT ", "WP ", "WB ", "UC-",
 };
 
 static long dp_cmd_get_mmap(struct dp_mem_region *buf, ulong max)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_GET_MEM_MAP,
-                  (long)buf, (long)max, 0L, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_GET_MEM_MAP,
+                   (long)buf, (long)max, 0L, 0L);
 }
 
 static long dp_cmd_get_gstats(struct dp_mem_global_stats *out)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_GET_MEM_GLOBAL_STATS,
-                  (long)out, 0L, 0L, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_GET_MEM_GLOBAL_STATS,
+                   (long)out, 0L, 0L, 0L);
 }
 
 static long
 dp_cmd_get_mtrrs(struct dp_mtrr_entry *buf, ulong max,
                  struct dp_mtrr_info *info)
 {
-   return syscall(TILCK_CMD_SYSCALL,
-                  TILCK_CMD_DP_GET_MTRRS,
-                  (long)buf, (long)max, (long)info, 0L);
+    return syscall(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_DP_GET_MTRRS,
+                   (long)buf, (long)max, (long)info, 0L);
 }
 
 static void dp_mmap_on_enter(void)
 {
-   long mrc;
-   long rc = dp_cmd_get_mmap(regions, MAX_MEM_REGIONS);
+    long mrc;
+    long rc = dp_cmd_get_mmap(regions, MAX_MEM_REGIONS);
 
-   region_count = (rc < 0) ? 0 : (int)rc;
+    region_count = (rc < 0) ? 0 : (int)rc;
 
-   got_gstats = (dp_cmd_get_gstats(&gstats) == 0);
+    got_gstats = (dp_cmd_get_gstats(&gstats) == 0);
 
-   memset(&mtrr_info, 0, sizeof(mtrr_info));
-   mrc = dp_cmd_get_mtrrs(mtrrs, MAX_MTRRS, &mtrr_info);
-   mtrr_count = (mrc < 0) ? 0 : (int)mrc;
+    memset(&mtrr_info, 0, sizeof(mtrr_info));
+    mrc = dp_cmd_get_mtrrs(mtrrs, MAX_MTRRS, &mtrr_info);
+    mtrr_count = (mrc < 0) ? 0 : (int)mrc;
 }
 
 static void dump_global_stats(void)
 {
-   if (!got_gstats) {
-      dp_writeln(E_COLOR_BR_RED
-                 "global mem stats unavailable" RESET_ATTRS);
-      return;
-   }
+    if (!got_gstats) {
+        dp_writeln(E_COLOR_BR_RED
+                   "global mem stats unavailable" RESET_ATTRS);
+        return;
+    }
 
-   dp_writeln("Total usable physical mem:   %8llu KB [ %s%llu MB ]",
-              (u64)gstats.tot_usable / KB_,
-              "\033(0g\033(B",
-              (u64)gstats.tot_usable / MB_);
+    dp_writeln("Total usable physical mem:   %8llu KB [ %s%llu MB ]",
+               (u64)gstats.tot_usable / KB_,
+               "\033(0g\033(B",
+               (u64)gstats.tot_usable / MB_);
 
-   dp_writeln("Used by kmalloc:             %8llu KB",
-              (u64)gstats.kmalloc_used / KB_);
+    dp_writeln("Used by kmalloc:             %8llu KB",
+               (u64)gstats.kmalloc_used / KB_);
 
-   dp_writeln("Used by initrd:              %8llu KB",
-              (u64)gstats.ramdisk_used / KB_);
+    dp_writeln("Used by initrd:              %8llu KB",
+               (u64)gstats.ramdisk_used / KB_);
 
-   dp_writeln("Used by kernel text + data:  %8llu KB",
-              (u64)gstats.kernel_used / KB_);
+    dp_writeln("Used by kernel text + data:  %8llu KB",
+               (u64)gstats.kernel_used / KB_);
 
-   const u64 tot =
-      gstats.kmalloc_used + gstats.ramdisk_used + gstats.kernel_used;
+    const u64 tot =
+        gstats.kmalloc_used + gstats.ramdisk_used + gstats.kernel_used;
 
-   dp_writeln("Tot used:                    %8llu KB", tot / KB_);
-   dp_writeln(" ");
+    dp_writeln("Tot used:                    %8llu KB", tot / KB_);
+    dp_writeln(" ");
 }
 
 static void dump_regions(void)
 {
-   dp_writeln("           START                 END        (T, Extr)");
+    dp_writeln("           START                 END        (T, Extr)");
 
-   for (int i = 0; i < region_count; i++) {
+    for (int i = 0; i < region_count; i++) {
 
-      const struct dp_mem_region *r = &regions[i];
+        const struct dp_mem_region *r = &regions[i];
 
-      dp_writeln("%02d) 0x%016llx - 0x%016llx (%u, %s) [%8llu KB]",
-                 i,
-                 (u64)r->addr,
-                 (u64)(r->addr + r->len - 1),
-                 r->type,
-                 extra_to_str(r->extra),
-                 (u64)r->len / KB_);
-   }
+        dp_writeln("%02d) 0x%016llx - 0x%016llx (%u, %s) [%8llu KB]",
+                   i,
+                   (u64)r->addr,
+                   (u64)(r->addr + r->len - 1),
+                   r->type,
+                   extra_to_str(r->extra),
+                   (u64)r->len / KB_);
+    }
 
-   dp_writeln(" ");
+    dp_writeln(" ");
 }
 
 static void dump_mtrrs(void)
 {
-   if (!mtrr_info.supported) {
-      dp_writeln("MTRRs: not supported on this CPU");
-      return;
-   }
+    if (!mtrr_info.supported) {
+        dp_writeln("MTRRs: not supported on this CPU");
+        return;
+    }
 
-   dp_writeln("MTRRs (default type: %s):",
-              mtrr_type_str[mtrr_info.default_type & 0x7]);
+    dp_writeln("MTRRs (default type: %s):",
+               mtrr_type_str[mtrr_info.default_type & 0x7]);
 
-   for (int i = 0; i < mtrr_count; i++) {
+    for (int i = 0; i < mtrr_count; i++) {
 
-      const struct dp_mtrr_entry *m = &mtrrs[i];
+        const struct dp_mtrr_entry *m = &mtrrs[i];
 
-      if (m->one_block) {
-         dp_writeln("%02d) 0x%llx %s [%8llu KB]",
-                    i,
-                    (u64)m->base,
-                    mtrr_type_str[m->mem_type & 0x7],
-                    (u64)m->size_kb);
-      } else {
-         dp_writeln("%02d) 0x%llx %s [%8s]",
-                    i,
-                    (u64)m->base,
-                    mtrr_type_str[m->mem_type & 0x7],
-                    "???");
-      }
-   }
+        if (m->one_block) {
+            dp_writeln("%02d) 0x%llx %s [%8llu KB]",
+                       i,
+                       (u64)m->base,
+                       mtrr_type_str[m->mem_type & 0x7],
+                       (u64)m->size_kb);
+        } else {
+            dp_writeln("%02d) 0x%llx %s [%8s]",
+                       i,
+                       (u64)m->base,
+                       mtrr_type_str[m->mem_type & 0x7],
+                       "???");
+        }
+    }
 }
 
 static void dp_show_mmap(void)
 {
-   row = tui_screen_start_row;
+    row = tui_screen_start_row;
 
-   dump_global_stats();
-   dump_regions();
-   dump_mtrrs();
-   dp_writeln(" ");
+    dump_global_stats();
+    dump_regions();
+    dump_mtrrs();
+    dp_writeln(" ");
 }
 
 static struct dp_screen dp_mmap_screen = {
-   .index = 2,
-   .label = "MemMap",
-   .draw_func = dp_show_mmap,
-   .on_dp_enter = dp_mmap_on_enter,
+    .index = 2,
+    .label = "MemMap",
+    .draw_func = dp_show_mmap,
+    .on_dp_enter = dp_mmap_on_enter,
 };
 
 __attribute__((constructor))
 static void dp_mmap_register(void)
 {
-   dp_register_screen(&dp_mmap_screen);
+    dp_register_screen(&dp_mmap_screen);
 }
