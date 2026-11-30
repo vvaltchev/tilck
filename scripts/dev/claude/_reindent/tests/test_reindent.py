@@ -186,6 +186,15 @@ class TestVerify(unittest.TestCase):
         self.differ('echo "a # b"\n', 'echo "a #  b"\n', 'shell')
         self.differ('echo $# x\n', 'echo $#  y\n', 'shell')
 
+    def test_cmake_arguments_may_wrap(self):
+        self.same('foo(a b "c d")\n', 'foo(a\n    b "c d")\n', 'cmake')
+        self.same('x(#[[ one\n two ]] a)\n',
+                  'x(#[[ one two ]]\n  a)\n', 'cmake')
+        self.differ('foo(a b)\n', 'foo(a c)\n', 'cmake')
+        self.differ('foo("a b")\n', 'foo("a "\n    "b")\n', 'cmake')
+        self.differ('foo("a  b")\n', 'foo("a b")\n', 'cmake')
+        self.differ('foo([[a  b]])\n', 'foo([[a b]])\n', 'cmake')
+
     def test_heredocs_are_exact(self):
         self.differ('cat <<E\n  x\nE\n', 'cat <<E\n    x\nE\n', 'shell')
 

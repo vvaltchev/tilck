@@ -74,14 +74,19 @@ revision (HEAD by default):
   kept. String and character literals are compared byte for byte, a
   comment by its words (a reflowed comment passes).
 - **Python**: the same syntax tree, docstrings compared as
-  `inspect.cleandoc` makes them, and the same comments but for the
-  `bad-indentation` pragmas.
-- **Shell and CMake**: heredocs and strings spanning lines byte for
-  byte; every other line, joined with the lines a backslash continues,
-  the same but for the indent and the runs of spaces outside quotes.
+  `inspect.cleandoc` makes them, and the same comments (by their words)
+  but for the `bad-indentation` pragmas.
+- **Shell**: heredocs and strings spanning lines byte for byte; every
+  other line, joined with the lines a backslash continues, the same but
+  for the indent, the runs of spaces outside quotes and its comment,
+  compared with all the comments by their words.
+- **CMake**: the same tokens. A newline inside a command's parentheses
+  is whitespace, so arguments may wrap; quoted and bracket arguments
+  are compared byte for byte (a split string would be two arguments),
+  comments by their words.
 
 Allowed on top: a backslash-newline, a string literal split into
-adjacent literals, and braces around the one simple statement an
+adjacent literals (in C and Python), and braces around the one simple statement an
 `if`/`for`/`while` controls (a condition wrapped over lines needs them).
 Braces around anything else, more than one statement or an `if` that an
 `else` may follow, could change the code and do not pass.

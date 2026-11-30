@@ -380,7 +380,10 @@ def verify_text(old: str, new: str, lang: str) -> Optional[str]:
     if lang == PYTHON:
         return verify_python(old, new)
 
-    if lang in (SHELL, CMAKE):
+    if lang == CMAKE:
+        return verify_cmake(old, new)
+
+    if lang == SHELL:
         return verify_script(old, new, lang)
 
     if lang == MARKDOWN:
@@ -421,9 +424,91 @@ def verify_markdown(old: str, new: str) -> Optional[str]:
     return None
 
 
-# Shell and CMake: the lines a conversion must keep (heredoc bodies, the
-# lines of quoted strings spanning lines) byte for byte; every other line,
-# with the lines a backslash continues joined to it (a newline ends a
+# CMake: the same tokens. A newline inside a command's parentheses is
+# whitespace, so arguments may wrap; quoted and bracket arguments are
+# compared byte for byte (a split string would be two arguments), the
+# comments by their words.
+def verify_cmake(old: str, new: str) -> Optional[str]:
+
+    a_toks, a_words = _cmake_tokens(old)
+    b_toks, b_words = _cmake_tokens(new)
+
+    for (la, x), (lb, y) in zip(a_toks, b_toks):
+        if x != y:
+            return f'line {la} (now {lb}): {x[:60]!r} became {y[:60]!r}'
+
+    if len(a_toks) != len(b_toks):
+        return 'a token was added or removed'
+
+    if a_words != b_words:
+        return 'the words of the comments changed'
+
+    return None
+
+
+_CMAKE_BRACKET = re.compile(r'\[(=*)\[')
+
+
+def _cmake_tokens(text: str):
+
+    toks: List[Tuple[int, str]] = []
+    words: List[str] = []
+    i = 0
+    line, seen = 1, 0
+
+    while i < len(text):
+
+        c = text[i]
+        line, seen = line + text.count('\n', seen, i), i
+        bracket = _CMAKE_BRACKET.match(text, i + (c == '#'))
+
+        if c in ' \t\r\n':
+            i += 1
+        elif c == '#':
+            if bracket:
+                end = text.find(']' + bracket.group(1) + ']', bracket.end())
+                end = len(text) if end < 0 else end
+                words += text[bracket.end():end].split()
+                i = end + len(bracket.group(1)) + 2
+            else:
+                end = text.find('\n', i)
+                end = len(text) if end < 0 else end
+                words += text[i + 1:end].split()
+                i = end
+        elif bracket:
+            close = ']' + bracket.group(1) + ']'
+            end = text.find(close, bracket.end())
+            end = len(text) if end < 0 else end + len(close)
+            toks.append((line, text[i:end]))
+            i = end
+        elif c == '"':
+            j = _scan_to(text, i + 1, '"') + 1
+            toks.append((line, text[i:j]))
+            i = j
+        elif c in '()':
+            toks.append((line, c))
+            i += 1
+        else:
+            j = _scan_to(text, i, ' \t\r\n()#"')
+            toks.append((line, text[i:j]))
+            i = j
+
+    return toks, words
+
+
+# The index of the first of `stops` from `i` on, past backslash escapes
+# (the end of the text when there is none).
+def _scan_to(text: str, i: int, stops: str) -> int:
+
+    while i < len(text) and text[i] not in stops:
+        i += 2 if text[i] == '\\' else 1
+
+    return min(i, len(text))
+
+
+# Shell: the lines a conversion must keep (heredoc bodies, the lines of
+# quoted strings spanning lines) byte for byte; every other line, with
+# the lines a backslash continues joined to it (a newline ends a
 # shell command, an agent may wrap one), the same but for the indent and
 # the runs of spaces outside quotes.
 def verify_script(old: str, new: str, lang: str) -> Optional[str]:
