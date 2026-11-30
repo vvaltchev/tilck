@@ -25,74 +25,74 @@ function install_debian_family {
         major_ver=`lsb_release -r | grep -Eo '[0-9]+' | head -1`
     elif [ -f "$os_rel" ]; then
         ver="$(grep VERSION_ID $os_rel | cut -d '=' -f 2 | tr -d '"')"
-      major_ver=$(cut -d '.' -f 1 <<< $ver)
-   fi
+        major_ver=$(cut -d '.' -f 1 <<< $ver)
+    fi
 
-   pkg_list=()
-   pkg_list+=(debianutils)
-   pkg_list+=(build-essential)
-   pkg_list+=(binutils)
-   pkg_list+=(tar)
-   pkg_list+=(grep)
-   pkg_list+=(gzip)
-   pkg_list+=(gawk)
-   pkg_list+=(wget)
-   pkg_list+=(curl)
-   pkg_list+=(git)
-   pkg_list+=(gcc)
-   pkg_list+=(g++)
-   pkg_list+=(make)
-   pkg_list+=(cmake)
-   pkg_list+=(bzip2)
-   pkg_list+=(unzip)
-   pkg_list+=(bison)
-   pkg_list+=(flex)
-   pkg_list+=(libssl-dev)
-   pkg_list+=(zlib1g-dev)
-   pkg_list+=(libyaml-dev)
-   pkg_list+=(libffi-dev)
-   pkg_list+=(pkg-config)
-   pkg_list+=(autoconf)
-   pkg_list+=(ruby)
-   pkg_list+=(device-tree-compiler)
+    pkg_list=()
+    pkg_list+=(debianutils)
+    pkg_list+=(build-essential)
+    pkg_list+=(binutils)
+    pkg_list+=(tar)
+    pkg_list+=(grep)
+    pkg_list+=(gzip)
+    pkg_list+=(gawk)
+    pkg_list+=(wget)
+    pkg_list+=(curl)
+    pkg_list+=(git)
+    pkg_list+=(gcc)
+    pkg_list+=(g++)
+    pkg_list+=(make)
+    pkg_list+=(cmake)
+    pkg_list+=(bzip2)
+    pkg_list+=(unzip)
+    pkg_list+=(bison)
+    pkg_list+=(flex)
+    pkg_list+=(libssl-dev)
+    pkg_list+=(zlib1g-dev)
+    pkg_list+=(libyaml-dev)
+    pkg_list+=(libffi-dev)
+    pkg_list+=(pkg-config)
+    pkg_list+=(autoconf)
+    pkg_list+=(ruby)
+    pkg_list+=(device-tree-compiler)
 
-   if [[ "$CONTRIB_PACKAGES" == "1" ]]; then
-      pkg_list+=(clang)
-      pkg_list+=(gcc-multilib)
-      pkg_list+=(g++-multilib)
-      pkg_list+=(python3-serial)
-      pkg_list+=(python3-pip)
-      pkg_list+=(python3-coverage)
-      pkg_list+=(imagemagick)
-   fi
+    if [[ "$CONTRIB_PACKAGES" == "1" ]]; then
+        pkg_list+=(clang)
+        pkg_list+=(gcc-multilib)
+        pkg_list+=(g++-multilib)
+        pkg_list+=(python3-serial)
+        pkg_list+=(python3-pip)
+        pkg_list+=(python3-coverage)
+        pkg_list+=(imagemagick)
+    fi
 
-   if [[ "$TC_MINIMAL" != "1" ]]; then
+    if [[ "$TC_MINIMAL" != "1" ]]; then
 
-      if [[ "$ARCH" == "i386" || "$ARCH" == "x86_64" ]]; then
-         pkg_list+=(qemu-system-x86)
-      elif [[ "$ARCH" == "riscv64" ]]; then
-         if ! qemu-system-riscv64 --version &> /dev/null; then
-            if [[ "$DETECTED_UBUNTU_OR_MINT" == 1 ]]; then
-               if [ "$major_ver" -ge 22 ]; then
-                  pkg_list+=(qemu-system-misc)
-               else
-                  pkg_list+=(qemu-system-riscv64)
-               fi
-            else
-               if [ "$major_ver" -ge 12 ]; then
-                  pkg_list+=(qemu-system-misc)
-               else
-                  pkg_list+=(qemu-system-riscv64)
-               fi
+        if [[ "$ARCH" == "i386" || "$ARCH" == "x86_64" ]]; then
+            pkg_list+=(qemu-system-x86)
+        elif [[ "$ARCH" == "riscv64" ]]; then
+            if ! qemu-system-riscv64 --version &> /dev/null; then
+                if [[ "$DETECTED_UBUNTU_OR_MINT" == 1 ]]; then
+                    if [ "$major_ver" -ge 22 ]; then
+                        pkg_list+=(qemu-system-misc)
+                    else
+                        pkg_list+=(qemu-system-riscv64)
+                    fi
+                else
+                    if [ "$major_ver" -ge 12 ]; then
+                        pkg_list+=(qemu-system-misc)
+                    else
+                        pkg_list+=(qemu-system-riscv64)
+                    fi
+                fi
             fi
-         fi
-      fi
+        fi
 
-      pkg_list+=(python3)
+        pkg_list+=(python3)
 
-      if [[ "$DETECTED_UBUNTU_OR_MINT" == 1 ]]; then
-         # On Ubuntu, qemu-system-gui exists only in 20.04 and newer,
-         # so we need to check the distro's major version before checking
+        if [[ "$DETECTED_UBUNTU_OR_MINT" == 1 ]]; then
+            # On Ubuntu, qemu-system-gui exists only in 20.04 and newer,
+            # so we need to check the distro's major version before checking
             # for that package. In some very corner cases, e.g. the
             # arm64v8/ubuntu Docker container, lsb_release is not installed.
             # Therefore, check for that as well.

@@ -255,7 +255,7 @@ function setup_ruby {
     if [ -f $os_rel ]; then
 
         ver="$(grep VERSION_ID $os_rel | cut -d '=' -f 2 | tr -d '"')"
-      distro="$(grep -E '^ID=' $os_rel | cut -d '=' -f 2 | tr -d '"')"
+        distro="$(grep -E '^ID=' $os_rel | cut -d '=' -f 2 | tr -d '"')"
 
         if [[ "$distro" == *buntu ]]; then
             distro="ubuntu"
