@@ -12,60 +12,60 @@
  */
 struct TypeDescriptor {
 
-   u16 TypeKind;
-   u16 TypeInfo;
-   char TypeName[];
+    u16 TypeKind;
+    u16 TypeInfo;
+    char TypeName[];
 };
 
 struct SourceLocation {
 
-   const char *Filename;
-   u32 Line;
-   u32 Column;
+    const char *Filename;
+    u32 Line;
+    u32 Column;
 };
 
 struct TypeMismatchDataV1 {
 
-   struct SourceLocation Loc;
-   const struct TypeDescriptor *Type;
-   u8 LogAlignment;
-   u8 TypeCheckKind;
+    struct SourceLocation Loc;
+    const struct TypeDescriptor *Type;
+    u8 LogAlignment;
+    u8 TypeCheckKind;
 };
 
 static void
 generic_ub_handler(const char *ub_name)
 {
-   if (in_panic())
-      return;
+    if (in_panic())
+        return;
 
-   panic("UBSAN: %s", ub_name);
+    panic("UBSAN: %s", ub_name);
 }
 
 #define EMIT_GENERIC_UB_HANDLER(name) \
-   void __ubsan_handle_##name() { generic_ub_handler(#name); }
+    void __ubsan_handle_##name() { generic_ub_handler(#name); }
 
 void
 __ubsan_handle_type_mismatch_v1(struct TypeMismatchDataV1 *d, ulong ptr)
 {
-   if (in_panic())
-      return;
+    if (in_panic())
+        return;
 
-   if (!ptr) {
+    if (!ptr) {
 
-      panic("UBSAN: null pointer dereference\nUBSAN: %s:%u:%u",
-            d->Loc.Filename, d->Loc.Line, d->Loc.Column);
+        panic("UBSAN: null pointer dereference\nUBSAN: %s:%u:%u",
+              d->Loc.Filename, d->Loc.Line, d->Loc.Column);
 
-   } else if (d->LogAlignment && (ptr & ((1 << d->LogAlignment) - 1))) {
+    } else if (d->LogAlignment && (ptr & ((1 << d->LogAlignment) - 1))) {
 
-      panic("UBSAN: unaligned access ptr: %p alignment: %u\nUBSAN: %s:%u:%u",
-            ptr, 1 << d->LogAlignment,
-            d->Loc.Filename, d->Loc.Line, d->Loc.Column);
+        panic("UBSAN: unaligned access ptr: %p alignment: %u\nUBSAN: %s:%u:%u",
+              ptr, 1 << d->LogAlignment,
+              d->Loc.Filename, d->Loc.Line, d->Loc.Column);
 
-   } else {
+    } else {
 
-      panic("UBSAN: type_mismatch_v1\nUBSAN: %s:%u:%u",
-            d->Loc.Filename, d->Loc.Line, d->Loc.Column);
-   }
+        panic("UBSAN: type_mismatch_v1\nUBSAN: %s:%u:%u",
+              d->Loc.Filename, d->Loc.Line, d->Loc.Column);
+    }
 }
 
 EMIT_GENERIC_UB_HANDLER(divrem_overflow)
