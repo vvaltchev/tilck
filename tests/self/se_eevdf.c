@@ -57,107 +57,107 @@ static u64 eevdf_vruntime[EEVDF_THREADS];
 
 static void eevdf_thread(void *arg)
 {
-   ulong var;
-   const int idx = (int)(ulong)arg;
+    ulong var;
+    const int idx = (int)(ulong)arg;
 
-   /* Same barrier idiom as selftest_fairness: every thread must
-    * have been scheduled at least once before any of them starts
-    * counting, so the measurement window is symmetric. */
-   atomic_fetch_add(&eevdf_ready_count, 1);
-   while (atomic_load(&eevdf_ready_count) < EEVDF_THREADS)
-      kernel_yield();
+    /* Same barrier idiom as selftest_fairness: every thread must
+     * have been scheduled at least once before any of them starts
+     * counting, so the measurement window is symmetric. */
+    atomic_fetch_add(&eevdf_ready_count, 1);
+    while (atomic_load(&eevdf_ready_count) < EEVDF_THREADS)
+        kernel_yield();
 
-   while (!atomic_load(&eevdf_stop_flag)) {
-      for (volatile int i = 0; i < 1024; i++) { }
-   }
+    while (!atomic_load(&eevdf_stop_flag)) {
+        for (volatile int i = 0; i < 1024; i++) { }
+    }
 
-   /* Snapshot self-state at exit. Interrupt-disabled to keep u64
-    * reads atomic w.r.t. the timer-IRQ writer on i386. */
-   disable_interrupts(&var);
-   {
-      struct task *ti = get_curr_task();
-      eevdf_total[idx] = ti->ticks.total;
-      eevdf_slice[idx] = ti->ticks.slice;
-      eevdf_vruntime[idx] = atomic_load(&ti->ticks.vruntime);
-   }
-   enable_interrupts(&var);
+    /* Snapshot self-state at exit. Interrupt-disabled to keep u64
+     * reads atomic w.r.t. the timer-IRQ writer on i386. */
+    disable_interrupts(&var);
+    {
+        struct task *ti = get_curr_task();
+        eevdf_total[idx] = ti->ticks.total;
+        eevdf_slice[idx] = ti->ticks.slice;
+        eevdf_vruntime[idx] = atomic_load(&ti->ticks.vruntime);
+    }
+    enable_interrupts(&var);
 }
 
 void selftest_eevdf(void)
 {
-   int tids[EEVDF_THREADS];
-   u64 min_total = (u64) -1;
-   u64 max_total = 0;
-   const u32 min_slice =
-      (u32) MIN_GRANULARITY_TICKS * EEVDF_VRUNTIME_SCALE;
-   const u32 max_slice =
-      (u32) SCHED_LATENCY_TICKS * EEVDF_VRUNTIME_SCALE;
+    int tids[EEVDF_THREADS];
+    u64 min_total = (u64) -1;
+    u64 max_total = 0;
+    const u32 min_slice =
+        (u32) MIN_GRANULARITY_TICKS * EEVDF_VRUNTIME_SCALE;
+    const u32 max_slice =
+        (u32) SCHED_LATENCY_TICKS * EEVDF_VRUNTIME_SCALE;
 
-   atomic_store(&eevdf_stop_flag, 0);
-   atomic_store(&eevdf_ready_count, 0);
+    atomic_store(&eevdf_stop_flag, 0);
+    atomic_store(&eevdf_ready_count, 0);
 
-   for (int i = 0; i < EEVDF_THREADS; i++) {
-      eevdf_total[i] = 0;
-      eevdf_slice[i] = 0;
-      eevdf_vruntime[i] = 0;
-      tids[i] = kthread_create(eevdf_thread, 0, TO_PTR(i));
-      VERIFY(tids[i] > 0);
-   }
+    for (int i = 0; i < EEVDF_THREADS; i++) {
+        eevdf_total[i] = 0;
+        eevdf_slice[i] = 0;
+        eevdf_vruntime[i] = 0;
+        tids[i] = kthread_create(eevdf_thread, 0, TO_PTR(i));
+        VERIFY(tids[i] > 0);
+    }
 
-   while (atomic_load(&eevdf_ready_count) < EEVDF_THREADS)
-      kernel_yield();
+    while (atomic_load(&eevdf_ready_count) < EEVDF_THREADS)
+        kernel_yield();
 
-   kernel_sleep(EEVDF_DURATION_TICKS);
+    kernel_sleep(EEVDF_DURATION_TICKS);
 
-   atomic_store(&eevdf_stop_flag, 1);
-   kthread_join_all(tids, EEVDF_THREADS, true);
+    atomic_store(&eevdf_stop_flag, 1);
+    kthread_join_all(tids, EEVDF_THREADS, true);
 
-   /*
-    * Structural checks: per-thread state at the time of exit must
-    * sit inside the EEVDF invariants. A failure here is a localized
-    * EEVDF regression, not a fairness regression.
-    */
-   for (int i = 0; i < EEVDF_THREADS; i++) {
+    /*
+     * Structural checks: per-thread state at the time of exit must
+     * sit inside the EEVDF invariants. A failure here is a localized
+     * EEVDF regression, not a fairness regression.
+     */
+    for (int i = 0; i < EEVDF_THREADS; i++) {
 
-      printk("eevdf: tid=%d total=%llu slice=%u vruntime=%llu\n",
-             tids[i],
-             (ulonglong) eevdf_total[i],
-             eevdf_slice[i],
-             (ulonglong) eevdf_vruntime[i]);
+        printk("eevdf: tid=%d total=%llu slice=%u vruntime=%llu\n",
+               tids[i],
+               (ulonglong) eevdf_total[i],
+               eevdf_slice[i],
+               (ulonglong) eevdf_vruntime[i]);
 
-      /* No thread should be starved. */
-      VERIFY(eevdf_total[i] > 0);
+        /* No thread should be starved. */
+        VERIFY(eevdf_total[i] > 0);
 
-      /* vruntime must have advanced (the per-tick increment fired). */
-      VERIFY(eevdf_vruntime[i] > 0);
+        /* vruntime must have advanced (the per-tick increment fired). */
+        VERIFY(eevdf_vruntime[i] > 0);
 
-      /* slice must land within the dynamic-slice clamp. */
-      VERIFY(eevdf_slice[i] >= min_slice);
-      VERIFY(eevdf_slice[i] <= max_slice);
-   }
+        /* slice must land within the dynamic-slice clamp. */
+        VERIFY(eevdf_slice[i] >= min_slice);
+        VERIFY(eevdf_slice[i] <= max_slice);
+    }
 
-   /*
-    * Loose fairness sanity check: spread under 50%. This is a smoke
-    * test -- the real fairness contract is selftest_fairness's job.
-    */
-   for (int i = 0; i < EEVDF_THREADS; i++) {
+    /*
+     * Loose fairness sanity check: spread under 50%. This is a smoke
+     * test -- the real fairness contract is selftest_fairness's job.
+     */
+    for (int i = 0; i < EEVDF_THREADS; i++) {
 
-      if (eevdf_total[i] < min_total)
-         min_total = eevdf_total[i];
+        if (eevdf_total[i] < min_total)
+            min_total = eevdf_total[i];
 
-      if (eevdf_total[i] > max_total)
-         max_total = eevdf_total[i];
-   }
+        if (eevdf_total[i] > max_total)
+            max_total = eevdf_total[i];
+    }
 
-   const u64 spread = max_total - min_total;
-   const u64 spread_pct = min_total ? (spread * 100) / min_total : 0;
+    const u64 spread = max_total - min_total;
+    const u64 spread_pct = min_total ? (spread * 100) / min_total : 0;
 
-   printk("eevdf: spread=%llu (%llu%% over min)\n",
-          (ulonglong) spread,
-          (ulonglong) spread_pct);
+    printk("eevdf: spread=%llu (%llu%% over min)\n",
+           (ulonglong) spread,
+           (ulonglong) spread_pct);
 
-   VERIFY(spread_pct <= 50);
-   se_regular_end();
+    VERIFY(spread_pct <= 50);
+    se_regular_end();
 }
 
 REGISTER_SELF_TEST(eevdf, se_short, &selftest_eevdf)
