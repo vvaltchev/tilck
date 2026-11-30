@@ -9,6 +9,7 @@ import sys
 import signal
 import argparse
 import dataclasses
+import importlib.util
 import subprocess
 
 from pathlib import Path
@@ -895,9 +896,7 @@ def _run_tests_plain(verbose: bool, failfast: bool) -> int:
 def _run_tests_with_coverage(verbose: bool, failfast: bool) -> int:
 
     # Require coverage to be importable -- give a clear hint if missing.
-    try:
-        import coverage as _cov  # noqa: F401  pylint: disable=import-outside-toplevel,unused-import
-    except ImportError:
+    if importlib.util.find_spec('coverage') is None:
         sys.stderr.write(
             "error: --coverage requires the `coverage` package.\n"
             "Install with:  pip3 install --user coverage\n"
