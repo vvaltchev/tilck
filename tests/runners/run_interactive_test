@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
-# pylint: disable=unused-wildcard-import, bad-indentation, wildcard-import
+# pylint: disable=unused-wildcard-import, wildcard-import
 # pylint: disable=missing-function-docstring, wrong-import-position
 # pylint: disable=invalid-name, raise-missing-from, missing-class-docstring
 
@@ -44,16 +44,16 @@ KEY_HOLD_TIME_MS = 20
 KEY_BURST_MAX = 64
 
 CMAKE_CONFIG = {
-   "EXTRA_VIM": ("@EXTRA_VIM@", True),
-   "KRN_FB_CONSOLE_BANNER": ("@KRN_FB_CONSOLE_BANNER@", False),
-   "KRN_FB_CONSOLE_CURSOR_BLINK": ("@KRN_FB_CONSOLE_CURSOR_BLINK@", False),
-   "KRN_FB_CONSOLE_USE_ALT_FONTS": ("@KRN_FB_CONSOLE_USE_ALT_FONTS@", False),
-   "SERIAL_CON_IN_VIDEO_MODE": ("@SERIAL_CON_IN_VIDEO_MODE@", True),
-   "BOOTLOADER_LEGACY": ("@BOOTLOADER_LEGACY@", True),
-   "MOD_console": ("@MOD_console@", True),
-   "MOD_serial": ("@MOD_serial@", True),
-   "MOD_fb": ("@MOD_fb@", True),
-   "MOD_kb8042": ("@MOD_kb8042@", True),
+    "EXTRA_VIM": ("@EXTRA_VIM@", True),
+    "KRN_FB_CONSOLE_BANNER": ("@KRN_FB_CONSOLE_BANNER@", False),
+    "KRN_FB_CONSOLE_CURSOR_BLINK": ("@KRN_FB_CONSOLE_CURSOR_BLINK@", False),
+    "KRN_FB_CONSOLE_USE_ALT_FONTS": ("@KRN_FB_CONSOLE_USE_ALT_FONTS@", False),
+    "SERIAL_CON_IN_VIDEO_MODE": ("@SERIAL_CON_IN_VIDEO_MODE@", True),
+    "BOOTLOADER_LEGACY": ("@BOOTLOADER_LEGACY@", True),
+    "MOD_console": ("@MOD_console@", True),
+    "MOD_serial": ("@MOD_serial@", True),
+    "MOD_fb": ("@MOD_fb@", True),
+    "MOD_kb8042": ("@MOD_kb8042@", True),
 }
 
 sys.path.append(RUNNERS_DIR)
@@ -85,244 +85,244 @@ g_just_list = False
 g_im_convert = None
 
 def set_once_qemu_process(p):
-   global g_process
-   assert(g_process is None)
-   g_process = p
+    global g_process
+    assert(g_process is None)
+    g_process = p
 
 def wait_for_qemu_to_exit():
-   while g_process.poll() is None:
-      time.sleep(0.1)
+    while g_process.poll() is None:
+        time.sleep(0.1)
 
 def qemu_alive():
-   return g_process is not None and g_process.poll() is None
+    return g_process is not None and g_process.poll() is None
 
 def vm_cmd(name, **args):
-   """
-   One QMP command to the VM. A lost connection marks QEMU as dead for
-   main()'s retry logic, as a broken monitor pipe used to.
-   """
+    """
+    One QMP command to the VM. A lost connection marks QEMU as dead for
+    main()'s retry logic, as a broken monitor pipe used to.
+    """
 
-   global g_qemu_died
+    global g_qemu_died
 
-   try:
-      return g_qmp.cmd(name, **args)
-   except QemuGone:
-      g_qemu_died = True
-      raise
+    try:
+        return g_qmp.cmd(name, **args)
+    except QemuGone:
+        g_qemu_died = True
+        raise
 
 def vm_send_keys(key_lists):
-   """
-   Type the key presses. When this returns, the guest has seen them
-   all: each burst is waited out for as long as QEMU's input queue
-   takes to deliver it.
-   """
+    """
+    Type the key presses. When this returns, the guest has seen them
+    all: each burst is waited out for as long as QEMU's input queue
+    takes to deliver it.
+    """
 
-   for i in range(0, len(key_lists), KEY_BURST_MAX):
+    for i in range(0, len(key_lists), KEY_BURST_MAX):
 
-      burst = key_lists[i:i + KEY_BURST_MAX]
+        burst = key_lists[i:i + KEY_BURST_MAX]
 
-      for keys in burst:
-         vm_cmd("send-key",
-                keys=[{"type": "qcode", "data": k} for k in keys],
-                **{"hold-time": KEY_HOLD_TIME_MS})
+        for keys in burst:
+            vm_cmd("send-key",
+                   keys=[{"type": "qcode", "data": k} for k in keys],
+                   **{"hold-time": KEY_HOLD_TIME_MS})
 
-      events = 2 * sum(len(keys) for keys in burst)
-      time.sleep(events * KEY_HOLD_TIME_MS / 1000.0)
+        events = 2 * sum(len(keys) for keys in burst)
+        time.sleep(events * KEY_HOLD_TIME_MS / 1000.0)
 
 def send_string_to_vm(s):
-   vm_send_keys(qemu.keys_for_string(s))
+    vm_send_keys(qemu.keys_for_string(s))
 
 def delete_old_screenshots():
 
-   for f in os.listdir():
+    for f in os.listdir():
 
-      if not os.path.isfile(f):
-         continue
+        if not os.path.isfile(f):
+            continue
 
-      if re.match("s[0-9]+[.](ppm|pbm|png)", f):
-         os.remove(f)
+        if re.match("s[0-9]+[.](ppm|pbm|png)", f):
+            os.remove(f)
 
 def img_convert(img, newtype):
 
-   cmd = [g_im_convert]
+    cmd = [g_im_convert]
 
-   if newtype == "pbm":
-      cmd += [
-         "-filter", "catrom",
-         "-colorspace", "gray", "+dither",
-         "-colors", "2",
-         "-negate",
-      ]
+    if newtype == "pbm":
+        cmd += [
+            "-filter", "catrom",
+            "-colorspace", "gray", "+dither",
+            "-colors", "2",
+            "-negate",
+        ]
 
-   name, ext = os.path.splitext(img) #pylint: disable=unused-variable
-   new_name = name + "." + newtype
+    name, ext = os.path.splitext(img) #pylint: disable=unused-variable
+    new_name = name + "." + newtype
 
-   cmd.append(img)
-   cmd.append("-strip")
-   cmd.append(new_name)
-   res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    cmd.append(img)
+    cmd.append("-strip")
+    cmd.append(new_name)
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-   if res.returncode != 0:
-      out = res.stdout.decode('utf-8')
-      err = res.stderr.decode('utf-8')
-      raise ConvertFailure(f"stdout: '{out}'\nstderr: '{err}'")
+    if res.returncode != 0:
+        out = res.stdout.decode('utf-8')
+        err = res.stderr.decode('utf-8')
+        raise ConvertFailure(f"stdout: '{out}'\nstderr: '{err}'")
 
-   return new_name
+    return new_name
 
 def screenshot_to_text(img):
 
-   cmd = [PNM2TEXT, "-q", FONT_FILE, img]
-   res = subprocess.run(cmd, stdout=subprocess.PIPE)
+    cmd = [PNM2TEXT, "-q", FONT_FILE, img]
+    res = subprocess.run(cmd, stdout=subprocess.PIPE)
 
-   if res.returncode != 0:
-      raise Pnm2TextFailure(res.returncode)
+    if res.returncode != 0:
+        raise Pnm2TextFailure(res.returncode)
 
-   return res.stdout.decode('utf-8')
+    return res.stdout.decode('utf-8')
 
 def vm_take_screenshot():
 
-   global g_next_screenshot
+    global g_next_screenshot
 
-   ppm_name = f"s{g_next_screenshot:03}.ppm"
-   vm_cmd("screendump", filename=os.path.join(TMP_DIR, ppm_name))
-   g_next_screenshot += 1
-   return ppm_name
+    ppm_name = f"s{g_next_screenshot:03}.ppm"
+    vm_cmd("screendump", filename=os.path.join(TMP_DIR, ppm_name))
+    g_next_screenshot += 1
+    return ppm_name
 
 def vm_take_stable_screenshot():
 
-   time_elapsed = 0.0
-   prevs = [vm_take_screenshot()]
-   curr = None
+    time_elapsed = 0.0
+    prevs = [vm_take_screenshot()]
+    curr = None
 
-   while True:
+    while True:
 
-      time_elapsed += STABLE_SCREENSHOT_DELAY
+        time_elapsed += STABLE_SCREENSHOT_DELAY
 
-      if time_elapsed >= STABLE_SCREENSHOT_TIMEOUT:
-         raise StableScreenshotFailure()
+        if time_elapsed >= STABLE_SCREENSHOT_TIMEOUT:
+            raise StableScreenshotFailure()
 
-      time.sleep(STABLE_SCREENSHOT_DELAY)
-      curr = vm_take_screenshot()
+        time.sleep(STABLE_SCREENSHOT_DELAY)
+        curr = vm_take_screenshot()
 
-      if filecmp.cmp(prevs[-1], curr, False):
-         break # Bang! We got two identical screenshots.
+        if filecmp.cmp(prevs[-1], curr, False):
+            break # Bang! We got two identical screenshots.
 
-      # We screenshots differ.
-      if len(prevs) > 1:
+        # We screenshots differ.
+        if len(prevs) > 1:
 
-         # We have more than 1 old screeshot. Could be the cursor blinking?
-         if filecmp.cmp(prevs[-2], curr, False):
-            break # Assume it's cursor blinking.
+            # We have more than 1 old screeshot. Could be the cursor blinking?
+            if filecmp.cmp(prevs[-2], curr, False):
+                break # Assume it's cursor blinking.
 
-      # We have to save this screenshot
-      prevs.append(curr)
+        # We have to save this screenshot
+        prevs.append(curr)
 
-   # Great, we're out of the loop. Let's delete the useless screenshots.
-   for s in prevs:
-      os.remove(s)
+    # Great, we're out of the loop. Let's delete the useless screenshots.
+    for s in prevs:
+        os.remove(s)
 
-   return curr
+    return curr
 
 def make_and_save_text_screenshot_base(test_name, n):
 
-   t = screenshot_to_text(vm_take_stable_screenshot())
+    t = screenshot_to_text(vm_take_stable_screenshot())
 
-   if t.find("KERNEL PANIC") != -1:
-      raise KernelPanicFailure(t)
+    if t.find("KERNEL PANIC") != -1:
+        raise KernelPanicFailure(t)
 
-   raw_print("")
-   raw_print(t)
+    raw_print("")
+    raw_print(t)
 
-   fname = f"{test_name}-{n}.gz"
+    fname = f"{test_name}-{n}.gz"
 
-   with gzip.open(fname, "w") as fh:
-      fh.write(t.encode('utf-8'))
+    with gzip.open(fname, "w") as fh:
+        fh.write(t.encode('utf-8'))
 
 def get_first_different_line(screen_a, screen_b):
 
-   a = screen_a.splitlines()
-   b = screen_b.splitlines()
+    a = screen_a.splitlines()
+    b = screen_b.splitlines()
 
-   if len(a) != len(b):
-      raise RuntimeError("The screens don't have the same number of rows")
+    if len(a) != len(b):
+        raise RuntimeError("The screens don't have the same number of rows")
 
-   for i in range(len(a)):
-      if a[i] != b[i]:
-         return (i, len(a), a[i], b[i])
+    for i in range(len(a)):
+        if a[i] != b[i]:
+            return (i, len(a), a[i], b[i])
 
-   return None
+    return None
 
 def check_screenshot_base(test_name, n):
 
-   fname = f"{test_name}-{n}.gz"
-   p = os.path.join(INTERACTIVE_EXP, fname)
+    fname = f"{test_name}-{n}.gz"
+    p = os.path.join(INTERACTIVE_EXP, fname)
 
-   with gzip.open(p, "r") as fh:
-      exp_t = fh.read().decode('utf-8')
+    with gzip.open(p, "r") as fh:
+        exp_t = fh.read().decode('utf-8')
 
-   t = screenshot_to_text(vm_take_stable_screenshot())
+    t = screenshot_to_text(vm_take_stable_screenshot())
 
-   if t.find("KERNEL PANIC") != -1:
-      raise KernelPanicFailure(t)
+    if t.find("KERNEL PANIC") != -1:
+        raise KernelPanicFailure(t)
 
-   if t == exp_t:
-      return # Expectations match, everything is OK.
+    if t == exp_t:
+        return # Expectations match, everything is OK.
 
-   # Mmh.. this still could be a false positive: stable screenshots
-   # are not perfect. Let's try another screenshot before failing.
+    # Mmh.. this still could be a false positive: stable screenshots
+    # are not perfect. Let's try another screenshot before failing.
 
-   time.sleep(1)
-   t = screenshot_to_text(vm_take_stable_screenshot())
+    time.sleep(1)
+    t = screenshot_to_text(vm_take_stable_screenshot())
 
-   if t.find("KERNEL PANIC") != -1:
-      raise KernelPanicFailure(t)
+    if t.find("KERNEL PANIC") != -1:
+        raise KernelPanicFailure(t)
 
-   if t == exp_t:
-      return # Expectations match: the problem was non-stable screenshot.
+    if t == exp_t:
+        return # Expectations match: the problem was non-stable screenshot.
 
-   raise IntTestScreenshotNoMatchFailure(t, exp_t)
+    raise IntTestScreenshotNoMatchFailure(t, exp_t)
 
 # NOTE: utility function used by the interactive tests
 def do_interactive_actions(test_name, inputs):
 
-   counter = 0
+    counter = 0
 
-   def save_screenshot():
-      nonlocal counter
-      make_and_save_text_screenshot_base(test_name, counter)
-      counter += 1
+    def save_screenshot():
+        nonlocal counter
+        make_and_save_text_screenshot_base(test_name, counter)
+        counter += 1
 
-   def check_screenshot():
-      nonlocal counter
-      check_screenshot_base(test_name, counter)
-      counter += 1
+    def check_screenshot():
+        nonlocal counter
+        check_screenshot_base(test_name, counter)
+        counter += 1
 
-   action_func = save_screenshot if GEN_TEST_DATA else check_screenshot
+    action_func = save_screenshot if GEN_TEST_DATA else check_screenshot
 
-   for x in inputs:
+    for x in inputs:
 
-      raw_print("\n")
-      msg_print(f"Sending to VM: {x}")
+        raw_print("\n")
+        msg_print(f"Sending to VM: {x}")
 
-      send_string_to_vm(x)
-      action_func()
+        send_string_to_vm(x)
+        action_func()
 
 # NOTE: utility function used by the interactive tests
 def send_to_vm_and_find_text(cmd, dump, patterns):
 
-   send_string_to_vm(cmd)
-   t = screenshot_to_text(vm_take_stable_screenshot())
+    send_string_to_vm(cmd)
+    t = screenshot_to_text(vm_take_stable_screenshot())
 
-   if t.find("KERNEL PANIC") != -1:
-      KernelPanicFailure(t)
+    if t.find("KERNEL PANIC") != -1:
+        KernelPanicFailure(t)
 
-   for p in patterns:
-      if t.find(p) == -1:
-         raise IntTestScreenTextCheckFailure(t, p)
+    for p in patterns:
+        if t.find(p) == -1:
+            raise IntTestScreenTextCheckFailure(t, p)
 
-   if dump:
-      raw_print("")
-      raw_print(t)
+    if dump:
+        raw_print("")
+        raw_print(t)
 
 # NOTE: utility function used by the interactive tests
 #
@@ -337,709 +337,711 @@ def send_to_vm_and_find_text(cmd, dump, patterns):
 #
 def just_run_vim_and_exit():
 
-   send_string_to_vm(r"vim{ret}")
-   attempts = 0
+    send_string_to_vm(r"vim{ret}")
+    attempts = 0
 
-   while True:
+    while True:
 
-      t = screenshot_to_text(vm_take_stable_screenshot())
+        t = screenshot_to_text(vm_take_stable_screenshot())
 
-      if t.find("VIM - Vi IMproved") != -1:
-         break
+        if t.find("VIM - Vi IMproved") != -1:
+            break
 
-      if attempts >= 4:
-         raise RuntimeError("Cannot start vim")
+        if attempts >= 4:
+            raise RuntimeError("Cannot start vim")
 
-      time.sleep(2)
-      attempts += 1
+        time.sleep(2)
+        attempts += 1
 
-   send_string_to_vm(r"{esc}:q{ret}")
+    send_string_to_vm(r"{esc}:q{ret}")
 
 def run_handle_boot():
 
-   # Wait for the bootloader to load everything
-   time.sleep(3)
+    # Wait for the bootloader to load everything
+    time.sleep(3)
 
-   # Wait a little for Tilck to boot
-   time.sleep(1)
+    # Wait a little for Tilck to boot
+    time.sleep(1)
 
-   # Take a screenshot for Tilck's initial screen
-   s = vm_take_stable_screenshot()
+    # Take a screenshot for Tilck's initial screen
+    s = vm_take_stable_screenshot()
 
-   # Convert (using our pnm2text tool) the image to text
-   text = screenshot_to_text(s)
+    # Convert (using our pnm2text tool) the image to text
+    text = screenshot_to_text(s)
 
-   # Dump on our text
-   raw_stdout_write("\n")
-   raw_stdout_write(text)
+    # Dump on our text
+    raw_stdout_write("\n")
+    raw_stdout_write(text)
 
-   if text.find("Hello from Tilck") == -1:
-      raise NoTilckHelloMessage()
+    if text.find("Hello from Tilck") == -1:
+        raise NoTilckHelloMessage()
 
-   if text.find("KERNEL PANIC") != -1:
-      raise KernelPanicFailure()
+    if text.find("KERNEL PANIC") != -1:
+        raise KernelPanicFailure()
 
-   send_string_to_vm(r"clear{ret}")
+    send_string_to_vm(r"clear{ret}")
 
 def dump_log_file(title, path):
 
-   msg_print(f"--- Dump {title}: {path} ---")
+    msg_print(f"--- Dump {title}: {path} ---")
 
-   with open(path, 'r', errors='replace') as fh:
-      raw_print(fh.read())
+    with open(path, 'r', errors='replace') as fh:
+        raw_print(fh.read())
 
-   msg_print(f"--- END {title} ---")
+    msg_print(f"--- END {title} ---")
 
 def dump_qemu_debug_files():
-   dump_log_file("QEMU debugcon log", QEMU_DEBUG_FILE)
-   dump_log_file("QEMU trace log", QEMU_DEBUG_FILE2)
+    dump_log_file("QEMU debugcon log", QEMU_DEBUG_FILE)
+    dump_log_file("QEMU trace log", QEMU_DEBUG_FILE2)
 
 def dump_qemu_stdio_log():
-   dump_log_file("QEMU stdout/stderr", QEMU_STDIO_FILE)
+    dump_log_file("QEMU stdout/stderr", QEMU_STDIO_FILE)
 
 def run_main_body():
 
-   try:
+    try:
 
-      # Boot Tilck and make sure everything is alright
-      run_handle_boot()
+        # Boot Tilck and make sure everything is alright
+        run_handle_boot()
 
-      # Call the test func
-      run_all_tests()
+        # Call the test func
+        run_all_tests()
 
-   except (StableScreenshotFailure, QmpTimeout) as e:
-      msg_print("Exception: " + str(e))
-      set_once_fail_reason(Fail.timeout)
+    except (StableScreenshotFailure, QmpTimeout) as e:
+        msg_print("Exception: " + str(e))
+        set_once_fail_reason(Fail.timeout)
 
-   except (NoTilckHelloMessage,
-           KernelPanicFailure,
-           IntTestScreenTextCheckFailure,
-           IntTestScreenshotNoMatchFailure) as e:
+    except (NoTilckHelloMessage,
+            KernelPanicFailure,
+            IntTestScreenTextCheckFailure,
+            IntTestScreenshotNoMatchFailure) as e:
 
-      msg_print("Exception: " + str(e))
+        msg_print("Exception: " + str(e))
 
-      if e.screen_text:
-         raw_stdout_write("Actual screenshot:\n")
-         raw_stdout_write(e.screen_text)
+        if e.screen_text:
+            raw_stdout_write("Actual screenshot:\n")
+            raw_stdout_write(e.screen_text)
 
-         if type(e) is IntTestScreenshotNoMatchFailure:
-            raw_stdout_write("\nExpected screenshot:\n")
-            raw_stdout_write(e.expected_text)
+            if type(e) is IntTestScreenshotNoMatchFailure:
+                raw_stdout_write("\nExpected screenshot:\n")
+                raw_stdout_write(e.expected_text)
 
-            d = get_first_different_line(e.screen_text, e.expected_text)
+                d = get_first_different_line(e.screen_text, e.expected_text)
 
-            if d:
-               dx, tot, row, exp_row = d     # pylint: disable=unused-variable
-               raw_stdout_write("\n")
-               raw_stdout_write(f"First diff: {row}\n")
-               raw_stdout_write(f"Expected:   {exp_row}\n")
+                if d:
+                    dx, tot, row, exp_row = d  # pylint: disable=unused-variable
+                    raw_stdout_write("\n")
+                    raw_stdout_write(f"First diff: {row}\n")
+                    raw_stdout_write(f"Expected:   {exp_row}\n")
 
-      if type(e) is NoTilckHelloMessage:
-         set_once_fail_reason(Fail.no_hello_message)
-      elif type(e) is KernelPanicFailure:
-         set_once_fail_reason(Fail.panic)
-      else:
-         set_once_fail_reason(Fail.some_tests_failed)
+        if type(e) is NoTilckHelloMessage:
+            set_once_fail_reason(Fail.no_hello_message)
+        elif type(e) is KernelPanicFailure:
+            set_once_fail_reason(Fail.panic)
+        else:
+            set_once_fail_reason(Fail.some_tests_failed)
 
-   except QemuGone as e:
+    except QemuGone as e:
 
-      msg_print("Exception: " + str(e))
+        msg_print("Exception: " + str(e))
 
-      if qemu_alive():
-         msg_print("Note: the QEMU process is still alive")
-      else:
-         msg_print(f"Note: QEMU died with: {g_process.returncode}")
+        if qemu_alive():
+            msg_print("Note: the QEMU process is still alive")
+        else:
+            msg_print(f"Note: QEMU died with: {g_process.returncode}")
 
-      dump_qemu_stdio_log()
+        dump_qemu_stdio_log()
 
-      # dump_qemu_debug_files()
-      # set_once_fail_reason(Fail.qemu_died_unexpectedly)
+        # dump_qemu_debug_files()
+        # set_once_fail_reason(Fail.qemu_died_unexpectedly)
 
-   except Exception as e:
+    except Exception as e:
 
-      if g_keyboard_interrupt:
-         # The main thread has been interrupted by the user: just re-throw
-         # the exception without spamming him/her with useless verbose
-         # errors.
-         raise
+        if g_keyboard_interrupt:
+            # The main thread has been interrupted by the user: just re-throw
+            # the exception without spamming him/her with useless verbose
+            # errors.
+            raise
 
-      msg_print(f"Exception: {str(e)}\n{traceback.format_exc()}")
-      set_once_fail_reason(Fail.other)
+        msg_print(f"Exception: {str(e)}\n{traceback.format_exc()}")
+        set_once_fail_reason(Fail.other)
 
-   except:
-      msg_print("Unknown exception:\n" + traceback.format_exc())
-      set_once_fail_reason(Fail.other)
+    except:
+        msg_print("Unknown exception:\n" + traceback.format_exc())
+        set_once_fail_reason(Fail.other)
 
 def dump_coverage_data_int(lines):
 
-   global g_dumping_gcda_files
+    global g_dumping_gcda_files
 
-   gcda_file = None
-   gcda_data = ''
+    gcda_file = None
+    gcda_data = ''
 
-   for line in lines:
+    for line in lines:
 
-      if not g_dumping_gcda_files:
+        if not g_dumping_gcda_files:
 
-         if line.find(KERNEL_DUMP_GCDA_STR) != -1:
-            g_dumping_gcda_files = True
+            if line.find(KERNEL_DUMP_GCDA_STR) != -1:
+                g_dumping_gcda_files = True
 
-         continue
+            continue
 
-      # Dumping GCDA files
-      if not line:
+        # Dumping GCDA files
+        if not line:
 
-         if gcda_file and gcda_data:
+            if gcda_file and gcda_data:
 
-            if VERBOSE:
-               msg_print(f"[debug] Write gcda file: {gcda_file}")
+                if VERBOSE:
+                    msg_print(f"[debug] Write gcda file: {gcda_file}")
 
-            if not write_gcda_file(gcda_file, gcda_data):
-               return False
+                if not write_gcda_file(gcda_file, gcda_data):
+                    return False
 
-         gcda_file = None
-         gcda_data = ''
-         continue
+            gcda_file = None
+            gcda_data = ''
+            continue
 
-      if not gcda_file:
+        if not gcda_file:
 
-         m = re.search(r'file: (.+)', line)
+            m = re.search(r'file: (.+)', line)
 
-         if m:
+            if m:
 
-            gcda_file = m.group(1)
+                gcda_file = m.group(1)
 
-         else:
+            else:
 
-            if line.find(KERNEL_DUMP_GCDA_END_STR) != -1:
-               break # greaceful stop
+                if line.find(KERNEL_DUMP_GCDA_END_STR) != -1:
+                    break # greaceful stop
 
-            msg_print(f"ERROR: expected gcda file name in {line}")
-            set_once_fail_reason(Fail.gcov_error)
-            break
+                msg_print(f"ERROR: expected gcda file name in {line}")
+                set_once_fail_reason(Fail.gcov_error)
+                break
 
-         continue
+            continue
 
-      gcda_data += line
+        gcda_data += line
 
-   return True
+    return True
 
 def dump_coverage_data(pts_file):
 
-   # Import the pySerial module here, locally. That allows the script to run
-   # also when pySerial is not present, just coverage reporting won't work.
-   import serial # type: ignore
+    # Import the pySerial module here, locally. That allows the script to run
+    # also when pySerial is not present, just coverage reporting won't work.
+    import serial # type: ignore
 
-   if not is_cmake_opt_enabled(KERNEL_GCOV):
-      msg_print("ERROR: kernel not compiled with KERNEL_GCOV=1")
-      set_once_fail_reason(Fail.invalid_build_config)
-      return
+    if not is_cmake_opt_enabled(KERNEL_GCOV):
+        msg_print("ERROR: kernel not compiled with KERNEL_GCOV=1")
+        set_once_fail_reason(Fail.invalid_build_config)
+        return
 
-   msg_print("Performing coverage dump ...")
-   output = b''
-   read_timeout = 3 if IN_ANY_CI else 0.5
+    msg_print("Performing coverage dump ...")
+    output = b''
+    read_timeout = 3 if IN_ANY_CI else 0.5
 
-   with serial.Serial(pts_file, timeout=read_timeout) as ser:
+    with serial.Serial(pts_file, timeout=read_timeout) as ser:
 
-      # Enter the shell
-      ser.write("\n".encode("latin-1"))
+        # Enter the shell
+        ser.write("\n".encode("latin-1"))
 
-      # Ask our devshell to dump the coverage data
-      ser.write("devshell -dcov\n".encode("latin-1"))
+        # Ask our devshell to dump the coverage data
+        ser.write("devshell -dcov\n".encode("latin-1"))
 
-      # Just wait a little in order to allow data to accumulate
-      time.sleep(read_timeout)
+        # Just wait a little in order to allow data to accumulate
+        time.sleep(read_timeout)
 
-      # Read all the output
-      while True:
+        # Read all the output
+        while True:
 
-         buf = ser.read(4096)
+            buf = ser.read(4096)
 
-         if not buf:
-            break
+            if not buf:
+                break
 
-         output += buf
+            output += buf
 
-   if not output:
-      raise RuntimeError(f"Nothing read from {pts_file}")
+    if not output:
+        raise RuntimeError(f"Nothing read from {pts_file}")
 
-   if VERBOSE:
-      msg_print("[debug] Raw coverage data:")
-      direct_print(output)
-      msg_print("[debug] --- end ---")
+    if VERBOSE:
+        msg_print("[debug] Raw coverage data:")
+        direct_print(output)
+        msg_print("[debug] --- end ---")
 
-   lines = output.decode('latin-1').splitlines()
-   del output # free the memory used by `output`
+    lines = output.decode('latin-1').splitlines()
+    del output # free the memory used by `output`
 
-   if dump_coverage_data_int(lines):
-      msg_print("Coverage dump: DONE")
-   else:
-      msg_print("Coverage dump: FAILED")
-      return
+    if dump_coverage_data_int(lines):
+        msg_print("Coverage dump: DONE")
+    else:
+        msg_print("Coverage dump: FAILED")
+        return
 
-   if REPORT_COV:
-      if not run_gen_coverage_report_tool(GEN_KCOV_REPORT):
-         set_once_fail_reason(Fail.gcov_error)
+    if REPORT_COV:
+        if not run_gen_coverage_report_tool(GEN_KCOV_REPORT):
+            set_once_fail_reason(Fail.gcov_error)
 
 def vm_serial_pty():
-   """
-   The host side of the VM's serial port (-serial pty), by asking QEMU.
-   """
+    """
+    The host side of the VM's serial port (-serial pty), by asking QEMU.
+    """
 
-   for c in vm_cmd("query-chardev"):
-      if c["label"] == "serial0" and c["filename"].startswith("pty:"):
-         return c["filename"][len("pty:"):]
+    for c in vm_cmd("query-chardev"):
+        if c["label"] == "serial0" and c["filename"].startswith("pty:"):
+            return c["filename"][len("pty:"):]
 
-   return None
+    return None
 
 def vm_quit():
 
-   if g_qemu_died or not qemu_alive():
-      return
+    if g_qemu_died or not qemu_alive():
+        return
 
-   if not g_qmp.connected:
-      # Alive, but it never got to QMP: stop it as the watchdog would.
-      g_process.send_signal(signal.SIGINT)
-      return
+    if not g_qmp.connected:
+        # Alive, but it never got to QMP: stop it as the watchdog would.
+        g_process.send_signal(signal.SIGINT)
+        return
 
-   try:
-      vm_cmd("quit")
-   except QmpError as e:
-      msg_print(f"quit: {e}")
+    try:
+        vm_cmd("quit")
+    except QmpError as e:
+        msg_print(f"quit: {e}")
 
 def run():
 
-   global g_qmp
+    global g_qmp
 
-   g_qmp = QmpClient(QMP_TIMEOUT)
+    g_qmp = QmpClient(QMP_TIMEOUT)
 
-   args = [
-      QEMU_BIN,
-      '-m', str(VM_MEMORY_SIZE_IN_MB),
-      '-display', 'none',
-      '-qmp', g_qmp.qemu_arg,
-      '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
-      '-drive', 'id=img1,format=raw,if=none,file=' + TILCK_IMAGE,
-      '-device', 'ide-hd,drive=img1,@QEMU_CHS_GEOM@',
-      '-debugcon', f'file:{QEMU_DEBUG_FILE}',
-      '-d', 'cpu_reset,guest_errors,trace:*monitor*',
-      '-D', QEMU_DEBUG_FILE2,
-      '-global', 'isa-debugcon.iobase=0x402',
-      '-serial', 'pty',
-   ]
+    args = [
+        QEMU_BIN,
+        '-m', str(VM_MEMORY_SIZE_IN_MB),
+        '-display', 'none',
+        '-qmp', g_qmp.qemu_arg,
+        '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
+        '-drive', 'id=img1,format=raw,if=none,file=' + TILCK_IMAGE,
+        '-device', 'ide-hd,drive=img1,@QEMU_CHS_GEOM@',
+        '-debugcon', f'file:{QEMU_DEBUG_FILE}',
+        '-d', 'cpu_reset,guest_errors,trace:*monitor*',
+        '-D', QEMU_DEBUG_FILE2,
+        '-global', 'isa-debugcon.iobase=0x402',
+        '-serial', 'pty',
+    ]
 
-   if is_kvm_installed():
-      args += ['-enable-kvm', '-cpu', 'host']
+    if is_kvm_installed():
+        args += ['-enable-kvm', '-cpu', 'host']
 
-   # Run the QEMU process. Its stdout/stderr are just a log now: the
-   # conversation goes over QMP.
-   with open(QEMU_STDIO_FILE, 'wb') as stdio:
-      p = subprocess.Popen(
-         args,
-         stdin=subprocess.DEVNULL,
-         stdout=stdio,
-         stderr=subprocess.STDOUT
-      )
+    # Run the QEMU process. Its stdout/stderr are just a log now: the
+    # conversation goes over QMP.
+    with open(QEMU_STDIO_FILE, 'wb') as stdio:
+        p = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=stdio,
+            stderr=subprocess.STDOUT
+        )
 
-   set_once_qemu_process(p)
+    set_once_qemu_process(p)
 
-   raw_print('-' * 80)
-   start_time = time.time()
+    raw_print('-' * 80)
+    start_time = time.time()
 
-   try:
-      run_vm_session()
-   finally:
-      g_qmp.close()
+    try:
+        run_vm_session()
+    finally:
+        g_qmp.close()
 
-   elapsed = time.time() - start_time
-   raw_print('-' * 80)
-   msg_print(f"Elapsed: {elapsed:.2f} s")
+    elapsed = time.time() - start_time
+    raw_print('-' * 80)
+    msg_print(f"Elapsed: {elapsed:.2f} s")
 
 def run_vm_session():
 
-   global g_qemu_died
+    global g_qemu_died
 
-   try:
-      version = g_qmp.accept(qemu_alive)
-      pts_file = vm_serial_pty()
+    try:
+        version = g_qmp.accept(qemu_alive)
+        pts_file = vm_serial_pty()
 
-   except QmpError as e:
+    except QmpError as e:
 
-      msg_print(f"ERROR: {e}")
-      dump_qemu_stdio_log()
-      set_once_fail_reason(Fail.qemu_died_unexpectedly)
-      g_qemu_died = not qemu_alive()
-      pts_file = None
+        msg_print(f"ERROR: {e}")
+        dump_qemu_stdio_log()
+        set_once_fail_reason(Fail.qemu_died_unexpectedly)
+        g_qemu_died = not qemu_alive()
+        pts_file = None
 
-   else:
+    else:
 
-      v = version["qemu"]
-      msg_print(f'QEMU {v["major"]}.{v["minor"]}.{v["micro"]}')
+        v = version["qemu"]
+        msg_print(f'QEMU {v["major"]}.{v["minor"]}.{v["micro"]}')
 
-   if pts_file:
+    if pts_file:
 
-      msg_print(f"Serial port: {pts_file}")
+        msg_print(f"Serial port: {pts_file}")
 
-      try:
+        try:
 
-         run_main_body()
+            run_main_body()
 
-      except:
+        except:
 
-         if g_keyboard_interrupt:
-            # The main thread has been interrupted by the user: just stop.
-            return
+            if g_keyboard_interrupt:
+                # The main thread has been interrupted by the user: just stop.
+                return
 
-         # Whatever else happened, just re-throw the exception
-         raise
+            # Whatever else happened, just re-throw the exception
+            raise
 
-      if DUMP_COV and no_failures():
+        if DUMP_COV and no_failures():
 
-         try:
-            dump_coverage_data(pts_file)
-         except Exception as e:
-            fmtex = traceback.format_exc()
-            msg_print(f"Exception: {str(e)}\n{fmtex}")
-            set_once_fail_reason(Fail.gcov_error)
+            try:
+                dump_coverage_data(pts_file)
+            except Exception as e:
+                fmtex = traceback.format_exc()
+                msg_print(f"Exception: {str(e)}\n{fmtex}")
+                set_once_fail_reason(Fail.gcov_error)
 
-   elif no_failures():
-      msg_print("ERROR: QEMU has no pty serial port")
-      set_once_fail_reason(Fail.qemu_msg_parsing_fail)
+    elif no_failures():
+        msg_print("ERROR: QEMU has no pty serial port")
+        set_once_fail_reason(Fail.qemu_msg_parsing_fail)
 
-   vm_quit()
-   wait_for_qemu_to_exit()
+    vm_quit()
+    wait_for_qemu_to_exit()
 
-   if VERBOSE:
-      dump_qemu_stdio_log()
+    if VERBOSE:
+        dump_qemu_stdio_log()
 
 def setup_tmp_dir():
 
-   if not os.path.isdir(TMP_DIR):
-      os.mkdir(TMP_DIR)
+    if not os.path.isdir(TMP_DIR):
+        os.mkdir(TMP_DIR)
 
-   os.chdir(TMP_DIR)
-   delete_old_screenshots()
+    os.chdir(TMP_DIR)
+    delete_old_screenshots()
 
 def check_tool_works(tool, help_opt, keyword):
 
-   found = False
-   exTrace = None
+    found = False
+    exTrace = None
 
-   try:
+    try:
 
-      res = subprocess.run([tool, help_opt], stdout=subprocess.PIPE)
-      out = res.stdout.decode("utf-8")
-      if out.find(keyword) != -1:
-         found = True
+        res = subprocess.run([tool, help_opt], stdout=subprocess.PIPE)
+        out = res.stdout.decode("utf-8")
+        if out.find(keyword) != -1:
+            found = True
 
-   except Exception:
-      exTrace = traceback.format_exc()
+    except Exception:
+        exTrace = traceback.format_exc()
 
-   return found, exTrace
+    return found, exTrace
 
 def detect_imagemagick():
-   """
-   Probe ImageMagick's version once and pick `magick` (v7+) or
-   `convert` (v6) for the rest of the run.
+    """
+    Probe ImageMagick's version once and pick `magick` (v7+) or
+    `convert` (v6) for the rest of the run.
 
-   IMv7 deprecated the `convert` entry point: every invocation leaks
-   a "deprecated" warning to stderr, plus a spurious "missing required
-   argument" error on `-h`. `magick` is the v7 replacement and only
-   ships on v7, so the choice is a simple version switch.
+    IMv7 deprecated the `convert` entry point: every invocation leaks
+    a "deprecated" warning to stderr, plus a spurious "missing required
+    argument" error on `-h`. `magick` is the v7 replacement and only
+    ships on v7, so the choice is a simple version switch.
 
-   For the probe we capture stderr — v7's deprecation warning would
-   otherwise leak before we've picked the right tool. We try
-   `magick -version` first (clean v7 path) and fall back to
-   `convert -version` for v6 hosts that don't ship `magick`.
-   """
-   global g_im_convert
+    For the probe we capture stderr — v7's deprecation warning would
+    otherwise leak before we've picked the right tool. We try
+    `magick -version` first (clean v7 path) and fall back to
+    `convert -version` for v6 hosts that don't ship `magick`.
+    """
+    global g_im_convert
 
-   for tool in ("magick", "convert"):
+    for tool in ("magick", "convert"):
 
-      try:
-         res = subprocess.run(
-            [tool, "-version"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-         )
-      except FileNotFoundError:
-         continue
+        try:
+            res = subprocess.run(
+                [tool, "-version"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            continue
 
-      m = re.search(r"Version: ImageMagick (\d+)\.",
-                    res.stdout.decode("utf-8"))
+        m = re.search(r"Version: ImageMagick (\d+)\.",
+                      res.stdout.decode("utf-8"))
 
-      if res.returncode != 0 or not m:
-         continue
+        if res.returncode != 0 or not m:
+            continue
 
-      major = int(m.group(1))
-      g_im_convert = "magick" if major >= 7 else "convert"
-      return
+        major = int(m.group(1))
+        g_im_convert = "magick" if major >= 7 else "convert"
+        return
 
-   msg_print("ERROR: ImageMagick not found on the system "
-             "(no `magick` or `convert` binary)")
-   sys.exit(Fail.invalid_system_config.value)
+    msg_print("ERROR: ImageMagick not found on the system "
+              "(no `magick` or `convert` binary)")
+    sys.exit(Fail.invalid_system_config.value)
 
 def check_system_config():
-   detect_imagemagick()
+    detect_imagemagick()
 
 def check_pnm2text():
 
-   found, exTrace = check_tool_works(PNM2TEXT, "-h", "pnm2text")
+    found, exTrace = check_tool_works(PNM2TEXT, "-h", "pnm2text")
 
-   if not found:
-      msg_print("ERROR: pnm2text not found in the build directory")
-      msg_print("ERROR: you might need to run `make`")
-      msg_print(f"Exception:\n{exTrace}")
-      sys.exit(Fail.invalid_build_config.value)
+    if not found:
+        msg_print("ERROR: pnm2text not found in the build directory")
+        msg_print("ERROR: you might need to run `make`")
+        msg_print(f"Exception:\n{exTrace}")
+        sys.exit(Fail.invalid_build_config.value)
 
 def load_tests():
 
-   global g_tests
+    global g_tests
 
-   for f in os.listdir(INTERACTIVE_TESTS):
+    for f in os.listdir(INTERACTIVE_TESTS):
 
-      if not f.endswith(".py"):
-         continue
+        if not f.endswith(".py"):
+            continue
 
-      name = os.path.splitext(f)[0]
-      p = os.path.join(INTERACTIVE_TESTS, f)
+        name = os.path.splitext(f)[0]
+        p = os.path.join(INTERACTIVE_TESTS, f)
 
-      with open(p, 'r') as fh:
-         src = fh.read()
+        with open(p, 'r') as fh:
+            src = fh.read()
 
-      e = compile(src, p, 'exec')
-      g_tests[name] = e
+        e = compile(src, p, 'exec')
+        g_tests[name] = e
 
 def compute_matching_tests_list():
 
-   if not g_test_name or g_test_name == "runall":
-      return g_tests
+    if not g_test_name or g_test_name == "runall":
+        return g_tests
 
-   return list(filter(lambda x: x == g_test_name, g_tests))
+    return list(filter(lambda x: x == g_test_name, g_tests))
 
 def dump_list_matching_tests_and_timeout():
 
-   if not g_matching_list:
-      msg_print(f"ERROR: no such test '{g_test_name}'")
-      sys.exit(Fail.invalid_args.value)
+    if not g_matching_list:
+        msg_print(f"ERROR: no such test '{g_test_name}'")
+        sys.exit(Fail.invalid_args.value)
 
-   msg_print(f"Total timeout: {g_timeout}s")
-   all_tests = "(ALL) " if g_matching_list == g_tests else ""
-   msg_print(f"Tests to run: {all_tests}{' '.join(g_matching_list)}")
-   raw_print("")
+    msg_print(f"Total timeout: {g_timeout}s")
+    all_tests = "(ALL) " if g_matching_list == g_tests else ""
+    msg_print(f"Tests to run: {all_tests}{' '.join(g_matching_list)}")
+    raw_print("")
 
 def run_all_tests():
 
-   global g_passed_list
+    global g_passed_list
 
-   raw_stdout_write("\n")
-   msg_print("Run interactive tests")
-   msg_print("-" * 50)
+    raw_stdout_write("\n")
+    msg_print("Run interactive tests")
+    msg_print("-" * 50)
 
-   for k in g_matching_list:
+    for k in g_matching_list:
 
-      if k in g_passed_list:
-         continue
+        if k in g_passed_list:
+            continue
 
-      delete_old_screenshots()
-      msg_print(f"Interactive test: {k}")
-      exec(g_tests[k], globals(), {})
-      raw_stdout_write("\n\n")
-      g_passed_list.append(k)
+        delete_old_screenshots()
+        msg_print(f"Interactive test: {k}")
+        exec(g_tests[k], globals(), {})
+        raw_stdout_write("\n\n")
+        g_passed_list.append(k)
 
 def dump_list_of_tests():
 
-   for k in g_tests:
-      raw_print(k)
+    for k in g_tests:
+        raw_print(k)
 
 def parse_args():
 
-   global g_test_name
-   global g_timeout
-   global g_just_list
+    global g_test_name
+    global g_timeout
+    global g_just_list
 
-   parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser()
 
-   g = parser.add_mutually_exclusive_group(required=True)
+    g = parser.add_mutually_exclusive_group(required=True)
 
-   g.add_argument(
-      "-l", "--list",
-      action="store_true",
-      help="list all the tests"
-   )
+    g.add_argument(
+        "-l", "--list",
+        action="store_true",
+        help="list all the tests"
+    )
 
-   g.add_argument(
-      "-a", "--run_all",
-      action="store_true",
-      help="run all the tests"
-   )
+    g.add_argument(
+        "-a", "--run_all",
+        action="store_true",
+        help="run all the tests"
+    )
 
-   g.add_argument(
-      "test_name",
-      nargs="?",
-      help="name of the test to run"
-   )
+    g.add_argument(
+        "test_name",
+        nargs="?",
+        help="name of the test to run"
+    )
 
-   parser.add_argument(
-      "tot_timeout",
-      nargs="?",
-      type=int,
-      help="total run timeout"
-   )
+    parser.add_argument(
+        "tot_timeout",
+        nargs="?",
+        type=int,
+        help="total run timeout"
+    )
 
-   parser.add_argument(
-      "qemu_kvm_version",
-      nargs="?",
-      help=argparse.SUPPRESS
-   )
+    parser.add_argument(
+        "qemu_kvm_version",
+        nargs="?",
+        help=argparse.SUPPRESS
+    )
 
-   input_args = sys.argv[1:]
+    input_args = sys.argv[1:]
 
-   if input_args and input_args[0] == "interactive":
-      # Skip the first argument if it's the test type, in order to support the
-      # same interface as `single_test_run`
-      del input_args[0]
+    if input_args and input_args[0] == "interactive":
+        # Skip the first argument if it's the test type, in order to support the
+        # same interface as `single_test_run`
+        del input_args[0]
 
-   try:
-      args = parser.parse_args(input_args)
-   except SystemExit:
-      sys.exit(Fail.invalid_args.value)
+    try:
+        args = parser.parse_args(input_args)
+    except SystemExit:
+        sys.exit(Fail.invalid_args.value)
 
-   if args.test_name:
-      g_test_name = args.test_name
+    if args.test_name:
+        g_test_name = args.test_name
 
-   if args.list:
-      g_just_list = True
+    if args.list:
+        g_just_list = True
 
-   if args.tot_timeout:
-      g_timeout = args.tot_timeout
+    if args.tot_timeout:
+        g_timeout = args.tot_timeout
 
-   if args.qemu_kvm_version:
-      set_qemu_kvm_version(args.qemu_kvm_version)
+    if args.qemu_kvm_version:
+        set_qemu_kvm_version(args.qemu_kvm_version)
 
 def join_worker_thread(thread):
 
-   thread.join(g_timeout)
+    thread.join(g_timeout)
 
-   if thread.is_alive():
+    if thread.is_alive():
 
-      # If we get here, after `g_timeout` seconds, the test is still running
+        # If we get here, after `g_timeout` seconds, the test is still running
 
-      if g_dumping_gcda_files:
+        if g_dumping_gcda_files:
 
-         # If we're just dumping the GCDA file, wait a little more
-         thread.join(30)
+            # If we're just dumping the GCDA file, wait a little more
+            thread.join(30)
 
-      if thread.is_alive():
-         # We have to fail with timeout
-         set_once_fail_reason(Fail.timeout)
-         print_timeout_kill_vm_msg(g_timeout)
-         g_process.send_signal(signal.SIGINT)
-         thread.join()
+        if thread.is_alive():
+            # We have to fail with timeout
+            set_once_fail_reason(Fail.timeout)
+            print_timeout_kill_vm_msg(g_timeout)
+            g_process.send_signal(signal.SIGINT)
+            thread.join()
 
 
 def main():
 
-   global g_keyboard_interrupt
-   global g_qemu_died
-   global g_matching_list
-   global g_timeout
-   global g_process
-   global g_just_list
+    global g_keyboard_interrupt
+    global g_qemu_died
+    global g_matching_list
+    global g_timeout
+    global g_process
+    global g_just_list
 
-   attempts = 0
-   set_runner_name("interactive tests runner")
+    attempts = 0
+    set_runner_name("interactive tests runner")
 
-   parse_args()
-   check_cmake_config(CMAKE_CONFIG)
-   check_system_config()
-   check_pnm2text()
-   setup_tmp_dir()
-   load_tests()
+    parse_args()
+    check_cmake_config(CMAKE_CONFIG)
+    check_system_config()
+    check_pnm2text()
+    setup_tmp_dir()
+    load_tests()
 
-   if g_just_list:
-      dump_list_of_tests()
-      sys.exit(0)
+    if g_just_list:
+        dump_list_of_tests()
+        sys.exit(0)
 
-   g_matching_list = compute_matching_tests_list()
+    g_matching_list = compute_matching_tests_list()
 
-   if not g_timeout:
-      g_timeout = 60 * len(g_matching_list)
+    if not g_timeout:
+        g_timeout = 60 * len(g_matching_list)
 
-   dump_list_matching_tests_and_timeout()
-   detect_kvm(QEMU_BIN)
+    dump_list_matching_tests_and_timeout()
+    detect_kvm(QEMU_BIN)
 
-   if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
-      unrunnable_build_graceful_exit()
+    if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
+        unrunnable_build_graceful_exit()
 
-   while True:
+    while True:
 
-      # Reset global variables
-      g_process = None
-      g_qemu_died = False
+        # Reset global variables
+        g_process = None
+        g_qemu_died = False
 
-      # Create our runner thread
-      thread = threading.Thread(target=run)
-      thread.start()
+        # Create our runner thread
+        thread = threading.Thread(target=run)
+        thread.start()
 
-      try:
+        try:
 
-         join_worker_thread(thread)
+            join_worker_thread(thread)
 
-      except KeyboardInterrupt:
-         g_keyboard_interrupt = True
-         msg_print("")
-         msg_print("KeyboardInterrupt")
-         set_once_fail_reason(Fail.user_interruption)
-         g_process.send_signal(signal.SIGINT)
-         thread.join(2)
+        except KeyboardInterrupt:
+            g_keyboard_interrupt = True
+            msg_print("")
+            msg_print("KeyboardInterrupt")
+            set_once_fail_reason(Fail.user_interruption)
+            g_process.send_signal(signal.SIGINT)
+            thread.join(2)
 
-      if (g_qemu_died and not g_keyboard_interrupt and
-          get_fail_reason() != Fail.timeout):
+        if (g_qemu_died and not g_keyboard_interrupt and
+            get_fail_reason() != Fail.timeout):
 
-         # It is unclear why while running this test suite in Azure Pipelines
-         # from time to time we get BrokenPipeError caused by the death of the
-         # QEMU process.
+            # It is unclear why while running this test suite in Azure Pipelines
+            # from time to time we get BrokenPipeError caused by the death of
+            # the QEMU process.
 
-         if attempts < 2:
-            msg_print("QEMU died unexpectedly: retry once more time in 5 secs")
-            reset_fail_reason()
-            time.sleep(5)
-            attempts += 1
-            continue
+            if attempts < 2:
+                msg_print("QEMU died unexpectedly: retry "
+                          "once more time in 5 secs")
+                reset_fail_reason()
+                time.sleep(5)
+                attempts += 1
+                continue
 
-         # QEMU died already twice. Do fail.
-         set_once_fail_reason(Fail.qemu_died_unexpectedly)
+            # QEMU died already twice. Do fail.
+            set_once_fail_reason(Fail.qemu_died_unexpectedly)
 
-      if IN_ANY_CI and get_fail_reason() == Fail.some_tests_failed:
-         if attempts < 2:
+        if IN_ANY_CI and get_fail_reason() == Fail.some_tests_failed:
+            if attempts < 2:
 
-            #
-            # While running in CI like Azure Pipelines, timing is uncertain:
-            # because of that, it happens (rarely!) that some of the most
-            # demaning interactive tests like `vim` fail because the output
-            # doesn't match exactly the expected one.
-            #
-            # A workaround to this problem could be to increase the internal
-            # delays, making everything to go slower: that might accomodate
-            # the CI case in the < 1% of the cases, but it will make the test
-            # run significantly slower in 99% of the cases. Therefore, we're
-            # taking the opposite approach: run with the same speed and take 2x
-            # of the time, in case of failure.
-            #
+                #
+                # While running in CI like Azure Pipelines, timing is uncertain:
+                # because of that, it happens (rarely!) that some of the most
+                # demaning interactive tests like `vim` fail because the output
+                # doesn't match exactly the expected one.
+                #
+                # A workaround to this problem could be to increase the internal
+                # delays, making everything to go slower: that might accomodate
+                # the CI case in the < 1% of the cases, but it will make the
+                # test run significantly slower in 99% of the cases. Therefore,
+                # we're taking the opposite approach: run with the same speed
+                # and take 2x of the time, in case of failure.
+                #
 
-            msg_print("Some tests failed, but we're running in CI: retry once")
-            reset_fail_reason()
-            time.sleep(5)
-            attempts += 1
-            continue
+                msg_print("Some tests failed, but we're "
+                          "running in CI: retry once")
+                reset_fail_reason()
+                time.sleep(5)
+                attempts += 1
+                continue
 
-      # Default case: we exit the loop after we ran all the tests or there has
-      # been a keyboard interrupt.
-      break
+        # Default case: we exit the loop after we ran all the tests or there has
+        # been a keyboard interrupt.
+        break
 
-   sys.exit(get_fail_reason().value)
+    sys.exit(get_fail_reason().value)
 
 ###############################
 if __name__ == '__main__':
-   main()
+    main()
