@@ -7,6 +7,8 @@ its own, with the freedom whitespace does not give, and so with testing.
 
 | Where | What | Why whitespace is not enough |
 |-------|------|------------------------------|
+| `CMakeLists.txt:2016` | `${CMAKE_SOURCE_DIR}/scripts/build_scripts/merge_compile_commands.py`, 83 columns | a 67-column path three levels in: a variable for the build scripts directory would fit |
+| `CMakeLists.txt:313` | `"This probably happened because the minimum GCC version has been bumped "`, 81 columns | a string of a `string(CONCAT)`: split in two it would read the same, but verify takes no split string in CMake, where one may become two arguments |
 | `boot/efi/panic.c:17` | `printk("******************* UEFI BOOTLOADER PANIC ********************");`, 81 columns | a banner string: only a shorter banner fits, and splitting it would read badly |
 | `include/tilck/kernel/arch/{i386,riscv,x86_64}/arch_utils.h:7` | `#error Never include this header directly. #include <tilck/kernel/hal.h>.`, 81 columns | an `#error` nested two levels in: only a shorter message fits |
 | `kernel/arch/generic_x86/paging_generic_x86.c:143` | `ASSERT(!user_mmap); /* user mappings always have a vaddr at this layer */`, 81 columns | a trailing comment with one space before it: only shorter words fit |
