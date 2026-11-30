@@ -333,7 +333,7 @@ static int cmd_help(int argc, char **argv)
 {
     dp_write_raw("\n");
     dp_write_raw("%-12s %-8s %s\n", "Name", "Alias", "Help");
-    dp_write_raw("----------------------------------------------------------\n");
+    dp_write_raw("---------------------------------------------------------\n");
 
     for (u32 i = 0; i < ARRAY_SIZE(all_debug_cmds); i++) {
 

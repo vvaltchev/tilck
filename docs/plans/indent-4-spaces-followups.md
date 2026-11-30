@@ -11,7 +11,6 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `CMakeLists.txt:313` | `"This probably happened because the minimum GCC version has been bumped "`, 81 columns | a string of a `string(CONCAT)`: split in two it would read the same, but verify takes no split string in CMake, where one may become two arguments |
 | `include/tilck/kernel/arch/{i386,riscv,x86_64}/arch_utils.h:7` | `#error Never include this header directly. #include <tilck/kernel/hal.h>.`, 81 columns | an `#error` nested two levels in: only a shorter message fits |
 | `kernel/sched.c:1244` | `const u64 selected_vruntime = atomic_load(&selected->ticks.vruntime);`, 81 columns | CLAUDE.md's own naming-ladder example: breaking one of the pair would spoil it; the ladder's fix is `sel_vruntime` |
-| `modules/debugpanel/dp_debugger.c:336` | `dp_write_raw("----...----\n");`, 81 columns | a separator string: split, it would read badly |
 | `modules/fb/fb_raw.c:409,415,422` | `row++, data+=font_width_bytes` in three `for` headers | compacted to fit, as wrapping them would need braces on the `if`/`else` chain around them; a `y_end` local would read better |
 | `scripts/adv/gen_other_builds:16,20` | two lines of the help text printed by `echo`, 81 columns | printed text: only the text re-wrapped, its output with it, fits |
 | `scripts/adv/test_all_other_builds:18,28` | two lines of the help text printed by `echo`, 81 columns | printed text: only the text re-wrapped, its output with it, fits |
