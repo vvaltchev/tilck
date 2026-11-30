@@ -30,45 +30,45 @@ OUT_SUBDIR = "compile_db"
 
 
 def load(path):
-   try:
-      with open(path) as f:
-         return json.load(f)
-   except (FileNotFoundError, json.JSONDecodeError):
-      return []
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
 
 
 def main():
-   if len(sys.argv) != 2:
-      sys.exit(f"usage: {sys.argv[0]} <build_dir>")
+    if len(sys.argv) != 2:
+        sys.exit(f"usage: {sys.argv[0]} <build_dir>")
 
-   build_dir = os.path.abspath(sys.argv[1])
-   out_dir = os.path.join(build_dir, OUT_SUBDIR)
-   out_path = os.path.join(out_dir, "compile_commands.json")
+    build_dir = os.path.abspath(sys.argv[1])
+    out_dir = os.path.join(build_dir, OUT_SUBDIR)
+    out_path = os.path.join(out_dir, "compile_commands.json")
 
-   os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
 
-   input_paths = []
-   for dirpath, _, filenames in os.walk(build_dir):
-      if "compile_commands.json" in filenames:
-         p = os.path.join(dirpath, "compile_commands.json")
-         if p != out_path:
-            input_paths.append(p)
+    input_paths = []
+    for dirpath, _, filenames in os.walk(build_dir):
+        if "compile_commands.json" in filenames:
+            p = os.path.join(dirpath, "compile_commands.json")
+            if p != out_path:
+                input_paths.append(p)
 
-   input_paths.sort()
+    input_paths.sort()
 
-   merged = {}
-   for sp in input_paths:
-      for entry in load(sp):
-         merged[(entry["file"], entry["directory"])] = entry
+    merged = {}
+    for sp in input_paths:
+        for entry in load(sp):
+            merged[(entry["file"], entry["directory"])] = entry
 
-   tmp = out_path + ".tmp"
-   with open(tmp, "w") as f:
-      json.dump(list(merged.values()), f, indent=2)
-   os.replace(tmp, out_path)
+    tmp = out_path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(list(merged.values()), f, indent=2)
+    os.replace(tmp, out_path)
 
-   print(f"Merged {len(input_paths)} compile_commands.json "
-         f"({len(merged)} entries) -> {out_path}")
+    print(f"Merged {len(input_paths)} compile_commands.json "
+          f"({len(merged)} entries) -> {out_path}")
 
 
 if __name__ == "__main__":
-   main()
+    main()
