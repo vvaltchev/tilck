@@ -16,15 +16,15 @@
  * ANSI colors, and on a monochrome terminal to plain attributes.
  */
 enum cv_pair : short {
-   CVP_TITLE = 1,   /* header / chrome band */
-   CVP_LO,          /* low coverage (also: uncovered, zero-hit fn) */
-   CVP_MED,         /* medium coverage */
-   CVP_HI,          /* high coverage (also: covered, hit fn) */
-   CVP_DIM,         /* de-emphasized text / rules */
-   CVP_TRACK,       /* the unfilled part of a coverage bar */
-   CVP_SEL,         /* selected row */
-   CVP_ACCENT,      /* small accents: icons, selection marker */
-   CVP_MATCH,       /* search match highlight */
+    CVP_TITLE = 1,   /* header / chrome band */
+    CVP_LO,          /* low coverage (also: uncovered, zero-hit fn) */
+    CVP_MED,         /* medium coverage */
+    CVP_HI,          /* high coverage (also: covered, hit fn) */
+    CVP_DIM,         /* de-emphasized text / rules */
+    CVP_TRACK,       /* the unfilled part of a coverage bar */
+    CVP_SEL,         /* selected row */
+    CVP_ACCENT,      /* small accents: icons, selection marker */
+    CVP_MATCH,       /* search match highlight */
 };
 
 /* Set up color pairs (or the monochrome fallback). Call after initscr(). */
