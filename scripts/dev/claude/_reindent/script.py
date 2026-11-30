@@ -204,16 +204,17 @@ class Converter:
 
             opener, aligned = stack[-1]
 
+            # Under a token of a line since the `(`: it moves with that
+            # line. Else it hangs from the `(` by levels, even when an
+            # argument follows the `(` (`tilck_option(X` then `TYPE ...`).
+            under = self.aligned_with(old, opener if aligned else opener + 1, i)
+
             if first == ')':
                 self.new_ind[i] = self.hanging(i, opener)
-            elif aligned:
-                self.new_ind[i] = old + self.delta(opener)
-            elif (old - self.old_ind[opener]) % self.old == 0:
-                self.new_ind[i] = self.hanging(i, opener)
+            elif under is not None:
+                self.new_ind[i] = old + self.delta(under)
             else:
-                under = self.aligned_with(old, opener + 1, i)
-                ref = under if under is not None else opener
-                self.new_ind[i] = old + self.delta(ref)
+                self.new_ind[i] = self.hanging(i, opener)
 
             return
 

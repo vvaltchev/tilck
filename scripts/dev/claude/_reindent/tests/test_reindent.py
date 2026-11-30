@@ -69,6 +69,26 @@ class TestLanguage(unittest.TestCase):
         self.assertEqual(self.lang_of_header(text), ASM)
 
 
+# The shell and CMake converter's own decisions.
+class TestScript(unittest.TestCase):
+
+    def convert(self, text: str) -> str:
+        return convert_text(text, language_of(Path('x.cmake')), 3, 4)[0]
+
+    def test_arguments_hang_after_a_first_one(self):
+        self.assertEqual(
+            self.convert('opt(X\n   TYPE  BOOL\n   HELP  "a"\n         "b")\n'),
+            'opt(X\n    TYPE  BOOL\n    HELP  "a"\n          "b")\n'
+        )
+
+    def test_arguments_aligned_under_the_first_one(self):
+        text = 'if (1)\n   file(GLOB x\n        "y")\nendif()\n'
+        self.assertEqual(
+            self.convert(text),
+            'if (1)\n    file(GLOB x\n         "y")\nendif()\n'
+        )
+
+
 # The Python converter's own decisions.
 class TestPython(unittest.TestCase):
 
