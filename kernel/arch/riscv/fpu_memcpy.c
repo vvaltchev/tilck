@@ -14,8 +14,8 @@
  */
 
 #if defined(__GNUC__) && !defined(__clang__)
-   #pragma GCC optimize "-O3"
-   #pragma GCC optimize "-fomit-frame-pointer"
+    #pragma GCC optimize "-O3"
+    #pragma GCC optimize "-fomit-frame-pointer"
 #endif
 
 #include <tilck_gen_headers/config_debug.h>
@@ -31,12 +31,12 @@
 void
 memcpy256_failsafe(void *dest, const void *src, u32 n)
 {
-   memcpy32(dest, src, n * 8);
+    memcpy32(dest, src, n * 8);
 }
 
 FASTCALL void
 memcpy_single_256_failsafe(void *dest, const void *src)
 {
-   memcpy32(dest, src, 8);
+    memcpy32(dest, src, 8);
 }
 

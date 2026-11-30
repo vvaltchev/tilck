@@ -11,32 +11,32 @@
 
 void init_textmode_console(void)
 {
-   panic("ERROR: riscv don't support textmode console\n");
+    panic("ERROR: riscv don't support textmode console\n");
 }
 
 NORETURN void poweroff(void)
 {
-   printk("Halting the system...\n");
-   disable_interrupts_forced();
+    printk("Halting the system...\n");
+    disable_interrupts_forced();
 
-   /*
-    * Just print a message confirming that's safe to turn off
-    * the machine.
-    */
+    /*
+     * Just print a message confirming that's safe to turn off
+     * the machine.
+     */
 
-   printk("System halted.\n");
+    printk("System halted.\n");
 
-   while (true) {
-      sbi_shutdown();
-   }
+    while (true) {
+        sbi_shutdown();
+    }
 }
 
 /* Reboot the machine, using the best method available */
 NORETURN void reboot(void)
 {
-   printk("Rebooting the machine...\n");
-   disable_interrupts_forced();
-   sbi_system_reset(SBI_SRST_TYPE_COLD_REBOOT, SBI_SRST_REASON_NONE);
-   panic("Unable to reboot the machine");
+    printk("Rebooting the machine...\n");
+    disable_interrupts_forced();
+    sbi_system_reset(SBI_SRST_TYPE_COLD_REBOOT, SBI_SRST_REASON_NONE);
+    panic("Unable to reboot the machine");
 }
 
