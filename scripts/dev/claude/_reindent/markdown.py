@@ -12,7 +12,9 @@ import tokenize
 
 from typing import List, Tuple
 
+from . import dispatch
 from .langs import C, ASM, PYTHON, SHELL, CMAKE
+from .script import OtherWidth
 
 _FENCE = re.compile(r'^(\s*)(```+|~~~+)\s*([\w+-]*)')
 
@@ -130,9 +132,6 @@ def segments(text: str):
 # left for a person: None. One already at `new` is left alone: _AT_NEW.
 def _convert_sample(lines: List[str], lang: str, old: int, new: int):
 
-    from .dispatch import convert_text  # pylint: disable=import-outside-toplevel
-    from .script import OtherWidth      # pylint: disable=import-outside-toplevel
-
     # An excerpt from inside a function starts indented: converted without
     # that offset (Python would not parse it), then given it back rescaled.
     leads = [ len(ln) - len(ln.lstrip(' ')) for ln in lines if ln.strip() ]
@@ -143,7 +142,7 @@ def _convert_sample(lines: List[str], lang: str, old: int, new: int):
         return _AT_NEW
 
     try:
-        text, warnings = convert_text('\n'.join(rest), lang, old, new)
+        text, warnings = dispatch.convert_text('\n'.join(rest), lang, old, new)
     except (SyntaxError, tokenize.TokenError, OtherWidth):
         return None
 
