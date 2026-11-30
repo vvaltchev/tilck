@@ -20,7 +20,7 @@
 #define SMALL_HEAP_MAX_ALLOC (SMALL_HEAP_SIZE / 16 - 1)
 
 #define SMALL_HEAP_NODE_ALLOC_SZ \
-   MAX(sizeof(struct small_heap_node), SMALL_HEAP_MAX_ALLOC + 1)
+    MAX(sizeof(struct small_heap_node), SMALL_HEAP_MAX_ALLOC + 1)
 
 /*
  * Be careful with this: incrementing its value to 2 does not reduce with any of
@@ -31,17 +31,17 @@
  */
 
 #if !KERNEL_TEST_INT
-   #define MAX_EMPTY_SMALL_HEAPS    1
+    #define MAX_EMPTY_SMALL_HEAPS    1
 #else
-   #define MAX_EMPTY_SMALL_HEAPS    0
+    #define MAX_EMPTY_SMALL_HEAPS    0
 #endif
 
 
 
 struct small_heap_node {
-   struct list_node node;          /* all nodes */
-   struct list_node avail_node;    /* non-full nodes, including empty ones */
-   struct kmalloc_heap heap;
+    struct list_node node;          /* all nodes */
+    struct list_node avail_node;    /* non-full nodes, including empty ones */
+    struct kmalloc_heap heap;
 };
 
 STATIC bool kmalloc_initialized;
