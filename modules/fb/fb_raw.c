@@ -396,6 +396,7 @@ void debug_dump_glyph(u32 n)
 void fb_draw_char_failsafe(u32 x, u32 y, u16 e)
 {
     u8 *data = font_glyph_data + font_bytes_per_glyph * vgaentry_get_char(e);
+    const u32 y_end = y + font_h;
 
     u32 arr[] = {
         vga_rgb_colors[vgaentry_get_fg(e)],
@@ -406,20 +407,20 @@ void fb_draw_char_failsafe(u32 x, u32 y, u16 e)
 
         if (LIKELY(font_width_bytes == 1))
 
-            for (u32 row = y; row < (y+font_h); row++, data+=font_width_bytes) {
+            for (u32 row = y; row < y_end; row++, data += font_width_bytes) {
                 draw_char_partial(0);
             }
 
         else if (font_width_bytes == 2)
 
-            for (u32 row = y; row < (y+font_h); row++, data+=font_width_bytes) {
+            for (u32 row = y; row < y_end; row++, data += font_width_bytes) {
                 draw_char_partial(0);
                 draw_char_partial(1);
             }
 
         else
 
-            for (u32 row = y; row < (y+font_h); row++, data+=font_width_bytes) {
+            for (u32 row = y; row < y_end; row++, data += font_width_bytes) {
                 for (u32 b = 0; b < font_width_bytes; b++) {
                     draw_char_partial(b);
                 }
@@ -427,7 +428,7 @@ void fb_draw_char_failsafe(u32 x, u32 y, u16 e)
 
     } else {
 
-        for (u32 row = y; row < (y + font_h); row++, data += font_width_bytes) {
+        for (u32 row = y; row < y_end; row++, data += font_width_bytes) {
             for (u32 b = 0; b < font_width_bytes; b++) {
                 for (u32 i = 0; i < 8; i++)
                     fb_draw_pixel(x + (b << 3) + (8 - i - 1),   /* x */
