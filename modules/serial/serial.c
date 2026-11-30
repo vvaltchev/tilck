@@ -65,8 +65,9 @@ static enum irq_action serial_con_irq_handler(void *ctx)
 {
     struct serial_device *const dev = ctx;
 
+    /* Not an IRQ from this "device" [irq sharing] */
     if (!serial_read_ready(dev->ioport))
-        return IRQ_NOT_HANDLED; /* Not an IRQ from this "device" [irq sharing] */
+        return IRQ_NOT_HANDLED;
 
     if (atomic_load(&dev->jobs_cnt) >= 2)
         return IRQ_HANDLED;
