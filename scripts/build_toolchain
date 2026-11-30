@@ -65,7 +65,7 @@ fi
 set -e
 if ! [ "$QUIET" = 1 ]; then
     echo
-    echo "Determine this script's parent directory using realpath and dirname..."
+    echo "Determine the script's parent directory using realpath and dirname..."
 fi
 
 THIS_SCRIPT="`realpath $0`"
