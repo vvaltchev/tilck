@@ -27,110 +27,111 @@ static ulong acpi_heap_last_obj_addr;
 static void *
 acpi_osl_do_alloc(size_t sz)
 {
-   void *vaddr = NULL;
+    void *vaddr = NULL;
 
-   if (sz <= ACPI_HEAP_MAX_OBJ_SIZE) {
+    if (sz <= ACPI_HEAP_MAX_OBJ_SIZE) {
 
-      disable_preemption();
-      {
-         vaddr = per_heap_kmalloc(acpi_heap, &sz, 0);
-      }
-      enable_preemption_nosched();
-   }
+        disable_preemption();
+        {
+            vaddr = per_heap_kmalloc(acpi_heap, &sz, 0);
+        }
+        enable_preemption_nosched();
+    }
 
-   if (!vaddr)
-      vaddr = kmalloc(sz);
+    if (!vaddr)
+        vaddr = kmalloc(sz);
 
-   return vaddr;
+    return vaddr;
 }
 
 static void
 acpi_osl_do_free(void *ptr)
 {
-   ulong va = (ulong)ptr;
-   size_t sz = 0;
+    ulong va = (ulong)ptr;
+    size_t sz = 0;
 
-   if (IN_RANGE_INC(va, acpi_heap_va, acpi_heap_last_obj_addr)) {
+    if (IN_RANGE_INC(va, acpi_heap_va, acpi_heap_last_obj_addr)) {
 
-      disable_preemption();
-      {
-         per_heap_kfree(acpi_heap, ptr, &sz, 0);
-      }
-      enable_preemption_nosched();
+        disable_preemption();
+        {
+            per_heap_kfree(acpi_heap, ptr, &sz, 0);
+        }
+        enable_preemption_nosched();
 
-   } else {
-      kfree(ptr);
-   }
+    } else {
+        kfree(ptr);
+    }
 }
 
 void *
 AcpiOsAllocate(ACPI_SIZE Size)
 {
-   void *vaddr;
-   ulong var;
-   const size_t sz = (size_t)Size;
+    void *vaddr;
+    ulong var;
+    const size_t sz = (size_t)Size;
 
-   ACPI_FUNCTION_TRACE(__FUNC__);
+    ACPI_FUNCTION_TRACE(__FUNC__);
 
-   if (Size >= 512 * MB) {
+    if (Size >= 512 * MB) {
 
-      /*
-       * Don't allow that, ever. Note some kind of check is mandatory, even if
-       * the machine has more than 512 MB of contiguous free memory, just
-       * because ACPI_SIZE is 64-bit wide, while kmalloc()'s size parameter
-       * is a pointer-size integer. In general, ACPICA shouldn't even consider
-       * allocating so large chunks of memory, no matter what. ACPI_SIZE is
-       * 64-bit wide just because it's used for other purposes as well (memory
-       * regions, even on 32-bit systems, can indeed be larger than 2^32 bytes).
-       */
-      return_PTR(NULL);
-   }
+        /*
+         * Don't allow that, ever. Note some kind of check is mandatory, even if
+         * the machine has more than 512 MB of contiguous free memory, just
+         * because ACPI_SIZE is 64-bit wide, while kmalloc()'s size parameter
+         * is a pointer-size integer. In general, ACPICA shouldn't even consider
+         * allocating so large chunks of memory, no matter what. ACPI_SIZE is
+         * 64-bit wide just because it's used for other purposes as well (memory
+         * regions, even on 32-bit systems, can indeed be larger than
+         * 2^32 bytes).
+         */
+        return_PTR(NULL);
+    }
 
-   // if (in_irq()) {
-   //    printk("ACPI: AcpiOsAllocate(%zu) called in IRQ context\n", sz);
-   // }
+    // if (in_irq()) {
+    //    printk("ACPI: AcpiOsAllocate(%zu) called in IRQ context\n", sz);
+    // }
 
-   disable_interrupts(&var);
-   {
-      vaddr = acpi_osl_do_alloc(sz);
-   }
-   enable_interrupts(&var);
-   return_PTR(vaddr);
+    disable_interrupts(&var);
+    {
+        vaddr = acpi_osl_do_alloc(sz);
+    }
+    enable_interrupts(&var);
+    return_PTR(vaddr);
 }
 
 void
 AcpiOsFree(void *Memory)
 {
-   ulong var;
+    ulong var;
 
-   ACPI_FUNCTION_TRACE(__FUNC__);
+    ACPI_FUNCTION_TRACE(__FUNC__);
 
-   disable_interrupts(&var);
-   {
-      acpi_osl_do_free(Memory);
-   }
-   enable_interrupts(&var);
-   return_VOID;
+    disable_interrupts(&var);
+    {
+        acpi_osl_do_free(Memory);
+    }
+    enable_interrupts(&var);
+    return_VOID;
 }
 
 ACPI_STATUS
 osl_init_malloc(void)
 {
-   acpi_heap_va = (ulong)kmalloc(ACPI_HEAP_SIZE);
+    acpi_heap_va = (ulong)kmalloc(ACPI_HEAP_SIZE);
 
-   if (!acpi_heap_va)
-      return AE_NO_MEMORY;
+    if (!acpi_heap_va)
+        return AE_NO_MEMORY;
 
-   acpi_heap = kmalloc_create_regular_heap(acpi_heap_va,
-                                           ACPI_HEAP_SIZE,
-                                           ACPI_HEAP_MBS);
+    acpi_heap = kmalloc_create_regular_heap(acpi_heap_va,
+                                            ACPI_HEAP_SIZE,
+                                            ACPI_HEAP_MBS);
 
-   if (!acpi_heap) {
-      kfree2((void *)acpi_heap_va, ACPI_HEAP_SIZE);
-      acpi_heap_va = 0;
-      return AE_NO_MEMORY;
-   }
+    if (!acpi_heap) {
+        kfree2((void *)acpi_heap_va, ACPI_HEAP_SIZE);
+        acpi_heap_va = 0;
+        return AE_NO_MEMORY;
+    }
 
-   acpi_heap_last_obj_addr = acpi_heap_va + ACPI_HEAP_SIZE - ACPI_HEAP_MBS;
-   return AE_OK;
+    acpi_heap_last_obj_addr = acpi_heap_va + ACPI_HEAP_SIZE - ACPI_HEAP_MBS;
+    return AE_OK;
 }
