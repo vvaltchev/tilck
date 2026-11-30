@@ -15,467 +15,469 @@
 
 void regular_poll_or_select_on_pipe_child(int rfd, int wfd)
 {
-   const static char msg[] = "hello from poll1!";
-   int rc, tot = 0;
-   char buf[64];
+    const static char msg[] = "hello from poll1!";
+    int rc, tot = 0;
+    char buf[64];
 
-   printf(STR_CHILD "Hello from child, wait 100ms\n");
-   usleep(100 * 1000);
+    printf(STR_CHILD "Hello from child, wait 100ms\n");
+    usleep(100 * 1000);
 
-   printf(STR_CHILD "write() on the pipe\n");
-   rc = write(wfd, msg, sizeof(msg));
+    printf(STR_CHILD "write() on the pipe\n");
+    rc = write(wfd, msg, sizeof(msg));
 
-   if (rc <= 0) {
-      printf(STR_CHILD "ERR: write() returned %d -> %s\n", rc, strerror(errno));
-      exit(1);
-   }
+    if (rc <= 0) {
+        printf(STR_CHILD "ERR: write() returned %d -> %s\n",
+               rc, strerror(errno));
+        exit(1);
+    }
 
-   printf(STR_CHILD "wait 200ms\n");
-   usleep(200 * 1000);
+    printf(STR_CHILD "wait 200ms\n");
+    usleep(200 * 1000);
 
-   printf(STR_CHILD "read from rfd\n");
+    printf(STR_CHILD "read from rfd\n");
 
-   for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < 64; i++) {
 
-      rc = read(rfd, buf, sizeof(buf));
+        rc = read(rfd, buf, sizeof(buf));
 
-      if (rc < 0) {
-         printf(
-            STR_CHILD "ERR: read() returned %d -> %s\n", rc, strerror(errno)
-         );
-         exit(1);
-      }
+        if (rc < 0) {
+            printf(
+                STR_CHILD "ERR: read() returned %d -> %s\n", rc, strerror(errno)
+            );
+            exit(1);
+        }
 
-      if (rc == 0)
-         break;
+        if (rc == 0)
+            break;
 
-      tot += rc;
-   }
+        tot += rc;
+    }
 
-   printf(STR_CHILD "tot read: %d\n", tot);
-   printf(STR_CHILD "exit(0)\n");
-   exit(0);
+    printf(STR_CHILD "tot read: %d\n", tot);
+    printf(STR_CHILD "exit(0)\n");
+    exit(0);
 }
 
 /* Regular comunication with child via pipe, before poll timeout */
 int cmd_poll1(int argc, char **argv)
 {
-   struct pollfd fds[1];
-   int pipefd[2];
-   int wstatus;
-   int rc, fl, tot;
-   int failed = 0;
-   char buf[64];
-   pid_t childpid;
+    struct pollfd fds[1];
+    int pipefd[2];
+    int wstatus;
+    int rc, fl, tot;
+    int failed = 0;
+    char buf[64];
+    pid_t childpid;
 
-   signal(SIGPIPE, SIG_IGN); /* ignore SIGPIPE */
+    signal(SIGPIPE, SIG_IGN); /* ignore SIGPIPE */
 
-   printf(STR_PARENT "Calling pipe()\n");
-   rc = pipe(pipefd);
+    printf(STR_PARENT "Calling pipe()\n");
+    rc = pipe(pipefd);
 
-   if (rc < 0) {
-      printf(STR_PARENT "pipe() failed. Error: %s\n", strerror(errno));
-      exit(1);
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "pipe() failed. Error: %s\n", strerror(errno));
+        exit(1);
+    }
 
-   printf(STR_PARENT "fork()..\n");
-   childpid = fork();
-   DEVSHELL_CMD_ASSERT(childpid >= 0);
+    printf(STR_PARENT "fork()..\n");
+    childpid = fork();
+    DEVSHELL_CMD_ASSERT(childpid >= 0);
 
-   if (!childpid)
-      regular_poll_or_select_on_pipe_child(pipefd[0], pipefd[1]);
+    if (!childpid)
+        regular_poll_or_select_on_pipe_child(pipefd[0], pipefd[1]);
 
-   fds[0] = (struct pollfd) {
-      .fd = pipefd[0],        /* read end of the pipe */
-      .events = POLLIN
-   };
+    fds[0] = (struct pollfd) {
+        .fd = pipefd[0],        /* read end of the pipe */
+        .events = POLLIN
+    };
 
-   /* Now, wait for the child to start and write something to the pipe */
+    /* Now, wait for the child to start and write something to the pipe */
 
-   do {
-      rc = poll(fds, 1, 3000 /* ms */);
-   } while (rc < 0 && errno == EINTR);
+    do {
+        rc = poll(fds, 1, 3000 /* ms */);
+    } while (rc < 0 && errno == EINTR);
 
-   if (rc < 0) {
-      printf(STR_PARENT "ERROR: poll() failed with: %s\n", strerror(errno));
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "ERROR: poll() failed with: %s\n", strerror(errno));
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   if (rc == 0) {
-      printf(STR_PARENT "ERROR: poll() timed out (unexpected)\n");
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (rc == 0) {
+        printf(STR_PARENT "ERROR: poll() timed out (unexpected)\n");
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   if (rc != 1) {
-      printf(STR_PARENT "ERROR: poll() returned %d (expected: 1)\n", rc);
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (rc != 1) {
+        printf(STR_PARENT "ERROR: poll() returned %d (expected: 1)\n", rc);
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   if (!(fds[0].revents & POLLIN)) {
-      printf(STR_PARENT "ERROR: no POLLIN in fds[0].revents\n");
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (!(fds[0].revents & POLLIN)) {
+        printf(STR_PARENT "ERROR: no POLLIN in fds[0].revents\n");
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   rc = read(fds[0].fd, buf, sizeof(buf));
+    rc = read(fds[0].fd, buf, sizeof(buf));
 
-   if (rc < 0) {
-      printf(
-         STR_PARENT "ERROR: read(fds[0]) failed with: %s\n", strerror(errno)
-      );
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (rc < 0) {
+        printf(
+            STR_PARENT "ERROR: read(fds[0]) failed with: %s\n", strerror(errno)
+        );
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   buf[rc] = 0;
-   printf(STR_PARENT "Got: '%s' from child\n", buf);
-   printf(STR_PARENT "Now make wfd nonblock and fill the buffer\n");
+    buf[rc] = 0;
+    printf(STR_PARENT "Got: '%s' from child\n", buf);
+    printf(STR_PARENT "Now make wfd nonblock and fill the buffer\n");
 
-   fl = fcntl(pipefd[1], F_GETFL, 0);
+    fl = fcntl(pipefd[1], F_GETFL, 0);
 
-   if (fl < 0) {
-      printf(STR_PARENT "fcntl(pipefd[1]) failed with: %s\n", strerror(errno));
-      goto wait_child_and_return;
-   }
+    if (fl < 0) {
+        printf(STR_PARENT "fcntl(pipefd[1]) failed with: %s\n",
+               strerror(errno));
+        goto wait_child_and_return;
+    }
 
-   fl |= O_NONBLOCK;
-   rc = fcntl(pipefd[1], F_SETFL, fl);
-   DEVSHELL_CMD_ASSERT(rc == 0);
+    fl |= O_NONBLOCK;
+    rc = fcntl(pipefd[1], F_SETFL, fl);
+    DEVSHELL_CMD_ASSERT(rc == 0);
 
-   tot = 0;
+    tot = 0;
 
-   do {
+    do {
 
-      if ((rc = write(pipefd[1], &buf[0], 1)) > 0)
-         tot += rc;
+        if ((rc = write(pipefd[1], &buf[0], 1)) > 0)
+            tot += rc;
 
-   } while (rc > 0);
+    } while (rc > 0);
 
-   printf(STR_PARENT "Restore the blocking mode on wfd\n");
-   rc = fcntl(pipefd[1], F_SETFL, fl & ~O_NONBLOCK);
-   DEVSHELL_CMD_ASSERT(rc == 0);
+    printf(STR_PARENT "Restore the blocking mode on wfd\n");
+    rc = fcntl(pipefd[1], F_SETFL, fl & ~O_NONBLOCK);
+    DEVSHELL_CMD_ASSERT(rc == 0);
 
-   printf(STR_PARENT "The pipe buffer is full after writing %d bytes\n", tot);
-   printf(STR_PARENT "Now poll() wfd with POLLOUT\n");
+    printf(STR_PARENT "The pipe buffer is full after writing %d bytes\n", tot);
+    printf(STR_PARENT "Now poll() wfd with POLLOUT\n");
 
-   fds[0] = (struct pollfd) {
-      .fd = pipefd[1],        /* write end of the pipe */
-      .events = POLLOUT
-   };
+    fds[0] = (struct pollfd) {
+        .fd = pipefd[1],        /* write end of the pipe */
+        .events = POLLOUT
+    };
 
-   do {
-      rc = poll(fds, 1, 3000 /* ms */);
-   } while (rc < 0 && errno == EINTR);
+    do {
+        rc = poll(fds, 1, 3000 /* ms */);
+    } while (rc < 0 && errno == EINTR);
 
-   if (rc < 0) {
-      printf(STR_PARENT "ERROR: poll() failed with: %s\n", strerror(errno));
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "ERROR: poll() failed with: %s\n", strerror(errno));
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   if (rc == 0) {
-      printf(STR_PARENT "ERROR: poll() timed out (unexpected)\n");
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (rc == 0) {
+        printf(STR_PARENT "ERROR: poll() timed out (unexpected)\n");
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   if (rc != 1) {
-      printf(STR_PARENT "ERROR: poll() returned %d (expected: 1)\n", rc);
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (rc != 1) {
+        printf(STR_PARENT "ERROR: poll() returned %d (expected: 1)\n", rc);
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   if (!(fds[0].revents & POLLOUT)) {
-      printf(STR_PARENT "ERROR: no POLLOUT in fds[0].revents\n");
-      failed = 1;
-      goto wait_child_and_return;
-   }
+    if (!(fds[0].revents & POLLOUT)) {
+        printf(STR_PARENT "ERROR: no POLLOUT in fds[0].revents\n");
+        failed = 1;
+        goto wait_child_and_return;
+    }
 
-   printf(STR_PARENT "poll() completed with POLLOUT as expected\n");
+    printf(STR_PARENT "poll() completed with POLLOUT as expected\n");
 
 wait_child_and_return:
 
-   printf(STR_PARENT "waitpid()..\n");
-   rc = waitpid(childpid, &wstatus, 0);
+    printf(STR_PARENT "waitpid()..\n");
+    rc = waitpid(childpid, &wstatus, 0);
 
-   if (rc < 0) {
-      printf(STR_PARENT "waitpid() failed. Error: %s\n", strerror(errno));
-      return 1;
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "waitpid() failed. Error: %s\n", strerror(errno));
+        return 1;
+    }
 
-   printf(STR_PARENT "waitpid() done\n");
-   close(pipefd[0]);
-   close(pipefd[1]);
-   return failed;
+    printf(STR_PARENT "waitpid() done\n");
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return failed;
 }
 
 int cmd_poll2(int argc, char **argv)
 {
-   struct pollfd fds[1];
-   int pipefd[2];
-   int rc;
+    struct pollfd fds[1];
+    int pipefd[2];
+    int rc;
 
-   printf("Creating a pipe...\n");
-   rc = pipe(pipefd);
+    printf("Creating a pipe...\n");
+    rc = pipe(pipefd);
 
-   if (rc < 0) {
-      printf("pipe() failed. Error: %s\n", strerror(errno));
-      return 1;
-   }
+    if (rc < 0) {
+        printf("pipe() failed. Error: %s\n", strerror(errno));
+        return 1;
+    }
 
-   fds[0] = (struct pollfd) {
-      .fd = pipefd[0],
-      .events = POLLIN
-   };
+    fds[0] = (struct pollfd) {
+        .fd = pipefd[0],
+        .events = POLLIN
+    };
 
-   /* NOTE: using timeout of 1 ms which is < 1 tick */
-   printf("Running poll(fd, ..., 1 ms)\n");
-   rc = poll(fds, ARRAY_SIZE(fds), 1);
+    /* NOTE: using timeout of 1 ms which is < 1 tick */
+    printf("Running poll(fd, ..., 1 ms)\n");
+    rc = poll(fds, ARRAY_SIZE(fds), 1);
 
-   if (rc < 0) {
-      perror("poll");
-      goto err_end;
-   }
+    if (rc < 0) {
+        perror("poll");
+        goto err_end;
+    }
 
-   printf("poll() returned: %d\n", rc);
+    printf("poll() returned: %d\n", rc);
 
-   if (rc != 0) {
-      printf("poll() did *not* timeout as expected\n");
-      goto err_end;
-   }
+    if (rc != 0) {
+        printf("poll() did *not* timeout as expected\n");
+        goto err_end;
+    }
 
-   printf("poll() timed out, as expected\n");
-   close(pipefd[0]);
-   close(pipefd[1]);
-   return 0;
+    printf("poll() timed out, as expected\n");
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return 0;
 
 err_end:
-   close(pipefd[0]);
-   close(pipefd[1]);
-   return 1;
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return 1;
 }
 
 int cmd_poll3(int argc, char **argv)
 {
-   struct pollfd fds[1];
-   int pipefd[2];
-   char buf[64];
-   int rc;
+    struct pollfd fds[1];
+    int pipefd[2];
+    char buf[64];
+    int rc;
 
-   printf("Creating a pipe...\n");
-   rc = pipe(pipefd);
+    printf("Creating a pipe...\n");
+    rc = pipe(pipefd);
 
-   if (rc < 0) {
-      printf("pipe() failed. Error: %s\n", strerror(errno));
-      return 1;
-   }
+    if (rc < 0) {
+        printf("pipe() failed. Error: %s\n", strerror(errno));
+        return 1;
+    }
 
-   fds[0] = (struct pollfd) {
-      .fd = pipefd[0],
-      .events = POLLIN
-   };
+    fds[0] = (struct pollfd) {
+        .fd = pipefd[0],
+        .events = POLLIN
+    };
 
-   printf("Running poll(rfd, ..., 0 ms)\n");
-   rc = poll(fds, ARRAY_SIZE(fds), 0);
+    printf("Running poll(rfd, ..., 0 ms)\n");
+    rc = poll(fds, ARRAY_SIZE(fds), 0);
 
-   if (rc < 0) {
-      perror("poll");
-      goto err_end;
-   }
+    if (rc < 0) {
+        perror("poll");
+        goto err_end;
+    }
 
-   printf("poll() returned (immediately): %d\n", rc);
+    printf("poll() returned (immediately): %d\n", rc);
 
-   if (rc != 0) {
-      printf("poll() did *not* return 0 as expected\n");
-      goto err_end;
-   }
+    if (rc != 0) {
+        printf("poll() did *not* return 0 as expected\n");
+        goto err_end;
+    }
 
-   printf("Write something on the pipe\n");
+    printf("Write something on the pipe\n");
 
-   rc = write(pipefd[1], "hello", 5);
-   DEVSHELL_CMD_ASSERT(rc == 5);
+    rc = write(pipefd[1], "hello", 5);
+    DEVSHELL_CMD_ASSERT(rc == 5);
 
-   printf("Running poll(rfd, ..., 0 ms)\n");
-   rc = poll(fds, ARRAY_SIZE(fds), 0);
+    printf("Running poll(rfd, ..., 0 ms)\n");
+    rc = poll(fds, ARRAY_SIZE(fds), 0);
 
-   if (rc < 0) {
-      perror("poll");
-      goto err_end;
-   }
+    if (rc < 0) {
+        perror("poll");
+        goto err_end;
+    }
 
-   printf("poll() returned (immediately): %d\n", rc);
+    printf("poll() returned (immediately): %d\n", rc);
 
-   if (rc != 1) {
-      printf("poll() did return 1 as expected\n");
-      goto err_end;
-   }
+    if (rc != 1) {
+        printf("poll() did return 1 as expected\n");
+        goto err_end;
+    }
 
-   printf("fds[0].revents = %p\n", (void*)(long)fds[0].revents);
+    printf("fds[0].revents = %p\n", (void*)(long)fds[0].revents);
 
-   if (!(fds[0].revents & POLLIN)) {
-      printf("ERROR: fds[0].revents did *not* contain POLLIN, as expected\n");
-      goto err_end;
-   }
+    if (!(fds[0].revents & POLLIN)) {
+        printf("ERROR: fds[0].revents did *not* contain POLLIN, as expected\n");
+        goto err_end;
+    }
 
-   printf("Everything is alright, got POLLIN\n");
+    printf("Everything is alright, got POLLIN\n");
 
-   rc = read(fds[0].fd, buf, sizeof(buf));
-   DEVSHELL_CMD_ASSERT(rc > 0);
+    rc = read(fds[0].fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc > 0);
 
-   buf[rc] = 0;
-   printf("Got from the pipe: '%s'\n", buf);
+    buf[rc] = 0;
+    printf("Got from the pipe: '%s'\n", buf);
 
-   close(pipefd[0]);
-   close(pipefd[1]);
-   return 0;
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return 0;
 
 err_end:
-   close(pipefd[0]);
-   close(pipefd[1]);
-   return 1;
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return 1;
 }
 
 static void wait_and_close_child(int fd)
 {
-   printf(STR_CHILD "Sleep 100 ms\n");
-   usleep(100 * 1000);
+    printf(STR_CHILD "Sleep 100 ms\n");
+    usleep(100 * 1000);
 
-   printf(STR_CHILD "Close the other side of the pipe [fd: %d]\n", fd);
-   close(fd);
+    printf(STR_CHILD "Close the other side of the pipe [fd: %d]\n", fd);
+    close(fd);
 
-   printf(STR_CHILD "exit(0)\n");
-   exit(0);
+    printf(STR_CHILD "exit(0)\n");
+    exit(0);
 }
 
 static int common_pollerr_pollhup_test(const bool close_read)
 {
-   struct pollfd fds[1];
-   int pipefd[2];
-   int wstatus;
-   int rc;
-   int saved_errno;
-   pid_t childpid;
-   int fail = 0;
-   int fdn = close_read ? 0 : 1;
-   const char *name = close_read ? "read" : "write";
+    struct pollfd fds[1];
+    int pipefd[2];
+    int wstatus;
+    int rc;
+    int saved_errno;
+    pid_t childpid;
+    int fail = 0;
+    int fdn = close_read ? 0 : 1;
+    const char *name = close_read ? "read" : "write";
 
-   signal(SIGPIPE, SIG_IGN); /* ignore SIGPIPE */
+    signal(SIGPIPE, SIG_IGN); /* ignore SIGPIPE */
 
-   printf(STR_PARENT "Calling pipe()\n");
-   rc = pipe(pipefd);
+    printf(STR_PARENT "Calling pipe()\n");
+    rc = pipe(pipefd);
 
-   if (rc < 0) {
-      printf(STR_PARENT "pipe() failed. Error: %s\n", strerror(errno));
-      return 1;
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "pipe() failed. Error: %s\n", strerror(errno));
+        return 1;
+    }
 
-   printf(STR_PARENT "fork()..\n");
-   childpid = fork();
-   DEVSHELL_CMD_ASSERT(childpid >= 0);
+    printf(STR_PARENT "fork()..\n");
+    childpid = fork();
+    DEVSHELL_CMD_ASSERT(childpid >= 0);
 
-   if (!childpid)
-      wait_and_close_child(pipefd[fdn]);
+    if (!childpid)
+        wait_and_close_child(pipefd[fdn]);
 
-   printf(STR_PARENT "Close the %s side of the pipe [fd: %d]\n",
-          name, pipefd[fdn]);
+    printf(STR_PARENT "Close the %s side of the pipe [fd: %d]\n",
+           name, pipefd[fdn]);
 
-   close(pipefd[fdn]);
+    close(pipefd[fdn]);
 
-   fds[0] = (struct pollfd) {
-      .fd = pipefd[1 - fdn],   /* read or write side of the pipe */
-      .events = 0              /* wait for errors */
-   };
+    fds[0] = (struct pollfd) {
+        .fd = pipefd[1 - fdn],   /* read or write side of the pipe */
+        .events = 0              /* wait for errors */
+    };
 
-   printf(STR_PARENT "poll({pipefd[%d]: %d, 0}, ...)\n", 1-fdn, pipefd[1-fdn]);
-   rc = poll(fds, 1, -1);
+    printf(STR_PARENT "poll({pipefd[%d]: %d, 0}, ...)\n", 1-fdn, pipefd[1-fdn]);
+    rc = poll(fds, 1, -1);
 
-   if (rc < 0) {
-      printf(STR_PARENT "poll() failed with: %s\n", strerror(errno));
-      return 1;
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "poll() failed with: %s\n", strerror(errno));
+        return 1;
+    }
 
-   printf(STR_PARENT "poll() returned: %d [expected: 0]\n", rc);
+    printf(STR_PARENT "poll() returned: %d [expected: 0]\n", rc);
 
-   if (fds[0].revents & POLLIN)
-      printf(STR_PARENT "POLLIN in revents\n");
+    if (fds[0].revents & POLLIN)
+        printf(STR_PARENT "POLLIN in revents\n");
 
-   if (fds[0].revents & POLLOUT)
-      printf(STR_PARENT "POLLOUT in revents\n");
+    if (fds[0].revents & POLLOUT)
+        printf(STR_PARENT "POLLOUT in revents\n");
 
-   if (fds[0].revents & POLLERR)
-      printf(STR_PARENT "POLLERR in revents\n");
+    if (fds[0].revents & POLLERR)
+        printf(STR_PARENT "POLLERR in revents\n");
 
-   if (fds[0].revents & POLLHUP)
-      printf(STR_PARENT "POLLHUP in revents\n");
+    if (fds[0].revents & POLLHUP)
+        printf(STR_PARENT "POLLHUP in revents\n");
 
-   if (close_read && !(fds[0].revents & POLLERR)) {
-      printf(STR_PARENT "FAIL: No POLLERR in revents\n");
-      fail = 1;
-   }
+    if (close_read && !(fds[0].revents & POLLERR)) {
+        printf(STR_PARENT "FAIL: No POLLERR in revents\n");
+        fail = 1;
+    }
 
-   if (!close_read && !(fds[0].revents & POLLHUP)) {
-      printf(STR_PARENT "FAIL: No POLLHUP in revents\n");
-      fail = 1;
-   }
+    if (!close_read && !(fds[0].revents & POLLHUP)) {
+        printf(STR_PARENT "FAIL: No POLLHUP in revents\n");
+        fail = 1;
+    }
 
-   printf(STR_PARENT "waitpid()..\n");
-   rc = waitpid(childpid, &wstatus, 0);
+    printf(STR_PARENT "waitpid()..\n");
+    rc = waitpid(childpid, &wstatus, 0);
 
-   if (rc < 0) {
-      printf(STR_PARENT "waitpid() failed. Error: %s\n", strerror(errno));
-      return 1;
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "waitpid() failed. Error: %s\n", strerror(errno));
+        return 1;
+    }
 
-   printf(STR_PARENT "waitpid() done\n");
-   printf(STR_PARENT "%s()...\n", name);
-   errno = 0;
+    printf(STR_PARENT "waitpid() done\n");
+    printf(STR_PARENT "%s()...\n", name);
+    errno = 0;
 
-   if (close_read) {
-      rc = write(pipefd[1], &wstatus, sizeof(wstatus));
-   } else {
-      rc = read(pipefd[0], &wstatus, sizeof(wstatus));
-   }
+    if (close_read) {
+        rc = write(pipefd[1], &wstatus, sizeof(wstatus));
+    } else {
+        rc = read(pipefd[0], &wstatus, sizeof(wstatus));
+    }
 
-   saved_errno = errno;
+    saved_errno = errno;
 
-   if (rc > 0) {
+    if (rc > 0) {
 
-      /* if rc > 0, fail in both cases */
-      printf(STR_PARENT "FAIL: %s() unexpectedly returned %d!\n", name, rc);
-      return 1;
-   }
+        /* if rc > 0, fail in both cases */
+        printf(STR_PARENT "FAIL: %s() unexpectedly returned %d!\n", name, rc);
+        return 1;
+    }
 
-   printf(STR_PARENT "%s() returned %d; errno: %s\n",
-          name, rc, saved_errno ? strerror(saved_errno) : "<no error>");
+    printf(STR_PARENT "%s() returned %d; errno: %s\n",
+           name, rc, saved_errno ? strerror(saved_errno) : "<no error>");
 
-   if (close_read) {
+    if (close_read) {
 
-      /*
-       * When we close the read side of the pipe, we expect the write() to fail
-       * with -1 and errno to be EPIPE.
-       */
+        /*
+         * When we close the read side of the pipe, we expect the write() to
+         * fail with -1 and errno to be EPIPE.
+         */
 
-      if (!rc || saved_errno != EPIPE)
-         fail = 1;
+        if (!rc || saved_errno != EPIPE)
+            fail = 1;
 
-   } else {
+    } else {
 
-      /*
-       * When we close the write side of the pipe, we expect the read() to just
-       * return 0.
-       */
+        /*
+         * When we close the write side of the pipe, we expect the read() to
+         * just return 0.
+         */
 
-      if (rc < 0)
-         fail = 1;
-   }
+        if (rc < 0)
+            fail = 1;
+    }
 
-   if (fail)
-      printf(STR_PARENT "TEST *FAILED*\n");
+    if (fail)
+        printf(STR_PARENT "TEST *FAILED*\n");
 
-   return fail;
+    return fail;
 }
 
 /*
@@ -485,7 +487,7 @@ static int common_pollerr_pollhup_test(const bool close_read)
 
 int cmd_pollerr(int argc, char **argv)
 {
-   return common_pollerr_pollhup_test(true);
+    return common_pollerr_pollhup_test(true);
 }
 
 
@@ -496,7 +498,7 @@ int cmd_pollerr(int argc, char **argv)
 
 int cmd_pollhup(int argc, char **argv)
 {
-   return common_pollerr_pollhup_test(false);
+    return common_pollerr_pollhup_test(false);
 }
 
 /*
@@ -519,113 +521,113 @@ int cmd_pollhup(int argc, char **argv)
  */
 void rearm_poll_or_select_on_pipe_child(int rfd, int wfd)
 {
-   char buf;
-   int rc;
+    char buf;
+    int rc;
 
-   printf(STR_CHILD "1st write\n");
-   rc = write(wfd, "a", 1);
+    printf(STR_CHILD "1st write\n");
+    rc = write(wfd, "a", 1);
 
-   if (rc != 1) {
-      printf(STR_CHILD "ERR: 1st write returned %d -> %s\n",
-             rc, strerror(errno));
-      exit(1);
-   }
+    if (rc != 1) {
+        printf(STR_CHILD "ERR: 1st write returned %d -> %s\n",
+               rc, strerror(errno));
+        exit(1);
+    }
 
-   /*
-    * Drain the byte ourselves. On single-CPU Tilck, the parent is now
-    * RUNNABLE but won't get the CPU until we yield — so by the time
-    * the parent's poll loop re-checks the pipe, it'll be empty.
-    */
+    /*
+     * Drain the byte ourselves. On single-CPU Tilck, the parent is now
+     * RUNNABLE but won't get the CPU until we yield — so by the time
+     * the parent's poll loop re-checks the pipe, it'll be empty.
+     */
 
-   printf(STR_CHILD "drain the byte we just wrote\n");
-   rc = read(rfd, &buf, 1);
+    printf(STR_CHILD "drain the byte we just wrote\n");
+    rc = read(rfd, &buf, 1);
 
-   if (rc != 1) {
-      printf(STR_CHILD "ERR: read returned %d -> %s\n",
-             rc, strerror(errno));
-      exit(1);
-   }
+    if (rc != 1) {
+        printf(STR_CHILD "ERR: read returned %d -> %s\n",
+               rc, strerror(errno));
+        exit(1);
+    }
 
-   /*
-    * Yield: lets the parent run its re-check (finds nothing) and
-    * re-sleep. The bug, if any, manifests on this very re-sleep.
-    */
+    /*
+     * Yield: lets the parent run its re-check (finds nothing) and
+     * re-sleep. The bug, if any, manifests on this very re-sleep.
+     */
 
-   printf(STR_CHILD "usleep 100ms\n");
-   usleep(100 * 1000);
+    printf(STR_CHILD "usleep 100ms\n");
+    usleep(100 * 1000);
 
-   printf(STR_CHILD "2nd write\n");
-   rc = write(wfd, "b", 1);
+    printf(STR_CHILD "2nd write\n");
+    rc = write(wfd, "b", 1);
 
-   if (rc != 1) {
-      printf(STR_CHILD "ERR: 2nd write returned %d -> %s\n",
-             rc, strerror(errno));
-      exit(1);
-   }
+    if (rc != 1) {
+        printf(STR_CHILD "ERR: 2nd write returned %d -> %s\n",
+               rc, strerror(errno));
+        exit(1);
+    }
 
-   printf(STR_CHILD "exit(0)\n");
-   exit(0);
+    printf(STR_CHILD "exit(0)\n");
+    exit(0);
 }
 
 int cmd_poll4(int argc, char **argv)
 {
-   struct pollfd fds[1];
-   int pipefd[2];
-   int wstatus;
-   int rc;
-   pid_t childpid;
+    struct pollfd fds[1];
+    int pipefd[2];
+    int wstatus;
+    int rc;
+    pid_t childpid;
 
-   printf(STR_PARENT "Calling pipe()\n");
-   rc = pipe(pipefd);
+    printf(STR_PARENT "Calling pipe()\n");
+    rc = pipe(pipefd);
 
-   if (rc < 0) {
-      printf(STR_PARENT "pipe() failed. Error: %s\n", strerror(errno));
-      return 1;
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "pipe() failed. Error: %s\n", strerror(errno));
+        return 1;
+    }
 
-   printf(STR_PARENT "fork()..\n");
-   childpid = fork();
-   DEVSHELL_CMD_ASSERT(childpid >= 0);
+    printf(STR_PARENT "fork()..\n");
+    childpid = fork();
+    DEVSHELL_CMD_ASSERT(childpid >= 0);
 
-   if (!childpid)
-      rearm_poll_or_select_on_pipe_child(pipefd[0], pipefd[1]);
+    if (!childpid)
+        rearm_poll_or_select_on_pipe_child(pipefd[0], pipefd[1]);
 
-   fds[0] = (struct pollfd) {
-      .fd = pipefd[0],
-      .events = POLLIN
-   };
+    fds[0] = (struct pollfd) {
+        .fd = pipefd[0],
+        .events = POLLIN
+    };
 
-   /*
-    * The child's yield is 100ms. A 2s timeout makes the failure mode
-    * unambiguous: if poll returns 0, the bug ate our 2nd write — not
-    * "the test didn't wait long enough".
-    */
+    /*
+     * The child's yield is 100ms. A 2s timeout makes the failure mode
+     * unambiguous: if poll returns 0, the bug ate our 2nd write — not
+     * "the test didn't wait long enough".
+     */
 
-   printf(STR_PARENT "poll([rfd], 2000ms)..\n");
+    printf(STR_PARENT "poll([rfd], 2000ms)..\n");
 
-   do {
-      rc = poll(fds, 1, 2000);
-   } while (rc < 0 && errno == EINTR);
+    do {
+        rc = poll(fds, 1, 2000);
+    } while (rc < 0 && errno == EINTR);
 
-   waitpid(childpid, &wstatus, 0);
-   close(pipefd[0]);
-   close(pipefd[1]);
+    waitpid(childpid, &wstatus, 0);
+    close(pipefd[0]);
+    close(pipefd[1]);
 
-   if (rc < 0) {
-      printf(STR_PARENT "ERROR: poll() failed with: %s\n", strerror(errno));
-      return 1;
-   }
+    if (rc < 0) {
+        printf(STR_PARENT "ERROR: poll() failed with: %s\n", strerror(errno));
+        return 1;
+    }
 
-   if (rc == 0) {
-      printf(STR_PARENT "FAIL: poll() timed out — 2nd write was lost\n");
-      return 1;
-   }
+    if (rc == 0) {
+        printf(STR_PARENT "FAIL: poll() timed out — 2nd write was lost\n");
+        return 1;
+    }
 
-   if (!(fds[0].revents & POLLIN)) {
-      printf(STR_PARENT "FAIL: poll() returned %d but no POLLIN\n", rc);
-      return 1;
-   }
+    if (!(fds[0].revents & POLLIN)) {
+        printf(STR_PARENT "FAIL: poll() returned %d but no POLLIN\n", rc);
+        return 1;
+    }
 
-   printf(STR_PARENT "poll() correctly woke on the 2nd write\n");
-   return 0;
+    printf(STR_PARENT "poll() correctly woke on the 2nd write\n");
+    return 0;
 }
