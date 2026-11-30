@@ -281,7 +281,7 @@ static void fb_banner_update_battery_pm(void)
     if (!rc)
         batt_charge_pm = (int)charge;
     else if (rc != -ENOMEM)
-        batt_charge_pm = -2; /* Unrecoverable error (anything != out of memory) */
+        batt_charge_pm = -2; /* Unrecoverable error (anything but -ENOMEM) */
 }
 
 static u32 fb_banner_left_side(char *buf, size_t buf_sz)
