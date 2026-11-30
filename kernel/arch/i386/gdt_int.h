@@ -123,7 +123,7 @@ struct user_desc {
 
         struct {
             u32 seg_32bit : 1;       /* Controls GDT_32BIT */
-            u32 contents : 2;        /* Controls GDT_ACCESS_DC and GDT_ACCESS_EX */
+            u32 contents : 2;        /* Controls GDT_ACCESS_DC, GDT_ACCESS_EX */
             u32 read_exec_only : 1;  /* Controls GDT_ACCESS_RW */
             u32 limit_in_pages : 1;  /* Controls GDT_GRAN_4KB */
             u32 seg_not_present : 1; /* Controls GDT_ACCESS_PRESENT */
