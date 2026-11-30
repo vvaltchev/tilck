@@ -236,29 +236,33 @@ static void dump_task_list_panel(bool kernel_tasks)
 
 /* ---------------------------- panel API ------------------------------ */
 
+/* A key of the actions menu and what it does, and the separator of two */
+#define MENU_KEY(key, what)      E_COLOR_BR_WHITE key RESET_ATTRS ": " what
+#define MENU_SEP                 " " TERM_VLINE " "
+
 static void show_actions_menu(void)
 {
     if (mode == tm_default) {
 
         dp_writeln(
-            E_COLOR_BR_WHITE "<ENTER>" RESET_ATTRS ": select mode " TERM_VLINE " "
-            E_COLOR_BR_WHITE "r" RESET_ATTRS ": refresh " TERM_VLINE " "
-            E_COLOR_BR_WHITE "Ctrl+T" RESET_ATTRS ": tracing mode"
+            MENU_KEY("<ENTER>", "select mode") MENU_SEP
+            MENU_KEY("r", "refresh") MENU_SEP
+            MENU_KEY("Ctrl+T", "tracing mode")
         );
         dp_writeln(" ");
 
     } else {
 
         dp_writeln(
-            E_COLOR_BR_WHITE "ESC" RESET_ATTRS ": exit select " TERM_VLINE " "
-            E_COLOR_BR_WHITE "r" RESET_ATTRS ": refresh " TERM_VLINE " "
-            E_COLOR_BR_WHITE "Ctrl+T" RESET_ATTRS ": tracing mode " TERM_VLINE " "
-            E_COLOR_BR_WHITE "t" RESET_ATTRS ": trace task"
+            MENU_KEY("ESC", "exit select") MENU_SEP
+            MENU_KEY("r", "refresh") MENU_SEP
+            MENU_KEY("Ctrl+T", "tracing mode") MENU_SEP
+            MENU_KEY("t", "trace task")
         );
         dp_writeln(
-            E_COLOR_BR_WHITE "k" RESET_ATTRS ": kill " TERM_VLINE " "
-            E_COLOR_BR_WHITE "s" RESET_ATTRS ": stop " TERM_VLINE " "
-            E_COLOR_BR_WHITE "c" RESET_ATTRS ": continue"
+            MENU_KEY("k", "kill") MENU_SEP
+            MENU_KEY("s", "stop") MENU_SEP
+            MENU_KEY("c", "continue")
         );
     }
 
