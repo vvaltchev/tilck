@@ -194,7 +194,8 @@ map_framebuffer(pdir_t *pdir,
 
     if (!vaddr) {
 
-        ASSERT(!user_mmap); /* user mappings always have a vaddr at this layer */
+        /* User mappings always have a vaddr at this layer */
+        ASSERT(!user_mmap);
         vaddr = (ulong) hi_vmem_reserve(size);
 
         if (!vaddr) {
