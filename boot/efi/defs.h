@@ -14,9 +14,9 @@
 #include <multiboot.h>
 
 #ifndef __EFI_MAIN__
-   #define EXTERN extern
+    #define EXTERN extern
 #else
-   #define EXTERN
+    #define EXTERN
 #endif
 
 #define EFI_MBI_MAX_ADDR                                 (64 * KB)
