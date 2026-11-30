@@ -177,7 +177,7 @@ if [[ "$CC" == "" && "$CXX" == "" ]]; then
     export CC="gcc"
     export CXX="g++"
 
-    echo "INFO: $CC and $CXX not set. Assuming CC='gcc', CXX='g++'."
+    echo "INFO: \$CC and \$CXX not set. Assuming CC='gcc', CXX='g++'."
 
 elif [[ "$CC" != "" && "$CXX" != "" ]]; then
 
