@@ -24,27 +24,27 @@
 
 FUNC(asm_save_regs_and_schedule):
 
-   # TODO: implement this
-   ret
+    # TODO: implement this
+    ret
 
 .kernel_yield_resume:
 
-   # TODO: implement this
-   ret
+    # TODO: implement this
+    ret
 
 END_FUNC(asm_save_regs_and_schedule)
 
 FUNC(panic_save_current_state):
 
-   # TODO: implement this
-   ret
+    # TODO: implement this
+    ret
 
 END_FUNC(panic_save_current_state)
 
 FUNC(switch_to_initial_kernel_stack):
 
-   # TODO: implement this
-   ret
+    # TODO: implement this
+    ret
 
 END_FUNC(switch_to_initial_kernel_stack)
 
