@@ -10,46 +10,46 @@ set(UBOOT_BUILD ${BOOTLOADER_DIR}/u-boot-2021.10/build)
 
 macro(get_cvi_board_memmap)
 
-   file(
-      STRINGS ${BOARD_MEMMAP_FILE} ${ARGV0}_STR
-      REGEX "^CVIMMAP_${ARGV0}=.*$"
-   )
+    file(
+        STRINGS ${BOARD_MEMMAP_FILE} ${ARGV0}_STR
+        REGEX "^CVIMMAP_${ARGV0}=.*$"
+    )
 
-   message(STATUS "${ARGV0}_STR orig: ${${ARGV0}_STR}")
+    message(STATUS "${ARGV0}_STR orig: ${${ARGV0}_STR}")
 
-   string(
-      REGEX REPLACE "^CVIMMAP_${ARGV0}=0x(.*)$" "\\1"
-      ${ARGV0}_STR ${${ARGV0}_STR}
-   )
+    string(
+        REGEX REPLACE "^CVIMMAP_${ARGV0}=0x(.*)$" "\\1"
+        ${ARGV0}_STR ${${ARGV0}_STR}
+    )
 
-   message(STATUS "${ARGV0}_STR replace: ${${ARGV0}_STR}")
+    message(STATUS "${ARGV0}_STR replace: ${${ARGV0}_STR}")
 
-   set(${ARGV0} 0x${${ARGV0}_STR})
+    set(${ARGV0} 0x${${ARGV0}_STR})
 
-   message(STATUS "${ARGV0}: ${${ARGV0}}")
+    message(STATUS "${ARGV0}: ${${ARGV0}}")
 
 endmacro()
 
 set(
-   BOARD_MEMMAP_FILE
-   ${BOOTLOADER_DIR}/build/output/${CODENAME}/cvi_board_memmap.conf
+    BOARD_MEMMAP_FILE
+    ${BOOTLOADER_DIR}/build/output/${CODENAME}/cvi_board_memmap.conf
 )
 
 # Get the uimage address, which will be used for boot scripts
 get_cvi_board_memmap(UIMAG_ADDR)
 
 set(
-   BOARD_BSP_BOOTLOADER
-   ${BOOTLOADER_DIR}/install/soc_${CODENAME}/fip.bin
+    BOARD_BSP_BOOTLOADER
+    ${BOOTLOADER_DIR}/install/soc_${CODENAME}/fip.bin
 )
 
 set(BOARD_BSP_MKIMAGE
-   ${UBOOT_BUILD}/${CODENAME}/tools/mkimage
+    ${UBOOT_BUILD}/${CODENAME}/tools/mkimage
 )
 
 set(
-   BOARD_DTB_FILE
-   ${UBOOT_BUILD}/${CODENAME}/arch/riscv/dts/${CODENAME}.dtb
+    BOARD_DTB_FILE
+    ${UBOOT_BUILD}/${CODENAME}/arch/riscv/dts/${CODENAME}.dtb
 )
 
 set(KERNEL_PADDR                  0x80200000)

@@ -29,14 +29,14 @@ cmake_minimum_required(VERSION 3.22)
 # invocations. Without this, the toolchain file re-evaluates with
 # both undefined and the binutils setup below fails.
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
-   ARCH GCC_TOOLCHAIN_BIN)
+    ARCH GCC_TOOLCHAIN_BIN)
 
 if (ARCH STREQUAL "i386")
-   set(_arch_tc "i686")
+    set(_arch_tc "i686")
 elseif (ARCH STREQUAL "x86_64" OR ARCH STREQUAL "riscv64")
-   set(_arch_tc "${ARCH}")
+    set(_arch_tc "${ARCH}")
 else()
-   message(FATAL_ERROR "linux-syscc.cmake: unsupported ARCH '${ARCH}'")
+    message(FATAL_ERROR "linux-syscc.cmake: unsupported ARCH '${ARCH}'")
 endif()
 
 set(CMAKE_SYSTEM_NAME Linux)

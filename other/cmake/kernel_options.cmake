@@ -25,10 +25,10 @@
 # =====================================================================
 
 tilck_option(KRN_USER_STACK_PAGES
-   TYPE     UINT
-   CATEGORY "Kernel Memory"
-   DEFAULT  16
-   HELP     "User-process stack size (pages)"
+    TYPE     UINT
+    CATEGORY "Kernel Memory"
+    DEFAULT  16
+    HELP     "User-process stack size (pages)"
 )
 
 # Conditional sub-option pattern: a BOOL toggle controls the
@@ -39,60 +39,60 @@ tilck_option(KRN_USER_STACK_PAGES
 # wins. CMake only needs to know about the two cache vars and the
 # derived fallback; the hide/show is a Kconfig-level effect.
 tilck_option(KRN_KMALLOC_CUSTOM_FIRST_HEAP
-   TYPE     BOOL
-   CATEGORY "Kernel Memory"
-   DEFAULT  OFF
-   HELP     "Custom first kmalloc heap size"
-            "When OFF (the default), kmalloc's first heap is sized"
-            "automatically: 64 KB if KRN_TINY_KERNEL is ON, 128 KB"
-            "otherwise. Turn ON to set an explicit size via the"
-            "sub-option that appears below."
+    TYPE     BOOL
+    CATEGORY "Kernel Memory"
+    DEFAULT  OFF
+    HELP     "Custom first kmalloc heap size"
+             "When OFF (the default), kmalloc's first heap is sized"
+             "automatically: 64 KB if KRN_TINY_KERNEL is ON, 128 KB"
+             "otherwise. Turn ON to set an explicit size via the"
+             "sub-option that appears below."
 )
 
 tilck_option(KRN_KMALLOC_FIRST_HEAP_SIZE_KB
-   TYPE     UINT
-   CATEGORY "Kernel Memory"
-   DEFAULT  128
-   DEPENDS  KRN_KMALLOC_CUSTOM_FIRST_HEAP
-   HELP     "First kmalloc heap size (KB)"
-            "Must be a multiple of 64. Only used when"
-            "KRN_KMALLOC_CUSTOM_FIRST_HEAP is ON; otherwise the"
-            "derived 'auto' value applies."
+    TYPE     UINT
+    CATEGORY "Kernel Memory"
+    DEFAULT  128
+    DEPENDS  KRN_KMALLOC_CUSTOM_FIRST_HEAP
+    HELP     "First kmalloc heap size (KB)"
+             "Must be a multiple of 64. Only used when"
+             "KRN_KMALLOC_CUSTOM_FIRST_HEAP is ON; otherwise the"
+             "derived 'auto' value applies."
 )
 
 tilck_option(KRN_BIG_IO_BUF
-   TYPE     BOOL
-   CATEGORY "Kernel Memory"
-   DEFAULT  OFF
-   HELP     "Use a larger buffer for I/O"
+    TYPE     BOOL
+    CATEGORY "Kernel Memory"
+    DEFAULT  OFF
+    HELP     "Use a larger buffer for I/O"
 )
 
 tilck_option(KRN_KMALLOC_HEAVY_STATS
-   TYPE     BOOL
-   CATEGORY "Kernel Memory"
-   DEFAULT  OFF
-   HELP     "Count allocations per distinct size (diagnostic)"
+    TYPE     BOOL
+    CATEGORY "Kernel Memory"
+    DEFAULT  OFF
+    HELP     "Count allocations per distinct size (diagnostic)"
 )
 
 tilck_option(KRN_KMALLOC_FREE_MEM_POISONING
-   TYPE     BOOL
-   CATEGORY "Kernel Memory"
-   DEFAULT  OFF
-   HELP     "Poison freed memory in kfree()"
+    TYPE     BOOL
+    CATEGORY "Kernel Memory"
+    DEFAULT  OFF
+    HELP     "Poison freed memory in kfree()"
 )
 
 tilck_option(KRN_KMALLOC_SUPPORT_DEBUG_LOG
-   TYPE     BOOL
-   CATEGORY "Kernel Memory"
-   DEFAULT  OFF
-   HELP     "Compile-in kmalloc debug messages"
+    TYPE     BOOL
+    CATEGORY "Kernel Memory"
+    DEFAULT  OFF
+    HELP     "Compile-in kmalloc debug messages"
 )
 
 tilck_option(KRN_KMALLOC_SUPPORT_LEAK_DETECTOR
-   TYPE     BOOL
-   CATEGORY "Kernel Memory"
-   DEFAULT  OFF
-   HELP     "Compile-in kmalloc's leak detector"
+    TYPE     BOOL
+    CATEGORY "Kernel Memory"
+    DEFAULT  OFF
+    HELP     "Compile-in kmalloc's leak detector"
 )
 
 # =====================================================================
@@ -100,17 +100,17 @@ tilck_option(KRN_KMALLOC_SUPPORT_LEAK_DETECTOR
 # =====================================================================
 
 tilck_option(KRN_TERM_SCROLL_LINES
-   TYPE     UINT
-   CATEGORY "Kernel Terminal"
-   DEFAULT  5
-   HELP     "Lines to scroll on Shift+PgUp / Shift+PgDown"
+    TYPE     UINT
+    CATEGORY "Kernel Terminal"
+    DEFAULT  5
+    HELP     "Lines to scroll on Shift+PgUp / Shift+PgDown"
 )
 
 tilck_option(KRN_PRINTK_ON_CURR_TTY
-   TYPE     BOOL
-   CATEGORY "Kernel Terminal"
-   DEFAULT  ON
-   HELP     "Always flush printk() on the current TTY"
+    TYPE     BOOL
+    CATEGORY "Kernel Terminal"
+    DEFAULT  ON
+    HELP     "Always flush printk() on the current TTY"
 )
 
 # KRN_FB_* options (fb_console banner / cursor / fonts / big-font
@@ -123,39 +123,39 @@ tilck_option(KRN_PRINTK_ON_CURR_TTY
 # =====================================================================
 
 tilck_option(KRN_TRACK_NESTED_INTERR
-   TYPE     BOOL
-   CATEGORY "Kernel Debug"
-   DEFAULT  ON
-   HELP     "Track nested interrupts"
+    TYPE     BOOL
+    CATEGORY "Kernel Debug"
+    DEFAULT  ON
+    HELP     "Track nested interrupts"
 )
 
 tilck_option(KRN_SYMBOLS
-   TYPE     BOOL
-   CATEGORY "Kernel Debug"
-   DEFAULT  ON
-   HELP     "Keep kernel symbol tables in the image"
-            "Needed for readable backtraces and kernel self-tests."
+    TYPE     BOOL
+    CATEGORY "Kernel Debug"
+    DEFAULT  ON
+    HELP     "Keep kernel symbol tables in the image"
+             "Needed for readable backtraces and kernel self-tests."
 )
 
 tilck_option(KRN_TRACE_PRINTK_ON_BOOT
-   TYPE     BOOL
-   CATEGORY "Kernel Debug"
-   DEFAULT  ON
-   HELP     "Enable trace_printk() from boot time"
+    TYPE     BOOL
+    CATEGORY "Kernel Debug"
+    DEFAULT  ON
+    HELP     "Enable trace_printk() from boot time"
 )
 
 tilck_option(KRN_PAGE_FAULT_PRINTK
-   TYPE     BOOL
-   CATEGORY "Kernel Debug"
-   DEFAULT  OFF
-   HELP     "Print info when killing a process on page fault"
+    TYPE     BOOL
+    CATEGORY "Kernel Debug"
+    DEFAULT  OFF
+    HELP     "Print info when killing a process on page fault"
 )
 
 tilck_option(KRN_NO_SYS_WARN
-   TYPE     BOOL
-   CATEGORY "Kernel Debug"
-   DEFAULT  OFF
-   HELP     "Warn on calls to not-implemented syscalls"
+    TYPE     BOOL
+    CATEGORY "Kernel Debug"
+    DEFAULT  OFF
+    HELP     "Warn on calls to not-implemented syscalls"
 )
 
 # KRN_PCI_VENDORS_LIST moved to modules/pci/options.cmake (DEPENDS
@@ -170,108 +170,108 @@ tilck_option(KRN_NO_SYS_WARN
 # =====================================================================
 
 tilck_option(KRN_TIMER_HZ
-   TYPE     INT
-   CATEGORY "Kernel Misc"
-   DEFAULT  250
-   HELP     "Kernel timer frequency in Hz"
+    TYPE     INT
+    CATEGORY "Kernel Misc"
+    DEFAULT  250
+    HELP     "Kernel timer frequency in Hz"
 )
 
 tilck_option(KRN_MAX_HANDLES
-   TYPE     UINT
-   CATEGORY "Kernel Misc"
-   DEFAULT  16
-   HELP     "Max open handles per process (keep small)"
+    TYPE     UINT
+    CATEGORY "Kernel Misc"
+    DEFAULT  16
+    HELP     "Max open handles per process (keep small)"
 )
 
 tilck_option(KRN_RESCHED_ENABLE_PREEMPT
-   TYPE     BOOL
-   CATEGORY "Kernel Misc"
-   DEFAULT  OFF
-   HELP     "Check need_resched in enable_preemption()"
+    TYPE     BOOL
+    CATEGORY "Kernel Misc"
+    DEFAULT  OFF
+    HELP     "Check need_resched in enable_preemption()"
 )
 
 tilck_option(KRN_MINIMAL_TIME_SLICE
-   TYPE     BOOL
-   CATEGORY "Kernel Misc"
-   DEFAULT  OFF
-   HELP     "Use 1-tick time slice (stress test)"
-            "Forces the scheduler's time slice to a single tick to"
-            "trigger more race conditions in testing. Not meant for"
-            "production builds. Overrides KRN_SCHED_LATENCY_TICKS and"
-            "KRN_MIN_GRANULARITY_TICKS, pinning both to 1."
+    TYPE     BOOL
+    CATEGORY "Kernel Misc"
+    DEFAULT  OFF
+    HELP     "Use 1-tick time slice (stress test)"
+             "Forces the scheduler's time slice to a single tick to"
+             "trigger more race conditions in testing. Not meant for"
+             "production builds. Overrides KRN_SCHED_LATENCY_TICKS and"
+             "KRN_MIN_GRANULARITY_TICKS, pinning both to 1."
 )
 
 tilck_option(KRN_SCHED_LATENCY_TICKS
-   TYPE     UINT
-   CATEGORY "Kernel Misc"
-   DEFAULT  20
-   HELP     "Target scheduling latency in ticks"
-            "Each RUNNABLE task gets to run for SCHED_LATENCY_TICKS /"
-            "nr_running ticks before preemption, clamped at"
-            "KRN_MIN_GRANULARITY_TICKS. Default 20 at the default"
-            "KRN_TIMER_HZ=250 is 80 ms -- the 2-task case yields a"
-            "10-tick (40 ms) slice, matching pre-CFS-step-7 fixed-"
-            "slice behavior. Higher values trade preemption latency"
-            "for cache locality under light load."
+    TYPE     UINT
+    CATEGORY "Kernel Misc"
+    DEFAULT  20
+    HELP     "Target scheduling latency in ticks"
+             "Each RUNNABLE task gets to run for SCHED_LATENCY_TICKS /"
+             "nr_running ticks before preemption, clamped at"
+             "KRN_MIN_GRANULARITY_TICKS. Default 20 at the default"
+             "KRN_TIMER_HZ=250 is 80 ms -- the 2-task case yields a"
+             "10-tick (40 ms) slice, matching pre-CFS-step-7 fixed-"
+             "slice behavior. Higher values trade preemption latency"
+             "for cache locality under light load."
 )
 
 tilck_option(KRN_MIN_GRANULARITY_TICKS
-   TYPE     UINT
-   CATEGORY "Kernel Misc"
-   DEFAULT  2
-   HELP     "Floor under SCHED_LATENCY_TICKS / nr_running"
-            "Caps how short the per-task slice can shrink under heavy"
-            "load. Default 2 at the default KRN_TIMER_HZ=250 is 8 ms"
-            "-- still well above context-switch cost."
+    TYPE     UINT
+    CATEGORY "Kernel Misc"
+    DEFAULT  2
+    HELP     "Floor under SCHED_LATENCY_TICKS / nr_running"
+             "Caps how short the per-task slice can shrink under heavy"
+             "load. Default 2 at the default KRN_TIMER_HZ=250 is 8 ms"
+             "-- still well above context-switch cost."
 )
 
 tilck_option(KRN_HANG_DETECTION
-   TYPE     BOOL
-   CATEGORY "Kernel Misc"
-   DEFAULT  OFF
-   HELP     "Compile in the hang detector and per-task state dumper"
-            "Adds a forward-progress watchdog inside the optional"
-            "sched-alive thread (see -sat / KERNEL_SAT). When the"
-            "scheduler stops doing context switches for an interval,"
-            "the watchdog dumps every task's state, the wait object"
-            "each one is parked on, the open pipe fds, and a per-pipe"
-            "ring of recent dup/close events. Useful for diagnosing"
-            "stress-test hangs (lost wakeups, missed broadcasts,"
-            "scheduler wedges); off by default because of the small"
-            "but always-on per-pipe accounting cost."
+    TYPE     BOOL
+    CATEGORY "Kernel Misc"
+    DEFAULT  OFF
+    HELP     "Compile in the hang detector and per-task state dumper"
+             "Adds a forward-progress watchdog inside the optional"
+             "sched-alive thread (see -sat / KERNEL_SAT). When the"
+             "scheduler stops doing context switches for an interval,"
+             "the watchdog dumps every task's state, the wait object"
+             "each one is parked on, the open pipe fds, and a per-pipe"
+             "ring of recent dup/close events. Useful for diagnosing"
+             "stress-test hangs (lost wakeups, missed broadcasts,"
+             "scheduler wedges); off by default because of the small"
+             "but always-on per-pipe accounting cost."
 )
 
 tilck_option(KRN_STACK_ISOLATION
-   TYPE     BOOL
-   CATEGORY "Kernel Misc"
-   DEFAULT  ON
-   HELP     "Isolate the kernel stack in high virtual memory"
+    TYPE     BOOL
+    CATEGORY "Kernel Misc"
+    DEFAULT  ON
+    HELP     "Isolate the kernel stack in high virtual memory"
 )
 
 # TILCK_NO_LOGO is an out-of-band env-var shortcut to flip the default
 # OFF. Preserved here — tilck_option's own $ENV{NAME} override still
 # works as a second path (set TILCK_NO_LOGO=1, or KRN_SHOW_LOGO=OFF).
 if ($ENV{TILCK_NO_LOGO})
-   set(_krn_show_logo_default OFF)
+    set(_krn_show_logo_default OFF)
 else()
-   set(_krn_show_logo_default ON)
+    set(_krn_show_logo_default ON)
 endif()
 tilck_option(KRN_SHOW_LOGO
-   TYPE     BOOL
-   CATEGORY "Kernel Misc"
-   DEFAULT  ${_krn_show_logo_default}
-   HELP     "Show Tilck's logo at boot"
+    TYPE     BOOL
+    CATEGORY "Kernel Misc"
+    DEFAULT  ${_krn_show_logo_default}
+    HELP     "Show Tilck's logo at boot"
 )
 unset(_krn_show_logo_default)
 
 tilck_option(KRN_TINY_KERNEL
-   TYPE     BOOL
-   CATEGORY "Kernel Misc"
-   DEFAULT  OFF
-   HELP     "Force minimal kernel size (advanced)"
-            "Makes the Tilck kernel as small as possible. Incompatible"
-            "with many modules (console, fb, tracing, ...) and several"
-            "kernel options like KERNEL_SELFTESTS. Use carefully."
+    TYPE     BOOL
+    CATEGORY "Kernel Misc"
+    DEFAULT  OFF
+    HELP     "Force minimal kernel size (advanced)"
+             "Makes the Tilck kernel as small as possible. Incompatible"
+             "with many modules (console, fb, tracing, ...) and several"
+             "kernel options like KERNEL_SELFTESTS. Use carefully."
 )
 
 # =====================================================================
@@ -279,10 +279,10 @@ tilck_option(KRN_TINY_KERNEL
 # =====================================================================
 
 if (KRN_KMALLOC_CUSTOM_FIRST_HEAP)
-   # Toggle ON: user set an explicit size via the menu / -D.
-   set(KRN_KMALLOC_FIRST_HEAP_SIZE_KB_VAL ${KRN_KMALLOC_FIRST_HEAP_SIZE_KB})
+    # Toggle ON: user set an explicit size via the menu / -D.
+    set(KRN_KMALLOC_FIRST_HEAP_SIZE_KB_VAL ${KRN_KMALLOC_FIRST_HEAP_SIZE_KB})
 elseif (KRN_TINY_KERNEL)
-   set(KRN_KMALLOC_FIRST_HEAP_SIZE_KB_VAL 64)
+    set(KRN_KMALLOC_FIRST_HEAP_SIZE_KB_VAL 64)
 else()
-   set(KRN_KMALLOC_FIRST_HEAP_SIZE_KB_VAL 128)
+    set(KRN_KMALLOC_FIRST_HEAP_SIZE_KB_VAL 128)
 endif()
