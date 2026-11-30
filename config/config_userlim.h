@@ -44,9 +44,9 @@
  */
 
 #if KERNEL_BIG_IO_BUF
-   #define IO_COPYBUF_PAGE_COUNT                               63
+    #define IO_COPYBUF_PAGE_COUNT                               63
 #else
-   #define IO_COPYBUF_PAGE_COUNT                                3
+    #define IO_COPYBUF_PAGE_COUNT                                3
 #endif
 
 #define IO_COPYBUF_SIZE       (IO_COPYBUF_PAGE_COUNT * PAGE_SIZE)

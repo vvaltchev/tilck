@@ -13,7 +13,7 @@
 #cmakedefine01    KRN_TRACE_PRINTK_ON_BOOT
 
 #ifdef KERNEL_TEST
-   #define MOD_tracing_actual 1
+    #define MOD_tracing_actual 1
 #else
-   #define MOD_tracing_actual MOD_tracing
+    #define MOD_tracing_actual MOD_tracing
 #endif

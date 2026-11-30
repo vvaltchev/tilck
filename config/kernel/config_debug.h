@@ -48,16 +48,16 @@
 
 #if !KERNEL_GCOV
 
-   #if ARCH_BITS == 32
-      #define SYMTAB_MAX_SIZE         (  96 * KB)
-   #else
-      #define SYMTAB_MAX_SIZE         ( 128 * KB)
-   #endif
+    #if ARCH_BITS == 32
+        #define SYMTAB_MAX_SIZE         (  96 * KB)
+    #else
+        #define SYMTAB_MAX_SIZE         ( 128 * KB)
+    #endif
 
-   #define STRTAB_MAX_SIZE            (  96 * KB)
+    #define STRTAB_MAX_SIZE            (  96 * KB)
 #else
-   #define SYMTAB_MAX_SIZE            ( 256 * KB)
-   #define STRTAB_MAX_SIZE            ( 256 * KB)
+    #define SYMTAB_MAX_SIZE            ( 256 * KB)
+    #define STRTAB_MAX_SIZE            ( 256 * KB)
 #endif
 
 
