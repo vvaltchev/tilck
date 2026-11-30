@@ -204,7 +204,9 @@ function find_libc_so_and_set_version_fields {
                 exit 1
             fi
 
-            re="^\s*\[\s*\d+\]\s+\S+\s+\S+\s+\S+\s+\K[0-9A-Fa-f]+\s+[0-9A-Fa-f]+"
+            # `[Nr] Name Type Address`, then the Off and Size wanted
+            re="^\s*\[\s*\d+\]\s+\S+\s+\S+\s+\S+\s+"
+            re+="\K[0-9A-Fa-f]+\s+[0-9A-Fa-f]+"
             values=$(grep -Po "$re" <<<"$line")
             read -r offHex sizeHex <<<"$values"
 
