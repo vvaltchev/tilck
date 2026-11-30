@@ -95,6 +95,20 @@ class Converter:
 
         return old + self.delta(ref)
 
+    # The nearest code line above `i`, back to `top`, indented less than
+    # it; `top` when there is none.
+    def indented_less(self, i: int, top: int) -> int:
+
+        for k in range(i - 1, top, -1):
+
+            body = self.lines[k].lstrip()
+            code = body and not body.startswith('#')
+
+            if code and self.old_ind[k] < self.old_ind[i]:
+                return k
+
+        return top
+
     # The nearest line above `i`, in its block (no blank line between),
     # whose trailing comment starts at column `col`: a comment on a line
     # of its own at that column continues a comment column, not a level.
@@ -217,8 +231,11 @@ class Converter:
             elif under is not None:
                 self.new_ind[i] = old + self.delta(under)
             else:
-                # Deeper than two levels, it was meant to align.
-                self.new_ind[i] = self.hanging(i, opener, most=2)
+                # It hangs from the nearest line above it indented less
+                # (its call, or the start of the argument it continues);
+                # deeper than two levels, it was meant to align.
+                ref = self.indented_less(i, opener)
+                self.new_ind[i] = self.hanging(i, ref, most=2)
 
             return
 
