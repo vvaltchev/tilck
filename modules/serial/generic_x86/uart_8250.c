@@ -43,17 +43,17 @@
 
 /* Line Control Register (LCR) */
 
-                           /* bits:        xx */
+                                    /* bits:        xx */
 #define LCR_5_BITS                 0b00000000
 #define LCR_6_BITS                 0b00000001
 #define LCR_7_BITS                 0b00000010
 #define LCR_8_BITS                 0b00000011
 
-                           /* bits:       x  */
+                                    /* bits:       x  */
 #define LCR_1_STOP_BIT             0b00000000
 #define LCR_1_5_OR_2_STOP_BITS     0b00000100
 
-                           /* bits:    xxx   */
+                                    /* bits:    xxx   */
 #define LCR_NO_PARITY              0b00000000
 #define LCR_ODD_PARITY             0b00001000
 #define LCR_EVEN_PARITY            0b00011000
@@ -99,64 +99,64 @@
 /* Set DLAB [Divisor Latch Access Bit] to `value` */
 static void uart_set_dlab(u16 port, bool value)
 {
-   u8 lcr = inb(port + UART_LCR);
-   lcr = (u8)((lcr & 0b01111111) | (value << 7));
-   outb(port + UART_LCR, lcr);
+    u8 lcr = inb(port + UART_LCR);
+    lcr = (u8)((lcr & 0b01111111) | (value << 7));
+    outb(port + UART_LCR, lcr);
 }
 
 static void uart_set_divisor_latch(u16 port, u16 value)
 {
-   uart_set_dlab(port, 1);
-   outb(port + UART_DLL, LO_BITS(value, 8, u8));
-   outb(port + UART_DLH, LO_BITS(value >> 8, 8, u8));
-   uart_set_dlab(port, 0);
+    uart_set_dlab(port, 1);
+    outb(port + UART_DLL, LO_BITS(value, 8, u8));
+    outb(port + UART_DLH, LO_BITS(value >> 8, 8, u8));
+    uart_set_dlab(port, 0);
 }
 
 void init_serial_port(u16 port)
 {
-   outb(port + UART_IER, IER_NO_INTR);
+    outb(port + UART_IER, IER_NO_INTR);
 
-   uart_set_divisor_latch(port, 1 /* 115200 baud */);
+    uart_set_divisor_latch(port, 1 /* 115200 baud */);
 
-   outb(port + UART_LCR, LCR_8_BITS | LCR_1_STOP_BIT | LCR_NO_PARITY);
+    outb(port + UART_LCR, LCR_8_BITS | LCR_1_STOP_BIT | LCR_NO_PARITY);
 
-   outb(port + UART_FCR, FCR_ENABLE_FIFOs    |
-                         FCR_CLEAR_RECV_FIFO |
-                         FCR_CLEAR_TR_FIFO   |
-                         FCR_INT_TRIG_LEVEL_3);
+    outb(port + UART_FCR, FCR_ENABLE_FIFOs    |
+                          FCR_CLEAR_RECV_FIFO |
+                          FCR_CLEAR_TR_FIFO   |
+                          FCR_INT_TRIG_LEVEL_3);
 
-   outb(port + UART_MCR, MCR_DTR | MCR_RTS | MCR_AUX_OUTPUT_2);
-   outb(port + UART_IER, IER_RCV_AVAIL_INTR);
+    outb(port + UART_MCR, MCR_DTR | MCR_RTS | MCR_AUX_OUTPUT_2);
+    outb(port + UART_IER, IER_RCV_AVAIL_INTR);
 }
 
 bool serial_read_ready(u16 port)
 {
-   return !!(inb(port + UART_LSR) & LSR_DATA_READY);
+    return !!(inb(port + UART_LSR) & LSR_DATA_READY);
 }
 
 void serial_wait_for_read(u16 port)
 {
-   while (!serial_read_ready(port)) { }
+    while (!serial_read_ready(port)) { }
 }
 
 char serial_read(u16 port)
 {
-   serial_wait_for_read(port);
-   return (char) inb(port);
+    serial_wait_for_read(port);
+    return (char) inb(port);
 }
 
 bool serial_write_ready(u16 port)
 {
-   return !!(inb(port + UART_LSR) & LSR_EMPTY_TR_REG);
+    return !!(inb(port + UART_LSR) & LSR_EMPTY_TR_REG);
 }
 
 void serial_wait_for_write(u16 port)
 {
-   while (!serial_write_ready(port)) { }
+    while (!serial_write_ready(port)) { }
 }
 
 void serial_write(u16 port, char c)
 {
-   serial_wait_for_write(port);
-   outb(port, (u8)c);
+    serial_wait_for_write(port);
+    outb(port, (u8)c);
 }
