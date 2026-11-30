@@ -258,7 +258,7 @@ struct dp_runtime_info {
     u32  fb_font_h;
     u32  tty_count;                        /* kopt_ttys */
     u32  clk_full_resync_count;
-    u32  clk_multi_second_resync_count;
+    u32  clk_multi_sec_resync_count;
 };
 
 /* ----------------- sub-command argument conventions -----------------

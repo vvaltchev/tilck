@@ -110,7 +110,7 @@ static void dp_show_runtime(void)
     render_rt_int(&row, col, "clk_in_rs",      ri.clk_in_resync);
     render_rt_int(&row, col, "clk_in_full_rs", ri.clk_in_full_resync);
     render_rt_int(&row, col, "clk_full_rs_cnt",ri.clk_full_resync_count);
-    render_rt_int(&row, col, "clk_resync_cnt", ri.clk_multi_second_resync_count);
+    render_rt_int(&row, col, "clk_resync_cnt", ri.clk_multi_sec_resync_count);
 }
 
 static struct dp_screen dp_runtime_screen = {
