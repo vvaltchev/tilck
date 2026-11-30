@@ -8,83 +8,83 @@ VERSION_REGEX='[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)*'
 
 if [ -t 1 ]; then
 
-   # We're running on a terminal, so we can use colors
+    # We're running on a terminal, so we can use colors
 
-   RED='\033[0;31m'
-   GREEN='\033[0;32m'
-   BROWN='\033[0;33m'
-   BLUE='\033[0;34m'
-   MAGENTA='\033[0;35m'
-   CYAN='\033[0;36m'
-   LGRAY='\033[0;37m'
-   DGRAY='\033[1;37m'
-   LRED='\033[1;31m'
-   LGREEN='\033[1;32m'
-   YELLOW='\033[1;33m'
-   LBLUE='\033[1;34m'
-   LMAGENTA='\033[1;35m'
-   LCYAN='\033[1;36m'
-   WHITE='\033[1;37m'
-   RATTRS='\033[0m'
+    RED='\033[0;31m'
+    GREEN='\033[0;32m'
+    BROWN='\033[0;33m'
+    BLUE='\033[0;34m'
+    MAGENTA='\033[0;35m'
+    CYAN='\033[0;36m'
+    LGRAY='\033[0;37m'
+    DGRAY='\033[1;37m'
+    LRED='\033[1;31m'
+    LGREEN='\033[1;32m'
+    YELLOW='\033[1;33m'
+    LBLUE='\033[1;34m'
+    LMAGENTA='\033[1;35m'
+    LCYAN='\033[1;36m'
+    WHITE='\033[1;37m'
+    RATTRS='\033[0m'
 
 else
 
-   RED=''
-   GREEN=''
-   BROWN=''
-   BLUE=''
-   MAGENTA=''
-   CYAN=''
-   LGRAY=''
-   DGRAY=''
-   LRED=''
-   LGREEN=''
-   YELLOW=''
-   LBLUE=''
-   LMAGENTA=''
-   LCYAN=''
-   WHITE=''
-   RATTRS=''
+    RED=''
+    GREEN=''
+    BROWN=''
+    BLUE=''
+    MAGENTA=''
+    CYAN=''
+    LGRAY=''
+    DGRAY=''
+    LRED=''
+    LGREEN=''
+    YELLOW=''
+    LBLUE=''
+    LMAGENTA=''
+    LCYAN=''
+    WHITE=''
+    RATTRS=''
 fi
 
 if [ -n "$TRAVIS" ]; then
 
-   if [[ $QUIET != 1 ]]; then
-      echo "CI Detected: TRAVIS"
-   fi
-   export RUNNING_IN_CI=1
+    if [[ $QUIET != 1 ]]; then
+        echo "CI Detected: TRAVIS"
+    fi
+    export RUNNING_IN_CI=1
 
 elif [ -n "$CIRCLECI" ]; then
 
-   if [[ $QUIET != 1 ]]; then
-      echo "CI Detected: CIRCLE"
-   fi
+    if [[ $QUIET != 1 ]]; then
+        echo "CI Detected: CIRCLE"
+    fi
 
-   export RUNNING_IN_CI=1
+    export RUNNING_IN_CI=1
 
 elif [ -n "$AZURE_HTTP_USER_AGENT" ]; then
 
-   if [[ $QUIET != 1 ]]; then
-      echo "CI Detected: AZURE PIPELINES"
-   fi
-   export RUNNING_IN_CI=1
+    if [[ $QUIET != 1 ]]; then
+        echo "CI Detected: AZURE PIPELINES"
+    fi
+    export RUNNING_IN_CI=1
 
 elif [ -n "$GITHUB_ACTIONS" ]; then
 
-   if [[ $QUIET != 1 ]]; then
-      echo "CI Detected: GITHUB ACTIONS"
-   fi
-   export RUNNING_IN_CI=1
+    if [[ $QUIET != 1 ]]; then
+        echo "CI Detected: GITHUB ACTIONS"
+    fi
+    export RUNNING_IN_CI=1
 
 else
 
-   if [[ $QUIET != 1 ]]; then
-      if [[ "$RUNNING_IN_CI" == "1" ]]; then
-         echo "CI Detected: UNKNOWN"
-      else
-         echo "CI Detected: None [Assuming user machine]"
-      fi
-   fi
+    if [[ $QUIET != 1 ]]; then
+        if [[ "$RUNNING_IN_CI" == "1" ]]; then
+            echo "CI Detected: UNKNOWN"
+        else
+            echo "CI Detected: None [Assuming user machine]"
+        fi
+    fi
 fi
 
 ############################################
@@ -92,70 +92,70 @@ fi
 
 function set_host_arch_variable {
 
-   HOST_ARCH="`uname -m`"
+    HOST_ARCH="`uname -m`"
 
-   if [[ "$HOST_ARCH" == "x86_64" ]]; then
+    if [[ "$HOST_ARCH" == "x86_64" ]]; then
 
-      : # Great, that's our DEFAULT host architecture: do nothing
+        : # Great, that's our DEFAULT host architecture: do nothing
 
-   elif [[ "$HOST_ARCH" == "amd64" ]]; then
+    elif [[ "$HOST_ARCH" == "amd64" ]]; then
 
-      # An alias for x86_64: fix our variable
-      HOST_ARCH="x86_64"
+        # An alias for x86_64: fix our variable
+        HOST_ARCH="x86_64"
 
-   elif [[ "$HOST_ARCH" == "aarch64" ]]; then
+    elif [[ "$HOST_ARCH" == "aarch64" ]]; then
 
-      : # That's OK: no translation necessary.
+        : # That's OK: no translation necessary.
 
-   elif [[ "$HOST_ARCH" == "arm64" ]]; then
+    elif [[ "$HOST_ARCH" == "arm64" ]]; then
 
-      HOST_ARCH="aarch64"
+        HOST_ARCH="aarch64"
 
-   else
+    else
 
-      echo "ERROR: build host architecture $HOST_ARCH not supported"
-      exit 1
-   fi
+        echo "ERROR: build host architecture $HOST_ARCH not supported"
+        exit 1
+    fi
 }
 
 
 # $1 version in the format "major.minor.patchlevel"
 # $2 component number to get (1 => major, 2 => minor, 3 => patchlevel)
 function get_version_comp {
-   echo -ne $1 | grep -Eo '[0-9]+' | head -$2 | tail -1
+    echo -ne $1 | grep -Eo '[0-9]+' | head -$2 | tail -1
 }
 
 # $1 = program name
 function generic_get_version_str {
-   $1 --version | head -1 | grep -Eo "${VERSION_REGEX}[ ]*$" | head -1
+    $1 --version | head -1 | grep -Eo "${VERSION_REGEX}[ ]*$" | head -1
 }
 
 # $1 = command
 function run_command {
-   echo "Running command: $1"
-   eval "$1"
+    echo "Running command: $1"
+    eval "$1"
 }
 
 # $1 = command
 # $2 = output file
 function run_command2 {
-   echo "Running command: $1 &> $2"
-   eval "$1 &> $2"
+    echo "Running command: $1 &> $2"
+    eval "$1 &> $2"
 }
 
 pushd () {
-   command pushd "$@" > /dev/null
+    command pushd "$@" > /dev/null
 }
 
 popd () {
-   command popd "$@" > /dev/null
+    command popd "$@" > /dev/null
 }
 
 # $1 = program name
 # $2 = min version string
 function show_too_old_and_exit {
-   echo "System's $1 is too old. Version >= $2 is required."
-   exit 1
+    echo "System's $1 is too old. Version >= $2 is required."
+    exit 1
 }
 
 # $1 = program name
@@ -163,18 +163,18 @@ function show_too_old_and_exit {
 # $3 = min version string (i.e. "1.2.3")
 function fail_if_too_old {
 
-   major=$(get_version_comp $2 1)
-   minor=$(get_version_comp $2 2)
-   echo "[cmake_run] $1 version (parsed): $major.$minor"
+    major=$(get_version_comp $2 1)
+    minor=$(get_version_comp $2 2)
+    echo "[cmake_run] $1 version (parsed): $major.$minor"
 
-   min_major=$(get_version_comp $3 1)
-   min_minor=$(get_version_comp $3 2)
+    min_major=$(get_version_comp $3 1)
+    min_minor=$(get_version_comp $3 2)
 
-   if [[ $major -lt $min_major ||
-         ( $major -eq $min_major && $minor -lt $min_minor ) ]]
-   then
-      show_too_old_and_exit $1 $3
-   fi
+    if [[ $major -lt $min_major ||
+          ( $major -eq $min_major && $minor -lt $min_minor ) ]]
+    then
+        show_too_old_and_exit $1 $3
+    fi
 }
 
 # The digest of a file, spelled as other/pkg_hashes spells a pin:
@@ -182,15 +182,15 @@ function fail_if_too_old {
 # sha256 on FreeBSD, shasum on Darwin.
 function sha256_of {
 
-   local f="$1"
+    local f="$1"
 
-   if command -v sha256sum &> /dev/null; then
-      echo "sha256:$(sha256sum "$f" | cut -d' ' -f1)"
-   elif command -v sha256 &> /dev/null; then
-      echo "sha256:$(sha256 -q "$f")"
-   else
-      echo "sha256:$(shasum -a 256 "$f" | cut -d' ' -f1)"
-   fi
+    if command -v sha256sum &> /dev/null; then
+        echo "sha256:$(sha256sum "$f" | cut -d' ' -f1)"
+    elif command -v sha256 &> /dev/null; then
+        echo "sha256:$(sha256 -q "$f")"
+    else
+        echo "sha256:$(shasum -a 256 "$f" | cut -d' ' -f1)"
+    fi
 }
 
 # The value a `name: value` table holds for a name, or nothing. An
@@ -198,39 +198,39 @@ function sha256_of {
 # the characters one may have ('+', '.') mean things to a regex.
 function table_value {
 
-   local name="$1"
-   local file="$2"
+    local name="$1"
+    local file="$2"
 
-   [ -f "$file" ] || return 0
-   awk -v n="$name" -F': ' '$1 == n { print $2; exit }' "$file"
+    [ -f "$file" ] || return 0
+    awk -v n="$name" -F': ' '$1 == n { print $2; exit }' "$file"
 }
 
 # The file out of the way, under cache/rejected, for a person to look
 # at; the next run fetches one in its place.
 function set_aside_cachefile {
 
-   local name="$1"
+    local name="$1"
 
-   mkdir -p "$TC/cache/rejected"
-   mv "$TC/cache/$name" "$TC/cache/rejected/$name"
+    mkdir -p "$TC/cache/rejected"
+    mv "$TC/cache/$name" "$TC/cache/rejected/$name"
 
-   # ...and out of the record: what is fetched next takes its name.
-   forget_cachefile "$name"
+    # ...and out of the record: what is fetched next takes its name.
+    forget_cachefile "$name"
 
-   echo "WARNING: $name set aside as rejected/$name"
+    echo "WARNING: $name set aside as rejected/$name"
 }
 
 # A name out of the cache's record (cache/.hashes), so that what is
 # placed under it next is recorded afresh.
 function forget_cachefile {
 
-   local name="$1"
-   local record="$TC/cache/.hashes"
+    local name="$1"
+    local record="$TC/cache/.hashes"
 
-   if [ -f "$record" ]; then
-      awk -v n="$name" -F': ' '$1 != n' "$record" > "$record.tmp"
-      mv "$record.tmp" "$record"
-   fi
+    if [ -f "$record" ]; then
+        awk -v n="$name" -F': ' '$1 != n' "$record" > "$record.tmp"
+        mv "$record.tmp" "$record"
+    fi
 }
 
 # A file in the cache is what other/pkg_hashes pins it to, and what
@@ -241,41 +241,41 @@ function forget_cachefile {
 # and is not yet recorded is recorded.
 function check_cachefile {
 
-   local name="$1"
-   local path="$TC/cache/$name"
-   local pins="$MAIN_DIR/other/pkg_hashes"
-   local record="$TC/cache/.hashes"
-   local pin=$(table_value "$name" "$pins")
-   local recorded=$(table_value "$name" "$record")
-   local digest=$(sha256_of "$path")
+    local name="$1"
+    local path="$TC/cache/$name"
+    local pins="$MAIN_DIR/other/pkg_hashes"
+    local record="$TC/cache/.hashes"
+    local pin=$(table_value "$name" "$pins")
+    local recorded=$(table_value "$name" "$record")
+    local digest=$(sha256_of "$path")
 
-   if [[ -n "$recorded" && "$recorded" != "$digest" ]]; then
-      echo "ERROR: $name in the cache is damaged: its bytes are not the" \
-           "ones recorded when it was placed (.hashes)"
-      set_aside_cachefile "$name"
-      exit 1
-   fi
+    if [[ -n "$recorded" && "$recorded" != "$digest" ]]; then
+        echo "ERROR: $name in the cache is damaged: its bytes are not the" \
+             "ones recorded when it was placed (.hashes)"
+        set_aside_cachefile "$name"
+        exit 1
+    fi
 
-   if [[ -z "$pin" ]]; then
-      echo "ERROR: no pin for $name in other/pkg_hashes"
-      echo "INFO: the file in the cache is:"
-      echo "INFO:    $name: $digest"
-      echo "INFO: add that line to other/pkg_hashes if it is the source" \
-           "you mean, and run again"
-      exit 1
-   fi
+    if [[ -z "$pin" ]]; then
+        echo "ERROR: no pin for $name in other/pkg_hashes"
+        echo "INFO: the file in the cache is:"
+        echo "INFO:    $name: $digest"
+        echo "INFO: add that line to other/pkg_hashes if it is the source" \
+             "you mean, and run again"
+        exit 1
+    fi
 
-   if [[ "$pin" != "$digest" ]]; then
-      echo "ERROR: $name in the cache is not what other/pkg_hashes names"
-      echo "INFO:    pinned: $pin"
-      echo "INFO:    cached: $digest"
-      set_aside_cachefile "$name"
-      exit 1
-   fi
+    if [[ "$pin" != "$digest" ]]; then
+        echo "ERROR: $name in the cache is not what other/pkg_hashes names"
+        echo "INFO:    pinned: $pin"
+        echo "INFO:    cached: $digest"
+        set_aside_cachefile "$name"
+        exit 1
+    fi
 
-   if [[ -z "$recorded" ]]; then
-      echo "$name: $digest" >> "$record"
-   fi
+    if [[ -z "$recorded" ]]; then
+        echo "$name: $digest" >> "$record"
+    fi
 }
 
 # One bootstrap at a time per cache file: mkdir is atomic on every
@@ -286,143 +286,143 @@ function check_cachefile {
 # fetches only Ruby's, which the package manager never touches.
 function lock_cachefile {
 
-   local name="$1"
-   local dir="$TC/cache/.locks/bash-$name.d"
-   local waited=0
+    local name="$1"
+    local dir="$TC/cache/.locks/bash-$name.d"
+    local waited=0
 
-   mkdir -p "$TC/cache/.locks"
+    mkdir -p "$TC/cache/.locks"
 
-   while ! mkdir "$dir" 2> /dev/null; do
+    while ! mkdir "$dir" 2> /dev/null; do
 
-      local owner=$(cat "$dir/pid" 2> /dev/null)
+        local owner=$(cat "$dir/pid" 2> /dev/null)
 
-      if [[ -n "$owner" ]] && ! kill -0 "$owner" 2> /dev/null; then
-         rm -rf "$dir"
-         continue
-      fi
+        if [[ -n "$owner" ]] && ! kill -0 "$owner" 2> /dev/null; then
+            rm -rf "$dir"
+            continue
+        fi
 
-      if [[ $waited == 0 ]]; then
-         echo "INFO: Waiting for another package manager: $name"
-      fi
+        if [[ $waited == 0 ]]; then
+            echo "INFO: Waiting for another package manager: $name"
+        fi
 
-      sleep 1
-      waited=$((waited + 1))
-   done
+        sleep 1
+        waited=$((waited + 1))
+    done
 
-   echo $$ > "$dir/pid"
+    echo $$ > "$dir/pid"
 }
 
 function unlock_cachefile {
-   rm -rf "$TC/cache/.locks/bash-$1.d"
+    rm -rf "$TC/cache/.locks/bash-$1.d"
 }
 
 function download_file_in_cache {
 
-   local url="$1"
-   local remote_file="$2"
-   local local_file="$3"
+    local url="$1"
+    local remote_file="$2"
+    local local_file="$3"
 
-   if [[ "$local_file" == "" ]]; then
-      local_file="$remote_file"
-   fi
+    if [[ "$local_file" == "" ]]; then
+        local_file="$remote_file"
+    fi
 
-   lock_cachefile "$local_file"
+    lock_cachefile "$local_file"
 
-   if ! [ -f $TC/cache/$local_file ]; then
+    if ! [ -f $TC/cache/$local_file ]; then
 
-      # A record is of a file that is there. One whose file is gone --
-      # deleted by hand -- would call the file fetched in its place
-      # damaged: the rule of Cache::Hashes.forget_if_gone.
-      forget_cachefile "$local_file"
+        # A record is of a file that is there. One whose file is gone --
+        # deleted by hand -- would call the file fetched in its place
+        # damaged: the rule of Cache::Hashes.forget_if_gone.
+        forget_cachefile "$local_file"
 
-      pushd $TC/cache
-      mkdir -p tmp
-      pushd tmp
+        pushd $TC/cache
+        mkdir -p tmp
+        pushd tmp
 
-      rm -rf *
-      wget "$url/$remote_file"
+        rm -rf *
+        wget "$url/$remote_file"
 
-      if ! [ -f "$remote_file" ]; then
-         echo "ERROR: download of $local_file ($remote_file) failed"
-         exit 1
-      fi
+        if ! [ -f "$remote_file" ]; then
+            echo "ERROR: download of $local_file ($remote_file) failed"
+            exit 1
+        fi
 
-      mv "$remote_file" "../$local_file"
-      popd
+        mv "$remote_file" "../$local_file"
+        popd
 
-      rmdir tmp
-      popd
+        rmdir tmp
+        popd
 
-   else
+    else
 
-      if [[ "$remote_file" == "$local_file" ]]; then
-         echo "NOTE: Skipping the download of $local_file"
-      else
-         echo "NOTE: Skipping the download of $local_file ($remote_file)"
-      fi
-   fi
+        if [[ "$remote_file" == "$local_file" ]]; then
+            echo "NOTE: Skipping the download of $local_file"
+        else
+            echo "NOTE: Skipping the download of $local_file ($remote_file)"
+        fi
+    fi
 
-   check_cachefile "$local_file"
-   unlock_cachefile "$local_file"
+    check_cachefile "$local_file"
+    unlock_cachefile "$local_file"
 }
 
 function extract_cachefile_tar_generic {
 
-   local tarfile="$1"
-   local internalDirName="$2"
-   local newDirName="$3"
-   local tarOpt=""
+    local tarfile="$1"
+    local internalDirName="$2"
+    local newDirName="$3"
+    local tarOpt=""
 
-   if [[ "$tarfile" == *.gz ]]; then
-      tarOpt="xfz"
-   elif [[ "$tarfile" == *.bz2 ]]; then
-      tarOpt="xfj"
-   elif [[ "$tarfile" == *.xz ]]; then
-      tarOpt="xfJ"
-   elif [[ "$tarfile" == *.tgz ]]; then
-      tarOpt="xfz"
-   else
-      echo "ERROR: extension of '$tarfile' not supported!"
-      exit 1
-   fi
+    if [[ "$tarfile" == *.gz ]]; then
+        tarOpt="xfz"
+    elif [[ "$tarfile" == *.bz2 ]]; then
+        tarOpt="xfj"
+    elif [[ "$tarfile" == *.xz ]]; then
+        tarOpt="xfJ"
+    elif [[ "$tarfile" == *.tgz ]]; then
+        tarOpt="xfz"
+    else
+        echo "ERROR: extension of '$tarfile' not supported!"
+        exit 1
+    fi
 
-   # Checked right before it is read, as the package manager checks
-   # every archive it extracts, and read under the file's lock.
-   lock_cachefile "$tarfile"
-   check_cachefile "$tarfile"
+    # Checked right before it is read, as the package manager checks
+    # every archive it extracts, and read under the file's lock.
+    lock_cachefile "$tarfile"
+    check_cachefile "$tarfile"
 
-   echo "Extracting $tarfile..."
-   tar $tarOpt $TC/cache/$tarfile
-   unlock_cachefile "$tarfile"
+    echo "Extracting $tarfile..."
+    tar $tarOpt $TC/cache/$tarfile
+    unlock_cachefile "$tarfile"
 
-   if ! [ "$internalDirName" = "--" ]; then
-      if ! [ "$internalDirName" = "$newDirName" ]; then
+    if ! [ "$internalDirName" = "--" ]; then
+        if ! [ "$internalDirName" = "$newDirName" ]; then
 
-         if ! [ -d "$internalDirName" ]; then
-            echo "ERROR: internal dir: '$internalDirName' not found"
-            exit 1
-         fi
-
-         if [ -d "$newDirName" ]; then
-            if [[ "$( ls -A $newDirName )" != "" ]]; then
-               echo "ERROR: new dir: '$newDirName' exists and it's non-empty"
-               exit 1
-            else
-               rmdir "$newDirName"  # new dir is empty, it's OK to remove
+            if ! [ -d "$internalDirName" ]; then
+                echo "ERROR: internal dir: '$internalDirName' not found"
+                exit 1
             fi
-         fi
 
-         mv "$internalDirName" "$newDirName"
-      fi
-   fi
+            if [ -d "$newDirName" ]; then
+                if [[ "$( ls -A $newDirName )" != "" ]]; then
+                    echo "ERROR: new dir: '$newDirName' exists and it's non-empty"
+                    exit 1
+                else
+                    rmdir "$newDirName"  # new dir is empty, it's OK to remove
+                fi
+            fi
 
-   echo "Extracting completed."
+            mv "$internalDirName" "$newDirName"
+        fi
+    fi
+
+    echo "Extracting completed."
 }
 
 function extract_cachefile_tar_gz {
-   extract_cachefile_tar_generic "$1" "$2" "$3"
+    extract_cachefile_tar_generic "$1" "$2" "$3"
 }
 
 function extract_cachefile_tar_bz {
-   extract_cachefile_tar_generic "$1" "$2" "$3"
+    extract_cachefile_tar_generic "$1" "$2" "$3"
 }

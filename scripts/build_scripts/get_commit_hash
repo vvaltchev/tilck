@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 if ! git --version &> /dev/null; then
-   echo "<unknown commit>"
-   exit 0
+    echo "<unknown commit>"
+    exit 0
 fi
 
 set -e
@@ -10,30 +10,30 @@ set -e
 # The commit hash is informational; if git can't determine it (e.g. the repo
 # is not discoverable inside some CI containers), fall back instead of failing.
 if ! ver=$(git rev-parse --short=8 HEAD 2>/dev/null); then
-   echo "<unknown commit>"
-   exit 0
+    echo "<unknown commit>"
+    exit 0
 fi
 commit_date=`git --no-pager log -1 --format="%ai"`
 
 if [[ $(git diff --stat) != '' ]]; then
 
-   echo "dirty:$ver $commit_date"
+    echo "dirty:$ver $commit_date"
 
 else
 
-   tags=""
-   for x in `git tag --points-at HEAD`; do
-      tags="$tags$x,"
-   done
+    tags=""
+    for x in `git tag --points-at HEAD`; do
+        tags="$tags$x,"
+    done
 
-   if [[ "$tags" != "" ]]; then
+    if [[ "$tags" != "" ]]; then
 
-      # Prepend "tags:"
-      tags="tags:$tags"
+        # Prepend "tags:"
+        tags="tags:$tags"
 
-      # Drop the trailing ","
-      tags=$(echo $tags | sed 's/.$//')
-   fi
+        # Drop the trailing ","
+        tags=$(echo $tags | sed 's/.$//')
+    fi
 
-   echo "$ver $commit_date $tags"
+    echo "$ver $commit_date $tags"
 fi

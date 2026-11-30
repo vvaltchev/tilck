@@ -27,90 +27,90 @@
 
 # "<version> <bin dir>" per installed QEMU, oldest first.
 qemu_installed() {
-   "$MAIN_DIR/scripts/build_toolchain" -q --print-layout 2>/dev/null |
-      sed -n 's/^QEMU_\([^=]*\)=\(.*\)$/\1 \2/p'
+    "$MAIN_DIR/scripts/build_toolchain" -q --print-layout 2>/dev/null |
+        sed -n 's/^QEMU_\([^=]*\)=\(.*\)$/\1 \2/p'
 }
 
 qemu_list() {
-   local found
-   found="$(qemu_installed)"
-   if [ -z "$found" ]; then
-      echo "No QEMU built in any host stack" \
-           "(./scripts/build_toolchain -s host_qemu:<ver> builds one)"
-      return
-   fi
-   echo "QEMU versions built in the host stacks:"
-   echo "$found" | while read -r ver dir; do
-      printf '  %-10s %s\n' "$ver" "$dir/qemu-system-$QEMU_ARCH"
-   done
+    local found
+    found="$(qemu_installed)"
+    if [ -z "$found" ]; then
+        echo "No QEMU built in any host stack" \
+             "(./scripts/build_toolchain -s host_qemu:<ver> builds one)"
+        return
+    fi
+    echo "QEMU versions built in the host stacks:"
+    echo "$found" | while read -r ver dir; do
+        printf '  %-10s %s\n' "$ver" "$dir/qemu-system-$QEMU_ARCH"
+    done
 }
 
 # Resolve a version, or a prefix of one, to a binary; fail with the list.
 qemu_resolve() {
-   local want="$1" found ver dir exact="" prefixed=() n
-   found="$(qemu_installed)"
+    local want="$1" found ver dir exact="" prefixed=() n
+    found="$(qemu_installed)"
 
-   while read -r ver dir; do
-      [ -z "$ver" ] && continue
-      if [ "$ver" = "$want" ]; then
-         exact="$dir"
-      elif [[ "$ver" == "$want".* ]]; then
-         prefixed+=("$ver $dir")
-      fi
-   done <<< "$found"
+    while read -r ver dir; do
+        [ -z "$ver" ] && continue
+        if [ "$ver" = "$want" ]; then
+            exact="$dir"
+        elif [[ "$ver" == "$want".* ]]; then
+            prefixed+=("$ver $dir")
+        fi
+    done <<< "$found"
 
-   if [ -n "$exact" ]; then
-      QEMU_VER="$want"
-      QEMU="$exact/qemu-system-$QEMU_ARCH"
-   elif [ "${#prefixed[@]}" = 1 ]; then
-      read -r QEMU_VER dir <<< "${prefixed[0]}"
-      QEMU="$dir/qemu-system-$QEMU_ARCH"
-   else
-      n="${#prefixed[@]}"
-      if [ "$n" = 0 ]; then
-         echo "ERROR: no QEMU $want built in any host stack" >&2
-      else
-         echo "ERROR: QEMU $want names $n versions; say which one" >&2
-      fi
-      qemu_list >&2
-      exit 1
-   fi
+    if [ -n "$exact" ]; then
+        QEMU_VER="$want"
+        QEMU="$exact/qemu-system-$QEMU_ARCH"
+    elif [ "${#prefixed[@]}" = 1 ]; then
+        read -r QEMU_VER dir <<< "${prefixed[0]}"
+        QEMU="$dir/qemu-system-$QEMU_ARCH"
+    else
+        n="${#prefixed[@]}"
+        if [ "$n" = 0 ]; then
+            echo "ERROR: no QEMU $want built in any host stack" >&2
+        else
+            echo "ERROR: QEMU $want names $n versions; say which one" >&2
+        fi
+        qemu_list >&2
+        exit 1
+    fi
 
-   if ! [ -x "$QEMU" ]; then
-      echo "ERROR: QEMU $QEMU_VER has no qemu-system-$QEMU_ARCH at $QEMU" >&2
-      exit 1
-   fi
+    if ! [ -x "$QEMU" ]; then
+        echo "ERROR: QEMU $QEMU_VER has no qemu-system-$QEMU_ARCH at $QEMU" >&2
+        exit 1
+    fi
 }
 
 # Take -q VER and -ql out of the arguments; set QEMU and QEMU_ARGS.
 qemu_select() {
-   local want=""
-   QEMU="qemu-system-$QEMU_ARCH"
-   QEMU_ARGS=()
+    local want=""
+    QEMU="qemu-system-$QEMU_ARCH"
+    QEMU_ARGS=()
 
-   while [ $# -gt 0 ]; do
-      case "$1" in
-         -ql)
-            qemu_list
-            exit 0
-            ;;
-         -q)
-            if [ $# -lt 2 ]; then
-               echo "ERROR: -q needs a version (or a prefix of one)" >&2
-               exit 1
-            fi
-            want="$2"
-            shift 2
-            ;;
-         *)
-            QEMU_ARGS+=("$1")
-            shift
-            ;;
-      esac
-   done
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -ql)
+                qemu_list
+                exit 0
+                ;;
+            -q)
+                if [ $# -lt 2 ]; then
+                    echo "ERROR: -q needs a version (or a prefix of one)" >&2
+                    exit 1
+                fi
+                want="$2"
+                shift 2
+                ;;
+            *)
+                QEMU_ARGS+=("$1")
+                shift
+                ;;
+        esac
+    done
 
-   if [ -n "$want" ]; then
-      qemu_resolve "$want"
-      echo "INFO: using QEMU $QEMU_VER from the host stack: $QEMU"
-   fi
+    if [ -n "$want" ]; then
+        qemu_resolve "$want"
+        echo "INFO: using QEMU $QEMU_VER from the host stack: $QEMU"
+    fi
 }
