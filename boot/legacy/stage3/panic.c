@@ -6,16 +6,16 @@
 
 NORETURN void panic(const char *fmt, ...)
 {
-   printk("\n********************* BOOTLOADER PANIC *********************\n");
+    printk("\n********************* BOOTLOADER PANIC *********************\n");
 
-   va_list args;
-   va_start(args, fmt);
-   vprintk(fmt, args);
-   va_end(args);
+    va_list args;
+    va_start(args, fmt);
+    vprintk(fmt, args);
+    va_end(args);
 
-   printk("\n");
+    printk("\n");
 
-   while (true) {
-      halt();
-   }
+    while (true) {
+        halt();
+    }
 }

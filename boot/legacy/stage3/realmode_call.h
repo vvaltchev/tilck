@@ -30,14 +30,14 @@ void test_rm_call_working(void);
 
 struct VbeFarPtr {
 
-   u16 off;
-   u16 seg;
+    u16 off;
+    u16 seg;
 
 } PACKED;
 
 static ALWAYS_INLINE void *get_flat_ptr(struct VbeFarPtr fp)
 {
-   return (void *)((u32)fp.off + ((u32)fp.seg) * 16);
+    return (void *)((u32)fp.off + ((u32)fp.seg) * 16);
 }
 
 char bios_read_char(void);

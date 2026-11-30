@@ -12,16 +12,16 @@
 
 struct mem_area {
 
-   u64 base;
-   u64 len;
-   u32 type;
-   u32 acpi;
+    u64 base;
+    u64 len;
+    u32 type;
+    u32 acpi;
 };
 
 struct mem_info {
 
-   struct mem_area *mem_areas;
-   u32 count;
+    struct mem_area *mem_areas;
+    u32 count;
 };
 
 /*
@@ -42,11 +42,11 @@ ulong get_high_usable_mem(struct mem_info *mi, ulong size);
 
 static inline u32 bios_to_multiboot_mem_region(u32 bios_mem_type)
 {
-   STATIC_ASSERT(MEM_USABLE == MULTIBOOT_MEMORY_AVAILABLE);
-   STATIC_ASSERT(MEM_RESERVED == MULTIBOOT_MEMORY_RESERVED);
-   STATIC_ASSERT(MEM_ACPI_RECLAIMABLE == MULTIBOOT_MEMORY_ACPI_RECLAIMABLE);
-   STATIC_ASSERT(MEM_ACPI_NVS_MEMORY == MULTIBOOT_MEMORY_NVS);
-   STATIC_ASSERT(MEM_BAD == MULTIBOOT_MEMORY_BADRAM);
+    STATIC_ASSERT(MEM_USABLE == MULTIBOOT_MEMORY_AVAILABLE);
+    STATIC_ASSERT(MEM_RESERVED == MULTIBOOT_MEMORY_RESERVED);
+    STATIC_ASSERT(MEM_ACPI_RECLAIMABLE == MULTIBOOT_MEMORY_ACPI_RECLAIMABLE);
+    STATIC_ASSERT(MEM_ACPI_NVS_MEMORY == MULTIBOOT_MEMORY_NVS);
+    STATIC_ASSERT(MEM_BAD == MULTIBOOT_MEMORY_BADRAM);
 
-   return bios_mem_type;
+    return bios_mem_type;
 }
