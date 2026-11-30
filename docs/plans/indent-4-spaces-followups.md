@@ -8,7 +8,6 @@ its own, with the freedom whitespace does not give, and so with testing.
 | Where | What | Why whitespace is not enough |
 |-------|------|------------------------------|
 | `CMakeLists.txt:2016` | `${CMAKE_SOURCE_DIR}/scripts/build_scripts/merge_compile_commands.py`, 83 columns | a 67-column path three levels in: a variable for the build scripts directory would fit |
-| `CMakeLists.txt:313` | `"This probably happened because the minimum GCC version has been bumped "`, 81 columns | a string of a `string(CONCAT)`: split in two it would read the same, but verify takes no split string in CMake, where one may become two arguments |
 | `include/tilck/kernel/arch/{i386,riscv,x86_64}/arch_utils.h:7` | `#error Never include this header directly. #include <tilck/kernel/hal.h>.`, 81 columns | an `#error` nested two levels in: only a shorter message fits |
 | `kernel/sched.c:1244` | `const u64 selected_vruntime = atomic_load(&selected->ticks.vruntime);`, 81 columns | CLAUDE.md's own naming-ladder example: breaking one of the pair would spoil it; the ladder's fix is `sel_vruntime` |
 | `modules/fb/fb_raw.c:409,415,422` | `row++, data+=font_width_bytes` in three `for` headers | compacted to fit, as wrapping them would need braces on the `if`/`else` chain around them; a `y_end` local would read better |

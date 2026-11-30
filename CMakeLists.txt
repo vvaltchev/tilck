@@ -310,8 +310,8 @@ if ("${GCC_TC_VER}" VERSION_LESS "${MIN_GCC_TC_VER}")
 
         "GCC_TC_VER (${GCC_TC_VER}) < "
         "MIN_GCC_TC_VER (${MIN_GCC_TC_VER}).\n"
-        "This probably happened because the minimum GCC version has been bumped "
-        "by a source change. It's perfectly normal. Steps to fix:\n"
+        "This probably happened because the minimum GCC version has been "
+        "bumped by a source change. It's perfectly normal. Steps to fix:\n"
         "   0. unset \$GCC_TC_VER # if set\n"
         "   1. rm -rf ${CMAKE_BINARY_DIR}\n"
         "   2. ${BTC_SCRIPT_REL} --clean\n"
