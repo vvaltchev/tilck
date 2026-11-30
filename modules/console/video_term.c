@@ -28,421 +28,422 @@ static u16 failsafe_buffer[FAILSAFE_COLS * FAILSAFE_ROWS];
 static void
 buf_copy_row(struct vterm *t, u32 dest, u32 src)
 {
-   if (UNLIKELY(dest == src))
-      return;
+    if (UNLIKELY(dest == src))
+        return;
 
-   memcpy(get_buf_row(t, dest), get_buf_row(t, src), t->cols * 2);
+    memcpy(get_buf_row(t, dest), get_buf_row(t, src), t->cols * 2);
 
-   /* Move the tab map with the content, so tab-erase stays correct. */
-   if (t->tabs_buf)
-      memcpy(t->tabs_buf + dest * t->cols,
-             t->tabs_buf + src * t->cols,
-             t->cols);
+    /* Move the tab map with the content, so tab-erase stays correct. */
+    if (t->tabs_buf)
+        memcpy(t->tabs_buf + dest * t->cols,
+               t->tabs_buf + src * t->cols,
+               t->cols);
 }
 
 static ALWAYS_INLINE bool ts_is_at_bottom(struct vterm *t)
 {
-   return t->scroll == t->max_scroll;
+    return t->scroll == t->max_scroll;
 }
 
 static ALWAYS_INLINE u8 get_curr_cell_color(struct vterm *t)
 {
-   if (!t->buffer)
-      return 0;
+    if (!t->buffer)
+        return 0;
 
-   return vgaentry_get_color(buf_get_entry(t, t->r, t->c));
+    return vgaentry_get_color(buf_get_entry(t, t->r, t->c));
 }
 
 static ALWAYS_INLINE u8 get_curr_cell_fg_color(struct vterm *t)
 {
-   if (!t->buffer)
-      return 0;
+    if (!t->buffer)
+        return 0;
 
-   return vgaentry_get_fg(buf_get_entry(t, t->r, t->c));
+    return vgaentry_get_fg(buf_get_entry(t, t->r, t->c));
 }
 
 static void term_int_enable_cursor(struct vterm *t, bool val)
 {
-   if (val == 0) {
+    if (val == 0) {
 
-      t->vi->disable_cursor();
-      t->cursor_enabled = false;
+        t->vi->disable_cursor();
+        t->cursor_enabled = false;
 
-   } else {
+    } else {
 
-      ASSERT(val == 1);
-      t->vi->enable_cursor();
-      t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
-      t->cursor_enabled = true;
-   }
+        ASSERT(val == 1);
+        t->vi->enable_cursor();
+        t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+        t->cursor_enabled = true;
+    }
 }
 
 static void term_redraw2(struct vterm *t, u16 s, u16 e)
 {
-   const bool fpu_allowed = !in_irq() && !in_panic();
+    const bool fpu_allowed = !in_irq() && !in_panic();
 
-   if (!t->buffer)
-      return;
+    if (!t->buffer)
+        return;
 
-   if (fpu_allowed)
-      fpu_context_begin();
+    if (fpu_allowed)
+        fpu_context_begin();
 
-   for (u16 row = s; row < e; row++)
-      t->vi->set_row(row, get_buf_row(t, row), fpu_allowed);
+    for (u16 row = s; row < e; row++)
+        t->vi->set_row(row, get_buf_row(t, row), fpu_allowed);
 
-   if (fpu_allowed)
-      fpu_context_end();
+    if (fpu_allowed)
+        fpu_context_end();
 }
 
 static inline void term_redraw(struct vterm *t)
 {
-   term_redraw2(t, 0, t->rows);
+    term_redraw2(t, 0, t->rows);
 }
 
 static inline void term_redraw_scroll_region(struct vterm *t)
 {
-   term_redraw2(t, *t->start_scroll_region, *t->end_scroll_region + 1);
+    term_redraw2(t, *t->start_scroll_region, *t->end_scroll_region + 1);
 }
 
 static void ts_set_scroll(struct vterm *t, u32 requested_scroll)
 {
-   /*
-    * 1. scroll cannot be > max_scroll
-    * 2. scroll cannot be < max_scroll - extra_buffer_rows, where
-    *    extra_buffer_rows = total_buffer_rows - VIDEO_ROWS.
-    *    In other words, if for example total_buffer_rows is 26, and max_scroll
-    *    is 1000, scroll cannot be less than 1000 + 25 - 26 = 999, which means
-    *    exactly 1 scroll row (extra_buffer_rows == 1).
-    */
+    /*
+     * 1. scroll cannot be > max_scroll
+     * 2. scroll cannot be < max_scroll - extra_buffer_rows, where
+     *    extra_buffer_rows = total_buffer_rows - VIDEO_ROWS.
+     *    In other words, if for example total_buffer_rows is 26, and max_scroll
+     *    is 1000, scroll cannot be less than 1000 + 25 - 26 = 999, which means
+     *    exactly 1 scroll row (extra_buffer_rows == 1).
+     */
 
-   const u32 min_scroll =
-      t->max_scroll > t->extra_buffer_rows
-         ? t->max_scroll - t->extra_buffer_rows
-         : 0;
+    const u32 min_scroll =
+        t->max_scroll > t->extra_buffer_rows
+          ? t->max_scroll - t->extra_buffer_rows
+          : 0;
 
-   requested_scroll = CLAMP(requested_scroll, min_scroll, t->max_scroll);
+    requested_scroll = CLAMP(requested_scroll, min_scroll, t->max_scroll);
 
-   if (requested_scroll == t->scroll)
-      return; /* nothing to do */
+    if (requested_scroll == t->scroll)
+        return; /* nothing to do */
 
-   t->scroll = requested_scroll;
-   term_redraw(t);
+    t->scroll = requested_scroll;
+    term_redraw(t);
 }
 
 static ALWAYS_INLINE void ts_scroll_up(struct vterm *t, u32 lines)
 {
-   if (lines > t->scroll)
-      ts_set_scroll(t, 0);
-   else
-      ts_set_scroll(t, t->scroll - lines);
+    if (lines > t->scroll)
+        ts_set_scroll(t, 0);
+    else
+        ts_set_scroll(t, t->scroll - lines);
 }
 
 static ALWAYS_INLINE void ts_scroll_down(struct vterm *t, u32 lines)
 {
-   ts_set_scroll(t, t->scroll + lines);
+    ts_set_scroll(t, t->scroll + lines);
 }
 
 static ALWAYS_INLINE void ts_scroll_to_bottom(struct vterm *t)
 {
-   if (t->scroll != t->max_scroll) {
-      ts_set_scroll(t, t->max_scroll);
-   }
+    if (t->scroll != t->max_scroll) {
+        ts_set_scroll(t, t->max_scroll);
+    }
 }
 
 static void ts_buf_clear_row(struct vterm *t, u16 row, u8 color)
 {
-   if (!t->buffer)
-      return;
+    if (!t->buffer)
+        return;
 
-   memset16(get_buf_row(t, row), make_vgaentry(' ', color), t->cols);
+    memset16(get_buf_row(t, row), make_vgaentry(' ', color), t->cols);
 
-   /* A cleared row holds no tabs: drop any tab marks so they cannot be
-    * mistaken for tabs when the row is later reused. */
-   if (t->tabs_buf)
-      memset(t->tabs_buf + row * t->cols, 0, t->cols);
+    /* A cleared row holds no tabs: drop any tab marks so they cannot be
+     * mistaken for tabs when the row is later reused. */
+    if (t->tabs_buf)
+        memset(t->tabs_buf + row * t->cols, 0, t->cols);
 }
 
 static void ts_clear_row(struct vterm *t, u16 row, u8 color)
 {
-   ts_buf_clear_row(t, row, color);
-   t->vi->clear_row(row, color);
+    ts_buf_clear_row(t, row, color);
+    t->vi->clear_row(row, color);
 }
 
 static void term_int_scroll_up(struct vterm *t, u32 lines)
 {
-   ts_scroll_up(t, lines);
+    ts_scroll_up(t, lines);
 
-   if (t->cursor_enabled) {
+    if (t->cursor_enabled) {
 
-      if (!ts_is_at_bottom(t)) {
+        if (!ts_is_at_bottom(t)) {
 
-         t->vi->disable_cursor();
+            t->vi->disable_cursor();
 
-      } else {
+        } else {
 
-         t->vi->enable_cursor();
-         t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
-      }
-   }
+            t->vi->enable_cursor();
+            t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+        }
+    }
 }
 
 static void term_int_scroll_down(struct vterm *t, u32 lines)
 {
-   ts_scroll_down(t, lines);
+    ts_scroll_down(t, lines);
 
-   if (t->cursor_enabled) {
-      if (ts_is_at_bottom(t)) {
-         t->vi->enable_cursor();
-         t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
-      }
-   }
+    if (t->cursor_enabled) {
+        if (ts_is_at_bottom(t)) {
+            t->vi->enable_cursor();
+            t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+        }
+    }
 }
 
 static void term_internal_non_buf_scroll_up(struct vterm *t, u16 n)
 {
-   const u16 sR = *t->start_scroll_region;
-   const u16 eR = *t->end_scroll_region + 1;
+    const u16 sR = *t->start_scroll_region;
+    const u16 eR = *t->end_scroll_region + 1;
 
-   if (!t->buffer || !n)
-      return;
+    if (!t->buffer || !n)
+        return;
 
-   n = (u16)MIN(n, eR - sR);
+    n = (u16)MIN(n, eR - sR);
 
-   for (u32 row = sR; (int)row < eR - n; row++)
-      buf_copy_row(t, row, row + n);
+    for (u32 row = sR; (int)row < eR - n; row++)
+        buf_copy_row(t, row, row + n);
 
-   for (u16 row = eR - n; row < eR; row++)
-      ts_buf_clear_row(t, row, DEFAULT_COLOR16);
+    for (u16 row = eR - n; row < eR; row++)
+        ts_buf_clear_row(t, row, DEFAULT_COLOR16);
 
-   term_redraw_scroll_region(t);
+    term_redraw_scroll_region(t);
 }
 
 static void term_internal_non_buf_scroll_down(struct vterm *t, u16 n)
 {
-   const u16 sR = *t->start_scroll_region;
-   const u16 eR = *t->end_scroll_region + 1;
+    const u16 sR = *t->start_scroll_region;
+    const u16 eR = *t->end_scroll_region + 1;
 
-   if (!t->buffer || !n)
-      return;
+    if (!t->buffer || !n)
+        return;
 
-   n = (u16)MIN(n, t->rows);
+    n = (u16)MIN(n, t->rows);
 
-   for (u32 row = eR - n; row > sR; row--)
-      buf_copy_row(t, row - 1 + n, row - 1);
+    for (u32 row = eR - n; row > sR; row--)
+        buf_copy_row(t, row - 1 + n, row - 1);
 
-   for (u16 row = sR; row < n; row++)
-      ts_buf_clear_row(t, row, DEFAULT_COLOR16);
+    for (u16 row = sR; row < n; row++)
+        ts_buf_clear_row(t, row, DEFAULT_COLOR16);
 
-   term_redraw_scroll_region(t);
+    term_redraw_scroll_region(t);
 }
 
 static void term_int_move_cur(struct vterm *t, int row, int col)
 {
-   if (!t->buffer)
-      return;
+    if (!t->buffer)
+        return;
 
-   t->r = (u16) CLAMP(row, 0, t->rows - 1);
-   t->c = (u16) CLAMP(col, 0, t->cols - 1);
+    t->r = (u16) CLAMP(row, 0, t->rows - 1);
+    t->c = (u16) CLAMP(col, 0, t->cols - 1);
 
-   if (t->cursor_enabled)
-      t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+    if (t->cursor_enabled)
+        t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
 }
 
 static void term_internal_incr_row(struct vterm *t)
 {
-   const u16 sR = *t->start_scroll_region;
-   const u16 eR = *t->end_scroll_region + 1;
+    const u16 sR = *t->start_scroll_region;
+    const u16 eR = *t->end_scroll_region + 1;
 
-   if (t->r < eR - 1) {
-      ++t->r;
-      return;
-   }
+    if (t->r < eR - 1) {
+        ++t->r;
+        return;
+    }
 
-   if (sR || eR < t->rows) {
+    if (sR || eR < t->rows) {
 
-      if (t->r == eR - 1)
-         term_internal_non_buf_scroll_up(t, 1);
-      else if (t->r < t->rows - 1)
-         ++t->r;
+        if (t->r == eR - 1)
+            term_internal_non_buf_scroll_up(t, 1);
+        else if (t->r < t->rows - 1)
+            ++t->r;
 
-      return;
-   }
+        return;
+    }
 
-   t->max_scroll++;
+    t->max_scroll++;
 
-   /*
-    * The visible content just scrolled up by one row. tabs_buf is indexed by
-    * screen row (not through the ring), so shift it up to match; the new bottom
-    * row is cleared just below by ts_*_clear_row().
-    */
-   if (t->tabs_buf)
-      memmove(t->tabs_buf,
-              t->tabs_buf + t->cols,
-              (size_t)(t->rows - 1) * t->cols);
+    /*
+     * The visible content just scrolled up by one row. tabs_buf is indexed by
+     * screen row (not through the ring), so shift it up to match; the new
+     * bottom row is cleared just below by ts_*_clear_row().
+     */
+    if (t->tabs_buf)
+        memmove(t->tabs_buf,
+                t->tabs_buf + t->cols,
+                (size_t)(t->rows - 1) * t->cols);
 
-   if (t->vi->scroll_one_line_up) {
-      t->scroll++;
-      t->vi->scroll_one_line_up();
-      ts_clear_row(t, t->rows - 1, DEFAULT_COLOR16);
-   } else {
+    if (t->vi->scroll_one_line_up) {
+        t->scroll++;
+        t->vi->scroll_one_line_up();
+        ts_clear_row(t, t->rows - 1, DEFAULT_COLOR16);
+    } else {
 
-      /*
-       * Software scroll: advance the ring view and blank the new bottom row in
-       * the buffer BEFORE redrawing it. The ring slot now mapped to the last
-       * visible row still holds the line that scrolled off the top (or
-       * uninitialized data early on); redrawing before the clear would briefly
-       * flash that stale content on the bottom row.
-       */
-      t->scroll = t->max_scroll;
-      ts_buf_clear_row(t, t->rows - 1, DEFAULT_COLOR16);
-      term_redraw(t);
-   }
+        /*
+         * Software scroll: advance the ring view and blank the new bottom row
+         * in the buffer BEFORE redrawing it. The ring slot now mapped to the
+         * last visible row still holds the line that scrolled off the top (or
+         * uninitialized data early on); redrawing before the clear would
+         * briefly flash that stale content on the bottom row.
+         */
+        t->scroll = t->max_scroll;
+        ts_buf_clear_row(t, t->rows - 1, DEFAULT_COLOR16);
+        term_redraw(t);
+    }
 }
 
 static void term_internal_write_printable_char(struct vterm *t, u8 c, u8 color)
 {
-   const u16 entry = make_vgaentry(c, color);
-   buf_set_entry(t, t->r, t->c, entry);
-   t->vi->set_char_at(t->r, t->c, entry);
-   t->c++;
+    const u16 entry = make_vgaentry(c, color);
+    buf_set_entry(t, t->r, t->c, entry);
+    t->vi->set_char_at(t->r, t->c, entry);
+    t->c++;
 }
 
 static void term_internal_write_tab(struct vterm *t, u8 color)
 {
-   int rem = t->cols - t->c - 1;
-   u32 tab_col;
+    int rem = t->cols - t->c - 1;
+    u32 tab_col;
 
-   if (!t->tabs_buf) {
+    if (!t->tabs_buf) {
 
-      if (rem)
-         term_internal_write_printable_char(t, ' ', color);
+        if (rem)
+            term_internal_write_printable_char(t, ' ', color);
 
-      return;
-   }
+        return;
+    }
 
-   tab_col = (u32) MIN(round_up_at(t->c+1, t->tabsize), (u32)t->cols-1) - 1;
+    tab_col = (u32) MIN(round_up_at(t->c+1, t->tabsize), (u32)t->cols-1) - 1;
 
-   /*
-    * Store the tab's *width* (the number of cells it spans) at its last cell,
-    * rather than a bare "this is a tab" flag. A later backspace then jumps the
-    * cursor straight back to where the tab began, so the line discipline does
-    * not need to tell the term where input started (no col_offset floor).
-    */
-   t->tabs_buf[t->r * t->cols + tab_col] = (u8)(tab_col + 1 - t->c);
-   t->c = (u16)(tab_col + 1);
+    /*
+     * Store the tab's *width* (the number of cells it spans) at its last cell,
+     * rather than a bare "this is a tab" flag. A later backspace then jumps the
+     * cursor straight back to where the tab began, so the line discipline does
+     * not need to tell the term where input started (no col_offset floor).
+     */
+    t->tabs_buf[t->r * t->cols + tab_col] = (u8)(tab_col + 1 - t->c);
+    t->c = (u16)(tab_col + 1);
 }
 
 static void term_internal_write_backspace(struct vterm *t, u8 color)
 {
-   if (!t->c) {
+    if (!t->c) {
 
-      /*
-       * At the left margin, step back onto the previous row's last column: a
-       * line that wrapped is erased seamlessly across the wrap. The line
-       * discipline drives backspace across only as many cells as it echoed, so
-       * it never wraps past where input began into an earlier, unrelated line.
-       */
-      if (!t->r)
-         return;
+        /*
+         * At the left margin, step back onto the previous row's last column: a
+         * line that wrapped is erased seamlessly across the wrap. The line
+         * discipline drives backspace across only as many cells as it echoed,
+         * so it never wraps past where input began into an earlier,
+         * unrelated line.
+         */
+        if (!t->r)
+            return;
 
-      t->r--;
-      t->c = t->cols;
-   }
+        t->r--;
+        t->c = t->cols;
+    }
 
-   const u16 space_entry = make_vgaentry(' ', color);
-   t->c--;
+    const u16 space_entry = make_vgaentry(' ', color);
+    t->c--;
 
-   const u8 tab_width =
-      t->tabs_buf ? t->tabs_buf[t->r * t->cols + t->c] : 0;
+    const u8 tab_width =
+        t->tabs_buf ? t->tabs_buf[t->r * t->cols + t->c] : 0;
 
-   if (!tab_width) {
-      buf_set_entry(t, t->r, t->c, space_entry);
-      t->vi->set_char_at(t->r, t->c, space_entry);
-      return;
-   }
+    if (!tab_width) {
+        buf_set_entry(t, t->r, t->c, space_entry);
+        t->vi->set_char_at(t->r, t->c, space_entry);
+        return;
+    }
 
-   /*
-    * We stepped onto the last cell of a tab: jump straight back over the rest
-    * of it using the width stored when the tab was echoed (its first cell is
-    * t->c - (tab_width - 1)). The cells in between are already blank.
-    */
-   t->tabs_buf[t->r * t->cols + t->c] = 0;
-   t->c = (u16)(t->c - (tab_width - 1));
+    /*
+     * We stepped onto the last cell of a tab: jump straight back over the rest
+     * of it using the width stored when the tab was echoed (its first cell is
+     * t->c - (tab_width - 1)). The cells in between are already blank.
+     */
+    t->tabs_buf[t->r * t->cols + t->c] = 0;
+    t->c = (u16)(t->c - (tab_width - 1));
 }
 
 static void term_internal_delete_last_word(struct vterm *t, u8 color)
 {
-   u8 c;
+    u8 c;
 
-   while (t->c > 0) {
+    while (t->c > 0) {
 
-      c = buf_get_char_at(t, t->r, t->c - 1);
+        c = buf_get_char_at(t, t->r, t->c - 1);
 
-      if (c != ' ')
-         break;
+        if (c != ' ')
+            break;
 
-      term_internal_write_backspace(t, color);
-   }
+        term_internal_write_backspace(t, color);
+    }
 
-   while (t->c > 0) {
+    while (t->c > 0) {
 
-      c = buf_get_char_at(t, t->r, t->c - 1);
+        c = buf_get_char_at(t, t->r, t->c - 1);
 
-      if (c == ' ')
-         break;
+        if (c == ' ')
+            break;
 
-      term_internal_write_backspace(t, color);
-   }
+        term_internal_write_backspace(t, color);
+    }
 }
 
 static void term_internal_write_char2(struct vterm *t, char c, u8 color)
 {
-   switch (c) {
+    switch (c) {
 
-      case '\n':
-         term_internal_incr_row(t);
-         break;
-
-      case '\r':
-         t->c = 0;
-         break;
-
-      case '\t':
-         term_internal_write_tab(t, color);
-         break;
-
-      default:
-
-         if (t->c == t->cols) {
-            t->c = 0;
+        case '\n':
             term_internal_incr_row(t);
-         }
+            break;
 
-         term_internal_write_printable_char(t, (u8)c, color);
-         break;
-   }
+        case '\r':
+            t->c = 0;
+            break;
+
+        case '\t':
+            term_internal_write_tab(t, color);
+            break;
+
+        default:
+
+            if (t->c == t->cols) {
+                t->c = 0;
+                term_internal_incr_row(t);
+            }
+
+            term_internal_write_printable_char(t, (u8)c, color);
+            break;
+    }
 }
 
 static int
 term_allocate_alt_buffers(struct vterm *t)
 {
-   t->screen_buf_copy = kalloc_array_obj(u16, t->rows * t->cols);
+    t->screen_buf_copy = kalloc_array_obj(u16, t->rows * t->cols);
 
-   if (!t->screen_buf_copy)
-      return -ENOMEM;
+    if (!t->screen_buf_copy)
+        return -ENOMEM;
 
-   if (!t->alt_tabs_buf) {
+    if (!t->alt_tabs_buf) {
 
-      t->alt_tabs_buf = kzmalloc(t->rows * t->cols);
+        t->alt_tabs_buf = kzmalloc(t->rows * t->cols);
 
-      if (!t->alt_tabs_buf) {
-         kfree_array_obj(t->screen_buf_copy, u16, t->rows * t->cols);
-         t->screen_buf_copy = NULL;
-         return -ENOMEM;
-      }
-   }
+        if (!t->alt_tabs_buf) {
+            kfree_array_obj(t->screen_buf_copy, u16, t->rows * t->cols);
+            t->screen_buf_copy = NULL;
+            return -ENOMEM;
+        }
+    }
 
-   return 0;
+    return 0;
 }
 
 
@@ -451,47 +452,47 @@ term_allocate_alt_buffers(struct vterm *t)
 static void
 debug_term_dump_font_table(term *_t)
 {
-   struct vterm *const t = _t;
-   static const u8 hex_digits[] = "0123456789abcdef";
-   const u8 color = DEFAULT_COLOR16;
+    struct vterm *const t = _t;
+    static const u8 hex_digits[] = "0123456789abcdef";
+    const u8 color = DEFAULT_COLOR16;
 
-   term_internal_incr_row(t);
-   t->c = 0;
+    term_internal_incr_row(t);
+    t->c = 0;
 
-   for (u32 i = 0; i < 6; i++)
-      term_internal_write_printable_char(t, ' ', color);
+    for (u32 i = 0; i < 6; i++)
+        term_internal_write_printable_char(t, ' ', color);
 
-   for (u32 i = 0; i < 16; i++) {
-      term_internal_write_printable_char(t, hex_digits[i], color);
-      term_internal_write_printable_char(t, ' ', color);
-   }
+    for (u32 i = 0; i < 16; i++) {
+        term_internal_write_printable_char(t, hex_digits[i], color);
+        term_internal_write_printable_char(t, ' ', color);
+    }
 
-   term_internal_incr_row(t);
-   term_internal_incr_row(t);
-   t->c = 0;
+    term_internal_incr_row(t);
+    term_internal_incr_row(t);
+    t->c = 0;
 
-   for (u8 i = 0; i < 16; i++) {
+    for (u8 i = 0; i < 16; i++) {
 
-      term_internal_write_printable_char(t, '0', color);
-      term_internal_write_printable_char(t, 'x', color);
-      term_internal_write_printable_char(t, hex_digits[i], color);
+        term_internal_write_printable_char(t, '0', color);
+        term_internal_write_printable_char(t, 'x', color);
+        term_internal_write_printable_char(t, hex_digits[i], color);
 
-      for (u8 j = 0; j < 3; j++)
-         term_internal_write_printable_char(t, ' ', color);
+        for (u8 j = 0; j < 3; j++)
+            term_internal_write_printable_char(t, ' ', color);
 
-      for (u8 j = 0; j < 16; j++) {
+        for (u8 j = 0; j < 16; j++) {
 
-         u8 c = i * 16 + j;
-         term_internal_write_printable_char(t, c, color);
-         term_internal_write_printable_char(t, ' ', color);
-      }
+            u8 c = i * 16 + j;
+            term_internal_write_printable_char(t, c, color);
+            term_internal_write_printable_char(t, ' ', color);
+        }
 
-      term_internal_incr_row(t);
-      t->c = 0;
-   }
+        term_internal_incr_row(t);
+        t->c = 0;
+    }
 
-   term_internal_incr_row(t);
-   t->c = 0;
+    term_internal_incr_row(t);
+    t->c = 0;
 }
 
 #endif
@@ -499,57 +500,57 @@ debug_term_dump_font_table(term *_t)
 static term *
 alloc_term_struct(void)
 {
-   return kalloc_obj(struct vterm);
+    return kalloc_obj(struct vterm);
 }
 
 static void
 free_term_struct(term *_t)
 {
-   struct vterm *const t = _t;
-   ASSERT(t != &first_instance);
-   kfree_obj(t, struct vterm);
+    struct vterm *const t = _t;
+    ASSERT(t != &first_instance);
+    kfree_obj(t, struct vterm);
 }
 
 static void
 dispose_term(term *_t)
 {
-   struct vterm *const t = _t;
-   ASSERT(t != &first_instance);
+    struct vterm *const t = _t;
+    ASSERT(t != &first_instance);
 
-   dispose_term_rb_data(&t->rb_data);
+    dispose_term_rb_data(&t->rb_data);
 
-   if (t->buffer) {
-      kfree_array_obj(t->buffer, u16, t->total_buffer_rows * t->cols);
-      t->buffer = NULL;
-   }
+    if (t->buffer) {
+        kfree_array_obj(t->buffer, u16, t->total_buffer_rows * t->cols);
+        t->buffer = NULL;
+    }
 
-   if (t->main_tabs_buf) {
-      kfree2(t->main_tabs_buf, t->cols * t->rows);
-      t->main_tabs_buf = NULL;
-   }
+    if (t->main_tabs_buf) {
+        kfree2(t->main_tabs_buf, t->cols * t->rows);
+        t->main_tabs_buf = NULL;
+    }
 
-   if (t->alt_tabs_buf) {
-      kfree2(t->alt_tabs_buf, t->cols * t->rows);
-      t->alt_tabs_buf = NULL;
-   }
+    if (t->alt_tabs_buf) {
+        kfree2(t->alt_tabs_buf, t->cols * t->rows);
+        t->alt_tabs_buf = NULL;
+    }
 
-   if (t->screen_buf_copy) {
-      kfree_array_obj(t->screen_buf_copy, u16, t->rows * t->cols);
-      t->screen_buf_copy = NULL;
-   }
+    if (t->screen_buf_copy) {
+        kfree_array_obj(t->screen_buf_copy, u16, t->rows * t->cols);
+        t->screen_buf_copy = NULL;
+    }
 }
 
 static void
 vterm_get_params(term *_t, struct term_params *out)
 {
-   struct vterm *const t = _t;
+    struct vterm *const t = _t;
 
-   *out = (struct term_params) {
-      .rows = t->rows,
-      .cols = t->cols,
-      .type = term_type_video,
-      .vi = t->vi,
-   };
+    *out = (struct term_params) {
+        .rows = t->rows,
+        .cols = t->cols,
+        .type = term_type_video,
+        .vi = t->vi,
+    };
 }
 
 /*
@@ -559,21 +560,21 @@ vterm_get_params(term *_t, struct term_params *out)
  */
 static u32 term_calc_extra_buf_rows(u16 rows, u16 cols)
 {
-   u32 buf_size = 0;
+    u32 buf_size = 0;
 
-   if (cols <= 80)
-      buf_size = 32 * KB;
-   else if (cols <= 100)
-      buf_size = 64 * KB;
-   else if (cols <= 128)
-      buf_size = 128 * KB;
-   else
-      buf_size = 256 * KB;
+    if (cols <= 80)
+        buf_size = 32 * KB;
+    else if (cols <= 100)
+        buf_size = 64 * KB;
+    else if (cols <= 128)
+        buf_size = 128 * KB;
+    else
+        buf_size = 256 * KB;
 
-   if (kopt_big_scroll_buf)
-      buf_size *= 4;
+    if (kopt_big_scroll_buf)
+        buf_size *= 4;
 
-   return (buf_size / 2) / cols - rows;
+    return (buf_size / 2) / cols - rows;
 }
 
 static int
@@ -583,146 +584,146 @@ init_vterm(term *_t,
            u16 cols,
            int rows_buf)
 {
-   struct vterm *const t = _t;
+    struct vterm *const t = _t;
 
 #ifndef KERNEL_TEST
-   ASSERT(t != &first_instance || !are_interrupts_enabled());
+    ASSERT(t != &first_instance || !are_interrupts_enabled());
 #endif
 
-   /*
-    * Start from a fully-zeroed term so init_vterm() is self-contained: every
-    * field left untouched below (scroll, max_scroll,
-    * using_alt_buffer, screen_buf_copy, ...) is reset rather than inherited.
-    * The term struct is therefore allocated with a non-zeroing kalloc_obj().
-    */
-   bzero(t, sizeof(struct vterm));
+    /*
+     * Start from a fully-zeroed term so init_vterm() is self-contained: every
+     * field left untouched below (scroll, max_scroll,
+     * using_alt_buffer, screen_buf_copy, ...) is reset rather than inherited.
+     * The term struct is therefore allocated with a non-zeroing kalloc_obj().
+     */
+    bzero(t, sizeof(struct vterm));
 
-   t->tabsize = 8;
+    t->tabsize = 8;
 
-   if (intf) {
+    if (intf) {
 
-      t->cols = cols;
-      t->rows = rows;
-      t->saved_vi = intf;
-      t->vi = (t == &first_instance) ? intf : &no_output_vi;
+        t->cols = cols;
+        t->rows = rows;
+        t->saved_vi = intf;
+        t->vi = (t == &first_instance) ? intf : &no_output_vi;
 
-   } else {
+    } else {
 
-      t->cols = 80;
-      t->rows = 25;
-      t->saved_vi = &no_output_vi;
-      t->vi = &no_output_vi;
-   }
+        t->cols = 80;
+        t->rows = 25;
+        t->saved_vi = &no_output_vi;
+        t->vi = &no_output_vi;
+    }
 
-   /* Scroll region spans the whole screen (the *_start fields are 0 above). */
-   t->main_scroll_region_end = t->alt_scroll_region_end = t->rows - 1;
+    /* Scroll region spans the whole screen (the *_start fields are 0 above). */
+    t->main_scroll_region_end = t->alt_scroll_region_end = t->rows - 1;
 
-   t->start_scroll_region = &t->main_scroll_region_start;
-   t->end_scroll_region = &t->main_scroll_region_end;
+    t->start_scroll_region = &t->main_scroll_region_start;
+    t->end_scroll_region = &t->main_scroll_region_end;
 
-   init_term_rb_data(&t->rb_data,
-                     ARRAY_SIZE(t->actions_buf),
-                     sizeof(struct term_action),
-                     t->actions_buf);
+    init_term_rb_data(&t->rb_data,
+                      ARRAY_SIZE(t->actions_buf),
+                      sizeof(struct term_action),
+                      t->actions_buf);
 
-   if (!in_panic() && intf) {
+    if (!in_panic() && intf) {
 
-      t->extra_buffer_rows =
-         rows_buf >= 0
-            ? (u32)rows_buf
-            : term_calc_extra_buf_rows(rows, cols);
+        t->extra_buffer_rows =
+            rows_buf >= 0
+                ? (u32)rows_buf
+                : term_calc_extra_buf_rows(rows, cols);
 
-      t->total_buffer_rows = t->rows + t->extra_buffer_rows;
+        t->total_buffer_rows = t->rows + t->extra_buffer_rows;
 
-      if (is_kmalloc_initialized())
-         t->buffer = kmalloc(2 * t->total_buffer_rows * t->cols);
-   }
+        if (is_kmalloc_initialized())
+            t->buffer = kmalloc(2 * t->total_buffer_rows * t->cols);
+    }
 
-   if (t->buffer) {
+    if (t->buffer) {
 
-      t->main_tabs_buf = kzmalloc(t->cols * t->rows);
+        t->main_tabs_buf = kzmalloc(t->cols * t->rows);
 
-      if (t->main_tabs_buf) {
+        if (t->main_tabs_buf) {
 
-         t->tabs_buf = t->main_tabs_buf;
+            t->tabs_buf = t->main_tabs_buf;
 
-      } else {
+        } else {
 
-         if (t != &first_instance) {
-            kfree2(t->buffer, 2 * t->total_buffer_rows * t->cols);
+            if (t != &first_instance) {
+                kfree2(t->buffer, 2 * t->total_buffer_rows * t->cols);
+                return -ENOMEM;
+            }
+
+            printk("WARNING: unable to allocate main_tabs_buf\n");
+        }
+
+    } else {
+
+        /* We're in panic or we were unable to allocate the buffer */
+
+        if (t != &first_instance)
             return -ENOMEM;
-         }
 
-         printk("WARNING: unable to allocate main_tabs_buf\n");
-      }
+        t->cols = (u16) MIN((u16)FAILSAFE_COLS, t->cols);
+        t->rows = (u16) MIN((u16)FAILSAFE_ROWS, t->rows);
 
-   } else {
+        t->extra_buffer_rows = 0;
+        t->total_buffer_rows = t->rows;
+        t->buffer = failsafe_buffer;
 
-      /* We're in panic or we were unable to allocate the buffer */
+        if (!in_panic() && intf)
+            printk("ERROR: unable to allocate the term buffer.\n");
+    }
 
-      if (t != &first_instance)
-         return -ENOMEM;
+    for (u16 i = 0; i < t->rows; i++)
+        ts_clear_row(t, i, DEFAULT_COLOR16);
 
-      t->cols = (u16) MIN((u16)FAILSAFE_COLS, t->cols);
-      t->rows = (u16) MIN((u16)FAILSAFE_ROWS, t->rows);
-
-      t->extra_buffer_rows = 0;
-      t->total_buffer_rows = t->rows;
-      t->buffer = failsafe_buffer;
-
-      if (!in_panic() && intf)
-         printk("ERROR: unable to allocate the term buffer.\n");
-   }
-
-   for (u16 i = 0; i < t->rows; i++)
-      ts_clear_row(t, i, DEFAULT_COLOR16);
-
-   t->cursor_enabled = true;
-   t->vi->enable_cursor();
-   term_int_move_cur(t, 0, 0);
-   t->initialized = true;
-   printk("video_term: buffer rows: %u (%u screens)\n",
-          t->total_buffer_rows, t->total_buffer_rows / t->rows);
-   return 0;
+    t->cursor_enabled = true;
+    t->vi->enable_cursor();
+    term_int_move_cur(t, 0, 0);
+    t->initialized = true;
+    printk("video_term: buffer rows: %u (%u screens)\n",
+           t->total_buffer_rows, t->total_buffer_rows / t->rows);
+    return 0;
 }
 
 static term *vterm_get_first_inst(void)
 {
-   return &first_instance;
+    return &first_instance;
 }
 
 static enum term_type vterm_get_type(void)
 {
-   return term_type_video;
+    return term_type_video;
 }
 
 static const struct term_interface intf = {
 
-   .get_type = vterm_get_type,
-   .is_initialized = vterm_is_initialized,
-   .get_params = vterm_get_params,
+    .get_type = vterm_get_type,
+    .is_initialized = vterm_is_initialized,
+    .get_params = vterm_get_params,
 
-   .write = vterm_write,
-   .scroll_up = vterm_scroll_up,
-   .scroll_down = vterm_scroll_down,
-   .pause_output = vterm_pause_output,
-   .restart_output = vterm_restart_output,
-   .set_filter = vterm_set_filter,
+    .write = vterm_write,
+    .scroll_up = vterm_scroll_up,
+    .scroll_down = vterm_scroll_down,
+    .pause_output = vterm_pause_output,
+    .restart_output = vterm_restart_output,
+    .set_filter = vterm_set_filter,
 
-   .get_first_term = vterm_get_first_inst,
-   .video_term_init = init_vterm,
-   .serial_term_init = NULL,
-   .alloc = alloc_term_struct,
-   .free = free_term_struct,
-   .dispose = dispose_term,
+    .get_first_term = vterm_get_first_inst,
+    .video_term_init = init_vterm,
+    .serial_term_init = NULL,
+    .alloc = alloc_term_struct,
+    .free = free_term_struct,
+    .dispose = dispose_term,
 
 #if DEBUG_CHECKS
-   .debug_dump_font_table = debug_term_dump_font_table,
+    .debug_dump_font_table = debug_term_dump_font_table,
 #endif
 };
 
 __attribute__((constructor))
 static void register_term(void)
 {
-   register_term_intf(&intf);
+    register_term_intf(&intf);
 }
