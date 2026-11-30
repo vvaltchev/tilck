@@ -16,4 +16,5 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `kernel/sched.c:1244` | `const u64 selected_vruntime = atomic_load(&selected->ticks.vruntime);`, 81 columns | CLAUDE.md's own naming-ladder example: breaking one of the pair would spoil it; the ladder's fix is `sel_vruntime` |
 | `kernel/signal.c:969-970` | the two lines of `user_sp += sizeof(ulong) /* ... */ + SIG_HANDLER_ALIGN_ADJUST; /* ... */`, 83 columns | a table of comments padded to one column: the longer comment ("compensate the forced stack alignment") does not fit at any padding |
 | `kernel/user.c:464` | `push_on_user_stack(r, 0); // mandatory final NULL pointer (end of 'env' ptrs)`, 81 columns | a trailing comment with one space before it: only shorter words fit |
+| `modules/debugpanel/dp_debugger.c:336` | `dp_write_raw("----...----\n");`, 81 columns | a separator string: split, it would read badly |
 | `modules/fb/fb_console.c:284` | `batt_charge_pm = -2; /* Unrecoverable error (anything != out of memory) */`, 82 columns | a trailing comment on a brace-less `else if` body: only shorter words fit |
