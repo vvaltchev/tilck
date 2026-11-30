@@ -55,10 +55,12 @@ case "${1:-}" in
         # package -- and did, once.
         same=0
         for p in "${pkgs[@]}"; do
-            b=$(section "$OUT/before" "$p"); a=$(section "$OUT/after" "$p")
+            b=$(section "$OUT/before" "$p")
+            a=$(section "$OUT/after" "$p")
             if [ "$b" == "$a" ]; then same=$((same+1)); continue; fi
             echo "=== $p"
-            rb=$(grep '"run"' <<<"$b" || true); ra=$(grep '"run"' <<<"$a" || true)
+            rb=$(grep '"run"' <<<"$b" || true)
+            ra=$(grep '"run"' <<<"$a" || true)
             if [ "$rb" == "$ra" ]; then
                 echo "    commands identical; other lines differ:"
             else
