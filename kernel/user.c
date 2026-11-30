@@ -461,7 +461,7 @@ push_args_on_user_stack(regs_t *r,
 
     // push the env array (in reverse order)
 
-    push_on_user_stack(r, 0); // mandatory final NULL pointer (end of 'env' ptrs)
+    push_on_user_stack(r, 0); // mandatory final NULL ptr (end of 'env' ptrs)
 
     for (u32 i = envc; i > 0; i--) {
         push_on_user_stack(r, env_pointers[i - 1]);
