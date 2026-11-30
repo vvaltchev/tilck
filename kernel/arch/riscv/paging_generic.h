@@ -24,37 +24,37 @@ extern struct kmalloc_heap *hi_vmem_heap;
 
 static ALWAYS_INLINE u32 __pf_ref_count_inc(u32 paddr)
 {
-   return ++pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
+    return ++pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
 }
 
 static ALWAYS_INLINE u32 __pf_ref_count_dec(u32 paddr)
 {
-   ASSERT(pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT] > 0);
-   return --pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
+    ASSERT(pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT] > 0);
+    return --pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
 }
 
 static ALWAYS_INLINE u32 pf_ref_count_inc(u32 paddr)
 {
-   if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
-      return 0;
+    if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
+        return 0;
 
-   return __pf_ref_count_inc(paddr);
+    return __pf_ref_count_inc(paddr);
 }
 
 static ALWAYS_INLINE u32 pf_ref_count_dec(u32 paddr)
 {
-   if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
-      return 0;
+    if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
+        return 0;
 
-   return __pf_ref_count_dec(paddr);
+    return __pf_ref_count_dec(paddr);
 }
 
 static ALWAYS_INLINE u32 pf_ref_count_get(u32 paddr)
 {
-   if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
-      return 0;
+    if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
+        return 0;
 
-   return pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
+    return pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
 }
 
 void init_hi_vmem_heap(void);
