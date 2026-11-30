@@ -4,7 +4,7 @@
 
 #if defined(__TILCK_KERNEL__) && !defined(__TILCK_HAL__)
     #ifndef CLANGD
-        #error Never include this header directly. #include <tilck/kernel/hal.h>.
+        #error Never include this header directly. Include <tilck/kernel/hal.h>.
     #endif
 #endif
 

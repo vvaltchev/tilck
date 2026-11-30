@@ -8,7 +8,6 @@ its own, with the freedom whitespace does not give, and so with testing.
 | Where | What | Why whitespace is not enough |
 |-------|------|------------------------------|
 | `CMakeLists.txt:2016` | `${CMAKE_SOURCE_DIR}/scripts/build_scripts/merge_compile_commands.py`, 83 columns | a 67-column path three levels in: a variable for the build scripts directory would fit |
-| `include/tilck/kernel/arch/{i386,riscv,x86_64}/arch_utils.h:7` | `#error Never include this header directly. #include <tilck/kernel/hal.h>.`, 81 columns | an `#error` nested two levels in: only a shorter message fits |
 | `modules/fb/fb_raw.c:409,415,422` | `row++, data+=font_width_bytes` in three `for` headers | compacted to fit, as wrapping them would need braces on the `if`/`else` chain around them; a `y_end` local would read better |
 | `scripts/dev/claude/_reindent/markdown.py:133,134` | `from .dispatch import convert_text  # pylint: disable=import-outside-toplevel`, 81 columns | a pylint pragma after a function-level import, at the two spaces it needs: the imports at the top of the module would drop the pragmas |
 | `scripts/dev/claude/_style_check/__main__.py:635` | `use_color = reporter._decide_color(  # pylint: disable=protected-access`, 83 columns | a pylint pragma on the line of the access it excuses: a public name for `_decide_color` would drop it (and the one at line 328, past 80 already at width 3) |
