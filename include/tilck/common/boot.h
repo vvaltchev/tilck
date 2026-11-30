@@ -11,7 +11,7 @@
 #include <multiboot.h> // system header
 
 #ifdef CLANGD
-   #define uint32_t unsigned int
+    #define uint32_t unsigned int
 #endif
 
 
@@ -20,10 +20,10 @@
 
 struct tilck_extra_boot_info
 {
-   uint32_t RSDP;
-   uint32_t RT;
+    uint32_t RSDP;
+    uint32_t RT;
 };
 
 #ifdef CLANGD
-   #undef uint32_t
+    #undef uint32_t
 #endif

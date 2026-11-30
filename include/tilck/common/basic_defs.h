@@ -21,48 +21,48 @@
  */
 
 #if defined(TESTING) || defined(KERNEL_TEST)
-   #define UNIT_TEST_ENVIRONMENT
+    #define UNIT_TEST_ENVIRONMENT
 #endif
 
 #if (defined(__TILCK_KERNEL__)                         ||             \
     defined(UNIT_TEST_ENVIRONMENT)                     ||             \
     defined(__cplusplus)) && !defined(__MOD_ACPICA__)
 
-   #include <tilck_gen_headers/config_kernel.h>
+    #include <tilck_gen_headers/config_kernel.h>
 #endif
 
 #ifdef __cplusplus
 
-   #if !KERNEL_FORCE_TC_ISYSTEM && !defined(CLANGD)
+    #if !KERNEL_FORCE_TC_ISYSTEM && !defined(CLANGD)
 
-      /* Default case: real kernel build */
-      #include <cstdint>     // system header
-      #include <climits>     // system header
+        /* Default case: real kernel build */
+        #include <cstdint>     // system header
+        #include <climits>     // system header
 
-   #else
+    #else
 
-      /* Special case: non-runnable static analysis build */
-      #include <stdint.h>    // system header
-      #include <limits.h>    // system header
+        /* Special case: non-runnable static analysis build */
+        #include <stdint.h>    // system header
+        #include <limits.h>    // system header
 
-   #endif
+    #endif
 
-   #define STATIC_ASSERT(s) static_assert(s, "Static assertion failed")
+    #define STATIC_ASSERT(s) static_assert(s, "Static assertion failed")
 
 #else
 
-   #include <stdint.h>    // system header
-   #include <stddef.h>    // system header
-   #include <stdbool.h>   // system header
-   #include <stdalign.h>  // system header
-   #include <inttypes.h>  // system header
-   #include <limits.h>    // system header
-   #define STATIC_ASSERT(s) _Static_assert(s, "Static assertion failed")
+    #include <stdint.h>    // system header
+    #include <stddef.h>    // system header
+    #include <stdbool.h>   // system header
+    #include <stdalign.h>  // system header
+    #include <inttypes.h>  // system header
+    #include <limits.h>    // system header
+    #define STATIC_ASSERT(s) _Static_assert(s, "Static assertion failed")
 
 #endif // #ifdef __cplusplus
 
 #ifndef __USE_MISC
-   #define __USE_MISC
+    #define __USE_MISC
 #endif
 
 
@@ -71,81 +71,81 @@
 
 #if defined(__FreeBSD__) || defined(__APPLE__)
 
-   /*
-    * FreeBSD doesn't have the `ulong` type, that's a Linux thing.
-    */
+    /*
+     * FreeBSD doesn't have the `ulong` type, that's a Linux thing.
+     */
 
-   typedef unsigned long ulong;
+    typedef unsigned long ulong;
 #endif
 
 typedef unsigned long long ulonglong;
 
 #ifdef __i386__
 
-   STATIC_ASSERT(sizeof(void *) == 4);
-   STATIC_ASSERT(sizeof(long) == sizeof(void *));
+    STATIC_ASSERT(sizeof(void *) == 4);
+    STATIC_ASSERT(sizeof(long) == sizeof(void *));
 
-   #define BITS32
-   #define NBITS 32
+    #define BITS32
+    #define NBITS 32
 
 #elif defined(__x86_64__)
 
-   STATIC_ASSERT(sizeof(void *) == 8);
-   STATIC_ASSERT(sizeof(long) == sizeof(void *));
+    STATIC_ASSERT(sizeof(void *) == 8);
+    STATIC_ASSERT(sizeof(long) == sizeof(void *));
 
-   #define BITS64
-   #define NBITS 64
+    #define BITS64
+    #define NBITS 64
 
 #elif defined(__riscv)
 
 #if __riscv_xlen == 32
 
-   STATIC_ASSERT(sizeof(void *) == 4);
-   STATIC_ASSERT(sizeof(long) == sizeof(void *));
-   #define BITS32
-   #define NBITS 32
+    STATIC_ASSERT(sizeof(void *) == 4);
+    STATIC_ASSERT(sizeof(long) == sizeof(void *));
+    #define BITS32
+    #define NBITS 32
 
 #else
 
-   STATIC_ASSERT(sizeof(void *) == 8);
-   STATIC_ASSERT(sizeof(long) == sizeof(void *));
-   #define BITS64
-   #define NBITS 64
+    STATIC_ASSERT(sizeof(void *) == 8);
+    STATIC_ASSERT(sizeof(long) == sizeof(void *));
+    #define BITS64
+    #define NBITS 64
 
 #endif
 
 #elif defined(__aarch64__) && \
       (defined(USERMODE_APP) || defined(UNIT_TEST_ENVIRONMENT))
 
-   /*
-    * The Tilck kernel doesn't support ARM or AARCH64 (yet), but it can be
-    * compiled on Linux-aarch64 as host architecture. Therefore, we need
-    * to build the build apps for aarch64.
-    */
-   STATIC_ASSERT(sizeof(void *) == 8);
-   STATIC_ASSERT(sizeof(long) == sizeof(void *));
+    /*
+     * The Tilck kernel doesn't support ARM or AARCH64 (yet), but it can be
+     * compiled on Linux-aarch64 as host architecture. Therefore, we need
+     * to build the build apps for aarch64.
+     */
+    STATIC_ASSERT(sizeof(void *) == 8);
+    STATIC_ASSERT(sizeof(long) == sizeof(void *));
 
-   #define BITS64
-   #define NBITS 64
+    #define BITS64
+    #define NBITS 64
 
 #else
 
-   #error Architecture not supported.
+    #error Architecture not supported.
 
 #endif
 
 #ifndef TESTING
 
-   #ifndef __cplusplus
-      #define NORETURN _Noreturn /* C11 no return attribute */
-   #else
-      #undef NULL
-      #define NULL nullptr
-      #define NORETURN [[ noreturn ]] /* C++11 no return attribute */
-   #endif
+    #ifndef __cplusplus
+        #define NORETURN _Noreturn /* C11 no return attribute */
+    #else
+        #undef NULL
+        #define NULL nullptr
+        #define NORETURN [[ noreturn ]] /* C++11 no return attribute */
+    #endif
 
 #else
-   #define NORETURN
+    #define NORETURN
 #endif
 
 #define OFFSET_OF(st, m) __builtin_offsetof(st, m)
@@ -169,15 +169,15 @@ typedef unsigned long long ulonglong;
  * ATTR_SECTION a no-op when building for unit tests.
  */
 #ifdef KERNEL_TEST
-   #define ATTR_SECTION(s) /* nothing */
+    #define ATTR_SECTION(s) /* nothing */
 #else
-   #define ATTR_SECTION(s) __attribute__ ((section (s)))
+    #define ATTR_SECTION(s) __attribute__ ((section (s)))
 #endif
 
 #ifdef BITS32
-   #define FASTCALL __attribute__((fastcall))
+    #define FASTCALL __attribute__((fastcall))
 #else
-   #define FASTCALL
+    #define FASTCALL
 #endif
 
 typedef int8_t s8;
@@ -217,15 +217,15 @@ STATIC_ASSERT(sizeof(ulong) == sizeof(void *));
 
 #ifdef HAVE_KERNEL_CONFIG
 
-   #if KERNEL_64BIT_OFFT
-      typedef int64_t offt;
-      #define OFFT_MAX        ((offt)INT64_MAX)
-   #else
-      typedef long offt;
-      #define OFFT_MAX        ((offt)LONG_MAX)
-   #endif
+    #if KERNEL_64BIT_OFFT
+        typedef int64_t offt;
+        #define OFFT_MAX        ((offt)INT64_MAX)
+    #else
+        typedef long offt;
+        #define OFFT_MAX        ((offt)LONG_MAX)
+    #endif
 
-   STATIC_ASSERT(sizeof(offt) >= sizeof(long));
+    STATIC_ASSERT(sizeof(offt) >= sizeof(long));
 #endif
 
 /*
@@ -265,72 +265,72 @@ STATIC_ASSERT(sizeof(ulong) == sizeof(void *));
 #define UNSAFE_ABS(x) ((x) >= 0 ? (x) : -(x))
 
 #define UNSAFE_CLAMP(val, minval, maxval)                             \
-   UNSAFE_MIN(UNSAFE_MAX((val), (minval)), (maxval))
+    UNSAFE_MIN(UNSAFE_MAX((val), (minval)), (maxval))
 
 /*
  * SAFE against double-evaluation MIN, MAX, ABS, CLAMP macros.
  * Use these when possible. In all the other cases, use their UNSAFE version.
  */
 #define MIN(a, b)                                                     \
-   ({                                                                 \
-      const typeof(a) CONCAT(_a, __LINE__) = (a);                     \
-      const typeof(b) CONCAT(_b, __LINE__) = (b);                     \
-      UNSAFE_MIN(CONCAT(_a, __LINE__), CONCAT(_b, __LINE__));         \
-   })
+    ({                                                                \
+        const typeof(a) CONCAT(_a, __LINE__) = (a);                   \
+        const typeof(b) CONCAT(_b, __LINE__) = (b);                   \
+        UNSAFE_MIN(CONCAT(_a, __LINE__), CONCAT(_b, __LINE__));       \
+    })
 
 #define MAX(a, b)                                                     \
-   ({                                                                 \
-      const typeof(a) CONCAT(_a, __LINE__) = (a);                     \
-      const typeof(b) CONCAT(_b, __LINE__) = (b);                     \
-      UNSAFE_MAX(CONCAT(_a, __LINE__), CONCAT(_b, __LINE__));         \
-   })
+    ({                                                                \
+        const typeof(a) CONCAT(_a, __LINE__) = (a);                   \
+        const typeof(b) CONCAT(_b, __LINE__) = (b);                   \
+        UNSAFE_MAX(CONCAT(_a, __LINE__), CONCAT(_b, __LINE__));       \
+    })
 
 #define MIN3(a, b, c)                                                 \
-   ({                                                                 \
-      const typeof(a) CONCAT(_a, __LINE__) = (a);                     \
-      const typeof(b) CONCAT(_b, __LINE__) = (b);                     \
-      const typeof(c) CONCAT(_c, __LINE__) = (c);                     \
-      UNSAFE_MIN3(CONCAT(_a, __LINE__),                               \
-                  CONCAT(_b, __LINE__),                               \
-                  CONCAT(_c, __LINE__));                              \
-   })
+    ({                                                                \
+        const typeof(a) CONCAT(_a, __LINE__) = (a);                   \
+        const typeof(b) CONCAT(_b, __LINE__) = (b);                   \
+        const typeof(c) CONCAT(_c, __LINE__) = (c);                   \
+        UNSAFE_MIN3(CONCAT(_a, __LINE__),                             \
+                    CONCAT(_b, __LINE__),                             \
+                    CONCAT(_c, __LINE__));                            \
+    })
 
 #define MAX3(a, b, c)                                                 \
-   ({                                                                 \
-      const typeof(a) CONCAT(_a, __LINE__) = (a);                     \
-      const typeof(b) CONCAT(_b, __LINE__) = (b);                     \
-      const typeof(c) CONCAT(_c, __LINE__) = (c);                     \
-      UNSAFE_MAX3(CONCAT(_a, __LINE__),                               \
-                  CONCAT(_b, __LINE__),                               \
-                  CONCAT(_c, __LINE__));                              \
-   })
+    ({                                                                \
+        const typeof(a) CONCAT(_a, __LINE__) = (a);                   \
+        const typeof(b) CONCAT(_b, __LINE__) = (b);                   \
+        const typeof(c) CONCAT(_c, __LINE__) = (c);                   \
+        UNSAFE_MAX3(CONCAT(_a, __LINE__),                             \
+                    CONCAT(_b, __LINE__),                             \
+                    CONCAT(_c, __LINE__));                            \
+    })
 
 #define CLAMP(val, minval, maxval)                                    \
-   ({                                                                 \
-      const typeof(val) CONCAT(_v, __LINE__) = (val);                 \
-      const typeof(minval) CONCAT(_mv, __LINE__) = (minval);          \
-      const typeof(maxval) CONCAT(_Mv, __LINE__) = (maxval);          \
-      UNSAFE_CLAMP(CONCAT(_v, __LINE__),                              \
-                   CONCAT(_mv, __LINE__),                             \
-                   CONCAT(_Mv, __LINE__));                            \
-   })
+    ({                                                                \
+        const typeof(val) CONCAT(_v, __LINE__) = (val);               \
+        const typeof(minval) CONCAT(_mv, __LINE__) = (minval);        \
+        const typeof(maxval) CONCAT(_Mv, __LINE__) = (maxval);        \
+        UNSAFE_CLAMP(CONCAT(_v, __LINE__),                            \
+                     CONCAT(_mv, __LINE__),                           \
+                     CONCAT(_Mv, __LINE__));                          \
+    })
 
 #define ABS(x)                                                        \
-   ({                                                                 \
-      const typeof(x) CONCAT(_v, __LINE__) = (x);                     \
-      UNSAFE_ABS(CONCAT(_v, __LINE__));                               \
-   })
+    ({                                                                \
+        const typeof(x) CONCAT(_v, __LINE__) = (x);                   \
+        UNSAFE_ABS(CONCAT(_v, __LINE__));                             \
+    })
 
 #define LIKELY(x) __builtin_expect((x), true)
 #define UNLIKELY(x) __builtin_expect((x), false)
 
 #define ARRAY_SIZE(a) ((int)(sizeof(a)/sizeof((a)[0])))
 #define CONTAINER_OF(elem_ptr, struct_type, mem_name)                 \
-   (                                                                  \
-      (struct_type *)(void *)(                                        \
-         ((char *)elem_ptr) - OFFSET_OF(struct_type, mem_name)        \
-      )                                                               \
-   )
+    (                                                                 \
+        (struct_type *)(void *)(                                      \
+            ((char *)elem_ptr) - OFFSET_OF(struct_type, mem_name)     \
+        )                                                             \
+    )
 
 /*
  * Brutal double-cast converting any integer to a void * pointer.
@@ -350,16 +350,16 @@ STATIC_ASSERT(sizeof(ulong) == sizeof(void *));
 
 #ifndef __clang__
 
-   #define DO_NOT_OPTIMIZE_AWAY(x) asmVolatile("" : "+r" ( TO_PTR(x) ))
+    #define DO_NOT_OPTIMIZE_AWAY(x) asmVolatile("" : "+r" ( TO_PTR(x) ))
 
 #else
 
-   static ALWAYS_INLINE void __do_not_opt_away(void *x)
-   {
-      asmVolatile("" ::: "memory");
-   }
+    static ALWAYS_INLINE void __do_not_opt_away(void *x)
+    {
+        asmVolatile("" ::: "memory");
+    }
 
-   #define DO_NOT_OPTIMIZE_AWAY(x) (__do_not_opt_away((void *)(x)))
+    #define DO_NOT_OPTIMIZE_AWAY(x) (__do_not_opt_away((void *)(x)))
 
 #endif
 
@@ -371,13 +371,13 @@ typedef long (*cmpfun_ptr)(const void *a, const void *b);
 
 #ifndef NO_TILCK_STATIC_WRAPPER
 
-   #ifdef UNIT_TEST_ENVIRONMENT
-      #define STATIC
-      #define STATIC_INLINE
-   #else
-      #define STATIC           static
-      #define STATIC_INLINE    static inline
-   #endif
+    #ifdef UNIT_TEST_ENVIRONMENT
+        #define STATIC
+        #define STATIC_INLINE
+    #else
+        #define STATIC           static
+        #define STATIC_INLINE    static inline
+    #endif
 
 #endif
 
@@ -403,9 +403,9 @@ typedef long (*cmpfun_ptr)(const void *a, const void *b);
  */
 
 #if defined(BITS64)
-   #define LO_BITS(val, n, t) ((t)((val) & U64_BITMASK(n)))
+    #define LO_BITS(val, n, t) ((t)((val) & U64_BITMASK(n)))
 #elif defined(BITS32)
-   #define LO_BITS(val, n, t) ((t)((val) & U32_BITMASK(n)))
+    #define LO_BITS(val, n, t) ((t)((val) & U32_BITMASK(n)))
 #endif
 
 /*
@@ -425,9 +425,9 @@ typedef long (*cmpfun_ptr)(const void *a, const void *b);
 
 /* Other utils */
 enum tristate {
-   tri_unknown = -1,
-   tri_no      = 0,
-   tri_yes     = 1,
+    tri_unknown = -1,
+    tri_no      = 0,
+    tri_yes     = 1,
 };
 
 /* Includes */

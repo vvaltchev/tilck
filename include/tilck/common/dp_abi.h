@@ -35,45 +35,45 @@
 #define DP_KERNEL_FMT0_SIZE      176
 
 enum dp_trace_event_type {
-   dp_te_invalid           = 0,
-   dp_te_sys_enter         = 1,
-   dp_te_sys_exit          = 2,
-   dp_te_printk            = 3,
-   dp_te_signal_delivered  = 4,
-   dp_te_killed            = 5,
+    dp_te_invalid           = 0,
+    dp_te_sys_enter         = 1,
+    dp_te_sys_exit          = 2,
+    dp_te_printk            = 3,
+    dp_te_signal_delivered  = 4,
+    dp_te_killed            = 5,
 };
 
 struct dp_syscall_event_data {
 
-   u32   sys;
-   long  retval;
-   ulong args[6];
+    u32   sys;
+    long  retval;
+    ulong args[6];
 
-   char  saved_params[DP_KERNEL_FMT0_SIZE];
+    char  saved_params[DP_KERNEL_FMT0_SIZE];
 };
 
 struct dp_printk_event_data {
-   short level;
-   u8    in_irq;
-   u8    _pad;
-   char  buf[DP_PRINTK_BUF_SIZE];
+    short level;
+    u8    in_irq;
+    u8    _pad;
+    char  buf[DP_PRINTK_BUF_SIZE];
 };
 
 struct dp_signal_event_data {
-   int signum;
+    int signum;
 };
 
 struct dp_trace_event {
 
-   int  type;          /* enum dp_trace_event_type */
-   int  tid;
-   u64  sys_time;
+    int  type;          /* enum dp_trace_event_type */
+    int  tid;
+    u64  sys_time;
 
-   union {
-      struct dp_syscall_event_data sys_ev;
-      struct dp_printk_event_data  p_ev;
-      struct dp_signal_event_data  sig_ev;
-   };
+    union {
+        struct dp_syscall_event_data sys_ev;
+        struct dp_printk_event_data  p_ev;
+        struct dp_signal_event_data  sig_ev;
+    };
 };
 
 /*
@@ -84,13 +84,13 @@ struct dp_trace_event {
  */
 struct dp_trace_stats {
 
-   u8   force_exp_block;     /* 0/1 — "always ENTER+EXIT" mode */
-   u8   dump_big_bufs;       /* 0/1 — "Big bufs" toggle */
-   u8   enabled;             /* 0/1 — global tracing on/off */
-   u8   reserved;
-   s32  printk_lvl;          /* trace_printk verbosity threshold */
-   s32  sys_traced_count;    /* number of syscalls in the filter */
-   s32  tasks_traced_count;  /* number of tasks with .traced=true */
+    u8   force_exp_block;     /* 0/1 — "always ENTER+EXIT" mode */
+    u8   dump_big_bufs;       /* 0/1 — "Big bufs" toggle */
+    u8   enabled;             /* 0/1 — global tracing on/off */
+    u8   reserved;
+    s32  printk_lvl;          /* trace_printk verbosity threshold */
+    s32  sys_traced_count;    /* number of syscalls in the filter */
+    s32  tasks_traced_count;  /* number of tasks with .traced=true */
 };
 
 /*
@@ -105,11 +105,11 @@ struct dp_trace_stats {
  */
 struct dp_render_ctx {
 
-   u8   last_tp_incomplete_line;
-   u8   last_tp_in_irq;
-   u8   reserved[2];
-   s32  last_tp_tid;
-   u64  last_tp_sys_time;
+    u8   last_tp_incomplete_line;
+    u8   last_tp_in_irq;
+    u8   reserved[2];
+    s32  last_tp_tid;
+    u64  last_tp_sys_time;
 };
 #define DP_IRQ_VECTORS       256
 #define DP_SYS_NAME_MAX      48
@@ -125,20 +125,20 @@ struct dp_render_ctx {
  */
 struct dp_task_info {
 
-   s32  tid;
-   s32  pid;          /* Tilck: pid == tgid */
-   s32  pgid;
-   s32  sid;
-   s32  parent_pid;
-   s32  tty;          /* tty number, or 0 for none/kthreads */
-   u8   state;        /* enum task_state value */
-   u8   stopped;      /* 0/1 */
-   u8   traced;       /* 0/1 */
-   u8   is_kthread;   /* 0/1 */
-   u8   is_worker;    /* 0/1 (worker thread) */
-   u8   reserved[3];
+    s32  tid;
+    s32  pid;          /* Tilck: pid == tgid */
+    s32  pgid;
+    s32  sid;
+    s32  parent_pid;
+    s32  tty;          /* tty number, or 0 for none/kthreads */
+    u8   state;        /* enum task_state value */
+    u8   stopped;      /* 0/1 */
+    u8   traced;       /* 0/1 */
+    u8   is_kthread;   /* 0/1 */
+    u8   is_worker;    /* 0/1 (worker thread) */
+    u8   reserved[3];
 
-   char name[DP_TASK_NAME_MAX];
+    char name[DP_TASK_NAME_MAX];
 };
 
 /*
@@ -147,13 +147,13 @@ struct dp_task_info {
  */
 struct dp_heap_info {
 
-   u64  vaddr;
-   u64  size;
-   u64  mem_allocated;
-   u32  min_block_size;
-   u32  alloc_block_size;
-   s32  region;          /* -1 if not associated with a region */
-   u32  reserved;
+    u64  vaddr;
+    u64  size;
+    u64  mem_allocated;
+    u32  min_block_size;
+    u32  alloc_block_size;
+    s32  region;          /* -1 if not associated with a region */
+    u32  reserved;
 };
 
 /*
@@ -163,10 +163,10 @@ struct dp_heap_info {
  */
 struct dp_small_heaps_stats {
 
-   s32  tot_count;
-   s32  peak_count;
-   s32  not_full_count;
-   s32  peak_not_full_count;
+    s32  tot_count;
+    s32  peak_count;
+    s32  not_full_count;
+    s32  peak_not_full_count;
 };
 
 /*
@@ -176,21 +176,21 @@ struct dp_small_heaps_stats {
  */
 struct dp_kmalloc_chunk {
 
-   u64  size;
-   u64  count;
-   u64  max_waste;
-   u32  max_waste_p;     /* per-mille (0..1000) */
-   u32  reserved;
+    u64  size;
+    u64  count;
+    u64  max_waste;
+    u32  max_waste_p;     /* per-mille (0..1000) */
+    u32  reserved;
 };
 
 /* IRQs panel snapshot. */
 struct dp_irq_stats {
 
-   u32  slow_timer_count;            /* slow_timer_irq_handler_count */
-   u32  spur_irq_count;
-   u64  ticks_at_snapshot;           /* get_ticks() at sample time */
-   u32  unhandled_count[DP_IRQ_VECTORS];
-   u32  unmasked_mask_lo16;          /* bitmask of legacy IRQ 0..15 */
+    u32  slow_timer_count;            /* slow_timer_irq_handler_count */
+    u32  spur_irq_count;
+    u64  ticks_at_snapshot;           /* get_ticks() at sample time */
+    u32  unhandled_count[DP_IRQ_VECTORS];
+    u32  unmasked_mask_lo16;          /* bitmask of legacy IRQ 0..15 */
 };
 
 /*
@@ -199,29 +199,29 @@ struct dp_irq_stats {
  */
 struct dp_mem_region {
 
-   u64  addr;
-   u64  len;
-   u32  type;            /* multiboot_memory_map_t's type */
-   u32  extra;           /* MEM_REG_EXTRA_* bitmask */
+    u64  addr;
+    u64  len;
+    u32  type;            /* multiboot_memory_map_t's type */
+    u32  extra;           /* MEM_REG_EXTRA_* bitmask */
 };
 
 /* Aggregate counters shown above the MemMap. */
 struct dp_mem_global_stats {
 
-   u64  tot_usable;
-   u64  kmalloc_used;
-   u64  ramdisk_used;
-   u64  kernel_used;
+    u64  tot_usable;
+    u64  kmalloc_used;
+    u64  ramdisk_used;
+    u64  kernel_used;
 };
 
 /* One row in the MTRRs panel (x86 only). */
 struct dp_mtrr_entry {
 
-   u64  base;
-   u64  size_kb;         /* 0 if range spans multiple non-contiguous bits */
-   u8   mem_type;        /* MEM_TYPE_* (UC=0, WC=1, WT=4, WP=5, WB=6) */
-   u8   one_block;       /* 1 if size_kb is exact, 0 if multi-block */
-   u8   reserved[6];
+    u64  base;
+    u64  size_kb;         /* 0 if range spans multiple non-contiguous bits */
+    u8   mem_type;        /* MEM_TYPE_* (UC=0, WC=1, WT=4, WP=5, WB=6) */
+    u8   one_block;       /* 1 if size_kb is exact, 0 if multi-block */
+    u8   reserved[6];
 };
 
 /*
@@ -230,9 +230,9 @@ struct dp_mtrr_entry {
  */
 struct dp_mtrr_info {
 
-   u8   supported;
-   u8   default_type;    /* MEM_TYPE_* */
-   u8   reserved[6];
+    u8   supported;
+    u8   default_type;    /* MEM_TYPE_* */
+    u8   reserved[6];
 };
 
 /*
@@ -244,21 +244,21 @@ struct dp_mtrr_info {
  */
 struct dp_runtime_info {
 
-   u8   hypervisor;                       /* in_hypervisor() */
-   u8   use_framebuffer;                  /* use_framebuffer() */
-   u8   fb_opt_funcs;                     /* fb_is_using_opt_funcs() */
-   u8   clk_in_resync;                    /* clock_in_resync() */
-   u8   clk_in_full_resync;               /* clock_in_full_resync() */
-   u8   reserved[3];
+    u8   hypervisor;                       /* in_hypervisor() */
+    u8   use_framebuffer;                  /* use_framebuffer() */
+    u8   fb_opt_funcs;                     /* fb_is_using_opt_funcs() */
+    u8   clk_in_resync;                    /* clock_in_resync() */
+    u8   clk_in_full_resync;               /* clock_in_full_resync() */
+    u8   reserved[3];
 
-   u32  fb_res_x;
-   u32  fb_res_y;
-   u32  fb_bpp;
-   u32  fb_font_w;
-   u32  fb_font_h;
-   u32  tty_count;                        /* kopt_ttys */
-   u32  clk_full_resync_count;
-   u32  clk_multi_second_resync_count;
+    u32  fb_res_x;
+    u32  fb_res_y;
+    u32  fb_bpp;
+    u32  fb_font_w;
+    u32  fb_font_h;
+    u32  tty_count;                        /* kopt_ttys */
+    u32  clk_full_resync_count;
+    u32  clk_multi_second_resync_count;
 };
 
 /* ----------------- sub-command argument conventions -----------------
