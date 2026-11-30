@@ -43,8 +43,8 @@ function show_help {
     echo "      --codecov       only upload the coverage data to CodeCov "
     echo "                      assuming that 'coverage.info' exists"
     echo
-    echo "      --gen           only generate html coverage output assuming that"
-    echo "                      the file 'converage.info' exists"
+    echo "      --gen           only generate html coverage output assuming"
+    echo "                      that the file 'converage.info' exists"
     echo
     echo "      --info          show configuration info"
     echo "      --help          show this help message"
