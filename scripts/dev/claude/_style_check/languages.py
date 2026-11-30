@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause
-# pylint: disable=missing-function-docstring, bad-indentation
+# pylint: disable=missing-function-docstring
 """
 The language of a source file, which decides the rules that apply to it.
 
@@ -22,19 +22,19 @@ _PY_SHEBANG_RE = re.compile(rb'^#!.*\bpython[0-9.]*\b')
 
 def language_of(path: Path) -> Optional[str]:
 
-   if path.suffix in C_SUFFIXES:
-      return C
+    if path.suffix in C_SUFFIXES:
+        return C
 
-   if path.suffix == '.py':
-      return PYTHON
+    if path.suffix == '.py':
+        return PYTHON
 
-   if path.suffix:
-      return None
+    if path.suffix:
+        return None
 
-   try:
-      with open(path, 'rb') as fh:
-         first = fh.readline(256)
-   except OSError:
-      return None
+    try:
+        with open(path, 'rb') as fh:
+            first = fh.readline(256)
+    except OSError:
+        return None
 
-   return PYTHON if _PY_SHEBANG_RE.match(first) else None
+    return PYTHON if _PY_SHEBANG_RE.match(first) else None
