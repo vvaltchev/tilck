@@ -57,7 +57,7 @@ show_help() {
     echo
     echo "Examples:"
     echo "   cmake_run --gcov"
-    echo "   cmake_run --intr --gcov           # full coverage incl. interactive"
+    echo "   cmake_run --intr --gcov          # full coverage incl. interactive"
     echo "   cmake_run --contrib -DARCH=riscv64"
     echo
 }
