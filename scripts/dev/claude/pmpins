@@ -166,12 +166,14 @@ case "${1:-}" in
             fi
         } | sort > "$PINS.new"
         {
-            echo "# What every file in the cache must be (docs/package_manager.md,"
-            echo "# Pinned sources): the sha256 of a file downloaded as it is, the"
-            echo "# commit a cloned source must resolve to. Keyed by cache"
-            echo "# filename. A new line comes from the upstream's published sum,"
-            echo "# or from the tool: the first fetch prints it. Kept in name"
-            echo "# order."
+            cat <<'EOF'
+# What every file in the cache must be (docs/package_manager.md,
+# Pinned sources): the sha256 of a file downloaded as it is, the
+# commit a cloned source must resolve to. Keyed by cache
+# filename. A new line comes from the upstream's published sum,
+# or from the tool: the first fetch prints it. Kept in name
+# order.
+EOF
             cat "$PINS.new"
         } > "$PINS"
         rm "$PINS.new"
