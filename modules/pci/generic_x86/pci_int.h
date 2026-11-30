@@ -22,10 +22,10 @@
 #define BUS_VISITED                         2
 
 struct pci_segment {
-   u64 base_paddr;
-   u16 segment;
-   u8 start_bus;
-   u8 end_bus;
+    u64 base_paddr;
+    u16 segment;
+    u8 start_bus;
+    u8 end_bus;
 };
 
 static u32 pcie_segments_cnt;
