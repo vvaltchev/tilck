@@ -1241,9 +1241,9 @@ sched_do_select_runnable_task(enum task_state curr_state, bool resched)
         if (curr_state == TASK_STATE_RUNNING) {
 
             const u64 curr_vruntime = atomic_load(&curr->ticks.vruntime);
-            const u64 selected_vruntime = atomic_load(&selected->ticks.vruntime);
+            const u64 sel_vruntime = atomic_load(&selected->ticks.vruntime);
 
-            if (curr_vruntime < selected_vruntime)
+            if (curr_vruntime < sel_vruntime)
                 selected = curr;
         }
     }
