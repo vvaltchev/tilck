@@ -4,25 +4,25 @@
 #pragma once
 
 #if !defined(__i386__) && !defined(__x86_64__)
-   #error This header can be used only for x86 and x86-64 architectures.
+    #error This header can be used only for x86 and x86-64 architectures.
 #endif
 
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/arch/generic_x86/asm_consts.h>
 
 #ifndef CLANGD
-   /*
-    * HACK: include directly <ia32intrin.h> because <x86intrin.h> includes too
-    * much stuff like FPU-related funcs which don't compile on x86_64 because
-    * we have disabled FPU instructions.
-    */
-   #define _X86INTRIN_H_INCLUDED    /* for GCC */
-   #define _X86GPRINTRIN_H_INCLUDED /* for GCC 11 */
-   #define __X86INTRIN_H            /* for clang */
-   #include <ia32intrin.h>
+    /*
+     * HACK: include directly <ia32intrin.h> because <x86intrin.h> includes too
+     * much stuff like FPU-related funcs which don't compile on x86_64 because
+     * we have disabled FPU instructions.
+     */
+    #define _X86INTRIN_H_INCLUDED    /* for GCC */
+    #define _X86GPRINTRIN_H_INCLUDED /* for GCC 11 */
+    #define __X86INTRIN_H            /* for clang */
+    #include <ia32intrin.h>
 #else
-   /* Including ia32intrin.h causes errors in clangd. */
-   #define __rdtsc()               0
+    /* Including ia32intrin.h causes errors in clangd. */
+    #define __rdtsc()               0
 #endif
 
 #define X86_PC_TIMER_IRQ           0
@@ -110,115 +110,115 @@
 
 #if defined(__GNUC__) && !defined(__clang__)
 
-   #define MEM_CLOBBER_NOSZ(var, type)   (*(type (*)[])(var))
+    #define MEM_CLOBBER_NOSZ(var, type)   (*(type (*)[])(var))
 
 #else
 
-   /*
-    * NOTE: clang does not support the *(type (*)[])(var) syntax to clobber
-    * memory areas with unspecified size.
-    *
-    * See: https://bugs.llvm.org/show_bug.cgi?id=47866
-    */
+    /*
+     * NOTE: clang does not support the *(type (*)[])(var) syntax to clobber
+     * memory areas with unspecified size.
+     *
+     * See: https://bugs.llvm.org/show_bug.cgi?id=47866
+     */
 
-   #define MEM_CLOBBER_NOSZ(var, type)   MEM_CLOBBER((var), type, 64 * KB)
+    #define MEM_CLOBBER_NOSZ(var, type)   MEM_CLOBBER((var), type, 64 * KB)
 
 #endif
 
 static ALWAYS_INLINE void outb(u16 port, u8 val)
 {
-   asmVolatile(
-      "outb %[value], %[port]"
-      : /* no output */
-      : [value] "a"(val), [port] "Nd"(port)
-   );
+    asmVolatile(
+        "outb %[value], %[port]"
+        : /* no output */
+        : [value] "a"(val), [port] "Nd"(port)
+    );
 }
 
 static ALWAYS_INLINE u8 inb(u16 port)
 {
-   u8 ret;
-   asmVolatile(
-      "inb %[port], %[result]"
-      : [result] "=a"(ret)
-      : [port] "Nd"(port)
-   );
-   return ret;
+    u8 ret;
+    asmVolatile(
+        "inb %[port], %[result]"
+        : [result] "=a"(ret)
+        : [port] "Nd"(port)
+    );
+    return ret;
 }
 
 static ALWAYS_INLINE void outw(u16 port, u16 val)
 {
-   asmVolatile(
-      "outw %[value], %[port]"
-      : /* no output */
-      : [value] "a"(val), [port] "Nd"(port)
-   );
+    asmVolatile(
+        "outw %[value], %[port]"
+        : /* no output */
+        : [value] "a"(val), [port] "Nd"(port)
+    );
 }
 
 static ALWAYS_INLINE u16 inw(u16 port)
 {
-   u16 ret;
-   asmVolatile(
-      "inw %[port], %[result]"
-      : [result] "=a"(ret)
-      : [port] "Nd"(port)
-   );
-   return ret;
+    u16 ret;
+    asmVolatile(
+        "inw %[port], %[result]"
+        : [result] "=a"(ret)
+        : [port] "Nd"(port)
+    );
+    return ret;
 }
 
 static ALWAYS_INLINE void outl(u16 port, u32 val)
 {
-   asmVolatile(
-      "outl %[value], %[port]"
-      : /* no output */
-      : [value] "a"(val), [port] "Nd"(port)
-   );
+    asmVolatile(
+        "outl %[value], %[port]"
+        : /* no output */
+        : [value] "a"(val), [port] "Nd"(port)
+    );
 }
 
 static ALWAYS_INLINE u32 inl(u16 port)
 {
-   u32 ret;
-   asmVolatile(
-      "inl %[port], %[result]"
-      : [result] "=a"(ret)
-      : [port] "Nd"(port)
-   );
-   return ret;
+    u32 ret;
+    asmVolatile(
+        "inl %[port], %[result]"
+        : [result] "=a"(ret)
+        : [port] "Nd"(port)
+    );
+    return ret;
 }
 
 static ALWAYS_INLINE void halt(void)
 {
-   asmVolatile("hlt");
+    asmVolatile("hlt");
 }
 
 static ALWAYS_INLINE void wrmsr(u32 msr_id, u64 msr_value)
 {
-   asmVolatile( "wrmsr" : : "c" (msr_id), "A" (msr_value) );
+    asmVolatile( "wrmsr" : : "c" (msr_id), "A" (msr_value) );
 }
 
 static ALWAYS_INLINE u64 rdmsr(u32 msr_id)
 {
-   u64 msr_value;
-   asmVolatile( "rdmsr" : "=A" (msr_value) : "c" (msr_id) );
-   return msr_value;
+    u64 msr_value;
+    asmVolatile( "rdmsr" : "=A" (msr_value) : "c" (msr_id) );
+    return msr_value;
 }
 
 static ALWAYS_INLINE ulong get_eflags(void)
 {
-   ulong eflags;
-   asmVolatile("pushf\n\t"
-               "pop %0\n\t"
-               : "=g"(eflags) );
+    ulong eflags;
+    asmVolatile("pushf\n\t"
+                "pop %0\n\t"
+                : "=g"(eflags) );
 
-   return eflags;
+    return eflags;
 }
 
 static ALWAYS_INLINE void set_eflags(ulong f)
 {
-   asmVolatile("push %0\n\t"
-               "popf\n\t"
-               : /* no output */
-               : "r" (f)
-               : "cc");
+    asmVolatile("push %0\n\t"
+                "popf\n\t"
+                : /* no output */
+                : "r" (f)
+                : "cc");
 }
 
 /*
@@ -231,33 +231,33 @@ static ALWAYS_INLINE void set_eflags(ulong f)
 
 static ALWAYS_INLINE void enable_interrupts_forced(void)
 {
-   asmVolatile("sti");
+    asmVolatile("sti");
 }
 
 static ALWAYS_INLINE void disable_interrupts_forced(void)
 {
-   asmVolatile("cli");
+    asmVolatile("cli");
 }
 
 static ALWAYS_INLINE bool are_interrupts_enabled(void)
 {
-   return !!(get_eflags() & EFLAGS_IF);
+    return !!(get_eflags() & EFLAGS_IF);
 }
 
 static ALWAYS_INLINE void disable_interrupts(ulong *const var)
 {
-   *var = get_eflags();
+    *var = get_eflags();
 
-   if (*var & EFLAGS_IF) {
-      disable_interrupts_forced();
-   }
+    if (*var & EFLAGS_IF) {
+        disable_interrupts_forced();
+    }
 }
 
 static ALWAYS_INLINE void enable_interrupts(const ulong *const var)
 {
-   if (*var & EFLAGS_IF) {
-      enable_interrupts_forced();
-   }
+    if (*var & EFLAGS_IF) {
+        enable_interrupts_forced();
+    }
 }
 
 #endif /* !UNIT_TEST_ENVIRONMENT */
@@ -267,105 +267,105 @@ static ALWAYS_INLINE void enable_interrupts(const ulong *const var)
  */
 static ALWAYS_INLINE void invalidate_page_hw(ulong vaddr)
 {
-   asmVolatile("invlpg (%0)"
-               : /* no output */
-               :"r" (vaddr)
-               : "memory");
+    asmVolatile("invlpg (%0)"
+                : /* no output */
+                :"r" (vaddr)
+                : "memory");
 }
 
 static ALWAYS_INLINE void write_back_and_invl_cache(void)
 {
-   asmVolatile("wbinvd");
+    asmVolatile("wbinvd");
 }
 
 static ALWAYS_INLINE void cpuid(u32 code, u32 *a, u32 *b, u32 *c, u32 *d)
 {
-   asm("cpuid"
-       : "=a"(*a), "=b" (*b), "=c" (*c), "=d"(*d)
-       : "a"(code), "b" (0), "c" (0), "d" (0)
-       : "memory");
+    asm("cpuid"
+        : "=a"(*a), "=b" (*b), "=c" (*c), "=d"(*d)
+        : "a"(code), "b" (0), "c" (0), "d" (0)
+        : "memory");
 }
 
 static ALWAYS_INLINE ulong read_cr0(void)
 {
-   ulong res;
-   asmVolatile("mov %%cr0, %0"
-               : "=r" (res)
-               : /* no input */
-               : /* no clobber */);
+    ulong res;
+    asmVolatile("mov %%cr0, %0"
+                : "=r" (res)
+                : /* no input */
+                : /* no clobber */);
 
-   return res;
+    return res;
 }
 
 static ALWAYS_INLINE void write_cr0(ulong val)
 {
-   asmVolatile("mov %0, %%cr0"
-               : /* no output */
-               : "r" (val)
-               : /* no clobber */);
+    asmVolatile("mov %0, %%cr0"
+                : /* no output */
+                : "r" (val)
+                : /* no clobber */);
 }
 
 static ALWAYS_INLINE ulong read_cr3(void)
 {
-   ulong res;
-   asmVolatile("mov %%cr3, %0"
-               : "=r" (res)
-               : /* no input */
-               : /* no clobber */);
+    ulong res;
+    asmVolatile("mov %%cr3, %0"
+                : "=r" (res)
+                : /* no input */
+                : /* no clobber */);
 
-   return res;
+    return res;
 }
 
 static ALWAYS_INLINE void write_cr3(ulong val)
 {
-   asmVolatile("mov %0, %%cr3"
-               : /* no output */
-               : "r" (val)
-               : /* no clobber */);
+    asmVolatile("mov %0, %%cr3"
+                : /* no output */
+                : "r" (val)
+                : /* no clobber */);
 }
 
 static ALWAYS_INLINE ulong read_cr4(void)
 {
-   ulong res;
-   asmVolatile("mov %%cr4, %0"
-               : "=r" (res)
-               : /* no input */
-               : /* no clobber */);
+    ulong res;
+    asmVolatile("mov %%cr4, %0"
+                : "=r" (res)
+                : /* no input */
+                : /* no clobber */);
 
-   return res;
+    return res;
 }
 
 static ALWAYS_INLINE void write_cr4(ulong val)
 {
-   asmVolatile("mov %0, %%cr4"
-               : /* no output */
-               : "r" (val)
-               : /* no clobber */);
+    asmVolatile("mov %0, %%cr4"
+                : /* no output */
+                : "r" (val)
+                : /* no clobber */);
 }
 
 static ALWAYS_INLINE void hw_fpu_enable(void)
 {
-   write_cr0(read_cr0() & ~CR0_TS);
+    write_cr0(read_cr0() & ~CR0_TS);
 }
 
 static ALWAYS_INLINE void hw_fpu_disable(void)
 {
-   write_cr0(read_cr0() | CR0_TS);
+    write_cr0(read_cr0() | CR0_TS);
 }
 
 static ALWAYS_INLINE bool hw_is_fpu_enabled(void)
 {
-   return !(read_cr0() & CR0_TS);
+    return !(read_cr0() & CR0_TS);
 }
 
 static ALWAYS_INLINE ulong __get_curr_pdir()
 {
-   return read_cr3();
+    return read_cr3();
 }
 
 static ALWAYS_INLINE void __set_curr_pdir(ulong paddr)
 {
-   write_cr3(paddr);
+    write_cr3(paddr);
 }
 
 void i8042_reboot(void);

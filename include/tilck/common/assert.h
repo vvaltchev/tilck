@@ -20,21 +20,21 @@
 NORETURN void assert_failed(const char *expr, const char *file, int line);
 
 #ifdef ASSERT
-   #undef ASSERT
+    #undef ASSERT
 #endif
 
 #ifndef NDEBUG
 
-   #define ASSERT(x)                                                  \
-      do {                                                            \
-         if (UNLIKELY(!(x))) {                                        \
-            assert_failed(#x , __FILE__, __LINE__);                   \
-         }                                                            \
-      } while (0)
+    #define ASSERT(x)                                                 \
+        do {                                                          \
+            if (UNLIKELY(!(x))) {                                     \
+                assert_failed(#x , __FILE__, __LINE__);               \
+            }                                                         \
+        } while (0)
 
 #else
 
-   #define ASSERT(x) do { /* nothing */ } while (0)
+    #define ASSERT(x) do { /* nothing */ } while (0)
 
 #endif
 
