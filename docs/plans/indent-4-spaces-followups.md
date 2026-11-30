@@ -19,7 +19,6 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `scripts/adv/gen_other_builds:16,20` | two lines of the help text printed by `echo`, 81 columns | printed text: only the text re-wrapped, its output with it, fits |
 | `scripts/adv/test_all_other_builds:18,28` | two lines of the help text printed by `echo`, 81 columns | printed text: only the text re-wrapped, its output with it, fits |
 | `scripts/bash_includes/script_utils:408` | `echo "ERROR: new dir: '$newDirName' exists and it's non-empty"`, 82 columns | a message five levels in: only shorter words fit |
-| `scripts/build_apps/mbrhack.c:752` | `bpb_space = (u32)nfo->jmp[1] - 11 + 2; /* Off. rel. to the next instr. */`, 81 columns | a trailing comment already abbreviated to fit: the comment belongs above the line |
 | `scripts/build_toolchain:68` | `echo "Determine this script's parent directory using realpath and dirname..."`, 81 columns | a message: only shorter words fit |
 | `scripts/cmake_run:60` | `echo "   cmake_run --intr --gcov           # full coverage incl. interactive"`, 81 columns | a row of the help text: only a shorter description fits |
 | `scripts/dev/clangd-run-all-files:91,93` | `echo "----...----"`, 81 columns | a separator string: only a shorter one fits |

@@ -746,10 +746,11 @@ static int cmd_bpb(struct mbr_info *nfo, char **argv)
 
         /*
          * There's likely already another BPB here or a hole for a BPB.
-         * Let's determine the available space.
+         * Let's determine the available space: the jmp's offset is
+         * relative to the next instruction, at offset 2.
          */
 
-        bpb_space = (u32)nfo->jmp[1] - 11 + 2; /* Off. rel. to the next instr. */
+        bpb_space = (u32)nfo->jmp[1] - 11 + 2;
 
     } else {
 
