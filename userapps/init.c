@@ -313,7 +313,7 @@ static void show_help_and_exit(void)
     printf("\nUsage:\n\n");
     printf("    init                Regular run. Shell: %s\n", DEFAULT_SHELL);
     printf("    init -h/--help      Show this help and exit\n");
-    printf("    init -q             Quiet: don't report exit of orphan tasks\n");
+    printf("    init -q             Quiet: don't report exiting orphans\n");
     printf("    init -ns            Don't run the script: %s\n", START_SCRIPT);
     printf("    init -nr            Don't respawn shells\n");
     printf("    init -- <cmdline>   "

@@ -27,4 +27,3 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `tests/unit/CMakeLists.txt:123` | `"Patching the kernel archive to allow wrapping of symbols in the same TU"`, 81 columns | the one string of a COMMENT: only shorter words fit |
 | `userapps/dp/screen_runtime.c:113` | `render_rt_int(&row, col, "clk_resync_cnt", ri.clk_multi_second_resync_count);`, 81 columns | a row of a table whose value column `clk_full_rs_cnt` already sets at no space: a shorter expression (a local) fits |
 | `userapps/dp/screen_tasks.c:244,255` | `E_COLOR_BR_WHITE "<ENTER>" RESET_ATTRS ": select mode " TERM_VLINE " "`, 82 columns | a menu line of key segments: a macro for one segment would shorten every one of them |
-| `userapps/init.c:316` | `printf("    init -q             Quiet: don't report exit of orphan tasks\n");`, 81 columns | a row of the help table: only a shorter description fits |
