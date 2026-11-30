@@ -5,5 +5,6 @@ past 80 columns, or left ugly, because the fix needs more than
 whitespace: different words, a local, a rename. Each is fixed later, on
 its own, with the freedom whitespace does not give, and so with testing.
 
-| Where | What | Why whitespace is not enough |
-|-------|------|------------------------------|
+**All fixed**, one commit per row of this list (35 commits): their
+messages name the row, and `git log --grep 'A follow-up of the 4-space
+conversion'` lists them.

@@ -418,3 +418,8 @@ f9bf90d9 (two here-documents that never ended, their `EOF` indented),
 is fixed by c22b43fd; e8bb4238 converts the rest of it.
 
 **Phase 2.** `.git-blame-ignore-revs` lists the 131 commits.
+
+**The follow-ups: done.** Each was fixed on its own, reviewed commit by
+commit, in five kinds: trailing comments with no room left, tables of
+comments, printed text (messages, help, banners), code that needed a
+rename, a local or a small restructure, and Python pylint pragmas.
