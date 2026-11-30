@@ -20,3 +20,5 @@ its own, with the freedom whitespace does not give, and so with testing.
 | `modules/fb/fb_console.c:284` | `batt_charge_pm = -2; /* Unrecoverable error (anything != out of memory) */`, 82 columns | a trailing comment on a brace-less `else if` body: only shorter words fit |
 | `modules/fb/fb_raw.c:409,415,422` | `row++, data+=font_width_bytes` in three `for` headers | compacted to fit, as wrapping them would need braces on the `if`/`else` chain around them; a `y_end` local would read better |
 | `modules/serial/serial.c:69` | `return IRQ_NOT_HANDLED; /* Not an IRQ from this "device" [irq sharing] */`, 81 columns | a trailing comment with one space before it: only shorter words fit |
+| `modules/tracing/tracing.c:624,647` | `return true; /* we're fine: no need to allocate anything for this param */`, 82 columns | a trailing comment with one space before it: only shorter words fit |
+| `modules/tracing/tracing.c:635,656` | `return false; /* we failed: another fmt should be used for this syscall */`, 82 columns | as above |
