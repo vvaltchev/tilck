@@ -162,6 +162,68 @@ int cmd_mmap2(int argc, char **argv)
     return 0;
 }
 
+static void mmap3_write(void *addr)
+{
+    /* Expecting SIGSEGV here, as `addr` is not mapped anymore */
+    *(volatile char *)addr = 'x';
+}
+
+static int mmap3_check_unmapped(void *addr)
+{
+    return test_sig(&mmap3_write, addr, SIGSEGV, 0, 0);
+}
+
+/*
+ * munmap() of a range covering more than one mapping, and the gaps between
+ * them: every mapped page in the range gets un-mapped, the rest is skipped.
+ */
+int cmd_mmap3(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char *p;
+    int rc;
+
+    p = mmap(NULL,
+             5 * pg,
+             PROT_READ | PROT_WRITE,
+             MAP_ANONYMOUS | MAP_PRIVATE,
+             -1,
+             0);
+
+    DEVSHELL_CMD_ASSERT(p != (void *)-1);
+    memset(p, 'a', 5 * pg);
+
+    /* Make a hole in the middle: pages 0-1 and 3-4 stay mapped */
+    rc = munmap(p + 2 * pg, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    /* Un-map pages 1-3: the end of a mapping, the hole, the start of another */
+    rc = munmap(p + pg, 3 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    DEVSHELL_CMD_ASSERT(p[0] == 'a');
+    DEVSHELL_CMD_ASSERT(p[4 * pg] == 'a');
+    DEVSHELL_CMD_ASSERT(mmap3_check_unmapped(p + pg) == 0);
+    DEVSHELL_CMD_ASSERT(mmap3_check_unmapped(p + 3 * pg) == 0);
+
+    /* Un-map everything left, starting from a mapped page */
+    rc = munmap(p, 5 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    DEVSHELL_CMD_ASSERT(mmap3_check_unmapped(p) == 0);
+    DEVSHELL_CMD_ASSERT(mmap3_check_unmapped(p + 4 * pg) == 0);
+
+    if (running_on_tilck()) {
+
+        /* A range reaching past the end of the area for mappings */
+        rc = munmap(p, 1024 * MB);
+        DEVSHELL_CMD_ASSERT(rc < 0);
+        DEVSHELL_CMD_ASSERT(errno == EINVAL);
+    }
+
+    return 0;
+}
+
 static size_t fork_oom_alloc_size;
 
 static void fork_oom_child(void *buf)

@@ -344,30 +344,25 @@ long sys_mmap(void *addr, size_t len, int prot,
                           offset >> PAGE_SHIFT);
 }
 
-static int munmap_int(struct process *pi, void *vaddrp, size_t len)
+/*
+ * Un-maps [vaddr, vaddr + len), which must be inside the mapping `um`. It can
+ * fail (-ENOMEM) only when the range is strictly inside `um`, as `um` has to
+ * be split in two; in that case, nothing has changed.
+ */
+static int
+munmap_mapping_part(struct process *pi,
+                    struct user_mapping *um,
+                    ulong vaddr,
+                    size_t len)
 {
-    size_t actual_len;
+    size_t actual_len = len;
     int rc;
     u32 kfree_flags = KFREE_FL_ALLOW_SPLIT | KFREE_FL_MULTI_STEP;
-    struct user_mapping *um = NULL, *um2 = NULL;
-    ulong vaddr = (ulong) vaddrp;
+    struct user_mapping *um2 = NULL;
+    void *vaddrp = TO_PTR(vaddr);
 
-    ASSERT(!is_preemption_enabled());
-
-    actual_len = pow2_round_up_at(len, PAGE_SIZE);
-    um = process_get_user_mapping(vaddrp);
-
-    if (!um) {
-
-        /*
-         * We just don't have any user_mappings containing [vaddrp, vaddrp+len).
-         * Just ignore that and return 0 [linux behavior].
-         */
-
-        printk("[%d] Un-map unknown chunk at [%p, %p)\n",
-               pi->pid, TO_PTR(vaddr), TO_PTR(vaddr + actual_len));
-        return 0;
-    }
+    ASSERT(um->type == USER_MAPPING_MMAP);
+    ASSERT(um->vaddr <= vaddr && vaddr + len <= um->vaddr + um->len);
 
     const ulong um_vend = um->vaddr + um->len;
     const bool whole_chunk = actual_len == um->len;
@@ -447,6 +442,50 @@ static int munmap_int(struct process *pi, void *vaddrp, size_t len)
     return 0;
 }
 
+static int munmap_int(struct process *pi, void *vaddrp, size_t len)
+{
+    struct user_mapping *um, *temp;
+    bool found = false;
+    int rc;
+    const ulong vaddr = (ulong)vaddrp;
+    const ulong vend = vaddr + pow2_round_up_at(len, PAGE_SIZE);
+
+    ASSERT(!is_preemption_enabled());
+
+    /*
+     * Un-map the part of each mapping inside [vaddr, vend). The range might
+     * cover several mappings and the gaps between them: the gaps are skipped.
+     * Only a range strictly inside a single mapping can fail, before changing
+     * anything, as it is the only one that requires to split a mapping.
+     */
+    list_for_each(um, temp, &pi->mi->mappings, pi_node) {
+
+        const ulong start = MAX(vaddr, um->vaddr);
+        const ulong end = MIN(vend, um->vaddr + um->len);
+
+        if (start >= end)
+            continue;
+
+        if ((rc = munmap_mapping_part(pi, um, start, end - start)))
+            return rc;
+
+        found = true;
+    }
+
+    if (!found) {
+
+        /*
+         * We just don't have any user_mappings in [vaddrp, vaddrp+len).
+         * Just ignore that and return 0 [linux behavior].
+         */
+
+        printk("[%d] Un-map unknown chunk at [%p, %p)\n",
+               pi->pid, TO_PTR(vaddr), TO_PTR(vend));
+    }
+
+    return 0;
+}
+
 int sys_munmap(void *vaddrp, size_t len)
 {
     int rc;
@@ -463,6 +502,10 @@ int sys_munmap(void *vaddrp, size_t len)
     {
         return -EINVAL;
     }
+
+    /* The range must not reach past the end of the mmap area either */
+    if (len > USER_MMAP_BEGIN + pi->mi->mmap_heap_size - vaddr)
+        return -EINVAL;
 
     disable_preemption();
     {
