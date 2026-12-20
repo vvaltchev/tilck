@@ -224,6 +224,35 @@ int cmd_mmap3(int argc, char **argv)
     return 0;
 }
 
+/* munmap() of an address that is not page-aligned fails and changes nothing */
+int cmd_mmap4(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char *p;
+    int rc;
+
+    p = mmap(NULL,
+             3 * pg,
+             PROT_READ | PROT_WRITE,
+             MAP_ANONYMOUS | MAP_PRIVATE,
+             -1,
+             0);
+
+    DEVSHELL_CMD_ASSERT(p != (void *)-1);
+    memset(p, 'a', 3 * pg);
+
+    rc = munmap(p + pg + 1, pg);
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EINVAL);
+
+    DEVSHELL_CMD_ASSERT(p[pg] == 'a');
+    DEVSHELL_CMD_ASSERT(p[2 * pg] == 'a');
+
+    rc = munmap(p, 3 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 static size_t fork_oom_alloc_size;
 
 static void fork_oom_child(void *buf)

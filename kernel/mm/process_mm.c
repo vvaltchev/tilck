@@ -496,6 +496,9 @@ int sys_munmap(void *vaddrp, size_t len)
     if (!len || !pi->mi->mmap_heap)
         return -EINVAL;
 
+    if (!IS_PAGE_ALIGNED(vaddr))
+        return -EINVAL;
+
     if (!IN_RANGE(vaddr,
                   USER_MMAP_BEGIN,
                   USER_MMAP_BEGIN + pi->mi->mmap_heap_size))
