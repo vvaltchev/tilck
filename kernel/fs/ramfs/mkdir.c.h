@@ -18,7 +18,7 @@ static int ramfs_mkdir(struct vfs_path *p, mode_t mode)
     if (!(new_dir = ramfs_create_inode_dir(d, mode, rp->dir_inode)))
         return -ENOSPC;
 
-    if ((rc = ramfs_dir_add_entry(rp->dir_inode, p->last_comp, new_dir))) {
+    if ((rc = ramfs_dir_add_entry_at(p, new_dir))) {
         ramfs_destroy_inode(d, new_dir);
         return rc;
     }

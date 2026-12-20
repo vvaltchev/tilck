@@ -10,6 +10,7 @@
  */
 
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/string_util.h>
 
 #include <tilck/kernel/fs/vfs_base.h>
 #include <tilck/kernel/sys_types.h>
@@ -268,6 +269,22 @@ static ALWAYS_INLINE void
 vfs_get_root_entry(struct mnt_fs *fs, struct fs_path *fs_path)
 {
     vfs_get_entry(fs, NULL, NULL, 0, fs_path);
+}
+
+/*
+ * Returns the length of the last component of `p`. As vfs_resolve() points
+ * `last_comp` into the resolved path, the component might be followed there
+ * by one or more slashes: for "/a/b//", `last_comp` is "b//" and its length 1.
+ */
+static inline size_t
+vfs_last_comp_len(const struct vfs_path *p)
+{
+    size_t len = 0;
+
+    while (!slash_or_nul(p->last_comp[len]))
+        len++;
+
+    return len;
 }
 
 /* Whole-struct mnt_fs locks */

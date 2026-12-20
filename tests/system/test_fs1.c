@@ -761,3 +761,34 @@ int cmd_rename3(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/*
+ * rename() onto an existing directory named with trailing slashes replaces
+ * that directory, which keeps its name without the slashes.
+ */
+int cmd_rename4(int argc, char **argv)
+{
+    struct stat st;
+    int rc;
+
+    rc = mkdir("/tmp/rn4_src", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir("/tmp/rn4_dst", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rename("/tmp/rn4_src", "/tmp/rn4_dst//");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = stat("/tmp/rn4_dst", &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(S_ISDIR(st.st_mode));
+
+    rc = stat("/tmp/rn4_src", &st);
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == ENOENT);
+
+    rc = rmdir("/tmp/rn4_dst");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}

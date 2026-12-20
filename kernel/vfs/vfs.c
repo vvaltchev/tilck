@@ -663,8 +663,7 @@ static int
 vfs_lookup_again(struct vfs_path *p)
 {
     struct fs_path root, fsp;
-    const char *name = p->last_comp;
-    ssize_t len = 0;
+    ssize_t len;
 
     /* The root of a file system has no entry with a name to look up */
     vfs_get_root_entry(p->fs, &root);
@@ -672,10 +671,8 @@ vfs_lookup_again(struct vfs_path *p)
     if (p->fs_path.inode == root.inode)
         return 0;
 
-    while (!slash_or_nul(name[len]))
-        len++;
-
-    vfs_get_entry(p->fs, p->fs_path.dir_inode, name, len, &fsp);
+    len = (ssize_t)vfs_last_comp_len(p);
+    vfs_get_entry(p->fs, p->fs_path.dir_inode, p->last_comp, len, &fsp);
 
     if (fsp.inode != p->fs_path.inode)
         return -ENOENT;

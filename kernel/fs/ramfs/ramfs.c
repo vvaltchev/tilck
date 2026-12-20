@@ -158,7 +158,7 @@ static int ramfs_symlink(const char *target, struct vfs_path *lp)
     if (!n)
         return -ENOSPC;
 
-    return ramfs_dir_add_entry(lp->fs_path.dir_inode, lp->last_comp, n);
+    return ramfs_dir_add_entry_at(lp, n);
 }
 
 /* NOTE: `buf` is guaranteed to have room for at least MAX_PATH chars */
@@ -267,7 +267,7 @@ ramfs_rename(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
         }
     }
 
-    rc = ramfs_dir_add_entry(newp->dir_inode, vnewp->last_comp, oldp->inode);
+    rc = ramfs_dir_add_entry_at(vnewp, oldp->inode);
 
     if (rc) {
 
@@ -307,7 +307,7 @@ ramfs_link(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
     if (newp->inode != NULL)
         return -EEXIST;
 
-    return ramfs_dir_add_entry(newp->dir_inode, vnewp->last_comp, oldp->inode);
+    return ramfs_dir_add_entry_at(vnewp, oldp->inode);
 }
 
 int ramfs_futimens(struct mnt_fs *fs,

@@ -19,10 +19,12 @@ static long ramfs_find_entry_cmp(const void *obj, const void *valptr)
 static int
 ramfs_dir_add_entry(struct ramfs_inode *idir,
                     const char *iname,
+                    size_t iname_len,
                     struct ramfs_inode *ie)
 {
     struct ramfs_entry *e;
-    size_t enl = strlen(iname) + 1;
+    size_t enl = iname_len + 1;
+
     ASSERT(idir->type == VFS_DIR);
 
     if (enl == 1)
@@ -40,13 +42,8 @@ ramfs_dir_add_entry(struct ramfs_inode *idir,
     list_node_init(&e->lnode);
 
     e->inode = ie;
-    memcpy(e->name, iname, enl);
-
-    if (e->name[enl-2] == '/') {
-        e->name[enl-2] = 0; /* drop the trailing slash */
-        enl--;
-    }
-
+    memcpy(e->name, iname, iname_len);
+    e->name[iname_len] = 0;
     e->name_len = (u8) enl;
 
     bintree_insert(&idir->entries_tree_root,
@@ -60,6 +57,14 @@ ramfs_dir_add_entry(struct ramfs_inode *idir,
     ie->nlink++;
     idir->num_entries++;
     return 0;
+}
+
+/* Adds an entry for `ie` named after the path `p`, in the directory of `p` */
+static int
+ramfs_dir_add_entry_at(struct vfs_path *p, struct ramfs_inode *ie)
+{
+    struct ramfs_inode *idir = p->fs_path.dir_inode;
+    return ramfs_dir_add_entry(idir, p->last_comp, vfs_last_comp_len(p), ie);
 }
 
 static void

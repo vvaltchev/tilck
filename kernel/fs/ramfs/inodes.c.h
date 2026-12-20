@@ -46,12 +46,12 @@ ramfs_create_inode_dir(struct ramfs_data *d,
 
     i->parent_dir = parent;
 
-    if (ramfs_dir_add_entry(i, ".", i) < 0) {
+    if (ramfs_dir_add_entry(i, ".", 1, i) < 0) {
         kfree_obj(i, struct ramfs_inode);
         return NULL;
     }
 
-    if (ramfs_dir_add_entry(i, "..", parent) < 0) {
+    if (ramfs_dir_add_entry(i, "..", 2, parent) < 0) {
 
         struct ramfs_entry *e = i->entries_tree_root;
         ramfs_dir_remove_entry(i, e);

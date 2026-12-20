@@ -174,6 +174,7 @@ ramfs_destroy_inode(struct ramfs_data *d, struct ramfs_inode *i);
 static int
 ramfs_dir_add_entry(struct ramfs_inode *idir,
                     const char *iname,
+                    size_t iname_len,
                     struct ramfs_inode *ie);
 
 static void
