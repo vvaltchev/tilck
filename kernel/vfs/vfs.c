@@ -655,10 +655,9 @@ int vfs_utimens(const char *path, const struct k_timespec64 times[2])
 static int
 vfs_rename_or_link(const char *oldpath,
                    const char *newpath,
-                   func_2paths (*get_func_ptr)(struct mnt_fs *))
+                   func_2paths func)
 {
     struct mnt_fs *fs;
-    func_2paths func;
     struct vfs_path oldp, newp;
     int rc;
 
@@ -727,14 +726,8 @@ vfs_rename_or_link(const char *oldpath,
     release_obj(fs);
     vfs_release_inode_at(&oldp); /* note: we're still holding an exlock on fs */
 
-    /* Finally, we can call struct mnt_fs's func (if any) */
-    func = get_func_ptr(fs);
-
-    rc = func
-        ? fs->flags & VFS_FS_RW
-            ? func(fs, &oldp, &newp)
-            : -EROFS /* read-only struct mnt_fs */
-        : -EPERM; /* not supported */
+    /* Finally, we can do the actual operation */
+    rc = func(fs, &oldp, &newp);
 
     /* We're done, release fs's exlock and its retain count */
     vfs_smart_fs_unlock(fs, true);
@@ -742,24 +735,49 @@ vfs_rename_or_link(const char *oldpath,
     return rc;
 }
 
-static ALWAYS_INLINE func_2paths vfs_get_rename_func(struct mnt_fs *fs)
+static int
+vfs_rename_impl(struct mnt_fs *fs,
+                struct vfs_path *oldp,
+                struct vfs_path *newp)
 {
-    return fs->fsops->rename;
+    if (!fs->fsops->rename)
+        return -EPERM;
+
+    if (!(fs->flags & VFS_FS_RW))
+        return -EROFS;
+
+    /*
+     * The two paths name the same file (the same entry, or two hard links to
+     * it): POSIX requires rename() to do nothing and succeed.
+     */
+    if (oldp->fs_path.inode == newp->fs_path.inode)
+        return 0;
+
+    return fs->fsops->rename(fs, oldp, newp);
 }
 
-static ALWAYS_INLINE func_2paths vfs_get_link_func(struct mnt_fs *fs)
+static int
+vfs_link_impl(struct mnt_fs *fs,
+              struct vfs_path *oldp,
+              struct vfs_path *newp)
 {
-    return fs->fsops->link;
+    if (!fs->fsops->link)
+        return -EPERM;
+
+    if (!(fs->flags & VFS_FS_RW))
+        return -EROFS;
+
+    return fs->fsops->link(fs, oldp, newp);
 }
 
 int vfs_rename(const char *oldpath, const char *newpath)
 {
-    return vfs_rename_or_link(oldpath, newpath, &vfs_get_rename_func);
+    return vfs_rename_or_link(oldpath, newpath, &vfs_rename_impl);
 }
 
 int vfs_link(const char *oldpath, const char *newpath)
 {
-    return vfs_rename_or_link(oldpath, newpath, &vfs_get_link_func);
+    return vfs_rename_or_link(oldpath, newpath, &vfs_link_impl);
 }
 
 int vfs_fchmod(fs_handle h, mode_t mode)

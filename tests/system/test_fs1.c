@@ -558,3 +558,58 @@ int cmd_fs9(int argc, char **argv)
     close(pipefd[1]);
     return 0;
 }
+
+static void
+rename1_check_file(const char *path)
+{
+    char buf[8];
+    struct stat st;
+    int fd, rc;
+
+    rc = stat(path, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(st.st_nlink == 2);
+
+    fd = open(path, O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    rc = read(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == 4);
+    DEVSHELL_CMD_ASSERT(memcmp(buf, "data", 4) == 0);
+    close(fd);
+}
+
+/*
+ * rename() of a file onto itself, or onto another hard link of the same file,
+ * does nothing and succeeds.
+ */
+int cmd_rename1(int argc, char **argv)
+{
+    int fd, rc;
+
+    fd = open("/tmp/rn1_a", O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    rc = write(fd, "data", 4);
+    DEVSHELL_CMD_ASSERT(rc == 4);
+    close(fd);
+
+    rc = link("/tmp/rn1_a", "/tmp/rn1_b");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rename("/tmp/rn1_a", "/tmp/rn1_a");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rename("/tmp/rn1_a", "/tmp/rn1_b");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rename1_check_file("/tmp/rn1_a");
+    rename1_check_file("/tmp/rn1_b");
+
+    rc = unlink("/tmp/rn1_a");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = unlink("/tmp/rn1_b");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
