@@ -792,3 +792,51 @@ int cmd_rename4(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/*
+ * rename() can replace a directory only with a directory, and a non-directory
+ * only with a non-directory: otherwise, it fails and changes nothing.
+ */
+int cmd_rename5(int argc, char **argv)
+{
+    char buf[8];
+    struct stat st;
+    int fd, rc;
+
+    rc = mkdir("/tmp/rn5_dir", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    fd = open("/tmp/rn5_file", O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    rc = write(fd, "data", 4);
+    DEVSHELL_CMD_ASSERT(rc == 4);
+    close(fd);
+
+    rc = rename("/tmp/rn5_dir", "/tmp/rn5_file");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == ENOTDIR);
+
+    rc = rename("/tmp/rn5_file", "/tmp/rn5_dir");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EISDIR);
+
+    rc = stat("/tmp/rn5_dir", &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(S_ISDIR(st.st_mode));
+
+    fd = open("/tmp/rn5_file", O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    rc = read(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == 4);
+    DEVSHELL_CMD_ASSERT(memcmp(buf, "data", 4) == 0);
+    close(fd);
+
+    rc = unlink("/tmp/rn5_file");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn5_dir");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}

@@ -251,9 +251,6 @@ ramfs_rename(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
 
         if (newp->type == VFS_DIR) {
 
-            if (oldp->type != VFS_DIR)
-                return -EISDIR;
-
             if (newp->inode->num_entries > 2)
                 return -ENOTEMPTY;
 

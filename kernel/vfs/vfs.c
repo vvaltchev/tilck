@@ -830,6 +830,18 @@ vfs_rename_impl(struct mnt_fs *fs,
             return -EINVAL;
     }
 
+    /* An existing new path must be a directory if and only if the old one is */
+    if (newp->fs_path.inode) {
+        const bool old_is_dir = oldp->fs_path.type == VFS_DIR;
+        const bool new_is_dir = newp->fs_path.type == VFS_DIR;
+
+        if (old_is_dir && !new_is_dir)
+            return -ENOTDIR;
+
+        if (!old_is_dir && new_is_dir)
+            return -EISDIR;
+    }
+
     return fs->fsops->rename(fs, oldp, newp);
 }
 
