@@ -218,6 +218,24 @@ static int ramfs_chmod(struct mnt_fs *fs, vfs_inode_ptr_t inode, mode_t mode)
     return rc;
 }
 
+/*
+ * Make the ".." entry of the directory `i` point to `new_parent`, moving the
+ * link it counts from the old parent to the new one.
+ */
+static void
+ramfs_dir_set_parent(struct ramfs_inode *i, struct ramfs_inode *new_parent)
+{
+    struct ramfs_entry *dotdot = ramfs_dir_get_entry_by_name(i, "..", 2);
+
+    ASSERT(dotdot != NULL);
+    ASSERT(dotdot->inode == i->parent_dir);
+
+    dotdot->inode->nlink--;
+    dotdot->inode = new_parent;
+    new_parent->nlink++;
+    i->parent_dir = new_parent;
+}
+
 static int
 ramfs_rename(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
 {
@@ -270,6 +288,10 @@ ramfs_rename(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
 
     /* Finally, this operation cannot fail. */
     ramfs_dir_remove_entry(oldp->dir_inode, oldp->dir_entry);
+
+    if (oldp->type == VFS_DIR && oldp->dir_inode != newp->dir_inode)
+        ramfs_dir_set_parent(oldp->inode, newp->dir_inode);
+
     return 0;
 }
 

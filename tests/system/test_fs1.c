@@ -613,3 +613,47 @@ int cmd_rename1(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/*
+ * Move a directory to another parent: its ".." has to follow it, and the link
+ * counts of the old and the new parent have to change accordingly.
+ */
+int cmd_rename2(int argc, char **argv)
+{
+    struct stat st_a, st_b, st_dotdot;
+    int rc;
+
+    rc = mkdir("/tmp/rn2_a", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir("/tmp/rn2_a/d", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir("/tmp/rn2_b", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rename("/tmp/rn2_a/d", "/tmp/rn2_b/d");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = stat("/tmp/rn2_a", &st_a);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(st_a.st_nlink == 2);
+
+    rc = stat("/tmp/rn2_b", &st_b);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(st_b.st_nlink == 3);
+
+    rc = stat("/tmp/rn2_b/d/..", &st_dotdot);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(st_dotdot.st_ino == st_b.st_ino);
+
+    rc = rmdir("/tmp/rn2_b/d");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn2_b");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn2_a");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
