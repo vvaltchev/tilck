@@ -625,6 +625,49 @@ int cmd_fs11(int argc, char **argv)
     return 0;
 }
 
+/*
+ * The bytes a truncate() cuts off a file are gone: extending the file again,
+ * with truncate() or with a write() past its end, has to show zeros there.
+ */
+int cmd_fs12(int argc, char **argv)
+{
+    const char *path = "/tmp/fs12";
+    char buf[100];
+    int fd, rc;
+
+    fd = open(path, O_CREAT | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    memset(buf, 'a', sizeof(buf));
+    rc = write(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+
+    rc = ftruncate(fd, 50);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = ftruncate(fd, 80);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = pwrite(fd, "b", 1, 90);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    rc = pread(fd, buf, sizeof(buf), 0);
+    DEVSHELL_CMD_ASSERT(rc == 91);
+
+    for (int i = 0; i < 50; i++)
+        DEVSHELL_CMD_ASSERT(buf[i] == 'a');
+
+    for (int i = 50; i < 90; i++)
+        DEVSHELL_CMD_ASSERT(buf[i] == 0);
+
+    DEVSHELL_CMD_ASSERT(buf[90] == 'b');
+    close(fd);
+
+    rc = unlink(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 static void
 rename1_check_file(const char *path)
 {

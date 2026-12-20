@@ -177,6 +177,8 @@ static void ramfs_unmap_past_eof_mappings(struct ramfs_inode *i, size_t len)
 
 static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
 {
+    struct ramfs_block *b;
+
     ASSERT(rwlock_wp_holding_exlock(&i->rwlock));
 
     if (len < 0 || len >= i->fsize)
@@ -201,8 +203,7 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
 
     while (true) {
 
-        struct ramfs_block *b =
-            bintree_get_last_obj(i->blocks_tree_root, struct ramfs_block, node);
+        b = bintree_get_last_obj(i->blocks_tree_root, struct ramfs_block, node);
 
         if (!b || b->offset < len)
             break;
@@ -215,6 +216,15 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
                            offset);
 
         ramfs_destroy_block(b);
+    }
+
+    /*
+     * The last block left might hold the new end of the file: zero its bytes
+     * past it, as reads see zeros there when the file grows again.
+     */
+    if (b && len - b->offset < (offt)PAGE_SIZE) {
+        const size_t off = (size_t)(len - b->offset);
+        bzero(b->vaddr + off, PAGE_SIZE - off);
     }
 
     i->fsize = len;
