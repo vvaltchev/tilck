@@ -105,7 +105,9 @@ int vfs_getdents64(fs_handle h, struct linux_dirent64 *user_dirp, u32 buf_size)
     int rc;
 
     ASSERT(hb != NULL);
-    ASSERT(hb->fs->fsops->getdents);
+
+    if (!hb->fs->fsops->getdents)
+        return -ENOTDIR;
 
     struct vfs_getdents_ctx ctx = {
         .h             = hb,

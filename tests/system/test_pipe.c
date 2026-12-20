@@ -475,10 +475,14 @@ int cmd_pipe5(int argc, char **argv)
 /* Operations that a pipe does not support must fail, not crash */
 int cmd_pipe6(int argc, char **argv)
 {
+    char buf[256];
     int rc, pipefd[2];
 
     rc = pipe(pipefd);
     DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = getdents64(pipefd[0], (void *)buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == -ENOTDIR);
 
     if (running_on_tilck()) {
 
