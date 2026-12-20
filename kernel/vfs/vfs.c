@@ -652,6 +652,38 @@ int vfs_utimens(const char *path, const struct k_timespec64 times[2])
     );
 }
 
+/*
+ * Looks up again the last component of `p` in the directory it was found in
+ * and refreshes `p->fs_path` with the result, which must still be the same
+ * inode: otherwise, fails with -ENOENT. Used after the file system has been
+ * unlocked for a while: the inode itself might have been retained, but not its
+ * directory entry, which might be gone or might name another inode now.
+ */
+static int
+vfs_lookup_again(struct vfs_path *p)
+{
+    struct fs_path root, fsp;
+    const char *name = p->last_comp;
+    ssize_t len = 0;
+
+    /* The root of a file system has no entry with a name to look up */
+    vfs_get_root_entry(p->fs, &root);
+
+    if (p->fs_path.inode == root.inode)
+        return 0;
+
+    while (!slash_or_nul(name[len]))
+        len++;
+
+    vfs_get_entry(p->fs, p->fs_path.dir_inode, name, len, &fsp);
+
+    if (fsp.inode != p->fs_path.inode)
+        return -ENOENT;
+
+    p->fs_path = fsp;
+    return 0;
+}
+
 static int
 vfs_rename_or_link(const char *oldpath,
                    const char *newpath,
@@ -659,6 +691,7 @@ vfs_rename_or_link(const char *oldpath,
 {
     struct mnt_fs *fs;
     struct vfs_path oldp, newp;
+    vfs_inode_ptr_t old_dir;
     int rc;
 
     NO_TEST_ASSERT(is_preemption_enabled());
@@ -678,18 +711,25 @@ vfs_rename_or_link(const char *oldpath,
         return -ENOENT;
     }
 
-    /* Everything was fine: now retain the file and release the lock */
+    /*
+     * Everything was fine: now retain the file and its directory, and release
+     * the lock. Retaining the directory keeps it in place for looking up
+     * again the old path's entry, later.
+     */
+    old_dir = oldp.fs_path.dir_inode;
     vfs_retain_inode_at(&oldp);
+    vfs_retain_inode(fs, old_dir);
     vfs_smart_fs_unlock(fs, false);
 
     /* Now, resolve the new path grabbing an exclusive lock */
     if ((rc = vfs_resolve(newpath, &newp, true, false)) < 0) {
 
         /*
-         * Oops, something when wrong: release the oldpath's inode and fs.
+         * Oops, something when wrong: release the oldpath's inodes and fs.
          * Note: no need for release anything about the new path since the func
          * already does that in the error cases.
          */
+        vfs_release_inode(fs, old_dir);
         vfs_release_inode_at(&oldp);
         release_obj(fs);
         return rc;
@@ -707,27 +747,35 @@ vfs_rename_or_link(const char *oldpath,
         /*
          * They do *not* belong to the same fs. It's impossible to continue.
          * We have to release: the exlock and the retain count of the new
-         * fs plus the retain count of old's inode and its struct mnt_fs.
+         * fs plus the retain count of old's inodes and its struct mnt_fs.
          */
 
         vfs_smart_fs_unlock(newp.fs, true);
         release_obj(newp.fs);
 
+        vfs_release_inode(fs, old_dir);
         vfs_release_inode_at(&oldp);
         release_obj(fs);
         return -EXDEV;
     }
 
     /*
-     * Great! They *do* belong to the same fs. Now we have to just release one
-     * fs retain count and the old inode's retain count as well.
+     * Great! They *do* belong to the same fs. While it was unlocked, the old
+     * path's entry might have been removed or replaced: look it up again.
      */
+    rc = vfs_lookup_again(&oldp);
 
+    /*
+     * Now we have to just release one fs retain count and the old inodes'
+     * retain counts as well. Note: we're still holding an exlock on fs.
+     */
     release_obj(fs);
-    vfs_release_inode_at(&oldp); /* note: we're still holding an exlock on fs */
+    vfs_release_inode(fs, old_dir);
+    vfs_release_inode_at(&oldp);
 
     /* Finally, we can do the actual operation */
-    rc = func(fs, &oldp, &newp);
+    if (!rc)
+        rc = func(fs, &oldp, &newp);
 
     /* We're done, release fs's exlock and its retain count */
     vfs_smart_fs_unlock(fs, true);
