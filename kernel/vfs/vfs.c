@@ -652,6 +652,16 @@ int vfs_utimens(const char *path, const struct k_timespec64 times[2])
     );
 }
 
+/* Tells whether `p` is the root of its file system: "/" or a mount point */
+static bool
+vfs_is_fs_root(struct vfs_path *p)
+{
+    struct fs_path root;
+
+    vfs_get_root_entry(p->fs, &root);
+    return p->fs_path.inode == root.inode;
+}
+
 /*
  * Looks up again the last component of `p` in the directory it was found in
  * and refreshes `p->fs_path` with the result, which must still be the same
@@ -662,13 +672,11 @@ int vfs_utimens(const char *path, const struct k_timespec64 times[2])
 static int
 vfs_lookup_again(struct vfs_path *p)
 {
-    struct fs_path root, fsp;
+    struct fs_path fsp;
     ssize_t len;
 
     /* The root of a file system has no entry with a name to look up */
-    vfs_get_root_entry(p->fs, &root);
-
-    if (p->fs_path.inode == root.inode)
+    if (vfs_is_fs_root(p))
         return 0;
 
     len = (ssize_t)vfs_last_comp_len(p);
@@ -824,6 +832,10 @@ vfs_rename_impl(struct mnt_fs *fs,
 
     /* As on Linux, neither path can end with "." or ".." */
     if (vfs_is_dot_or_dotdot(oldp) || vfs_is_dot_or_dotdot(newp))
+        return -EBUSY;
+
+    /* Nor be the root of the file system, which has no entry to rename */
+    if (vfs_is_fs_root(oldp) || vfs_is_fs_root(newp))
         return -EBUSY;
 
     /*

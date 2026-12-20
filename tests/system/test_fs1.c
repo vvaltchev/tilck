@@ -894,3 +894,29 @@ int cmd_rename6(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/* rename() of the root of a file system, or onto it, fails with EBUSY */
+int cmd_rename7(int argc, char **argv)
+{
+    int rc;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    rc = mkdir("/tmp/rn7", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rename("/", "/tmp/rn7/x");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EBUSY);
+
+    rc = rename("/tmp/rn7", "/");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EBUSY);
+
+    rc = rmdir("/tmp/rn7");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
