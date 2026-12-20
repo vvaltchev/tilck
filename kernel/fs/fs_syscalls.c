@@ -980,7 +980,7 @@ int sys_fdatasync(int fd)
     if (!hb)
         return -EBADF;
 
-    return vfs_fsync(hb);
+    return vfs_fdatasync(hb);
 }
 
 int sys_syncfs(int fd)
