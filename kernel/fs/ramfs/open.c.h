@@ -118,6 +118,7 @@ ramfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
         }
 
         if ((rc = ramfs_dir_add_entry(idir, p->last_comp, i))) {
+            release_subsys_flock(lf);
             ramfs_destroy_inode(d, i);
             return rc;
         }
