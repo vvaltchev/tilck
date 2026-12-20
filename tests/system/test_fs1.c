@@ -840,3 +840,57 @@ int cmd_rename5(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/*
+ * rename() of a path whose last component is "." or "..", or onto such a path,
+ * fails with EBUSY, as on Linux, and changes nothing.
+ */
+int cmd_rename6(int argc, char **argv)
+{
+    struct stat st;
+    int rc;
+
+    rc = mkdir("/tmp/rn6", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir("/tmp/rn6/d", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir("/tmp/rn6/d/sub", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir("/tmp/rn6/e", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rename("/tmp/rn6/d/.", "/tmp/rn6/x");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EBUSY);
+
+    rc = rename("/tmp/rn6/d/sub/..", "/tmp/rn6/x");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EBUSY);
+
+    rc = rename("/tmp/rn6/e", "/tmp/rn6/d/sub/.");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EBUSY);
+
+    rc = rename("/tmp/rn6/e", "/tmp/rn6/d/sub/..");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EBUSY);
+
+    rc = stat("/tmp/rn6/x", &st);
+    DEVSHELL_CMD_ASSERT(rc < 0);
+
+    rc = rmdir("/tmp/rn6/e");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn6/d/sub");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn6/d");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn6");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}

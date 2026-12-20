@@ -804,6 +804,13 @@ vfs_is_dir_in_subtree(struct mnt_fs *fs,
     return true;
 }
 
+/* Tells whether the last component of `p` is "." or ".." */
+static bool
+vfs_is_dot_or_dotdot(const struct vfs_path *p)
+{
+    return is_dot_or_dotdot(p->last_comp, (int)vfs_last_comp_len(p));
+}
+
 static int
 vfs_rename_impl(struct mnt_fs *fs,
                 struct vfs_path *oldp,
@@ -814,6 +821,10 @@ vfs_rename_impl(struct mnt_fs *fs,
 
     if (!(fs->flags & VFS_FS_RW))
         return -EROFS;
+
+    /* As on Linux, neither path can end with "." or ".." */
+    if (vfs_is_dot_or_dotdot(oldp) || vfs_is_dot_or_dotdot(newp))
+        return -EBUSY;
 
     /*
      * The two paths name the same file (the same entry, or two hard links to
