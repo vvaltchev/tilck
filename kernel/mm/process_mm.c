@@ -370,12 +370,9 @@ static int munmap_int(struct process *pi, void *vaddrp, size_t len)
     }
 
     const ulong um_vend = um->vaddr + um->len;
+    const bool whole_chunk = actual_len == um->len;
 
-    if (actual_len == um->len) {
-
-        process_remove_user_mapping(um);
-
-    } else {
+    if (!whole_chunk) {
 
         /* partial un-map */
 
@@ -436,6 +433,10 @@ static int munmap_int(struct process *pi, void *vaddrp, size_t len)
         if (um2)
             vfs_mmap(um2, pi->pdir, VFS_MM_DONT_MMAP);
     }
+
+    /* Remove the whole chunk only now: `um` must not be used afterwards */
+    if (whole_chunk)
+        process_remove_user_mapping(um);
 
     per_heap_kfree(pi->mi->mmap_heap,
                    vaddrp,
