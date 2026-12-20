@@ -735,6 +735,30 @@ vfs_rename_or_link(const char *oldpath,
     return rc;
 }
 
+/*
+ * Tells whether the directory `dir` is `root` or one of its descendants, by
+ * walking up through the ".." entries until the root of the file system,
+ * whose ".." leads to itself.
+ */
+static bool
+vfs_is_dir_in_subtree(struct mnt_fs *fs,
+                      vfs_inode_ptr_t dir,
+                      vfs_inode_ptr_t root)
+{
+    struct fs_path parent;
+
+    while (dir != root) {
+        vfs_get_entry(fs, dir, "..", 2, &parent);
+
+        if (!parent.inode || parent.inode == dir)
+            return false;
+
+        dir = parent.inode;
+    }
+
+    return true;
+}
+
 static int
 vfs_rename_impl(struct mnt_fs *fs,
                 struct vfs_path *oldp,
@@ -752,6 +776,14 @@ vfs_rename_impl(struct mnt_fs *fs,
      */
     if (oldp->fs_path.inode == newp->fs_path.inode)
         return 0;
+
+    /* A directory cannot be moved inside itself or one of its descendants */
+    if (oldp->fs_path.type == VFS_DIR) {
+        const vfs_inode_ptr_t dir = oldp->fs_path.inode;
+
+        if (vfs_is_dir_in_subtree(fs, newp->fs_path.dir_inode, dir))
+            return -EINVAL;
+    }
 
     return fs->fsops->rename(fs, oldp, newp);
 }

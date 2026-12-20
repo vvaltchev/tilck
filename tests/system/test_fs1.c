@@ -657,3 +657,41 @@ int cmd_rename2(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/*
+ * A directory cannot be moved inside itself, nor inside one of its
+ * descendants: rename() fails with EINVAL and changes nothing.
+ */
+int cmd_rename3(int argc, char **argv)
+{
+    struct stat st;
+    int rc;
+
+    rc = mkdir("/tmp/rn3", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir("/tmp/rn3/d", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rename("/tmp/rn3", "/tmp/rn3/x");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EINVAL);
+
+    rc = rename("/tmp/rn3", "/tmp/rn3/d/x");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EINVAL);
+
+    rc = rename("/tmp/rn3", "/tmp/rn3/d");
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == EINVAL);
+
+    rc = stat("/tmp/rn3/d", &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn3/d");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn3");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
