@@ -559,6 +559,47 @@ int cmd_fs9(int argc, char **argv)
     return 0;
 }
 
+/* Record locks are not supported: fcntl() must say so, not pretend to lock */
+int cmd_fs10(int argc, char **argv)
+{
+    const int lock_cmds[] = { F_GETLK, F_SETLK, F_SETLKW };
+    struct flock fl = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    int fd, rc;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    fd = open("/tmp/test_locks", O_CREAT | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    for (int i = 0; i < ARRAY_SIZE(lock_cmds); i++) {
+        rc = fcntl(fd, lock_cmds[i], &fl);
+        DEVSHELL_CMD_ASSERT(rc < 0);
+        DEVSHELL_CMD_ASSERT(errno == ENOLCK);
+    }
+
+#ifdef SYS_fcntl64
+
+    /*
+     * On 32-bit archs, fcntl64() also has the lock commands with a 32-bit
+     * off_t in struct flock: 5, 6 and 7. libc does not name them.
+     */
+    for (int cmd = 5; cmd <= 7; cmd++) {
+        rc = syscall(SYS_fcntl64, fd, cmd, &fl);
+        DEVSHELL_CMD_ASSERT(rc < 0);
+        DEVSHELL_CMD_ASSERT(errno == ENOLCK);
+    }
+
+#endif
+
+    close(fd);
+    rc = unlink("/tmp/test_locks");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 static void
 rename1_check_file(const char *path)
 {

@@ -295,6 +295,20 @@ struct k_stat64 {
     O_NONBLOCK                                                        \
 )
 
+#if defined(__i386__)
+
+/*
+ * On i386, fcntl64() takes the record lock commands in two flavors: with a
+ * struct flock64, which <fcntl.h> names F_GETLK, F_SETLK and F_SETLKW, and
+ * the original ones, with a 32-bit off_t in struct flock, which it does not
+ * name at all.
+ */
+#define FCNTL_GETLK_OFF32         5
+#define FCNTL_SETLK_OFF32         6
+#define FCNTL_SETLKW_OFF32        7
+
+#endif
+
 #define EXITCODE(ret, sig)    ((ret) << 8 | (sig))
 #define STOPCODE(sig)          ((sig) << 8 | 0x7f)
 #define CONTINUED                           0xffff

@@ -899,6 +899,19 @@ int sys_fcntl64(int fd, int cmd, int arg)
         case F_GETFL:
             return hb->fl_flags;
 
+        case F_GETLK:
+        case F_SETLK:
+        case F_SETLKW:
+
+#if defined(__i386__)
+        case FCNTL_GETLK_OFF32:
+        case FCNTL_SETLK_OFF32:
+        case FCNTL_SETLKW_OFF32:
+#endif
+
+            /* Record locks are not supported */
+            return -ENOLCK;
+
         default:
             printk("fcntl64: Ignored unknown cmd %d\n", cmd);
     }
