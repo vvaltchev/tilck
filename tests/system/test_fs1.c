@@ -14,6 +14,7 @@
 #include <sys/syscall.h>
 #include <sys/mman.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <dirent.h>
 
 #include "devshell.h"
@@ -478,5 +479,82 @@ int cmd_fs8(int argc, char **argv)
     close(fd);
     rc = unlink("/tmp/test_hole");
     DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
+/*
+ * Only "abc" is left to read from `fd`: readv() into a 64-byte buffer must
+ * return 3 and leave the rest of the buffer as it was.
+ */
+static void
+fs9_check_short_readv(int fd)
+{
+    char buf[64];
+    struct iovec iov = { .iov_base = buf, .iov_len = sizeof(buf) };
+    int rc;
+
+    memset(buf, 'X', sizeof(buf));
+    rc = readv(fd, &iov, 1);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+    DEVSHELL_CMD_ASSERT(memcmp(buf, "abc", 3) == 0);
+
+    for (size_t i = 3; i < sizeof(buf); i++)
+        DEVSHELL_CMD_ASSERT(buf[i] == 'X');
+}
+
+/*
+ * Test readv() returning less than requested: on a ramfs file (ramfs has its
+ * own readv) and on a pipe (generic readv in the VFS). The kernel reads into a
+ * per-task buffer before copying to user space: a first write() of 64 'Y'
+ * fills it, so that copying more than what was read would bring the 'Y' in.
+ */
+int cmd_fs9(int argc, char **argv)
+{
+    char buf[64];
+    int fd, rc, pipefd[2];
+
+    memset(buf, 'Y', sizeof(buf));
+
+    fd = open("/tmp/test_readv", O_CREAT | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    rc = write(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+
+    rc = ftruncate(fd, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = lseek(fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = write(fd, "abc", 3);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+
+    rc = lseek(fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("readv() on a ramfs file\n");
+    fs9_check_short_readv(fd);
+    close(fd);
+
+    rc = unlink("/tmp/test_readv");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("readv() on a pipe\n");
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = write(pipefd[1], buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+
+    rc = read(pipefd[0], buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+
+    rc = write(pipefd[1], "abc", 3);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+
+    fs9_check_short_readv(pipefd[0]);
+    close(pipefd[0]);
+    close(pipefd[1]);
     return 0;
 }

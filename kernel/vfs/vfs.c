@@ -850,7 +850,7 @@ ssize_t vfs_readv(fs_handle h, const struct iovec *iov, int iovcnt)
             break;
         }
 
-        copy_rc = copy_to_user(iov[i].iov_base, curr->io_copybuf, len);
+        copy_rc = copy_to_user(iov[i].iov_base, curr->io_copybuf, (size_t)rc);
         if (copy_rc < 0)
             return copy_rc;
 

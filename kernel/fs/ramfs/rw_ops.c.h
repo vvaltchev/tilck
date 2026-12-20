@@ -398,7 +398,8 @@ ramfs_readv_nolock(struct ramfs_handle *rh, const struct iovec *iov, int iovcnt)
             break;
         }
 
-        if ((copy_rc = copy_to_user(iov[i].iov_base, curr->io_copybuf, len)))
+        copy_rc = copy_to_user(iov[i].iov_base, curr->io_copybuf, (size_t)rc);
+        if (copy_rc)
             return copy_rc;
 
         ret += rc;
