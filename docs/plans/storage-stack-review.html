@@ -1,0 +1,1937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tilck storage stack: architecture review and proposals</title>
+<style>
+:root {
+    --bg: #fbfaf7;
+    --fg: #1d1f21;
+    --muted: #5f6368;
+    --rule: #dcd8cf;
+    --panel: #f2efe8;
+    --code-bg: #efece4;
+    --accent: #a5491f;
+    --link: #1f5fa5;
+    --ok: #2e6b3a;
+    --warn: #9a6a00;
+    --bad: #a12b2b;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #17181a;
+        --fg: #e3e1dc;
+        --muted: #9a9ca0;
+        --rule: #34363a;
+        --panel: #202225;
+        --code-bg: #23262a;
+        --accent: #e08a5b;
+        --link: #7fb2ea;
+        --ok: #7fc48d;
+        --warn: #d9b35a;
+        --bad: #e58080;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.6 var(--sans);
+}
+main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem 6rem; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; letter-spacing: -.01em; }
+h2 {
+    font-size: 1.45rem; margin: 3.5rem 0 1rem; padding-top: 1rem;
+    border-top: 2px solid var(--rule);
+}
+h3 { font-size: 1.12rem; margin: 2.2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.5rem 0 .4rem; }
+p, ul, ol, table, pre, .note, .stack { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.4rem; }
+li { margin-bottom: .3rem; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre { font-family: var(--mono); font-size: .86em; }
+code { background: var(--code-bg); padding: .08em .32em; border-radius: 3px; }
+pre {
+    background: var(--code-bg); padding: .85rem 1rem; border-radius: 5px;
+    overflow-x: auto; line-height: 1.45;
+}
+pre code { background: none; padding: 0; font-size: 1em; }
+.lede { font-size: 1.08rem; color: var(--muted); margin-bottom: 1.5rem; }
+.meta { color: var(--muted); font-size: .9rem; margin-bottom: 2rem; }
+.id {
+    font-family: var(--mono); font-size: .82em; font-weight: 600;
+    color: var(--accent); white-space: nowrap;
+}
+.note {
+    background: var(--panel); border-left: 3px solid var(--accent);
+    padding: .8rem 1rem; border-radius: 0 5px 5px 0;
+}
+.note > :last-child { margin-bottom: 0; }
+.tbl { overflow-x: auto; margin-bottom: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 0; }
+th, td {
+    text-align: left; vertical-align: top; padding: .5rem .65rem;
+    border-bottom: 1px solid var(--rule);
+}
+th {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); border-bottom: 2px solid var(--rule); white-space: nowrap;
+}
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pill {
+    display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .03em;
+    padding: .05rem .45rem; border-radius: 999px; border: 1px solid currentColor;
+    white-space: nowrap;
+}
+.pill.bad { color: var(--bad); }
+.pill.warn { color: var(--warn); }
+.pill.ok { color: var(--ok); }
+.pill.muted { color: var(--muted); }
+nav.toc {
+    background: var(--panel); padding: 1rem 1.25rem; border-radius: 6px;
+    columns: 2; column-gap: 2rem; font-size: .93rem;
+}
+nav.toc ol { margin: 0; padding-left: 1.3rem; }
+nav.toc li { break-inside: avoid; }
+@media (max-width: 640px) { nav.toc { columns: 1; } }
+.stack { display: grid; gap: .35rem; font-size: .86rem; }
+.stack .row { display: flex; gap: .35rem; flex-wrap: wrap; }
+.stack .cell {
+    flex: 1 1 8rem; border: 1px solid var(--rule); background: var(--panel);
+    border-radius: 4px; padding: .45rem .6rem; min-width: 0;
+}
+.stack .cell b { display: block; font-size: .92rem; }
+.stack .cell span { color: var(--muted); }
+.stack .cell.new { border-color: var(--accent); }
+.stack .cell.new b::after {
+    content: " new"; color: var(--accent); font-size: .7rem;
+    text-transform: uppercase; letter-spacing: .05em; font-weight: 600;
+}
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+@media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+.cols h4 { margin-top: 0; }
+dl.q dt { font-weight: 600; margin-top: 1rem; }
+dl.q dd { margin: .25rem 0 0 0; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Tilck storage stack: architecture review and proposals</h1>
+<p class="lede">
+VFS, the user/kernel I/O path, locking, FAT32 and what a block layer needs:
+what holds today, what does not survive a real block device or a network
+filesystem, and a proposed target design to argue about.
+</p>
+<p class="meta">
+Draft 1 for discussion &middot; 2026-12-20 &middot; based on <code>ca2e1dee2</code>
+(branch <code>exp-work</code>) &middot; nothing in the tree was changed by this review.
+Every finding, proposal and question has an ID (<span class="id">F-C2</span>,
+<span class="id">P4</span>, <span class="id">Q3</span>) so we can refer to them
+while iterating.
+</p>
+
+<nav class="toc">
+<ol>
+    <li><a href="#summary">Summary and verdicts</a></li>
+    <li><a href="#constraints">Constraints the design must respect</a></li>
+    <li><a href="#today">The stack as it is today</a></li>
+    <li><a href="#f-data">Findings: data path and copies</a></li>
+    <li><a href="#f-obj">Findings: object model</a></li>
+    <li><a href="#f-lock">Findings: locking</a></li>
+    <li><a href="#f-store">Findings: FAT32, mmap and storage</a></li>
+    <li><a href="#defects">Defects found on the way</a></li>
+    <li><a href="#target">Target architecture</a></li>
+    <li><a href="#p1">P1 &ndash; One copy: the I/O transfer descriptor</a></li>
+    <li><a href="#p2">P2 &ndash; Shared open-file object</a></li>
+    <li><a href="#p3">P3 &ndash; A VFS-owned inode</a></li>
+    <li><a href="#p4">P4 &ndash; Locking model</a></li>
+    <li><a href="#p5">P5 &ndash; Page cache</a></li>
+    <li><a href="#p6">P6 &ndash; Block layer</a></li>
+    <li><a href="#p7">P7 &ndash; FAT32 on a block device</a></li>
+    <li><a href="#p8">P8 &ndash; Mounting</a></li>
+    <li><a href="#p9">P9 &ndash; File locks and network filesystems</a></li>
+    <li><a href="#p10">P10 &ndash; The process address-space map</a></li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#questions">Open questions</a></li>
+    <li><a href="#coverage">What this review did not cover</a></li>
+</ol>
+</nav>
+
+<!-- ====================================================================== -->
+<h2 id="summary">1. Summary and verdicts</h2>
+
+<p>
+The VFS is a compact and coherent design <em>for what it serves today</em>:
+filesystems whose data lives in kernel memory and whose operations never sleep
+on I/O. It rests on three assumptions. All three are true for ramfs, devfs,
+sysfs and the FAT ramdisk; none survives a block device or a network
+filesystem.
+</p>
+
+<div class="tbl"><table>
+<tr><th>Assumption today</th><th>Where it is baked in</th><th>What breaks it</th></tr>
+<tr>
+    <td>A filesystem operation never blocks for long, so one read/write lock
+        per mounted filesystem, held for the whole operation, is the cheapest
+        correct choice.</td>
+    <td><code>fs_exlock</code>/<code>fs_shlock</code> in <code>struct fs_ops</code>;
+        <code>vfs_resolve()</code> returns the filesystem locked.</td>
+    <td>Any operation that waits for a disk or a server holds the whole mount
+        hostage while it sleeps.</td>
+</tr>
+<tr>
+    <td>File data is always addressable as kernel memory.</td>
+    <td><code>fat_read()</code> is a <code>memcpy</code> from the ramdisk;
+        <code>fat_mmap()</code>/<code>ramfs_mmap()</code> map the storage
+        itself; the fault handler cannot sleep.</td>
+    <td>Data that has to be fetched needs somewhere to live in RAM (a page
+        cache) and a fault path that may wait.</td>
+</tr>
+<tr>
+    <td>An &ldquo;inode&rdquo; is whatever pointer the filesystem hands out
+        (<code>void *</code>), valid while the FS lock is held or a handle
+        retains it.</td>
+    <td><code>vfs_inode_ptr_t</code>, <code>struct fs_path</code>.</td>
+    <td>The VFS has no object of its own on which to hang per-file state:
+        the file lock, cached pages, mappings, advisory locks, &ldquo;is a
+        mount point&rdquo;.</td>
+</tr>
+</table></div>
+
+<h3>Answers to the questions you asked</h3>
+<ul>
+    <li><b>Is the VFS locking good enough for any filesystem?</b> No. It is good
+        enough for in-memory filesystems and for nothing that sleeps. Seven
+        concrete reasons are in <a href="#f-lock">section 6</a>; the two that
+        matter most are that the per-mount lock is held across the whole
+        operation (and <code>open()</code> always takes it exclusively), and
+        that there is no VFS-visible per-file lock at all &mdash; each filesystem
+        invents its own, and the page-fault and <code>mmap</code> paths bypass
+        it.</li>
+    <li><b>Can it support filesystems with their own file-level locking, or
+        NFS?</b> Not as is. The only hook (<code>exlock_noblk</code>) is
+        exclusive-only, non-blocking-only and whole-file-only, has no
+        implementer, and lookups cannot report an I/O error
+        (<code>get_entry</code> returns <code>void</code>).
+        <a href="#p9">P9</a> lists what a network filesystem needs from the
+        VFS; almost all of it is the same work a disk filesystem needs.</li>
+    <li><b>Copies.</b> Today every <code>read()</code>/<code>write()</code>
+        costs two copies except on <code>/dev/fb0</code> and the SB16 device;
+        the worst cases are three (sysfs buffered files, tty input) and a byte
+        crossing a pipe is copied four times. One copy for every filesystem is
+        achievable with one new type and <em>without</em> a per-filesystem
+        flag (<a href="#p1">P1</a>). It also removes the 12&nbsp;KB cap on
+        every <code>read()</code>/<code>write()</code> and 12&nbsp;KB of kernel
+        memory per user task.</li>
+    <li><b>FAT32 on a generic block device that may be memory.</b> Yes, and
+        without giving up what the ramdisk gives today (zero-copy reads and
+        <code>mmap</code>, no extra RAM, no boot-time cost), provided the block
+        layer has a &ldquo;direct access&rdquo; operation for memory-backed
+        devices (<a href="#p6">P6</a>, <a href="#p7">P7</a>).</li>
+</ul>
+
+<h3>Missing layers</h3>
+<p>
+Six things do not exist yet and each later feature depends on some of them:
+an I/O transfer descriptor (<a href="#p1">P1</a>), an open-file object shared
+by <code>dup()</code>/<code>fork()</code> (<a href="#p2">P2</a>), a VFS-owned
+inode (<a href="#p3">P3</a>), a page cache (<a href="#p5">P5</a>), a block
+layer (<a href="#p6">P6</a>) and mount/umount with a filesystem-type registry
+(<a href="#p8">P8</a>).
+</p>
+<p>
+A seventh exists in part. The process address-space map was started in May
+and stopped after its first step: every process now always has one and it
+lists every region, but an entry still cannot say which file backs a program
+segment, its permissions are not what the page tables enforce, and it dies
+with the descriptor. <a href="#p10">P10</a> has the status and the rest of
+the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
+</p>
+
+<h3>Defects</h3>
+<p>
+The review turned up thirteen defects in today's code, four of them reproduced
+on the running kernel (a user-triggerable panic, a <code>rename()</code> that
+deletes the file, a directory move that leaves <code>..</code> pointing at the
+old parent, and lost output after <code>fork()</code>). They are listed in
+<a href="#defects">section 8</a>. Most are symptoms of the structural findings
+rather than isolated slips, which is the best argument for doing the
+structural work first.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="constraints">2. Constraints the design must respect</h2>
+
+<p>Taken from <code>README.md</code>, <code>docs/plans/realtime-roadmap.md</code>
+and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
+
+<ul>
+    <li><b>Small memory.</b> Tilck boots in 3&nbsp;MB. Anything proportional to
+        the number of tasks, open files or cached blocks needs a hard, small,
+        configurable bound, and a way to be compiled down to nothing.</li>
+    <li><b>Boot time.</b> Under 100&nbsp;ms through the bootloader, under
+        50&nbsp;ms with <code>-kernel</code>. Mounting the initrd must stay a
+        few microseconds: no scan, no copy, no synchronous I/O on the boot
+        path.</li>
+    <li><b>Bounded latency.</b> The real-time plan audits every
+        <code>disable_interrupts()</code> and <code>disable_preemption()</code>
+        region. The storage stack must not add unbounded non-preemptible
+        sections; it already has some (<span class="id">F-C6</span>).</li>
+    <li><b>Storage is non-RT work.</b> The roadmap restricts the syscalls an RT
+        task may issue (R8). Blocking I/O therefore runs in non-RT tasks and
+        worker threads; what the storage stack owes the RT class is short
+        IRQ handlers and no long preemption-off regions, not priority
+        inheritance on every file lock.</li>
+    <li><b>Simplicity over generality.</b> A few filesystems (FAT32, maybe
+        ext2), a few block devices, FUSE &ldquo;to be considered&rdquo;. One
+        mechanism per problem; no layer that only one future consumer might
+        need.</li>
+    <li><b>In-memory filesystems must not get slower.</b> ramfs is the root
+        filesystem and the common case.</li>
+    <li><b>Original code and names.</b> The techniques proposed here (a
+        transfer descriptor, a page cache, per-directory locking, a request
+        queue) are textbook; every identifier below is a placeholder chosen to
+        fit Tilck's existing vocabulary (<code>fs_handle</code>,
+        <code>mnt_fs</code>, <code>vfs_*</code>), not a name from another
+        kernel.</li>
+    <li><b>SMP and user threads are not here but are announced.</b> New code
+        should not use <code>disable_preemption()</code> as a lock where a real
+        lock costs the same, so that neither arrival forces a rewrite.</li>
+</ul>
+
+<!-- ====================================================================== -->
+<h2 id="today">3. The stack as it is today</h2>
+
+<div class="stack">
+    <div class="row">
+        <div class="cell"><b>Syscall layer</b>
+            <span><code>kernel/fs/fs_syscalls.c</code> &mdash; copies through the
+            per-task <code>io_copybuf</code> (3 pages), paths through
+            <code>args_copybuf</code></span></div>
+    </div>
+    <div class="row">
+        <div class="cell"><b>VFS</b>
+            <span><code>kernel/vfs/</code> &mdash; path resolution, mount table
+            (16 slots), per-fd handles, deny-write locks
+            (<code>flock.c</code>)</span></div>
+    </div>
+    <div class="row">
+        <div class="cell"><b>ramfs</b><span>inodes, dirents, page-sized blocks
+            in an AVL tree; read/write</span></div>
+        <div class="cell"><b>fat32</b><span>read-only; works on a pointer to
+            the whole image</span></div>
+        <div class="cell"><b>devfs</b><span>flat; tty, fb, sb16, &hellip;</span></div>
+        <div class="cell"><b>sysfs</b><span>ACPI, PCI, config</span></div>
+        <div class="cell"><b>kernelfs</b><span>pipes</span></div>
+    </div>
+    <div class="row">
+        <div class="cell"><b>Memory</b><span>kmalloc pages (ramfs blocks), the
+            boot ramdisk mapped in the kernel address space</span></div>
+    </div>
+</div>
+
+<h3>Objects</h3>
+<div class="tbl"><table>
+<tr><th>Object</th><th>Lifetime and ownership</th><th>Notes</th></tr>
+<tr><td><code>pi-&gt;handles[fd]</code></td>
+    <td>Per process, <code>KRN_MAX_HANDLES</code> (default 16) pointers.</td>
+    <td>Protected by the recursive <code>pi-&gt;fslock</code>.</td></tr>
+<tr><td><code>fs_handle</code></td>
+    <td>One per <em>file descriptor</em>. Fixed 128/256-byte allocation; the
+        filesystem's struct &ldquo;inherits&rdquo; <code>FS_HANDLE_BASE_FIELDS</code>.</td>
+    <td>Holds the owner process, the offset, both the status flags and the
+        fd flags. <code>dup()</code> and <code>fork()</code> <code>memcpy</code>
+        it (<code>vfs.c:91</code>).</td></tr>
+<tr><td><code>struct mnt_fs</code></td>
+    <td>Ref-counted; one per mounted filesystem.</td>
+    <td>The &ldquo;superblock&rdquo;. Carries <code>fsops</code> and the root of
+        the deny-write tree.</td></tr>
+<tr><td><code>vfs_inode_ptr_t</code></td>
+    <td><code>void *</code> owned by the filesystem.</td>
+    <td>ramfs: <code>struct ramfs_inode *</code>. FAT: pointer to the directory
+        entry inside the image. kernelfs: the pipe.</td></tr>
+<tr><td><code>struct fs_path</code></td>
+    <td>Result of a lookup: inode, parent inode, directory-entry pointer,
+        type.</td>
+    <td>Raw pointers, valid only while the filesystem lock is held.</td></tr>
+<tr><td><code>struct locked_file</code></td>
+    <td>Allocated on the first open-for-write or exec of an inode.</td>
+    <td>Makes &ldquo;open for writing&rdquo; and &ldquo;being executed&rdquo;
+        mutually exclusive (<code>ETXTBSY</code>).</td></tr>
+</table></div>
+
+<h3 id="locks-today">Locks</h3>
+<div class="tbl"><table>
+<tr><th>ID</th><th>Lock</th><th>Protects</th><th>Held across</th></tr>
+<tr><td class="id">L1</td><td><code>pi-&gt;fslock</code> (recursive kmutex)</td>
+    <td>fd table, cwd</td>
+    <td>all of <code>vfs_open()</code>, <code>vfs_close()</code>, <code>dup</code></td></tr>
+<tr><td class="id">L2</td><td><code>mp_mutex</code> (global kmutex)</td>
+    <td>mount table</td>
+    <td>taken once <em>per path component</em>; all of <code>vfs_sync()</code></td></tr>
+<tr><td class="id">L3</td><td>per-mount rwlock, provided by the FS</td>
+    <td>the filesystem's whole tree</td>
+    <td>from the start of <code>vfs_resolve()</code> to the end of the
+        operation; exclusive for <code>open</code>, <code>mkdir</code>,
+        <code>unlink</code>, <code>rename</code>, <code>utimens</code></td></tr>
+<tr><td class="id">L4</td><td>per-inode rwlock, private to ramfs</td>
+    <td>file data and size</td>
+    <td>read (shared), write/truncate/chmod (exclusive)</td></tr>
+<tr><td class="id">L5</td><td><code>locked_file</code> tree</td>
+    <td>deny-write state</td>
+    <td>guarded by <code>disable_preemption()</code></td></tr>
+<tr><td class="id">L6</td><td><code>disable_preemption()</code> used as a lock</td>
+    <td>mapping lists, the ramfs block tree in the fault path, truncate's
+        unmapping loop</td>
+    <td>&mdash;</td></tr>
+</table></div>
+<p>
+Order in practice: L1 &rarr; L3 &rarr; L2, and L3 &rarr; L4. Path resolution
+never holds two L3 locks: at a mount crossing it unlocks one filesystem, then
+locks the next (<code>vfs_resolve.c.h</code>), which is correct and worth
+keeping.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="f-data">4. Findings: data path and copies</h2>
+
+<h3><span class="id">F-A1</span> Two copies is the rule; one is an opt-in for two devices</h3>
+<p>
+<code>sys_read()</code>/<code>sys_write()</code> (<code>fs_syscalls.c:206-279</code>)
+hand the filesystem the per-task <code>io_copybuf</code> and do the user copy
+themselves, unless the handle carries <code>VFS_SPFL_NO_USER_COPY</code>. Only
+<code>modules/fb/fbdev.c</code> and <code>modules/sb16</code> set it, and they
+then call <code>copy_to_user()</code> themselves. It is a per-driver escape
+hatch, not an abstraction: a filesystem that sets it must duplicate the
+syscall layer's work and the kernel-internal callers of <code>vfs_read()</code>
+(the ELF loader) would then pass a kernel pointer into code expecting a user
+one.
+</p>
+
+<div class="tbl"><table>
+<tr><th>Path</th><th class="num">Copies today</th><th>Route</th><th class="num">After P1</th></tr>
+<tr><td><code>read()</code>/<code>write()</code> on ramfs or FAT</td><td class="num">2</td>
+    <td>block &harr; <code>io_copybuf</code> &harr; user</td><td class="num">1</td></tr>
+<tr><td><code>readv()</code>/<code>writev()</code> on ramfs</td><td class="num">2</td>
+    <td>same, per segment, under the inode lock</td><td class="num">1</td></tr>
+<tr><td>pipe, writer to reader</td><td class="num">4</td>
+    <td>user &rarr; <code>io_copybuf</code> &rarr; ring &rarr; <code>io_copybuf</code> &rarr; user</td><td class="num">2</td></tr>
+<tr><td>sysfs file, buffered mode</td><td class="num">3</td>
+    <td><code>load()</code> &rarr; handle buffer &rarr; <code>io_copybuf</code> &rarr; user</td><td class="num">2</td></tr>
+<tr><td>tty input</td><td class="num">up to 3</td>
+    <td>input ring &rarr; per-handle read buffer &rarr; <code>io_copybuf</code> &rarr; user</td><td class="num">2</td></tr>
+<tr><td>tty output</td><td class="num">1</td>
+    <td>user &rarr; <code>io_copybuf</code>, consumed in place</td><td class="num">1</td></tr>
+<tr><td><code>/dev/fb0</code>, SB16</td><td class="num">1</td>
+    <td>direct (<code>NO_USER_COPY</code>)</td><td class="num">1</td></tr>
+<tr><td>ELF load from a non-mmap FS</td><td class="num">1</td>
+    <td>kernel caller, straight into the page</td><td class="num">1</td></tr>
+</table></div>
+
+<h3><span class="id">F-A2</span> Every transfer is silently capped at 12&nbsp;KB</h3>
+<p>
+The buffered path does <code>count = MIN(count, IO_COPYBUF_SIZE)</code>: three
+pages by default. Reading a 1&nbsp;MB file takes at least 86 system calls
+whatever buffer the program passes. Short counts are legal, so nothing breaks,
+but each megabyte pays 86 syscall entries and twice the memory traffic. The
+fallback <code>vfs_readv()</code>/<code>vfs_writev()</code> and ramfs's own
+versions truncate each <em>segment</em> to 12&nbsp;KB and then stop, since
+<code>rc &lt; iov_len</code>.
+</p>
+
+<h3><span class="id">F-A3</span> The bounce buffer costs 12&nbsp;KB per user task</h3>
+<p>
+<code>kernel/process.c:125</code> allocates <code>IO_COPYBUF_SIZE +
+ARGS_COPYBUF_SIZE</code> (16&nbsp;KB) for every user task; with
+<code>KRN_BIG_IO_BUF</code> it is 256&nbsp;KB. On the 3&nbsp;MB configuration
+ten tasks spend 120&nbsp;KB on a buffer whose only purpose is the second copy.
+</p>
+
+<h3><span class="id">F-A4</span> Vectored I/O is a separate, optional, non-atomic path</h3>
+<p>
+<code>file_ops</code> has <code>read</code>, <code>write</code>,
+<code>readv</code> and <code>writev</code>. Only ramfs implements the last two;
+everything else gets a VFS loop of independent reads or writes, so a
+<code>writev()</code> to a pipe or an <code>O_APPEND</code> file can interleave
+with another writer between segments. Four entry points per filesystem for one
+operation is also where the <code>len</code>-instead-of-<code>rc</code> bug
+(<span class="id">D-5</span>) lives twice.
+</p>
+
+<h3><span class="id">F-A5</span> A user copy already never enters a filesystem &mdash; a property worth keeping</h3>
+<p>
+On a page fault, <code>handle_fault()</code> resolves copy-on-write first and
+then, if the task is inside <code>copy_{to,from}_user()</code>, resumes at the
+fixup <em>before</em> the ordinary fault handler runs
+(<code>idt_generic.c:106</code>). So a user copy never sleeps and never calls
+<code>vfs_handle_fault()</code>. That makes it safe to copy while holding a
+sleeping lock, which is exactly what a one-copy design needs. Its one cost
+today: a buffer that lies in a not-yet-populated page of a file mapping (a
+hole in a mapped ramfs file) makes <code>read()</code> fail with
+<code>EFAULT</code> although the address is valid. P1 keeps the property and
+fixes the cost.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="f-obj">5. Findings: object model</h2>
+
+<h3><span class="id">F-B1</span> There is no open-file object: descriptors do not share offset or flags</h3>
+<p>
+POSIX has three levels: descriptor &rarr; open file (offset, status flags)
+&rarr; inode. Tilck has two: <code>dup()</code> and <code>fork()</code> copy
+the handle, offset included. Reproduced on the current build:
+</p>
+<pre><code>root@tilck:/# (ls /; ls /) &gt; /tmp/f1; ls / &gt; /tmp/f2; wc -c /tmp/f1 /tmp/f2
+       32 /tmp/f1
+       32 /tmp/f2</code></pre>
+<p>
+The second <code>ls</code> starts at offset 0 again and overwrites the first;
+Linux gives 64. The same structure causes several other things:
+</p>
+<ul>
+    <li><code>fork()</code> allocates and copies one handle per open descriptor
+        and can fail half-way with <code>ENOMEM</code>; <code>dup()</code> can
+        fail with <code>ENOMEM</code> (the comment in <code>sys_dup2()</code>
+        regrets it).</li>
+    <li>A mapping is tied to the <em>descriptor's</em> handle:
+        <code>vfs_close()</code> calls <code>remove_all_mappings_of_handle()</code>,
+        so <code>close(fd)</code> after <code>mmap()</code> unmaps the file.
+        POSIX keeps the mapping. <code>fork_dup_all_handles()</code> has to
+        re-point every mapping at the copied handle.</li>
+    <li>Filesystems need <code>on_dup_cb</code> hooks (pipes count their ends
+        per descriptor, devfs duplicates per-handle state) only because the
+        handle is copied.</li>
+    <li><code>get_fs_handle()</code> returns an unretained pointer; the TODO in
+        <code>fs_syscalls.c:36</code> already notes that user threads make this
+        a use-after-free.</li>
+    <li><code>F_SETFL</code> (<code>O_NONBLOCK</code>, <code>O_APPEND</code>)
+        affects one descriptor instead of the open file.</li>
+</ul>
+
+<h3><span class="id">F-B2</span> The VFS has no inode of its own</h3>
+<p>
+Because <code>vfs_inode_ptr_t</code> is opaque, every per-file service has to
+be re-implemented by each filesystem or bolted on the side:
+</p>
+<ul>
+    <li>the file lock (ramfs has one, FAT has none, the VFS cannot take it);</li>
+    <li>the list of mappings (ramfs keeps one, FAT does not; see the comment on
+        <code>VFS_MM_DONT_REGISTER</code>);</li>
+    <li>deny-write state, which therefore lives in a separate tree keyed by
+        the pointer, allocated on first use, so that <code>open()</code> for
+        writing can fail with <code>ENOMEM</code> for bookkeeping;</li>
+    <li>&ldquo;is this a mount point&rdquo;, which is why resolution takes the
+        global <code>mp_mutex</code> and scans the mount table for every path
+        component (<code>__vfs_resolve_get_entry()</code>);</li>
+    <li>identity: a disk filesystem must return the <em>same</em> in-memory
+        object for two lookups of one file, or locking and caching cannot work.
+        Nothing in the VFS provides that today.</li>
+</ul>
+
+<h3><span class="id">F-B3</span> Lookup results expose directory-entry pointers</h3>
+<p>
+<code>struct fs_path</code> carries <code>dir_entry</code>, a raw pointer into
+the filesystem's directory structure, and operations such as
+<code>unlink</code> and <code>rename</code> act on it later. The pointer is only
+valid while the lock that protected the lookup is still held. Rename breaks
+that rule (<span class="id">F-C3</span>), and <code>pi-&gt;cwd</code> stores a
+whole <code>struct vfs_path</code>, entry pointer included, for the life of the
+process.
+</p>
+
+<h3><span class="id">F-B4</span> Interfaces that cannot report failure</h3>
+<ul>
+    <li><code>get_entry</code> returns <code>void</code>. &ldquo;Not found&rdquo;
+        and &ldquo;could not read the directory&rdquo; are the same answer. With
+        <code>O_CREAT</code> an I/O error during lookup would create a duplicate
+        name.</li>
+    <li><code>on_close</code> and <code>vfs_close()</code> return
+        <code>void</code>. Any filesystem that defers writes reports the error
+        at <code>close()</code> or <code>fsync()</code>.</li>
+    <li><code>retain_inode</code> cannot fail, so it cannot be the place where a
+        disk inode is loaded.</li>
+    <li>Callers <code>ASSERT</code> success where a real filesystem can fail,
+        e.g. the <code>O_TRUNC</code> truncate in <code>ramfs_open_int()</code>.</li>
+</ul>
+
+<h3><span class="id">F-B5</span> Handle-based operations skip the checks their path-based twins make</h3>
+<p>
+<code>vfs_chmod()</code> checks that the operation exists and the mount is
+writable; <code>vfs_fchmod()</code> calls <code>fsops-&gt;chmod</code>
+unconditionally. <code>vfs_truncate()</code> takes the deny-write lock;
+<code>vfs_ftruncate()</code> does not. <code>vfs_getdents64()</code> takes the
+filesystem lock; <code>vfs_fstat64()</code> and <code>vfs_futimens()</code>
+take none. With an inode object both families become one function taking the
+inode, and the path or the descriptor is just how the caller found it.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="f-lock">6. Findings: locking</h2>
+
+<p>
+The comment in <code>vfs.h</code> justifies the per-mount lock: without SMP,
+fine-grained locking costs more than it gains. That argument is sound exactly
+as long as critical sections do not sleep. On one CPU a lock held by a task
+that never sleeps is contended only through preemption; a lock held by a task
+waiting for a disk is contended by everybody, for milliseconds.
+</p>
+
+<h3><span class="id">F-C1</span> The per-mount lock spans the whole operation, and <code>open()</code> takes it exclusively</h3>
+<p>
+<code>vfs_open()</code> passes <code>exlock = true</code> (<code>vfs.c:346</code>)
+for every open, including a read-only open of an existing file, because the
+same code path may create. With a disk filesystem every <code>open()</code>
+that has to read a directory block stalls every other lookup, <code>stat()</code>
+and <code>open()</code> on that mount. With the root on such a filesystem, every
+absolute path in the system waits. With NFS, one unanswered request freezes the
+mount.
+</p>
+
+<h3><span class="id">F-C2</span> There is no VFS-visible per-file lock</h3>
+<p>
+Data I/O is serialized by a lock private to ramfs. FAT has none (it is
+read-only). The VFS therefore cannot write generic code that needs it:
+truncate against concurrent read, <code>O_APPEND</code> atomicity, the page
+cache, <code>mmap</code> against truncate. The consequences are visible in
+ramfs itself: <code>ramfs_mmap()</code> walks the inode's block tree and
+appends to its mapping list with no lock, and <code>ramfs_handle_fault()</code>
+inserts into the same tree protected only by preemption being off, while
+<code>ramfs_write()</code> modifies the tree under the inode lock with
+preemption <em>on</em>. A writer preempted in the middle of an AVL insert and a
+second process faulting on or mapping the same file corrupt the tree.
+</p>
+
+<h3><span class="id">F-C3</span> <code>rename()</code> and <code>link()</code> use a lookup result after dropping the lock</h3>
+<p>
+<code>vfs_rename_or_link()</code> (<code>vfs.c:655-743</code>) resolves the old
+path under a shared lock, retains the inode, <em>unlocks</em>, resolves the new
+path under an exclusive lock, and then passes the old
+<code>struct vfs_path</code> to the filesystem. The inode is retained; the
+<code>dir_entry</code> and <code>dir_inode</code> pointers in it are not. An
+<code>unlink()</code> or another <code>rename()</code> of the old name in the
+window leaves ramfs removing a freed entry. The generic rules of rename are
+also left to each filesystem, and ramfs misses three of them
+(<span class="id">D-2</span>, <span class="id">D-3</span>, and moving a
+directory into its own subtree is not rejected).
+</p>
+
+<h3><span class="id">F-C4</span> The per-file lock hook cannot express what a lock manager needs</h3>
+<p>
+<code>exlock_noblk</code>/<code>exunlock</code> exist &ldquo;for network
+filesystems&rdquo; (comment in <code>flock.c</code>) but can only say
+&ldquo;exclusive, whole file, do not wait&rdquo;, are invoked as a side effect
+of opening for writing, and have no implementer. A remote lock manager needs
+shared and exclusive modes, byte ranges, blocking requests, and an owner.
+Meanwhile user-visible locking is absent in a dangerous way:
+<code>flock()</code> is a stub, and <code>fcntl(F_SETLK)</code> falls into the
+<code>default</code> branch of <code>sys_fcntl64()</code>, prints &ldquo;Ignored
+unknown cmd&rdquo; and returns 0, so a program believes it holds a lock.
+</p>
+
+<h3><span class="id">F-C5</span> Lock-order inversion waiting in <code>vfs_sync()</code></h3>
+<p>
+<code>vfs_sync()</code> holds <code>mp_mutex</code> while calling each
+filesystem's <code>syncfs</code>; path resolution takes <code>mp_mutex</code>
+while holding a filesystem lock. The first filesystem whose
+<code>syncfs</code> takes its own lock closes the cycle. It also means a
+<code>sync</code> blocks every path lookup in the system for its duration,
+because of the per-component <code>mp_mutex</code> acquisition
+(<span class="id">F-B2</span>). Latent today: no filesystem implements
+<code>syncfs</code>.
+</p>
+
+<h3><span class="id">F-C6</span> <code>disable_preemption()</code> as a lock, with unbounded work inside</h3>
+<p>
+<code>ramfs_inode_truncate()</code> unmaps past-EOF pages from every process
+mapping the file inside one preemption-off region: its length is the number of
+mappings times the number of pages, both chosen by user space. That is the kind
+of region the real-time audit (roadmap R7) exists to find. The other uses (the
+deny-write tree, mapping lists, the fault path) are short but will each need a
+real lock under SMP, and none can coexist with a fault handler that sleeps.
+</p>
+
+<h3><span class="id">F-C7</span> The process lock is held across <code>open()</code> and <code>close()</code></h3>
+<p>
+<code>sys_open()</code> holds <code>pi-&gt;fslock</code> around
+<code>vfs_open()</code> to keep the free descriptor it found. Harmless with one
+thread per process and non-blocking filesystems; with user threads one slow
+open blocks every descriptor operation of the process. The usual fix is to
+reserve the slot, drop the lock, open, then install or release the slot.
+</p>
+
+<h3>What is right and should stay</h3>
+<ul>
+    <li>Never holding two filesystem locks during resolution.</li>
+    <li>Retain before unlock when crossing a mount point.</li>
+    <li>A writer-preferring rwlock with explicit hand-off
+        (<code>kernel/rwlock.c</code>) is the right primitive for inode
+        locks.</li>
+    <li>Symlink depth bounded by a fixed per-task stack, no recursion on the
+        kernel stack.</li>
+</ul>
+
+<!-- ====================================================================== -->
+<h2 id="f-store">7. Findings: FAT32, mmap and storage</h2>
+
+<h3><span class="id">F-D1</span> <code>fat32_base</code> is a library over a memory image</h3>
+<p>
+Every function takes <code>struct fat_hdr *</code> as &ldquo;the volume&rdquo;
+and computes addresses from it (<code>fat_get_pointer_to_cluster_data()</code>,
+<code>fat_get_entry_ptr()</code>); <code>fat_walk()</code> hands its callback
+pointers to entries inside the image; the kernel uses such a pointer as the
+inode and stores it in handles. The same library serves the legacy bootloader,
+the EFI bootloader, <code>fathack</code> and the unit tests. Any change must
+keep those four users working and must not slow the bootloader down.
+</p>
+
+<h3><span class="id">F-D2</span> The kernel FAT driver's access pattern is sequential-only</h3>
+<ul>
+    <li>The handle holds a cluster cursor, so <code>pread()</code> is refused
+        (<code>fat32.c:43</code>, returns <code>EPERM</code>) and a backward
+        seek rewinds to the start of the chain.</li>
+    <li>Directory reads restart from the first entry on every
+        <code>getdents()</code>; the VFS skips the entries already returned
+        (<code>VFS_FS_RQ_DE_SKIP</code>, described in the code as a
+        pseudo-hack), which is quadratic in directory size.</li>
+    <li>All four lock functions and the inode retain/release are
+        <code>NOT_IMPLEMENTED()</code> for a writable mount.</li>
+</ul>
+
+<h3><span class="id">F-D3</span> There is no page cache, and <code>mmap</code> depends on the storage being memory</h3>
+<p>
+Both <code>mmap</code> implementations map the storage itself into the process:
+ramfs its blocks, FAT the ramdisk's clusters. This is an excellent property
+(exec'ing from the initrd costs no RAM and no copy) and it is why a naive
+&ldquo;put a block device under FAT&rdquo; would be a regression: without a
+cache, mapping is impossible; with a cache but no direct path, the initrd would
+be duplicated in RAM. Related limits today: only <code>MAP_SHARED</code> file
+mappings exist (<code>MAP_PRIVATE</code> on a file is <code>EINVAL</code>, so no
+dynamic loader), and the ELF loader falls back to reading whole segments when a
+filesystem cannot map.
+</p>
+
+<h3><span class="id">F-D4</span> The page-fault path cannot sleep</h3>
+<p>
+<code>handle_page_fault()</code> asserts that preemption is disabled
+(<code>paging_generic_x86.c:317</code>) and <code>vfs_handle_fault()</code> is
+called in that state. <code>ramfs_handle_fault()</code> allocates a block there
+and panics on out-of-memory. Two different things follow from this and they
+should not be confused:
+</p>
+<ul>
+    <li><b>Taking a lock in the fault path</b> (needed to fix
+        <span class="id">F-C2</span>, whatever else is decided) requires the
+        handler to run preemptible for faults that come from user mode. The
+        mapping lookup itself asserts preemption is off
+        (<code>process_get_user_mapping()</code>), so this depends on the
+        address-space lock of <a href="#p10">P10</a>. I have not checked what
+        else relies on the handler being non-preemptible; that is the first
+        thing to establish.</li>
+    <li><b>Doing I/O in the fault path</b> (bringing a page in from a device on
+        demand) is a separate choice. The alternative is to populate mappings
+        at <code>mmap()</code> time, which is what both filesystems do now and
+        what the real-time plan prefers for RT tasks
+        (<span class="id">Q3</span>).</li>
+</ul>
+
+<h3><span class="id">F-D5</span> No block layer, no mount</h3>
+<p>
+<code>VFS_BLOCK_DEV</code> is accepted by <code>create_dev_file()</code> but
+nothing creates one. <code>sys_mount()</code>/<code>sys_umount()</code> return
+<code>ENOSYS</code>, <code>mp_remove()</code> is <code>NOT_IMPLEMENTED()</code>,
+there is no filesystem-type registry (the boot code calls
+<code>fat_mount_ramdisk()</code> directly) and no way to destroy a ramfs
+instance. Memory has no reclaim hook, which a cache needs.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="defects">8. Defects found on the way</h2>
+
+<p>
+&ldquo;Ran&rdquo; means reproduced on the existing i386 debug build under QEMU;
+&ldquo;read&rdquo; means established from the source only. Ten of the
+thirteen can be fixed where they stand: <span class="id">D-2</span> to
+<span class="id">D-7</span>, <span class="id">D-9</span>,
+<span class="id">D-10</span> (as far as no longer reporting success),
+<span class="id">D-12</span> and <span class="id">D-13</span>. Three cannot:
+<span class="id">D-1</span> is the missing open-file object itself (P2);
+<span class="id">D-8</span> needs the fault handler to take the inode lock
+(P10), and its only local fix is to spread <code>disable_preemption()</code>
+over every access to the block tree; <span class="id">D-11</span> needs the
+retry outside locks of P1.
+</p>
+
+<div class="tbl"><table>
+<tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th></tr>
+<tr><td class="id">D-1</td>
+    <td>Offsets are not shared after <code>fork()</code>/<code>dup()</code>;
+        output of consecutive children overwrites.</td>
+    <td><code>vfs_dup()</code>, <code>vfs.c:91</code></td>
+    <td><span class="pill bad">ran</span> <code>(ls /; ls /) &gt; f</code> gives
+        one listing</td></tr>
+<tr><td class="id">D-2</td>
+    <td><code>rename(p, p)</code> deletes the file. The target is unlinked
+        first; with no other reference the inode is destroyed, then linked
+        again and its freed entry removed (use after free).</td>
+    <td><code>ramfs_rename()</code></td>
+    <td><span class="pill bad">ran</span> <code>mv /tmp/x /tmp/x; cat /tmp/x</code>
+        &rarr; no such file</td></tr>
+<tr><td class="id">D-3</td>
+    <td>Moving a directory to another parent leaves its <code>..</code> entry,
+        <code>parent_dir</code> and both parents' link counts unchanged.</td>
+    <td><code>ramfs_rename()</code></td>
+    <td><span class="pill bad">ran</span> after <code>mv /tmp/a/d /tmp/b/d</code>,
+        <code>ls /tmp/b/d/..</code> lists <code>/tmp/a</code></td></tr>
+<tr><td class="id">D-4</td>
+    <td>Writing at an unaligned offset inside a hole trips
+        <code>ASSERT(!page_off || block)</code>: any user can panic a debug
+        kernel. The release behaviour is correct, the assertion is wrong.</td>
+    <td><code>ramfs/rw_ops.c.h:347</code></td>
+    <td><span class="pill bad">ran</span>
+        <code>dd if=/dev/zero of=/tmp/h bs=1 count=1 seek=5000</code></td></tr>
+<tr><td class="id">D-5</td>
+    <td><code>readv()</code> copies <code>len</code> bytes to user space, not
+        the <code>rc</code> actually read. A short read exposes stale contents
+        of the un-zeroed <code>io_copybuf</code> (kernel heap data).</td>
+    <td><code>vfs.c:853</code>, <code>ramfs/rw_ops.c.h:404</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-6</td>
+    <td><code>fchmod()</code> on a tty or pipe descriptor calls a NULL
+        <code>fsops-&gt;chmod</code>: devfs and kernelfs are mounted
+        read-write and define none. <code>getdents64()</code> on a pipe hits
+        <code>ASSERT(fsops-&gt;getdents)</code>.</td>
+    <td><code>vfs_fchmod()</code>, <code>vfs.c:765</code>;
+        <code>vfs_getdents64()</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-7</td>
+    <td>Stale <code>dir_entry</code> in <code>rename()</code>/<code>link()</code>
+        after the lock is dropped (<span class="id">F-C3</span>).</td>
+    <td><code>vfs_rename_or_link()</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-8</td>
+    <td>The ramfs block tree and mapping list are read and modified without the
+        inode lock by <code>mmap</code> and the fault handler
+        (<span class="id">F-C2</span>).</td>
+    <td><code>ramfs/mmap.c.h</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-9</td>
+    <td>Creating a file whose name does not fit a ramfs entry leaks the
+        deny-write object just acquired, keyed by the freed inode.</td>
+    <td><code>ramfs_open()</code>, <code>open.c.h:113-123</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-10</td>
+    <td><code>fcntl(F_SETLK/F_SETLKW/F_GETLK)</code> returns success without
+        locking. <code>sys_fdatasync()</code> calls <code>vfs_fsync()</code>
+        instead of <code>vfs_fdatasync()</code>.</td>
+    <td><code>fs_syscalls.c:902</code>, <code>:983</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-11</td>
+    <td>A valid buffer inside an unpopulated page of a file mapping makes
+        <code>read()</code> return <code>EFAULT</code>
+        (<span class="id">F-A5</span>).</td>
+    <td><code>idt_generic.c:106</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-12</td>
+    <td><code>munmap()</code> of a whole mapping frees the
+        <code>user_mapping</code> and then reads <code>um-&gt;h</code> from it
+        and passes it to the filesystem. It goes unnoticed because preemption
+        is off and frees of small objects are not poisoned.</td>
+    <td><code>munmap_int()</code>, <code>process_mm.c</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-13</td>
+    <td><code>munmap()</code> of a range that runs past the end of the mapping
+        it starts in is not rejected or split: the mapping's length wraps
+        around, and the address range of the next mapping is released in the
+        mmap heap while its entry stays.</td>
+    <td><code>munmap_int()</code>, <code>process_mm.c</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+</table></div>
+
+<!-- ====================================================================== -->
+<h2 id="target">9. Target architecture</h2>
+
+<div class="stack">
+    <div class="row">
+        <div class="cell"><b>Syscall layer</b><span>builds an
+            <code>io_xfer</code> over the user's buffers; no bounce buffer</span></div>
+    </div>
+    <div class="row">
+        <div class="cell new"><b>fd table</b><span>pointer + close-on-exec bit</span></div>
+        <div class="cell new"><b>Open file</b><span>shared, ref-counted: offset,
+            status flags</span></div>
+        <div class="cell new"><b>VFS inode</b><span>lock, size, cached pages,
+            mappings, lock state, mount flag</span></div>
+    </div>
+    <div class="row">
+        <div class="cell"><b>Name resolution</b><span>per-directory locks, one
+            at a time</span></div>
+        <div class="cell new"><b>Mount</b><span>fs-type registry,
+            <code>mount</code>/<code>umount</code></span></div>
+    </div>
+    <div class="row">
+        <div class="cell"><b>ramfs</b><span>page cache with no backing store</span></div>
+        <div class="cell"><b>fat32</b><span>on a block device</span></div>
+        <div class="cell"><b>devfs, sysfs, pipes</b><span>unchanged roles</span></div>
+        <div class="cell"><b>later</b><span>ext2, a network FS, FUSE</span></div>
+    </div>
+    <div class="row">
+        <div class="cell new"><b>Page cache</b><span>per-inode pages; generic
+            read, write, mmap, truncate; bounded, evictable</span></div>
+    </div>
+    <div class="row">
+        <div class="cell new"><b>Block layer</b><span>device object, request,
+            partitions, metadata access through the device's own cached pages</span></div>
+    </div>
+    <div class="row">
+        <div class="cell new"><b>memdisk</b><span>direct access: no copy, no
+            extra RAM</span></div>
+        <div class="cell new"><b>virtio-blk</b><span>testable in CI</span></div>
+        <div class="cell new"><b>SD/MMC, &hellip;</b><span>per board</span></div>
+    </div>
+</div>
+
+<p>
+The proposals are ordered so that each can land alone, keep every test green,
+and be useful without the ones after it. P1 and P2 are independent of storage
+altogether.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="p1">10. <span class="id">P1</span> One copy: the I/O transfer descriptor</h2>
+
+<p>
+Replace &ldquo;pointer and length, and a flag saying whose pointer it is&rdquo;
+with one small object that describes the caller's side of a transfer. Every
+<code>file_ops</code> read and write takes it; nobody else needs to know
+whether the memory is user or kernel, one segment or many.
+</p>
+
+<pre><code>enum xfer_kind { XFER_USER, XFER_KERNEL };
+
+struct io_xfer {
+
+    const struct iovec *iov;      /* remaining segments */
+    int iovcnt;
+    size_t seg_off;               /* bytes already used in iov[0] */
+    size_t resid;                 /* bytes still to transfer */
+    enum xfer_kind kind;
+    int err;                      /* 0, -EFAULT, -ENOMEM or XFER_FAULT_IN */
+    ulong fault_va;               /* where, when err == XFER_FAULT_IN */
+};
+
+/* Filesystem side. Both return the number of bytes moved (may be short). */
+size_t xfer_fill(struct io_xfer *x, const void *src, size_t n);  /* read path  */
+size_t xfer_drain(struct io_xfer *x, void *dst, size_t n);       /* write path */
+size_t xfer_fill_zero(struct io_xfer *x, size_t n);              /* holes      */
+
+/* file_ops */
+ssize_t (*read) (fs_handle h, struct io_xfer *x, offt *pos);
+ssize_t (*write)(fs_handle h, struct io_xfer *x, offt *pos);</code></pre>
+
+<h3>What changes</h3>
+<ul>
+    <li><code>read</code>, <code>write</code>, <code>pread</code>,
+        <code>pwrite</code>, <code>readv</code>, <code>writev</code> become six
+        thin syscalls over one VFS function. <code>file_ops.readv/writev</code>,
+        <code>VFS_SPFL_NO_USER_COPY</code>, the VFS fallback loops and ramfs's
+        duplicate loops are deleted.</li>
+    <li>Kernel callers keep <code>vfs_read(h, buf, n)</code> as an inline that
+        builds a one-segment <code>XFER_KERNEL</code> descriptor on the
+        stack.</li>
+    <li>ramfs's inner loop changes one line: <code>memcpy(buf + tot, block +
+        off, n)</code> becomes <code>xfer_fill(x, block + off, n)</code>.
+        Vectored I/O becomes atomic under the inode lock for free.</li>
+    <li>Ring buffers (pipes, tty) get a pair of helpers that move bytes between
+        the ring's one or two contiguous spans and a descriptor.</li>
+    <li>Code that wants a linear kernel buffer (sysfs <code>store()</code>, the
+        terminal writer) drains into the buffer it already owns.</li>
+    <li><code>io_copybuf</code> goes away; <code>args_copybuf</code> stays.</li>
+</ul>
+
+<h3>The rule that makes it safe</h3>
+<div class="note">
+<p><b>A user copy never sleeps and never enters a filesystem.</b> It may be
+performed under any sleeping lock (a kmutex, an rwlock), never with preemption
+or interrupts disabled.</p>
+</div>
+<p>
+The first half is already true (<span class="id">F-A5</span>); P1 turns it from
+an accident of ordering in <code>handle_fault()</code> into a documented
+invariant with a test. It rules out the classic deadlock where a filesystem,
+holding file A's lock, faults on a buffer that is a mapping of file B while
+another task does the reverse.
+</p>
+<p>
+What remains is the legitimate buffer in a not-yet-present page of a file
+mapping. The fixup tells the two cases apart (bad address: <code>-EFAULT</code>;
+valid mapping, page absent: <code>XFER_FAULT_IN</code> plus the address), the
+filesystem sees a short count and returns, and the VFS, now holding no lock,
+brings the page in and calls again for the remainder:
+</p>
+<pre><code>for (;;) {
+
+    rc = fops-&gt;read(h, x, pos);
+
+    if (x-&gt;err != XFER_FAULT_IN)
+        break;
+
+    /* No lock is held here: this may sleep once faults can */
+    if (!user_fault_in(x-&gt;fault_va, true))
+        return done ? done : -EFAULT;
+
+    x-&gt;err = 0;
+}</code></pre>
+<p>
+<code>user_fault_in()</code> does not take a fault. It looks the address up in
+the process's mappings and calls that mapping's fault handler as an ordinary
+function, so the kernel still never services a kernel-mode fault on a user
+page, as today. The common case pays nothing for this: no pre-walk of the
+buffer, no pinning, one lock acquisition. Atomicity is preserved except across a real fault in the
+middle of a transfer. Streams (pipes, ttys) simply return the short count.
+</p>
+
+<h3>Cost and gain</h3>
+<ul>
+    <li>Hot path: one indirect call fewer than today's
+        &ldquo;<code>copy_from_user</code> then <code>memcpy</code>&rdquo;, and
+        half the bytes moved.</li>
+    <li>Memory: 12&nbsp;KB less per user task (<span class="id">F-A3</span>).</li>
+    <li>Throughput: one syscall per <code>read()</code> instead of one per
+        12&nbsp;KB (<span class="id">F-A2</span>).</li>
+    <li>Blast radius: 11 files define a <code>struct file_ops</code>, 30
+        read/write entry points between them. Mechanical, and each can be
+        converted and tested on its own if the old signature is kept behind a
+        temporary adapter for the duration of the series.</li>
+</ul>
+<p>
+One decision is left to you: whether the VFS should cap the bytes handed to a
+filesystem in one call, to bound how long an inode lock is held by a huge
+transfer (<span class="id">Q8</span>).
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="p2">11. <span class="id">P2</span> Shared open-file object</h2>
+
+<p>
+Keep the name and the &ldquo;fixed-size struct with a common prefix&rdquo;
+idiom; change who owns what.
+</p>
+
+<div class="cols">
+<div>
+<h4>Today</h4>
+<pre><code>pi-&gt;handles[fd] -&gt; fs_handle   (1:1)
+
+fs_handle:
+    pi, fs, fops
+    fl_flags, fd_flags
+    spec_flags, lf
+    pos</code></pre>
+</div>
+<div>
+<h4>Proposed</h4>
+<pre><code>pi-&gt;fds[fd] = { fs_handle h; u8 fd_flags; }
+
+fs_handle (ref-counted, shared):
+    inode, fops
+    fl_flags, spec_flags
+    pos, pos_lock</code></pre>
+</div>
+</div>
+
+<ul>
+    <li><code>dup()</code> and <code>fork()</code> retain the handle: no
+        allocation, cannot fail, and <code>fork()</code> gets cheaper by one
+        allocation and copy per open descriptor.</li>
+    <li>The offset and status flags are shared, as POSIX requires
+        (<span class="id">D-1</span>).</li>
+    <li>A syscall retains the handle for its duration, which closes the
+        thread-safety TODO in <code>get_fs_handle()</code>.</li>
+    <li>Mappings stop depending on the descriptor: <code>fork()</code> no
+        longer has to re-point them at a copied handle. Making them survive
+        <code>close()</code> is done once, properly, when their backing object
+        becomes the inode (<a href="#p10">P10</a>).</li>
+    <li><code>on_dup_cb</code> and the per-descriptor counting in pipes and
+        devfs go away; a filesystem's <code>release</code> runs once, when the
+        last reference drops. That is also the granularity a stateful network
+        filesystem needs.</li>
+    <li><code>hb-&gt;pi</code> goes away: a shared handle has no single owning
+        process. The few users that read it take the current process.</li>
+    <li><code>pos_lock</code> is taken only by calls that use the implicit
+        position on a seekable file, so two processes sharing a handle after
+        <code>fork()</code> cannot interleave an update of it.
+        <code>pread</code>/<code>pwrite</code>, pipes and ttys do not touch
+        it.</li>
+</ul>
+<p>
+The tty's per-handle read buffer becomes shared between a parent and its
+children. That matches a real terminal and is, if anything, more correct, but
+it is the one behavioural change worth a deliberate test.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="p3">12. <span class="id">P3</span> A VFS-owned inode</h2>
+
+<p>
+Give <code>vfs_inode_ptr_t</code> a type. Filesystems embed it at the start of
+their own inode, the way handles embed <code>FS_HANDLE_BASE_FIELDS</code>.
+</p>
+
+<pre><code>struct vfs_inode {
+
+    REF_COUNTED_OBJECT;             /* handles, cwd, mounts, mappings, lookups */
+
+    struct mnt_fs *fs;
+    tilck_ino_t ino;
+    enum vfs_entry_type type;
+    u32 flags;                      /* VI_MOUNTPOINT, VI_DEAD, VI_DIRTY, ... */
+
+    struct rwlock_wp lock;          /* THE per-file lock (P4) */
+    offt size;
+
+    struct list mappings;           /* user mappings of this file */
+    struct vfs_page *pages_root;    /* cached pages (P5); ramfs: the data */
+
+    u16 writers;                    /* open for writing   } replaces the   */
+    u16 exec_users;                 /* being executed     } locked_file tree */
+    struct vfs_lock_state *locks;   /* advisory locks, allocated on first use */
+
+    struct mnt_fs *mounted_here;    /* valid if VI_MOUNTPOINT */
+};</code></pre>
+
+<ul>
+    <li><b>ramfs</b> already has every one of these fields in
+        <code>struct ramfs_inode</code> under other names (ref-count, rwlock,
+        <code>mappings_list</code>, <code>blocks_tree_root</code>,
+        <code>fsize</code>): the memory cost there is the two counters and two
+        pointers.</li>
+    <li><b>Identity for disk filesystems.</b> A small helper,
+        <code>vfs_inode_get(fs, ino)</code>, finds or creates the in-memory
+        inode in a per-mount AVL tree (<code>bintree</code> is already in the
+        kernel). ramfs does not use it: its directory entries point at inodes
+        directly.</li>
+    <li><b>Lifetime.</b> When the last reference drops the filesystem's
+        <code>inactive()</code> runs: free the storage if the link count is
+        zero, otherwise keep or drop the in-memory copy. A bound on unreferenced
+        cached inodes (<code>KRN_VFS_INODE_CACHE</code>, possibly zero) keeps
+        the 3&nbsp;MB target honest.</li>
+    <li><b>Mount points</b> become a flag test on the inode just looked up.
+        <code>mp_mutex</code> leaves the lookup path entirely
+        (<span class="id">F-B2</span>, <span class="id">F-C5</span>).</li>
+    <li><b>Deny-write</b> becomes two counters checked under the inode lock:
+        no allocation, no tree, no <code>ENOMEM</code>, no
+        <code>VFS_SPFL_NO_LF</code>, and <span class="id">D-9</span> cannot be
+        written.</li>
+    <li><b>No name cache.</b> Lookups keep calling the filesystem. With a block
+        cache underneath, a repeated FAT lookup touches cached blocks. A name
+        cache is an optimization that can be added later behind an option
+        without changing any interface.</li>
+</ul>
+
+<h3>Operations take an inode, or a directory and a name</h3>
+<p>
+This removes <code>dir_entry</code> from what crosses the VFS boundary
+(<span class="id">F-B3</span>) and lets every lookup fail properly
+(<span class="id">F-B4</span>). A sketch, to show the shape rather than to fix
+signatures:
+</p>
+<pre><code>struct fs_ops {
+
+    /* Namespace. `dir` is locked by the VFS: shared for lookup, else excl. */
+    int (*lookup) (struct vfs_inode *dir, const char *name, int len,
+                   struct vfs_inode **out);         /* retained, or -ENOENT */
+    int (*create) (struct vfs_inode *dir, const char *name, mode_t mode,
+                   struct vfs_inode **out);
+    int (*mkdir)  (struct vfs_inode *dir, const char *name, mode_t mode);
+    int (*symlink)(struct vfs_inode *dir, const char *name, const char *tgt);
+    int (*link)   (struct vfs_inode *dir, const char *name, struct vfs_inode *);
+    int (*unlink) (struct vfs_inode *dir, const char *name, struct vfs_inode *);
+    int (*rmdir)  (struct vfs_inode *dir, const char *name, struct vfs_inode *);
+    int (*rename) (struct vfs_rename_args *);
+
+    /* Inode. `i` is locked by the VFS. */
+    int (*stat)    (struct vfs_inode *i, struct k_stat64 *);
+    int (*setattr) (struct vfs_inode *i, const struct vfs_attr_change *);
+    int (*readlink)(struct vfs_inode *i, char *buf);
+    int (*open)    (struct vfs_inode *i, fs_handle h, int flags);
+    int (*release) (fs_handle h);                 /* last ref to the handle */
+    void (*inactive)(struct vfs_inode *i);        /* last ref to the inode  */
+
+    /* Data, for filesystems that use the generic page cache (P5) */
+    int (*read_page) (struct vfs_inode *i, struct vfs_page *pg);
+    int (*write_page)(struct vfs_inode *i, struct vfs_page *pg);
+
+    /* Optional */
+    int (*lock)(struct vfs_inode *i, struct vfs_lock_req *);     /* P9 */
+    int (*sync)(struct mnt_fs *fs);
+};</code></pre>
+<p>
+<code>setattr</code> folds <code>chmod</code>, <code>futimens</code> and
+<code>truncate</code>: one entry point, one place for the checks that today
+differ between the path and descriptor variants
+(<span class="id">F-B5</span>). The VFS, not each filesystem, enforces the
+rules of <code>rename()</code> that are the same everywhere: same inode is a
+no-op, a directory cannot move under itself, the types of source and victim
+must agree, different mounts give <code>EXDEV</code>.
+</p>
+<p>
+With a starting directory being just an inode, <code>openat()</code> and the
+other <code>*at()</code> calls with a real directory descriptor, and
+<code>fchdir()</code>, stop being special.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="p4">13. <span class="id">P4</span> Locking model</h2>
+
+<div class="note">
+<p><b>Recommendation:</b> one model for every filesystem. The VFS owns and
+takes the per-inode lock; the per-mount lock functions leave
+<code>fs_ops</code>. A filesystem is free to keep a private lock for its own
+global structures (ramfs's inode counter, FAT's allocation table).</p>
+</div>
+
+<h3>Why not keep the big lock as an option for in-memory filesystems</h3>
+<p>
+It would be two models to reason about, test and keep deadlock-free at mount
+crossings, to save very little. Per-directory locking costs one uncontended
+lock and unlock per path component; today's resolution already pays one
+<code>mp_mutex</code> lock and unlock plus a 16-entry scan per component, which
+P3 removes. The net cost for ramfs is roughly zero, and ramfs already has an
+rwlock in every inode.
+</p>
+
+<h3>Rules</h3>
+<ol>
+    <li><b>Lookup holds one inode lock at a time.</b> Lock the directory
+        shared, look the name up, get the child retained, unlock the directory,
+        continue from the child. Because locks never overlap, <code>..</code>
+        and mount crossings need no ordering rule, exactly as the per-mount
+        hand-over works today.</li>
+    <li><b>A directory removed while someone holds a reference</b> is marked
+        <code>VI_DEAD</code>; lookups and creations in it fail with
+        <code>ENOENT</code>.</li>
+    <li><b>Changing a directory</b> takes the parent exclusively and repeats
+        the final lookup under that lock, so &ldquo;does the name exist&rdquo;
+        and &ldquo;insert it&rdquo; are one critical section.
+        <code>open()</code> without <code>O_CREAT</code> takes the parent
+        shared: read-only opens stop serializing
+        (<span class="id">F-C1</span>).</li>
+    <li><b>Two locks at once</b> only as parent then child
+        (<code>unlink</code>, <code>rmdir</code>, <code>open(O_TRUNC)</code>).</li>
+    <li><b>Rename</b> takes a per-mount rename mutex when the two parents
+        differ, checks ancestry by walking up under it, then locks the two
+        parents in address order, then the source and the victim in address
+        order. The lookups of both names are repeated under those locks, which
+        closes <span class="id">F-C3</span>.</li>
+    <li><b>Data.</b> Read takes the inode lock shared; write, truncate and
+        attribute changes take it exclusively. <code>mmap</code> and the fault
+        path take it too (<span class="id">F-C2</span>): shared to map existing
+        pages, exclusive to add one. This is what requires a preemptible
+        user-fault path (<span class="id">F-D4</span>) and, above the inode
+        lock, the per-address-space lock of <a href="#p10">P10</a>.</li>
+    <li><b>No lock is held across I/O except the lock of the inode the I/O is
+        for.</b> Order below the inode lock: page (I/O in progress), then the
+        block device's queue (interrupts off, constant time).</li>
+    <li><b>User memory</b> may be touched under an inode lock (P1's rule),
+        never under a preemption-off region.</li>
+    <li><b>The process lock</b> protects the descriptor table only and is never
+        held across a filesystem call (<span class="id">F-C7</span>).</li>
+</ol>
+
+<div class="tbl"><table>
+<tr><th>Operation</th><th>Today</th><th>Proposed</th></tr>
+<tr><td><code>stat</code>, <code>readlink</code></td>
+    <td>mount shared, whole walk</td>
+    <td>each directory shared, one at a time</td></tr>
+<tr><td><code>open</code> existing file</td>
+    <td>mount <b>exclusive</b>, whole walk</td>
+    <td>each directory shared, one at a time</td></tr>
+<tr><td><code>open(O_CREAT)</code>, <code>mkdir</code>, <code>unlink</code></td>
+    <td>mount exclusive, whole walk</td>
+    <td>walk shared; parent exclusive for the last step</td></tr>
+<tr><td><code>rename</code></td>
+    <td>mount shared, unlock, mount exclusive</td>
+    <td>rename mutex if cross-directory; both parents exclusive</td></tr>
+<tr><td><code>read</code> / <code>write</code></td>
+    <td>ramfs private lock</td>
+    <td>inode lock, shared / exclusive</td></tr>
+<tr><td>page fault on a file mapping</td>
+    <td>preemption off, no lock</td>
+    <td>inode lock</td></tr>
+</table></div>
+
+<h3>Blocking, signals and time bounds</h3>
+<p>
+Lock waits stay uninterruptible; what bounds them is that nothing holds a lock
+across an unbounded wait. Disk requests complete or fail in bounded time. A
+network filesystem must give every request a timeout and fail with an error
+when it expires (&ldquo;soft&rdquo; semantics only), which fits Tilck's stance on
+determinism better than retrying forever. Waits for I/O completion, as opposed
+to waits for locks, can be made killable.
+</p>
+
+<h3>Real time</h3>
+<p>
+kmutex and rwlock have no priority inheritance. Given the roadmap's restricted
+syscall set for RT tasks, the requirement on this stack is narrower: no
+unbounded preemption-off region (<span class="id">F-C6</span> must be fixed by
+doing the unmapping under the inode lock with preemption on), and block-driver
+interrupt handlers that do constant work. If RT tasks are ever allowed file
+I/O, inode locks become part of the audit and inheritance becomes a question
+then.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="p5">14. <span class="id">P5</span> Page cache</h2>
+
+<p>
+ramfs already contains a page cache: an AVL tree of page-sized blocks per
+inode, with read, write, hole, truncate, <code>mmap</code> and fault logic on
+top (<code>rw_ops.c.h</code>, <code>mmap.c.h</code>, <code>blocks.c.h</code>,
+680 lines). The proposal is to lift that into the VFS and let ramfs be
+its simplest client: a cache whose pages have no backing store, are never
+dirty and never evicted.
+</p>
+
+<pre><code>struct vfs_page {
+
+    struct bintree_node node;     /* in inode-&gt;pages_root, keyed by offset */
+    offt offset;                  /* page-aligned */
+    void *vaddr;                  /* kernel address of the page frame */
+    u16 flags;                    /* PG_UPTODATE, PG_DIRTY, PG_IO, PG_DIRECT */
+    struct list_node lru_node;    /* clean, unmapped: evictable */
+};</code></pre>
+
+<ul>
+    <li>Generic read, write, truncate, <code>mmap</code>, unmap and fault are
+        written once. A disk filesystem supplies <code>read_page</code> and
+        <code>write_page</code> and gets <code>mmap</code>, shared text pages
+        across processes and <code>pread</code> without further code.</li>
+    <li><b>Bounded.</b> A hard cap on pages owned by disk-backed inodes
+        (<code>KRN_PAGE_CACHE_MAX</code>), so the cache can never eat memory an
+        RT task pre-allocated. Clean unmapped pages are evicted
+        least-recently-used first. With no block device configured the cap is
+        irrelevant and the code is ramfs's, as now.</li>
+    <li><b>Writeback</b> by a worker thread (<code>wth</code>) for dirty pages,
+        plus <code>fsync()</code>/<code>sync()</code> doing it synchronously.
+        The policy is a decision for you (<span class="id">Q4</span>).</li>
+    <li><b><code>MAP_PRIVATE</code> on files</b> becomes a small step: map the
+        cached page read-only with the copy-on-write bit that
+        <code>fork()</code> already uses. It is the prerequisite for a dynamic
+        loader and worth deciding on now even if built later.</li>
+    <li><b>Populate at <code>mmap()</code> time or on fault</b>: both
+        filesystems populate eagerly today. For disk files that is
+        deterministic but reads the whole range up front; on-demand needs a
+        fault path that can sleep (<span class="id">F-D4</span>,
+        <span class="id">Q3</span>).</li>
+    <li>Read-ahead is left out until measurements ask for it.</li>
+</ul>
+
+<!-- ====================================================================== -->
+<h2 id="p6">15. <span class="id">P6</span> Block layer</h2>
+
+<pre><code>struct blkdev {
+
+    REF_COUNTED_OBJECT;
+
+    const struct blk_ops *ops;
+    u32 block_shift;              /* 9 for 512-byte blocks */
+    u64 block_count;
+    u32 flags;                    /* BLK_RO, BLK_DIRECT, BLK_REMOVABLE */
+
+    struct blkdev *parent;        /* partition: remap and bounds-check */
+    u64 start;
+
+    struct vfs_inode *inode;      /* the device's own cached pages */
+    struct list queue;            /* pending requests */
+    void *drv;
+};
+
+struct blk_req {
+
+    struct list_node node;
+    u64 lba;
+    u32 count;                    /* blocks */
+    void *buf;                    /* kernel address, physically contiguous */
+    u8 op;                        /* BLK_READ, BLK_WRITE, BLK_FLUSH */
+    int status;
+    void (*done)(struct blk_req *);    /* or NULL: wake the waiter */
+    struct task *waiter;
+};
+
+struct blk_ops {
+
+    /* Start or queue the request. Must not sleep. */
+    int (*submit)(struct blkdev *d, struct blk_req *r);
+
+    /* Optional: the storage is memory; give me its address. */
+    int (*direct)(struct blkdev *d, u64 lba, u32 count, void **vaddr);
+};</code></pre>
+
+<ul>
+    <li><b>Asynchronous from the start, synchronous for callers.</b>
+        <code>blk_rw_sync()</code> submits and sleeps until completion. Drivers
+        that cannot be asynchronous (the memory disk) complete inside
+        <code>submit</code>. Read-ahead and writeback will need the
+        asynchronous form, and retrofitting it is expensive.</li>
+    <li><b>Completion</b> in the interrupt handler does constant work: mark the
+        request, wake the waiter or queue the callback on a worker thread.</li>
+    <li><b>FIFO queue, no elevator.</b> The devices in scope have no seek
+        time, and FIFO is the predictable choice.</li>
+    <li><b>Partitions</b> are block devices with a parent and an offset. MBR
+        first.</li>
+    <li><b>Device nodes</b> appear in devfs as <code>VFS_BLOCK_DEV</code>;
+        reading <code>/dev/vda</code> goes through the device inode's
+        pages.</li>
+    <li><b>One cache, not two.</b> Filesystem metadata (the FAT, directories,
+        bitmaps) is reached through the <em>device's</em> inode in the page
+        cache: <code>bc_get(dev, block)</code> pins a cached page and returns a
+        pointer into it; <code>bc_put()</code> unpins. File data is cached under
+        the <em>file's</em> inode and read straight from the device, so nothing
+        is cached twice and there is one eviction policy.</li>
+</ul>
+
+<h3>Direct access is what keeps the ramdisk free</h3>
+<p>
+When a device implements <code>direct</code>, the cache does not allocate and
+copy: it <em>adopts</em> the device's own page frame (<code>PG_DIRECT</code>,
+never evicted, never freed). For the boot ramdisk that reproduces today's
+behaviour exactly: <code>read()</code> copies once from the ramdisk to the
+user, <code>mmap()</code> maps the ramdisk's pages, exec shares text with no
+extra RAM, and mounting does no I/O. The condition is the one
+<code>fat_ramdisk_prepare_for_mmap()</code> already enforces, that clusters are
+page-aligned, and <code>fathack</code> already guarantees it for images the
+build produces; otherwise the cache falls back to copying. The same operation
+serves memory-mapped flash later.
+</p>
+
+<h3>Drivers, in order</h3>
+<ol>
+    <li><b>memdisk</b>: the initrd as a block device; a few dozen lines.</li>
+    <li><b>virtio-blk</b>: works on QEMU for both i386 and riscv64, so the
+        whole stack, including real asynchronous completion and write support,
+        runs in CI with a second disk image.</li>
+    <li>A board driver (SD/MMC on the LicheeRV Nano, or whatever the first
+        hardware target is) once the stack is proven
+        (<span class="id">Q5</span>).</li>
+</ol>
+
+<!-- ====================================================================== -->
+<h2 id="p7">16. <span class="id">P7</span> FAT32 on a block device</h2>
+
+<p>
+One FAT implementation, parameterized by how sectors are reached, instead of a
+memory-image library for the bootloaders and a second driver for the kernel.
+</p>
+
+<pre><code>struct fat_io {
+
+    /* Pointer to `count` sectors starting at `sector`, valid until release */
+    void *(*acquire)(void *ctx, u32 sector, u32 count, bool for_write);
+    void  (*release)(void *ctx, void *ptr, bool dirty);
+};
+
+struct fat_vol {                  /* the BPB, parsed once */
+
+    enum fat_type type;
+    u32 sec_size, clu_size;
+    u32 fat_start, fat_size, first_data_sec;
+    u32 root_cluster, root_sec, root_entries;
+    u32 cluster_count;
+
+    const struct fat_io *io;
+    void *io_ctx;
+};
+
+struct fat_dir_cursor {           /* resumable directory iteration */
+
+    u32 cluster;
+    u32 index;
+    struct fat_walk_long_name_ctx lname;
+};</code></pre>
+
+<ul>
+    <li><b>Two back ends.</b> Memory image: <code>acquire</code> is
+        <code>base + sector * size</code> and <code>release</code> is empty;
+        both inline, so the bootloaders and <code>fathack</code> pay nothing.
+        Block device: <code>acquire</code> is <code>bc_get()</code> and
+        <code>release</code> is <code>bc_put()</code>.</li>
+    <li><b>Entries are copied out</b> (32 bytes) rather than pointed at. An
+        entry's identity becomes its location (directory start cluster and
+        index), which is also what is needed to update it on write.</li>
+    <li><b>Cursors</b> make <code>getdents()</code> linear and let
+        <code>VFS_FS_RQ_DE_SKIP</code> be deleted.</li>
+    <li><b>The inode</b> holds the first cluster, the entry location, and a
+        hint (last file-cluster index and its disk cluster) so that sequential
+        reads stay constant time per cluster, backward seeks do not rewind
+        from the start, and <code>pread()</code> works.</li>
+    <li><b>Order of work:</b> first move all four users to the new interface
+        with the memory back end only, with identical behaviour and the
+        existing unit tests as the proof; then add the block back end; then
+        mount the initrd through memdisk and compare boot time before and
+        after; write support last.</li>
+    <li><b>Write support</b> is its own phase: allocation with a next-free
+        hint, creating short and long entries, extending and truncating
+        chains, both FAT copies, timestamps, and a decision on ordering and
+        flushing for power-loss behaviour (<span class="id">Q4</span>).</li>
+</ul>
+
+<!-- ====================================================================== -->
+<h2 id="p8">17. <span class="id">P8</span> Mounting</h2>
+<ul>
+    <li>A registry of filesystem types: a name, <code>mount(dev, options,
+        flags)</code> and <code>umount()</code>. ramfs, devfs, sysfs and FAT
+        register; boot code asks the registry instead of calling
+        <code>fat_mount_ramdisk()</code>.</li>
+    <li><code>sys_mount()</code>, <code>sys_umount()</code> and
+        <code>mp_remove()</code>: the mount's reference count already says
+        whether it is busy. Unmount syncs, drops cached inodes, releases the
+        device. ramfs needs a real destroy.</li>
+    <li>The mount table stays as a list for enumeration; lookups use the
+        inode flag (P3).</li>
+    <li><code>statfs()</code>, currently a stub, becomes one call into the
+        filesystem.</li>
+    <li>What the root filesystem is in a disk-booted system is open
+        (<span class="id">Q9</span>).</li>
+</ul>
+
+<!-- ====================================================================== -->
+<h2 id="p9">18. <span class="id">P9</span> File locks and network filesystems</h2>
+
+<h3>Advisory locks</h3>
+<p>
+<code>struct vfs_lock_state</code> hangs off the inode, allocated the first time
+a file is locked: a list of byte-range locks owned by a process
+(<code>fcntl</code>) and whole-file locks owned by an open file
+(<code>flock</code>), plus a condition variable for blocking requests. If the
+filesystem defines <code>fs_ops.lock</code>, the VFS asks it first and records
+the result locally; that is the general form of today's
+<code>exlock_noblk</code>, which can then be removed. Until this exists,
+<code>F_SETLK</code> should fail with <code>ENOLCK</code> rather than succeed
+(<span class="id">D-10</span>).
+</p>
+
+<h3>What a network filesystem needs from the VFS</h3>
+<div class="tbl"><table>
+<tr><th>Requirement</th><th>Provided by</th></tr>
+<tr><td>No lock held across a filesystem call except on the inodes it operates on</td><td>P4</td></tr>
+<tr><td>Every operation may sleep and may fail, lookup and close included</td><td>P3 (<span class="id">F-B4</span>)</td></tr>
+<tr><td>Open and release called once per open file, not per descriptor</td><td>P2</td></tr>
+<tr><td>One in-memory inode per remote file; a way to mark it dead (stale)</td><td>P3</td></tr>
+<tr><td>Shared/exclusive, byte-range, blocking lock requests with an owner</td><td>this section</td></tr>
+<tr><td>Cached data with writeback and errors reported at <code>fsync</code>/<code>close</code></td><td>P5</td></tr>
+<tr><td>Bounded waits: per-request timeout, killable I/O waits</td><td>P4; <code>kcond_wait()</code> already takes a timeout</td></tr>
+<tr><td>Nothing to invalidate in a name cache</td><td>there is none, by design</td></tr>
+<tr><td>A transport</td><td>out of scope: <code>kernel/net/net.c</code> is a stub and <code>modules/e1000</code> a driver without a stack</td></tr>
+</table></div>
+<p>
+The same list is what FUSE would need, since a FUSE operation is a blocking
+request to a user-space server. NFSv3 can run over UDP, which matches the
+README's &ldquo;UDP + IP first&rdquo;. Nothing here should be built
+<em>for</em> NFS now; the point is that after P2&ndash;P5 the VFS no longer
+stands in its way.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="p10">19. <span class="id">P10</span> The process address-space map: where it stands, what is missing</h2>
+
+<p>
+The work you remember is in the tree. It landed as four commits on 2026-05-30
+and stopped after its first step. The goal you describe, every region of a
+process's address space tracked, with its backing file and its permissions, is
+half reached: the <em>list is complete</em>, the <em>information in each entry
+is not</em>, and nothing but the fault handler and <code>munmap()</code> reads
+it yet.
+</p>
+
+<h3>What was done</h3>
+<div class="tbl"><table>
+<tr><th>Commit</th><th>What it did</th></tr>
+<tr><td><code>7c7f9832e</code></td>
+    <td>Preparation: <code>mappings_info</code> tolerates a missing
+        <code>mmap_heap</code>.</td></tr>
+<tr><td><code>37f665b45</code></td>
+    <td><b>The optional presence is gone.</b> Every user process owns a
+        <code>struct mappings_info</code> (<code>pi-&gt;mi</code>) for its whole
+        life. Only the heavier <code>mmap_heap</code> allocator stays lazy
+        (created on the first <code>mmap()</code>), so process creation and boot
+        cost nothing extra. <code>process_get_user_mapping()</code> asserts
+        <code>pi-&gt;mi</code> instead of testing it.</td></tr>
+<tr><td><code>dfd9005dd</code></td>
+    <td><code>enum user_mapping_type</code> and a <code>type</code> field;
+        teardown dispatches on it (regions from <code>mmap()</code> go back
+        through the heap, base regions are dropped struct-only).</td></tr>
+<tr><td><code>9a7357bd4</code></td>
+    <td><b>Base regions are recorded.</b> The ELF loader adds one entry per
+        <code>PT_LOAD</code> segment (<code>PROG</code>, permissions taken from
+        <code>p_flags</code>), one for the stack, one for the
+        <code>brk</code> heap (its length follows <code>pi-&gt;brk</code>), one
+        for the vdso-like page. <code>fork()</code> copies them. The i386 and
+        riscv fault handlers call the filesystem only when the entry has a
+        handle. The commit message names the next step: &ldquo;a per-mapping
+        backing object exposing get_page/put_page&rdquo;. It was never
+        started.</td></tr>
+</table></div>
+
+<p>So today, for any user address, <code>process_get_user_mapping()</code>
+answers with one of:</p>
+<pre><code>struct user_mapping {
+
+    struct list_node pi_node;       /* in the process's list (unsorted) */
+    struct list_node inode_node;    /* in the ramfs inode's list, if any */
+    struct process *pi;
+
+    fs_handle h;                    /* the fd's handle, or NULL */
+    size_t len;
+    size_t off;
+    ulong vaddr;
+
+    int prot;                       /* PROT_*, recorded */
+    enum user_mapping_type type;    /* MMAP, PROG, STACK, HEAP, VDSO */
+};</code></pre>
+
+<h3>What is missing</h3>
+
+<h4><span class="id">F-M1</span> The backing object is a descriptor's handle, and program segments have none</h4>
+<p>
+<code>h</code> is the per-descriptor handle (<span class="id">F-B1</span>), so
+the mapping dies when the descriptor is closed and has to be re-pointed on
+<code>fork()</code>. Worse for the goal of &ldquo;know the file it belongs
+to&rdquo;: a <code>PROG</code> entry has <code>h == NULL</code> even when its
+pages are the file's own. The loader maps text through a temporary
+<code>struct user_mapping</code> on its stack with
+<code>VFS_MM_DONT_REGISTER</code> (<code>elf.c:212-223</code>) and closes the
+file when it is done; what links the process to its executable afterwards is
+only the deny-write object in <code>pi-&gt;elf</code>. The map cannot say which
+file a text page comes from, and the file cannot enumerate the processes
+running it.
+</p>
+
+<h4><span class="id">F-M2</span> Permissions are recorded but are not what the page tables say</h4>
+<ul>
+    <li>Segments the loader reads into memory are mapped
+        <code>PAGING_FL_RWUS</code> whatever <code>p_flags</code> says
+        (<code>elf.c:79</code>): a segment recorded as read+execute is
+        writable.</li>
+    <li><code>ramfs_mmap()</code> decides writability from the handle's open
+        mode (<code>O_RDWR</code>), not from the mapping's <code>prot</code>:
+        <code>mmap(PROT_READ)</code> on a read-write descriptor yields writable
+        pages.</li>
+    <li><code>PROT_EXEC</code> is stored and never used.
+        <code>mprotect()</code> is a stub.</li>
+    <li>The only code that acts on <code>prot</code> is the fault handler, to
+        decide whether to call the filesystem.</li>
+</ul>
+
+<h4><span class="id">F-M3</span> No flags: shared or private, populated, locked</h4>
+<p>
+Whether a region is shared or copy-on-write is encoded per page-table entry
+(<code>PAGING_FL_SHARED</code>), not per mapping. There is nowhere to record
+&ldquo;this region must be fully populated and stay so&rdquo;, which is what the
+real-time roadmap's admission step needs (prerequisite 5: walk the task's
+address space, pre-fault every page, refuse if it does not fit). That walk is
+the first real consumer a complete map would have.
+</p>
+
+<h4><span class="id">F-M4</span> An unsorted list, and range operations that assume one mapping</h4>
+<ul>
+    <li>Lookup is a linear scan; the only overlap check is one
+        <code>ASSERT</code> on a new region's first byte.</li>
+    <li><code>munmap_int()</code> handles a range inside a single mapping. A
+        range that starts in one mapping and runs past its end makes
+        <code>um-&gt;len -= actual_len</code> wrap
+        (<span class="id">D-13</span>).</li>
+    <li>After a full unmap it frees the entry and then reads
+        <code>um-&gt;h</code> from it (<span class="id">D-12</span>).</li>
+    <li><code>munmap()</code> is refused outside the mmap area, an address
+        hint or <code>MAP_FIXED</code> is refused, <code>mremap()</code> is a
+        stub.</li>
+</ul>
+
+<h4><span class="id">F-M5</span> Two owners of the mmap area</h4>
+<p>
+Addresses in the mmap area are handed out by a per-process kmalloc heap
+(<code>mmap_heap</code>, duplicated on every <code>fork()</code> with
+<code>kmalloc_heap_dup()</code>) while the mapping list describes the same
+ranges a second time. They are kept in step by hand
+(<code>KFREE_FL_NO_ACTUAL_FREE</code>, <code>VFS_MM_DONT_MMAP</code>). Base
+regions are outside the heap altogether.
+</p>
+
+<h4><span class="id">F-M6</span> Protected by <code>disable_preemption()</code></h4>
+<p>
+Every function that touches the list asserts preemption is off. That is what
+forces the fault handler to be non-preemptible
+(<span class="id">F-D4</span>) and it is one more instance of
+<span class="id">F-C6</span>.
+</p>
+
+<h4><span class="id">F-M7</span> Nobody can look at it</h4>
+<p>
+No sysfs file, debug-panel screen or tracer view lists a process's mappings.
+<code>user_out_of_range()</code> still validates a user pointer only against
+<code>BASE_VA</code>. The x86_64 fault handler is
+<code>NOT_IMPLEMENTED()</code>.
+</p>
+
+<h3>Completing it</h3>
+<pre><code>struct user_mapping {
+
+    struct bintree_node node;       /* in as-&gt;tree, keyed by vaddr */
+    struct list_node obj_node;      /* in the backing inode's `mappings` */
+    struct mappings_info *as;       /* the address space (shared by vfork) */
+
+    ulong vaddr;
+    size_t len;
+
+    struct vfs_inode *inode;        /* backing object, retained; NULL = anon */
+    offt off;
+
+    u8 prot;                        /* PROT_*: what the page tables allow now */
+    u8 max_prot;                    /* what mprotect() may raise it to */
+    u16 flags;                      /* UM_SHARED, UM_COW, UM_POPULATED,
+                                       UM_LOCKED, UM_KERNEL (vdso) */
+    enum user_mapping_type type;
+};</code></pre>
+
+<ul>
+    <li><b>The backing object is the inode</b> (<a href="#p3">P3</a>), and the
+        page cache (<a href="#p5">P5</a>) is the &ldquo;get_page/put_page&rdquo;
+        provider the May commit was heading for. One object answers both
+        plans. A mapping retains its inode, so it survives
+        <code>close()</code>, needs no fix-up on <code>fork()</code>, and
+        &ldquo;which file&rdquo; is always known. Device mappings
+        (<code>/dev/fb0</code>) reference the device node's inode and keep
+        their own <code>mmap</code>.</li>
+    <li><b>Program segments point at the executable's inode.</b> The
+        &ldquo;being executed&rdquo; count of P3 is then held by those
+        mappings, <code>pi-&gt;elf</code> and its lock object go away, and text
+        shared between processes is visible as such.</li>
+    <li><b><code>prot</code> becomes the single source of truth.</b> One
+        function turns <code>(prot, flags)</code> into page-table flags; the
+        loader, <code>mmap</code>, the fault handler and a real
+        <code>mprotect()</code> all call it. <code>max_prot</code> comes from
+        the open mode. Execute permission is applied where the hardware has it
+        (riscv64, x86_64) and recorded elsewhere.</li>
+    <li><b>A tree keyed by address</b> (<code>bintree</code>): logarithmic
+        lookup, no overlaps by construction, and gap search, which lets the
+        map itself allocate addresses (<span class="id">Q11</span>).</li>
+    <li><b>Range operations written once</b>: split the mappings at the two
+        boundaries, then apply the operation to each whole mapping in between.
+        <code>munmap</code>, <code>mprotect</code> and later
+        <code>mremap</code> share it.</li>
+    <li><b>An address-space lock</b> in <code>mappings_info</code>: shared for
+        faults and lookups, exclusive for <code>mmap</code>,
+        <code>munmap</code>, <code>brk</code>, <code>mprotect</code>. It
+        replaces <code>disable_preemption()</code> here, is the precondition
+        for a preemptible fault path, and is what user threads will need.
+        Order: address space, then inode.</li>
+    <li><b>Observability</b>: one sysfs file or debug-panel screen per process
+        listing address range, permissions, flags, type, device and inode
+        number, offset. Cheap, and it turns every later change to this code
+        into something that can be looked at and tested.</li>
+</ul>
+
+<h3>What can be done now and what waits</h3>
+<div class="tbl"><table>
+<tr><th>Step</th><th>Depends on</th></tr>
+<tr><td>Fix <span class="id">D-12</span> and <span class="id">D-13</span>.</td><td>nothing</td></tr>
+<tr><td>Tree instead of list; range-correct <code>munmap</code>.</td><td>nothing</td></tr>
+<tr><td>Flags; <code>prot</code> as the source of page-table flags;
+        <code>mprotect()</code>.</td><td>nothing</td></tr>
+<tr><td>The listing in sysfs or the debug panel.</td><td>nothing</td></tr>
+<tr><td>Address-space lock; preemptible user-fault path.</td><td>an audit of what assumes the handler is non-preemptible</td></tr>
+<tr><td>Inode as the backing object; program segments backed;
+        <code>pi-&gt;elf</code> removed.</td><td>P3</td></tr>
+<tr><td>Faults served by the page cache; <code>MAP_PRIVATE</code> on files.</td><td>P5</td></tr>
+<tr><td>Populate-and-lock for RT admission.</td><td>the RT work itself</td></tr>
+</table></div>
+
+<!-- ====================================================================== -->
+<h2 id="roadmap">20. Roadmap</h2>
+
+<p>
+Each phase is a series of self-contained, bisectable commits, leaves every
+existing test passing, and adds the tests named. Phases 1, 2 and 2b are
+independent of each other.
+</p>
+
+<div class="tbl"><table>
+<tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
+<tr><td class="id">0</td>
+    <td>Fix <span class="id">D-2</span> to <span class="id">D-7</span>,
+        <span class="id">D-9</span>, <span class="id">D-10</span>,
+        <span class="id">D-12</span>, <span class="id">D-13</span> where they
+        stand.</td>
+    <td>One system test per defect; they fail first.</td><td>&mdash;</td></tr>
+<tr><td class="id">1</td>
+    <td><span class="id">P1</span>: <code>io_xfer</code>, convert the 11
+        <code>file_ops</code> owners, delete <code>io_copybuf</code>, the
+        vectored fops and <code>NO_USER_COPY</code>.</td>
+    <td>Transfers larger than 12&nbsp;KB in one call; atomic
+        <code>writev</code>; fault in the middle of a buffer; buffer in an
+        unpopulated mapping.</td><td>&mdash;</td></tr>
+<tr><td class="id">2</td>
+    <td><span class="id">P2</span>: shared handles, the fd table split.</td>
+    <td>Offset and flags shared across <code>fork</code>/<code>dup</code>.</td><td>&mdash;</td></tr>
+<tr><td class="id">2b</td>
+    <td><span class="id">P10</span>, the part that needs nothing else: tree
+        instead of list, range-correct <code>munmap</code>, flags,
+        <code>prot</code> driving the page tables, <code>mprotect()</code>,
+        the listing, then the address-space lock and a preemptible user-fault
+        path.</td>
+    <td>Unmap across and inside mappings; write to a read-only mapping;
+        the listing compared with what the test mapped.</td><td>&mdash;</td></tr>
+<tr><td class="id">3</td>
+    <td><span class="id">P3</span> + <span class="id">P4</span>:
+        <code>struct vfs_inode</code>, the new <code>fs_ops</code>,
+        per-inode locking, generic rename rules, deny-write counters, the
+        mount-point flag. All five filesystems adapt.</td>
+    <td>Concurrent create/unlink/rename storms; rename semantics;
+        <code>*at()</code> with a directory descriptor.</td><td>2</td></tr>
+<tr><td class="id">4</td>
+    <td><span class="id">P5</span>: lift the page cache out of ramfs; fault
+        path under the inode lock; mappings backed by the inode, program
+        segments included (the rest of <span class="id">P10</span>);
+        optionally <code>MAP_PRIVATE</code>.</td>
+    <td>Truncate against mapped pages; mmap/write races; mapping survives
+        <code>close</code>.</td><td>2b, 3</td></tr>
+<tr><td class="id">5</td>
+    <td><span class="id">P6</span>: block layer, memdisk, block nodes in
+        devfs, direct access, the metadata accessors.</td>
+    <td>Unit tests against a fake device; reading <code>/dev/</code> nodes.</td><td>4</td></tr>
+<tr><td class="id">6</td>
+    <td><span class="id">P7</span>: <code>fat32_base</code> on
+        <code>fat_vol</code>/<code>fat_io</code>, memory back end for all four
+        users; then the block back end; initrd through memdisk.</td>
+    <td>Existing FAT unit tests unchanged; boot time measured before and
+        after.</td><td>5</td></tr>
+<tr><td class="id">7</td>
+    <td><span class="id">P8</span>: type registry, <code>mount</code>/<code>umount</code>;
+        virtio-blk; partitions.</td>
+    <td>System tests with a second disk image, in CI, both arches.</td><td>6</td></tr>
+<tr><td class="id">8</td>
+    <td>FAT write support, writeback, real <code>fsync</code>/<code>sync</code>.</td>
+    <td>Write, remount, verify; image checked with host tools.</td><td>7</td></tr>
+<tr><td class="id">9</td>
+    <td><span class="id">P9</span>: advisory locks. Then, as wanted: ext2, a
+        board driver, networking and a network filesystem.</td>
+    <td>&mdash;</td><td>3</td></tr>
+</table></div>
+
+<p>
+Phase 3 is the largest and the one that changes the most code that works today;
+it is also the one the rest stands on. If a smaller first step is preferred, the
+inode object and the deny-write counters can land before the locking change.
+</p>
+
+<!-- ====================================================================== -->
+<h2 id="questions">21. Open questions</h2>
+
+<p>These are the decisions I could not take for you. My recommendation is given
+where I have one.</p>
+
+<dl class="q">
+<dt><span class="id">Q1</span> One locking model for all filesystems, or keep the per-mount lock as an option for in-memory ones?</dt>
+<dd>Recommended: one model (P4). The measured cost on ramfs should confirm it
+before the old one is deleted.</dd>
+
+<dt><span class="id">Q2</span> Is changing <code>fs_handle</code> into a shared, ref-counted object acceptable, with <code>fd_flags</code> and <code>pi</code> moving out of it?</dt>
+<dd>It touches every <code>hb-&gt;pi</code> and every <code>on_dup</code> hook.
+The alternative, a new object between the descriptor and the handle, keeps the
+handle as is and adds an allocation per open.</dd>
+
+<dt><span class="id">Q3</span> Demand paging for file mappings, or eager population only?</dt>
+<dd>Eager keeps I/O out of the fault handler and the system deterministic;
+it makes <code>mmap()</code> and exec of a large file from a slow device cost
+the whole read up front. Recommended: eager first (it is today's behaviour),
+with the interfaces written so that on-demand can be added for non-RT tasks.
+Either way the handler has to become preemptible to take the inode lock
+(<span class="id">F-D4</span>).</dd>
+
+<dt><span class="id">Q4</span> Write policy for a disk filesystem.</dt>
+<dd>Options: everything synchronous; metadata synchronous and data delayed by a
+second or two; everything delayed. For an embedded target that loses power, the
+first or second. This decides how much of writeback Phase 8 needs.</dd>
+
+<dt><span class="id">Q5</span> First real block driver and first hardware target.</dt>
+<dd>Recommended: virtio-blk first because CI can run it. Which board comes
+next decides the second driver.</dd>
+
+<dt><span class="id">Q6</span> Page-cache budget: a fixed cap, or all free memory with reclaim?</dt>
+<dd>Recommended: a fixed, configurable cap. It is the only choice compatible
+with pre-allocated RT memory and it needs no reclaim hook in kmalloc.</dd>
+
+<dt><span class="id">Q7</span> Which filesystems are really planned?</dt>
+<dd>FAT32 only, FAT32 and ext2, or a flash-oriented filesystem for embedded
+use? The page and block interfaces above fit the first two. A log-structured
+flash filesystem would want raw flash access rather than a block device, which
+affects P6.</dd>
+
+<dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
+<dd>A cap (say 256&nbsp;KB) bounds how long an inode lock is held by one
+<code>read()</code>, at the price of atomicity for larger transfers. Without
+RT tasks doing file I/O it is not needed.</dd>
+
+<dt><span class="id">Q9</span> The root filesystem of a disk-booted system.</dt>
+<dd>ramfs root with the disk mounted below it (today's shape, simplest), or
+root on disk? The second needs either a root switch, which <code>mp_init()</code>
+forbids, or mounting the disk as root from the start.</dd>
+
+<dt><span class="id">Q10</span> When do user-space threads arrive?</dt>
+<dd>It decides how much of the fd-table and handle locking must be right in
+Phase 2 rather than merely prepared.</dd>
+
+<dt><span class="id">Q11</span> Who hands out addresses in the mmap area?</dt>
+<dd>Today a per-process kmalloc heap does, duplicated on every
+<code>fork()</code>, with the mapping list kept in step by hand
+(<span class="id">F-M5</span>). Once the map is a tree it can find gaps
+itself, which removes the heap, its duplication and the 16&nbsp;MB to 1&nbsp;GB
+doubling, and makes address hints and <code>MAP_FIXED</code> possible. The
+heap is your design and it is fast; I would replace it, but only after the
+tree exists and the two can be measured against each other.</dd>
+
+<dt><span class="id">Q12</span> Names.</dt>
+<dd><code>io_xfer</code>, <code>vfs_inode</code>, <code>vfs_page</code>,
+<code>blkdev</code>, <code>blk_req</code>, <code>fat_vol</code> are
+placeholders.</dd>
+</dl>
+
+<!-- ====================================================================== -->
+<h2 id="coverage">22. What this review did not cover</h2>
+<p>
+You asked for the kernel's design and architecture as a whole. This document
+goes deep on the storage stack because that is where your specific questions
+were and where the structural gaps are. I read, in full, <code>kernel/vfs/</code>,
+<code>kernel/fs/</code> (ramfs, FAT, devfs's core, kernelfs, the syscall layer),
+<code>kernel/user.c</code>, the relevant parts of <code>fat32_base</code>, the
+rwlock, and the page-fault entry path. I read only the parts that touch this
+topic of: pipes, the tty, sysfs, the ELF loader, the sync primitives and worker
+threads. For <a href="#p10">P10</a> I read <code>process_mm.c</code>,
+<code>process_mm_base.c</code> and the four commits of May in full, and the
+i386 fault handler; I did not read the riscv one beyond the call site. I did not review the scheduler, kmalloc,
+signals, the tty/console design, the driver and module model, or the boot
+path as subsystems in their own right; statements about them here are limited
+to how the storage stack uses them. If you want the same treatment for any of
+those, each is a separate review.
+</p>
+<p>
+Two things outside the storage stack did come up and are worth their own look:
+the driver registry is a flat array of 32 entries with dynamic majors and no
+notion of a device or a bus, which block devices and partitions will stretch;
+and <code>disable_preemption()</code> is used as a general-purpose lock in more
+places than the file code (<span class="id">F-C6</span>), which is the
+single largest item between Tilck and both SMP and a meaningful latency audit.
+</p>
+
+</main>
+</body>
+</html>
