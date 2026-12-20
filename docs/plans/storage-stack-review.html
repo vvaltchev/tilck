@@ -131,10 +131,10 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 2 for discussion &middot; 2026-12-20 &middot; findings describe the tree
-at <code>ca2e1dee2</code> (branch <code>exp-work</code>). Ten of the defects of
-<a href="#defects">section 8</a> have been fixed since, up to
-<code>5e8c64d81</code>; that section says which, and what is still open.
+Draft 3 for discussion &middot; 2026-12-20 &middot; findings describe the tree
+at <code>ca2e1dee2</code> (branch <code>exp-work</code>). Eighteen of the
+defects of <a href="#defects">section 8</a> have been fixed since, up to
+<code>d8dd77915</code>; that section says which, and what is still open.
 Every finding, proposal and question has an ID (<span class="id">F-C2</span>,
 <span class="id">P4</span>, <span class="id">Q3</span>) so we can refer to them
 while iterating.
@@ -269,10 +269,15 @@ rather than isolated slips, which is the best argument for doing the
 structural work first.
 </p>
 <p>
-Ten of them are fixed now, in fourteen commits. Three wait for the structural
-work (<span class="id">D-1</span>, <span class="id">D-8</span>,
-<span class="id">D-11</span>), and fixing the ten turned up ten more
-(<span class="id">D-14</span> to <span class="id">D-23</span>), none fixed yet.
+Ten of them are fixed now, in fourteen commits. Fixing those turned up ten
+more (<span class="id">D-14</span> to <span class="id">D-23</span>), eight of
+which are fixed as well, in ten commits. Eight are open: three wait for the
+structural work (<span class="id">D-1</span>, <span class="id">D-8</span>,
+<span class="id">D-11</span>), two need a decision from you
+(<span class="id">D-19</span>, <span class="id">D-21</span>;
+<span class="id">Q13</span>, <span class="id">Q14</span>), and three small ones
+came out of the second round (<span class="id">D-24</span> to
+<span class="id">D-26</span>).
 </p>
 
 <!-- ====================================================================== -->
@@ -947,20 +952,24 @@ i386 release with UBSAN and on riscv64 with UBSAN.
     <td><code>mmap3</code></td></tr>
 </table></div>
 
-<h3>Found while fixing, not fixed</h3>
+<h3>Found while fixing the first ten</h3>
 <p>
-Reported by the agent that made the fixes. &ldquo;Read&rdquo; here means I
-confirmed it in the source afterwards; &ldquo;reported&rdquo; means I have only
-its account.
+Reported by the agent that made the fixes. The evidence column says what was
+known when each was listed: &ldquo;read&rdquo; means I confirmed it in the
+source, &ldquo;reported&rdquo; that I had only its account. The descriptions
+were corrected after the second round, which reproduced every one of them that
+user space can trigger; their status follows the table.
 </p>
 <div class="tbl"><table>
 <tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th></tr>
 <tr><td class="id">D-14</td>
     <td>A lookup copies the path component into a fixed buffer on the kernel
         stack with no length check: a component longer than the buffer
-        (about 230 characters; a path may be 256) overruns the stack. Any
-        user can trigger it with <code>stat()</code>.</td>
-    <td><code>ramfs_dir_get_entry_by_name()</code></td>
+        (231 characters on i386, 207 on 64-bit; a path may be 256) overruns
+        the stack. Any user can panic the kernel with <code>stat()</code>.
+        sysfs has the same code and the same bug.</td>
+    <td><code>ramfs_dir_get_entry_by_name()</code>,
+        <code>sysfs_dir_get_entry_by_name()</code></td>
     <td><span class="pill warn">read</span></td></tr>
 <tr><td class="id">D-15</td>
     <td><code>munmap()</code> does not reject an address that is not
@@ -970,9 +979,11 @@ its account.
     <td><code>sys_munmap()</code></td>
     <td><span class="pill warn">read</span></td></tr>
 <tr><td class="id">D-16</td>
-    <td>Only one trailing slash is stripped from a new entry's name:
-        creating or renaming to <code>"name//"</code> stores an entry called
-        <code>"name/"</code>, which no lookup can reach.</td>
+    <td>Only one trailing slash is stripped from a new entry's name: renaming
+        onto an existing directory spelled <code>"name//"</code> stores an
+        entry called <code>"name/"</code>, which no lookup can reach, so the
+        directory vanishes. (Creating <code>"name//"</code> does not get that
+        far: see <span class="id">D-25</span>.)</td>
     <td><code>ramfs_dir_add_entry()</code></td>
     <td><span class="pill muted">reported</span></td></tr>
 <tr><td class="id">D-17</td>
@@ -981,17 +992,22 @@ its account.
     <td><code>ramfs_rename()</code></td>
     <td><span class="pill warn">read</span></td></tr>
 <tr><td class="id">D-18</td>
-    <td><code>rename()</code>/<code>link()</code> do not reject a last
-        component of <code>.</code> or <code>..</code>, and renaming a
-        filesystem root or a mount point reaches the filesystem with no
-        directory entry.</td>
+    <td><code>rename()</code> does not reject a last component of
+        <code>.</code> or <code>..</code>:
+        <code>rename("d/.", x)</code> succeeds and leaves <code>d</code> with
+        two names and no <code>.</code> entry. Renaming a filesystem root, or
+        onto one, fails with the wrong error (<code>EINVAL</code>).
+        <code>link()</code> turned out to be correct in both cases.</td>
     <td><code>vfs_rename_or_link()</code></td>
     <td><span class="pill muted">reported</span></td></tr>
 <tr><td class="id">D-19</td>
     <td>A file's <code>parent_dir</code> is not updated on rename or hard
-        link, so <code>stat()</code> can read a freed parent
-        (<span class="id">D-3</span> fixed this for directories only);
-        <code>fstat()</code> reads it without the filesystem lock.</td>
+        link (<span class="id">D-3</span> fixed this for directories only).
+        Its one real use is a permission check in <code>stat()</code>, which
+        therefore checks the wrong directory, and reads freed memory once the
+        directory the file was created in has been removed: deterministic,
+        not a race. <code>fstat()</code> goes through the same check, without
+        the filesystem lock.</td>
     <td><code>ramfs_rename()</code>, <code>ramfs_link()</code>,
         <code>ramfs_stat()</code></td>
     <td><span class="pill muted">reported</span></td></tr>
@@ -1001,9 +1017,12 @@ its account.
     <td><code>ramfs_inode_truncate()</code></td>
     <td><span class="pill muted">reported</span></td></tr>
 <tr><td class="id">D-21</td>
-    <td>If the old name is unlinked during the rename/link window, the call
-        now fails cleanly, but the inode it had retained, with link count
-        zero, is never destroyed.</td>
+    <td>If the old name is unlinked or replaced during the rename/link
+        window, the call now fails cleanly, but the inode it had retained,
+        with link count zero, is never destroyed. The same weakness exists at
+        <code>close()</code> today: <code>ramfs_on_close_last_handle()</code>
+        reads the link count after an unlocked release, so an unlink in
+        between can destroy the inode first.</td>
     <td><code>vfs_rename_or_link()</code>, ramfs inode release</td>
     <td><span class="pill muted">reported</span></td></tr>
 <tr><td class="id">D-22</td>
@@ -1018,6 +1037,96 @@ its account.
     <td><code>userapps/tracer/tr_dump.c</code></td>
     <td><span class="pill muted">reported</span></td></tr>
 </table></div>
+
+<h4>Status of the second round</h4>
+<p>
+Same rules as the first: one fix per commit, each regression test seen failing
+on the kernel without its fix, and the final tree passing the unit tests and
+the full system-test run on i386 debug, and the system-test run on i386
+release with UBSAN and on riscv64 with UBSAN.
+</p>
+<div class="tbl"><table>
+<tr><th>ID</th><th>Status</th><th>Commit</th><th>What the fix does</th><th>Test</th></tr>
+<tr><td class="id">D-14</td><td><span class="pill ok">fixed</span></td>
+    <td><code>1a086c25f</code><br><code>41c5e2577</code></td>
+    <td>A name that cannot fit an entry is &ldquo;not found&rdquo;, in ramfs
+        and in sysfs. Before, the test panicked the kernel on both.</td>
+    <td><code>fs11</code></td></tr>
+<tr><td class="id">D-15</td><td><span class="pill ok">fixed</span></td>
+    <td><code>6a2d057cd</code></td>
+    <td><code>munmap()</code> of an unaligned address is <code>EINVAL</code>,
+        before anything is touched.</td>
+    <td><code>mmap4</code></td></tr>
+<tr><td class="id">D-16</td><td><span class="pill ok">fixed</span></td>
+    <td><code>3448f729b</code></td>
+    <td>The VFS made <code>last_comp</code>, so it says where the component
+        ends: <code>vfs_last_comp_len()</code>. ramfs takes the name with its
+        length and strips nothing.</td>
+    <td><code>rename4</code></td></tr>
+<tr><td class="id">D-17</td><td><span class="pill ok">fixed</span></td>
+    <td><code>1208c0d8d</code></td>
+    <td>In the VFS: an existing new path must be a directory if and only if
+        the old one is (<code>ENOTDIR</code> / <code>EISDIR</code>). The
+        <code>EISDIR</code> half moved there from ramfs, being the same
+        rule.</td>
+    <td><code>rename5</code></td></tr>
+<tr><td class="id">D-18</td><td><span class="pill ok">fixed</span></td>
+    <td><code>c9e37069c</code><br><code>b5c6d7f14</code></td>
+    <td><code>rename()</code> fails with <code>EBUSY</code> when either path
+        ends in <code>.</code> or <code>..</code> (what Linux returns; POSIX
+        says <code>EINVAL</code>) and when either is the root of a
+        filesystem.</td>
+    <td><code>rename6</code><br><code>rename7</code></td></tr>
+<tr><td class="id">D-19</td><td><span class="pill muted">open</span></td><td>&mdash;</td>
+    <td>Needs a decision: <span class="id">Q13</span>.</td><td>&mdash;</td></tr>
+<tr><td class="id">D-20</td><td><span class="pill ok">fixed</span></td>
+    <td><code>7702d1a7f</code></td>
+    <td>Truncate zeroes the tail of the block that keeps the new end of the
+        file.</td>
+    <td><code>fs12</code></td></tr>
+<tr><td class="id">D-21</td><td><span class="pill muted">open</span></td><td>&mdash;</td>
+    <td>Needs a decision: <span class="id">Q14</span>.</td><td>&mdash;</td></tr>
+<tr><td class="id">D-22</td><td><span class="pill ok">fixed</span></td>
+    <td><code>12125da58</code></td>
+    <td>The three open-file-description lock commands return
+        <code>ENOLCK</code>. The <code>default</code> branch is unchanged; it
+        logged no unknown command during the full test runs.</td>
+    <td><code>fs10</code>, extended</td></tr>
+<tr><td class="id">D-23</td><td><span class="pill ok">fixed</span></td>
+    <td><code>d8dd77915</code></td>
+    <td>On i386 the tracer names 12&ndash;14 <code>F_GETLK64</code>,
+        <code>F_SETLK64</code>, <code>F_SETLKW64</code>.</td>
+    <td>tracer injection test 21</td></tr>
+</table></div>
+
+<h4>Found in the second round, not fixed</h4>
+<div class="tbl"><table>
+<tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th></tr>
+<tr><td class="id">D-24</td>
+    <td>After any truncate, the inode's block count holds a byte count
+        (the new length rounded up to a page), so <code>st_blocks</code> is
+        wrong.</td>
+    <td><code>ramfs_inode_truncate()</code></td>
+    <td><span class="pill warn">read</span></td></tr>
+<tr><td class="id">D-25</td>
+    <td><code>mkdir("x//")</code> fails with <code>ENOENT</code> in the
+        resolver; Linux accepts it.</td>
+    <td><code>vfs_resolve()</code></td>
+    <td><span class="pill muted">reported</span></td></tr>
+<tr><td class="id">D-26</td>
+    <td>Renaming a mount point, named from its parent filesystem, fails with
+        <code>EXDEV</code>; Linux gives <code>EBUSY</code>.</td>
+    <td><code>vfs_rename_or_link()</code></td>
+    <td><span class="pill muted">reported</span></td></tr>
+</table></div>
+<p>
+Three more things came up that are outside the storage stack: the image does
+not depend on the <code>tracer</code> binary in <code>CMakeLists.txt</code>, so
+a rebuilt tracer is not picked up until the image is regenerated; the tracer
+has no names for the open-file-description lock commands; and the riscv64
+build prints format warnings in <code>userapps/</code> that were there
+before.
+</p>
 
 <!-- ====================================================================== -->
 <h2 id="target">9. Target architecture</h2>
@@ -1679,9 +1788,9 @@ a file is locked: a list of byte-range locks owned by a process
 filesystem defines <code>fs_ops.lock</code>, the VFS asks it first and records
 the result locally; that is the general form of today's
 <code>exlock_noblk</code>, which can then be removed. Until this exists,
-the record-lock commands fail with <code>ENOLCK</code>
-(<span class="id">D-10</span>, fixed); the open-file-description lock commands
-still report success (<span class="id">D-22</span>).
+the record-lock and the open-file-description lock commands fail with
+<code>ENOLCK</code> (<span class="id">D-10</span>,
+<span class="id">D-22</span>, both fixed).
 </p>
 
 <h3>What a network filesystem needs from the VFS</h3>
@@ -1940,9 +2049,15 @@ independent of each other.
     <td>Eight system tests and one unit-test case, each failing before its
         fix.</td><td>&mdash;</td></tr>
 <tr><td class="id">0b</td>
-    <td>The defects found while fixing those: <span class="id">D-14</span> to
-        <span class="id">D-23</span>. All look local; none is started.</td>
-    <td>One per defect where user space can trigger it.</td><td>&mdash;</td></tr>
+    <td><b>Done</b> (<code>1a086c25f</code>..<code>d8dd77915</code>) for
+        <span class="id">D-14</span> to <span class="id">D-18</span>,
+        <span class="id">D-20</span>, <span class="id">D-22</span>,
+        <span class="id">D-23</span>. Open: <span class="id">D-19</span> and
+        <span class="id">D-21</span>, which wait for <span class="id">Q13</span>
+        and <span class="id">Q14</span>, and <span class="id">D-24</span> to
+        <span class="id">D-26</span>.</td>
+    <td>Seven more system tests, one extended, and one tracer test, each
+        failing before its fix.</td><td>&mdash;</td></tr>
 <tr><td class="id">1</td>
     <td><span class="id">P1</span>: <code>io_xfer</code>, convert the 11
         <code>file_ops</code> owners, delete <code>io_copybuf</code>, the
@@ -2074,6 +2189,30 @@ tree exists and the two can be measured against each other.</dd>
 <dd><code>io_xfer</code>, <code>vfs_inode</code>, <code>vfs_page</code>,
 <code>blkdev</code>, <code>blk_req</code>, <code>fat_vol</code> are
 placeholders.</dd>
+
+<dt><span class="id">Q13</span> Where is search permission on a directory checked? (<span class="id">D-19</span>)</dt>
+<dd>ramfs checks it in <code>stat()</code>, against the directory the file was
+<em>created</em> in, through a pointer that goes stale on rename and hard link
+and dangles once that directory is removed. The operation receives only an
+inode, so it cannot know which directory the caller came through. Options:
+give <code>stat</code> the path (changes every filesystem); have the VFS check
+each directory it walks during resolution, for every call (the POSIX model);
+or drop the check. Recommended: remove the check from ramfs now and keep
+<code>parent_dir</code> for directories only. Tilck runs everything as root,
+for whom the check passes anyway, and if permissions are ever enforced they
+belong in resolution, on the VFS inode of P3.</dd>
+
+<dt><span class="id">Q14</span> Who destroys an inode whose last reference goes away? (<span class="id">D-21</span>)</dt>
+<dd>Today only the last <code>close()</code> does, after an unlocked check of
+the link count; a reference dropped by anything else (rename and link today)
+leaks the inode. The owner should be the release that drops the last
+reference, which is the <code>inactive()</code> hook of P3. Doing it now means
+deciding the locking contract of <code>release_inode</code>: the decrement and
+the link-count test must be serialized with <code>unlink</code>, so either
+every release takes the filesystem lock (shared; a cost on each last close) or
+callers must never hold it. Recommended: decide it with P3 and P4 rather than
+ahead of them, unless you want the close-time race closed now.</dd>
+
 </dl>
 
 <!-- ====================================================================== -->
