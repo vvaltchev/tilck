@@ -293,6 +293,15 @@ TEST_F(vfs_resolve_test, corner_cases)
     ASSERT_TRUE(p.fs_path.dir_inode == path(root1, {"a", "b"}));
     ASSERT_STREQ(p.last_comp, ".hdir/");
     ASSERT_NO_FATAL_FAILURE({ check_all_fs_refcounts(); });
+
+    /* multi-char entry name + multiple slashes [at the end] */
+    rc = resolve("/a/b/.hdir///", &p, true);
+    ASSERT_EQ(rc, 0);
+    ASSERT_TRUE(p.fs_path.inode == path(root1, {"a", "b", ".hdir"}));
+    ASSERT_TRUE(p.fs_path.type == VFS_DIR);
+    ASSERT_TRUE(p.fs_path.dir_inode == path(root1, {"a", "b"}));
+    ASSERT_STREQ(p.last_comp, ".hdir///");
+    ASSERT_NO_FATAL_FAILURE({ check_all_fs_refcounts(); });
 }
 
 TEST_F(vfs_resolve_test, single_dot)

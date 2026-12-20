@@ -416,12 +416,22 @@ vfs_resolve(const char *path,
     if (rc == 0) {
 
         /*
-         * Resolve succeeded. Handle corner cases like 'a/b/c//'.
-         * The last_comp must be 'c//' instead of '/', as returned by
-         * __vfs_resolve().
+         * Resolve succeeded. Handle corner cases like 'a/b/cd//'.
+         * The last_comp must be 'cd//' instead of '/', as returned by
+         * __vfs_resolve(): go back over the trailing slashes, then over the
+         * name itself.
          */
         if (*rp->last_comp == '/') {
-            for (; rp->last_comp > path && *--rp->last_comp == '/'; ) { }
+
+            const char *lc = rp->last_comp;
+
+            while (lc > path && lc[-1] == '/')
+                lc--;
+
+            while (lc > path && lc[-1] != '/')
+                lc--;
+
+            rp->last_comp = lc;
         }
 
     } else {
