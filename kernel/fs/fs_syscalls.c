@@ -902,6 +902,9 @@ int sys_fcntl64(int fd, int cmd, int arg)
         case F_GETLK:
         case F_SETLK:
         case F_SETLKW:
+        case F_OFD_GETLK:
+        case F_OFD_SETLK:
+        case F_OFD_SETLKW:
 
 #if defined(__i386__)
         case FCNTL_GETLK_OFF32:

@@ -40,6 +40,13 @@
     #define AT_EMPTY_PATH 0x1000
 #endif
 
+/* The fcntl() commands of the OFD locks are Linux-specific as well */
+#ifndef F_OFD_GETLK
+    #define F_OFD_GETLK   36
+    #define F_OFD_SETLK   37
+    #define F_OFD_SETLKW  38
+#endif
+
 #define MAX_SYSCALLS 500
 
 typedef u64 tilck_ino_t;

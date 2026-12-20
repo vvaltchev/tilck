@@ -559,10 +559,18 @@ int cmd_fs9(int argc, char **argv)
     return 0;
 }
 
-/* Record locks are not supported: fcntl() must say so, not pretend to lock */
+/*
+ * Record locks, owned by a process or by an open file description (OFD), are
+ * not supported: fcntl() must say so, not pretend to lock.
+ */
 int cmd_fs10(int argc, char **argv)
 {
-    const int lock_cmds[] = { F_GETLK, F_SETLK, F_SETLKW };
+    const int lock_cmds[] =
+    {
+        F_GETLK, F_SETLK, F_SETLKW,
+        F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW,
+    };
+
     struct flock fl = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
     int fd, rc;
 
