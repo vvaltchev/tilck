@@ -439,3 +439,44 @@ int cmd_fs6(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/*
+ * Write a single byte at an offset not aligned to the page size, inside a
+ * hole: the rest of the page has to read back as zeros.
+ */
+int cmd_fs8(int argc, char **argv)
+{
+    const int off = 5000;
+    int fd, rc;
+    char buf[8 * KB];
+    struct stat statbuf;
+
+    fd = open("/tmp/test_hole", O_CREAT | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    rc = lseek(fd, off, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == off);
+
+    rc = write(fd, "x", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    rc = fstat(fd, &statbuf);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(statbuf.st_size == off + 1);
+
+    rc = lseek(fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = read(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == off + 1);
+
+    for (int i = 0; i < off; i++)
+        DEVSHELL_CMD_ASSERT(buf[i] == 0);
+
+    DEVSHELL_CMD_ASSERT(buf[off] == 'x');
+
+    close(fd);
+    rc = unlink("/tmp/test_hole");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}

@@ -343,9 +343,6 @@ ramfs_write_nolock(struct ramfs_handle *rh, char *buf, size_t len, offt *pos)
                                  node,
                                  offset);
 
-        /* Assert that if page_off > 0, the block is present */
-        ASSERT(!page_off || block);
-
         if (!block) {
 
             if (!(block = ramfs_new_block(page)))
