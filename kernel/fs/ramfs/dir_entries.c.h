@@ -100,9 +100,15 @@ ramfs_dir_get_entry_by_name(struct ramfs_inode *idir,
                             const char *name,
                             ssize_t len)
 {
+    const size_t name_len = (size_t) len;
     char buf[RAMFS_ENTRY_MAX_LEN];
-    memcpy(buf, name, (size_t) len);
-    buf[len] = 0;
+
+    /* No entry has a name that, with its final \0, does not fit `buf` */
+    if (name_len >= sizeof(buf))
+        return NULL;
+
+    memcpy(buf, name, name_len);
+    buf[name_len] = 0;
 
     return bintree_find(idir->entries_tree_root,
                         buf,

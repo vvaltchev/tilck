@@ -600,6 +600,24 @@ int cmd_fs10(int argc, char **argv)
     return 0;
 }
 
+/*
+ * A path component too long for any directory entry cannot name a file: the
+ * lookup has to find nothing, not overrun a buffer sized for the entries.
+ */
+int cmd_fs11(int argc, char **argv)
+{
+    char path[MAX_PATH] = "/tmp/";
+    struct stat st;
+    int rc;
+
+    memset(path + 5, 'x', 250);
+
+    rc = stat(path, &st);
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == ENOENT);
+    return 0;
+}
+
 static void
 rename1_check_file(const char *path)
 {
