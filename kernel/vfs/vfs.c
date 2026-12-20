@@ -766,6 +766,10 @@ int vfs_fchmod(fs_handle h, mode_t mode)
 {
     struct fs_handle_base *hb = h;
     const struct fs_ops *fsops = hb->fs->fsops;
+
+    if (!fsops->chmod)
+        return -EPERM;
+
     return fsops->chmod(hb->fs, fsops->get_inode(h), mode);
 }
 

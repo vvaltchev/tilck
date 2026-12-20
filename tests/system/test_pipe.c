@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 
 #include "devshell.h"
 #include "test_common.h"
@@ -468,5 +469,30 @@ int cmd_pipe5(int argc, char **argv)
     if ((rc = pipe_random_test(5, 5)))
         return rc;
 
+    return 0;
+}
+
+/* Operations that a pipe does not support must fail, not crash */
+int cmd_pipe6(int argc, char **argv)
+{
+    int rc, pipefd[2];
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (running_on_tilck()) {
+
+        /*
+         * Pipes live in Tilck's kernelfs, which has no chmod operation:
+         * fchmod() fails like chmod() on a path of such a file system. On
+         * Linux, it succeeds.
+         */
+        rc = fchmod(pipefd[0], 0600);
+        DEVSHELL_CMD_ASSERT(rc < 0);
+        DEVSHELL_CMD_ASSERT(errno == EPERM);
+    }
+
+    close(pipefd[0]);
+    close(pipefd[1]);
     return 0;
 }
