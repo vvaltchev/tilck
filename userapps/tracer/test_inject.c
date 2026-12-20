@@ -864,6 +864,32 @@ test_inj_gate(void)
     test_pass(name);
 }
 
+/*
+ * 21: ptype_fcntl_cmd names the record lock commands a program uses on every
+ * arch. On i386, <fcntl.h>'s F_SETLK is fcntl64()'s command with a struct
+ * flock64, 13, which renders as F_SETLK64: elsewhere, it is 6.
+ */
+static void
+test_inj_fcntl_lock_cmd(void)
+{
+    const char *name = "inj_fcntl_lock_cmd";
+    struct dp_trace_event ev, back;
+
+    mkev(&ev, dp_te_sys_enter, INJ_TID);
+    ev.sys_ev.sys = FCNTL_SYSCALL_N;        /* SYS_fcntl64 / SYS_fcntl */
+    ev.sys_ev.args[1] = F_SETLK;
+
+    if (inject_and_read(name, &ev, &back) < 0)
+        return;
+
+    if (!render_contains(&back, "F_SETLK")) {
+        test_fail(name, "render missing 'F_SETLK'");
+        return;
+    }
+
+    test_pass(name);
+}
+
 /* ----------------------------- drivers -------------------------------- */
 
 int
@@ -913,6 +939,7 @@ tr_run_tier2_tests(void)
     test_inj_unknown_sys_n();
     test_inj_tid_roundtrip();
     test_inj_gate();
+    test_inj_fcntl_lock_cmd();
 
     cmd_set_test_mode(0);
     close(events_fd);

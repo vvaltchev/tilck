@@ -866,6 +866,12 @@ static const struct enum_pair tab_fcntl_cmd[] = {
     { 5,  "F_GETLK"          },
     { 6,  "F_SETLK"          },
     { 7,  "F_SETLKW"         },
+#if defined(__i386__)
+    /* fcntl64() only: the same with a struct flock64, as <fcntl.h> uses */
+    { 12, "F_GETLK64"        },
+    { 13, "F_SETLK64"        },
+    { 14, "F_SETLKW64"       },
+#endif
     { 1030, "F_DUPFD_CLOEXEC"},   /* musl numeric value */
     { 0, NULL }
 };
