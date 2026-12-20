@@ -615,6 +615,13 @@ int cmd_fs11(int argc, char **argv)
     rc = stat(path, &st);
     DEVSHELL_CMD_ASSERT(rc < 0);
     DEVSHELL_CMD_ASSERT(errno == ENOENT);
+
+    /* The same in sysfs, mounted at /syst on Tilck */
+    memcpy(path, "/syst/", 6);
+
+    rc = stat(path, &st);
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == ENOENT);
     return 0;
 }
 
