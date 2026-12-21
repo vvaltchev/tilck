@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 5 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 6 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -856,7 +856,7 @@ did not confirm it myself.
     <td><code>term_execute_or_enqueue_action_template()</code>,
         <code>term_aux.h</code></td>
     <td><span class="pill warn">read</span></td>
-    <td>the choice of the terminal's locking (<span class="id">P1</span>);
+    <td>the terminal rework (<span class="id">P1</span>, last subsection);
         to be reproduced first</td></tr>
 <tr><td class="id">D-28</td>
     <td>A caller with preemption disabled (<code>printk()</code>) that finds
@@ -931,8 +931,8 @@ altogether.
 <h2 id="p1">10. <span class="id">P1</span> One copy: the I/O cursor</h2>
 
 <p>
-<span class="pill ok">agreed</span> on 2026-12-21, except for the terminal
-(last subsection). The working plan is
+<span class="pill ok">agreed</span> on 2026-12-21, the terminal rework of the
+last subsection included. The working plan is
 <code>docs/plans/io-cursor-plan.md</code>.
 </p>
 <p>
@@ -1080,43 +1080,56 @@ does.
         adapter for the duration of the series.</li>
 </ul>
 
-<h3>The terminal: not settled, and to be fixed first</h3>
+<h3>The terminal: fixed first</h3>
 <p>
-The tty's read side needs nothing: the per-descriptor read buffer (4&nbsp;KB,
-line assembly and leftovers in canonical mode) is copied out with
-<code>io_copy_to()</code>. The write side has no buffer of its own: it hands
-the bounce buffer's pointer to the terminal, which runs the write as an
-<em>action</em> or queues it, pointer included
+<span class="pill ok">agreed</span> on 2026-12-21; the full text, with the
+history and the testing rules, is in the plan file.
+</p>
+<p>
+The tty's read side needs nothing: its per-descriptor read buffer (4&nbsp;KB;
+it carries a completed line from the input ring to the caller and keeps the
+leftover) is copied out with <code>io_copy_to()</code>. The write side has no
+buffer of its own: it hands the bounce buffer's pointer to the terminal, which
+runs the write as an <em>action</em> or queues it, pointer included
 (<code>term_execute_or_enqueue_action_template()</code>). Reading that code
 showed two defects (<span class="id">D-27</span>, <span class="id">D-28</span>
-in <a href="#defects">section 8</a>), so the bounce buffer cannot simply be
-taken away: it is what keeps the first one mostly harmless for tty writes.
-Both are to be reproduced and fixed before <code>io_cursor</code> is
-introduced. Three ways to fix them were laid out; none is chosen yet:
+in <a href="#defects">section 8</a>). The bounce buffer is what keeps the first
+one mostly harmless for tty writes, so the terminal is reworked before
+<code>io_cursor</code> is introduced.
 </p>
-<ol>
-    <li><b>Repair the hand-over.</b> Callers that can sleep take the
-        terminal's lock and run their write directly; <code>printk()</code>
-        copies into its own ring when the terminal is busy, and the lock
-        holder flushes it. Smallest change; still a hand-over protocol, and
-        <code>printk()</code> keeps drawing with preemption disabled.</li>
-    <li><b>The terminal is a plain locked object; <code>printk()</code> goes
-        through its ring</b> (recommended). Every terminal operation takes
-        one mutex. <code>printk()</code> always appends to its ring; a caller
-        that can sleep then flushes it under the mutex, any other wakes a
-        flusher thread; panic draws directly. The action queue is deleted.
-        Price: a message printed from a context that cannot sleep appears
-        when the flusher runs, and a flood can fill the ring. To verify
-        first: that every caller of a terminal other than
-        <code>printk()</code> can sleep.</li>
-    <li><b>An output ring per tty.</b> Uniform, but a buffer per tty,
-        blocking logic for writers and the colour of each write in the ring:
-        more machinery than the problem needs.</li>
-</ol>
 <p>
-With the second, the new <code>tty_write()</code> locks the terminal, loops
-copying from the cursor into a chunk of about 256 bytes on its stack and
-drawing it, and unlocks: no buffer per tty, none per task.
+The rework is shaped by what <code>printk()</code> must guarantee: it is the
+last resort for debugging, so it is always synchronous, never waits, is never
+rescheduled, allocates nothing, and may be queued only when nested on the same
+stack. Ordering with tty output is best effort; delivery wins.
+</p>
+<ul>
+    <li><b>Draw units.</b> A terminal changes only inside a unit: a short
+        stretch with preemption disabled, interrupts on. Nobody waits to start
+        one. A unit of <code>tty_write()</code> is up to a newline, at most 64
+        bytes; a <code>printk()</code> call, an echo and a scroll are one unit
+        each.</li>
+    <li><b>Interrupt handlers.</b> Only a handler can arrive inside a unit.
+        Its <code>printk()</code> copies the text into <code>printk()</code>'s
+        ring, and the interrupted unit draws the ring before it ends. This is
+        the bit <code>printk()</code> sets for itself today
+        (<code>first_printk</code>), now set by every unit. The bit, the ring
+        and the three colours stay in <code>printk.c</code>, which exports two
+        functions that the term layer calls around a unit.</li>
+    <li><b>A write mutex per terminal</b> for callers that can sleep, held for
+        a whole write. <code>printk()</code>, echo and scroll do not take it
+        and land between two units of a long write.</li>
+    <li><b><code>printk()</code> draws raw</b>, as it did until 2018: no
+        escape parser, one colour per call. <b><code>tty_printk()</code></b>
+        is new: the same syntax, only from a context that can sleep, through
+        the tty with its parser; the decorated boot messages move to it.</li>
+    <li><b>Deleted:</b> the action queue of both terminals, its full-queue
+        handling, the branch that runs without the lock.</li>
+</ul>
+<p>
+The new <code>tty_write()</code> copies at most one unit from the cursor into
+a chunk on its stack and draws it: no buffer per tty, none per task. Until the
+cursor exists the same loop runs over the bounce buffer.
 </p>
 
 <!-- ====================================================================== -->
@@ -1874,11 +1887,12 @@ independent of each other.
     <td><span class="id">Q13</span>, <span class="id">Q14</span></td></tr>
 <tr><td class="id">0b</td>
     <td>The terminal: reproduce <span class="id">D-27</span> and
-        <span class="id">D-28</span>, choose the fix, fix them. Before
+        <span class="id">D-28</span>; draw units; raw <code>printk()</code>
+        and <code>tty_printk()</code>; the action queue deleted. Before
         Phase 1.</td>
     <td>Several writers to one tty with a check of what comes out; the same
         with a <code>printk()</code> source.</td>
-    <td>the choice among the three options of <span class="id">P1</span></td></tr>
+    <td>&mdash;</td></tr>
 <tr><td class="id">1</td>
     <td><span class="id">P1</span>: <code>io_cursor</code>, the upfront walk,
         convert the 11 <code>file_ops</code> owners, delete

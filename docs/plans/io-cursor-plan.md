@@ -1,8 +1,7 @@
 # The I/O cursor: one copy between a caller and a filesystem
 
-Status on 2026-12-21: the design is agreed, except for the terminal (step 0
-below), where three options are on the table and none is chosen. No code is
-written. This file is the working plan; the reasoning and the wider context
+Status on 2026-12-21: the design is agreed, the terminal rework that must
+come first (step 0 below) included. No code is written. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
 question Q8).
 
@@ -144,22 +143,23 @@ calls, the two VFS vectored loops and ramfs's two. The allocation in
 `process.c` shrinks to `args_copybuf`. `KRN_BIG_IO_BUF` loses its purpose:
 remove it, or turn it into the option that sets the cap.
 
-## The terminal: found while checking the tty, not settled
+## The terminal: fixed first (design agreed on 2026-12-21)
 
 ### How the tty uses buffers today
 
-- Input ring, 1 KB per tty: raw characters, backspace editing.
-- Read buffer, 4 KB per descriptor, copied on `dup()` and `fork()`: line
-  assembly and leftovers in canonical mode. Under the cursor its
-  `memcpy()` to the caller becomes `io_copy_to()`; nothing else changes.
-  (It arguably belongs to the tty and not to the descriptor; that is not
-  part of this plan. See also `tty-canonical-editing-redesign.md`, not
-  yet compared with this plan.)
+- Input ring, 1 KB per tty: raw characters. In canonical mode the line is
+  assembled here until a delimiter arrives, and backspace edits it here
+  (see `tty-canonical-editing-redesign.md`, resolved in June 2026).
+- Read buffer, 4 KB per descriptor, copied on `dup()` and `fork()`: it
+  carries a completed line from the ring to the caller and keeps what the
+  caller's buffer could not take. Under the cursor its `memcpy()` to the
+  caller becomes `io_copy_to()`; nothing else changes. (It arguably belongs
+  to the tty and not to the descriptor; not part of this plan.)
 - Output: no buffer of its own. `tty_write()` hands the bounce buffer's
   pointer to the terminal, which wraps it in an action and runs it or
   queues it (`term_execute_or_enqueue_action_template()` in `term_aux.h`).
 
-### Two defects, from reading the code; neither is reproduced
+### Two defects, from reading the code; neither is reproduced yet
 
 - D-27, a queued action outlives its bytes. A caller that finds the queue
   not empty returns at once, and its action still points at its buffer.
@@ -169,49 +169,187 @@ remove it, or turn it into the option that sets the cap.
   for the lock, B writes "first" and then "second line"; A later draws B's
   first action from a buffer that now holds "second".
 - D-28, two actions run nested on one terminal. A caller with preemption
-  disabled (`printk()`) that finds the queue empty runs its action without
-  the lock, assuming nobody is in the middle of one. The task holding the
-  lock is preemptible, and the queue is empty while it runs the action it
-  popped. This matches the heartbeat line that split the shell's prompt in
-  CI run 50889098322.
+  disabled that finds the queue empty runs its action without the lock,
+  assuming nobody is in the middle of one. The task holding the lock is
+  preemptible, and the queue is empty while it runs the action it popped.
+  This matches the heartbeat line that split the shell's prompt in CI run
+  50889098322.
 
 The bounce buffer is what keeps D-27 mostly harmless for tty writes, so it
 cannot be removed before the terminal is fixed.
 
-### Three ways to fix them; none is chosen
+### How it got here
 
-1. Repair the hand-over. Callers that can sleep take the terminal's lock
-   and run their write directly. `printk()` copies into its own ring when
-   the terminal is busy, and the lock holder flushes it. Smallest change;
-   still a hand-over protocol with a race to argue about, and `printk()`
-   keeps drawing with preemption disabled.
-2. The terminal is a plain locked object and `printk()` goes through its
-   ring (recommended). Every terminal operation takes one mutex.
-   `printk()` always appends to its ring; a caller that can sleep then
-   flushes it under the mutex, any other wakes a flusher thread; panic
-   draws directly. The action queue, its full-queue handling and the
-   no-lock branch are deleted. Price: a message printed from a context
-   that cannot sleep appears when the flusher runs, and a flood can fill
-   the ring (messages dropped with a marker).
-3. An output ring per tty. Uniform, but a buffer per tty, blocking logic
-   for writers, and the colour of each write in the ring.
+- Until April 2018 `printk()` wrote raw characters straight to the term
+  layer: no lock, no queue, no parser.
+- `a56eb056` (2018-04-13): `printk()` gets its ring; a call nested in
+  another, from an IRQ handler, appends and the outer call flushes.
+- May 2018: the term gets the action queue ("apply the printk pattern to
+  term"), and `3052d754` makes a write `(buf, len)`: from here an action
+  carries a pointer. Safe while only interrupt handlers could arrive
+  behind a running action.
+- `e17656e2` (2018-07-05): the term gets a filter hook and the tty installs
+  its escape parser there. Every write to that term is parsed from then
+  on, `printk()`'s included; `printk()` never chose that.
+- `8ac70330` (2020-02-05): the hello message starts using colour escapes.
+- `39e6f8c4`, `196765de` (2020-02-17/18): a mutex per term, which stops
+  nesting for callers that can sleep, and the branch that runs without
+  the lock when preemption is disabled, which keeps it for the others.
+- `a3df0f1b` (2020-07-18): `printk()` writes on the calling process's tty.
 
-To verify before choosing 2: that every caller of a terminal other than
-`printk()` can sleep (keyboard handling is believed to run in a worker
-thread), and what the panic path and the early-boot path need.
+### Requirements for `printk()`, from the project owner
 
-With option 2, the new `tty_write()` locks the terminal, loops copying
-from the cursor into a chunk of about 256 bytes on its stack and drawing
-it, and unlocks. No buffer per tty, none per task.
+- It is the last resort for showing something that lets a problem be
+  debugged. That cannot be given up, whatever else has to give.
+- Always synchronous: the text is on the screen or the serial port before
+  it returns. It cannot fail, never waits, is never rescheduled, and
+  allocates nothing.
+- The only queuing allowed is nested on the same stack: an interrupt
+  handler that interrupted code which is drawing, with the text drawn
+  before that code finishes.
+- Ordering with tty output is best effort. When ordering and delivery
+  conflict, delivery wins.
+- It does not parse escape sequences and shares no parser state with
+  the tty.
+
+### The design: draw units
+
+1. A terminal changes only inside a unit: a short stretch with preemption
+   disabled. Between two units its state is consistent.
+2. Nobody waits to start a unit. On one CPU, whoever runs with preemption
+   disabled has the terminal to itself. Interrupts stay enabled.
+3. Only an interrupt handler can arrive inside a unit, and only its
+   `printk()` may touch a terminal. That call copies its text into
+   `printk()`'s ring, and the interrupted unit draws the ring before it
+   ends.
+4. Callers that can sleep hold a per-terminal write mutex for their whole
+   write, so they never interleave with each other. `printk()`, echo and
+   scroll do not take it: they land between two units of a long write.
+
+The mechanism for rule 3 exists: it is the bit `printk()` sets for itself
+today (`first_printk`), in the same atomic word as the ring's positions, so
+that "the ring is empty" and "clear the bit" are one step. It stays in
+`printk.c`, which exports it; every unit sets it, not only `printk()`.
+
+```c
+/* printk.c: the existing mechanism, exported (names to be chosen) */
+bool printk_enter_drawing(void);   /* sets the bit; true if already set */
+void printk_leave_drawing(void);   /* draws the ring, clears the bit */
+
+/* term layer: a unit of tty_write(), echo or scroll */
+disable_preemption();
+nested = printk_enter_drawing();
+ASSERT(!nested);                   /* only printk() may arrive nested */
+draw(bytes);                       /* through the escape parser */
+printk_leave_drawing();
+enable_preemption();
+
+/* printk(): as today, except that a unit may have set the bit */
+disable_preemption();
+if (!printk_enter_drawing()) {
+    draw raw, PRINTK_COLOR;
+    printk_leave_drawing();
+} else {
+    append to the ring;            /* if full: draw raw now */
+}
+enable_preemption();
+```
+
+Ownership:
+
+- `printk.c` keeps the ring, the bit and the colours. Text drawn late from
+  the ring keeps `PRINTK_RINGBUF_FLUSH_COLOR`; text drawn at once because
+  the ring was full keeps `PRINTK_NOSPACE_IN_RBUF_FLUSH_COLOR`. `printk()`
+  makes both choices, as today.
+- The term layer has no flag, no ring and no colour policy. It offers
+  `printk()` two entries: the unit, and the bare raw draw for the ring-full
+  case and for panic.
+- Deleted: the action queue in both terminals, its full-queue handling,
+  the branch that runs without the lock, `__in_printk`.
+
+Unit sizes: a `printk()` call is one unit (prefix and message; bounded by
+its 224-byte buffer). A unit of `tty_write()` is up to a newline, at most
+64 bytes. Echo and scroll are one unit each.
+
+What an interrupt in the middle of a unit looks like: A's unit draws
+"hello w", a handler calls `printk("disk error\n")`, which is copied to the
+ring; A's unit draws "orld\n", then the ring, then clears the bit. The
+screen shows A's line whole, then the kernel line.
+
+### `printk()` and `tty_printk()`
+
+- `printk()` draws raw: `term_action_direct_write()` on the video
+  terminal, one colour per call, `\r` added before `\n` as its early-boot
+  path does. It keeps choosing its terminal as today (the calling
+  process's tty's terminal, or the current one with
+  `KRN_PRINTK_ON_CURR_TTY`; all of them during shutdown).
+- `tty_printk()` is new: the same format syntax; asserts that it is not in
+  an IRQ handler and that preemption is enabled; formats into a buffer on
+  its stack; saves the trace event as `printk()` does; adds the same
+  `[ t.ttt]` prefix; then writes through the tty like a program (write
+  mutex, units, escape parser). It cannot be used before a tty exists.
+- Moved to `tty_printk()` or a tty write: the hello line, the build type
+  and `timer_hz` in `misc.c`, and the logo and banner (today
+  `term_write()` with a character-set escape). All run in
+  `do_async_init()`, a kernel thread, after `init_modules()`.
+- Staying `printk()` and becoming plain text: the refcount debug messages
+  in `debug.c`, which can be called from anywhere.
+- The test runner recognises the kernel's banner by `Hello from Tilck `
+  and kernel lines by the prefix; both stay.
+
+### Who calls a terminal, and from where
+
+- `tty_write()`, `tty_printk()`, the debug panel: tasks that can sleep.
+  Write mutex, then units.
+- `printk()`: anywhere. One unit, or the ring when nested.
+- PS/2 keyboard: the IRQ handler only stores scancodes;
+  `kb_irq_bottom_half()` runs in the `kb` worker thread with preemption
+  disabled. Echo, Shift+PgUp scrolling and tty switching are units.
+- Serial input: `ser_bh_handler()` runs in a worker thread with preemption
+  enabled; its echo is a unit.
+- Panic: everything draws directly, as today.
+
+### To settle while implementing
+
+- The unit size on a serial terminal: at 115200 baud a character takes
+  about 87 µs, so 64 bytes are about 5.6 ms without preemption.
+- The parser's replies: a cursor-position query (`ESC[6n`) makes it inject
+  the reply as input with `block = true` from inside the write. Inside a
+  unit that cannot block.
+- The names of the two functions `printk.c` exports.
+
+### Testing rules
+
+- The console gtests drive the tty synchronously and cannot see timing
+  bugs (the lesson of `tty-canonical-editing-redesign.md`). The
+  reproducers for D-27 and D-28 are system tests on a running kernel.
+- Every commit that touches the terminal, the echo path or `printk()`'s
+  drawing is verified live, on the framebuffer console and in text mode,
+  with the QEMU monitor's `sendkey` for special keys. The live cases of
+  that document (erase, tabs, a wrapped line, backspace at the start of
+  the input) are regression checks here.
+
+### How the cursor fits
+
+`tty_write()` copies at most one unit from the cursor into a chunk on its
+stack, with preemption enabled, and draws that chunk as a unit. No bounce
+buffer, no buffer per tty. Until the cursor exists the same loop runs over
+the bounce buffer, so this step lands first, on its own.
 
 ## Order of work
 
 0. The terminal, before anything else.
-   - Write a reproducer for D-27 (several processes writing known patterns
-     to one tty, a check of what comes out) and one for D-28 (the same
-     with a `printk()` source). Each must fail on today's kernel.
-   - Choose among the three options, with the reproducers' results.
-   - Fix; the reproducers become regression tests.
+   - Reproducers: several processes writing known patterns to one tty and
+     a check of what comes out (D-27); the same with a `printk()` source
+     (D-28). Each must fail on today's kernel.
+   - `printk.c` exports its nesting bit; `printk()` draws raw.
+   - `tty_printk()`; the decorated boot messages move to it; the refcount
+     messages become plain text.
+   - The term layer runs units; `tty_write()` loops over units under the
+     write mutex; echo and scroll become units. Video and serial terminal.
+   - The action queue and what served it are deleted.
+   - The reproducers pass and stay as regression tests; live verification
+     as the testing rules above say.
 1. Introduce `struct io_cursor` and its functions, with unit tests for the
    segment stepping, the short copy and the kernel kind. No user yet.
 2. The upfront walk, with system tests: a bad address reported before the
@@ -232,6 +370,6 @@ build, as `CLAUDE.md` asks.
 
 ## Open points
 
-- The terminal option (step 0).
+- The three points listed under "To settle while implementing".
 - Whether the cap is a build option, and what becomes of `KRN_BIG_IO_BUF`.
 - The size of the stack chunk in `tty_write()`.
