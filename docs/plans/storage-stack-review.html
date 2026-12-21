@@ -131,10 +131,12 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 3 for discussion &middot; 2026-12-20 &middot; findings describe the tree
-at <code>ca2e1dee2</code> (branch <code>exp-work</code>). Eighteen of the
-defects of <a href="#defects">section 8</a> have been fixed since, up to
-<code>d8dd77915</code>; that section says which, and what is still open.
+Draft 4 for discussion &middot; 2026-12-21 &middot; findings were written
+against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
+their line numbers point, and brought up to date for the fixes made since, up
+to <code>d8dd77915</code>. The defects fixed since the first draft are no
+longer in the document; <a href="#defects">section 8</a> lists the ones that
+are open.
 Every finding, proposal and question has an ID (<span class="id">F-C2</span>,
 <span class="id">P4</span>, <span class="id">Q3</span>) so we can refer to them
 while iterating.
@@ -149,7 +151,7 @@ while iterating.
     <li><a href="#f-obj">Findings: object model</a></li>
     <li><a href="#f-lock">Findings: locking</a></li>
     <li><a href="#f-store">Findings: FAT32, mmap and storage</a></li>
-    <li><a href="#defects">Defects found on the way</a></li>
+    <li><a href="#defects">Open defects</a></li>
     <li><a href="#target">Target architecture</a></li>
     <li><a href="#p1">P1 &ndash; One copy: the I/O transfer descriptor</a></li>
     <li><a href="#p2">P2 &ndash; Shared open-file object</a></li>
@@ -260,24 +262,14 @@ the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
 
 <h3>Defects</h3>
 <p>
-The review turned up thirteen defects in today's code, four of them reproduced
-on the running kernel (a user-triggerable panic, a <code>rename()</code> that
-deletes the file, a directory move that leaves <code>..</code> pointing at the
-old parent, and lost output after <code>fork()</code>). They are listed in
-<a href="#defects">section 8</a>. Most are symptoms of the structural findings
-rather than isolated slips, which is the best argument for doing the
-structural work first.
-</p>
-<p>
-Ten of them are fixed now, in fourteen commits. Fixing those turned up ten
-more (<span class="id">D-14</span> to <span class="id">D-23</span>), eight of
-which are fixed as well, in ten commits. Eight are open: three wait for the
+The review and the fixes that followed it turned up twenty-six defects.
+Eighteen could be fixed where they stood and are fixed. The eight that are
+open are listed in <a href="#defects">section 8</a>: three wait for the
 structural work (<span class="id">D-1</span>, <span class="id">D-8</span>,
 <span class="id">D-11</span>), two need a decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>;
-<span class="id">Q13</span>, <span class="id">Q14</span>), and three small ones
-came out of the second round (<span class="id">D-24</span> to
-<span class="id">D-26</span>).
+<span class="id">Q13</span>, <span class="id">Q14</span>), and three are small
+and local (<span class="id">D-24</span> to <span class="id">D-26</span>).
 </p>
 
 <!-- ====================================================================== -->
@@ -475,8 +467,8 @@ ten tasks spend 120&nbsp;KB on a buffer whose only purpose is the second copy.
 everything else gets a VFS loop of independent reads or writes, so a
 <code>writev()</code> to a pipe or an <code>O_APPEND</code> file can interleave
 with another writer between segments. Four entry points per filesystem for one
-operation is also where the <code>len</code>-instead-of-<code>rc</code> bug
-(<span class="id">D-5</span>) lives twice.
+operation also means that each rule of the data path is written up to four
+times.
 </p>
 
 <h3><span class="id">F-A5</span> A user copy already never enters a filesystem &mdash; a property worth keeping</h3>
@@ -622,18 +614,19 @@ preemption <em>on</em>. A writer preempted in the middle of an AVL insert and a
 second process faulting on or mapping the same file corrupt the tree.
 </p>
 
-<h3><span class="id">F-C3</span> <code>rename()</code> and <code>link()</code> use a lookup result after dropping the lock</h3>
+<h3><span class="id">F-C3</span> <code>rename()</code> and <code>link()</code> drop the lock between their two lookups</h3>
 <p>
-<code>vfs_rename_or_link()</code> (<code>vfs.c:655-743</code>) resolves the old
-path under a shared lock, retains the inode, <em>unlocks</em>, resolves the new
-path under an exclusive lock, and then passes the old
-<code>struct vfs_path</code> to the filesystem. The inode is retained; the
-<code>dir_entry</code> and <code>dir_inode</code> pointers in it are not. An
-<code>unlink()</code> or another <code>rename()</code> of the old name in the
-window leaves ramfs removing a freed entry. The generic rules of rename are
-also left to each filesystem, and ramfs misses three of them
-(<span class="id">D-2</span>, <span class="id">D-3</span>, and moving a
-directory into its own subtree is not rejected).
+<code>vfs_rename_or_link()</code> resolves the old path under a shared lock,
+retains the inode and its directory, <em>unlocks</em>, and resolves the new
+path under an exclusive lock. The <code>dir_entry</code> pointer of the first
+lookup does not survive that window, so the old name is now looked up a second
+time under the exclusive lock, and the call fails with <code>ENOENT</code>
+unless it still names the same inode. That is correct, but it is a repair of
+the shape rather than a good shape: three lookups for two names, and an inode
+retained across the window that nobody destroys if its last link goes away
+meanwhile (<span class="id">D-21</span>). The generic rules of rename (same
+inode, directory onto file, <code>.</code> and <code>..</code>, a filesystem
+root, a directory into its own subtree) are checked in the VFS today.
 </p>
 
 <h3><span class="id">F-C4</span> The per-file lock hook cannot express what a lock manager needs</h3>
@@ -766,358 +759,91 @@ instance. Memory has no reclaim hook, which a cache needs.
 </p>
 
 <!-- ====================================================================== -->
-<h2 id="defects">8. Defects found on the way</h2>
+<h2 id="defects">8. Open defects</h2>
 
 <p>
-&ldquo;Ran&rdquo; means reproduced on the existing i386 debug build under QEMU;
-&ldquo;read&rdquo; means established from the source only. Ten of the
-thirteen can be fixed where they stand: <span class="id">D-2</span> to
-<span class="id">D-7</span>, <span class="id">D-9</span>,
-<span class="id">D-10</span> (as far as no longer reporting success),
-<span class="id">D-12</span> and <span class="id">D-13</span>. Three cannot:
-<span class="id">D-1</span> is the missing open-file object itself (P2);
-<span class="id">D-8</span> needs the fault handler to take the inode lock
-(P10), and its only local fix is to spread <code>disable_preemption()</code>
-over every access to the block tree; <span class="id">D-11</span> needs the
-retry outside locks of P1.
+The review, and the two rounds of fixes that followed it, turned up twenty-six
+defects. Eighteen are fixed on <code>exp-work</code>
+(<code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
+regression test wherever user space can trigger the defect) and are no longer
+listed: the commit messages name them by ID. The eight below are open. The
+numbering keeps its gaps, so an ID means what it meant before.
+</p>
+<p>
+&ldquo;Ran&rdquo; means I reproduced it on the i386 debug build under QEMU;
+&ldquo;read&rdquo; means I established it from the source only;
+&ldquo;reported&rdquo; means I have it from the agent that made the fixes and
+did not confirm it myself.
 </p>
 
 <div class="tbl"><table>
-<tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th></tr>
+<tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th><th>Waits for</th></tr>
 <tr><td class="id">D-1</td>
     <td>Offsets are not shared after <code>fork()</code>/<code>dup()</code>;
         output of consecutive children overwrites.</td>
-    <td><code>vfs_dup()</code>, <code>vfs.c:91</code></td>
+    <td><code>vfs_dup()</code></td>
     <td><span class="pill bad">ran</span> <code>(ls /; ls /) &gt; f</code> gives
-        one listing</td></tr>
-<tr><td class="id">D-2</td>
-    <td><code>rename(p, p)</code> deletes the file. The target is unlinked
-        first; with no other reference the inode is destroyed, then linked
-        again and its freed entry removed (use after free).</td>
-    <td><code>ramfs_rename()</code></td>
-    <td><span class="pill bad">ran</span> <code>mv /tmp/x /tmp/x; cat /tmp/x</code>
-        &rarr; no such file</td></tr>
-<tr><td class="id">D-3</td>
-    <td>Moving a directory to another parent leaves its <code>..</code> entry,
-        <code>parent_dir</code> and both parents' link counts unchanged.</td>
-    <td><code>ramfs_rename()</code></td>
-    <td><span class="pill bad">ran</span> after <code>mv /tmp/a/d /tmp/b/d</code>,
-        <code>ls /tmp/b/d/..</code> lists <code>/tmp/a</code></td></tr>
-<tr><td class="id">D-4</td>
-    <td>Writing at an unaligned offset inside a hole trips
-        <code>ASSERT(!page_off || block)</code>: any user can panic a debug
-        kernel. The release behaviour is correct, the assertion is wrong.</td>
-    <td><code>ramfs/rw_ops.c.h:347</code></td>
-    <td><span class="pill bad">ran</span>
-        <code>dd if=/dev/zero of=/tmp/h bs=1 count=1 seek=5000</code></td></tr>
-<tr><td class="id">D-5</td>
-    <td><code>readv()</code> copies <code>len</code> bytes to user space, not
-        the <code>rc</code> actually read. A short read exposes stale contents
-        of the un-zeroed <code>io_copybuf</code> (kernel heap data).</td>
-    <td><code>vfs.c:853</code>, <code>ramfs/rw_ops.c.h:404</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-6</td>
-    <td><code>fchmod()</code> on a tty or pipe descriptor calls a NULL
-        <code>fsops-&gt;chmod</code>: devfs and kernelfs are mounted
-        read-write and define none. <code>getdents64()</code> on a pipe hits
-        <code>ASSERT(fsops-&gt;getdents)</code>.</td>
-    <td><code>vfs_fchmod()</code>, <code>vfs.c:765</code>;
-        <code>vfs_getdents64()</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-7</td>
-    <td>Stale <code>dir_entry</code> in <code>rename()</code>/<code>link()</code>
-        after the lock is dropped (<span class="id">F-C3</span>).</td>
-    <td><code>vfs_rename_or_link()</code></td>
-    <td><span class="pill warn">read</span></td></tr>
+        one listing</td>
+    <td>the shared open-file object (<span class="id">P2</span>)</td></tr>
 <tr><td class="id">D-8</td>
     <td>The ramfs block tree and mapping list are read and modified without the
         inode lock by <code>mmap</code> and the fault handler
         (<span class="id">F-C2</span>).</td>
     <td><code>ramfs/mmap.c.h</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-9</td>
-    <td>Creating a file whose name does not fit a ramfs entry leaks the
-        deny-write object just acquired, keyed by the freed inode.</td>
-    <td><code>ramfs_open()</code>, <code>open.c.h:113-123</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-10</td>
-    <td><code>fcntl(F_SETLK/F_SETLKW/F_GETLK)</code> returns success without
-        locking. <code>sys_fdatasync()</code> calls <code>vfs_fsync()</code>
-        instead of <code>vfs_fdatasync()</code>.</td>
-    <td><code>fs_syscalls.c:902</code>, <code>:983</code></td>
-    <td><span class="pill warn">read</span></td></tr>
+    <td><span class="pill warn">read</span></td>
+    <td>a fault handler that can take the inode lock
+        (<span class="id">P10</span>); the only local fix is to spread
+        <code>disable_preemption()</code> over every access to the block
+        tree</td></tr>
 <tr><td class="id">D-11</td>
     <td>A valid buffer inside an unpopulated page of a file mapping makes
         <code>read()</code> return <code>EFAULT</code>
         (<span class="id">F-A5</span>).</td>
     <td><code>idt_generic.c:106</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-12</td>
-    <td><code>munmap()</code> of a whole mapping frees the
-        <code>user_mapping</code> and then reads <code>um-&gt;h</code> from it
-        and passes it to the filesystem. It goes unnoticed because preemption
-        is off and frees of small objects are not poisoned.</td>
-    <td><code>munmap_int()</code>, <code>process_mm.c</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-13</td>
-    <td><code>munmap()</code> of a range that runs past the end of the mapping
-        it starts in is not rejected or split: the mapping's length wraps
-        around, and the address range of the next mapping is released in the
-        mmap heap while its entry stays.</td>
-    <td><code>munmap_int()</code>, <code>process_mm.c</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-</table></div>
-
-<h3>Status</h3>
-<p>
-The ten local defects were fixed on <code>exp-work</code>, one fix per commit.
-&ldquo;Test&rdquo; names the regression test added in the same commit; each was
-seen failing on the kernel without its fix. The final tree passes the unit
-tests and the full system-test run on i386 debug, and the system-test run on
-i386 release with UBSAN and on riscv64 with UBSAN.
-</p>
-<div class="tbl"><table>
-<tr><th>ID</th><th>Status</th><th>Commit</th><th>What the fix does</th><th>Test</th></tr>
-<tr><td class="id">D-1</td><td><span class="pill muted">open</span></td><td>&mdash;</td>
-    <td>Needs the shared open-file object (P2).</td><td>&mdash;</td></tr>
-<tr><td class="id">D-2</td><td><span class="pill ok">fixed</span></td>
-    <td><code>0cfd1348e</code></td>
-    <td>In the VFS, for every filesystem: <code>rename()</code> returns 0 when
-        both paths resolve to the same inode. <code>vfs_rename_or_link()</code>
-        now takes a VFS-level operation (<code>vfs_rename_impl()</code>,
-        <code>vfs_link_impl()</code>) instead of a getter.</td>
-    <td><code>rename1</code></td></tr>
-<tr><td class="id">D-3</td><td><span class="pill ok">fixed</span></td>
-    <td><code>f3e69fb34</code><br><code>3acee5c9f</code></td>
-    <td>ramfs repoints <code>..</code>, <code>parent_dir</code> and moves one
-        link between the parents. The VFS walks up from the new parent through
-        <code>..</code> and fails with <code>EINVAL</code> if it meets the
-        directory being moved.</td>
-    <td><code>rename2</code><br><code>rename3</code></td></tr>
-<tr><td class="id">D-4</td><td><span class="pill ok">fixed</span></td>
-    <td><code>a28424bbc</code></td>
-    <td>The assertion and its comment are removed.</td>
-    <td><code>fs8</code></td></tr>
-<tr><td class="id">D-5</td><td><span class="pill ok">fixed</span></td>
-    <td><code>383d02baa</code></td>
-    <td>Both <code>readv</code> paths copy <code>rc</code> bytes.</td>
-    <td><code>fs9</code></td></tr>
-<tr><td class="id">D-6</td><td><span class="pill ok">fixed</span></td>
-    <td><code>66d71d6d4</code><br><code>ddc847742</code></td>
-    <td><code>fchmod()</code> without a <code>chmod</code> operation returns
-        <code>EPERM</code>, as the path-based call does;
-        <code>getdents64()</code> without one returns <code>ENOTDIR</code>.</td>
-    <td><code>pipe6</code></td></tr>
-<tr><td class="id">D-7</td><td><span class="pill ok">fixed</span></td>
-    <td><code>43a1d56c0</code><br><code>55497df3d</code></td>
-    <td>The old path's directory is retained across the unlocked window and
-        the old name is looked up again under the exclusive lock:
-        <code>ENOENT</code> unless it still names the same inode. It needed a
-        fix in the resolver first: for a path ending in several slashes,
-        <code>last_comp</code> pointed at the last character of the name
-        instead of the first. One side effect:
-        <code>rename("link-to-dir/", x)</code> used to move the directory the
-        link points to and now fails with <code>ENOENT</code> (Linux:
-        <code>ENOTDIR</code>).</td>
-    <td>none for the race; a unit-test case for the resolver</td></tr>
-<tr><td class="id">D-8</td><td><span class="pill muted">open</span></td><td>&mdash;</td>
-    <td>Needs the fault handler to take the inode lock (P10).</td><td>&mdash;</td></tr>
-<tr><td class="id">D-9</td><td><span class="pill ok">fixed</span></td>
-    <td><code>3cb35ac25</code></td>
-    <td>The deny-write object is released on the failure path. The leak was
-        shown once by hand: after a failed create, running a freshly copied
-        executable failed with <code>ETXTBSY</code> when its inode reused the
-        freed address.</td>
-    <td>none: it depends on the allocator reusing an address</td></tr>
-<tr><td class="id">D-10</td><td><span class="pill ok">fixed</span></td>
-    <td><code>b16f26d5c</code><br><code>5e8c64d81</code></td>
-    <td><code>fdatasync()</code> calls <code>vfs_fdatasync()</code>. The
-        record-lock commands return <code>ENOLCK</code>; on i386 that covers
-        both sets of command numbers, 12&ndash;14 (the ones libc uses) and the
-        older 5&ndash;7. No program in the image and no existing test was
-        affected. Last commit of the series, so it can be dropped alone.</td>
-    <td><code>fs10</code></td></tr>
-<tr><td class="id">D-11</td><td><span class="pill muted">open</span></td><td>&mdash;</td>
-    <td>Needs the retry outside locks of P1.</td><td>&mdash;</td></tr>
-<tr><td class="id">D-12</td><td><span class="pill ok">fixed</span></td>
-    <td><code>ac08c0561</code></td>
-    <td>The mapping is freed after its last use.</td>
-    <td>none: not observable from user space</td></tr>
-<tr><td class="id">D-13</td><td><span class="pill ok">fixed</span></td>
-    <td><code>be025867c</code></td>
-    <td><code>munmap()</code> walks the mappings and unmaps each intersection
-        with the range, skipping gaps; a range reaching past the mmap area is
-        <code>EINVAL</code>. A split can only fail when the range lies inside
-        one mapping, before anything has changed.</td>
-    <td><code>mmap3</code></td></tr>
-</table></div>
-
-<h3>Found while fixing the first ten</h3>
-<p>
-Reported by the agent that made the fixes. The evidence column says what was
-known when each was listed: &ldquo;read&rdquo; means I confirmed it in the
-source, &ldquo;reported&rdquo; that I had only its account. The descriptions
-were corrected after the second round, which reproduced every one of them that
-user space can trigger; their status follows the table.
-</p>
-<div class="tbl"><table>
-<tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th></tr>
-<tr><td class="id">D-14</td>
-    <td>A lookup copies the path component into a fixed buffer on the kernel
-        stack with no length check: a component longer than the buffer
-        (231 characters on i386, 207 on 64-bit; a path may be 256) overruns
-        the stack. Any user can panic the kernel with <code>stat()</code>.
-        sysfs has the same code and the same bug.</td>
-    <td><code>ramfs_dir_get_entry_by_name()</code>,
-        <code>sysfs_dir_get_entry_by_name()</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-15</td>
-    <td><code>munmap()</code> does not reject an address that is not
-        page-aligned; when it splits a mapping, the unaligned length trips the
-        assertion in <code>new_user_mapping()</code>: a user-triggerable panic
-        in debug builds.</td>
-    <td><code>sys_munmap()</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-16</td>
-    <td>Only one trailing slash is stripped from a new entry's name: renaming
-        onto an existing directory spelled <code>"name//"</code> stores an
-        entry called <code>"name/"</code>, which no lookup can reach, so the
-        directory vanishes. (Creating <code>"name//"</code> does not get that
-        far: see <span class="id">D-25</span>.)</td>
-    <td><code>ramfs_dir_add_entry()</code></td>
-    <td><span class="pill muted">reported</span></td></tr>
-<tr><td class="id">D-17</td>
-    <td>Renaming a directory onto an existing file unlinks the file instead of
-        failing with <code>ENOTDIR</code>.</td>
-    <td><code>ramfs_rename()</code></td>
-    <td><span class="pill warn">read</span></td></tr>
-<tr><td class="id">D-18</td>
-    <td><code>rename()</code> does not reject a last component of
-        <code>.</code> or <code>..</code>:
-        <code>rename("d/.", x)</code> succeeds and leaves <code>d</code> with
-        two names and no <code>.</code> entry. Renaming a filesystem root, or
-        onto one, fails with the wrong error (<code>EINVAL</code>).
-        <code>link()</code> turned out to be correct in both cases.</td>
-    <td><code>vfs_rename_or_link()</code></td>
-    <td><span class="pill muted">reported</span></td></tr>
+    <td><span class="pill warn">read</span></td>
+    <td>the retry outside locks (<span class="id">P1</span>)</td></tr>
 <tr><td class="id">D-19</td>
     <td>A file's <code>parent_dir</code> is not updated on rename or hard
-        link (<span class="id">D-3</span> fixed this for directories only).
-        Its one real use is a permission check in <code>stat()</code>, which
-        therefore checks the wrong directory, and reads freed memory once the
-        directory the file was created in has been removed: deterministic,
-        not a race. <code>fstat()</code> goes through the same check, without
-        the filesystem lock.</td>
+        link (a directory's is). Its one real use is a permission check in
+        <code>stat()</code>, which therefore checks the wrong directory, and
+        reads freed memory once the directory the file was created in has
+        been removed: deterministic, not a race. <code>fstat()</code> goes
+        through the same check, without the filesystem lock.</td>
     <td><code>ramfs_rename()</code>, <code>ramfs_link()</code>,
         <code>ramfs_stat()</code></td>
-    <td><span class="pill muted">reported</span></td></tr>
-<tr><td class="id">D-20</td>
-    <td>Truncating a file into the middle of a block and then extending it
-        exposes the old contents of that block.</td>
-    <td><code>ramfs_inode_truncate()</code></td>
-    <td><span class="pill muted">reported</span></td></tr>
+    <td><span class="pill muted">reported</span> as reproduced, both the
+        wrong directory and the read of freed memory</td>
+    <td>a decision: <span class="id">Q13</span></td></tr>
 <tr><td class="id">D-21</td>
-    <td>If the old name is unlinked or replaced during the rename/link
-        window, the call now fails cleanly, but the inode it had retained,
-        with link count zero, is never destroyed. The same weakness exists at
-        <code>close()</code> today: <code>ramfs_on_close_last_handle()</code>
-        reads the link count after an unlocked release, so an unlink in
-        between can destroy the inode first.</td>
+    <td>If the old name is unlinked or replaced while <code>rename()</code>
+        or <code>link()</code> has the lock dropped, the call fails cleanly,
+        but the inode it had retained, with link count zero, is never
+        destroyed. The same weakness exists at <code>close()</code>:
+        <code>ramfs_on_close_last_handle()</code> reads the link count after
+        an unlocked release, so an unlink in between can destroy the inode
+        first.</td>
     <td><code>vfs_rename_or_link()</code>, ramfs inode release</td>
-    <td><span class="pill muted">reported</span></td></tr>
-<tr><td class="id">D-22</td>
-    <td>The open-file-description lock commands (36&ndash;38) still fall into
-        the <code>default</code> branch of <code>fcntl()</code> and return 0,
-        as every unknown command does.</td>
-    <td><code>sys_fcntl64()</code></td>
-    <td><span class="pill muted">reported</span></td></tr>
-<tr><td class="id">D-23</td>
-    <td>The tracer's table of <code>fcntl</code> commands names only 5&ndash;7
-        for record locks, while programs on i386 use 12&ndash;14.</td>
-    <td><code>userapps/tracer/tr_dump.c</code></td>
-    <td><span class="pill muted">reported</span></td></tr>
-</table></div>
-
-<h4>Status of the second round</h4>
-<p>
-Same rules as the first: one fix per commit, each regression test seen failing
-on the kernel without its fix, and the final tree passing the unit tests and
-the full system-test run on i386 debug, and the system-test run on i386
-release with UBSAN and on riscv64 with UBSAN.
-</p>
-<div class="tbl"><table>
-<tr><th>ID</th><th>Status</th><th>Commit</th><th>What the fix does</th><th>Test</th></tr>
-<tr><td class="id">D-14</td><td><span class="pill ok">fixed</span></td>
-    <td><code>1a086c25f</code><br><code>41c5e2577</code></td>
-    <td>A name that cannot fit an entry is &ldquo;not found&rdquo;, in ramfs
-        and in sysfs. Before, the test panicked the kernel on both.</td>
-    <td><code>fs11</code></td></tr>
-<tr><td class="id">D-15</td><td><span class="pill ok">fixed</span></td>
-    <td><code>6a2d057cd</code></td>
-    <td><code>munmap()</code> of an unaligned address is <code>EINVAL</code>,
-        before anything is touched.</td>
-    <td><code>mmap4</code></td></tr>
-<tr><td class="id">D-16</td><td><span class="pill ok">fixed</span></td>
-    <td><code>3448f729b</code></td>
-    <td>The VFS made <code>last_comp</code>, so it says where the component
-        ends: <code>vfs_last_comp_len()</code>. ramfs takes the name with its
-        length and strips nothing.</td>
-    <td><code>rename4</code></td></tr>
-<tr><td class="id">D-17</td><td><span class="pill ok">fixed</span></td>
-    <td><code>1208c0d8d</code></td>
-    <td>In the VFS: an existing new path must be a directory if and only if
-        the old one is (<code>ENOTDIR</code> / <code>EISDIR</code>). The
-        <code>EISDIR</code> half moved there from ramfs, being the same
-        rule.</td>
-    <td><code>rename5</code></td></tr>
-<tr><td class="id">D-18</td><td><span class="pill ok">fixed</span></td>
-    <td><code>c9e37069c</code><br><code>b5c6d7f14</code></td>
-    <td><code>rename()</code> fails with <code>EBUSY</code> when either path
-        ends in <code>.</code> or <code>..</code> (what Linux returns; POSIX
-        says <code>EINVAL</code>) and when either is the root of a
-        filesystem.</td>
-    <td><code>rename6</code><br><code>rename7</code></td></tr>
-<tr><td class="id">D-19</td><td><span class="pill muted">open</span></td><td>&mdash;</td>
-    <td>Needs a decision: <span class="id">Q13</span>.</td><td>&mdash;</td></tr>
-<tr><td class="id">D-20</td><td><span class="pill ok">fixed</span></td>
-    <td><code>7702d1a7f</code></td>
-    <td>Truncate zeroes the tail of the block that keeps the new end of the
-        file.</td>
-    <td><code>fs12</code></td></tr>
-<tr><td class="id">D-21</td><td><span class="pill muted">open</span></td><td>&mdash;</td>
-    <td>Needs a decision: <span class="id">Q14</span>.</td><td>&mdash;</td></tr>
-<tr><td class="id">D-22</td><td><span class="pill ok">fixed</span></td>
-    <td><code>12125da58</code></td>
-    <td>The three open-file-description lock commands return
-        <code>ENOLCK</code>. The <code>default</code> branch is unchanged; it
-        logged no unknown command during the full test runs.</td>
-    <td><code>fs10</code>, extended</td></tr>
-<tr><td class="id">D-23</td><td><span class="pill ok">fixed</span></td>
-    <td><code>d8dd77915</code></td>
-    <td>On i386 the tracer names 12&ndash;14 <code>F_GETLK64</code>,
-        <code>F_SETLK64</code>, <code>F_SETLKW64</code>.</td>
-    <td>tracer injection test 21</td></tr>
-</table></div>
-
-<h4>Found in the second round, not fixed</h4>
-<div class="tbl"><table>
-<tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th></tr>
+    <td><span class="pill muted">reported</span></td>
+    <td>a decision: <span class="id">Q14</span></td></tr>
 <tr><td class="id">D-24</td>
     <td>After any truncate, the inode's block count holds a byte count
         (the new length rounded up to a page), so <code>st_blocks</code> is
         wrong.</td>
     <td><code>ramfs_inode_truncate()</code></td>
-    <td><span class="pill warn">read</span></td></tr>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
 <tr><td class="id">D-25</td>
     <td><code>mkdir("x//")</code> fails with <code>ENOENT</code> in the
         resolver; Linux accepts it.</td>
     <td><code>vfs_resolve()</code></td>
-    <td><span class="pill muted">reported</span></td></tr>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
 <tr><td class="id">D-26</td>
     <td>Renaming a mount point, named from its parent filesystem, fails with
         <code>EXDEV</code>; Linux gives <code>EBUSY</code>.</td>
     <td><code>vfs_rename_or_link()</code></td>
-    <td><span class="pill muted">reported</span></td></tr>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
 </table></div>
 <p>
 Three more things came up that are outside the storage stack: the image does
@@ -1401,8 +1127,8 @@ their own inode, the way handles embed <code>FS_HANDLE_BASE_FIELDS</code>.
         (<span class="id">F-B2</span>, <span class="id">F-C5</span>).</li>
     <li><b>Deny-write</b> becomes two counters checked under the inode lock:
         no allocation, no tree, no <code>ENOMEM</code>, no
-        <code>VFS_SPFL_NO_LF</code>, and <span class="id">D-9</span> cannot be
-        written.</li>
+        <code>VFS_SPFL_NO_LF</code>, and nothing to release on a failure
+        path.</li>
     <li><b>No name cache.</b> Lookups keep calling the filesystem. With a block
         cache underneath, a repeated FAT lookup touches cached blocks. A name
         cache is an optimization that can be added later behind an option
@@ -1789,8 +1515,7 @@ filesystem defines <code>fs_ops.lock</code>, the VFS asks it first and records
 the result locally; that is the general form of today's
 <code>exlock_noblk</code>, which can then be removed. Until this exists,
 the record-lock and the open-file-description lock commands fail with
-<code>ENOLCK</code> (<span class="id">D-10</span>,
-<span class="id">D-22</span>, both fixed).
+<code>ENOLCK</code>.
 </p>
 
 <h3>What a network filesystem needs from the VFS</h3>
@@ -1915,16 +1640,12 @@ address space, pre-fault every page, refuse if it does not fit). That walk is
 the first real consumer a complete map would have.
 </p>
 
-<h4><span class="id">F-M4</span> An unsorted list, and range operations that assume one mapping</h4>
+<h4><span class="id">F-M4</span> An unsorted list</h4>
 <ul>
     <li>Lookup is a linear scan; the only overlap check is one
         <code>ASSERT</code> on a new region's first byte.</li>
-    <li><code>munmap_int()</code> handles a range inside a single mapping. A
-        range that starts in one mapping and runs past its end makes
-        <code>um-&gt;len -= actual_len</code> wrap
-        (<span class="id">D-13</span>).</li>
-    <li>After a full unmap it frees the entry and then reads
-        <code>um-&gt;h</code> from it (<span class="id">D-12</span>).</li>
+    <li><code>munmap()</code> handles a range that spans several mappings and
+        the gaps between them, by walking the whole list for each call.</li>
     <li><code>munmap()</code> is refused outside the mmap area, an address
         hint or <code>MAP_FIXED</code> is refused, <code>mremap()</code> is a
         stub.</li>
@@ -2017,8 +1738,7 @@ No sysfs file, debug-panel screen or tracer view lists a process's mappings.
 <h3>What can be done now and what waits</h3>
 <div class="tbl"><table>
 <tr><th>Step</th><th>Depends on</th></tr>
-<tr><td>Fix <span class="id">D-12</span> and <span class="id">D-13</span>.</td><td>nothing</td></tr>
-<tr><td>Tree instead of list; range-correct <code>munmap</code>.</td><td>nothing</td></tr>
+<tr><td>Tree instead of list.</td><td>nothing</td></tr>
 <tr><td>Flags; <code>prot</code> as the source of page-table flags;
         <code>mprotect()</code>.</td><td>nothing</td></tr>
 <tr><td>The listing in sysfs or the debug panel.</td><td>nothing</td></tr>
@@ -2041,23 +1761,14 @@ independent of each other.
 <div class="tbl"><table>
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
-    <td><b>Done</b> (<code>a28424bbc</code>..<code>5e8c64d81</code>):
-        <span class="id">D-2</span> to <span class="id">D-7</span>,
-        <span class="id">D-9</span>, <span class="id">D-10</span>,
-        <span class="id">D-12</span>, <span class="id">D-13</span> fixed where
-        they stood.</td>
-    <td>Eight system tests and one unit-test case, each failing before its
-        fix.</td><td>&mdash;</td></tr>
-<tr><td class="id">0b</td>
-    <td><b>Done</b> (<code>1a086c25f</code>..<code>d8dd77915</code>) for
-        <span class="id">D-14</span> to <span class="id">D-18</span>,
-        <span class="id">D-20</span>, <span class="id">D-22</span>,
-        <span class="id">D-23</span>. Open: <span class="id">D-19</span> and
-        <span class="id">D-21</span>, which wait for <span class="id">Q13</span>
-        and <span class="id">Q14</span>, and <span class="id">D-24</span> to
-        <span class="id">D-26</span>.</td>
-    <td>Seven more system tests, one extended, and one tracer test, each
-        failing before its fix.</td><td>&mdash;</td></tr>
+    <td>The open defects that need no structural work:
+        <span class="id">D-24</span> to <span class="id">D-26</span>, and
+        <span class="id">D-19</span> and <span class="id">D-21</span> once
+        <span class="id">Q13</span> and <span class="id">Q14</span> are
+        decided.</td>
+    <td>One system test per defect that user space can trigger, failing
+        before its fix.</td>
+    <td><span class="id">Q13</span>, <span class="id">Q14</span></td></tr>
 <tr><td class="id">1</td>
     <td><span class="id">P1</span>: <code>io_xfer</code>, convert the 11
         <code>file_ops</code> owners, delete <code>io_copybuf</code>, the
