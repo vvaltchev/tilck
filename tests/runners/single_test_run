@@ -45,7 +45,7 @@ TestParamsType = namedtuple(
 # Other constants
 INIT_PATH = '/initrd/bin/init'
 DEVSHELL_PATH = '/initrd/usr/bin/devshell'
-KERNEL_HELLO_MSG = 'Hello from Tilck!'
+KERNEL_HELLO_MSG = 'Hello from Tilck ' # Not "Hello from Tilck's bootloader"
 TILCK_SHELL_STR = 'root@tilck'
 
 # Global variables
@@ -153,10 +153,9 @@ def process_line(line: str):
             raw_print(stripped)
             return
 
-    if not g_hello_msg_found:
-        if stripped.find(KERNEL_HELLO_MSG) != -1:
-            handle_hello_msg(stripped)
-            return
+    if stripped.find(KERNEL_HELLO_MSG) != -1:
+        handle_hello_msg(stripped)
+        return
 
     if not g_shell_cmdline_found:
         if stripped.find(TILCK_SHELL_STR) != -1:
