@@ -37,6 +37,13 @@ from lib.exceptions import *
 # Runtime-generated constants
 r_notInBase64Char = re.compile(r'[^A-Za-z0-9+/=]')
 
+# The serial port carries two streams: what the kernel prints with printk()
+# and what the user programs write to the tty. printk() prints whole lines,
+# each one starting with the prefix below ("[%5u.%03u] "), but such a line can
+# begin anywhere: also in the middle of a line that a program is writing, the
+# shell's prompt included.
+r_printkPrefix = re.compile(r'\[(?=[ 0-9]{5,}\.) *[0-9]+\.[0-9]{3}\] ')
+
 # Runtime-generated types
 TestParamsType = namedtuple(
     'TestParamsType', ['type', 'name', 'timeout']
@@ -131,7 +138,20 @@ def handle_tilck_shell_str():
     g_process.stdin.flush()
     msg_print("Shell cmd written to stdin")
 
-def process_line(line: str):
+def check_for_shell_prompt(incomplete_line: str):
+
+    if g_shell_cmdline_found:
+        return
+
+    # The kernel might be in the middle of printing a line after the prompt
+    m = r_printkPrefix.search(incomplete_line)
+    tty_text = incomplete_line[:m.start()] if m else incomplete_line
+
+    if tty_text.find(TILCK_SHELL_STR) != -1:
+        if tty_text.endswith(':/# '):
+            handle_tilck_shell_str()
+
+def process_line(line: str, from_printk: bool):
 
     global g_dumping_gcda_files
     global g_gcda_buf
@@ -139,6 +159,20 @@ def process_line(line: str):
 
     stripped = line.rstrip()
     #raw_print(stripped)
+
+    if stripped.find(KERNEL_HELLO_MSG) != -1:
+        handle_hello_msg(stripped)
+        return
+
+    if from_printk:
+
+        # A line printed by the kernel is not part of what the programs write
+        # to the tty: it has nothing to say about the shell's prompt, the exit
+        # code of the shell or the dump of the gcda files.
+
+        append_to_output(stripped + "\n")
+        raw_print(stripped)
+        return
 
     if stripped and stripped.find('[init]') != -1:
 
@@ -152,10 +186,6 @@ def process_line(line: str):
             g_dumping_gcda_files = False
             raw_print(stripped)
             return
-
-    if stripped.find(KERNEL_HELLO_MSG) != -1:
-        handle_hello_msg(stripped)
-        return
 
     if not g_shell_cmdline_found:
         if stripped.find(TILCK_SHELL_STR) != -1:
@@ -199,6 +229,21 @@ def process_line(line: str):
     else:
         g_gcda_buf += stripped
 
+def process_serial_line(line: str):
+
+    # Process one line as it came from the serial port. When a line printed by
+    # the kernel begins in the middle of it, return the text before that line:
+    # it is the beginning of a tty line, which continues after the kernel's.
+
+    m = r_printkPrefix.search(line)
+
+    if not m:
+        process_line(line, False)
+        return ''
+
+    process_line(line[m.start():], True)
+    return line[:m.start()]
+
 def process_text(text: str, first_output: bool):
 
     # python's split always leaves an empty element in case of a trailing
@@ -232,10 +277,12 @@ def process_text(text: str, first_output: bool):
             else:
                 lines[0] = lines[0][2:] # Just skip the ESC c sequence
 
-    for ln in lines[:-1]:
-        process_line(ln)
+    tty_text = ''
 
-    return lines[-1]
+    for ln in lines[:-1]:
+        tty_text = process_serial_line(tty_text + ln)
+
+    return tty_text + lines[-1]
 
 def run_the_vm():
 
@@ -317,18 +364,17 @@ def run_the_vm():
             if g_process.poll() is not None:
 
                 if incomplete_line:
-                    process_line(incomplete_line)
+
+                    tty_text = process_serial_line(incomplete_line)
+
+                    if tty_text:
+                        process_line(tty_text, False)
 
                 break # The process exited, we have to stop reading
 
             if not read_anything:
                 time.sleep(0.1)
                 continue
-
-            if not g_shell_cmdline_found:
-                if incomplete_line.find(TILCK_SHELL_STR) != -1:
-                    if incomplete_line.endswith(':/# '):
-                        handle_tilck_shell_str()
 
             curr_time = time.time()
             e = curr_time - checkpoint_time
@@ -350,6 +396,7 @@ def run_the_vm():
         checkpoint_time = time.time()
         text = incomplete_line + text.decode('latin-1')
         incomplete_line = process_text(text, first_output)
+        check_for_shell_prompt(incomplete_line)
 
         if read_anything:
             first_output = False
