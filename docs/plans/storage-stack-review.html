@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 4 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 5 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -262,14 +262,16 @@ the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
 
 <h3>Defects</h3>
 <p>
-The review and the fixes that followed it turned up twenty-six defects.
-Eighteen could be fixed where they stood and are fixed. The eight that are
+The review and the fixes that followed it turned up twenty-eight defects.
+Eighteen could be fixed where they stood and are fixed. The ten that are
 open are listed in <a href="#defects">section 8</a>: three wait for the
 structural work (<span class="id">D-1</span>, <span class="id">D-8</span>,
 <span class="id">D-11</span>), two need a decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>;
-<span class="id">Q13</span>, <span class="id">Q14</span>), and three are small
-and local (<span class="id">D-24</span> to <span class="id">D-26</span>).
+<span class="id">Q13</span>, <span class="id">Q14</span>), three are small
+and local (<span class="id">D-24</span> to <span class="id">D-26</span>), and
+two are in the terminal and block <span class="id">P1</span>
+(<span class="id">D-27</span>, <span class="id">D-28</span>).
 </p>
 
 <!-- ====================================================================== -->
@@ -762,11 +764,11 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-The review, and the two rounds of fixes that followed it, turned up twenty-six
+The review, and the two rounds of fixes that followed it, and the discussion of <span class="id">P1</span>, turned up twenty-eight
 defects. Eighteen are fixed on <code>exp-work</code>
 (<code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
 regression test wherever user space can trigger the defect) and are no longer
-listed: the commit messages name them by ID. The eight below are open. The
+listed: the commit messages name them by ID. The ten below are open. The
 numbering keeps its gaps, so an ID means what it meant before.
 </p>
 <p>
@@ -801,7 +803,7 @@ did not confirm it myself.
         (<span class="id">F-A5</span>).</td>
     <td><code>idt_generic.c:106</code></td>
     <td><span class="pill warn">read</span></td>
-    <td>the retry outside locks (<span class="id">P1</span>)</td></tr>
+    <td>the upfront walk of the buffer (<span class="id">P1</span>)</td></tr>
 <tr><td class="id">D-19</td>
     <td>A file's <code>parent_dir</code> is not updated on rename or hard
         link (a directory's is). Its one real use is a permission check in
@@ -844,6 +846,28 @@ did not confirm it myself.
     <td><code>vfs_rename_or_link()</code></td>
     <td><span class="pill muted">reported</span></td>
     <td>nothing</td></tr>
+<tr><td class="id">D-27</td>
+    <td>A terminal write queued behind another returns to its caller while
+        the queued action still points at the caller's buffer. For a tty
+        write that is the task's bounce buffer, which the task's next
+        <code>read()</code> or <code>write()</code> overwrites and its exit
+        frees; for <code>printk()</code> and the keyboard echo it is their
+        own stack. The action then draws other bytes.</td>
+    <td><code>term_execute_or_enqueue_action_template()</code>,
+        <code>term_aux.h</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>the choice of the terminal's locking (<span class="id">P1</span>);
+        to be reproduced first</td></tr>
+<tr><td class="id">D-28</td>
+    <td>A caller with preemption disabled (<code>printk()</code>) that finds
+        the action queue empty runs its action at once, without the lock,
+        while the preemptible task that holds the lock may be in the middle
+        of its own: two writes run nested on one terminal. Consistent with
+        the heartbeat line that split the shell's prompt in CI run
+        50889098322.</td>
+    <td>the same function</td>
+    <td><span class="pill warn">read</span></td>
+    <td>the same</td></tr>
 </table></div>
 <p>
 Three more things came up that are outside the storage stack: the image does
@@ -860,7 +884,7 @@ before.
 <div class="stack">
     <div class="row">
         <div class="cell"><b>Syscall layer</b><span>builds an
-            <code>io_xfer</code> over the user's buffers; no bounce buffer</span></div>
+            <code>io_cursor</code> over the user's buffers; no bounce buffer</span></div>
     </div>
     <div class="row">
         <div class="cell new"><b>fd table</b><span>pointer + close-on-exec bit</span></div>
@@ -904,116 +928,195 @@ altogether.
 </p>
 
 <!-- ====================================================================== -->
-<h2 id="p1">10. <span class="id">P1</span> One copy: the I/O transfer descriptor</h2>
+<h2 id="p1">10. <span class="id">P1</span> One copy: the I/O cursor</h2>
 
+<p>
+<span class="pill ok">agreed</span> on 2026-12-21, except for the terminal
+(last subsection). The working plan is
+<code>docs/plans/io-cursor-plan.md</code>.
+</p>
 <p>
 Replace &ldquo;pointer and length, and a flag saying whose pointer it is&rdquo;
 with one small object that describes the caller's side of a transfer. Every
-<code>file_ops</code> read and write takes it; nobody else needs to know
-whether the memory is user or kernel, one segment or many.
+<code>file_ops</code> read and write takes it. A filesystem never receives a
+pointer to the caller's memory: it cannot tell, and need not know, whether that
+memory is user or kernel, one segment or many.
 </p>
 
-<pre><code>enum xfer_kind { XFER_USER, XFER_KERNEL };
+<pre><code>struct io_cursor {
 
-struct io_xfer {
-
-    const struct iovec *iov;      /* remaining segments */
-    int iovcnt;
-    size_t seg_off;               /* bytes already used in iov[0] */
-    size_t resid;                 /* bytes still to transfer */
-    enum xfer_kind kind;
-    int err;                      /* 0, -EFAULT, -ENOMEM or XFER_FAULT_IN */
-    ulong fault_va;               /* where, when err == XFER_FAULT_IN */
+    const struct iovec *segs;   /* the caller's segments: never modified */
+    u32 seg_count;
+    u32 seg;                    /* index of the segment in use */
+    size_t seg_done;            /* bytes already moved in that segment */
+    size_t left;                /* bytes not moved yet, all segments */
+    bool user;                  /* user memory, or kernel memory */
+    int err;                    /* 0, or why the last copy stopped short */
+    struct iovec single;        /* storage for the one-buffer calls */
 };
 
-/* Filesystem side. Both return the number of bytes moved (may be short). */
-size_t xfer_fill(struct io_xfer *x, const void *src, size_t n);  /* read path  */
-size_t xfer_drain(struct io_xfer *x, void *dst, size_t n);       /* write path */
-size_t xfer_fill_zero(struct io_xfer *x, size_t n);              /* holes      */
+/* Whoever starts the transfer */
+void io_cursor_user(struct io_cursor *c, void *buf, size_t len);
+int io_cursor_user_segs(struct io_cursor *c, const struct iovec *segs, u32 n);
+void io_cursor_kernel(struct io_cursor *c, void *buf, size_t len);
+
+/* The filesystem: each returns the bytes moved, maybe fewer than n */
+size_t io_copy_to(struct io_cursor *c, const void *src, size_t n);  /* read()  */
+size_t io_copy_from(struct io_cursor *c, void *dst, size_t n);      /* write() */
+size_t io_write_zero(struct io_cursor *c, size_t n);   /* read() of a hole */
 
 /* file_ops */
-ssize_t (*read) (fs_handle h, struct io_xfer *x, offt *pos);
-ssize_t (*write)(fs_handle h, struct io_xfer *x, offt *pos);</code></pre>
+ssize_t (*read) (fs_handle h, struct io_cursor *c, offt *pos);
+ssize_t (*write)(fs_handle h, struct io_cursor *c, offt *pos);</code></pre>
 
-<h3>What changes</h3>
+<p>
+The struct and function names are ours; <code>struct iovec</code> stays because
+it is the POSIX type of the system call.
+</p>
+
+<h3>What was decided, and why</h3>
+<ul>
+    <li><b>The user-or-kernel kind travels with each call.</b> It is the one
+        part that one copy cannot do without: the filesystem does the final
+        copy itself, and <code>vfs_read()</code> also has kernel callers (the
+        ELF loader, the debug panel) whose pointers
+        <code>copy_to_user()</code> rightly rejects. A per-handle flag
+        (<code>VFS_SPFL_NO_USER_COPY</code>) cannot express that.</li>
+    <li><b>An object, not a flag parameter.</b> The kind is set in two places
+        (the syscall layer and the kernel-side <code>vfs_read()</code>
+        wrapper), and no filesystem does arithmetic on a user pointer.</li>
+    <li><b>The segments are inside the object.</b> A filesystem calls
+        <code>io_copy_to()</code> whatever the caller passed, so vectored I/O
+        is one copy and as atomic as a single call of the same size, with no
+        filesystem knowing about vectors. <code>file_ops.readv/writev</code>,
+        the two VFS fallback loops and ramfs's own two are deleted.</li>
+    <li><b>Lifetime.</b> A local variable on the kernel stack of the system
+        call, or of the kernel-side wrapper; about 36 bytes on i386. For
+        <code>readv</code>/<code>writev</code>, <code>segs</code> points at
+        the copy already made in <code>args_copybuf</code>. No allocation, no
+        release, no reference count: nothing keeps the pointer after the call
+        returns, because all I/O is synchronous.</li>
+    <li><b>One new obligation for a filesystem.</b> A copy can move fewer
+        bytes than asked. Then the filesystem stops and returns what was
+        moved so far; the VFS returns that count, or <code>c-&gt;err</code>
+        if it is zero.</li>
+    <li><b>A cap of 64&nbsp;KB per call, returning short</b>
+        (<span class="id">Q8</span>). It bounds how long an inode lock is held
+        and how many pages the walk below visits. It is today's behaviour
+        with a higher limit; a build option may set it.</li>
+    <li><b>The bounce buffer is removed.</b> <code>io_copybuf</code> has no
+        user left: 12&nbsp;KB less per user task, and
+        <code>KRN_BIG_IO_BUF</code> loses its purpose.
+        <code>args_copybuf</code> stays.</li>
+</ul>
+
+<h3>Faults: prepare upfront, no retry</h3>
+<p>
+A user copy never sleeps and never enters a filesystem
+(<span class="id">F-A5</span>); the design keeps that, so a copy is safe under
+any sleeping lock. Three kinds of fault can stop a copy:
+</p>
+<div class="tbl"><table>
+<tr><th>Fault</th><th>Example</th><th>Handling</th></tr>
+<tr><td>Write to a copy-on-write page</td>
+    <td>the first <code>read()</code> into fresh <code>malloc</code> memory
+        (it maps the zero page), or after <code>fork()</code></td>
+    <td>Resolved inside the fault handler, as today: no sleep, no filesystem
+        call. If no page can be allocated the copy stops with
+        <code>ENOMEM</code>.</td></tr>
+<tr><td>Bad address</td><td>an unmapped pointer</td>
+    <td><code>EFAULT</code>, reported by the walk before the filesystem is
+        called.</td></tr>
+<tr><td>Valid file mapping, page never touched</td>
+    <td><code>write(fd, mapping_of_another_file, n)</code></td>
+    <td>Populated by the walk (<span class="id">D-11</span>).</td></tr>
+</table></div>
+<p>
+Before the filesystem is called and before any lock is taken, the VFS walks the
+pages of the buffer, capped as above. An unmapped address fails there. An
+absent page of a file mapping is populated there, by calling the mapping's
+fault function as an ordinary function. The earlier draft proposed a retry
+loop instead (short return, populate one page, call again); it was dropped
+because it is a path that almost never runs and it breaks atomicity where it
+does.
+</p>
+<ul>
+    <li><b><code>write()</code> fails upfront or not at all.</b> Reading user
+        memory never meets copy-on-write, so after the walk the copy cannot
+        fault. The one exception is another process truncating a file that
+        the buffer is a mapping of; the fault-safe copy turns that into a
+        short count.</li>
+    <li><b><code>read()</code> can still stop midway with
+        <code>ENOMEM</code></b> on a copy-on-write page, for as long as lazy
+        allocation exists. The walk does not resolve copy-on-write, because
+        a large buffer that receives a few bytes would be committed
+        whole.</li>
+    <li><b>Nothing is lost on a failed read.</b> A pipe consumes only what
+        <code>io_copy_to()</code> accepted; today it consumes into the bounce
+        buffer first, and a failing second copy loses the bytes.</li>
+    <li><b>The walk is a guarantee only while an address space has one
+        thread</b>, as today (<code>vfork</code> suspends the parent). With
+        user threads it becomes a best effort, and the fault-safe copy
+        underneath still keeps it safe.</li>
+</ul>
+
+<h3>What changes in the code</h3>
 <ul>
     <li><code>read</code>, <code>write</code>, <code>pread</code>,
-        <code>pwrite</code>, <code>readv</code>, <code>writev</code> become six
-        thin syscalls over one VFS function. <code>file_ops.readv/writev</code>,
-        <code>VFS_SPFL_NO_USER_COPY</code>, the VFS fallback loops and ramfs's
-        duplicate loops are deleted.</li>
-    <li>Kernel callers keep <code>vfs_read(h, buf, n)</code> as an inline that
-        builds a one-segment <code>XFER_KERNEL</code> descriptor on the
-        stack.</li>
-    <li>ramfs's inner loop changes one line: <code>memcpy(buf + tot, block +
-        off, n)</code> becomes <code>xfer_fill(x, block + off, n)</code>.
-        Vectored I/O becomes atomic under the inode lock for free.</li>
-    <li>Ring buffers (pipes, tty) get a pair of helpers that move bytes between
-        the ring's one or two contiguous spans and a descriptor.</li>
-    <li>Code that wants a linear kernel buffer (sysfs <code>store()</code>, the
-        terminal writer) drains into the buffer it already owns.</li>
-    <li><code>io_copybuf</code> goes away; <code>args_copybuf</code> stays.</li>
-</ul>
-
-<h3>The rule that makes it safe</h3>
-<div class="note">
-<p><b>A user copy never sleeps and never enters a filesystem.</b> It may be
-performed under any sleeping lock (a kmutex, an rwlock), never with preemption
-or interrupts disabled.</p>
-</div>
-<p>
-The first half is already true (<span class="id">F-A5</span>); P1 turns it from
-an accident of ordering in <code>handle_fault()</code> into a documented
-invariant with a test. It rules out the classic deadlock where a filesystem,
-holding file A's lock, faults on a buffer that is a mapping of file B while
-another task does the reverse.
-</p>
-<p>
-What remains is the legitimate buffer in a not-yet-present page of a file
-mapping. The fixup tells the two cases apart (bad address: <code>-EFAULT</code>;
-valid mapping, page absent: <code>XFER_FAULT_IN</code> plus the address), the
-filesystem sees a short count and returns, and the VFS, now holding no lock,
-brings the page in and calls again for the remainder:
-</p>
-<pre><code>for (;;) {
-
-    rc = fops-&gt;read(h, x, pos);
-
-    if (x-&gt;err != XFER_FAULT_IN)
-        break;
-
-    /* No lock is held here: this may sleep once faults can */
-    if (!user_fault_in(x-&gt;fault_va, true))
-        return done ? done : -EFAULT;
-
-    x-&gt;err = 0;
-}</code></pre>
-<p>
-<code>user_fault_in()</code> does not take a fault. It looks the address up in
-the process's mappings and calls that mapping's fault handler as an ordinary
-function, so the kernel still never services a kernel-mode fault on a user
-page, as today. The common case pays nothing for this: no pre-walk of the
-buffer, no pinning, one lock acquisition. Atomicity is preserved except across a real fault in the
-middle of a transfer. Streams (pipes, ttys) simply return the short count.
-</p>
-
-<h3>Cost and gain</h3>
-<ul>
-    <li>Hot path: one indirect call fewer than today's
-        &ldquo;<code>copy_from_user</code> then <code>memcpy</code>&rdquo;, and
-        half the bytes moved.</li>
-    <li>Memory: 12&nbsp;KB less per user task (<span class="id">F-A3</span>).</li>
-    <li>Throughput: one syscall per <code>read()</code> instead of one per
-        12&nbsp;KB (<span class="id">F-A2</span>).</li>
+        <code>pwrite</code>, <code>readv</code>, <code>writev</code> become
+        thin system calls over one VFS function.</li>
+    <li>Kernel callers keep <code>vfs_read(h, buf, n)</code> as a wrapper
+        that builds a one-segment kernel cursor on the stack.</li>
+    <li>In ramfs, <code>memcpy(buf + tot, block + off, n)</code> becomes
+        <code>n = io_copy_to(c, block + off, n)</code>, and the
+        <code>memset()</code> for a hole becomes
+        <code>io_write_zero()</code>.</li>
+    <li>Pipes move bytes between the ring's one or two contiguous spans and
+        the cursor. sysfs <code>store()</code> copies into the buffer it
+        already owns.</li>
     <li>Blast radius: 11 files define a <code>struct file_ops</code>, 30
-        read/write entry points between them. Mechanical, and each can be
-        converted and tested on its own if the old signature is kept behind a
-        temporary adapter for the duration of the series.</li>
+        read/write entry points between them. Each can be converted and
+        tested on its own if the old signature is kept behind a temporary
+        adapter for the duration of the series.</li>
 </ul>
+
+<h3>The terminal: not settled, and to be fixed first</h3>
 <p>
-One decision is left to you: whether the VFS should cap the bytes handed to a
-filesystem in one call, to bound how long an inode lock is held by a huge
-transfer (<span class="id">Q8</span>).
+The tty's read side needs nothing: the per-descriptor read buffer (4&nbsp;KB,
+line assembly and leftovers in canonical mode) is copied out with
+<code>io_copy_to()</code>. The write side has no buffer of its own: it hands
+the bounce buffer's pointer to the terminal, which runs the write as an
+<em>action</em> or queues it, pointer included
+(<code>term_execute_or_enqueue_action_template()</code>). Reading that code
+showed two defects (<span class="id">D-27</span>, <span class="id">D-28</span>
+in <a href="#defects">section 8</a>), so the bounce buffer cannot simply be
+taken away: it is what keeps the first one mostly harmless for tty writes.
+Both are to be reproduced and fixed before <code>io_cursor</code> is
+introduced. Three ways to fix them were laid out; none is chosen yet:
+</p>
+<ol>
+    <li><b>Repair the hand-over.</b> Callers that can sleep take the
+        terminal's lock and run their write directly; <code>printk()</code>
+        copies into its own ring when the terminal is busy, and the lock
+        holder flushes it. Smallest change; still a hand-over protocol, and
+        <code>printk()</code> keeps drawing with preemption disabled.</li>
+    <li><b>The terminal is a plain locked object; <code>printk()</code> goes
+        through its ring</b> (recommended). Every terminal operation takes
+        one mutex. <code>printk()</code> always appends to its ring; a caller
+        that can sleep then flushes it under the mutex, any other wakes a
+        flusher thread; panic draws directly. The action queue is deleted.
+        Price: a message printed from a context that cannot sleep appears
+        when the flusher runs, and a flood can fill the ring. To verify
+        first: that every caller of a terminal other than
+        <code>printk()</code> can sleep.</li>
+    <li><b>An output ring per tty.</b> Uniform, but a buffer per tty,
+        blocking logic for writers and the colour of each write in the ring:
+        more machinery than the problem needs.</li>
+</ol>
+<p>
+With the second, the new <code>tty_write()</code> locks the terminal, loops
+copying from the cursor into a chunk of about 256 bytes on its stack and
+drawing it, and unlocks: no buffer per tty, none per task.
 </p>
 
 <!-- ====================================================================== -->
@@ -1769,13 +1872,22 @@ independent of each other.
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td><span class="id">Q13</span>, <span class="id">Q14</span></td></tr>
+<tr><td class="id">0b</td>
+    <td>The terminal: reproduce <span class="id">D-27</span> and
+        <span class="id">D-28</span>, choose the fix, fix them. Before
+        Phase 1.</td>
+    <td>Several writers to one tty with a check of what comes out; the same
+        with a <code>printk()</code> source.</td>
+    <td>the choice among the three options of <span class="id">P1</span></td></tr>
 <tr><td class="id">1</td>
-    <td><span class="id">P1</span>: <code>io_xfer</code>, convert the 11
-        <code>file_ops</code> owners, delete <code>io_copybuf</code>, the
-        vectored fops and <code>NO_USER_COPY</code>.</td>
+    <td><span class="id">P1</span>: <code>io_cursor</code>, the upfront walk,
+        convert the 11 <code>file_ops</code> owners, delete
+        <code>io_copybuf</code>, the vectored fops and
+        <code>NO_USER_COPY</code>; the cap goes to 64&nbsp;KB.</td>
     <td>Transfers larger than 12&nbsp;KB in one call; atomic
-        <code>writev</code>; fault in the middle of a buffer; buffer in an
-        unpopulated mapping.</td><td>&mdash;</td></tr>
+        <code>writev</code>; bad address reported before the file changes;
+        buffer in an unpopulated mapping.</td>
+    <td>Phase 0b</td></tr>
 <tr><td class="id">2</td>
     <td><span class="id">P2</span>: shared handles, the fd table split.</td>
     <td>Offset and flags shared across <code>fork</code>/<code>dup</code>.</td><td>&mdash;</td></tr>
@@ -1874,9 +1986,10 @@ flash filesystem would want raw flash access rather than a block device, which
 affects P6.</dd>
 
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
-<dd>A cap (say 256&nbsp;KB) bounds how long an inode lock is held by one
-<code>read()</code>, at the price of atomicity for larger transfers. Without
-RT tasks doing file I/O it is not needed.</dd>
+<dd><span class="pill ok">decided</span> Yes: 64&nbsp;KB per call, returning a
+short count, as today's 12&nbsp;KB limit does. It bounds how long an inode lock
+is held and how many pages the upfront walk of <span class="id">P1</span>
+visits.</dd>
 
 <dt><span class="id">Q9</span> The root filesystem of a disk-booted system.</dt>
 <dd>ramfs root with the disk mounted below it (today's shape, simplest), or
@@ -1897,7 +2010,8 @@ heap is your design and it is fast; I would replace it, but only after the
 tree exists and the two can be measured against each other.</dd>
 
 <dt><span class="id">Q12</span> Names.</dt>
-<dd><code>io_xfer</code>, <code>vfs_inode</code>, <code>vfs_page</code>,
+<dd><code>io_cursor</code> and its functions are settled
+(<span class="id">P1</span>); <code>vfs_inode</code>, <code>vfs_page</code>,
 <code>blkdev</code>, <code>blk_req</code>, <code>fat_vol</code> are
 placeholders.</dd>
 
