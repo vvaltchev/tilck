@@ -733,6 +733,53 @@ int cmd_fs13(int argc, char **argv)
     return 0;
 }
 
+/*
+ * fcntl(F_SETFL) takes O_DIRECT, as open() does: Tilck has no cache for it to
+ * bypass. On Tilck, it refuses O_ASYNC, as open() does, because there is no
+ * SIGIO, and O_DIRECT on a pipe, as pipe2() does, because the packet mode it
+ * means there is not supported: as a whole, changing no flag.
+ */
+int cmd_fs14(int argc, char **argv)
+{
+    const char *path = "/tmp/fs14";
+    int fd, rc, pipefd[2];
+
+    fd = open(path, O_CREAT | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    rc = fcntl(fd, F_SETFL, O_DIRECT);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(fcntl(fd, F_GETFL) & O_DIRECT);
+
+    rc = fcntl(fd, F_SETFL, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(!(fcntl(fd, F_GETFL) & O_DIRECT));
+
+    if (running_on_tilck()) {
+
+        rc = fcntl(fd, F_SETFL, O_ASYNC | O_NONBLOCK);
+        DEVSHELL_CMD_ASSERT(rc < 0);
+        DEVSHELL_CMD_ASSERT(errno == EINVAL);
+        DEVSHELL_CMD_ASSERT(!(fcntl(fd, F_GETFL) & (O_ASYNC | O_NONBLOCK)));
+
+        rc = pipe(pipefd);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        rc = fcntl(pipefd[1], F_SETFL, O_DIRECT | O_NONBLOCK);
+        DEVSHELL_CMD_ASSERT(rc < 0);
+        DEVSHELL_CMD_ASSERT(errno == EINVAL);
+        DEVSHELL_CMD_ASSERT(!(fcntl(pipefd[1], F_GETFL) & O_NONBLOCK));
+
+        close(pipefd[0]);
+        close(pipefd[1]);
+    }
+
+    close(fd);
+    rc = unlink(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 static void
 rename1_check_file(const char *path)
 {

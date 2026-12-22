@@ -816,20 +816,17 @@ int sys_fcntl64(int fd, int cmd, int arg)
         case F_SETFL:
 
             /*
-             * In general, O_DIRECT is implicitly supported by Tilck, but for
-             * pipes O_DIRECT has a different meaning: it makes the pipes to
-             * work in a "packet" mode, which is not supported by Tilck, at
-             * the moment.
-             *
-             * Therefore, in order to avoid debugging weird stuff, while in
-             * development, just crash the kernel with NOT_IMPLEMENTED() making
-             * the problem evident. At some point, all the NOT_IMPLEMENTED()
-             * statements will need to be replaced somehow for non-dev builds,
-             * where crashing is certainly not acceptable.
+             * As open() and pipe2() do: O_ASYNC is refused, as Tilck has no
+             * SIGIO. O_DIRECT is implicitly supported, as Tilck has no I/O
+             * cache, but not for pipes: there, it means the "packet" mode,
+             * which Tilck does not support.
              */
 
-            if (arg & (O_ASYNC | O_DIRECT))
-                NOT_IMPLEMENTED();
+            if (arg & O_ASYNC)
+                return -EINVAL;
+
+            if ((arg & O_DIRECT) && is_pipe_handle(hb))
+                return -EINVAL;
 
             const int unchangeable = hb->fl_flags & ~FCNTL_CHANGEABLE_FL;
             hb->fl_flags = (arg & FCNTL_CHANGEABLE_FL) | unchangeable;

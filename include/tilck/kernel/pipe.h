@@ -19,6 +19,9 @@ void destroy_pipe(struct pipe *p);
 fs_handle pipe_create_read_handle(struct pipe *p);
 fs_handle pipe_create_write_handle(struct pipe *p);
 
+/* Tells whether `h` is a handle of either end of a pipe */
+bool is_pipe_handle(fs_handle h);
+
 #if KRN_HANG_DETECTION
 /*
  * Debug helpers used by the hang detector in kernel/debug.c. Both are

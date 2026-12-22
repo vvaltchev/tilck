@@ -790,3 +790,11 @@ fs_handle pipe_create_write_handle(struct pipe *p)
 
     return res;
 }
+
+bool is_pipe_handle(fs_handle h)
+{
+    const struct fs_handle_base *hb = h;
+
+    return hb->fops == &static_ops_pipe_read_end ||
+           hb->fops == &static_ops_pipe_write_end;
+}
