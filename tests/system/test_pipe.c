@@ -1383,3 +1383,85 @@ int cmd_pipe17(int argc, char **argv)
     close(pipefd[1]);
     return 0;
 }
+
+#define PIPE18_RECORDS      400
+#define PIPE18_REC_LEN      100
+#define PIPE18_MAX_EAGAIN  1000
+
+/* A slow reader, in reads of 30 bytes: the room is often less than a record */
+static void pipe18_reader(int rfd)
+{
+    const int tot = PIPE18_RECORDS * PIPE18_REC_LEN;
+    char buf[30];
+    int n = 0;
+    int rc;
+
+    for (int r = 0; (rc = read(rfd, buf, sizeof(buf))) > 0; r++) {
+
+        for (int i = 0; i < rc; i++) {
+            if (buf[i] != (char)('a' + (n + i) / PIPE18_REC_LEN % 26))
+                exit(1);
+        }
+
+        n += rc;
+
+        if (r % 10 == 0)
+            usleep(1000);
+    }
+
+    printf(STR_CHILD "read %d bytes\n", n);
+    exit(rc == 0 && n == tot ? 0 : 1);
+}
+
+/*
+ * A non-blocking writer driven by poll(), writing records of 100 bytes to a
+ * slow reader: told "writable", it never gets EAGAIN. With a pipe writable as
+ * soon as it is not full, it got EAGAIN whenever the room was less than a
+ * record, and went back to poll(), which returned at once: a busy loop, that
+ * this test stops after PIPE18_MAX_EAGAIN rounds.
+ */
+int cmd_pipe18(int argc, char **argv)
+{
+    char rec[PIPE18_REC_LEN];
+    int eagain = 0, polls = 0;
+    struct pollfd pfd;
+    int pipefd[2];
+    int rc, pid;
+
+    small_pipe(pipefd);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        close(pipefd[1]);
+        pipe18_reader(pipefd[0]);
+    }
+
+    close(pipefd[0]);
+    set_nonblock(pipefd[1]);
+
+    for (int r = 0; r < PIPE18_RECORDS && eagain < PIPE18_MAX_EAGAIN; r++) {
+
+        memset(rec, 'a' + r % 26, sizeof(rec));
+
+        do {
+
+            pfd = (struct pollfd) { .fd = pipefd[1], .events = POLLOUT };
+            rc = poll(&pfd, 1, -1);
+            DEVSHELL_CMD_ASSERT(rc == 1 && pfd.revents == POLLOUT);
+            polls++;
+
+            rc = write(pipefd[1], rec, PIPE18_REC_LEN);
+            DEVSHELL_CMD_ASSERT(rc == PIPE18_REC_LEN || errno == EAGAIN);
+
+        } while (rc < 0 && ++eagain < PIPE18_MAX_EAGAIN);
+    }
+
+    printf("poll() calls: %d, EAGAIN after POLLOUT: %d\n", polls, eagain);
+    close(pipefd[1]);
+
+    DEVSHELL_CMD_ASSERT(eagain == 0);
+    expect_child_ok(pid);
+    return 0;
+}
