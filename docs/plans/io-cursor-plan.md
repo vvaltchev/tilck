@@ -269,7 +269,9 @@ Ownership:
 
 Unit sizes: a `printk()` call is one unit (prefix and message; bounded by
 its 224-byte buffer). A unit of `tty_write()` is up to a newline, at most
-64 bytes. Echo and scroll are one unit each.
+80 bytes on a video terminal and 64 on a serial one (at 115200 baud a
+character takes about 87 µs, so 64 bytes are about 5.6 ms without
+preemption). Echo and scroll are one unit each.
 
 What an interrupt in the middle of a unit looks like: A's unit draws
 "hello w", a handler calls `printk("disk error\n")`, which is copied to the
@@ -283,6 +285,23 @@ screen shows A's line whole, then the kernel line.
   path does. It keeps choosing its terminal as today (the calling
   process's tty's terminal, or the current one with
   `KRN_PRINTK_ON_CURR_TTY`; all of them during shutdown).
+- `printk()` never moves the view. If the user has scrolled back
+  (Shift+PgUp), its text is written into the terminal's buffer at the live
+  position, through the null video interface that background ttys already
+  use (`no_output_vi`), and shows when the user scrolls down again. Only
+  panic forces the view to the bottom. If enough lines arrive to reuse the
+  history rows being viewed, the view moves forward by those lines. A
+  program's output keeps snapping the view to the bottom, as today:
+  changing that is outside this work.
+- `printk()` updates the visible cursor at the end of its unit, as a
+  normal write does, when the view is at the bottom and the cursor is
+  enabled. The raw write action does neither of these two things today,
+  so `printk()`'s unit does them itself.
+- What raw text between two units of a program's write can and cannot
+  affect: the escape parser, the colours, the attributes and the selected
+  character set belong to the tty and are untouched. The screen and its
+  one cursor position are shared, so a full-screen program's layout is
+  spoiled until it redraws, as today.
 - `tty_printk()` is new: the same format syntax; asserts that it is not in
   an IRQ handler and that preemption is enabled; formats into a buffer on
   its stack; saves the trace event as `printk()` does; adds the same
@@ -311,11 +330,15 @@ screen shows A's line whole, then the kernel line.
 
 ### To settle while implementing
 
-- The unit size on a serial terminal: at 115200 baud a character takes
-  about 87 µs, so 64 bytes are about 5.6 ms without preemption.
-- The parser's replies: a cursor-position query (`ESC[6n`) makes it inject
-  the reply as input with `block = true` from inside the write. Inside a
-  unit that cannot block.
+- The parser's replies: a cursor-position query (`ESC[6n`) makes the
+  tty's parser inject the reply as input with `block = true` from inside
+  the write. Inside a unit that cannot block. Proposed, not confirmed by
+  the owner yet: put the reply in the input ring without blocking and
+  without echo, and drop it if the ring is full (today that case blocks
+  the program inside `write()`). What today's code does when echo is on
+  at that moment is not checked.
+- How the reproducers land: they fail on today's kernel, so they cannot
+  be committed before the fix as ordinary tests.
 - The names of the two functions `printk.c` exports.
 
 ### Testing rules
@@ -372,4 +395,4 @@ build, as `CLAUDE.md` asks.
 
 - The three points listed under "To settle while implementing".
 - Whether the cap is a build option, and what becomes of `KRN_BIG_IO_BUF`.
-- The size of the stack chunk in `tty_write()`.
+- The stack chunk in `tty_write()` is one unit (80 bytes at most).

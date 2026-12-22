@@ -1106,8 +1106,9 @@ stack. Ordering with tty output is best effort; delivery wins.
 <ul>
     <li><b>Draw units.</b> A terminal changes only inside a unit: a short
         stretch with preemption disabled, interrupts on. Nobody waits to start
-        one. A unit of <code>tty_write()</code> is up to a newline, at most 64
-        bytes; a <code>printk()</code> call, an echo and a scroll are one unit
+        one. A unit of <code>tty_write()</code> is up to a newline, at most 80
+        bytes on a video terminal and 64 on a serial one; a
+        <code>printk()</code> call, an echo and a scroll are one unit
         each.</li>
     <li><b>Interrupt handlers.</b> Only a handler can arrive inside a unit.
         Its <code>printk()</code> copies the text into <code>printk()</code>'s
@@ -1120,7 +1121,10 @@ stack. Ordering with tty output is best effort; delivery wins.
         a whole write. <code>printk()</code>, echo and scroll do not take it
         and land between two units of a long write.</li>
     <li><b><code>printk()</code> draws raw</b>, as it did until 2018: no
-        escape parser, one colour per call. <b><code>tty_printk()</code></b>
+        escape parser, one colour per call. It never moves the view: while the
+        user is scrolled back its text goes into the buffer only, and only
+        panic forces the view to the bottom. A program's output keeps
+        snapping the view down, as today. <b><code>tty_printk()</code></b>
         is new: the same syntax, only from a context that can sleep, through
         the tty with its parser; the decorated boot messages move to it.</li>
     <li><b>Deleted:</b> the action queue of both terminals, its full-queue
