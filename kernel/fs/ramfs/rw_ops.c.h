@@ -261,33 +261,25 @@ static int ramfs_truncate(struct mnt_fs *fs, vfs_inode_ptr_t i, offt len)
 }
 
 static ssize_t
-ramfs_read_nolock(struct ramfs_handle *rh, char *buf, size_t len, offt *pos)
+ramfs_read_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
 {
     struct ramfs_inode *inode = rh->inode;
     offt tot_read = 0;
-    offt buf_rem = (offt) len;
 
     if (inode->type == VFS_DIR)
         return -EISDIR;
 
     ASSERT(inode->type == VFS_FILE);
 
-    while (buf_rem > 0) {
+    while (c->left > 0 && *pos < inode->fsize) {
 
         struct ramfs_block *block;
         const offt page     = *pos & (offt)PAGE_MASK;
         const offt page_off = *pos & (offt)OFFSET_IN_PAGE_MASK;
         const offt page_rem = (offt)PAGE_SIZE - page_off;
         const offt file_rem = inode->fsize - *pos;
-        const offt to_read  = MIN3(page_rem, buf_rem, file_rem);
-
-        if (*pos >= inode->fsize)
-            break;
-
-        ASSERT(to_read >= 0);
-
-        if (!to_read)
-            break;
+        const size_t to_read = (size_t)MIN3(page_rem, (offt)c->left, file_rem);
+        size_t n;
 
         block = bintree_find_ptr(inode->blocks_tree_root,
                                  page,
@@ -295,41 +287,74 @@ ramfs_read_nolock(struct ramfs_handle *rh, char *buf, size_t len, offt *pos)
                                  node,
                                  offset);
 
-        if (block) {
-            /* reading a regular block */
-            memcpy(buf + tot_read, block->vaddr + page_off, (size_t)to_read);
-        } else {
-            /* reading a hole */
-            memset(buf + tot_read, 0, (size_t)to_read);
-        }
+        if (block)
+            n = io_copy_to(c, block->vaddr + page_off, to_read);
+        else
+            n = io_write_zero(c, to_read);   /* reading a hole */
 
-        tot_read += to_read;
-        *pos  += to_read;
-        buf_rem  -= to_read;
+        tot_read += (offt)n;
+        *pos += (offt)n;
+
+        if (n < to_read)
+            break;   /* the caller's memory took fewer bytes: stop here */
     }
 
     return (ssize_t) tot_read;
 }
 
-static ssize_t ramfs_read(fs_handle h, char *buf, size_t len, offt *pos)
+static ssize_t ramfs_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct ramfs_handle *rh = h;
     ssize_t ret;
 
     ramfs_file_shlock(h);
     {
-        ret = ramfs_read_nolock(rh, buf, len, pos);
+        ret = ramfs_read_nolock(rh, c, pos);
     }
     ramfs_file_shunlock(h);
     return ret;
 }
 
+/*
+ * The copy from the caller stopped short in `b`, after `n` of the `to_write`
+ * bytes due at `page_off`. That happens only when a page of the caller's
+ * memory went away during the write (another process truncated the file that
+ * the caller's buffer maps): the copy stops at the first access to that page,
+ * though some of its bytes may have reached the block before the fault. The
+ * file has to hold exactly the bytes reported as written: a block allocated
+ * for this write that got none of them is removed, and the rest of the piece
+ * is cleared where it was a hole or past the end of the file. Bytes that the
+ * piece overwrote inside the file cannot be restored.
+ */
+static void
+ramfs_write_stopped_short(struct ramfs_inode *inode,
+                          struct ramfs_block *b,
+                          bool new_block,
+                          offt page_off,
+                          size_t n,
+                          size_t to_write)
+{
+    const offt end = page_off + (offt)to_write;
+    offt from = page_off + (offt)n;
+
+    if (new_block && !n) {
+        ramfs_remove_block(inode, b);
+        return;
+    }
+
+    if (!new_block)
+        from = MAX(from, inode->fsize - b->offset);
+
+    if (from < end)
+        bzero(b->vaddr + from, (size_t)(end - from));
+}
+
 static ssize_t
-ramfs_write_nolock(struct ramfs_handle *rh, char *buf, size_t len, offt *pos)
+ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
 {
     struct ramfs_inode *inode = rh->inode;
     offt tot_written = 0;
-    offt buf_rem = (offt)len;
+    bool no_space = false;
 
     /* We can be sure it's a file because dirs cannot be open for writing */
     ASSERT(inode->type == VFS_FILE);
@@ -337,15 +362,15 @@ ramfs_write_nolock(struct ramfs_handle *rh, char *buf, size_t len, offt *pos)
     if (rh->fl_flags & O_APPEND)
         *pos = inode->fsize;
 
-    while (buf_rem > 0) {
+    while (c->left > 0) {
 
         struct ramfs_block *block;
+        bool new_block = false;
         const offt page     = *pos & (offt)PAGE_MASK;
         const offt page_off = *pos & (offt)OFFSET_IN_PAGE_MASK;
         const offt page_rem = (offt)PAGE_SIZE - page_off;
-        const offt to_write = MIN(page_rem, buf_rem);
-
-        ASSERT(to_write > 0);
+        const size_t to_write = (size_t)MIN(page_rem, (offt)c->left);
+        size_t n;
 
         block = bintree_find_ptr(inode->blocks_tree_root,
                                  page,
@@ -355,126 +380,48 @@ ramfs_write_nolock(struct ramfs_handle *rh, char *buf, size_t len, offt *pos)
 
         if (!block) {
 
-            if (!(block = ramfs_new_block(page)))
+            if (!(block = ramfs_new_block(page))) {
+                no_space = true;
                 break;
+            }
 
             ramfs_append_new_block(inode, block);
+            new_block = true;
         }
 
-        memcpy(block->vaddr + page_off, buf + tot_written, (size_t)to_write);
-        tot_written += to_write;
-        buf_rem     -= to_write;
-        *pos     += to_write;
+        n = io_copy_from(c, block->vaddr + page_off, to_write);
+        tot_written += (offt)n;
+        *pos += (offt)n;
 
         if (*pos > inode->fsize)
             inode->fsize = *pos;
+
+        if (n < to_write) {
+
+            ramfs_write_stopped_short(inode,
+                                      block,
+                                      new_block,
+                                      page_off,
+                                      n,
+                                      to_write);
+            break;
+        }
     }
 
-    if (len > 0 && !tot_written)
+    if (no_space && !tot_written)
         return -ENOSPC;
 
     return (ssize_t)tot_written;
 }
 
-static ssize_t ramfs_write(fs_handle h, char *buf, size_t len, offt *pos)
+static ssize_t ramfs_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct ramfs_handle *rh = h;
     ssize_t ret;
 
     ramfs_file_exlock(h);
     {
-        ret = ramfs_write_nolock(rh, buf, len, pos);
-    }
-    ramfs_file_exunlock(h);
-    return ret;
-}
-
-static ssize_t
-ramfs_readv_nolock(struct ramfs_handle *rh, const struct iovec *iov, int iovcnt)
-{
-    struct task *curr = get_curr_task();
-    ssize_t ret = 0;
-    ssize_t rc;
-    int copy_rc;
-    size_t len;
-
-    for (int i = 0; i < iovcnt; i++) {
-
-        len = MIN(iov[i].iov_len, IO_COPYBUF_SIZE);
-        rc = ramfs_read_nolock(rh, curr->io_copybuf, len, &rh->h_fpos);
-
-        if (rc < 0) {
-            ret = rc;
-            break;
-        }
-
-        copy_rc = copy_to_user(iov[i].iov_base, curr->io_copybuf, (size_t)rc);
-        if (copy_rc)
-            return copy_rc;
-
-        ret += rc;
-
-        if (rc < (ssize_t)iov[i].iov_len)
-            break; // Not enough data to fill all the user buffers.
-    }
-
-    return ret;
-}
-
-static ssize_t
-ramfs_readv(fs_handle h, const struct iovec *iov, int iovcnt)
-{
-    struct ramfs_handle *rh = h;
-    ssize_t ret;
-
-    ramfs_file_shlock(h);
-    {
-        ret = ramfs_readv_nolock(rh, iov, iovcnt);
-    }
-    ramfs_file_shunlock(h);
-    return ret;
-}
-
-static ssize_t
-ramfs_writev_nolock(struct ramfs_handle *h, const struct iovec *iov, int iovcnt)
-{
-    struct task *curr = get_curr_task();
-    ssize_t ret = 0;
-    ssize_t rc;
-    size_t len;
-
-    for (int i = 0; i < iovcnt; i++) {
-
-        len = MIN(iov[i].iov_len, IO_COPYBUF_SIZE);
-
-        if (copy_from_user(curr->io_copybuf, iov[i].iov_base, len))
-            return -EFAULT;
-
-        rc = ramfs_write_nolock(h, curr->io_copybuf, len, &h->h_fpos);
-
-        if (rc < 0) {
-            ret = rc;
-            break;
-        }
-
-        ret += rc;
-
-        if (rc < (ssize_t)iov[i].iov_len)
-            break;
-    }
-
-    return ret;
-}
-
-static ssize_t
-ramfs_writev(fs_handle h, const struct iovec *iov, int iovcnt)
-{
-    struct ramfs_handle *rh = h;
-    ssize_t ret;
-
-    ramfs_file_exlock(h);
-    {
-        ret = ramfs_writev_nolock(rh, iov, iovcnt);
+        ret = ramfs_write_nolock(rh, c, pos);
     }
     ramfs_file_exunlock(h);
     return ret;

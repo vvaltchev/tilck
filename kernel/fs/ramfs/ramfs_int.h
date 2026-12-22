@@ -9,6 +9,7 @@
 
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/fs/flock.h>
+#include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/errno.h>
@@ -136,10 +137,8 @@ CREATE_FS_PATH_STRUCT(ramfs_path, struct ramfs_inode *, struct ramfs_entry *);
 /* ------------------------------------------------------------------------- */
 
 /* ramfs ops */
-static ssize_t ramfs_read(fs_handle h, char *buf, size_t len, offt *pos);
-static ssize_t ramfs_write(fs_handle h, char *buf, size_t len, offt *pos);
-static ssize_t ramfs_readv(fs_handle h, const struct iovec *iov, int iovcnt);
-static ssize_t ramfs_writev(fs_handle h, const struct iovec *iov, int iovcnt);
+static ssize_t ramfs_read(fs_handle h, struct io_cursor *c, offt *pos);
+static ssize_t ramfs_write(fs_handle h, struct io_cursor *c, offt *pos);
 static offt ramfs_seek(fs_handle h, offt off, int whence);
 static int ramfs_ioctl(fs_handle h, ulong cmd, void *argp);
 static int ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags);

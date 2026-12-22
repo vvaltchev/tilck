@@ -51,6 +51,19 @@ ramfs_append_new_block(struct ramfs_inode *inode, struct ramfs_block *block)
     inode->blocks_count++;
 }
 
+static void
+ramfs_remove_block(struct ramfs_inode *inode, struct ramfs_block *block)
+{
+    bintree_remove_ptr(&inode->blocks_tree_root,
+                       block,
+                       struct ramfs_block,
+                       node,
+                       offset);
+
+    inode->blocks_count--;
+    ramfs_destroy_block(block);
+}
+
 static int ramfs_inode_extend(struct ramfs_inode *i, offt new_len)
 {
     ASSERT(rwlock_wp_holding_exlock(&i->rwlock));

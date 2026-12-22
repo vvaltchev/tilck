@@ -4,10 +4,8 @@
 
 static const struct file_ops static_ops_ramfs =
 {
-    .read = ramfs_read,
-    .write = ramfs_write,
-    .readv = ramfs_readv,
-    .writev = ramfs_writev,
+    .read_io = ramfs_read,
+    .write_io = ramfs_write,
     .seek = ramfs_seek,
     .ioctl = ramfs_ioctl,
     .mmap = ramfs_mmap,
