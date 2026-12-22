@@ -95,9 +95,13 @@ class sysfs_io : public vfs_test_base {
 protected:
 
     string imm_str;
+    ulong ulong_val;
+    long long_val;
+    bool bool_val;
     struct sysobj_prop_type text_type, stream_type;
     struct sysobj_prop prop_imm, prop_unset, prop_text, prop_stream;
-    struct sysobj_prop *props[5];
+    struct sysobj_prop prop_ulong, prop_long, prop_bool;
+    struct sysobj_prop *props[8];
     struct sysobj_type type;
     NoWalk no_walk;
 
@@ -109,6 +113,9 @@ protected:
         vfs_test_base::SetUp();
 
         imm_str = make_text(2 * limit + 5, 'a');
+        ulong_val = 0;
+        long_val = 0;
+        bool_val = false;
         text_loads = 0;
         undelivered_calls = 0;
         undelivered_buf.clear();
@@ -129,12 +136,18 @@ protected:
         prop_unset = { "unset", &sysobj_ptype_imm_string };
         prop_text = { "text", &text_type };
         prop_stream = { "stream", &stream_type };
+        prop_ulong = { "ulong", &sysobj_ptype_rw_ulong };
+        prop_long = { "long", &sysobj_ptype_rw_long };
+        prop_bool = { "bool", &sysobj_ptype_rw_bool };
 
         props[0] = &prop_imm;
         props[1] = &prop_unset;
         props[2] = &prop_text;
         props[3] = &prop_stream;
-        props[4] = nullptr;
+        props[4] = &prop_ulong;
+        props[5] = &prop_long;
+        props[6] = &prop_bool;
+        props[7] = nullptr;
         type = { "test", props };
 
         fs = create_sysfs();
@@ -150,7 +163,10 @@ protected:
                                imm_str.data(),               /* `imm` */
                                nullptr,                      /* `unset` */
                                nullptr,                      /* `text` */
-                               nullptr);                     /* `stream` */
+                               nullptr,                      /* `stream` */
+                               &ulong_val,                   /* `ulong` */
+                               &long_val,                    /* `long` */
+                               &bool_val);                   /* `bool` */
 
         ASSERT_TRUE(obj != nullptr);
         ASSERT_EQ(sysfs_register_obj(fs, root, "t", obj), 0);
@@ -201,6 +217,19 @@ protected:
         EXPECT_EQ(rc, 0);
         vfs_close(h);
         return s;
+    }
+
+    /* `text` to the file, in one write() that must take all of it */
+    void write_once(const char *path, const string &text) {
+
+        vector<char> buf(text.begin(), text.end());
+        fs_handle h = nullptr;
+
+        ASSERT_EQ(vfs_open(path, &h, O_WRONLY, 0), 0);
+        EXPECT_EQ(vfs_write(h, buf.data(), buf.size()),
+                  static_cast<ssize_t>(buf.size()));
+
+        vfs_close(h);
     }
 
     void TearDown() override {
@@ -316,4 +345,46 @@ TEST_F(sysfs_io, stream_copy_complete_reports_nothing)
     EXPECT_EQ(c.err, 0);
     EXPECT_EQ(memcmp(ubuf + PAGE_SIZE - 40, expected.data(), stream_len), 0);
     EXPECT_EQ(undelivered_calls, 0);
+}
+
+/*
+ * A number property parses the start of what is written to it: also of a
+ * write longer than its buffer for the text of a number, which must not be
+ * copied past that buffer, and of a write shorter than it, without newline.
+ */
+TEST_F(sysfs_io, number_store_of_long_and_short_writes)
+{
+    write_once("/t/ulong", "123\n" + string(limit - 4, ' '));
+    EXPECT_EQ(ulong_val, 123ul);
+
+    write_once("/t/long", "-123\n" + string(limit - 5, ' '));
+    EXPECT_EQ(long_val, -123l);
+
+    write_once("/t/ulong", "7");
+    EXPECT_EQ(ulong_val, 7ul);
+
+    write_once("/t/long", "-7");
+    EXPECT_EQ(long_val, -7l);
+}
+
+/* A bool property takes "0" and "1", with or without newline, and no more */
+TEST_F(sysfs_io, bool_store)
+{
+    write_once("/t/bool", "1\n");
+    EXPECT_TRUE(bool_val);
+
+    write_once("/t/bool", "0\n");
+    EXPECT_FALSE(bool_val);
+
+    write_once("/t/bool", "1");
+    EXPECT_TRUE(bool_val);
+
+    write_once("/t/bool", "0");
+    EXPECT_FALSE(bool_val);
+
+    write_once("/t/bool", "11\n");
+    EXPECT_FALSE(bool_val);
+
+    write_once("/t/bool", "2\n");
+    EXPECT_FALSE(bool_val);
 }

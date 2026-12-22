@@ -92,7 +92,8 @@ sysfs_ulong_store(struct sysobj *obj,
     int err = 0;
     ulong val;
     char tmp[32] = {0};
-    memcpy(tmp, buf, (size_t)MAX(buf_sz, 31));
+
+    memcpy(tmp, buf, (size_t)MIN(buf_sz, (offt)sizeof(tmp) - 1));
 
     val = tilck_strtoul(tmp, NULL, 10, &err);
 
@@ -140,7 +141,8 @@ sysfs_long_store(struct sysobj *obj,
     int err = 0;
     long val;
     char tmp[32] = {0};
-    memcpy(tmp, buf, (size_t)MAX(buf_sz, (offt)sizeof(tmp) - 1));
+
+    memcpy(tmp, buf, (size_t)MIN(buf_sz, (offt)sizeof(tmp) - 1));
 
     val = tilck_strtol(tmp, NULL, 10, &err);
 
@@ -186,8 +188,8 @@ sysfs_bool_store(struct sysobj *obj,
 {
     char *s = buf;
 
-    if (s[0] == '0' || s[1] == '1') {
-        if (!s[1] || s[1] == '\n' || s[1] == '\r') {
+    if (buf_sz > 0 && (s[0] == '0' || s[0] == '1')) {
+        if (buf_sz == 1 || !s[1] || s[1] == '\n' || s[1] == '\r') {
             *(bool *)data = s[0] - '0';
         }
     }
