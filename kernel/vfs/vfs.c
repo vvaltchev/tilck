@@ -5,6 +5,7 @@
 
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/fs/flock.h>
+#include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/process.h>
@@ -115,67 +116,135 @@ int vfs_dup(fs_handle h, fs_handle *dup_h)
     return 0;
 }
 
-ssize_t vfs_read(fs_handle h, void *buf, size_t buf_size)
+/*
+ * Transitional, until every owner of a file_ops has `read_io`: serves a read
+ * through `read`, which takes a pointer and a length.
+ */
+static ssize_t
+vfs_read_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
 {
-    struct fs_handle_base *hb = (struct fs_handle_base *) h;
+    ASSERT(!c->user);
+    ASSERT(c->seg_count == 1 && c->left == c->segs[0].iov_len);
+
+    return hb->fops->read(hb, c->segs[0].iov_base, c->left, pos);
+}
+
+/* Transitional, as vfs_read_old() */
+static ssize_t
+vfs_write_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
+{
+    ASSERT(!c->user);
+    ASSERT(c->seg_count == 1 && c->left == c->segs[0].iov_len);
+
+    return hb->fops->write(hb, c->segs[0].iov_base, c->left, pos);
+}
+
+/*
+ * The data path. The memory of a user cursor is made ready by the upfront walk
+ * before the file is called, and the file moves the bytes with the cursor; it
+ * returns how many it moved or its own error, and a count of zero after a
+ * failed copy becomes the copy's error.
+ */
+static ssize_t
+vfs_read_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
+{
+    ssize_t rc;
 
     NO_TEST_ASSERT(is_preemption_enabled());
-    ASSERT(h != NULL);
+    ASSERT(hb != NULL);
 
-    if (!hb->fops->read)
+    if (!hb->fops->read_io && !hb->fops->read)
         return -EBADF;
 
     if ((hb->fl_flags & O_WRONLY) && !(hb->fl_flags & O_RDWR))
         return -EBADF; /* file not opened for reading */
 
-    return hb->fops->read(h, buf, buf_size, &hb->h_fpos);
+    if (!hb->fops->read_io)
+        return vfs_read_old(hb, c, pos);
+
+    if (c->user && (rc = io_cursor_prepare(c, true)))
+        return rc;
+
+    rc = hb->fops->read_io(hb, c, pos);
+    return rc ? rc : c->err;
+}
+
+static ssize_t
+vfs_write_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
+{
+    ssize_t rc;
+
+    NO_TEST_ASSERT(is_preemption_enabled());
+    ASSERT(hb != NULL);
+
+    if (!hb->fops->write_io && !hb->fops->write)
+        return -EBADF;
+
+    if (!(hb->fl_flags & (O_WRONLY | O_RDWR)))
+        return -EBADF; /* file not opened for writing */
+
+    if (!hb->fops->write_io)
+        return vfs_write_old(hb, c, pos);
+
+    if (c->user && (rc = io_cursor_prepare(c, false)))
+        return rc;
+
+    rc = hb->fops->write_io(hb, c, pos);
+    return rc ? rc : c->err;
+}
+
+ssize_t vfs_read_io(fs_handle h, struct io_cursor *c)
+{
+    struct fs_handle_base *hb = h;
+    return vfs_read_int(hb, c, &hb->h_fpos);
+}
+
+ssize_t vfs_write_io(fs_handle h, struct io_cursor *c)
+{
+    struct fs_handle_base *hb = h;
+    return vfs_write_int(hb, c, &hb->h_fpos);
+}
+
+ssize_t vfs_pread_io(fs_handle h, struct io_cursor *c, offt off)
+{
+    return vfs_read_int(h, c, &off);
+}
+
+ssize_t vfs_pwrite_io(fs_handle h, struct io_cursor *c, offt off)
+{
+    return vfs_write_int(h, c, &off);
+}
+
+ssize_t vfs_read(fs_handle h, void *buf, size_t buf_size)
+{
+    struct io_cursor c;
+
+    io_cursor_kernel(&c, buf, buf_size);
+    return vfs_read_io(h, &c);
 }
 
 ssize_t vfs_write(fs_handle h, void *buf, size_t buf_size)
 {
-    struct fs_handle_base *hb = (struct fs_handle_base *) h;
+    struct io_cursor c;
 
-    NO_TEST_ASSERT(is_preemption_enabled());
-    ASSERT(h != NULL);
-
-    if (!hb->fops->write)
-        return -EBADF;
-
-    if (!(hb->fl_flags & (O_WRONLY | O_RDWR)))
-        return -EBADF; /* file not opened for writing */
-
-    return hb->fops->write(h, buf, buf_size, &hb->h_fpos);
+    io_cursor_kernel(&c, buf, buf_size);
+    return vfs_write_io(h, &c);
 }
+
 ssize_t vfs_pread(fs_handle h, void *buf, size_t buf_size, offt off)
 {
-    struct fs_handle_base *hb = (struct fs_handle_base *) h;
+    struct io_cursor c;
 
-    NO_TEST_ASSERT(is_preemption_enabled());
-    ASSERT(h != NULL);
-
-    if (!hb->fops->read)
-        return -EBADF;
-
-    if ((hb->fl_flags & O_WRONLY) && !(hb->fl_flags & O_RDWR))
-        return -EBADF; /* file not opened for reading */
-
-    return hb->fops->read(h, buf, buf_size, &off);
+    io_cursor_kernel(&c, buf, buf_size);
+    return vfs_pread_io(h, &c, off);
 }
 
 ssize_t vfs_pwrite(fs_handle h, void *buf, size_t buf_size, offt off)
 {
-    struct fs_handle_base *hb = (struct fs_handle_base *) h;
+    struct io_cursor c;
 
-    NO_TEST_ASSERT(is_preemption_enabled());
-    ASSERT(h != NULL);
-
-    if (!hb->fops->write)
-        return -EBADF;
-
-    if (!(hb->fl_flags & (O_WRONLY | O_RDWR)))
-        return -EBADF; /* file not opened for writing */
-
-    return hb->fops->write(h, buf, buf_size, &off);
+    io_cursor_kernel(&c, buf, buf_size);
+    return vfs_pwrite_io(h, &c, off);
 }
 
 offt vfs_seek(fs_handle h, offt off, int whence)

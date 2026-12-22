@@ -17,6 +17,8 @@
 #include <tilck/kernel/hal_types.h>
 #include <tilck/kernel/sync.h>
 
+struct io_cursor;
+
 struct vfs_dent64 {
 
     tilck_ino_t ino;
@@ -101,6 +103,14 @@ typedef ssize_t        (*func_writev)       (fs_handle,
                                              const struct iovec *,
                                              int);
 
+typedef ssize_t        (*func_read_io)      (fs_handle,
+                                             struct io_cursor *,
+                                             offt *);
+
+typedef ssize_t        (*func_write_io)     (fs_handle,
+                                             struct io_cursor *,
+                                             offt *);
+
 typedef int            (*func_fsync)        (fs_handle);
 typedef void           (*func_syncfs)       (struct mnt_fs *);
 
@@ -169,6 +179,17 @@ struct file_ops {
     func_readv readv;                  /* if NULL, emulated in non-atomic way */
     func_writev writev;                /* if NULL, emulated in non-atomic way */
 
+    /*
+     * Transitional: the read and the write that take a cursor, which are
+     * never given the caller's memory and move each byte once, with
+     * io_copy_to() and io_copy_from(). A file whose file_ops does not have
+     * them yet is served through `read` and `write`, and the bounce buffer
+     * for a user buffer, as before. Once every owner of a file_ops has them,
+     * they replace `read` and `write` and take their names.
+     */
+    func_read_io read_io;              /* if NULL, `read` serves the read */
+    func_write_io write_io;            /* if NULL, `write` serves the write */
+
     func_handle_fault handle_fault;    /* if NULL -> false     */
 
     /*
@@ -219,12 +240,20 @@ struct kcond *vfs_get_rready_cond(fs_handle h);
 struct kcond *vfs_get_wready_cond(fs_handle h);
 struct kcond *vfs_get_except_cond(fs_handle h);
 
+/* The data path: the caller's memory is described by a cursor */
+ssize_t vfs_read_io(fs_handle h, struct io_cursor *c);
+ssize_t vfs_write_io(fs_handle h, struct io_cursor *c);
+ssize_t vfs_pread_io(fs_handle h, struct io_cursor *c, offt off);
+ssize_t vfs_pwrite_io(fs_handle h, struct io_cursor *c, offt off);
+
+/* For kernel callers: the same, for a buffer in kernel memory */
 ssize_t vfs_read(fs_handle h, void *buf, size_t buf_size);
 ssize_t vfs_write(fs_handle h, void *buf, size_t buf_size);
-ssize_t vfs_readv(fs_handle h, const struct iovec *iov, int iovcnt);
-ssize_t vfs_writev(fs_handle h, const struct iovec *iov, int iovcnt);
 ssize_t vfs_pread(fs_handle h, void *buf, size_t buf_size, offt off);
 ssize_t vfs_pwrite(fs_handle h, void *buf, size_t buf_size, offt off);
+
+ssize_t vfs_readv(fs_handle h, const struct iovec *iov, int iovcnt);
+ssize_t vfs_writev(fs_handle h, const struct iovec *iov, int iovcnt);
 
 int vfs_exlock_noblock(struct mnt_fs *fs, vfs_inode_ptr_t i);
 int vfs_exunlock(struct mnt_fs *fs, vfs_inode_ptr_t i);
