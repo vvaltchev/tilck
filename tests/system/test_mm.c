@@ -253,6 +253,142 @@ int cmd_mmap4(int argc, char **argv)
     return 0;
 }
 
+/* Maps `len` bytes of anonymous memory, filled with 'a' */
+static char *mmap5_anon(size_t len)
+{
+    char *p = mmap(NULL,
+                   len,
+                   PROT_READ | PROT_WRITE,
+                   MAP_ANONYMOUS | MAP_PRIVATE,
+                   -1,
+                   0);
+
+    DEVSHELL_CMD_ASSERT(p != MAP_FAILED);
+    memset(p, 'a', len);
+    return p;
+}
+
+/*
+ * Maps `len` bytes, anonymous memory or the file `fd`, as many as the whole
+ * area for mappings on Tilck has, then un-maps them: their pages are gone,
+ * and on Tilck the area is whole again, so the same mapping fits in it twice.
+ */
+static void mmap5_whole_area(size_t len, int fd)
+{
+    const int flags = fd < 0 ? MAP_ANONYMOUS | MAP_PRIVATE : MAP_SHARED;
+    char *p;
+    int rc;
+
+    for (int i = 0; i < 2; i++) {
+
+        p = mmap(NULL, len, PROT_READ | PROT_WRITE, flags, fd, 0);
+        DEVSHELL_CMD_ASSERT(p != MAP_FAILED);
+        printf("Mapped %zu MB at %p\n", len / MB, p);
+
+        if (running_on_tilck())
+            DEVSHELL_CMD_ASSERT(p == (void *)USER_MMAP_BEGIN);
+
+        p[0] = 'a';
+        p[len - 1] = 'z';
+        rc = munmap(p, len);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        DEVSHELL_CMD_ASSERT(mmap3_check_unmapped(p) == 0);
+        DEVSHELL_CMD_ASSERT(mmap3_check_unmapped(p + len - 1) == 0);
+    }
+}
+
+/*
+ * Un-maps the `count` pages of `p` from the page `first`, which do not start
+ * at the alignment of the biggest power of two in their size. Those pages go
+ * away, the other `tot` pages stay, and a new mapping of `count` pages lands
+ * on none of the pages that stay.
+ */
+static void
+mmap5_unmap_part(char *p, size_t tot, size_t first, size_t count)
+{
+    const size_t pg = getpagesize();
+    char *q;
+    int rc;
+
+    rc = munmap(p + first * pg, count * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (size_t i = 0; i < tot; i++) {
+        if (i < first || i >= first + count)
+            DEVSHELL_CMD_ASSERT(p[i * pg] == 'a');
+        else
+            DEVSHELL_CMD_ASSERT(mmap3_check_unmapped(p + i * pg) == 0);
+    }
+
+    q = mmap5_anon(count * pg);
+
+    for (size_t i = 0; i < tot; i++) {
+
+        char *const page = p + i * pg;
+
+        if (i < first || i >= first + count) {
+            DEVSHELL_CMD_ASSERT(page < q || page >= q + count * pg);
+            DEVSHELL_CMD_ASSERT(*page == 'a');
+        }
+    }
+
+    rc = munmap(q, count * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * munmap() of a mapping as big as the whole area for mappings, anonymous and
+ * of a file, and of parts of mappings that do not start at the alignment of
+ * their size: in the middle of a mapping, at its end, and at its start, then
+ * left to the exit of the process.
+ */
+int cmd_mmap5(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    int fd, rc, child, wstatus;
+    char *p;
+
+    printf("A mapping as big as the area for mappings\n");
+    mmap5_whole_area(USER_MMAP_MIN_SZ, -1);
+
+    printf("A mapping of a file as big as the area for mappings\n");
+    fd = open("/tmp/mmap5_file", O_CREAT | O_TRUNC | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = ftruncate(fd, USER_MMAP_MIN_SZ);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    mmap5_whole_area(USER_MMAP_MIN_SZ, fd);
+    close(fd);
+    rc = unlink("/tmp/mmap5_file");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("Un-map the 2 pages in the middle of 4\n");
+    p = mmap5_anon(4 * pg);
+    mmap5_unmap_part(p, 4, 1, 2);
+    rc = munmap(p, 4 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("Un-map the last 2 pages of 3\n");
+    p = mmap5_anon(3 * pg);
+    mmap5_unmap_part(p, 3, 1, 2);
+    rc = munmap(p, 3 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("Un-map the first page of 3, then exit\n");
+    child = fork();
+    DEVSHELL_CMD_ASSERT(child >= 0);
+
+    if (!child) {
+        p = mmap5_anon(3 * pg);
+        _exit(munmap(p, pg) != 0);
+    }
+
+    rc = waitpid(child, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == child);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+    return 0;
+}
+
 static size_t fork_oom_alloc_size;
 
 static void fork_oom_child(void *buf)

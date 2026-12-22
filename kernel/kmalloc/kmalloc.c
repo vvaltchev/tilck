@@ -111,6 +111,10 @@ static size_t set_free_uplevels(struct kmalloc_heap *h, int *node, size_t size)
     ASSERT(!nodes[n].split);
 
     nodes[n].full = false;
+
+    if (n == 0)
+        return size; /* the whole heap: there is no parent to look at */
+
     n = NODE_PARENT(n);
 
     while (!is_block_node_free(nodes[n])) {
@@ -784,7 +788,7 @@ per_heap_kfree_unsafe(struct kmalloc_heap *h,
                       size_t *user_size,
                       u32 flags)
 {
-    size_t size;
+    size_t size, tot = 0;
     ulong vaddr = (ulong)ptr;
 
     const bool allow_split = !!(flags & KFREE_FL_ALLOW_SPLIT);
@@ -827,20 +831,26 @@ per_heap_kfree_unsafe(struct kmalloc_heap *h,
     ASSERT(vaddr + size - 1 <= h->heap_last_byte);
     ASSERT(pow2_round_up_at(size, h->min_block_size) == size);
 
-    size_t tot = 0;
+    /*
+     * Free the range as blocks of the tree: at each step, the biggest block
+     * that starts at the current address and fits in what is left. For a
+     * whole chunk of a multi-step per_heap_kmalloc(), those are the blocks it
+     * allocated, the whole heap included. For a part of one, which
+     * KFREE_FL_ALLOW_SPLIT allows, they are the blocks the part covers,
+     * wherever it starts: the powers of two in its size, taken in order, are
+     * not blocks of the tree unless it starts at the alignment of the biggest.
+     */
+    while (tot < size) {
 
-    for (int i = (int)h->heap_data_size_log2 - 1; i >= 0 && tot < size; i--) {
+        const ulong off = vaddr + tot - h->vaddr;
+        size_t block = off ? (off & -off) : h->size; /* aligned at `off` */
 
-        const size_t sub_block_size = (1 << i);
+        while (block > size - tot)
+            block >>= 1;
 
-        if (!(size & sub_block_size))
-            continue;
-
-        internal_kfree(h, ptr+tot, sub_block_size, allow_split, do_actual_free);
-        tot += sub_block_size;
+        internal_kfree(h, ptr + tot, block, allow_split, do_actual_free);
+        tot += block;
     }
-
-    ASSERT(tot == size);
 }
 
 struct deferred_kfree_ctx {

@@ -780,6 +780,132 @@ TEST_F(kmalloc_test, multi_step_free)
     kmalloc_destroy_heap(&h);
 }
 
+/*
+ * A multi-step chunk as big as the whole heap, freed at once: it is the root
+ * block, and the free of the root must not look at a parent it does not have.
+ * The metadata gets a guard byte before it, as a parent of the root would be.
+ */
+TEST_F(kmalloc_test, multi_step_free_whole_heap)
+{
+    const size_t md_size =
+        calculate_heap_metadata_size(KMALLOC_MIN_HEAP_SIZE,
+                                     KMALLOC_MIN_HEAP_SIZE / 16);
+
+    const u8 guard = FL_NODE_SPLIT_AND_FULL;
+    vector<u8> md(1 + md_size);
+    struct kmalloc_heap h;
+    void *ptr;
+    size_t s;
+
+    md[0] = guard;
+    kmalloc_create_heap(&h,
+                        MB,                           /* vaddr */
+                        KMALLOC_MIN_HEAP_SIZE,        /* heap size */
+                        KMALLOC_MIN_HEAP_SIZE / 16,   /* min block size */
+                        KMALLOC_MIN_HEAP_SIZE / 8,    /* alloc block size */
+                        false,                        /* linear mapping */
+                        &md[1],                       /* metadata_nodes */
+                        fake_alloc_and_map_func,
+                        fake_free_and_map_func);
+
+    struct block_node *nodes = (struct block_node *)h.metadata_nodes;
+
+    s = h.size;
+    ptr = per_heap_kmalloc(&h, &s, KMALLOC_FL_MULTI_STEP | h.min_block_size);
+
+    ASSERT_EQ(ptr, (void *)h.vaddr);
+    ASSERT_EQ(s, h.size);
+    EXPECT_EQ(h.mem_allocated, h.size);
+
+    per_heap_kfree(&h, ptr, &s, KFREE_FL_ALLOW_SPLIT | KFREE_FL_MULTI_STEP);
+
+    ASSERT_EQ(s, h.size);
+    dump_heap_subtree(&h, 0, 5);
+
+    check_metadata(nodes, {
+        "+---------------------------------------------------------------+",
+        "|                              ---                              |",
+        "+-------------------------------+-------------------------------+",
+        "|              ---              |              ---              |",
+        "+---------------+---------------+---------------+---------------+",
+        "|      ---      |      ---      |      ---      |      ---      |",
+        "+-------+-------+-------+-------+-------+-------+-------+-------+",
+        "|  ---  |  ---  |  ---  |  ---  |  ---  |  ---  |  ---  |  ---  |",
+        "+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+"
+    });
+
+    EXPECT_EQ(h.mem_allocated, 0u);
+    EXPECT_EQ(md[0], guard);
+
+    /* The heap is whole again: a chunk as big as it fits again */
+    s = h.size;
+    ptr = per_heap_kmalloc(&h, &s, KMALLOC_FL_MULTI_STEP | h.min_block_size);
+    EXPECT_EQ(ptr, (void *)h.vaddr);
+}
+
+/*
+ * A part of a multi-step chunk that does not start at the alignment of the
+ * biggest power of two in its size: two blocks from the second one, then
+ * three from the eleventh. Exactly those blocks become free.
+ */
+TEST_F(kmalloc_test, multi_step_free_unaligned_part)
+{
+    void *ptr;
+    size_t s, part;
+
+    struct kmalloc_heap h;
+    kmalloc_create_heap(&h,
+                        MB,                           /* vaddr */
+                        KMALLOC_MIN_HEAP_SIZE,        /* heap size */
+                        KMALLOC_MIN_HEAP_SIZE / 16,   /* min block size */
+                        KMALLOC_MIN_HEAP_SIZE / 8,    /* alloc block size */
+                        false,                        /* linear mapping */
+                        NULL,                         /* metadata_nodes */
+                        fake_alloc_and_map_func,
+                        fake_free_and_map_func);
+
+    struct block_node *nodes = (struct block_node *)h.metadata_nodes;
+
+    s = 15 * h.min_block_size;
+    ptr = per_heap_kmalloc(&h, &s, KMALLOC_FL_MULTI_STEP | h.min_block_size);
+
+    ASSERT_EQ(ptr, (void *)h.vaddr);
+    ASSERT_EQ(s, 15 * h.min_block_size);
+
+    part = 2 * h.min_block_size;
+    per_heap_kfree(&h,
+                   (void *)(h.vaddr + h.min_block_size),
+                   &part,
+                   KFREE_FL_ALLOW_SPLIT | KFREE_FL_MULTI_STEP);
+
+    part = 3 * h.min_block_size;
+    per_heap_kfree(&h,
+                   (void *)(h.vaddr + 11 * h.min_block_size),
+                   &part,
+                   KFREE_FL_ALLOW_SPLIT | KFREE_FL_MULTI_STEP);
+
+    dump_heap_subtree(&h, 0, 5);
+
+    check_metadata(nodes, {
+        "+---------------------------------------------------------------+",
+        "|                              -S-                              |",
+        "+-------------------------------+-------------------------------+",
+        "|              -S-              |              -S-              |",
+        "+---------------+---------------+---------------+---------------+",
+        "|      -S-      |      -SF      |      -S-      |      -S-      |",
+        "+-------+-------+-------+-------+-------+-------+-------+-------+",
+        "|  AS-  |  AS-  |  ASF  |  ASF  |  ASF  |  AS-  |  ---  |  AS-  |",
+        "+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+",
+        "|--F|---|---|--F|--F|--F|--F|--F|--F|--F|--F|---|---|---|--F|---|",
+        "+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+"
+    });
+
+    EXPECT_EQ(h.mem_allocated, 10 * h.min_block_size);
+    kmalloc_destroy_heap(&h);
+}
+
 
 TEST_F(kmalloc_test, partial_free)
 {
