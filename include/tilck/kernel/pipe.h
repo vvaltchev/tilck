@@ -4,7 +4,13 @@
 #include <tilck_gen_headers/config_debug.h>
 #include <tilck/kernel/fs/vfs_base.h>
 
-#define PIPE_BUF_SIZE   4096
+/*
+ * A pipe holds PIPE_BUF_SIZE bytes. A write of at most PIPE_ATOMIC_MAX bytes,
+ * the PIPE_BUF of the Linux ABI, enters it whole or not at all, never mixed
+ * with the bytes of other writes.
+ */
+#define PIPE_BUF_SIZE     4096
+#define PIPE_ATOMIC_MAX   4096
 
 struct pipe;
 

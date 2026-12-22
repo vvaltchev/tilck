@@ -12,23 +12,23 @@
 #include <tilck/kernel/pipe.h>
 #include <tilck/kernel/fs/kernelfs.h>
 #include <tilck/kernel/io_cursor.h>
+#include <tilck/kernel/list.h>
 #include <tilck/kernel/ringbuf.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/test/pipe.h>
 
 #if KRN_HANG_DETECTION
-    #include <tilck/kernel/list.h>
     #include <tilck/kernel/timer.h>
 
 /*
  * Per-pipe ring of recent {init, dup, close} events. The hang detector
  * dumps this alongside the pipe's read/write handle counts when a stuck
- * task is found waiting on the pipe's not_empty/not_full cond — it
- * makes the "who closed which end and when" picture obvious without
- * needing to interleave a bunch of per-syscall printks. 32 entries is
- * enough to cover a typical pipeline lifecycle plus fork-inheritance
- * noise.
+ * task is found waiting on the pipe's not_empty/not_full cond, or in its
+ * line of writers — it makes the "who closed which end and when" picture
+ * obvious without needing to interleave a bunch of per-syscall printks.
+ * 32 entries is enough to cover a typical pipeline lifecycle plus
+ * fork-inheritance noise.
  */
 #define PIPE_HISTORY 32
 
@@ -52,6 +52,7 @@ struct pipe {
     struct kcond not_full_cond;
     struct kcond not_empty_cond;
     struct kcond err_cond;
+    struct list writers;            /* the line of writers that wait */
 
     atomic_int_t read_handles;
     atomic_int_t write_handles;
@@ -64,6 +65,33 @@ struct pipe {
     u8 history_idx;
 #endif
 };
+
+/*
+ * A blocking writer that has to wait for room waits in the pipe's line of
+ * writers, which keeps them in the order in which they began to wait, and only
+ * the first one of the line may write. A writer that finds others waiting joins
+ * the line at its end, even if its bytes would fit: otherwise, room taken by
+ * later writers could keep a write that needs more of it waiting forever (one
+ * of PIPE_ATOMIC_MAX bytes needs the pipe empty). A writer leaves the line as
+ * soon as it has written: a large one that still has bytes to write waits
+ * again at the end, behind the others.
+ *
+ * Each writer waits on its own condition, signalled only when it can go on, so
+ * a read wakes at most one writer. A non-blocking writer never waits, so it
+ * never takes a place in the line.
+ *
+ * It lives on the stack of its writer, which takes it out of the line before
+ * returning; the line is read and changed only under the pipe's mutex.
+ */
+struct pipe_writer {
+    struct list_node node;          /* its place in the line, while it waits */
+    struct kcond cond;              /* signalled when it may go on: valid
+                                     * only while it is in the line */
+    size_t need;                    /* the room it waits for */
+};
+
+/* A write that fits in an empty pipe is always able to go on, eventually */
+STATIC_ASSERT(PIPE_ATOMIC_MAX <= PIPE_BUF_SIZE);
 
 #if KRN_HANG_DETECTION
 /*
@@ -144,6 +172,103 @@ pipe_copy_from(struct pipe *p, struct io_cursor *c)
     return tot;
 }
 
+/* The free room in the pipe */
+static inline size_t
+pipe_room(struct pipe *p)
+{
+    return PIPE_BUF_SIZE - ringbuf_get_elems(&p->rb);
+}
+
+/*
+ * As pipe_copy_from(), but all or nothing: copies all the bytes the cursor has
+ * into the room, then commits them at once. If the copy stops short, nothing
+ * enters the ring. Returns the bytes written: all of them, or zero.
+ */
+STATIC size_t
+pipe_copy_whole_from(struct pipe *p, struct io_cursor *c)
+{
+    const size_t tot = c->left;
+    size_t off = 0;
+    size_t len, n;
+    u8 *span;
+
+    ASSERT(tot <= pipe_room(p));
+
+    while (off < tot) {
+
+        len = MIN(ringbuf_write_span_at(&p->rb, off, &span), tot - off);
+        n = io_copy_from(c, span, len);
+        off += n;
+
+        if (n < len)
+            return 0;
+    }
+
+    ringbuf_write_commit(&p->rb, tot);
+    return tot;
+}
+
+/*
+ * Signals the first writer of the line when it can go on: when the room is
+ * enough for it, or when no reader is left (it then fails with EPIPE). Called
+ * after anything that could make it so: a read, a writer leaving the line, the
+ * last reader going away.
+ */
+static void
+pipe_wake_first_writer(struct pipe *p)
+{
+    struct pipe_writer *w;
+
+    if (list_is_empty(&p->writers))
+        return;
+
+    w = list_first_obj(&p->writers, struct pipe_writer, node);
+
+    if (pipe_room(p) >= w->need || atomic_load(&p->read_handles) == 0)
+        kcond_signal_one(&w->cond);
+}
+
+/*
+ * True if the writer can write now: the room is enough, and no writer is
+ * waiting before it. A non-blocking writer has no place in the line and does
+ * not look at it: it writes whenever its bytes fit.
+ */
+static bool
+pipe_writer_can_write(struct pipe *p, struct pipe_writer *w, bool nonblock)
+{
+    if (pipe_room(p) < w->need)
+        return false;
+
+    return nonblock                   ||
+           list_is_empty(&p->writers) ||
+           p->writers.first == &w->node;
+}
+
+/* The writer takes its place in the line, if it has none, and waits there */
+static void
+pipe_writer_wait(struct pipe *p, struct pipe_writer *w)
+{
+    if (!list_is_node_in_list(&w->node)) {
+        kcond_init(&w->cond);
+        list_add_tail(&p->writers, &w->node);
+    }
+
+    kcond_wait(&w->cond, &p->mutex, KCOND_WAIT_FOREVER);
+}
+
+/* The writer leaves the line, if it is in it: the next one may go on */
+static void
+pipe_writer_leave(struct pipe *p, struct pipe_writer *w)
+{
+    if (!list_is_node_in_list(&w->node))
+        return;
+
+    list_remove(&w->node);
+    list_node_init(&w->node);
+    kcond_destroy(&w->cond);
+    pipe_wake_first_writer(p);
+}
+
 static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct kfs_handle *kh = h;
@@ -185,20 +310,25 @@ static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
         }
     }
 
-    /*
-     * Wake up one blocked writer instead of all of them.
-     *
-     * Rationale: it is totally possible that just a single writer will fill up
-     * the whole buffer and, after that, the other writers will wake up just to
-     * discover they need to go back sleeping again. To spare those unnecessary
-     * context switches, we just wake up a single writer and, after it's done it
-     * will wake up writer if the buffer is still not full.
-     *
-     * The situation is perfectly symmetric for the readers as well, that's why
-     * here below we wake up another reader if the buffer is not empty.
-     */
-    kcond_signal_one(&p->not_full_cond);
+    if (rc > 0) {
 
+        /*
+         * We made room: wake up whoever polls for it, and the first writer of
+         * the line, if the room is now enough for it (see pipe_writer).
+         */
+        kcond_signal_all(&p->not_full_cond);
+        pipe_wake_first_writer(p);
+    }
+
+    /*
+     * Wake up one blocked reader instead of all of them.
+     *
+     * Rationale: it is totally possible that just a single reader will empty
+     * the whole buffer and, after that, the other readers will wake up just to
+     * discover they need to go back sleeping again. To spare those unnecessary
+     * context switches, a writer wakes up a single reader and, after it's done,
+     * the reader wakes up another one if the buffer is still not empty.
+     */
     if (!ringbuf_is_empty(&p->rb)) {
         /* The buffer is not empty: wake up one more reader, if any */
         kcond_signal_one(&p->not_empty_cond);
@@ -209,17 +339,38 @@ static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
     return !sig_pending ? rc : -EINTR;
 }
 
+/*
+ * A write of at most PIPE_ATOMIC_MAX bytes is atomic: it waits until all of
+ * them fit, then puts them in the pipe at once, as one contiguous piece; with
+ * O_NONBLOCK, it puts them if they fit now, or fails with EAGAIN. A larger
+ * write puts what fits and waits for room for the rest, until all of it is
+ * written, in pieces between which other writes can land; with O_NONBLOCK, it
+ * puts what fits now and returns that count, or fails with EAGAIN if the pipe
+ * is full.
+ *
+ * A write that stops early returns the count written so far or, if it wrote
+ * nothing, the reason: EPIPE (with SIGPIPE, sent anyway) when no reader is
+ * left, EINTR on a signal while it waits, or the copy's error, through the VFS,
+ * when the caller's memory fails. An atomic write then puts nothing.
+ */
 static ssize_t pipe_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct kfs_handle *kh = h;
     struct pipe *p = (void *)kh->kobj;
-    bool sig_pending = false;
+    const bool nonblock = !!(kh->fl_flags & O_NONBLOCK);
+    const bool whole = c->left <= PIPE_ATOMIC_MAX;
+    struct pipe_writer w;
+    size_t written = 0;
     ssize_t rc = 0;
+    size_t n;
 
     ASSERT(*pos == 0);
 
     if (!c->left)
         return 0;
+
+    w.need = whole ? c->left : 1;
+    list_node_init(&w.node);
 
     kmutex_lock(&p->mutex);
 
@@ -233,40 +384,41 @@ static ssize_t pipe_write(fs_handle h, struct io_cursor *c, offt *pos)
             break;
         }
 
-        if (!ringbuf_is_full(&p->rb)) {
-            rc = (ssize_t)pipe_copy_from(p, c);
-            break; /* We wrote something, or the copy failed */
+        if (pipe_writer_can_write(p, &w, nonblock)) {
+
+            n = whole ? pipe_copy_whole_from(p, c) : pipe_copy_from(p, c);
+            written += n;
+
+            /* Wake up one blocked reader: see the comments in pipe_read() */
+            if (n > 0)
+                kcond_signal_one(&p->not_empty_cond);
+
+            /* After writing, a writer gives its turn to the next one */
+            pipe_writer_leave(p, &w);
+
+            if (!c->left || c->err)
+                break; /* All written, or the copy failed */
+
+            continue; /* The pipe is full: a large write goes on */
         }
 
-        if (kh->fl_flags & O_NONBLOCK) {
+        if (nonblock) {
             rc = -EAGAIN;
             break;
         }
 
-        /* Wait for readers to empty the buffer */
-        kcond_wait(&p->not_full_cond, &p->mutex, KCOND_WAIT_FOREVER);
-
-        /* After wake up */
         if (pending_signals()) {
-            sig_pending = true;
+            rc = -EINTR;
             break;
         }
+
+        /* Wait for a reader to make room, and for our turn */
+        pipe_writer_wait(p, &w);
     }
 
-    /*
-     * Wake up one blocked reader, instead of all of them.
-     * See the comments in pipe_read() above.
-     */
-    kcond_signal_one(&p->not_empty_cond);
-
-    if (!ringbuf_is_full(&p->rb)) {
-        /* The buffer is not full: wake up one more writer, if any */
-        kcond_signal_one(&p->not_full_cond);
-    }
-
-    /* Unlock the pipe's state lock and return */
+    pipe_writer_leave(p, &w);
     kmutex_unlock(&p->mutex);
-    return !sig_pending ? rc : -EINTR;
+    return written ? (ssize_t)written : rc;
 }
 
 static int pipe_read_ready(fs_handle h)
@@ -366,6 +518,7 @@ void destroy_pipe(struct pipe *p)
     enable_preemption();
 #endif
 
+    ASSERT(list_is_empty(&p->writers));
     kcond_destroy(&p->err_cond);
     kcond_destroy(&p->not_empty_cond);
     kcond_destroy(&p->not_full_cond);
@@ -402,18 +555,42 @@ struct pipe *debug_get_pipe_for_handle(fs_handle h, bool *is_write_end)
     return (struct pipe *)kh->kobj;
 }
 
+/*
+ * True if `obj` is the condition of a writer in the pipe's line. The line
+ * changes under the pipe's mutex, so it is walked only when nobody holds the
+ * mutex: we run with preemption disabled, and a holder could have been
+ * preempted halfway through a change.
+ */
+static bool
+debug_is_writer_in_line(struct pipe *p, void *obj)
+{
+    struct pipe_writer *w;
+
+    if (p->mutex.owner_task)
+        return false;
+
+    list_for_each_ro(w, &p->writers, node) {
+        if (obj == &w->cond)
+            return true;
+    }
+
+    return false;
+}
+
 void debug_dump_pipe_state_for_obj(void *obj)
 {
     struct pipe *p;
+    struct pipe_writer *w;
 
     ASSERT(!is_preemption_enabled());
 
     list_for_each_ro(p, &all_pipes, all_pipes_node) {
 
-        if (obj != &p->not_empty_cond &&
-            obj != &p->not_full_cond  &&
-            obj != &p->err_cond       &&
-            obj != &p->mutex)
+        if (obj != &p->not_empty_cond        &&
+            obj != &p->not_full_cond         &&
+            obj != &p->err_cond              &&
+            obj != &p->mutex                 &&
+            !debug_is_writer_in_line(p, obj))
         {
             continue;
         }
@@ -422,7 +599,8 @@ void debug_dump_pipe_state_for_obj(void *obj)
             obj == &p->not_empty_cond ? "not_empty_cond" :
             obj == &p->not_full_cond  ? "not_full_cond"  :
             obj == &p->err_cond       ? "err_cond"       :
-                                        "mutex";
+            obj == &p->mutex          ? "mutex"          :
+                                        "writer_cond";
 
         printk(NO_PREFIX "    pipe(%p) [%s]: read_handles=%d write_handles=%d "
                "rb_used=%zu/%u\n",
@@ -430,6 +608,14 @@ void debug_dump_pipe_state_for_obj(void *obj)
                atomic_load(&p->read_handles),
                atomic_load(&p->write_handles),
                ringbuf_get_elems(&p->rb), (unsigned)PIPE_BUF_SIZE);
+
+        /* The line of writers, first to last, when it can be walked */
+        if (!p->mutex.owner_task) {
+            list_for_each_ro(w, &p->writers, node) {
+                printk(NO_PREFIX "      writer_cond(%p) need=%zu\n",
+                       &w->cond, w->need);
+            }
+        }
 
         /* Replay the per-pipe event ring in chronological order
          * (oldest first). Empty slots (op == 0) are pre-recording
@@ -485,6 +671,12 @@ static void pipe_on_handle_close(fs_handle h)
             kcond_signal_all(&p->not_full_cond);
             kcond_signal_all(&p->not_empty_cond);
             kcond_signal_all(&p->err_cond);
+
+            /*
+             * With no reader left, the writers in the line fail with EPIPE,
+             * one after the other: each one leaving wakes up the next.
+             */
+            pipe_wake_first_writer(p);
         }
     }
     kmutex_unlock(&p->mutex);
@@ -539,6 +731,7 @@ struct pipe *create_pipe(void)
     kcond_init(&p->not_full_cond);
     kcond_init(&p->not_empty_cond);
     kcond_init(&p->err_cond);
+    list_init(&p->writers);
 
 #if KRN_HANG_DETECTION
     /* history[] zero-initialized by kzalloc_obj; history_idx starts at 0 */
