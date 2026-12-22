@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 13 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 14 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -263,17 +263,20 @@ the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
 
 <h3>Defects</h3>
 <p>
-The review and the work that followed it turned up thirty-seven defects.
-Twenty-two are fixed. The fifteen that are open are listed in
+The review and the work that followed it turned up forty-two defects.
+Twenty-six are fixed. The sixteen that are open are listed in
 <a href="#defects">section 8</a>: two wait for the structural work
 (<span class="id">D-1</span>, <span class="id">D-8</span>), two need a
 decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>;
 <span class="id">Q13</span>, <span class="id">Q14</span>), three are small
 and local (<span class="id">D-24</span> to <span class="id">D-26</span>), and
-five are in ramfs's <code>mmap</code> code (<span class="id">D-29</span> to
-<span class="id">D-33</span>), two of them serious, and three are small
-(<span class="id">D-35</span> to <span class="id">D-37</span>).
+one is the fault handler of a mapped ramfs file, which panics when memory
+runs out (<span class="id">D-33</span>), three are small
+(<span class="id">D-35</span> to <span class="id">D-37</span>), and five were
+found while fixing the ramfs <code>mmap</code> code
+(<span class="id">D-38</span> to <span class="id">D-42</span>), one of them a
+panic that any program can cause.
 </p>
 
 <!-- ====================================================================== -->
@@ -767,7 +770,7 @@ instance. Memory has no reclaim hook, which a cache needs.
 
 <p>
 The review, the two rounds of fixes that followed it, and the discussion of
-<span class="id">P1</span> turned up thirty-seven defects. Twenty-two are fixed on
+<span class="id">P1</span> turned up forty-two defects. Twenty-six are fixed on
 <code>exp-work</code> and are no longer listed: eighteen in
 <code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
 regression test wherever user space can trigger the defect, and the two of
@@ -776,8 +779,12 @@ the terminal (<span class="id">D-27</span>, <span class="id">D-28</span>) in
 with the upfront walk of <span class="id">P1</span>
 (<code>1c5aa76b6</code>, <code>3f1619f38</code>), and <span class="id">D-34</span>,
 the pipes' writes, which now follow the <code>PIPE_BUF</code> rules of Linux
-and POSIX (<code>ab54c76d1</code>, <code>cc44c6840</code>). The commit messages
-name them by ID. The fifteen below are open. The
+and POSIX (<code>ab54c76d1</code>, <code>cc44c6840</code>), and
+<span class="id">D-29</span> to <span class="id">D-32</span>, in ramfs's
+<code>mmap</code> code (<code>0436f9bd9</code>..<code>d32916249</code>): a hole
+of a mapped file shows the zero page read-only, a page is mapped at its offset
+and as writable as its mapping, and the fault handler uses the blocks the file
+has. The commit messages name them by ID. The sixteen below are open. The
 numbering keeps its gaps, so an ID means what it meant before.
 </p>
 <p>
@@ -849,35 +856,6 @@ did not confirm it myself.
     <td><code>vfs_rename_or_link()</code></td>
     <td><span class="pill muted">reported</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-29</td>
-    <td>A read fault on a page of a file mapping that has no block maps the
-        kernel's global zero page with write permission, whatever the
-        mapping's protection. The process can then write the zero page, which
-        every untouched anonymous page of every process shares.</td>
-    <td><code>ramfs_handle_fault_int()</code>, <code>ramfs/mmap.c.h</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing; to be reproduced first</td></tr>
-<tr><td class="id">D-30</td>
-    <td>The fault handler ignores blocks the file already has: a read fault
-        maps zeros over data written after the <code>mmap()</code>, and a
-        write fault appends a duplicate block.</td>
-    <td>the same function</td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-31</td>
-    <td><code>mmap()</code> maps the file's blocks at consecutive pages
-        whatever their offsets, so a hole inside the mapped range shifts
-        everything after it. It also maps them writable for a read-write
-        descriptor even when the mapping is read-only.</td>
-    <td><code>ramfs_mmap()</code></td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-32</td>
-    <td>A write-only descriptor mapped readable and writable: the first write
-        fault trips an assertion.</td>
-    <td><code>ramfs_handle_fault_int()</code></td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-33</td>
     <td>The fault of a mapped ramfs file panics the kernel when memory runs
         out: when a write needs a block for a page that has none, and when
@@ -911,6 +889,45 @@ did not confirm it myself.
         character.</td>
     <td><code>sysfs_ulong_store()</code>, <code>sysfs_long_store()</code>,
         <code>sysfs_bool_store()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-38</td>
+    <td><code>munmap()</code> of a 16&nbsp;MB shared mapping of a file trips an
+        assertion in the allocator (<code>tot == size</code> in
+        <code>per_heap_kfree()</code>, reached from
+        <code>munmap_mapping_part()</code>): any program can stop a debug
+        kernel with it.</td>
+    <td><code>kmalloc.c</code>, <code>process_mm.c</code></td>
+    <td><span class="pill muted">reported</span> as seen, also on the tree
+        before the <code>mmap</code> fixes</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-39</td>
+    <td><code>mmap()</code> accepts a descriptor opened write-only, and a
+        readable mapping of a descriptor not open for reading. Linux refuses
+        both with <code>EACCES</code>.</td>
+    <td><code>sys_mmap()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-40</td>
+    <td>With <code>FORK_NO_COW</code>, <code>fork()</code> copies the pages of
+        a shared file mapping too, so the child's mapping is private; and when
+        such a copy is later replaced it is unmapped without being freed.</td>
+    <td><code>pdir_deep_clone()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-41</td>
+    <td>The mappings the ELF loader makes of an executable on ramfs are not
+        registered with the file, and nothing refuses a truncate of a running
+        executable: its blocks are freed while the process still maps
+        them.</td>
+    <td><code>kernel/elf.c</code>, ramfs truncate</td>
+    <td><span class="pill muted">reported</span></td>
+    <td>the inode as the backing object (<span class="id">P10</span>)</td></tr>
+<tr><td class="id">D-42</td>
+    <td>riscv64: an instruction-fetch fault on an absent page of a
+        non-writable file mapping never reaches the file's fault
+        handler.</td>
+    <td><code>kernel/arch/riscv/paging.c</code></td>
     <td><span class="pill muted">reported</span></td>
     <td>nothing</td></tr>
 </table></div>

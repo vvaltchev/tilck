@@ -414,9 +414,34 @@ run time; fbdoom itself.
   force-pushed, which the owner allows on this branch until it is merged.
   The second run, at `9a3d615ba`, passed: i386 9 of 9 jobs, riscv64 15 of
   15, x86_64 1 of 1.
+- ramfs `mmap` (D-29 to D-32): done on 2026-12-22 by a new agent (Opus
+  5.5, effort xhigh), reviewed by the architect session, which re-ran the
+  build, the unit tests (368), the selftests (25), the shell-command tests
+  and the 24 mapping tests by name. All four were reproduced first: with a
+  writable hole, three sources of zeros (a hole read, `/dev/zero`, fresh
+  anonymous memory) returned the bytes the test had written, and the
+  devshell once died because its allocator got the damaged memory.
+  - `0436f9bd9` every change of a file's block tree is made with preemption
+    disabled, so the fault handler never meets it halfway (this narrows
+    D-8; the handler still cannot take the inode lock).
+  - `085e4cb36` (D-30) the handler maps the block the file has.
+  - `8773be72c` (D-31, D-32) a page is as writable as its mapping, not as
+    its descriptor.
+  - `27a378234` (D-29) a hole shows the zero page read-only; a write
+    through a writable mapping faults again and gives it a block, which
+    every other mapping of the file then shows. The upfront walk lets the
+    file upgrade such a page.
+  - `5ffa71f6b` (D-31) `mmap()` maps each page at its offset, holes
+    included.
+  - `d32916249` an assertion in the mapping primitive (i386, riscv64): a
+    user page of the zero page is never writable.
+  - Tests `fmmap8`..`fmmap14` and `iobuf6`.
+  - Measured (KVM, i386 debug): a fault costs the same as before; `mmap()`
+    of a dense file costs about 80 cycles more per page; boot unchanged.
 - Recorded in the review for later: P11 (memory commitment, with the
-  "reserved" mode to become the default), and defects D-29 to D-33 (ramfs
-  mmap), D-35 to D-37 (small).
+  "reserved" mode to become the default), and the open defects: D-33 (the
+  fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while
+  fixing the mmap code; D-38 is a panic any program can cause).
 
 ## The terminal: done (step 0)
 
