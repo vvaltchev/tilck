@@ -54,7 +54,7 @@ jobs:
         -DKRN_KMALLOC_FREE_MEM_POISONING=1
         -DKRN_MINIMAL_TIME_SLICE=1
         -DKRN_RESCHED_ENABLE_PREEMPT=1
-        -DTIMER_HZ=500
+        -DKRN_TIMER_HZ=500
     steps:
       - uses: actions/checkout@v5
       - run: printenv
@@ -87,7 +87,7 @@ jobs:
         -DKRN_HANG_DETECTION=1
         -DKRN_MINIMAL_TIME_SLICE=1
         -DKRN_RESCHED_ENABLE_PREEMPT=1
-        -DTIMER_HZ=500
+        -DKRN_TIMER_HZ=500
     steps:
       - uses: actions/checkout@v5
       - run: printenv
