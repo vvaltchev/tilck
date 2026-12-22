@@ -200,7 +200,7 @@ create_fb_device(int minor,
 
     *type = VFS_CHAR_DEV;
     nfo->fops = &static_ops_fb;
-    nfo->spec_flags = VFS_SPFL_MMAP_SUPPORTED;
+    nfo->spec_flags = VFS_SPFL_MMAP_SUPPORTED | VFS_SPFL_RAW_MEMORY;
     return 0;
 }
 

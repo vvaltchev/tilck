@@ -42,10 +42,13 @@ static void fsio_close(int fd)
     DEVSHELL_CMD_ASSERT(rc == 0);
 }
 
-/* A read and a write of more than 12 KB, each in one call */
+/*
+ * A read and a write of 64 KB, each in one call: more than the 12 KB of the
+ * old bounce buffer, as much as the kernel moves in one call.
+ */
 int cmd_fsio1(int argc, char **argv)
 {
-    const size_t len = 64 * 1024 + 1000;
+    const size_t len = 64 * 1024;
     char *buf, *buf2;
     int fd, rc;
 

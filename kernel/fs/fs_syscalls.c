@@ -206,18 +206,33 @@ long sys_mkdirat(int dfd, const char *pathname, mode_t mode)
 
 /*
  * The data system calls describe the caller's buffer with a user cursor and
- * give it to the VFS, which walks its pages before the file is called.
- *
- * NOTE: from `man 2 read`:
- *
- *    On  Linux,  read()  (and similar system calls) will transfer at most
- *    0x7ffff000 (2,147,479,552) bytes, returning the number of bytes
- *    actually transferred. (This is true on both 32-bit and
- *    64-bit systems.)
- *
- * This means that it's perfectly fine to use `int` instead of ssize_t as the
- * return type of these system calls, with the count capped at INT32_MAX.
+ * give it to the VFS, which walks its pages before the file is called. The
+ * cursor is limited to IO_MAX_PER_CALL bytes, over all its segments, so no
+ * call moves more than that; a file of raw memory (VFS_SPFL_RAW_MEMORY) is
+ * not bound by it, and its cursor is limited to INT32_MAX bytes instead.
+ * Either way, the `int` the calls return cannot overflow, on a 32-bit or a
+ * 64-bit target.
  */
+
+/* The most bytes that one data system call moves on `h` */
+static inline size_t
+io_max_per_call(fs_handle h)
+{
+    const struct fs_handle_base *hb = h;
+
+    if (hb->spec_flags & VFS_SPFL_RAW_MEMORY)
+        return INT32_MAX;
+
+    return IO_MAX_PER_CALL;
+}
+
+/* A user cursor over one buffer, limited to what a call moves on `h` */
+static void
+user_buf_cursor(struct io_cursor *c, fs_handle h, void *u_buf, size_t count)
+{
+    io_cursor_user(c, u_buf, count);
+    io_cursor_limit(c, io_max_per_call(h));
+}
 
 int sys_read(int fd, void *u_buf, size_t count)
 {
@@ -227,7 +242,7 @@ int sys_read(int fd, void *u_buf, size_t count)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    io_cursor_user(&c, u_buf, MIN(count, (size_t)INT32_MAX));
+    user_buf_cursor(&c, h, u_buf, count);
     return (int)vfs_read_io(h, &c);
 }
 
@@ -239,7 +254,7 @@ int sys_write(int fd, const void *u_buf, size_t count)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    io_cursor_user(&c, (void *)u_buf, MIN(count, (size_t)INT32_MAX));
+    user_buf_cursor(&c, h, (void *)u_buf, count);
     return (int)vfs_write_io(h, &c);
 }
 
@@ -254,7 +269,7 @@ int sys_pread64(int fd, void *u_buf, size_t count, s64 off)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    io_cursor_user(&c, u_buf, MIN(count, (size_t)INT32_MAX));
+    user_buf_cursor(&c, h, u_buf, count);
     return (int)vfs_pread_io(h, &c, (offt)off);
 }
 
@@ -269,7 +284,7 @@ int sys_pwrite64(int fd, const void *u_buf, size_t count, s64 off)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    io_cursor_user(&c, (void *)u_buf, MIN(count, (size_t)INT32_MAX));
+    user_buf_cursor(&c, h, (void *)u_buf, count);
     return (int)vfs_pwrite_io(h, &c, (offt)off);
 }
 
@@ -285,14 +300,19 @@ int sys_ioctl(int fd, ulong request, void *argp)
 
 /*
  * Copies the segments of a readv() or writev() into the task's args_copybuf
- * and builds a user cursor over the copy.
+ * and builds a user cursor over the copy, limited to what a call moves on `h`
+ * over all the segments.
  */
 static int
-user_segs_cursor(struct io_cursor *c, const struct iovec *u_iov, int u_iovcnt)
+user_segs_cursor(struct io_cursor *c,
+                 fs_handle h,
+                 const struct iovec *u_iov,
+                 int u_iovcnt)
 {
     const u32 iovcnt = (u32) u_iovcnt;
     struct task *curr = get_curr_task();
     struct iovec *iov = (void *)curr->args_copybuf;
+    int rc;
 
     if (u_iovcnt <= 0)
         return -EINVAL;
@@ -303,7 +323,11 @@ user_segs_cursor(struct io_cursor *c, const struct iovec *u_iov, int u_iovcnt)
     if (copy_from_user(iov, u_iov, sizeof(struct iovec) * iovcnt))
         return -EFAULT;
 
-    return io_cursor_user_segs(c, iov, iovcnt);
+    if ((rc = io_cursor_user_segs(c, iov, iovcnt)))
+        return rc;
+
+    io_cursor_limit(c, io_max_per_call(h));
+    return 0;
 }
 
 int sys_writev(int fd, const struct iovec *u_iov, int u_iovcnt)
@@ -312,11 +336,11 @@ int sys_writev(int fd, const struct iovec *u_iov, int u_iovcnt)
     fs_handle h;
     int rc;
 
-    if ((rc = user_segs_cursor(&c, u_iov, u_iovcnt)))
-        return rc;
-
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
+
+    if ((rc = user_segs_cursor(&c, h, u_iov, u_iovcnt)))
+        return rc;
 
     return (int)vfs_write_io(h, &c);
 }
@@ -327,11 +351,11 @@ int sys_readv(int fd, const struct iovec *u_iov, int u_iovcnt)
     fs_handle h;
     int rc;
 
-    if ((rc = user_segs_cursor(&c, u_iov, u_iovcnt)))
-        return rc;
-
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
+
+    if ((rc = user_segs_cursor(&c, h, u_iov, u_iovcnt)))
+        return rc;
 
     return (int)vfs_read_io(h, &c);
 }

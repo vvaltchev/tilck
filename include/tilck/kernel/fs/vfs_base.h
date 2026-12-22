@@ -117,6 +117,13 @@ struct fs_handle_base {
 #define VFS_SPFL_NO_LF                         (1 << 2)
 
 /*
+ * The file is a plain region of memory, copied to or from the caller with no
+ * lock held: one call moves as much as the caller asks, and IO_MAX_PER_CALL
+ * does not apply.
+ */
+#define VFS_SPFL_RAW_MEMORY                    (1 << 3)
+
+/*
  * vfs_mmap()'s flags
  *
  * By default the mmap() function (called by vfs_mmap) is expected to both do

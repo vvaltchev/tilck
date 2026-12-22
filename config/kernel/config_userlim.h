@@ -25,6 +25,16 @@
 
 #define USERAPP_MAX_ARGS_COUNT                                 32
 
+/*
+ * The most bytes that one data system call moves: read(), write(),
+ * pread64(), pwrite64(), and readv() or writev() over all their segments. A
+ * larger call moves this much and returns a short count; the program calls
+ * again. It bounds how long a call holds a file's lock and how many pages the
+ * upfront walk of the caller's buffer visits. Kernel callers of vfs_read()
+ * and friends are not bounded by it.
+ */
+#define IO_MAX_PER_CALL                                  (64 * KB)
+
 
 /*
  * execve recursion limit with #!/path/to/executable scripts

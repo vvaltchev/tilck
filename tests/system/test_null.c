@@ -90,10 +90,10 @@ void cmd_dev_full(int argc, char **argv)
     close(fd);
 }
 
-/* /dev/zero and /dev/null move a large buffer in one call */
+/* /dev/zero and /dev/null move 64 KB, the most of one call, in one call */
 int cmd_dev_null_big(int argc, char **argv)
 {
-    const size_t len = 64 * 1024 + 1;
+    const size_t len = 64 * 1024;
     char *buf = malloc(len);
     int rc, fd;
 
