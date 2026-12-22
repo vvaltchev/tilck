@@ -35,20 +35,6 @@
  */
 #define MAX_SCRIPT_REC                                          2
 
-/*
- * Per-task I/O buffer size (pages).
- * Note it is linked with USER_ARGS_PAGE_COUNT.
- *
- * Requirement: IO_COPYBUF_PAGE_COUNT + USER_ARGS_PAGE_COUNT must be
- * a power of 2 smaller than 64.
- */
-
-#if KERNEL_BIG_IO_BUF
-    #define IO_COPYBUF_PAGE_COUNT                               63
-#else
-    #define IO_COPYBUF_PAGE_COUNT                                3
-#endif
-
-#define IO_COPYBUF_SIZE       (IO_COPYBUF_PAGE_COUNT * PAGE_SIZE)
+/* Per-task buffer for the arguments of the system calls (paths, argv, ...) */
 #define ARGS_COPYBUF_SIZE      (USER_ARGS_PAGE_COUNT * PAGE_SIZE)
 

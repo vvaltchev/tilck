@@ -235,7 +235,7 @@ ta_check_drawing_invariants(const char *test)
 struct ta_writer {
 
     char name;                      /* 'A', 'B', ...: a write's first byte */
-    char buf[TA_WRITE_LEN];         /* reused for every write, as io_copybuf */
+    char buf[TA_WRITE_LEN];         /* reused for every write */
     u32 end_at_return[TA_WRITES_PER_THREAD];
     volatile bool done;
 };

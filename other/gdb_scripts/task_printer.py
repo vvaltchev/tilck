@@ -36,7 +36,7 @@ class printer_struct_task:
             ("traced              ", task['traced']),
             ("kernel_stack        ", task['kernel_stack']),
             ("args_copybuf        ", task['args_copybuf']),
-            ("io_copybuf          ", task['io_copybuf']),
+            ("misc_buf            ", task['misc_buf']),
             ("wstatus             ", task['wstatus']),
             ("timeslice_ticks     ", task['ticks']['timeslice']),
             ("total_ticks         ", task['ticks']['total']),

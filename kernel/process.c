@@ -23,7 +23,6 @@
 #include <sys/prctl.h>        // system header
 
 STATIC_ASSERT(IS_PAGE_ALIGNED(KERNEL_STACK_SIZE));
-STATIC_ASSERT(IS_PAGE_ALIGNED(IO_COPYBUF_SIZE));
 STATIC_ASSERT(IS_PAGE_ALIGNED(ARGS_COPYBUF_SIZE));
 
 #define ISOLATED_STACK_HI_VMEM_SPACE   (KERNEL_STACK_SIZE + (2 * PAGE_SIZE))
@@ -82,18 +81,22 @@ free_kernel_isolated_stack(struct process *pi, void *vaddr_in_block)
 }
 
 
-#define TOT_IOBUF_AND_ARGS_BUF_PG (USER_ARGS_PAGE_COUNT + USER_ARGS_PAGE_COUNT)
+/*
+ * The buffers of a task that runs system calls, in one allocation: a page for
+ * its misc_buf, then its args_copybuf. A power of two pages, the size of the
+ * kmalloc block that holds them.
+ */
+#define TASK_BUFS_PAGES                   (1 + USER_ARGS_PAGE_COUNT)
+#define TASK_BUFS_SIZE                    (TASK_BUFS_PAGES * PAGE_SIZE)
 
 STATIC_ASSERT(
-    TOT_IOBUF_AND_ARGS_BUF_PG ==  2     ||
-    TOT_IOBUF_AND_ARGS_BUF_PG ==  4     ||
-    TOT_IOBUF_AND_ARGS_BUF_PG ==  8     ||
-    TOT_IOBUF_AND_ARGS_BUF_PG == 16     ||
-    TOT_IOBUF_AND_ARGS_BUF_PG == 32     ||
-    TOT_IOBUF_AND_ARGS_BUF_PG == 64
+    TASK_BUFS_PAGES ==  2     ||
+    TASK_BUFS_PAGES ==  4     ||
+    TASK_BUFS_PAGES ==  8     ||
+    TASK_BUFS_PAGES == 16     ||
+    TASK_BUFS_PAGES == 32     ||
+    TASK_BUFS_PAGES == 64
 );
-
-#undef TOT_IOBUF_AND_ARGS_BUF_PG
 
 static void alloc_kernel_stack(struct task *ti)
 {
@@ -122,14 +125,14 @@ static bool do_common_task_allocs(struct task *ti, bool alloc_bufs)
 
     if (alloc_bufs) {
 
-        ti->io_copybuf = kmalloc(IO_COPYBUF_SIZE + ARGS_COPYBUF_SIZE);
+        ti->misc_buf = kmalloc(TASK_BUFS_SIZE);
 
-        if (!ti->io_copybuf) {
+        if (!ti->misc_buf) {
             free_kernel_stack(ti);
             return false;
         }
 
-        ti->args_copybuf = (void *)((ulong)ti->io_copybuf + IO_COPYBUF_SIZE);
+        ti->args_copybuf = (void *)((ulong)ti->misc_buf + PAGE_SIZE);
     }
     return true;
 }
@@ -148,9 +151,9 @@ void free_common_task_allocs(struct task *ti)
     process_free_mappings_info(pi);
 
     free_kernel_stack(ti);
-    kfree2(ti->io_copybuf, IO_COPYBUF_SIZE + ARGS_COPYBUF_SIZE);
+    kfree2(ti->misc_buf, TASK_BUFS_SIZE);
 
-    ti->io_copybuf = NULL;
+    ti->misc_buf = NULL;
     ti->args_copybuf = NULL;
     ti->kernel_stack = NULL;
 }
@@ -379,7 +382,7 @@ void free_task(struct task *ti)
     arch_specific_free_task(ti);
 
     ASSERT(!ti->kernel_stack);
-    ASSERT(!ti->io_copybuf);
+    ASSERT(!ti->misc_buf);
     ASSERT(!ti->args_copybuf);
 
     list_remove(&ti->siblings_node);

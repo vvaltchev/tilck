@@ -160,11 +160,7 @@ struct task {
 
     void *kernel_stack;
     void *args_copybuf;
-
-    union {
-        void *io_copybuf;
-        struct misc_buf *misc_buf;
-    };
+    struct misc_buf *misc_buf;        /* scratch for execve(), path lookup */
 
     struct wait_obj wobj;
 
