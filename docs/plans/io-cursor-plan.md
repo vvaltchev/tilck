@@ -2,7 +2,9 @@
 
 Status on 2026-12-21: the design is agreed. Step 0, the terminal rework, is
 implemented and reviewed on `exp-work` (`a4a9f0355`..`f8d474fe3`); D-27 and
-D-28 are fixed. Steps 1 to 6, the cursor itself, are not started. This file is the working plan; the reasoning and the wider context
+D-28 are fixed, and the three kernel CI workflows passed on that tree
+(`d0e838769`: i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1). Steps 1 to
+6, the cursor itself, come next. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
 question Q8).
 
@@ -135,14 +137,54 @@ What this gives:
 
 64 KB per call, returning a short count, as the 12 KB limit does today. It
 bounds how long an inode lock is held and how many pages the walk visits.
-A transfer up to the cap is atomic. A build option may set the value.
+A transfer up to the cap is atomic.
+
+- It is applied where the cursor of a system call is built, over the total
+  of all segments. Kernel callers of `vfs_read()` are not capped, as today.
+- It is a constant among the user limits (`config_userlim.h`), not a build
+  option. One can be added the day someone needs it.
 
 ### The bounce buffer
 
 `io_copybuf` is removed completely: its users are the six data system
 calls, the two VFS vectored loops and ramfs's two. The allocation in
-`process.c` shrinks to `args_copybuf`. `KRN_BIG_IO_BUF` loses its purpose:
-remove it, or turn it into the option that sets the cap.
+`process.c` shrinks to `args_copybuf`. `KRN_BIG_IO_BUF` loses its purpose
+and is removed, with every place that sets it (build generators, CI
+workflows, documentation).
+
+### The terminal's write takes a cursor
+
+Decided by the architect session on 2026-12-21, for the owner to veto.
+
+After step 0 a terminal draws a write unit by unit under its write mutex,
+and `term_write_in_units()` receives the whole text as one linear buffer:
+for a program's write that buffer is the bounce buffer. Without it,
+`tty_write()` has a cursor, and three shapes are possible:
+
+- the tty copies a unit at a time into a chunk on its stack and calls the
+  terminal's write for each: simple, but the write mutex is taken per
+  call, so two programs' writes interleave every 80 bytes;
+- the terminal exposes its mutex to the tty: the lock leaves its owner;
+- the terminal's write takes the cursor and does the copying itself.
+
+The third is chosen. The cursor is the kernel's one way to say "the
+caller's bytes", for user and for kernel memory alike, so the terminal
+uses it as a source like any filesystem does:
+
+- `term_interface.write()` takes a `struct io_cursor *` in place of
+  `(buf, len)`. Kernel callers (`tty_printk()`, the echo, the debug
+  panel, the logo) build a kernel cursor over their buffer.
+- The loop in `term_aux.c` keeps a chunk of one unit on its stack: it
+  fills it with `io_copy_from()` with preemption enabled, draws up to and
+  including the first newline as a unit, moves what is left to the front
+  and tops the chunk up. The write mutex is held for the whole write, as
+  today.
+- A copy from user memory under the write mutex is allowed: a user copy
+  never sleeps. If it stops short, the write returns what was drawn.
+- A caller with preemption disabled (the PS/2 echo) always has a kernel
+  cursor, and its write stays one unit.
+- `write_raw()`, `printk()`'s entry, keeps `(buf, len)`: `printk()` must
+  not depend on anything it does not need.
 
 ## The terminal: done (step 0)
 
@@ -481,19 +523,37 @@ the bounce buffer, so this step lands first, on its own.
 ## Order of work
 
 0. The terminal: done, see "The terminal: done (step 0)" above.
-1. Introduce `struct io_cursor` and its functions, with unit tests for the
-   segment stepping, the short copy and the kernel kind. No user yet.
-2. The upfront walk, with system tests: a bad address reported before the
-   file changes; a buffer in an untouched page of a file mapping (D-11).
-3. The VFS entry: the six system calls over one function, with the old
-   `file_ops` signature kept behind a temporary adapter.
+1. `struct io_cursor` and its functions, in a header and a source file of
+   their own, with unit tests: segment stepping, a copy that ends exactly
+   at a segment boundary, zero-length segments, the kernel kind, a short
+   copy and what `left` and `err` hold after it, `io_write_zero()`. No
+   user yet.
+2. The upfront walk, as one function over a cursor, for i386, x86_64 and
+   riscv64, with system tests: a bad address is reported before the file
+   changes (the file's size and contents are checked after the failed
+   `write()`); a buffer in an untouched page of a file mapping works
+   (D-11); a read-only destination fails; a copy-on-write destination
+   works.
+3. The VFS entry: `read`, `write`, `pread`, `pwrite`, `readv`, `writev`
+   build a user cursor and call one function. `file_ops` gets the new
+   operations next to the old ones; a filesystem that has only the old
+   ones is served through the bounce buffer exactly as today, so nothing
+   changes yet. Kernel callers keep `vfs_read(h, buf, n)`.
 4. Convert the owners of `file_ops` one at a time (11 files, 30 entry
-   points): ramfs first, then pipes, tty, the rest. Each conversion is its
-   own commit with its tests passing.
-5. Remove the adapter, `file_ops.readv`/`writev`, the fallback loops,
-   `VFS_SPFL_NO_USER_COPY`, `io_copybuf`; raise the cap to 64 KB.
-6. Tests of the result: a transfer larger than 12 KB in one call; an
-   atomic `writev()` on a pipe with several writers; the memory per task.
+   points), each in its own commit with its tests passing: ramfs first
+   (its `readv`/`writev` go away with it), then pipes, then the tty and
+   the terminal's write, then the rest (devfs devices, sysfs, the tracing
+   files, fbdev and sb16, which drop `VFS_SPFL_NO_USER_COPY`, FAT).
+5. Remove what is left of the old path: the old operations and the
+   adapter, `file_ops.readv`/`writev`, the fallback loops,
+   `VFS_SPFL_NO_USER_COPY`, `io_copybuf`, `KRN_BIG_IO_BUF`; the cap
+   becomes 64 KB.
+6. Tests of the result: a transfer larger than 12 KB in one call; a
+   `writev()` on a pipe with several writers is not interleaved; the
+   memory a user task costs; the 64 KB cap returns a short count.
+
+Review: the architect session reviews every commit, one by one. The work
+stops for review after step 3, after step 4 and at the end.
 
 Every commit builds in all configurations and passes all tests. Before a
 step is called done: one i386 release build with UBSAN and one riscv64
@@ -501,7 +561,8 @@ build, as `CLAUDE.md` asks.
 
 ## Open points
 
-- Whether the cap is a build option, and what becomes of `KRN_BIG_IO_BUF`.
-- How `tty_write()` keeps one write mutex over a whole write once it
-  copies from the cursor unit by unit: today `term_write_in_units()` takes
-  the mutex and the whole linear buffer in one call.
+- The names of the cursor's three initialising functions and of the walk.
+- What the walk does with a page that is present but read-only and not
+  copy-on-write, when it is the destination of a `read()`: `EFAULT`
+  upfront is the intent; to confirm against each architecture's page
+  flags.

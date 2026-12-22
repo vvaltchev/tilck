@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 7 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 8 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -983,10 +983,11 @@ it is the POSIX type of the system call.
     <li><b>A cap of 64&nbsp;KB per call, returning short</b>
         (<span class="id">Q8</span>). It bounds how long an inode lock is held
         and how many pages the walk below visits. It is today's behaviour
-        with a higher limit; a build option may set it.</li>
+        with a higher limit: a constant among the user limits, applied where
+        a system call builds its cursor.</li>
     <li><b>The bounce buffer is removed.</b> <code>io_copybuf</code> has no
         user left: 12&nbsp;KB less per user task, and
-        <code>KRN_BIG_IO_BUF</code> loses its purpose.
+        <code>KRN_BIG_IO_BUF</code> loses its purpose and is removed.
         <code>args_copybuf</code> stays.</li>
 </ul>
 
@@ -1114,9 +1115,13 @@ stack. Ordering with tty output is best effort; delivery wins.
         handling, the branch that runs without the lock.</li>
 </ul>
 <p>
-The new <code>tty_write()</code> copies at most one unit from the cursor into
-a chunk on its stack and draws it: no buffer per tty, none per task. Until the
-cursor exists the same loop runs over the bounce buffer.
+With the cursor, the terminal's own write takes it: the loop that draws unit
+by unit under the write mutex fills a chunk of one unit on its stack with
+<code>io_copy_from()</code> and draws it. The mutex stays inside the terminal
+and is held for the whole write, and there is no buffer per tty and none per
+task. Kernel callers pass a kernel cursor; <code>printk()</code>'s raw entry
+keeps a plain buffer. (My decision of 2026-12-21, yours to veto; the plan file
+has the alternatives.) Today the same loop runs over the bounce buffer.
 </p>
 
 <!-- ====================================================================== -->
@@ -1877,7 +1882,7 @@ independent of each other.
         terminal runs draw units, <code>printk()</code> draws raw,
         <code>tty_printk()</code> exists, the action queue is deleted;
         <span class="id">D-27</span> and <span class="id">D-28</span> are
-        fixed.</td>
+        fixed. The three kernel CI workflows passed on that tree.</td>
     <td>Two selftests, failing on the tree before the units; unit tests for
         the raw write and the unit boundaries.</td>
     <td>&mdash;</td></tr>
