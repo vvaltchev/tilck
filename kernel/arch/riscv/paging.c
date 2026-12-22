@@ -466,6 +466,14 @@ map_page_int(pdir_t *pdir, void *vaddrp, ulong paddr, ulong hw_flags)
     ASSERT(IS_L0_PAGE_ALIGNED(vaddr)); // the vaddr must be page-aligned
     ASSERT(IS_L0_PAGE_ALIGNED(paddr)); // the paddr must be page-aligned
 
+    /*
+     * A user page of the zero page is never writable: it is copied on its
+     * first write (map_zero_page()), or replaced by the page of its owner (a
+     * hole of a mapped file). The kernel's linear mapping has it writable.
+     */
+    ASSERT(!(hw_flags & _PAGE_USER) || !(hw_flags & _PAGE_WRITE) ||
+           paddr != KERNEL_VA_TO_PA(&zero_page));
+
     for (int level = RV_PAGE_LEVEL; level > 0; level--) {
 
         pt = PA_TO_LIN_VA(
