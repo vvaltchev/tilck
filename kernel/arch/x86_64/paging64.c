@@ -67,6 +67,11 @@ bool is_rw_mapped(pdir_t *pdir, void *vaddrp)
     NOT_IMPLEMENTED();
 }
 
+enum page_state get_page_state(pdir_t *pdir, void *vaddrp)
+{
+    NOT_IMPLEMENTED();
+}
+
 void set_page_rw(pdir_t *pdir, void *vaddrp, bool rw)
 {
     NOT_IMPLEMENTED();

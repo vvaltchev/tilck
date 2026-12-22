@@ -100,6 +100,21 @@ enum cow_result {
 enum cow_result handle_potential_cow(void *r);
 
 /*
+ * What an access to the page at a virtual address would meet. Unlike
+ * is_mapped() and is_rw_mapped(), get_page_state() tells a copy-on-write page
+ * (read-only until its first write, which the fault handler resolves) from a
+ * page that is just read-only.
+ */
+enum page_state {
+    PAGE_STATE_ABSENT,    /* nothing is mapped there: any access faults */
+    PAGE_STATE_RO,        /* present, read-only */
+    PAGE_STATE_COW,       /* present, copied on its first write */
+    PAGE_STATE_RW,        /* present, writable */
+};
+
+enum page_state get_page_state(pdir_t *pdir, void *vaddr);
+
+/*
  * Map a pageframe at `paddr` at the virtual address `vaddr` in the page
  * directory `pdir`, using the arch-independent `pg_flags`. This last param
  * is made by ORing the flags defined above such as PAGING_FL_RO etc.

@@ -240,6 +240,34 @@ bool is_rw_mapped(pdir_t *pdir, void *vaddrp)
     return page.present && page.rw;
 }
 
+enum page_state get_page_state(pdir_t *pdir, void *vaddrp)
+{
+    page_table_t *pt;
+    const ulong vaddr = (ulong) vaddrp;
+    const u32 pt_index = (vaddr >> PAGE_SHIFT) & 1023;
+    const u32 pd_index = (vaddr >> BIG_PAGE_SHIFT);
+
+    page_dir_entry_t *e = &pdir->entries[pd_index];
+    page_t page;
+
+    if (!e->present)
+        return PAGE_STATE_ABSENT;
+
+    if (e->psize) /* 4-MB page */
+        return e->rw ? PAGE_STATE_RW : PAGE_STATE_RO;
+
+    pt = PA_TO_LIN_VA(e->ptaddr << PAGE_SHIFT);
+    page = pt->pages[pt_index];
+
+    if (!page.present)
+        return PAGE_STATE_ABSENT;
+
+    if (page.rw)
+        return PAGE_STATE_RW;
+
+    return (page.avail & PAGE_COW_ORIG_RW) ? PAGE_STATE_COW : PAGE_STATE_RO;
+}
+
 void set_page_rw(pdir_t *pdir, void *vaddrp, bool rw)
 {
     page_table_t *pt;
