@@ -150,6 +150,13 @@ kcond_signal_int(struct kcond *c, struct wait_obj *wo)
          * — in that case mobj_waiter_rearm_signaled() will drain signaled_list
          * and re-attach the elems. wake_up() itself is only called when the
          * task is still SLEEPING, since otherwise it's a no-op anyway.
+         *
+         * And only when it sleeps on its multi-obj waiter. The elems stay in
+         * the kconds' lists while poll() and select() check the files, which
+         * can put the task to sleep on a kmutex (pipe_write_ready() takes the
+         * pipe's): waking it from there would make kmutex_lock() return
+         * without the lock. The signal recorded above is enough: the waiter
+         * looks at signaled_list before it goes to sleep.
          */
 
         struct mwobj_elem *e = CONTAINER_OF(wo, struct mwobj_elem, wobj);
@@ -158,8 +165,12 @@ kcond_signal_int(struct kcond *c, struct wait_obj *wo)
         wait_obj_reset(wo);
         list_add_tail(&e->waiter->signaled_list, &e->signaled_node);
 
-        if (ti && atomic_load(&ti->state) == TASK_STATE_SLEEPING)
+        if (ti                                             &&
+            atomic_load(&ti->state) == TASK_STATE_SLEEPING &&
+            ti->wobj.type == WOBJ_MWO_WAITER)
+        {
             wake_up(ti);
+        }
 
         return;
     }
