@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <unistd.h>
 #include <sched.h>
 #include <sys/types.h>
@@ -1061,5 +1062,164 @@ int cmd_pipe12(int argc, char **argv)
         DEVSHELL_CMD_ASSERT(ps.counts[w] == PIPE12_RECORDS);
 
     close(pipefd[0]);
+    return 0;
+}
+
+static volatile sig_atomic_t got_signal;
+
+static void count_signal(int sig)
+{
+    got_signal++;
+}
+
+/*
+ * Handles `sig` without SA_RESTART, so that a system call it interrupts
+ * returns, as Tilck's always do.
+ */
+static void handle_signal(int sig)
+{
+    struct sigaction sa = { .sa_handler = &count_signal };
+    sigemptyset(&sa.sa_mask);
+
+    if (sigaction(sig, &sa, NULL))
+        exit(1);
+}
+
+/*
+ * A signal while a blocking write waits. A write of 200 bytes, waiting for
+ * room in a pipe with 4000 bytes in it, fails with EINTR and writes nothing.
+ * A write of 20000 bytes, waiting after it wrote the 4096 that fit, returns
+ * 4096.
+ */
+int cmd_pipe13(int argc, char **argv)
+{
+    char *buf = malloc(20000);
+    int pipefd[2];
+    int rc, pid;
+
+    DEVSHELL_CMD_ASSERT(buf != NULL);
+
+    /* A write that wrote nothing: EINTR */
+    small_pipe(pipefd);
+    put_bytes(pipefd[1], 'a', 4000);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        handle_signal(SIGUSR1);
+        memset(buf, 'b', 200);
+        rc = write(pipefd[1], buf, 200);
+        printf(STR_CHILD "write(200) returned %d\n", rc);
+        exit(rc == -1 && errno == EINTR && got_signal ? 0 : 1);
+    }
+
+    close(pipefd[1]);
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+    kill(pid, SIGUSR1);
+    expect_child_ok(pid);
+
+    expect_bytes(pipefd[0], 'a', 4000);
+    rc = read(pipefd[0], buf, 1);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(pipefd[0]);
+
+    /* A write that wrote part of its bytes: their count */
+    small_pipe(pipefd);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        handle_signal(SIGUSR1);
+        memset(buf, 'c', 20000);
+        rc = write(pipefd[1], buf, 20000);
+        printf(STR_CHILD "write(20000) returned %d\n", rc);
+        exit(rc == SMALL_PIPE_SIZE && got_signal ? 0 : 1);
+    }
+
+    close(pipefd[1]);
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+    kill(pid, SIGUSR1);
+    expect_child_ok(pid);
+
+    expect_bytes(pipefd[0], 'c', SMALL_PIPE_SIZE);
+    rc = read(pipefd[0], buf, 1);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(pipefd[0]);
+
+    free(buf);
+    return 0;
+}
+
+/*
+ * The readers going away while a blocking write waits: SIGPIPE, and EPIPE if
+ * the write wrote nothing (200 bytes, waiting for room in a pipe with 4000
+ * bytes in it), otherwise the count written (20000 bytes, after the 4096 that
+ * fit and 1000 more, written when the reader took 1000).
+ */
+int cmd_pipe14(int argc, char **argv)
+{
+    char *buf = malloc(20000);
+    int pipefd[2];
+    int rc, pid;
+
+    DEVSHELL_CMD_ASSERT(buf != NULL);
+
+    /* A write that wrote nothing: EPIPE */
+    small_pipe(pipefd);
+    put_bytes(pipefd[1], 'a', 4000);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        handle_signal(SIGPIPE);
+        close(pipefd[0]);
+        memset(buf, 'b', 200);
+        rc = write(pipefd[1], buf, 200);
+        printf(STR_CHILD "write(200) returned %d\n", rc);
+        exit(rc == -1 && errno == EPIPE && got_signal == 1 ? 0 : 1);
+    }
+
+    close(pipefd[1]);
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+    close(pipefd[0]);
+    expect_child_ok(pid);
+
+    /* A write that wrote part of its bytes: their count */
+    small_pipe(pipefd);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        const int exp = running_on_tilck() ? 5096 : SMALL_PIPE_SIZE;
+
+        handle_signal(SIGPIPE);
+        close(pipefd[0]);
+        memset(buf, 'c', 20000);
+        rc = write(pipefd[1], buf, 20000);
+        printf(STR_CHILD "write(20000) returned %d\n", rc);
+        exit(rc == exp && got_signal == 1 ? 0 : 1);
+    }
+
+    close(pipefd[1]);
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+
+    /* On Tilck, the writer puts 1000 more bytes in the room made */
+    expect_bytes(pipefd[0], 'c', 1000);
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+
+    close(pipefd[0]);
+    expect_child_ok(pid);
+
+    free(buf);
     return 0;
 }
