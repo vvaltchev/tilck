@@ -515,3 +515,59 @@ int cmd_fmmap13(int argc, char **argv)
     fm_remove(fd, fm_file);
     return 0;
 }
+
+/*
+ * A file with a hole between two blocks, mapped whole and from its second
+ * page: every page shows the page of the file at its own offset. A write to
+ * the hole through a third, writable mapping is seen through the other two.
+ */
+int cmd_fmmap14(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char *map, *map2, *map3;
+    bool failed = false;
+    char got[3], exp[3];
+    int fd;
+
+    fd = fm_create(fm_file, "A\0C", 3);
+
+    printf("Map the whole file\n");
+    map = mmap(NULL, 3 * pg, PROT_READ, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    for (int i = 0; i < 3; i++) {
+        got[i] = fm_read_byte(map + i * pg + 1);
+        exp[i] = "A\0C"[i];
+        printf("    page %d: 0x%02x, expected: 0x%02x\n", i, got[i], exp[i]);
+    }
+
+    failed = failed || memcmp(got, exp, 3);
+
+    printf("Map it from its second page\n");
+    map2 = mmap(NULL, 2 * pg, PROT_READ, MAP_SHARED, fd, pg);
+    DEVSHELL_CMD_ASSERT(map2 != MAP_FAILED);
+
+    for (int i = 0; i < 2; i++) {
+        got[i] = fm_read_byte(map2 + i * pg + 1);
+        exp[i] = "\0C"[i];
+        printf("    page %d: 0x%02x, expected: 0x%02x\n", i, got[i], exp[i]);
+    }
+
+    failed = failed || memcmp(got, exp, 2);
+
+    printf("Write the hole through a writable mapping\n");
+    map3 = mmap(NULL, 3 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map3 != MAP_FAILED);
+    fm_write_byte(map3 + pg + 1, 'B');
+
+    got[0] = fm_read_byte(map + pg + 1);
+    got[1] = fm_read_byte(map2 + 1);
+    printf("    seen: '%c' and '%c', expected: 'B'\n", got[0], got[1]);
+    failed = failed || got[0] != 'B' || got[1] != 'B';
+
+    munmap(map3, 3 * pg);
+    munmap(map2, 2 * pg);
+    munmap(map,  3 * pg);
+    fm_remove(fd, fm_file);
+    return failed;
+}
