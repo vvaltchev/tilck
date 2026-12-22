@@ -10,81 +10,14 @@
  * the file shows that block from then on, as it does when write() fills the
  * hole (ramfs_show_new_block()). A block that leaves the file leaves every
  * mapping too (ramfs_hide_block()), and past the end of the file a page is
- * absent: an access to it is a SIGBUS.
+ * absent: an access to it is a SIGBUS. mmap() maps every page that is inside
+ * the file; the fault handler maps the pages that the file grows into later,
+ * and those that a block left.
  */
 
 static int ramfs_munmap(struct user_mapping *um, void *vaddrp, size_t len)
 {
     return generic_fs_munmap(um, vaddrp, len);
-}
-
-static int
-ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
-{
-    struct bintree_walk_ctx ctx;
-    struct ramfs_block *b;
-    u32 pg_flags;
-    int rc;
-    struct ramfs_handle *rh = um->h;
-    struct ramfs_inode *i = rh->inode;
-    ulong vaddr = um->vaddr;
-
-    const size_t off_begin = um->off;
-    const size_t off_end = off_begin + um->len;
-
-    ASSERT(IS_PAGE_ALIGNED(um->len));
-
-    if (i->type != VFS_FILE)
-        return -EACCES;
-
-    if (flags & VFS_MM_DONT_MMAP)
-        goto register_mapping;
-
-    bintree_in_order_visit_start(&ctx,
-                                 i->blocks_tree_root,
-                                 struct ramfs_block,
-                                 node,
-                                 false);
-
-    pg_flags = PAGING_FL_US | PAGING_FL_SHARED;
-
-    if (um->prot & PROT_WRITE)
-        pg_flags |= PAGING_FL_RW;
-
-    while ((b = bintree_in_order_visit_next(&ctx))) {
-
-        if ((size_t)b->offset < off_begin)
-            continue; /* skip this block */
-
-        if ((size_t)b->offset >= off_end)
-            break;
-
-        rc = map_page(pdir,
-                      (void *)vaddr,
-                      LIN_VA_TO_PA(b->vaddr),
-                      pg_flags);
-
-        if (rc) {
-
-            /* mmap failed, we have to unmap the pages already mapped */
-            vaddr -= PAGE_SIZE;
-
-            for (; vaddr >= um->vaddr; vaddr -= PAGE_SIZE) {
-                unmap_page_permissive(pdir, (void *)vaddr, false);
-            }
-
-            return rc;
-        }
-
-        vaddr += PAGE_SIZE;
-    }
-
-register_mapping:
-    if (!(flags & VFS_MM_DONT_REGISTER)) {
-        list_add_tail(&i->mappings_list, &um->inode_node);
-    }
-
-    return 0;
 }
 
 /*
@@ -177,6 +110,90 @@ ramfs_show_new_block(struct ramfs_inode *i, struct ramfs_block *b)
         unmap_page(um->pi->pdir, vaddr, false);
         ramfs_map_file_page(um->pi->pdir, um, vaddr, b);
     }
+}
+
+/*
+ * Maps every page of `um` that is inside the file, as ramfs_map_file_page()
+ * says, and registers `um` in the list of the mappings of the file, unless
+ * `flags` say otherwise. The mapping is registered first, so that a hole that
+ * gets a block while the pages are mapped shows the block here as well (see
+ * ramfs_show_new_block()), and each page is mapped in its own step, with
+ * preemption disabled, for the same reason as in the fault handler (see the
+ * top of blocks.c.h). A hole is mapped here too, not left to the fault
+ * handler, as it could not serve an unregistered mapping (the ELF loader's).
+ */
+static int
+ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
+{
+    struct ramfs_block *b;
+    ulong vaddr;
+    int rc = 0;
+    struct ramfs_handle *rh = um->h;
+    struct ramfs_inode *i = rh->inode;
+    const bool reg = !(flags & VFS_MM_DONT_REGISTER);
+    const ulong vend = um->vaddr + um->len;
+
+    ASSERT(IS_PAGE_ALIGNED(um->len));
+
+    if (i->type != VFS_FILE)
+        return -EACCES;
+
+    if (reg) {
+        disable_preemption();
+        {
+            list_add_tail(&i->mappings_list, &um->inode_node);
+        }
+        enable_preemption();
+    }
+
+    if (flags & VFS_MM_DONT_MMAP)
+        return 0;
+
+    for (vaddr = um->vaddr; vaddr < vend; vaddr += PAGE_SIZE) {
+
+        const offt page = (offt)(um->off + (vaddr - um->vaddr));
+        bool in_file;
+
+        disable_preemption();
+        {
+            in_file = page < i->fsize;
+
+            if (in_file) {
+
+                b = bintree_find_ptr(i->blocks_tree_root,
+                                     page,
+                                     struct ramfs_block,
+                                     node,
+                                     offset);
+
+                rc = ramfs_map_file_page(pdir, um, TO_PTR(vaddr), b);
+            }
+        }
+        enable_preemption();
+
+        if (!in_file || rc)
+            break; /* past the end of the file, or out of memory */
+    }
+
+    if (rc) {
+
+        /* Un-map the pages mapped so far, and forget the mapping */
+        unmap_pages_permissive(pdir,
+                               TO_PTR(um->vaddr),
+                               (vaddr - um->vaddr) >> PAGE_SHIFT,
+                               false);
+
+        if (reg) {
+            disable_preemption();
+            {
+                list_remove(&um->inode_node);
+                list_node_init(&um->inode_node);
+            }
+            enable_preemption();
+        }
+    }
+
+    return rc;
 }
 
 static bool
