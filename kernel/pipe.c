@@ -24,7 +24,7 @@
 /*
  * Per-pipe ring of recent {init, dup, close} events. The hang detector
  * dumps this alongside the pipe's read/write handle counts when a stuck
- * task is found waiting on the pipe's not_empty/not_full cond, or in its
+ * task is found waiting on the pipe's not_empty/writable cond, or in its
  * line of writers — it makes the "who closed which end and when" picture
  * obvious without needing to interleave a bunch of per-syscall printks.
  * 32 entries is enough to cover a typical pipeline lifecycle plus
@@ -49,7 +49,7 @@ struct pipe {
     char *buf;
     struct ringbuf rb;
     struct kmutex mutex;
-    struct kcond not_full_cond;
+    struct kcond writable_cond;     /* poll(), select(): pipe_write_ready() */
     struct kcond not_empty_cond;
     struct kcond err_cond;
     struct list writers;            /* the line of writers that wait */
@@ -312,11 +312,17 @@ static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
 
     if (rc > 0) {
 
+        const size_t room = pipe_room(p);
+
         /*
-         * We made room: wake up whoever polls for it, and the first writer of
-         * the line, if the room is now enough for it (see pipe_writer).
+         * We made room. If the pipe has just become writable (see
+         * pipe_write_ready()), wake up whoever polls for that: only then, as
+         * its answer did not change otherwise. And wake up the first writer
+         * of the line, if the room is now enough for it (see pipe_writer).
          */
-        kcond_signal_all(&p->not_full_cond);
+        if (room >= PIPE_ATOMIC_MAX && room - (size_t)rc < PIPE_ATOMIC_MAX)
+            kcond_signal_all(&p->writable_cond);
+
         pipe_wake_first_writer(p);
     }
 
@@ -443,6 +449,17 @@ static struct kcond *pipe_get_rready_cond(fs_handle h)
     return &p->not_empty_cond;
 }
 
+/*
+ * As on Linux, a pipe is writable when a write of PIPE_BUF bytes would not
+ * block: when the room is at least PIPE_ATOMIC_MAX, or when no reader is left,
+ * as a write then fails at once (poll() also reports POLLERR then, see
+ * pipe_except_ready()). Today's pipe holds PIPE_BUF_SIZE bytes, so writable
+ * means empty. Being told "writable", a non-blocking writer of a record does
+ * not get EAGAIN for lack of room, unless another write takes the room first.
+ *
+ * The line of writers does not count here: a non-blocking writer does not
+ * look at it, and a blocking one may still wait behind it (see pipe_writer).
+ */
 static int pipe_write_ready(fs_handle h)
 {
     bool ret;
@@ -451,7 +468,7 @@ static int pipe_write_ready(fs_handle h)
 
     kmutex_lock(&p->mutex);
     {
-        ret = !ringbuf_is_full(&p->rb) ||
+        ret = pipe_room(p) >= PIPE_ATOMIC_MAX ||
                 atomic_load(&p->read_handles) == 0;
     }
     kmutex_unlock(&p->mutex);
@@ -462,7 +479,7 @@ static struct kcond *pipe_get_wready_cond(fs_handle h)
 {
     struct kfs_handle *kh = h;
     struct pipe *p = (void *)kh->kobj;
-    return &p->not_full_cond;
+    return &p->writable_cond;
 }
 
 static int pipe_except_ready(fs_handle h)
@@ -521,7 +538,7 @@ void destroy_pipe(struct pipe *p)
     ASSERT(list_is_empty(&p->writers));
     kcond_destroy(&p->err_cond);
     kcond_destroy(&p->not_empty_cond);
-    kcond_destroy(&p->not_full_cond);
+    kcond_destroy(&p->writable_cond);
     kmutex_destroy(&p->mutex);
     ringbuf_destory(&p->rb);
     kfree2(p->buf, PIPE_BUF_SIZE);
@@ -587,7 +604,7 @@ void debug_dump_pipe_state_for_obj(void *obj)
     list_for_each_ro(p, &all_pipes, all_pipes_node) {
 
         if (obj != &p->not_empty_cond        &&
-            obj != &p->not_full_cond         &&
+            obj != &p->writable_cond         &&
             obj != &p->err_cond              &&
             obj != &p->mutex                 &&
             !debug_is_writer_in_line(p, obj))
@@ -597,7 +614,7 @@ void debug_dump_pipe_state_for_obj(void *obj)
 
         const char *which =
             obj == &p->not_empty_cond ? "not_empty_cond" :
-            obj == &p->not_full_cond  ? "not_full_cond"  :
+            obj == &p->writable_cond  ? "writable_cond"  :
             obj == &p->err_cond       ? "err_cond"       :
             obj == &p->mutex          ? "mutex"          :
                                         "writer_cond";
@@ -668,7 +685,7 @@ static void pipe_on_handle_close(fs_handle h)
 #endif
 
         if (old == 1) {
-            kcond_signal_all(&p->not_full_cond);
+            kcond_signal_all(&p->writable_cond);
             kcond_signal_all(&p->not_empty_cond);
             kcond_signal_all(&p->err_cond);
 
@@ -728,7 +745,7 @@ struct pipe *create_pipe(void)
     p->destory_obj = (void *)&destroy_pipe;
     ringbuf_init(&p->rb, PIPE_BUF_SIZE, 1, p->buf);
     kmutex_init(&p->mutex, 0);
-    kcond_init(&p->not_full_cond);
+    kcond_init(&p->writable_cond);
     kcond_init(&p->not_empty_cond);
     kcond_init(&p->err_cond);
     list_init(&p->writers);

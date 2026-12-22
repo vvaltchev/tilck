@@ -35,7 +35,7 @@ fs_handle pipe_create_write_handle(struct pipe *p);
 struct pipe *debug_get_pipe_for_handle(fs_handle h, bool *is_write_end);
 
 /*
- * If `obj` matches one of the live pipes' conds (not_full / not_empty /
+ * If `obj` matches one of the live pipes' conds (writable / not_empty /
  * err) or its mutex, prints that pipe's read/write handle counts,
  * buffer fill, and the per-pipe ring of recent dup/close events.
  *
