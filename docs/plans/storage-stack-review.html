@@ -772,7 +772,8 @@ listed: the commit messages name them by ID. The ten below are open. The
 numbering keeps its gaps, so an ID means what it meant before.
 </p>
 <p>
-&ldquo;Ran&rdquo; means I reproduced it on the i386 debug build under QEMU;
+&ldquo;Ran&rdquo; means it was reproduced on the i386 debug build under QEMU,
+by me or by a test I re-ran;
 &ldquo;read&rdquo; means I established it from the source only;
 &ldquo;reported&rdquo; means I have it from the agent that made the fixes and
 did not confirm it myself.
@@ -855,9 +856,10 @@ did not confirm it myself.
         own stack. The action then draws other bytes.</td>
     <td><code>term_execute_or_enqueue_action_template()</code>,
         <code>term_aux.h</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>the terminal rework (<span class="id">P1</span>, last subsection);
-        to be reproduced first</td></tr>
+    <td><span class="pill bad">ran</span> by a selftest: written
+        <code>first</code>, drawn <code>secon</code></td>
+    <td>the terminal rework (<span class="id">P1</span>, last
+        subsection)</td></tr>
 <tr><td class="id">D-28</td>
     <td>A caller with preemption disabled (<code>printk()</code>) that finds
         the action queue empty runs its action at once, without the lock,
@@ -866,7 +868,8 @@ did not confirm it myself.
         the heartbeat line that split the shell's prompt in CI run
         50889098322.</td>
     <td>the same function</td>
-    <td><span class="pill warn">read</span></td>
+    <td><span class="pill bad">ran</span> by a selftest: drawn
+        <code>CCCCPPPPCCCC</code></td>
     <td>the same</td></tr>
 </table></div>
 <p>

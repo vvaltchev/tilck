@@ -159,21 +159,57 @@ remove it, or turn it into the option that sets the cap.
   pointer to the terminal, which wraps it in an action and runs it or
   queues it (`term_execute_or_enqueue_action_template()` in `term_aux.h`).
 
-### Two defects, from reading the code; neither is reproduced yet
+### Two defects, found by reading the code and then reproduced
 
 - D-27, a queued action outlives its bytes. A caller that finds the queue
   not empty returns at once, and its action still points at its buffer.
   For a tty write that is the bounce buffer: the task's next `read()` or
   `write()` overwrites it, its exit frees it. `printk()` and the keyboard
   echo pass pointers to their own stack. Example: C is drawing, A waits
-  for the lock, B writes "first" and then "second line"; A later draws B's
-  first action from a buffer that now holds "second".
+  for the lock, B writes "first" and then "second line"; C, which drains
+  the queue before it unlocks, later draws B's first action from a buffer
+  that now holds "second".
 - D-28, two actions run nested on one terminal. A caller with preemption
   disabled that finds the queue empty runs its action without the lock,
   assuming nobody is in the middle of one. The task holding the lock is
   preemptible, and the queue is empty while it runs the action it popped.
   This matches the heartbeat line that split the shell's prompt in CI run
   50889098322.
+
+Both are reproduced on the kernel at `f42ebcf98` by two selftests,
+`term_stale_write` and `term_nested_write`, in `tests/self/se_term_actions.c`
+(written by an agent, reviewed and re-run by the architect session; not
+committed, because they fail on today's kernel). They drive a private video
+terminal whose video interface records what is drawn and pauses the drawing
+task in the middle of an action, which is the window a timer preemption
+opens at random.
+
+- D-27: written `CCCCCCCCAAAAfirstsecond linekernel`, drawn
+  `CCCCCCCCAAAAseconsecond linekernel`. Both of B's writes and a
+  `printk()`-shaped write (stack buffer, preemption disabled) returned
+  with none of their bytes drawn.
+- D-28: drawn `CCCCPPPPCCCC`, with two drawing calls in progress at once.
+
+What the reproduction added, from the agent's reading (not run):
+
+- D-27 needs a holder in the middle of an action plus one waiter, so
+  three tasks; with two it needs a preemption in a window of a few
+  instructions.
+- It is easier to hit than three unrelated writers suggest: a tty has no
+  `writev`, so the VFS fallback copies each segment into the bounce buffer
+  and writes it. One `writev()` with two segments, which is what musl's
+  stdio does on every flush, is B's two writes inside one system call.
+- A writer that exits before the queue is drained has its bounce buffer
+  freed, so the action reads freed memory.
+- `__tilck_vprintk()` reuses its stack buffer as the temporary buffer for
+  flushing its ring right after the direct flush, so a queued `printk()`
+  action can be overwritten before `printk()` even returns.
+
+Once the terminal runs draw units, the tests' pause never fires (drawing
+is not preemptible), so they need reworking to stay meaningful: for D-28,
+inject the nested `printk()` from inside the drawing callback, as an
+interrupt handler would, and assert its text comes after the unit; for
+D-27, keep checking that every write's bytes are drawn when it returns.
 
 The bounce buffer is what keeps D-27 mostly harmless for tty writes, so it
 cannot be removed before the terminal is fixed.
@@ -362,9 +398,8 @@ the bounce buffer, so this step lands first, on its own.
 ## Order of work
 
 0. The terminal, before anything else.
-   - Reproducers: several processes writing known patterns to one tty and
-     a check of what comes out (D-27); the same with a `printk()` source
-     (D-28). Each must fail on today's kernel.
+   - Reproducers: done, `tests/self/se_term_actions.c`, uncommitted. Both
+     fail on today's kernel, 10 runs out of 10.
    - `printk.c` exports its nesting bit; `printk()` draws raw.
    - `tty_printk()`; the decorated boot messages move to it; the refcount
      messages become plain text.
