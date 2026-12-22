@@ -4,38 +4,15 @@
 #include <fcntl.h>
 
 #include "vfs_test.h"
-#include "mocking.h"
+#include "user_io_test.h"
 
 extern "C" {
     #include <tilck/common/page_size.h>
-    #include <tilck/kernel/io_cursor.h>
-
-    /* Fault-injection knob of the arch_user_copy() fake (asm_fake_funcs.c). */
-    void set_user_copy_fault(ulong lo, ulong hi, int fault_after);
-
-    extern void *base_va;
 }
 
 using namespace std;
 
-/*
- * The upfront walk inspects the page tables of a real process: here, there is
- * none. The walk is checked by its own tests; these ones check what ramfs does
- * with a user cursor, so the walk lets everything through.
- */
-class NoWalk : public KernelSingleton {
-public:
-
-    int user_prepare_range(void *va, size_t len, bool write) override {
-        return 0;
-    }
-};
-
-/*
- * "User" memory for the cursors. A pointer is user memory when it is below
- * BASE_VA, which in the unit tests is the start of the kernel's test heap,
- * allocated at run time: the test binary's own static data lies below it.
- */
+/* "User" memory for the cursors: see user_io_test.h */
 alignas(PAGE_SIZE) static char ubuf[4 * PAGE_SIZE];
 alignas(PAGE_SIZE) static char ubuf2[4 * PAGE_SIZE];
 
@@ -51,8 +28,8 @@ protected:
 
         vfs_test_base::SetUp();
 
-        if ((ulong)ubuf2 + sizeof(ubuf2) > (ulong)base_va ||
-            (ulong)ubuf + sizeof(ubuf) > (ulong)base_va)
+        if (!is_test_user_mem(ubuf, sizeof(ubuf))   ||
+            !is_test_user_mem(ubuf2, sizeof(ubuf2)))
         {
             GTEST_SKIP() << "static data above BASE_VA on this host";
         }

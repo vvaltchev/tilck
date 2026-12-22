@@ -5,6 +5,7 @@
 
 #include <tilck/kernel/fs/fat32.h>
 #include <tilck/kernel/fs/vfs.h>
+#include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/datetime.h>
@@ -33,7 +34,7 @@ fat_fs_walk_generic(struct fat_fs_device_data *d,
 }
 
 STATIC ssize_t
-fat_read(fs_handle handle, char *buf, size_t bufsize, offt *pos)
+fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
 {
     struct fatfs_handle *h = (struct fatfs_handle *) handle;
     struct fat_fs_device_data *d = h->fs->device_data;
@@ -67,16 +68,20 @@ fat_read(fs_handle handle, char *buf, size_t bufsize, offt *pos)
         char *data = fat_get_pointer_to_cluster_data(d->hdr, h->curr_cluster);
 
         const offt file_rem       = fsize - *pos;
-        const offt buf_rem        = (offt)bufsize - written_to_buf;
+        const offt buf_rem        = (offt)c->left;
         const offt cluster_off    = *pos % (offt)d->cluster_size;
         const offt cluster_rem    = (offt)d->cluster_size - cluster_off;
         const offt to_read        = MIN3(cluster_rem, buf_rem, file_rem);
+        size_t n;
 
         ASSERT(to_read >= 0);
 
-        memcpy(buf + written_to_buf, data + cluster_off, (size_t)to_read);
-        written_to_buf += to_read;
-        *pos += to_read;
+        n = io_copy_to(c, data + cluster_off, (size_t)to_read);
+        written_to_buf += (offt)n;
+        *pos += (offt)n;
+
+        if (n < (size_t)to_read)
+            break; /* the caller's memory took fewer bytes: stop here */
 
         if (to_read < cluster_rem) {
 
@@ -453,7 +458,8 @@ STATIC void fat_shared_unlock(struct mnt_fs *fs)
     NOT_IMPLEMENTED();
 }
 
-STATIC ssize_t fat_write(fs_handle handle, char *buf, size_t len, offt *pos)
+STATIC ssize_t
+fat_write(fs_handle handle, struct io_cursor *c, offt *pos)
 {
     struct fatfs_handle *h = (struct fatfs_handle *) handle;
     struct mnt_fs *fs = h->fs;
@@ -474,9 +480,9 @@ STATIC int fat_ioctl(fs_handle h, ulong request, void *arg)
 
 static const struct file_ops static_ops_fat =
 {
-    .read = fat_read,
+    .read_io = fat_read,
     .seek = fat_seek,
-    .write = fat_write,
+    .write_io = fat_write,
     .ioctl = fat_ioctl,
     .mmap = fat_mmap,
     .munmap = fat_munmap,
