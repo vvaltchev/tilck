@@ -245,3 +245,89 @@ int cmd_fsio4(int argc, char **argv)
     free(buf);
     return 0;
 }
+
+/*
+ * A call moves at most 64 KB: a larger read(), write() or pread() returns
+ * exactly 64 KB, and a readv() or writev() whose segments total more returns
+ * 64 KB and leaves the rest of its segments untouched. A readv() of exactly
+ * 64 KB is complete.
+ */
+int cmd_fsio5(int argc, char **argv)
+{
+    const size_t cap = 64 * 1024;
+    const size_t len = cap + 1000;
+    const size_t seg = 40000;
+    struct iovec iov[2];
+    struct stat st;
+    char *buf, *buf2;
+    int fd, rc;
+
+    buf = malloc(2 * seg);
+    buf2 = malloc(2 * seg);
+    DEVSHELL_CMD_ASSERT(buf && buf2);
+    fsio_fill(buf, 2 * seg, 'a');
+    fd = fsio_open();
+
+    printf("write() of %zu bytes\n", len);
+    rc = write(fd, buf, len);
+    DEVSHELL_CMD_ASSERT(rc == (int)cap);
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0 && st.st_size == (off_t)cap);
+
+    printf("read() and pread() of %zu bytes\n", len);
+    rc = pwrite(fd, buf, 2 * seg, 0);
+    DEVSHELL_CMD_ASSERT(rc == (int)cap);
+    rc = pwrite(fd, buf + cap, 2 * seg - cap, cap);
+    DEVSHELL_CMD_ASSERT(rc == (int)(2 * seg - cap));
+    rc = lseek(fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = read(fd, buf2, len);
+    DEVSHELL_CMD_ASSERT(rc == (int)cap);
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, buf2, cap));
+    rc = lseek(fd, 0, SEEK_CUR);
+    DEVSHELL_CMD_ASSERT(rc == (int)cap);
+    rc = pread(fd, buf2, len, 100);
+    DEVSHELL_CMD_ASSERT(rc == (int)cap);
+    DEVSHELL_CMD_ASSERT(!memcmp(buf + 100, buf2, cap));
+
+    printf("writev() of two segments of %zu bytes\n", seg);
+    rc = ftruncate(fd, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = lseek(fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    iov[0] = (struct iovec) { .iov_base = buf, .iov_len = seg };
+    iov[1] = (struct iovec) { .iov_base = buf + seg, .iov_len = seg };
+    rc = writev(fd, iov, 2);
+    DEVSHELL_CMD_ASSERT(rc == (int)cap);
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0 && st.st_size == (off_t)cap);
+
+    printf("readv() into two segments of %zu bytes\n", seg);
+    rc = pwrite(fd, buf + cap, 2 * seg - cap, cap);
+    DEVSHELL_CMD_ASSERT(rc == (int)(2 * seg - cap));
+    rc = lseek(fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    memset(buf2, '.', 2 * seg);
+    iov[0] = (struct iovec) { .iov_base = buf2, .iov_len = seg };
+    iov[1] = (struct iovec) { .iov_base = buf2 + seg, .iov_len = seg };
+    rc = readv(fd, iov, 2);
+    DEVSHELL_CMD_ASSERT(rc == (int)cap);
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, buf2, cap));
+
+    for (size_t i = cap; i < 2 * seg; i++)
+        DEVSHELL_CMD_ASSERT(buf2[i] == '.');
+
+    printf("readv() of exactly 64 KB\n");
+    rc = lseek(fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    memset(buf2, '.', 2 * seg);
+    iov[1].iov_len = cap - seg;
+    rc = readv(fd, iov, 2);
+    DEVSHELL_CMD_ASSERT(rc == (int)cap);
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, buf2, cap));
+
+    fsio_close(fd);
+    free(buf2);
+    free(buf);
+    return 0;
+}
