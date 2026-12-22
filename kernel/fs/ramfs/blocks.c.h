@@ -2,6 +2,14 @@
 
 #include "ramfs_int.h"
 
+/*
+ * The fault handler of a mapping of a file (mmap.c.h) works on the tree of its
+ * blocks with preemption disabled, but without the inode's lock, which it
+ * cannot take. So every change of the tree is made with preemption disabled
+ * as well: the handler never meets the tree in the middle of a change (Tilck
+ * runs on one CPU).
+ */
+
 static struct ramfs_block *ramfs_new_block(offt page)
 {
     struct ramfs_block *b;
@@ -40,6 +48,8 @@ static void ramfs_destroy_block(struct ramfs_block *b)
 static void
 ramfs_append_new_block(struct ramfs_inode *inode, struct ramfs_block *block)
 {
+    ASSERT(!is_preemption_enabled());
+
     DEBUG_ONLY_UNSAFE(bool success =)
         bintree_insert_ptr(&inode->blocks_tree_root,
                            block,
@@ -54,13 +64,17 @@ ramfs_append_new_block(struct ramfs_inode *inode, struct ramfs_block *block)
 static void
 ramfs_remove_block(struct ramfs_inode *inode, struct ramfs_block *block)
 {
-    bintree_remove_ptr(&inode->blocks_tree_root,
-                       block,
-                       struct ramfs_block,
-                       node,
-                       offset);
+    disable_preemption();
+    {
+        bintree_remove_ptr(&inode->blocks_tree_root,
+                           block,
+                           struct ramfs_block,
+                           node,
+                           offset);
 
-    inode->blocks_count--;
+        inode->blocks_count--;
+    }
+    enable_preemption();
     ramfs_destroy_block(block);
 }
 

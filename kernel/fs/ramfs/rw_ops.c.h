@@ -195,25 +195,39 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
      */
     ASSERT(i->type == VFS_FILE);
 
+    /*
+     * The new end first: from now on, the fault handler of a mapping finds
+     * nothing past it, neither the pages unmapped here nor the blocks that go
+     * below. See the top of blocks.c.h for why each change of the tree is made
+     * with preemption disabled.
+     */
     disable_preemption();
     {
+        i->fsize = len;
         ramfs_unmap_past_eof_mappings(i, (size_t) len);
     }
     enable_preemption();
 
     while (true) {
 
-        b = bintree_get_last_obj(i->blocks_tree_root, struct ramfs_block, node);
+        disable_preemption();
+        {
+            b = bintree_get_last_obj(i->blocks_tree_root,
+                                     struct ramfs_block,
+                                     node);
+
+            if (b && b->offset >= len) {
+                bintree_remove_ptr(&i->blocks_tree_root,
+                                   b,
+                                   struct ramfs_block,
+                                   node,
+                                   offset);
+            }
+        }
+        enable_preemption();
 
         if (!b || b->offset < len)
             break;
-
-        /* Remove the block object from the tree */
-        bintree_remove_ptr(&i->blocks_tree_root,
-                           b,
-                           struct ramfs_block,
-                           node,
-                           offset);
 
         ramfs_destroy_block(b);
     }
@@ -227,7 +241,6 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
         bzero(b->vaddr + off, PAGE_SIZE - off);
     }
 
-    i->fsize = len;
     i->blocks_count = pow2_round_up_at((ulong) len, PAGE_SIZE);
     return 0;
 }
@@ -372,21 +385,28 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
         const size_t to_write = (size_t)MIN(page_rem, (offt)c->left);
         size_t n;
 
-        block = bintree_find_ptr(inode->blocks_tree_root,
-                                 page,
-                                 struct ramfs_block,
-                                 node,
-                                 offset);
+        /*
+         * Find the block, or add it, in one step for the fault handler: a
+         * block it adds meanwhile is found here (see the top of blocks.c.h).
+         */
+        disable_preemption();
+        {
+            block = bintree_find_ptr(inode->blocks_tree_root,
+                                     page,
+                                     struct ramfs_block,
+                                     node,
+                                     offset);
+
+            if (!block && (block = ramfs_new_block(page))) {
+                ramfs_append_new_block(inode, block);
+                new_block = true;
+            }
+        }
+        enable_preemption();
 
         if (!block) {
-
-            if (!(block = ramfs_new_block(page))) {
-                no_space = true;
-                break;
-            }
-
-            ramfs_append_new_block(inode, block);
-            new_block = true;
+            no_space = true;
+            break;
         }
 
         n = io_copy_from(c, block->vaddr + page_off, to_write);
