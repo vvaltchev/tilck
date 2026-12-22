@@ -775,13 +775,13 @@ The review, the two rounds of fixes that followed it, and the discussion of
 <code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
 regression test wherever user space can trigger the defect, and the two of
 the terminal (<span class="id">D-27</span>, <span class="id">D-28</span>) in
-<code>a4a9f0355</code>..<code>80ed09013</code>, and <span class="id">D-11</span>
+<code>a4a9f0355</code>..<code>ce1e9ef32</code>, and <span class="id">D-11</span>
 with the upfront walk of <span class="id">P1</span>
-(<code>a8a389ca3</code>, <code>75f28daee</code>), and <span class="id">D-34</span>,
+(<code>19c3cfdcf</code>, <code>3d3b68abc</code>), and <span class="id">D-34</span>,
 the pipes' writes, which now follow the <code>PIPE_BUF</code> rules of Linux
-and POSIX (<code>5ffe0f769</code>, <code>816be5505</code>), and
+and POSIX (<code>e27ef7e79</code>, <code>4be48a1ef</code>), and
 <span class="id">D-29</span> to <span class="id">D-32</span>, in ramfs's
-<code>mmap</code> code (<code>d01d03ecd</code>..<code>12c33a498</code>): a hole
+<code>mmap</code> code (<code>40d0414ff</code>..<code>4d71bdb48</code>): a hole
 of a mapped file shows the zero page read-only, a page is mapped at its offset
 and as writable as its mapping, and the fault handler uses the blocks the file
 has. The commit messages name them by ID. The sixteen below are open. The
@@ -995,7 +995,7 @@ altogether.
 <p>
 <span class="pill ok">agreed</span> on 2026-12-21, the terminal rework of the
 last subsection included. All six steps of the plan are implemented and
-reviewed (<code>b4a9f969d</code>..<code>16d9b6d94</code>): the object, the
+reviewed (<code>c0e3357e7</code>..<code>1e961c810</code>): the object, the
 upfront walk, the six system calls, every filesystem and driver converted, the
 old path and the bounce buffer removed, the cap at 64&nbsp;KB. Measured on
 ramfs against the tree before the cursor: reads 1.6 to 2.8 times as fast,
@@ -1171,7 +1171,7 @@ at) and <span class="id">D-28</span> (two actions ran nested on one terminal),
 both then reproduced by selftests. The bounce buffer kept the first one mostly
 harmless for tty writes, so the terminal was reworked before
 <code>io_cursor</code> is introduced. It is done, in
-<code>a4a9f0355</code>..<code>80ed09013</code>; the plan file lists the
+<code>a4a9f0355</code>..<code>ce1e9ef32</code>; the plan file lists the
 commits and what implementing it added to the design below.
 </p>
 <p>
@@ -2100,7 +2100,7 @@ independent of each other.
         before its fix.</td>
     <td><span class="id">Q13</span>, <span class="id">Q14</span></td></tr>
 <tr><td class="id">0b</td>
-    <td><b>Done</b> (<code>a4a9f0355</code>..<code>80ed09013</code>): the
+    <td><b>Done</b> (<code>a4a9f0355</code>..<code>ce1e9ef32</code>): the
         terminal runs draw units, <code>printk()</code> draws raw,
         <code>tty_printk()</code> exists, the action queue is deleted;
         <span class="id">D-27</span> and <span class="id">D-28</span> are
@@ -2109,7 +2109,7 @@ independent of each other.
         the raw write and the unit boundaries.</td>
     <td>&mdash;</td></tr>
 <tr><td class="id">1</td>
-    <td><b>Done</b> (<code>b4a9f969d</code>..<code>16d9b6d94</code>):
+    <td><b>Done</b> (<code>c0e3357e7</code>..<code>1e961c810</code>):
         <span class="id">P1</span>, the I/O cursor, with the upfront walk,
         every owner of a <code>file_ops</code> converted, the bounce buffer
         and <code>KRN_BIG_IO_BUF</code> removed, the cap at 64&nbsp;KB;

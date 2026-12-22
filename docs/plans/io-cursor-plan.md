@@ -1,13 +1,13 @@
 # The I/O cursor: one copy between a caller and a filesystem
 
 Status on 2026-12-21: the design is agreed. Step 0, the terminal rework, is
-implemented and reviewed on `exp-work` (`a4a9f0355`..`80ed09013`); D-27 and
+implemented and reviewed on `exp-work` (`a4a9f0355`..`ce1e9ef32`); D-27 and
 D-28 are fixed, and the three kernel CI workflows passed on that tree
-(`71390cca0`: i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1). Steps 1 to
-6 of the cursor are all implemented and reviewed (`b4a9f969d`..`16d9b6d94`,
+(`1e5ed01ed`: i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1). Steps 1 to
+6 of the cursor are all implemented and reviewed (`c0e3357e7`..`1e961c810`,
 see "Steps 1 to 3: done", "Step 4: done" and "Steps 5 and 6: done"). Not
 The pipes (D-34) are fixed too (see "After the cursor"). All of it is pushed
-(`exp-work` at `4cf9e2a2b` plus this documentation), and the three kernel CI
+(`exp-work` at `2e52fbaee` plus this documentation), and the three kernel CI
 workflows pass on it. What is left on this plan is two decisions about
 pipes. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
@@ -200,21 +200,21 @@ Six commits by an Opus agent (effort xhigh), each reviewed by the architect
 session, which also re-ran the build, the unit tests (339), the selftests
 (25), the shell-command tests and the five new tests by name.
 
-- `b4a9f969d` the object: `include/tilck/kernel/io_cursor.h`,
+- `c0e3357e7` the object: `include/tilck/kernel/io_cursor.h`,
   `kernel/io_cursor.c`, 17 unit tests.
-- `15eaa9674` `get_page_state(pdir, va)`: absent, read-only, copy-on-write
+- `68db3ee86` `get_page_state(pdir, va)`: absent, read-only, copy-on-write
   or writable, in one page-table lookup. i386 and riscv64; x86_64 is
   `NOT_IMPLEMENTED()` like the rest of its paging code.
-- `a8a389ca3` the walk: `io_cursor_prepare(c, to_caller)` over the cursor's
+- `19c3cfdcf` the walk: `io_cursor_prepare(c, to_caller)` over the cursor's
   segments, `user_prepare_range(va, len, write)` in `process_mm_base.c` per
   range.
-- `3bff6594d` `vfs_read_io()`, `vfs_write_io()`, `vfs_pread_io()`,
+- `bc936badb` `vfs_read_io()`, `vfs_write_io()`, `vfs_pread_io()`,
   `vfs_pwrite_io()`; `file_ops.read_io` / `write_io` are the new
   operations, under temporary names until step 5.
-- `75f28daee` the six system calls build user cursors. A file with only
+- `3d3b68abc` the six system calls build user cursors. A file with only
   the old operations is served by `vfs_read_old()` / `vfs_write_old()`
   through the bounce buffer.
-- `ca1d4b857` the system tests `iobuf1`..`iobuf5`.
+- `dc258f3ca` the system tests `iobuf1`..`iobuf5`.
 
 Choices made while implementing:
 
@@ -261,14 +261,14 @@ which re-ran the build, the unit tests (353), the selftests (25), the
 shell-command tests and the ten new system tests by name. No `file_ops` has
 an old operation left and no driver sets `VFS_SPFL_NO_USER_COPY`.
 
-- `bee8a89bb` ramfs; `f84c562c0` tests `fsio1`..`fsio3`.
-- `a661953e6` pipes, with `ringbuf_read_span()` / `ringbuf_read_commit()` /
-  `ringbuf_write_span()` / `ringbuf_write_commit()`; `abd3c1451` test `pipe7`.
-- `e950123ef` the tty and `/dev/tty`, and the terminal's write, which takes
+- `4c3bdd8d9` ramfs; `1ae105a40` tests `fsio1`..`fsio3`.
+- `598d0e4eb` pipes, with `ringbuf_read_span()` / `ringbuf_read_commit()` /
+  `ringbuf_write_span()` / `ringbuf_write_commit()`; `22ecd1f40` test `pipe7`.
+- `320521229` the tty and `/dev/tty`, and the terminal's write, which takes
   a cursor.
-- `bc896d617` devfs directories, `c820debda` FAT, `c9a6344da` `/dev/null`,
-  `/dev/zero`, `/dev/full`, `180366838` sysfs, `df1094a4d` fbdev,
-  `271151ff0` sb16.
+- `826ff9616` devfs directories, `c7fb3d397` FAT, `797d571be` `/dev/null`,
+  `/dev/zero`, `/dev/full`, `8979e3898` sysfs, `5e2a70ecf` fbdev,
+  `bc6c2a20f` sb16.
 
 How the owners handle a copy that stops short:
 
@@ -309,7 +309,7 @@ Left for the owner to decide:
   `writev()` is now as atomic as a `write()` of the same size, but not
   all-or-nothing. Adding the rule changes blocking behaviour.
 
-Review finding, to be folded into `180366838`: sysfs's 256-byte stack
+Review finding, to be folded into `8979e3898`: sysfs's 256-byte stack
 buffer happens to equal the bound of `struct trace_event`. sysfs must
 publish its limit and the tracing module assert that an event fits it.
 
@@ -321,15 +321,15 @@ shell-command tests at the final tree. Several review findings, and one
 CI failure, were folded into the commits they belonged to; the hashes in
 this file are the final ones, as pushed.
 
-- `2537872e8`, `990b3520d`: a stream property's `on_undelivered()` hook in
+- `4e5222dae`, `e0c76a469`: a stream property's `on_undelivered()` hook in
   sysfs, and the tracing module's use of it (see below).
-- `990578d59` the old read and write path removed; `b81e2490e` the cursor
+- `9aea44d49` the old read and write path removed; `d8f73a3d2` the cursor
   operations take the names `read` and `write`.
-- `68e429ecc` `io_copybuf` removed. `77a1e509c` `KRN_BIG_IO_BUF` removed.
-- `8bfc5434a` the cap, `IO_MAX_PER_CALL` (64 KB), in `config_userlim.h`,
+- `33d341bb4` `io_copybuf` removed. `bd358ffc3` `KRN_BIG_IO_BUF` removed.
+- `98f0121e8` the cap, `IO_MAX_PER_CALL` (64 KB), in `config_userlim.h`,
   applied in `user_buf_cursor()` / `user_segs_cursor()` of
   `fs_syscalls.c`; with it `VFS_SPFL_RAW_MEMORY`.
-- `a58e51927` test `fsio5` (the cap), `16d9b6d94` test `fsio6` (the
+- `ef0189add` test `fsio5` (the cap), `1e961c810` test `fsio6` (the
   framebuffer moves a whole frame in one call; it skips where there is no
   framebuffer, which is every CI run today).
 
@@ -378,14 +378,14 @@ run time; fbdoom itself.
 - Pipes (D-34): done by a new agent (Opus 5.5, effort xhigh), reviewed
   by the architect session, which re-ran the build, the unit tests (368),
   the selftests (25), the shell-command tests and the 14 pipe tests.
-  - `5ffe0f769` the ring buffer's room can be filled across its end before
+  - `e27ef7e79` the ring buffer's room can be filled across its end before
     a commit (`ringbuf_write_span_at()`).
-  - `816be5505` the write path: the whole Linux table. A write of at most
+  - `4be48a1ef` the write path: the whole Linux table. A write of at most
     `PIPE_ATOMIC_MAX` (4096) bytes is all or nothing, even when the copy
     from the caller stops short (`pipe_copy_whole_from()` commits once); a
     blocking write waits until every byte is written; only a non-blocking
     write larger than that returns a short count.
-  - `4d2cca72d`, `f293b8b92`, `f7c37baf9` tests `pipe8`..`pipe14`. Six of
+  - `0801009ce`, `c5c07fdbb`, `b07ea094b` tests `pipe8`..`pipe14`. Six of
     the seven fail on the kernel before the fix; `pipe11` covers the cell
     that was already right. `pipe12` is a real reproducer of split records.
   - Added by the implementation: blocking writers that have to wait form a
@@ -401,12 +401,12 @@ run time; fbdoom itself.
     pattern (more context switches), not from more work per byte.
   - Readiness for `poll()` and `select()`, decided by the owner on
     2026-12-22 ("do what Linux does, from the behaviour point of view") and
-    done by the same agent: `d9f6d6671` a pipe is writable when a write of
+    done by the same agent: `b14d09b75` a pipe is writable when a write of
     `PIPE_BUF` bytes would not block (room of at least 4096 bytes, or no
-    reader left); with today's 4 KB pipe that is "when empty". `feb0eb849`
+    reader left); with today's 4 KB pipe that is "when empty". `270e0ff1c`
     `poll()` reports every condition of a descriptor, so a write end with
-    no reader reports `POLLERR` too. Tests `pipe15`..`pipe18` (`717c4ec9f`,
-    `413571bc3`), all failing before the change and passing on Linux with a
+    no reader reports `POLLERR` too. Tests `pipe15`..`pipe18` (`12ab5d423`,
+    `79f141386`), all failing before the change and passing on Linux with a
     one-page pipe. Measured: a `poll()`-driven writer of 100-byte records
     took 41 s for 20 MB on the old kernel, spinning on `EAGAIN`, and 0.79 s
     now; one record per `poll()` now gets about a third of a blocking
@@ -414,19 +414,19 @@ run time; fbdoom itself.
   - Found on the way, older than all this work: a signal on a condition
     variable woke a task in `poll()` or `select()` whatever it was sleeping
     on, so a task asleep in `kmutex_lock()` (its readiness check takes the
-    pipe's mutex) resumed without the lock. Fixed in `495cf5c59`, with the
-    selftest `mobj_waiter_mutex` (`881bd9806`), which panics every time
+    pipe's mutex) resumed without the lock. Fixed in `1fed0aba6`, with the
+    selftest `mobj_waiter_mutex` (`e73c5c733`), which panics every time
     without the fix.
   - Still for the owner: whether the line of waiting writers stays. Linux
     has none: its pipe is a ring of page-sized slots, an atomic write needs
     exactly one slot, so no writer needs more room than another; waiters
     are woken one at a time, and a newcomer may write if a slot is free.
-- CI: done. The first run, at `4cf9e2a2b`, failed in the three `minimal`
+- CI: done. The first run, at `2e52fbaee`, failed in the three `minimal`
   jobs only: the new test `fsio4` read `/syst/tracing/metadata`, which a
   build without the tracing module does not have. The test now skips that
   part there; the fix was folded into the sysfs commit and the branch
   force-pushed, which the owner allows on this branch until it is merged.
-  The second run, at `4cf9e2a2b`, passed: i386 9 of 9 jobs, riscv64 15 of
+  The second run, at `2e52fbaee`, passed: i386 9 of 9 jobs, riscv64 15 of
   15, x86_64 1 of 1.
 - A third CI run, at the head with the ramfs `mmap` fixes, panicked once in
   i386 `gcc_fast_rel`: `VERIFY(!printk_begin_drawing())` in
@@ -434,11 +434,52 @@ run time; fbdoom itself.
   before it disabled preemption, so a task could be switched away holding
   the bit. The ordering was old; the draw units made it fatal, and it also
   meant a `printk()` could be deferred behind another task's. Fixed in
-  `e238adc39`, where the bit gets its contract: the bit is set only with
+  `23c26e965`, where the bit gets its contract: the bit is set only with
   preemption disabled, asserted in four places, with a unit test that
   fails before the fix. A stress run reproduced the CI panic in 71 runs
   out of 71 before the fix and in none of 15 after it. The history from
-  that commit on was rewritten and force-pushed (`413571bc3`).
+  that commit on was rewritten and force-pushed (`79f141386`).
+- A fourth CI run, at that head: riscv64 15 of 15 and x86_64 1 of 1; the
+  i386 job that had panicked passed, and no kernel test failed anywhere,
+  but 5 of the 9 i386 jobs failed on the unit test added with the fix,
+  which aborted in about half of its runs. That test is the first to run
+  the real `printk()`, which panics when `get_rem_stack()` reports the
+  kernel stack nearly full; in the unit tests that function masked the
+  host's stack pointer, a value the host's address-space randomisation
+  changes on every run (13 aborts in 100 runs locally; none with the
+  randomisation off). Not a kernel defect. Fixed in the same commit
+  (`23c26e965`): one test version of `get_rem_stack()` for every host, in
+  the cross-arch block of `hal.h`. The abort had printed nothing, because
+  the fakes wrote their message to a buffered stdout: `2fff637f8` makes
+  them flush it first.
+- CI ran at half its intended timer rate since July: the workflows passed
+  `-DTIMER_HZ=500` and the option is `KRN_TIMER_HZ`. Fixed, with what hid
+  it and two more of the kind: six stale copies of kernel config templates
+  directly under `config/` (one of them still mentioned `TIMER_HZ`, so
+  CMake did not report the flag as unused), a flag for an option that is
+  gone in the `minimal` generator, and `./scripts/cmake_run -DRELEASE=1`,
+  which the documentation promised and the script never implemented. A
+  misnamed flag now gets CMake's warning.
+- How the work is run, agreed with the owner on 2026-12-22:
+  - A fix always goes into the commit that introduced the problem, pushed
+    or not: on a topic branch there is no history to break. The cost is
+    the hashes these documents cite, and
+    `scripts/dev/claude/doc_hashes remap <files>` corrects them by
+    matching commit subjects (`check` shows what it would do).
+  - Two more worktrees, `../tilck2` (branch `exp-wt2`) and `../tilck3`
+    (`exp-wt3`), each with a symlink to this checkout's toolchain, so
+    independent agents work in parallel. A build there needs nothing else.
+  - Before a push: CI's own configurations locally, at least
+    `gcc_fast_rel` and `minimal` with CI's flags, and the unit tests run
+    several times as separate processes. Each of the three red CI runs
+    would have been caught that way.
+  - Preemption windows are the bugs tests find last, so they are prevented
+    in the design and the review. Every new flag, bit or lock is specified
+    with its invariant about preemption and an assertion wherever it is
+    set or cleared; the review checks a table of every place that touches
+    it against the code; and a stress test runs on a build where kernel
+    code is preempted (`KRN_RESCHED_ENABLE_PREEMPT`, a minimal time slice)
+    before the push. The default build never preempts kernel code.
 - ramfs `mmap` (D-29 to D-32): done on 2026-12-22 by a new agent (Opus
   5.5, effort xhigh), reviewed by the architect session, which re-ran the
   build, the unit tests (368), the selftests (25), the shell-command tests
@@ -446,19 +487,19 @@ run time; fbdoom itself.
   writable hole, three sources of zeros (a hole read, `/dev/zero`, fresh
   anonymous memory) returned the bytes the test had written, and the
   devshell once died because its allocator got the damaged memory.
-  - `d01d03ecd` every change of a file's block tree is made with preemption
+  - `40d0414ff` every change of a file's block tree is made with preemption
     disabled, so the fault handler never meets it halfway (this narrows
     D-8; the handler still cannot take the inode lock).
-  - `63944893c` (D-30) the handler maps the block the file has.
-  - `c6a02437d` (D-31, D-32) a page is as writable as its mapping, not as
+  - `217f757a3` (D-30) the handler maps the block the file has.
+  - `7657b2093` (D-31, D-32) a page is as writable as its mapping, not as
     its descriptor.
-  - `e1cf47d62` (D-29) a hole shows the zero page read-only; a write
+  - `af97bbf4b` (D-29) a hole shows the zero page read-only; a write
     through a writable mapping faults again and gives it a block, which
     every other mapping of the file then shows. The upfront walk lets the
     file upgrade such a page.
-  - `a8e420829` (D-31) `mmap()` maps each page at its offset, holes
+  - `a75829399` (D-31) `mmap()` maps each page at its offset, holes
     included.
-  - `12c33a498` an assertion in the mapping primitive (i386, riscv64): a
+  - `4d71bdb48` an assertion in the mapping primitive (i386, riscv64): a
     user page of the zero page is never writable.
   - Tests `fmmap8`..`fmmap14` and `iobuf6`.
   - Measured (KVM, i386 debug): a fault costs the same as before; `mmap()`
@@ -491,15 +532,15 @@ Stage B, draw units:
   ring is full (confirmed by the owner). It also fixes a panic that any
   user could trigger: `printf 'X\033[6nY'` from a shell with echo on made
   the echo take the terminal's mutex a second time.
-- `e238adc39` `printk_begin_drawing()` / `printk_end_drawing()` export the
+- `23c26e965` `printk_begin_drawing()` / `printk_end_drawing()` export the
   drawing bit.
-- `ac8a7ccd0` units replace the action queue in both terminals:
+- `0afdd3fc6` units replace the action queue in both terminals:
   `term_unit_begin()` / `term_unit_end()` in `term_aux.h`,
   `term_write_in_units()` in `term_aux.c`, the unit sizes in each terminal
   (`VTERM_UNIT_MAX` 80, `STERM_UNIT_MAX` 64). `write_raw()` is the bare
   entry for `printk()`.
-- `a1c944ca6` `__in_printk` removed.
-- `80ed09013` the regression selftests `term_unit_writes` and
+- `154e169ec` `__in_printk` removed.
+- `ce1e9ef32` the regression selftests `term_unit_writes` and
   `term_unit_nesting` (10 passes out of 10 on the fixed tree, 0 out of 10
   on the tree before the units).
 

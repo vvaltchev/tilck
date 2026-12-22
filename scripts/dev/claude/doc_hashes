@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# scripts/dev/claude/doc_hashes -- keep the commit hashes that documents cite
+# in step with a branch whose history gets rewritten.
+#
+# On a topic branch a fix is folded into the commit that introduced the
+# problem, so every commit after it gets a new hash and the documents that
+# cite them go stale. A rewritten commit keeps its subject: this tool finds
+# the cited hashes that are no longer in the history of HEAD and replaces
+# each with the commit of HEAD's history that has the same subject.
+#
+# It never guesses: a stale hash whose subject matches no commit, or more
+# than one, is reported and left as it is.
+#
+# Dev-only: never called from the build system.
+
+import argparse
+import re
+import subprocess
+import sys
+
+# A token of 7 to 40 hex digits that is not part of a longer word, and not
+# a colour (#rrggbbaa) or an HTML entity (&#x...;).
+HASH_RE = re.compile(r'(?<![0-9A-Za-z_#])[0-9a-f]{7,40}(?![0-9A-Za-z_])')
+
+
+def git(*args, stdin=None):
+
+    res = subprocess.run(
+        ('git',) + args, input=stdin, capture_output=True, text=True
+    )
+
+    if res.returncode != 0:
+        sys.exit(f"doc_hashes: git {' '.join(args)}: {res.stderr.strip()}")
+
+    return res.stdout
+
+
+def resolve_commits(tokens):
+
+    """ Map each token that names exactly one commit to its full hash """
+
+    if not tokens:
+        return {}
+
+    tokens = sorted(tokens)
+    out = git('cat-file', '--batch-check', stdin='\n'.join(tokens) + '\n')
+    result = {}
+
+    # One reply per token, in order: "<hash> <type> <size>", "<token>
+    # missing" or "<token> ambiguous" (the latter after a list of candidates
+    # on stderr, which we do not read).
+
+    for token, line in zip(tokens, out.splitlines()):
+
+        fields = line.split()
+
+        if len(fields) == 3 and fields[1] == 'commit':
+            result[token] = fields[0]
+
+    return result
+
+
+class History:
+
+    """ The commits of HEAD's history, by hash and by subject """
+
+    def __init__(self):
+
+        self.hashes = set()
+        self.by_subject = {}
+
+        for line in git('log', '--format=%H%x09%s', 'HEAD').splitlines():
+            full, subject = line.split('\t', 1)
+            self.hashes.add(full)
+            self.by_subject.setdefault(subject, []).append(full)
+
+
+class Finding:
+
+    def __init__(self, token, old, subject, candidates):
+        self.token = token              # as written in the document
+        self.old = old                  # the full hash it names
+        self.subject = subject
+        self.candidates = candidates    # commits of HEAD with that subject
+
+    @property
+    def new(self):
+        """ The replacement, written as long as the token was """
+        if len(self.candidates) != 1:
+            return None
+        return self.candidates[0][:len(self.token)]
+
+
+def scan(path, history):
+
+    """ The stale hashes of one file, in order of first appearance """
+
+    with open(path, encoding='utf-8') as f:
+        text = f.read()
+
+    tokens = list(dict.fromkeys(HASH_RE.findall(text)))
+    commits = resolve_commits(tokens)
+    findings = []
+
+    for token in tokens:
+
+        old = commits.get(token)
+
+        if not old or old in history.hashes:
+            continue
+
+        subject = git('show', '-s', '--format=%s', old).rstrip('\n')
+        candidates = history.by_subject.get(subject, [])
+        findings.append(Finding(token, old, subject, candidates))
+
+    return text, findings
+
+
+def report(path, findings):
+
+    """ Print what was found in a file; return the number left unresolved """
+
+    unresolved = 0
+
+    for f in findings:
+
+        if f.new:
+            print(f"{path}: {f.token} -> {f.new}  {f.subject}")
+            continue
+
+        unresolved += 1
+        why = 'no commit' if not f.candidates else (
+            f"{len(f.candidates)} commits"
+        )
+        print(f"{path}: {f.token} UNRESOLVED ({why} with this subject)"
+              f"  {f.subject}")
+
+    return unresolved
+
+
+def cmd_check(args):
+
+    history = History()
+    stale = 0
+
+    for path in args.files:
+        _, findings = scan(path, history)
+        report(path, findings)
+        stale += len(findings)
+
+    if not stale:
+        print("No stale hashes.")
+
+    return 1 if stale else 0
+
+
+def cmd_remap(args):
+
+    history = History()
+    unresolved = 0
+
+    for path in args.files:
+
+        text, findings = scan(path, history)
+        unresolved += report(path, findings)
+        table = { f.token: f.new for f in findings if f.new }
+
+        if not table:
+            continue
+
+        text = HASH_RE.sub(lambda m: table.get(m.group(0), m.group(0)), text)
+
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    return 1 if unresolved else 0
+
+
+def main():
+
+    parser = argparse.ArgumentParser(
+        prog='scripts/dev/claude/doc_hashes',
+        description="Keep the commit hashes cited by documents in step "
+                    "with the history of HEAD.",
+    )
+
+    sub = parser.add_subparsers(dest='cmd', required=True)
+
+    p = sub.add_parser(
+        'check',
+        help="list the cited hashes that are not in HEAD's history, with "
+             "what remap would do; exit 1 if there is any (changes nothing)",
+    )
+    p.add_argument('files', nargs='+')
+    p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser(
+        'remap',
+        help="replace each of them with the commit of HEAD's history that "
+             "has the same subject; exit 1 if any could not be resolved",
+    )
+    p.add_argument('files', nargs='+')
+    p.set_defaults(func=cmd_remap)
+
+    args = parser.parse_args()
+    sys.exit(args.func(args))
+
+
+if __name__ == '__main__':
+    main()
