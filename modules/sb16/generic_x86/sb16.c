@@ -12,6 +12,7 @@
 #include <tilck/kernel/irq.h>
 #include <tilck/kernel/fs/devfs.h>
 #include <tilck/kernel/fs/vfs.h>
+#include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/user.h>
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/timer.h>
@@ -110,7 +111,7 @@ sb16_install_irq_handler(void)
 }
 
 static ssize_t
-sb16_read(fs_handle h, char *user_buf, size_t size, offt *pos)
+sb16_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     return 0;
 }
@@ -171,7 +172,7 @@ do_start_play(u8 next_slot, u32 sz)
 }
 
 static ssize_t
-sb16_write(fs_handle h, char *user_buf, size_t size, offt *pos)
+sb16_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     bool must_sleep;
     u8 next_slot;
@@ -187,7 +188,7 @@ sb16_write(fs_handle h, char *user_buf, size_t size, offt *pos)
         return -EINVAL;
     }
 
-    const size_t sz = MIN(size, 32 * KB);
+    const size_t sz = MIN(c->left, 32 * KB);
 
     do {
 
@@ -231,8 +232,13 @@ sb16_write(fs_handle h, char *user_buf, size_t size, offt *pos)
     SB16_DBG("write(): using slot: %u\n", next_slot);
     dest_buf = sb16_info.buf + (next_slot << 15);
 
-    if (copy_from_user(dest_buf, user_buf, sz))
-        return -EFAULT;
+    /*
+     * A slot plays whole or not at all: if the copy stops short, the slot is
+     * not handed to the card, and the write moved nothing (the VFS returns
+     * the copy's error).
+     */
+    if (io_copy_from(c, dest_buf, sz) < sz)
+        return 0;
 
     if (sz < 32 * KB) {
 
@@ -412,14 +418,13 @@ create_sb16_device(int minor,
                    struct devfs_file_info *nfo)
 {
     static const struct file_ops static_ops_sb16 = {
-        .read = sb16_read,
-        .write = sb16_write,
+        .read_io = sb16_read,
+        .write_io = sb16_write,
         .ioctl = sb16_ioctl,
     };
 
     *type = VFS_CHAR_DEV;
     nfo->fops = &static_ops_sb16;
-    nfo->spec_flags = VFS_SPFL_NO_USER_COPY;
     return 0;
 }
 
