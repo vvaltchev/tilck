@@ -37,7 +37,7 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 
     pg_flags = PAGING_FL_US | PAGING_FL_SHARED;
 
-    if ((rh->fl_flags & O_RDWR) == O_RDWR)
+    if (um->prot & PROT_WRITE)
         pg_flags |= PAGING_FL_RW;
 
     while ((b = bintree_in_order_visit_next(&ctx))) {
