@@ -1409,25 +1409,16 @@ TEST_F(console_test, csi_pvt_alt_buffer_1049)
 /* =============================================================== */
 
 /*
- * __disable_preempt starts at 1 in test binaries (init_sched isn't called),
- * so tty_inbuf_write_elem's ASSERT on preemption trips when a CSI handler
- * sends reply bytes via tty_send_keyevent(block=true). The three reply-path
- * tests below flip preemption on briefly, then restore it so subsequent
- * tests' SetUp (which calls kmalloc under an ASSERT(!is_preemption_enabled))
- * continues to work.
+ * The terminal's replies go in the tty's input ring without blocking and
+ * without echo (tty_send_reply()). ECHO is turned off anyway, so that a
+ * regression that echoed them would not also change what the screen shows
+ * in the tests that only look at the input.
  */
 class console_test_reply_path : public console_test {
 public:
     void SetUp() override {
         console_test::SetUp();
-        force_enable_preemption();
-        /* Disable ECHO so response bytes don't write to the screen too. */
         t->c_term.c_lflag &= ~(tcflag_t)ECHO;
-    }
-
-    void TearDown() override {
-        disable_preemption();  /* restore count to 1 to mirror boot state */
-        console_test::TearDown();
     }
 };
 
@@ -1460,6 +1451,43 @@ TEST_F(console_test_reply_path, csi_da_c_reports_vt102)
     size_t n = drain_tty_input(buf, sizeof(buf) - 1);
     ASSERT_STREQ(buf, "\033[?6c");
     ASSERT_EQ(n, 5u);
+}
+
+TEST_F(console_test_reply_path, reply_is_never_echoed)
+{
+    t->c_term.c_lflag |= ECHO;           /* echo on, as in a shell */
+    console_write("AB\033[6nCD");
+
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |ABCD$               |
+      |                    |
+      |                    |
+      |                    |
+      |                    |
+      +--------------------+
+   )");
+
+    char buf[32] = {0};
+    drain_tty_input(buf, sizeof(buf) - 1);
+    ASSERT_STREQ(buf, "\033[1;3R");
+}
+
+TEST_F(console_test_reply_path, reply_is_dropped_when_input_is_full)
+{
+    struct ringbuf *const rb = &t->input_ringbuf;
+
+    /* Leave room for 5 bytes: the 6-byte reply does not fit */
+    while (ringbuf_get_elems(rb) < rb->max_elems - 5)
+        ASSERT_TRUE(ringbuf_write_elem1(rb, 'x'));
+
+    console_write("\033[6n");
+    ASSERT_EQ(ringbuf_get_elems(rb), rb->max_elems - 5);
+
+    /* With room for it, the whole reply goes in */
+    ringbuf_reset(rb);
+    console_write("\033[6n");
+    ASSERT_EQ(ringbuf_get_elems(rb), 6u);
 }
 
 /* =============================================================== */

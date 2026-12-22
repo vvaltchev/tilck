@@ -268,6 +268,43 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
            c == t->c_term.c_cc[VEOL2];
 }
 
+/*
+ * The terminal's reply to a query from a program (the cursor position, the
+ * device attributes): it goes in the input ring as if typed, but without the
+ * special controls and without echo. It comes from the escape parser, while
+ * drawing, so it never blocks: when the ring has no room for the whole reply,
+ * the reply is dropped.
+ */
+void tty_send_reply(struct tty *t, const char *buf, size_t len)
+{
+    struct ringbuf *const rb = &t->input_ringbuf;
+    const bool canon = !!(t->c_term.c_lflag & ICANON);
+    bool delim = false;
+
+    disable_preemption();
+    {
+        if (ringbuf_get_elems(rb) + len > rb->max_elems)
+            goto out;
+
+        for (size_t i = 0; i < len; i++) {
+
+            const u8 c = (u8)buf[i];
+            DEBUG_CHECKED_SUCCESS(ringbuf_write_elem1(rb, c));
+
+            if (canon && tty_is_line_delim_char(t, c)) {
+                t->end_line_delim_count++;
+                delim = true;
+            }
+        }
+
+        /* Wake up a reader as typing would: raw mode on any byte */
+        if (delim || !canon)
+            kcond_signal_one(&t->input_cond);
+    }
+out:
+    enable_preemption();
+}
+
 static void
 tty_keypress_handle_canon_mode(struct tty *t, u32 key, u8 c, bool block)
 {

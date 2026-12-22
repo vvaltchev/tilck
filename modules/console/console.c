@@ -340,13 +340,8 @@ tty_csi_n_handler(u32 *params,
         snprintk(dsr, sizeof(dsr), "\033[0n");
     }
 
-    if (dsr[0]) {
-
-        tty_reset_filter_ctx(ctx->t);
-
-        for (char *p = dsr; *p; p++)
-            tty_send_keyevent(t, make_key_event(0, *p, true), true);
-    }
+    if (dsr[0])
+        tty_send_reply(t, dsr, strlen(dsr));
 }
 
 static void
@@ -521,13 +516,8 @@ tty_csi_c_handler(u32 *params,
                   struct term_action *a,
                   struct twfilter_ctx *ctx)
 {
-    struct tty *const t = ctx->t;
     static const char buf[] = "\033[?6c"; /* meaning: I'm a VT102 */
-
-    tty_reset_filter_ctx(ctx->t);
-
-    for (const char *p = buf; *p; p++)
-        tty_send_keyevent(t, make_key_event(0, *p, true), true);
+    tty_send_reply(ctx->t, buf, sizeof(buf) - 1);
 }
 
 static void
