@@ -8,9 +8,11 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <unistd.h>
+#include <sched.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 
 #include "devshell.h"
 #include "test_common.h"
@@ -498,5 +500,102 @@ int cmd_pipe6(int argc, char **argv)
 
     close(pipefd[0]);
     close(pipefd[1]);
+    return 0;
+}
+
+#define PIPE7_WRITERS    4
+#define PIPE7_RECORDS   30
+#define PIPE7_REC_LEN   32
+
+static void pipe7_writer(int wfd, char letter)
+{
+    char hdr[2] = { letter, '#' };
+    char body[PIPE7_REC_LEN - 2];
+    struct iovec iov[4];
+    int rc;
+
+    memset(body, letter, sizeof(body));
+    iov[0] = (struct iovec) { .iov_base = hdr, .iov_len = 2 };
+    iov[1] = (struct iovec) { .iov_base = body, .iov_len = 10 };
+    iov[2] = (struct iovec) { .iov_base = body + 10, .iov_len = 10 };
+    iov[3] = (struct iovec) { .iov_base = body + 20, .iov_len = 10 };
+
+    for (int i = 0; i < PIPE7_RECORDS; i++) {
+
+        rc = writev(wfd, iov, 4);
+
+        if (rc != PIPE7_REC_LEN)
+            exit(1);
+
+        sched_yield();
+    }
+
+    exit(0);
+}
+
+/*
+ * writev() on a pipe, from several writers at once: the segments of each call
+ * arrive together, never with another writer's bytes between them. All the
+ * records fit in the pipe, so no call is ever cut short by a full pipe.
+ */
+int cmd_pipe7(int argc, char **argv)
+{
+    const int tot = PIPE7_WRITERS * PIPE7_RECORDS * PIPE7_REC_LEN;
+    int counts[PIPE7_WRITERS] = {0};
+    int rc, pipefd[2], wstatus;
+    char *buf;
+    int n = 0;
+
+    DEVSHELL_CMD_ASSERT(tot < 4096);
+    buf = malloc(tot + 1);
+    DEVSHELL_CMD_ASSERT(buf != NULL);
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int w = 0; w < PIPE7_WRITERS; w++) {
+
+        int pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid) {
+            close(pipefd[0]);
+            pipe7_writer(pipefd[1], (char)('A' + w));
+        }
+    }
+
+    close(pipefd[1]);
+
+    for (int w = 0; w < PIPE7_WRITERS; w++) {
+        rc = wait(&wstatus);
+        DEVSHELL_CMD_ASSERT(rc > 0);
+        DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && !WEXITSTATUS(wstatus));
+    }
+
+    while ((rc = read(pipefd[0], buf + n, tot + 1 - n)) > 0)
+        n += rc;
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(n == tot);
+
+    for (int r = 0; r < tot; r += PIPE7_REC_LEN) {
+
+        const char letter = buf[r];
+
+        DEVSHELL_CMD_ASSERT(letter >= 'A');
+        DEVSHELL_CMD_ASSERT(letter < 'A' + PIPE7_WRITERS);
+        DEVSHELL_CMD_ASSERT(buf[r + 1] == '#');
+
+        for (int i = 2; i < PIPE7_REC_LEN; i++)
+            DEVSHELL_CMD_ASSERT(buf[r + i] == letter);
+
+        counts[letter - 'A']++;
+    }
+
+    for (int w = 0; w < PIPE7_WRITERS; w++)
+        DEVSHELL_CMD_ASSERT(counts[w] == PIPE7_RECORDS);
+
+    close(pipefd[0]);
+    free(buf);
     return 0;
 }
