@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 11 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 12 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -2027,18 +2027,36 @@ made.
         allocates it in advance, and so must the reserved mode.</li>
 </ul>
 
-<h3>The obstacle: the allocator must count whole pages</h3>
+<h3>The allocator must count whole pages</h3>
 <p>
 Pages come from <code>kmalloc</code>, which also serves small objects. A total
 of free bytes guarantees nothing: the memory of a hundred pages scattered in
 small pieces cannot back one page. For the arithmetic to be a guarantee, the
-allocator has to know how many whole pages it can still hand out, and refuse
-to split one for a small allocation when that count would fall below the
-reserved number. Two ways: <code>kmalloc</code> keeps that count, or the
-pages of user memory, ramfs blocks and page tables come from a pool of their
-own, where a free page is always a whole page and the arithmetic is exact.
-This is the first question of the proposal, and the reason the panics of
-<span class="id">D-33</span> have had no simple fix.
+allocator has to know how many whole pages it can still hand out. This is the
+reason the panics of <span class="id">D-33</span> have had no simple fix.
+</p>
+<p>
+<span class="pill ok">decided</span> by the owner on 2026-12-21:
+</p>
+<ul>
+    <li><b>The minimum block of the main heaps becomes 4&nbsp;KB</b>, the page
+        size. Every free block is then a whole number of pages, and the count
+        is exact. Whatever serves small objects consumes those pages. Today
+        the minimum is 2048 bytes, and small objects already live in heaps of
+        their own, 32&nbsp;KB chunks taken from the main heaps.</li>
+    <li><b>Allocations between 2048 and 4095 bytes</b> are served by the big
+        heaps.</li>
+    <li><b>The reservation goes through kmalloc's own model.</b> A heap
+        already has two function pointers for allocating and releasing real
+        pages (<code>valloc_and_map</code>, <code>vfree_and_unmap</code>). The
+        kernel's heaps do not use them; the per-process heap that hands out
+        user virtual memory does.</li>
+</ul>
+<p>
+The owner's wider notes on memory management (replacing the small heaps with
+a slab allocator and a general-purpose one, arbitrary-sized allocations of
+user virtual memory) are kept in <code>docs/plans/memory-management-todo.md</code>,
+to be discussed after the I/O and filesystem work.
 </p>
 
 <h3>What it gives the rest of the design</h3>
