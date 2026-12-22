@@ -59,6 +59,7 @@ ramfs_append_new_block(struct ramfs_inode *inode, struct ramfs_block *block)
 
     ASSERT(success);
     inode->blocks_count++;
+    ramfs_show_new_block(inode, block);
 }
 
 static void

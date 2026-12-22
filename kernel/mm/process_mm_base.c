@@ -91,13 +91,15 @@ struct user_mapping *process_get_user_mapping(void *vaddrp)
 }
 
 /*
- * Populates the absent page at `vaddr` through the fault function of its
- * mapping, called as an ordinary function, as the page fault handler would
- * for an access by the user. Only a file mapping can do that, and only for an
- * access the mapping allows. Returns true if the page is there now.
+ * Makes the page at `vaddr` usable for the access through the fault function
+ * of its mapping, called as an ordinary function, as the page fault handler
+ * would for an access by the user: it populates the page if it is absent, or,
+ * if it is `present` and read-only, makes it writable for a write if the file
+ * can. Only a file mapping can do that, and only for an access the mapping
+ * allows. Returns true if the page is usable now.
  */
 static bool
-user_populate_page(ulong vaddr, bool write)
+user_populate_page(ulong vaddr, bool present, bool write)
 {
     struct user_mapping *um;
     bool ok = false;
@@ -107,7 +109,7 @@ user_populate_page(ulong vaddr, bool write)
         um = process_get_user_mapping(TO_PTR(vaddr));
 
         if (um && um->h && ((um->prot & PROT_WRITE) || !write))
-            ok = vfs_handle_fault(um, TO_PTR(vaddr), false, write);
+            ok = vfs_handle_fault(um, TO_PTR(vaddr), present, write);
     }
     enable_preemption();
     return ok;
@@ -120,12 +122,14 @@ user_populate_page(ulong vaddr, bool write)
  * the transfer before anything has changed and the copy itself never needs to
  * enter a file system: a user copy never does (see handle_fault()).
  *
- * Each page must be present and usable for the access, or an absent page of a
- * file mapping, which is populated here. Anything else is -EFAULT. A present
- * read-only page fails a write here as the copy would fail it, but a
- * copy-on-write page is fine: the fault handler copies it during the copy,
- * and only if the copy reaches it. The common case, a present page, costs one
- * page-table lookup and no mapping lookup.
+ * Each page must be present and usable for the access, or a page of a file
+ * mapping that the fault function of the file makes usable here: an absent
+ * page, which it populates, or, for a write, a page there read-only, as a
+ * file may show a page until its first write. Anything else is -EFAULT: any
+ * other present read-only page fails a write here as the copy would fail it.
+ * A copy-on-write page is fine: the fault handler copies it during the copy,
+ * and only if the copy reaches it. The common case, a present page usable for
+ * the access, costs one page-table lookup and no mapping lookup.
  */
 int user_prepare_range(void *vaddrp, size_t len, bool write)
 {
@@ -143,15 +147,10 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
         if (state == PAGE_STATE_RW || state == PAGE_STATE_COW)
             continue;
 
-        if (state == PAGE_STATE_RO) {
-
-            if (write)
-                return -EFAULT;
-
+        if (state == PAGE_STATE_RO && !write)
             continue;
-        }
 
-        if (!user_populate_page(va, write))
+        if (!user_populate_page(va, state == PAGE_STATE_RO, write))
             return -EFAULT;
     }
 
