@@ -24,6 +24,12 @@
         int snprintk(char *buf, size_t size, const char *fmt, ...);
         void printk_flush_ringbuf(void);
 
+        ATTR_PRINTF_LIKE(1)
+        void tty_printk(const char *fmt, ...);
+
+        struct tty;
+        struct tty *printk_get_tty(void);
+
     #else
 
         /* Legacy bootloader's basic_printk doesn't have `flags` */

@@ -17,6 +17,7 @@
 #include <tilck/kernel/worker_thread.h>
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/test/tty_test.h>
 
 #include <tilck/mods/console.h>
@@ -366,6 +367,16 @@ struct tty *get_serial_tty(int n)
     return ttys[TTYS0_MINOR + n];
 }
 
+/*
+ * The tty's write path: `color` is the color of the text before any escape
+ * sequence in it changes the tty's color.
+ */
+static void
+tty_write_text(struct tty *t, const char *buf, size_t size, u8 color)
+{
+    t->tintf->write(t->tstate, buf, size, color);
+}
+
 ssize_t
 tty_write_int(struct tty *t,
               struct devfs_handle *h,
@@ -373,8 +384,19 @@ tty_write_int(struct tty *t,
               size_t size)
 {
     size = MIN(size, MAX_TERM_WRITE_LEN);
-    t->tintf->write(t->tstate, buf, size, t->curr_color);
+    tty_write_text(t, buf, size, t->curr_color);
     return (ssize_t) size;
+}
+
+void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color)
+{
+    /* Like a program's write: from a task that can sleep, on a real tty */
+    ASSERT(!in_irq());
+    ASSERT(is_preemption_enabled());
+    ASSERT(t != NULL);
+    ASSERT(size <= MAX_TERM_WRITE_LEN);
+
+    tty_write_text(t, buf, size, color);
 }
 
 ssize_t tty_curr_proc_write(const char *buf, size_t size)

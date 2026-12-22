@@ -164,6 +164,18 @@ printk_write_early_ringbuf_to_trace_printk(void)
     }
 }
 
+/*
+ * The tty the kernel's messages go to, once the ttys exist: the current one,
+ * or the calling process's one when KRN_PRINTK_ON_CURR_TTY is off.
+ */
+struct tty *printk_get_tty(void)
+{
+    if (KRN_PRINTK_ON_CURR_TTY || !get_curr_process_tty())
+        return get_curr_tty();
+
+    return get_curr_process_tty();
+}
+
 static void
 printk_direct_flush(const char *buf, size_t size, u8 color)
 {
@@ -355,24 +367,19 @@ vsnprintk_with_truc_suffix(char *buf, u32 bufsz, const char *fmt, va_list args)
     return written;
 }
 
-static void
-__tilck_vprintk(char *prefixbuf,
-                char *buf,
-                u32 bufsz,
-                u32 flags,
-                const char *fmt,
-                va_list args)
+/*
+ * Consumes the control sequence at the beginning of `*fmt`, if any, and tells
+ * whether the message wants the "[ t.ttt] " prefix at the start of its line.
+ */
+static bool
+printk_wants_prefix(const char **fmt, u32 flags)
 {
-    struct ringbuf_stat old;
-    bool has_newline = false;
-    int written, prefix_sz = 0;
-    const bool panic = in_panic();
-    bool prefix = !panic;
+    bool prefix = true;
 
-    if (fmt[0] == PRINTK_CTRL_CHAR) {
+    if ((*fmt)[0] == PRINTK_CTRL_CHAR) {
 
-        char cmd = fmt[1];
-        fmt += 4;
+        char cmd = (*fmt)[1];
+        *fmt += 4;
 
         if (NO_PREFIX[0]) {
 
@@ -386,6 +393,36 @@ __tilck_vprintk(char *prefixbuf,
     if (flags & PRINTK_FL_NO_PREFIX)
         prefix = false;
 
+    return prefix;
+}
+
+static int
+printk_make_prefix(char *prefixbuf, bool low_stack)
+{
+    const u64 systime = get_sys_time();
+
+    return snprintk(
+        prefixbuf, PRINTK_PREFIXBUF_SZ, "[%5u.%03u] %s",
+        (u32)(systime / TS_SCALE),
+        (u32)((systime % TS_SCALE) / (TS_SCALE / 1000)),
+        low_stack ? "[LOWSS] " : ""
+    );
+}
+
+static void
+__tilck_vprintk(char *prefixbuf,
+                char *buf,
+                u32 bufsz,
+                u32 flags,
+                const char *fmt,
+                va_list args)
+{
+    struct ringbuf_stat old;
+    bool has_newline = false;
+    int written, prefix_sz = 0;
+    const bool panic = in_panic();
+    const bool prefix = printk_wants_prefix(&fmt, flags) && !panic;
+
     written = vsnprintk_with_truc_suffix(buf, bufsz, fmt, args);
 
     for (int i = 0; i < written; i++) {
@@ -397,21 +434,8 @@ __tilck_vprintk(char *prefixbuf,
 
     old = try_set_first_printk_on_stack(has_newline);
 
-    if (prefix && old.newline) {
-
-        const u64 systime = get_sys_time();
-
-        prefix_sz = snprintk(
-            prefixbuf, PRINTK_PREFIXBUF_SZ, "[%5u.%03u] %s",
-            (u32)(systime / TS_SCALE),
-            (u32)((systime % TS_SCALE) / (TS_SCALE / 1000)),
-            bufsz < PRINTK_BUF_SZ ? "[LOWSS] " : ""
-        );
-
-    } else {
-
-        prefix = false;
-    }
+    if (prefix && old.newline)
+        prefix_sz = printk_make_prefix(prefixbuf, bufsz < PRINTK_BUF_SZ);
 
 
     if (!term_is_initialized()) {
@@ -504,4 +528,35 @@ void printk(const char *fmt, ...)
     va_start(args, fmt);
     vprintk(fmt, args);
     va_end(args);
+}
+
+/*
+ * A kernel message written through the tty, as a program writes: the tty
+ * interprets its escape sequences, which change the tty's state as a
+ * program's would. Only for tasks that can sleep, once the ttys exist:
+ * tty_write_kmsg() asserts that.
+ *
+ * During the shutdown it writes on one tty, unlike printk(): it is a tty
+ * writer like a program, not the last-resort channel.
+ */
+void tty_printk(const char *fmt, ...)
+{
+    char buf[PRINTK_PREFIXBUF_SZ + PRINTK_BUF_SZ];
+    int prefix_sz = 0, written;
+    va_list args;
+
+    if (printk_wants_prefix(&fmt, PRINTK_FL_DEFAULT))
+        prefix_sz = printk_make_prefix(buf, false);
+
+    va_start(args, fmt);
+    written =
+        vsnprintk_with_truc_suffix(buf + prefix_sz, PRINTK_BUF_SZ, fmt, args);
+    va_end(args);
+
+    trace_printk_raw(1, buf + prefix_sz, (size_t) written);
+
+    tty_write_kmsg(printk_get_tty(),
+                   buf,
+                   (size_t)(prefix_sz + written),
+                   PRINTK_COLOR);
 }
