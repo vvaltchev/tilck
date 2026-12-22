@@ -17,6 +17,7 @@
 #include <tilck/kernel/process_int.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/term.h>
+#include <tilck/kernel/tty.h>
 
 char zero_page[PAGE_SIZE] ALIGNED_AT(PAGE_SIZE);
 
@@ -36,18 +37,6 @@ const ulong init_st_end   = (ulong)&kernel_initial_stack + KERNEL_STACK_SIZE;
 #endif
 
 #ifdef KRN_SHOW_LOGO
-static void print_banner_line(const char *s)
-{
-    term_write("\033(0", 3, 0);
-
-    for (const char *p = s; *p; p++) {
-        term_write(p, 1, COLOR_GREEN);
-    }
-
-    term_write("\033(B", 3, COLOR_GREEN);
-    term_write("\n", 1, COLOR_GREEN);
-}
-
 static void
 show_tilck_logo(void)
 {
@@ -64,17 +53,23 @@ show_tilck_logo(void)
     };
 
     struct term_params tparams;
+    char buf[256];
+    int len;
 
     process_term_read_info(&tparams);
     const u32 cols = tparams.cols;
     const u32 padding = (u32)(cols / 2 - strlen(banner[1]) / 2);
 
+    /*
+     * Drawn with the DEC Special Graphics characters, so through the tty, but
+     * not a kernel message: no prefix and no trace event, so not tty_printk().
+     */
     for (int i = 0; i < ARRAY_SIZE(banner); i++) {
 
-        for (u32 j = 0; j < padding; j++)
-            term_write(" ", 1, COLOR_GREEN);
+        len = snprintk(buf, sizeof(buf), "%*s\033(0%s\033(B\n",
+                       (int)padding, "", banner[i]);
 
-        print_banner_line(banner[i]);
+        tty_write_kmsg(printk_get_tty(), buf, (size_t)len, COLOR_GREEN);
     }
 }
 #endif
@@ -88,11 +83,11 @@ show_system_info(void)
         (int)((u64)MIN_GRANULARITY_TICKS * 1000 / KRN_TIMER_HZ);
     const char *in_hyp_str = in_hypervisor() ? "yes" : "no";
 
-    printk("\e[32mtimer_hz: \e[m\e[1m%i\e[m\e[32m"
-           "; sched_lat: \e[m\e[1m%i\e[m\e[32m ms"
-           "; min_gran: \e[m\e[1m%i\e[m\e[32m ms"
-           "; hypervisor: \e[m\e[1m%s\e[m\n",
-           KRN_TIMER_HZ, latency_ms, min_gran_ms, in_hyp_str);
+    tty_printk("\e[32mtimer_hz: \e[m\e[1m%i\e[m\e[32m"
+               "; sched_lat: \e[m\e[1m%i\e[m\e[32m ms"
+               "; min_gran: \e[m\e[1m%i\e[m\e[32m ms"
+               "; hypervisor: \e[m\e[1m%s\e[m\n",
+               KRN_TIMER_HZ, latency_ms, min_gran_ms, in_hyp_str);
 }
 
 #ifdef __riscv64
@@ -144,23 +139,23 @@ show_hello_message(void)
     struct commit_hash_and_date comm;
     extract_commit_hash_and_date(&tilck_build_info, &comm);
 
-    printk("\e[32mHello from Tilck \e[m\e[1m%d.%d.%d\e[m\e[32m, "
-           "commit: \e[m\e[1m%s\e[m\e[32m (%s)\e[m\n",
-           VER_MAJOR, VER_MINOR, VER_PATCH,
-           comm.hash,
-           comm.dirty
-             ? "dirty"
-             : comm.tags[0]
-                ? comm.tags
-                : "untagged");
+    tty_printk("\e[32mHello from Tilck \e[m\e[1m%d.%d.%d\e[m\e[32m, "
+               "commit: \e[m\e[1m%s\e[m\e[32m (%s)\e[m\n",
+               VER_MAJOR, VER_MINOR, VER_PATCH,
+               comm.hash,
+               comm.dirty
+                 ? "dirty"
+                 : comm.tags[0]
+                    ? comm.tags
+                    : "untagged");
 
-    printk("\e[32mBuild type: \e[m\e[1m%s\e[m\e[32m, "
-           "compiler: \e[m\e[1m%s %d.%d.%d\e[m\n",
-           BUILDTYPE_STR,
-           COMPILER_NAME,
-           COMPILER_MAJOR,
-           COMPILER_MINOR,
-           COMPILER_PATCHLEVEL);
+    tty_printk("\e[32mBuild type: \e[m\e[1m%s\e[m\e[32m, "
+               "compiler: \e[m\e[1m%s %d.%d.%d\e[m\n",
+               BUILDTYPE_STR,
+               COMPILER_NAME,
+               COMPILER_MAJOR,
+               COMPILER_MINOR,
+               COMPILER_PATCHLEVEL);
 
     show_system_info();
 
