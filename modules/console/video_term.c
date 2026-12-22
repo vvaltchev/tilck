@@ -10,7 +10,6 @@
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/term_aux.h>
-#include <tilck/kernel/safe_ringbuf.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/sched.h>
@@ -540,7 +539,7 @@ dispose_term(term *_t)
     struct vterm *const t = _t;
     ASSERT(t != &first_instance);
 
-    dispose_term_rb_data(&t->rb_data);
+    kmutex_destroy(&t->write_lock);
 
     if (t->buffer) {
         kfree_array_obj(t->buffer, u16, t->total_buffer_rows * t->cols);
@@ -644,10 +643,7 @@ init_vterm(term *_t,
     t->start_scroll_region = &t->main_scroll_region_start;
     t->end_scroll_region = &t->main_scroll_region_end;
 
-    init_term_rb_data(&t->rb_data,
-                      ARRAY_SIZE(t->actions_buf),
-                      sizeof(struct term_action),
-                      t->actions_buf);
+    kmutex_init(&t->write_lock, 0);
 
     if (!in_panic() && intf) {
 

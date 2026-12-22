@@ -19,9 +19,12 @@ extern "C" {
     #include <tilck/kernel/term.h>
     #include <tilck/kernel/tty_struct.h>
     #include <tilck/kernel/test/tty_test.h>
+    #include <tilck/kernel/term_aux.h>
     #include <tilck/kernel/ringbuf.h>
     #include <tilck/kernel/sched.h>
+    #include <tilck/kernel/hal.h>
     #include <tilck/common/color_defs.h>
+    #include <tilck/common/printk.h>
 
     /*
      * Declared in the internal header kernel/tty/tty_int.h — we can't
@@ -252,6 +255,12 @@ public:
                               TEST_TERM_ROWS,
                               TEST_TERM_COLS,
                               history_rows());
+
+        /* What init_console() does next, with the interrupts disabled */
+        disable_interrupts_forced();
+        printk_flush_ringbuf();
+        enable_interrupts_forced();
+
         suppress_printk = false;
         t = allocate_and_init_tty(1, false, 0);
         ASSERT_NE(t, nullptr);
@@ -271,9 +280,16 @@ public:
         console_write(buf, strlen(buf));
     }
 
-    /* What printk() does: a raw write, without the tty's escape parser */
+    /*
+     * What printk() does: a raw write, without the tty's escape parser, while
+     * holding the drawing bit with the preemption disabled.
+     */
     void console_write_raw(const char *buf, u8 color = DEFAULT_COLOR16) {
+
+        ASSERT_FALSE(is_preemption_enabled());
+        ASSERT_FALSE(printk_begin_drawing());
         t->tintf->write_raw(t->tstate, buf, strlen(buf), color);
+        printk_end_drawing();
     }
 
     /* Writes the lines "row00", "row01", ... each one ending with CR LF */
@@ -2459,4 +2475,99 @@ TEST_F(console_test_short_history, raw_write_moves_a_view_whose_rows_are_reused)
       |$                   |
       +--------------------+
    )");
+}
+
+/* =============================================================== */
+/* Draw units: a write from a task that can sleep                   */
+/* =============================================================== */
+
+TEST(term_units, a_unit_ends_at_a_newline_or_at_the_limit)
+{
+    const char text[] = "abc\ndef";
+    char long_line[100];
+
+    memset(long_line, 'x', sizeof(long_line));
+
+    ASSERT_EQ(term_unit_len(text, 7, 80), 4u);          /* "abc\n" */
+    ASSERT_EQ(term_unit_len(text + 4, 3, 80), 3u);      /* "def" */
+    ASSERT_EQ(term_unit_len("\n\n", 2, 80), 1u);
+    ASSERT_EQ(term_unit_len(long_line, 100, 80), 80u);
+    ASSERT_EQ(term_unit_len(long_line, 100, 64), 64u);
+    ASSERT_EQ(term_unit_len(text, 7, 2), 2u);            /* before "\n" */
+}
+
+/*
+ * The test binary runs with the preemption disabled, which is the context of
+ * a caller that cannot sleep: there, a write is one unit. These tests enable
+ * it around a write, as for a task in write().
+ */
+class console_test_units : public console_test {
+public:
+
+    void sleepable_write(const char *buf, size_t len) {
+        force_enable_preemption();
+        console_write(buf, len);
+        disable_preemption();
+    }
+
+    int units_of(const char *buf, size_t len, bool can_sleep) {
+
+        const int before = printk_end_drawing_calls;
+
+        if (can_sleep)
+            sleepable_write(buf, len);
+        else
+            console_write(buf, len);
+
+        return printk_end_drawing_calls - before;
+    }
+};
+
+TEST_F(console_test_units, a_write_is_drawn_unit_by_unit)
+{
+    char buf[170];
+
+    memset(buf, 'x', sizeof(buf));
+    ASSERT_EQ(units_of(buf, 170, true), 3);          /* 80 + 80 + 10 */
+
+    console_write("\033[2J\033[H");
+    ASSERT_EQ(units_of("ab\ncd\nef", 8, true), 3);   /* "ab\n" "cd\n" "ef" */
+    ASSERT_EQ(units_of("ab\n", 3, true), 1);
+}
+
+TEST_F(console_test_units, a_write_that_cannot_sleep_is_one_unit)
+{
+    char buf[170];
+
+    memset(buf, 'x', sizeof(buf));
+    ASSERT_EQ(units_of(buf, 170, false), 1);
+    ASSERT_EQ(units_of("ab\ncd\nef", 8, false), 1);
+}
+
+TEST_F(console_test_units, an_escape_sequence_split_across_two_units)
+{
+    char buf[90];
+
+    /* 79 cells, then "ESC [ 3 1 m X": the unit limit falls after the ESC */
+    memset(buf, 'a', 79);
+    memcpy(buf + 79, "\033[31mX", 6);
+    ASSERT_EQ(units_of(buf, 85, true), 2);
+
+    check_color_at(3, 19, make_color(COLOR_RED, COLOR_BLACK));
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[3][19]), 'X');
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[3][18]), 'a');
+}
+
+TEST_F(console_test_units, the_color_carries_over_to_the_next_unit)
+{
+    char buf[100];
+
+    /* Red set in the first unit; 75 cells in it, 20 in the second one */
+    memcpy(buf, "\033[31m", 5);
+    memset(buf + 5, 'r', 95);
+    ASSERT_EQ(units_of(buf, 100, true), 2);
+
+    check_color_at(0, 0, make_color(COLOR_RED, COLOR_BLACK));
+    check_color_at(4, 14, make_color(COLOR_RED, COLOR_BLACK));
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[4][14]), 'r');
 }

@@ -2,99 +2,68 @@
 
 #pragma once
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/printk.h>
 #include <tilck/kernel/term.h>
-#include <tilck/kernel/safe_ringbuf.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
 
-struct term_action;
-
-struct term_rb_data {
-    struct kmutex lock;
-    struct safe_ringbuf rb;
-};
-
-typedef void (*exec_action_func)(term *, struct term_action *);
-
-void
-init_term_rb_data(struct term_rb_data *d,
-                  u16 max_elems,
-                  u16 elem_size,
-                  void *buf);
-
-void
-dispose_term_rb_data(struct term_rb_data *d);
-
-void
-term_handle_full_ringbuf(term *t,
-                         struct term_rb_data *rb_data,
-                         struct term_action *a,
-                         bool *was_empty,
-                         exec_action_func exec);
-
 /*
- * C "template" function used to allow code sharing between video term and
- * serial term. The idea is simple: do NOT treat this as a function, but as
- * a macro to put in your term_execute_or_enqueue_action() function. This way,
- * all this code will be inlined in just one place per term implementation.
- * See video_term's term_execute_or_enqueue_action() implementation.
+ * Draw units, shared by the terminals.
+ *
+ * A terminal changes only inside a unit: a short stretch with the preemption
+ * disabled, so nobody waits to start one and nobody else draws until it ends.
+ * Interrupts stay enabled: only printk() may arrive inside a unit (from an
+ * interrupt handler, or from code called while drawing), and it finds the
+ * drawing bit set and appends its text to its ring, which the unit draws
+ * before it ends. Any other terminal operation nested in a unit is a bug.
+ * Under panic, everything draws directly.
  */
 
-static ALWAYS_INLINE void
-term_exec_everything(term *t, struct term_rb_data *d, exec_action_func exec)
+static ALWAYS_INLINE void term_unit_begin(void)
 {
-    long a[2];
-    ASSERT(d->rb.elem_size <= sizeof(a));
-
-    while (safe_ringbuf_read_elem(&d->rb, a))
-        exec(t, (struct term_action *) a);
-}
-
-static ALWAYS_INLINE void
-term_execute_or_enqueue_action_template(term *t,
-                                        struct term_rb_data *rb_data,
-                                        struct term_action *a,
-                                        exec_action_func exec)
-{
-    bool was_empty;
-
     disable_preemption();
-    if (UNLIKELY(!safe_ringbuf_write_elem(&rb_data->rb, a, &was_empty))) {
 
-        enable_preemption_nosched();
-
-        term_handle_full_ringbuf(t,
-                                 rb_data,
-                                 a,
-                                 &was_empty,
-                                 exec);
-
-        /* NOTE: do not return */
-    } else {
-
-        enable_preemption_nosched();
-    }
-
-    if (!was_empty) {
-
-        /*
-         * OK, no matter if we went through term_handle_full_ringbuf() or not,
-         * at the moment we enqueued our action the ringbuf was not empty,
-         * therefore we won't try to execute the actions. That will happen in
-         * the only task that found the ringbuf empty.
-         */
-        return;
-    }
-
-    if (UNLIKELY(in_panic()) || !is_preemption_enabled()) {
-        /* We don't need to grab the lock, as the preemption is disabled! */
-        return term_exec_everything(t, rb_data, exec);
-    }
-
-    /* Don't disable the preemption, just grab term's lock */
-    kmutex_lock(&rb_data->lock);
-    {
-        term_exec_everything(t, rb_data, exec);
-    }
-    kmutex_unlock(&rb_data->lock);
+    if (LIKELY(!in_panic()))
+        VERIFY(!printk_begin_drawing());
 }
+
+static ALWAYS_INLINE void term_unit_end(void)
+{
+    if (LIKELY(!in_panic()))
+        printk_end_drawing();
+
+    enable_preemption();
+}
+
+/*
+ * The length of the next unit of a write: up to and including a newline, and
+ * no more than `unit_max` bytes.
+ */
+static inline size_t
+term_unit_len(const char *buf, size_t len, size_t unit_max)
+{
+    const size_t n = MIN(len, unit_max);
+
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i] == '\n')
+            return i + 1;
+    }
+
+    return n;
+}
+
+/*
+ * Draws one unit of a write. `color` carries the color from one unit to the
+ * next; `last` tells the last unit of the write, which updates the cursor.
+ */
+typedef void
+(*term_draw_func)(term *t, const char *buf, size_t len, u8 *color, bool last);
+
+void
+term_write_in_units(term *t,
+                    struct kmutex *write_lock,
+                    size_t unit_max,
+                    term_draw_func draw,
+                    const char *buf,
+                    size_t len,
+                    u8 color);

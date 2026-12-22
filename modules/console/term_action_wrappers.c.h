@@ -26,15 +26,11 @@ struct actions_table_item {
 
 static const struct actions_table_item actions_table[] = {
     [a_none]                 = ENTRY(none, 0),
-    [a_write]                = ENTRY(write, 3),
     [a_direct_write]         = ENTRY(direct_write, 3),
     [a_del_generic]          = ENTRY(del, 2),
-    [a_scroll]               = ENTRY(scroll, 2),
     [a_move_cur]             = ENTRY(move_cur, 4),
     [a_move_cur_rel]         = ENTRY(move_cur_rel, 4),
     [a_reset]                = ENTRY(reset, 0),
-    [a_pause_output]         = ENTRY(pause_output, 0),
-    [a_restart_output]       = ENTRY(restart_output, 0),
     [a_enable_cursor]        = ENTRY(enable_cursor, 1),
     [a_non_buf_scroll]       = ENTRY(non_buf_scroll, 2),
     [a_use_alt_buffer]       = ENTRY(use_alt_buffer, 1),
@@ -44,7 +40,6 @@ static const struct actions_table_item actions_table[] = {
     [a_insert_blank_chars]   = ENTRY(ins_blank_chars, 1),
     [a_simple_del_chars]     = ENTRY(del_chars_in_line, 1),
     [a_simple_erase_chars]   = ENTRY(erase_chars_in_line, 1),
-    [a_raw_write]            = ENTRY(raw_write, 3),
 };
 
 #undef ENTRY
@@ -76,82 +71,96 @@ static void term_execute_action(struct vterm *t, struct term_action *a)
     }
 }
 
+/* -------------------- term interface: draw units ----------------------- */
+
+/*
+ * The longest unit of a write. A write is drawn with the preemption disabled
+ * one unit at a time: a line of the screen at most.
+ */
+#define VTERM_UNIT_MAX                                   80
+
 static void
-term_execute_or_enqueue_action(struct vterm *t, struct term_action *a)
+vterm_draw_text(term *t, const char *buf, size_t len, u8 *color, bool last)
 {
-    term_execute_or_enqueue_action_template(t,
-                                            &t->rb_data,
-                                            a,
-                                            (void *)&term_execute_action);
+    term_draw_text(t, buf, (u32)len, color, last);
 }
 
 static void
-vterm_write(term *t, const char *buf, size_t len, u8 color)
+vterm_write(term *_t, const char *buf, size_t len, u8 color)
 {
-    struct term_action a;
+    struct vterm *const t = _t;
+
     ASSERT(len < MB);
 
-    if (in_panic()) {
-        term_action_write(t, buf, (u32)len, color);
-        return;
-    }
-
-    term_make_action_write(&a, buf, (u32)len, color);
-    term_execute_or_enqueue_action(t, &a);
+    term_write_in_units(t,
+                        &t->write_lock,
+                        VTERM_UNIT_MAX,
+                        &vterm_draw_text,
+                        buf,
+                        len,
+                        color);
 }
 
+/*
+ * printk()'s entry: no unit of its own, as printk() holds the drawing bit
+ * with the preemption disabled. Under panic, the caller holds nothing.
+ */
 static void
 vterm_write_raw(term *_t, const char *buf, size_t len, u8 color)
 {
     struct vterm *const t = _t;
-    struct term_action a;
 
     ASSERT(len < MB);
+    ASSERT(in_panic() || !is_preemption_enabled());
 
     if (in_panic()) {
 
         /* The panic is the only writer that brings the view to the bottom */
         if (!ts_is_at_bottom(t))
             term_int_scroll_down(t, t->max_scroll - t->scroll);
-
-        term_action_raw_write(t, buf, (u32)len, color);
-        return;
     }
 
-    term_make_action_raw_write(&a, buf, len, color);
-    term_execute_or_enqueue_action(t, &a);
+    term_action_raw_write(t, buf, (u32)len, color);
 }
 
 static void
 vterm_scroll_up(term *t, u32 rows)
 {
-    struct term_action a;
-    term_make_action_scroll(&a, term_scroll_up, rows);
-    term_execute_or_enqueue_action(t, &a);
+    term_unit_begin();
+    {
+        term_int_scroll_up(t, rows);
+    }
+    term_unit_end();
 }
 
 static void
 vterm_scroll_down(term *t, u32 rows)
 {
-    struct term_action a;
-    term_make_action_scroll(&a, term_scroll_down, rows);
-    term_execute_or_enqueue_action(t, &a);
+    term_unit_begin();
+    {
+        term_int_scroll_down(t, rows);
+    }
+    term_unit_end();
 }
 
 static void
 vterm_pause_output(term *t)
 {
-    struct term_action a;
-    term_make_action_pause_output(&a);
-    term_execute_or_enqueue_action(t, &a);
+    term_unit_begin();
+    {
+        term_action_pause_output(t);
+    }
+    term_unit_end();
 }
 
 static void
 vterm_restart_output(term *t)
 {
-    struct term_action a;
-    term_make_action_restart_output(&a);
-    term_execute_or_enqueue_action(t, &a);
+    term_unit_begin();
+    {
+        term_action_restart_output(t);
+    }
+    term_unit_end();
 }
 
 /* ---------------- term non-action interface funcs --------------------- */

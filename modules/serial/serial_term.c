@@ -5,26 +5,22 @@
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/term_aux.h>
 #include <tilck/kernel/kmalloc.h>
-#include <tilck/kernel/safe_ringbuf.h>
 #include <tilck/kernel/sync.h>
 
 #include <tilck/mods/serial.h>
 
-struct term_action {
-
-    /* Only one action is supported: write */
-    const char *buf;
-    size_t len;
-};
-
-STATIC_ASSERT(sizeof(struct term_action) == (2 * sizeof(ulong)));
+/*
+ * The longest unit of a write. A write is drawn with the preemption disabled
+ * one unit at a time, and at 115200 baud a character takes about 87 us: 64
+ * of them take about 5.6 ms.
+ */
+#define STERM_UNIT_MAX                                   64
 
 struct sterm {
 
     bool initialized;
     u16 serial_port_fwd;
-    struct term_rb_data rb_data;
-    struct term_action actions_buf[32];
+    struct kmutex write_lock;  /* held by a write for all its units */
 };
 
 static struct sterm first_instance;
@@ -53,7 +49,7 @@ sterm_get_params(term *_t, struct term_params *out)
 }
 
 static void
-sterm_action_write(term *_t, const char *buf, size_t len)
+sterm_draw(term *_t, const char *buf, size_t len, u8 *color, bool last)
 {
     struct sterm *const t = _t;
 
@@ -66,32 +62,30 @@ sterm_action_write(term *_t, const char *buf, size_t len)
     }
 }
 
-static ALWAYS_INLINE void
-sterm_execute_action(term *t, struct term_action *a)
-{
-    sterm_action_write(t, a->buf, a->len);
-}
-
-static void
-serial_term_execute_or_enqueue_action(struct sterm *t, struct term_action *a)
-{
-    term_execute_or_enqueue_action_template(t,
-                                            &t->rb_data,
-                                            a,
-                                            &sterm_execute_action);
-}
-
 static void
 sterm_write(term *_t, const char *buf, size_t len, u8 color)
 {
     struct sterm *const t = _t;
 
-    struct term_action a = {
-        .buf = buf,
-        .len = len,
-    };
+    term_write_in_units(t,
+                        &t->write_lock,
+                        STERM_UNIT_MAX,
+                        &sterm_draw,
+                        buf,
+                        len,
+                        color);
+}
 
-    serial_term_execute_or_enqueue_action(t, &a);
+/*
+ * printk()'s entry: no unit of its own, as printk() holds the drawing bit
+ * with the preemption disabled. Under panic, the caller holds nothing.
+ * The serial term has no filter: its text is always raw.
+ */
+static void
+sterm_write_raw(term *t, const char *buf, size_t len, u8 color)
+{
+    ASSERT(in_panic() || !is_preemption_enabled());
+    sterm_draw(t, buf, len, &color, true);
 }
 
 static term *sterm_get_first_inst(void)
@@ -117,7 +111,7 @@ static void
 dispose_sterm(term *_t)
 {
     struct sterm *const t = _t;
-    dispose_term_rb_data(&t->rb_data);
+    kmutex_destroy(&t->write_lock);
 }
 
 static int
@@ -127,10 +121,7 @@ sterm_init(term *_t, u16 serial_port_fwd)
 
     t->serial_port_fwd = serial_port_fwd;
 
-    init_term_rb_data(&t->rb_data,
-                      ARRAY_SIZE(t->actions_buf),
-                      sizeof(struct term_action),
-                      t->actions_buf);
+    kmutex_init(&t->write_lock, 0);
 
     t->initialized = true;
     return 0;
@@ -148,7 +139,7 @@ static const struct term_interface intf = {
     .get_params = sterm_get_params,
 
     .write = sterm_write,
-    .write_raw = sterm_write,   /* no filter and no view: always raw */
+    .write_raw = sterm_write_raw,
     .scroll_up = (void*)sterm_ignored,
     .scroll_down = (void*)sterm_ignored,
     .pause_output = (void*)sterm_ignored,

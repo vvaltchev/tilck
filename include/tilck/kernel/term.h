@@ -67,6 +67,10 @@ struct term_interface {
      * is interpreted, and '\n' starts a new line at column 0. It never moves
      * the view: when the user has scrolled back, the text goes only into the
      * buffer, at the live position. Only the panic brings the view back.
+     *
+     * It is printk()'s entry and runs no draw unit of its own: the caller
+     * holds printk()'s drawing bit with the preemption disabled, or the
+     * kernel is in panic.
      */
     void (*write_raw)(term *t, const char *buf, size_t len, u8 color);
 

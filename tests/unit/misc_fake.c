@@ -69,6 +69,16 @@ void __wrap_tilck_vprintk(u32 flags, const char *fmt, va_list args)
     vprintf(fmt, args);
 }
 
+/* Every draw unit of the term layer ends with printk_end_drawing() */
+int printk_end_drawing_calls;
+void __real_printk_end_drawing(void);
+
+void __wrap_printk_end_drawing(void)
+{
+    printk_end_drawing_calls++;
+    __real_printk_end_drawing();
+}
+
 void __wrap_assert_failed(const char *expr, const char *file, int line)
 {
     printf("Kernel assertion '%s' FAILED in %s:%d\n", expr, file, line);

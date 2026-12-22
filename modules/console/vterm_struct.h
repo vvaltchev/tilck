@@ -13,7 +13,7 @@ struct vterm {
     bool cursor_enabled;
     bool using_alt_buffer;
 
-    struct term_rb_data rb_data;
+    struct kmutex write_lock;  /* held by a write for all its units */
 
     u16 tabsize;               /* term's current tab size */
     u16 rows;                  /* term's rows count */
@@ -54,8 +54,6 @@ struct vterm {
     u8 *tabs_buf;
     u8 *main_tabs_buf;
     u8 *alt_tabs_buf;
-
-    struct term_action actions_buf[32];
 
     term_filter filter;
     void *filter_ctx;

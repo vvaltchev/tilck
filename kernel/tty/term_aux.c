@@ -3,71 +3,55 @@
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/term_aux.h>
 
+/*
+ * A write on a terminal. A caller that can sleep holds the terminal's write
+ * mutex for the whole write, and draws it unit by unit: two such writes never
+ * interleave, while printk(), the echo and the scrolling, which do not take
+ * the mutex, land between two units. A caller that cannot sleep draws its
+ * write as one unit.
+ */
 void
-term_handle_full_ringbuf(term *t,
-                         struct term_rb_data *rb_data,
-                         struct term_action *a,
-                         bool *was_empty,
-                         exec_action_func exec)
+term_write_in_units(term *t,
+                    struct kmutex *write_lock,
+                    size_t unit_max,
+                    term_draw_func draw,
+                    const char *buf,
+                    size_t len,
+                    u8 color)
 {
-    extern bool __in_printk; /* defined in printk.c */
-    bool written;
+    size_t n;
 
-    /* We got here because the ringbuf was full in the first place */
-    ASSERT(!*was_empty);
+    if (in_panic() || !is_preemption_enabled()) {
 
-    if (__in_printk) {
-
-        if (in_panic()) {
-
-            /* Stop caring about IRQs and stuff: execute everything */
-            term_exec_everything(t, rb_data, exec);
-            return;
+        term_unit_begin();
+        {
+            draw(t, buf, len, &color, true);
         }
-
-        /*
-         * OK, this is pretty weird: it's maybe (?) the absurd case of many
-         * nested IRQs each one of them calling printk(), which at some point,
-         * finished its own ring buffer and ended up flushing directly the
-         * messages to this layer. The whole thing is more theoretical than
-         * practical: it should never happen, but if it does, it's better to not
-         * pass unnoticed.
-         */
-
-        panic("Term ringbuf full while in printk()");
-
-    } else {
-
-        /*
-         * We CANNOT possibly be in an IRQ context: we're likely in tty_write()
-         * and we can be preempted.
-         */
-
-        do {
-
-            kmutex_lock(&rb_data->lock);
-            {
-                written = safe_ringbuf_write_elem(&rb_data->rb, a, was_empty);
-            }
-            kmutex_unlock(&rb_data->lock);
-
-        } while (!written);
+        term_unit_end();
+        return;
     }
-}
 
-void
-init_term_rb_data(struct term_rb_data *d,
-                  u16 max_elems,
-                  u16 elem_size,
-                  void *buf)
-{
-    kmutex_init(&d->lock, 0);
-    safe_ringbuf_init(&d->rb, max_elems, elem_size, buf);
-}
+    kmutex_lock(write_lock);
+    {
+        for (; len > 0; buf += n, len -= n) {
 
-void
-dispose_term_rb_data(struct term_rb_data *d)
-{
-    safe_ringbuf_destory(&d->rb);
-    kmutex_destroy(&d->lock);
+            n = term_unit_len(buf, len, unit_max);
+
+            term_unit_begin();
+            {
+                draw(t, buf, n, &color, n == len);
+            }
+            term_unit_end();
+
+            /*
+             * A timer tick that asked for a reschedule during the unit found
+             * the preemption disabled: honor it now, between two units, or a
+             * long write would keep the CPU, and delay the echo and the other
+             * tasks, until a tick happened to land between two units.
+             */
+            if (need_reschedule())
+                schedule();
+        }
+    }
+    kmutex_unlock(write_lock);
 }

@@ -69,21 +69,6 @@ term_action_enable_cursor(struct vterm *const t, bool val)
 DEFINE_TERM_ACTION_1(enable_cursor, bool)
 
 static void
-term_action_scroll(struct vterm *const t,
-                   u32 lines,
-                   enum term_scroll_type st)
-{
-    ASSERT(st == term_scroll_up || st == term_scroll_down);
-
-    if (st == term_scroll_up)
-        term_int_scroll_up(t, lines);
-    else
-        term_int_scroll_down(t, lines);
-}
-
-DEFINE_TERM_ACTION_2(scroll, u32, enum term_scroll_type)
-
-static void
 term_action_non_buf_scroll(struct vterm *const t,
                            u16 n,
                            enum term_scroll_type st)
@@ -106,19 +91,27 @@ term_action_move_cur(struct vterm *const t, int row, int col)
 
 DEFINE_TERM_ACTION_2(move_cur, int, int)
 
+/*
+ * A unit of a program's text, through the filter: the tty's escape parser.
+ * `color` is the color of the text before the filter changes it, and the
+ * filter's last change is left there for the next unit of the same write.
+ * Only the last unit of a write updates the visible cursor: any drawing
+ * between two units (printk(), the echo) updates it itself.
+ */
 static void
-term_action_write(struct vterm *const t, const char *buf, u32 len, u8 color)
+term_draw_text(struct vterm *const t,
+               const char *buf,
+               u32 len,
+               u8 *color,
+               bool last)
 {
-    const struct video_interface *const vi = t->vi;
-
     ts_scroll_to_bottom(t);
-    vi->enable_cursor();
 
     for (u32 i = 0; i < len; i++) {
 
         if (UNLIKELY(t->filter == NULL)) {
-            /* Early term use by printk(), before tty has been initialized */
-            term_internal_write_char2(t, buf[i], color);
+            /* No tty on this term yet: no filter, plain text */
+            term_internal_write_char2(t, buf[i], *color);
             continue;
         }
 
@@ -130,19 +123,19 @@ term_action_write(struct vterm *const t, const char *buf, u32 len, u8 color)
          */
         char c = buf[i];
         struct term_action a = { .type1 = a_none };
-        enum term_fret r = t->filter((u8 *)&c, &color, &a, t->filter_ctx);
+        enum term_fret r = t->filter((u8 *)&c, color, &a, t->filter_ctx);
 
         if (LIKELY(r == TERM_FILTER_WRITE_C))
-            term_internal_write_char2(t, c, color);
+            term_internal_write_char2(t, c, *color);
 
         term_execute_action(t, &a);
     }
 
-    if (t->cursor_enabled)
-        vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+    if (last && t->cursor_enabled) {
+        t->vi->enable_cursor();
+        t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+    }
 }
-
-DEFINE_TERM_ACTION_3(write, const char *, u32, u8)
 
 /* Direct write without any filter nor move_cursor/flush */
 static void
@@ -155,7 +148,7 @@ term_action_direct_write(struct vterm *const t, char *buf, u32 len, u8 color)
 DEFINE_TERM_ACTION_3(direct_write, char *, u32, u8)
 
 /*
- * printk()'s write: plain text, no filter, '\n' starts a new line at column 0,
+ * printk()'s text: plain, no filter, '\n' starts a new line at column 0,
  * and the view stays where it is. When the user has scrolled back, the text
  * goes only into the buffer, at the live position, and shows when the view
  * returns to the bottom.
@@ -192,8 +185,6 @@ term_action_raw_write(struct vterm *const t,
     if (t->cursor_enabled)
         vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
 }
-
-DEFINE_TERM_ACTION_3(raw_write, const char *, u32, u8)
 
 static void
 term_action_move_cur_rel(struct vterm *const t, s16 dr, s16 dc)
@@ -413,8 +404,6 @@ term_action_pause_output(struct vterm *const t)
     t->vi = &no_output_vi;
 }
 
-DEFINE_TERM_ACTION_0(pause_output)
-
 static void
 term_action_restart_output(struct vterm *const t)
 {
@@ -432,8 +421,6 @@ term_action_restart_output(struct vterm *const t)
             t->vi->enable_static_elems_refresh();
     }
 }
-
-DEFINE_TERM_ACTION_0(restart_output)
 
 static void
 term_action_use_alt_buffer(struct vterm *const t, bool use_alt_buffer)

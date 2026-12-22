@@ -14,25 +14,20 @@ enum term_scroll_type {
 enum term_action_type {
 
     a_none,
-    a_write,
     a_direct_write,               // [1]
     a_del_generic,
-    a_scroll,                     // [2]
     a_move_cur,
     a_move_cur_rel,
     a_reset,
-    a_pause_output,
-    a_restart_output,
     a_enable_cursor,
     a_use_alt_buffer,
-    a_non_buf_scroll,             // [3]
+    a_non_buf_scroll,             // [2]
     a_insert_blank_lines,
     a_delete_lines,
     a_set_scroll_region,
     a_insert_blank_chars,
     a_simple_del_chars,
     a_simple_erase_chars,
-    a_raw_write,                  // [4]
 };
 
 /*
@@ -40,20 +35,15 @@ enum term_action_type {
  *
  *    [1] direct write without filters/move_cursor/flush
  *
- *    [2] arg1 = rows, arg2 = direction (0 = up, 1 = down)
- *          WARNING: up => text moves down, down => text moves up.
- *
- *    [3] non_buf scroll: (arg1: rows, arg2: direction (term_scroll_type))
- *          WARNING: up and down are inverted if compared to a_scroll.
+ *    [2] non_buf scroll: (arg1: rows, arg2: direction (term_scroll_type))
+ *          WARNING: up and down are inverted if compared to the scrollback
+ *          (the term interface's scroll_up() and scroll_down()).
  *              up => text moves up => new blank lines at the bottom
  *              down => text moves down => new blank lines at the top
  *
  *          REASON: because the `CSI n S` sequence is called SU (Scroll Up) and
  *             the `CSI n T` sequence is called SD (Scroll Down), despite what
  *             traditionally up and down mean when it's about scrolling.
- *
- *    [4] raw write: printk()'s text, without filters; the view stays where
- *        it is (see term_action_raw_write())
  */
 
 enum term_del_type {
@@ -104,20 +94,6 @@ u16 vterm_get_curr_row(struct vterm *t);
 u16 vterm_get_curr_col(struct vterm *t);
 
 static ALWAYS_INLINE void
-term_make_action_write(struct term_action *a,
-                       const char *buf,
-                       size_t len,
-                       u8 color)
-{
-    *a = (struct term_action) {
-        .type3 = a_write,
-        .len = UNSAFE_MIN((u32)len, MAX_TERM_WRITE_LEN),
-        .col = color,
-        .ptr = (void *)buf,
-    };
-}
-
-static ALWAYS_INLINE void
 term_make_action_direct_write(struct term_action *a,
                               const char *buf,
                               size_t len,
@@ -125,20 +101,6 @@ term_make_action_direct_write(struct term_action *a,
 {
     *a = (struct term_action) {
         .type3 = a_direct_write,
-        .len = UNSAFE_MIN((u32)len, MAX_TERM_WRITE_LEN),
-        .col = color,
-        .ptr = (void *)buf,
-    };
-}
-
-static ALWAYS_INLINE void
-term_make_action_raw_write(struct term_action *a,
-                           const char *buf,
-                           size_t len,
-                           u8 color)
-{
-    *a = (struct term_action) {
-        .type3 = a_raw_write,
         .len = UNSAFE_MIN((u32)len, MAX_TERM_WRITE_LEN),
         .col = color,
         .ptr = (void *)buf,
@@ -184,18 +146,6 @@ term_make_action_erase_in_line(struct term_action *a, u32 mode)
 }
 
 static ALWAYS_INLINE void
-term_make_action_scroll(struct term_action *a,
-                        enum term_scroll_type st,
-                        u32 rows)
-{
-    *a = (struct term_action) {
-        .type2 = a_scroll,
-        .arg1 = rows,
-        .arg2 = st,
-    };
-}
-
-static ALWAYS_INLINE void
 term_make_action_move_cursor(struct term_action *a, u32 row, u32 col)
 {
     *a = (struct term_action) {
@@ -220,24 +170,6 @@ term_make_action_reset(struct term_action *a)
 {
     *a = (struct term_action) {
         .type1 = a_reset,
-    };
-}
-
-static ALWAYS_INLINE void
-term_make_action_pause_output(struct term_action *a)
-{
-    *a = (struct term_action) {
-        .type1 = a_pause_output,
-        .arg = 0,
-    };
-}
-
-static ALWAYS_INLINE void
-term_make_action_restart_output(struct term_action *a)
-{
-    *a = (struct term_action) {
-        .type1 = a_restart_output,
-        .arg = 0,
     };
 }
 
@@ -328,8 +260,6 @@ term_make_action_simple_erase_chars(struct term_action *a, u16 num)
     };
 }
 
-static void
-term_execute_or_enqueue_action(struct vterm *t, struct term_action *a);
 static void term_execute_action(struct vterm *t, struct term_action *a);
 static void term_internal_non_buf_scroll_up(struct vterm *t, u16 n);
 static void term_internal_non_buf_scroll_down(struct vterm *t, u16 n);
