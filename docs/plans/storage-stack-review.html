@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 10 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 11 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -153,7 +153,7 @@ while iterating.
     <li><a href="#f-store">Findings: FAT32, mmap and storage</a></li>
     <li><a href="#defects">Open defects</a></li>
     <li><a href="#target">Target architecture</a></li>
-    <li><a href="#p1">P1 &ndash; One copy: the I/O transfer descriptor</a></li>
+    <li><a href="#p1">P1 &ndash; One copy: the I/O cursor</a></li>
     <li><a href="#p2">P2 &ndash; Shared open-file object</a></li>
     <li><a href="#p3">P3 &ndash; A VFS-owned inode</a></li>
     <li><a href="#p4">P4 &ndash; Locking model</a></li>
@@ -163,6 +163,7 @@ while iterating.
     <li><a href="#p8">P8 &ndash; Mounting</a></li>
     <li><a href="#p9">P9 &ndash; File locks and network filesystems</a></li>
     <li><a href="#p10">P10 &ndash; The process address-space map</a></li>
+    <li><a href="#p11">P11 &ndash; Memory commitment: no fault can fail</a></li>
     <li><a href="#roadmap">Roadmap</a></li>
     <li><a href="#questions">Open questions</a></li>
     <li><a href="#coverage">What this review did not cover</a></li>
@@ -262,16 +263,18 @@ the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
 
 <h3>Defects</h3>
 <p>
-The review and the fixes that followed it turned up thirty-two defects.
-Twenty-one are fixed. The eleven that are open are listed in
+The review and the work that followed it turned up thirty-seven defects.
+Twenty-one are fixed. The sixteen that are open are listed in
 <a href="#defects">section 8</a>: two wait for the structural work
 (<span class="id">D-1</span>, <span class="id">D-8</span>), two need a
 decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>;
 <span class="id">Q13</span>, <span class="id">Q14</span>), three are small
 and local (<span class="id">D-24</span> to <span class="id">D-26</span>), and
-four are in ramfs's <code>mmap</code> code (<span class="id">D-29</span> to
-<span class="id">D-32</span>), one of them serious.
+five are in ramfs's <code>mmap</code> code (<span class="id">D-29</span> to
+<span class="id">D-33</span>), two of them serious, one is in the pipes and is
+being fixed (<span class="id">D-34</span>), and three are small
+(<span class="id">D-35</span> to <span class="id">D-37</span>).
 </p>
 
 <!-- ====================================================================== -->
@@ -765,7 +768,7 @@ instance. Memory has no reclaim hook, which a cache needs.
 
 <p>
 The review, the two rounds of fixes that followed it, and the discussion of
-<span class="id">P1</span> turned up thirty-two defects. Twenty-one are fixed on
+<span class="id">P1</span> turned up thirty-seven defects. Twenty-one are fixed on
 <code>exp-work</code> and are no longer listed: eighteen in
 <code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
 regression test wherever user space can trigger the defect, and the two of
@@ -773,7 +776,7 @@ the terminal (<span class="id">D-27</span>, <span class="id">D-28</span>) in
 <code>a4a9f0355</code>..<code>f8d474fe3</code>, and <span class="id">D-11</span>
 with the upfront walk of <span class="id">P1</span>
 (<code>1c5aa76b6</code>, <code>3f1619f38</code>). The commit messages name
-them by ID. The eleven below are open. The
+them by ID. The sixteen below are open. The
 numbering keeps its gaps, so an ID means what it meant before.
 </p>
 <p>
@@ -874,6 +877,51 @@ did not confirm it myself.
     <td><code>ramfs_handle_fault_int()</code></td>
     <td><span class="pill muted">reported</span></td>
     <td>nothing</td></tr>
+<tr><td class="id">D-33</td>
+    <td>The fault of a mapped ramfs file panics the kernel when memory runs
+        out: when a write needs a block for a page that has none, and when
+        mapping any page needs a page table. The two copy-on-write build
+        options do not cover it, as it is not copy-on-write. Since the upfront
+        walk populates such pages through the same function, a
+        <code>read()</code> or <code>write()</code> with a buffer in an
+        untouched page of a mapped ramfs file can reach the panics too.</td>
+    <td><code>ramfs_handle_fault_int()</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>reserved memory (<span class="id">P11</span>)</td></tr>
+<tr><td class="id">D-34</td>
+    <td>A blocking write to a pipe that does not fit returns a short count
+        instead of waiting, whatever its size, and a non-blocking write of at
+        most <code>PIPE_BUF</code> bytes writes part of its data instead of all
+        or <code>EAGAIN</code>. Linux and POSIX require a write of at most
+        <code>PIPE_BUF</code> bytes to be atomic and a blocking write to be
+        complete; a program that does not loop loses data.</td>
+    <td><code>pipe_write()</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing: being fixed</td></tr>
+<tr><td class="id">D-35</td>
+    <td><code>fcntl(fd, F_SETFL, O_DIRECT)</code> (or <code>O_ASYNC</code>)
+        hits <code>NOT_IMPLEMENTED()</code>, on purpose according to its
+        comment: any program can stop the kernel with it.</td>
+    <td><code>sys_fcntl64()</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-36</td>
+    <td>The handler of the <code>-selftest</code> kernel option concatenates
+        the option's value (up to 255 characters) to a prefix in a 256-byte
+        buffer on the stack: a value longer than 246 overflows it.</td>
+    <td><code>handle_selftest_kopt()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-37</td>
+    <td>The sysfs <code>store()</code> of the number types bounds its copy
+        with <code>MAX</code> where <code>MIN</code> is meant (a stack overflow
+        for a write of more than 31 bytes; no writable number property is
+        registered today), and the one of the boolean type tests the wrong
+        character.</td>
+    <td><code>sysfs_ulong_store()</code>, <code>sysfs_long_store()</code>,
+        <code>sysfs_bool_store()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
 </table></div>
 <p>
 Three more things came up that are outside the storage stack: the image does
@@ -938,12 +986,14 @@ altogether.
 
 <p>
 <span class="pill ok">agreed</span> on 2026-12-21, the terminal rework of the
-last subsection included. Steps 1 to 4 of the plan are implemented
-(<code>7bd293e79</code>..<code>c618356cc</code>): the object, the upfront walk,
-the six system calls, and every filesystem and driver converted. What is left
-is removing the old path and the bounce buffer, and raising the cap. Measured
-on ramfs after the conversions: reads 1.7 to 2.9 times as fast, writes 1.4 to
-1.5 times. The working plan is
+last subsection included. All six steps of the plan are implemented and
+reviewed (<code>7bd293e79</code>..<code>a95bd816e</code>): the object, the
+upfront walk, the six system calls, every filesystem and driver converted, the
+old path and the bounce buffer removed, the cap at 64&nbsp;KB. Measured on
+ramfs against the tree before the cursor: reads 1.6 to 2.8 times as fast,
+writes 1.2 to 1.4 times; boot time unchanged; 8&nbsp;KB less kernel memory per
+user task (not 12: the bounce buffer's first page was also the scratch page of
+<code>execve()</code> and of path lookup, which stays). The working plan is
 <code>docs/plans/io-cursor-plan.md</code>.
 </p>
 <p>
@@ -1014,8 +1064,12 @@ it is the POSIX type of the system call.
     <li><b>A cap of 64&nbsp;KB per call, returning short</b>
         (<span class="id">Q8</span>). It bounds how long an inode lock is held
         and how many pages the walk below visits. It is today's behaviour
-        with a higher limit: a constant among the user limits, applied where
-        a system call builds its cursor.</li>
+        with a higher limit: a constant among the user limits
+        (<code>IO_MAX_PER_CALL</code>), applied where a system call builds its
+        cursor. One exception, decided by the owner:
+        <code>VFS_SPFL_RAW_MEMORY</code>, for a file that is a plain region of
+        memory copied with no lock held, such as <code>/dev/fb0</code>, whose
+        calls move as much as the caller asks.</li>
     <li><b>The bounce buffer is removed.</b> <code>io_copybuf</code> has no
         user left: 12&nbsp;KB less per user task, and
         <code>KRN_BIG_IO_BUF</code> loses its purpose and is removed.
@@ -1889,7 +1943,118 @@ No sysfs file, debug-panel screen or tracer view lists a process's mappings.
 </table></div>
 
 <!-- ====================================================================== -->
-<h2 id="roadmap">20. Roadmap</h2>
+<h2 id="p11">20. <span class="id">P11</span> Memory commitment: no fault can fail</h2>
+
+<p>
+<span class="pill muted">proposed</span> on 2026-12-21, from the discussion of
+what a copy can still meet after the upfront walk of <span class="id">P1</span>.
+Not designed in detail and not scheduled: to be discussed after
+<span class="id">P1</span> is closed.
+</p>
+<p>
+Tilck hands out memory it does not have yet. An anonymous mapping points at
+the shared zero page until its first write, <code>fork()</code> shares every
+page until one side writes it, and a page of a mapped file appears at its
+first access. Each of those first accesses is a page fault that allocates,
+and an allocation can fail: in the middle of a <code>read()</code> (the copy
+stops with <code>ENOMEM</code>), in user code (the process is killed), or in
+the fault of a mapped ramfs file, where the kernel panics
+(<span class="id">D-33</span>). The rule of the project is to fail upfront or
+not at all, so the failure has to move to the call that made the promise:
+<code>mmap()</code>, <code>brk()</code>, <code>fork()</code>,
+<code>execve()</code>.
+</p>
+
+<h3>Four modes, one setting</h3>
+<div class="tbl"><table>
+<tr><th>Mode</th><th>At <code>mmap()</code></th><th>At the first write to a page</th><th>Can a fault fail?</th></tr>
+<tr><td><b>eager</b> (today's <code>MMAP_NO_COW</code>, <code>FORK_NO_COW</code>)</td>
+    <td>pages allocated</td><td>nothing happens</td><td>there are no faults</td></tr>
+<tr><td><b>reserved</b></td>
+    <td>pages reserved, not allocated</td>
+    <td>a fault, which takes a reserved page</td><td>no</td></tr>
+<tr><td><b>overcommitted</b>, up to a limit</td>
+    <td>counted against the limit</td>
+    <td>a fault, which may find no page</td><td>yes</td></tr>
+<tr><td><b>unlimited</b> (today's default)</td>
+    <td>nothing</td><td>a fault, which may find no page</td><td>yes</td></tr>
+</table></div>
+<ul>
+    <li><b>Reserved is to become the default</b> once it exists (the owner's
+        decision). It guarantees with arithmetic alone that no fault fails,
+        without paying for pages a program never touches and without the time
+        to allocate and clear them at <code>mmap()</code>.</li>
+    <li><b>Eager</b> stays for tasks that must not fault at all after their
+        memory is mapped: the admission step of the real-time roadmap.</li>
+    <li><b>The setting</b> was first imagined as one number in sysfs: -1 for
+        unlimited, 0 for no overcommit, a positive value as a percentage of
+        the memory present at boot that may be promised. It can be a boot
+        option instead, if a setting that changes at run time is not
+        practical; a change would only affect mappings made after it.</li>
+</ul>
+
+<h3>A promise is a reservation, not a percentage</h3>
+<p>
+A percentage of the memory present at boot does not make a promise hold, even
+at 100: user mappings are not the only consumer. The kernel heap, the page
+tables and every ramfs file take pages from the same pool, so memory promised
+to mappings can be gone by the time a fault asks for it. A reservation is a
+number that every other allocation must leave free. <code>mmap()</code> adds
+its pages to it, or fails with <code>ENOMEM</code>; a fault takes its page out
+of it and cannot fail. Nothing is touched or cleared when the reservation is
+made.
+</p>
+
+<h3>What has to be covered</h3>
+<ul>
+    <li><b>Anonymous mappings, the heap and the stack:</b> one page reserved
+        per page mapped to the zero page.</li>
+    <li><b><code>fork()</code>:</b> every writable private page of the parent
+        may need a copy. <code>fork()</code> reserves that many, or fails
+        upfront.</li>
+    <li><b>File mappings:</b> a writable mapping of a file promises a block
+        for every page of its range that has none. The reservation belongs to
+        the file, not to the mapping: a hole can be filled by a fault through
+        any mapping of the file or by a plain <code>write()</code>, and each
+        of them must draw on the same count. Truncating the file releases
+        what was reserved past its new end. This is what removes the two
+        panics of <span class="id">D-33</span>.</li>
+    <li><b>Page tables:</b> mapping a page can need a new page table.
+        They are few (one per 4&nbsp;MB on i386), so they are allocated when
+        the range is mapped, not reserved.</li>
+    <li><b>The FPU save area:</b> in a default build it is allocated in the
+        fault of a task's first FPU instruction; <code>FORK_NO_COW</code>
+        allocates it in advance, and so must the reserved mode.</li>
+</ul>
+
+<h3>The obstacle: the allocator must count whole pages</h3>
+<p>
+Pages come from <code>kmalloc</code>, which also serves small objects. A total
+of free bytes guarantees nothing: the memory of a hundred pages scattered in
+small pieces cannot back one page. For the arithmetic to be a guarantee, the
+allocator has to know how many whole pages it can still hand out, and refuse
+to split one for a small allocation when that count would fall below the
+reserved number. Two ways: <code>kmalloc</code> keeps that count, or the
+pages of user memory, ramfs blocks and page tables come from a pool of their
+own, where a free page is always a whole page and the arithmetic is exact.
+This is the first question of the proposal, and the reason the panics of
+<span class="id">D-33</span> have had no simple fix.
+</p>
+
+<h3>What it gives the rest of the design</h3>
+<ul>
+    <li>After the upfront walk of <span class="id">P1</span> passes, a
+        <code>read()</code> can no longer stop midway with
+        <code>ENOMEM</code>: its one remaining midway failure goes away.</li>
+    <li>The walk's own allocations (a block for an untouched page of a file
+        mapping) cannot fail either.</li>
+    <li>It is the accounting that the address-space map of
+        <span class="id">P10</span> needs flags for: a region records how its
+        memory was promised.</li>
+</ul>
+
+<!-- ====================================================================== -->
+<h2 id="roadmap">21. Roadmap</h2>
 
 <p>
 Each phase is a series of self-contained, bisectable commits, leaves every
@@ -1918,14 +2083,13 @@ independent of each other.
         the raw write and the unit boundaries.</td>
     <td>&mdash;</td></tr>
 <tr><td class="id">1</td>
-    <td><span class="id">P1</span>: <code>io_cursor</code>, the upfront walk,
-        convert the 11 <code>file_ops</code> owners, delete
-        <code>io_copybuf</code>, the vectored fops and
-        <code>NO_USER_COPY</code>; the cap goes to 64&nbsp;KB.</td>
-    <td>Transfers larger than 12&nbsp;KB in one call; atomic
-        <code>writev</code>; bad address reported before the file changes;
-        buffer in an unpopulated mapping.</td>
-    <td>Phase 0b</td></tr>
+    <td><b>Done</b> (<code>7bd293e79</code>..<code>a95bd816e</code>):
+        <span class="id">P1</span>, the I/O cursor, with the upfront walk,
+        every owner of a <code>file_ops</code> converted, the bounce buffer
+        and <code>KRN_BIG_IO_BUF</code> removed, the cap at 64&nbsp;KB;
+        <span class="id">D-11</span> fixed.</td>
+    <td>44 unit tests and 13 system tests added (<code>iobuf1</code>..<code>5</code>, <code>fsio1</code>..<code>6</code>, <code>pipe7</code>, <code>dev_null_big</code>).</td>
+    <td>&mdash;</td></tr>
 <tr><td class="id">2</td>
     <td><span class="id">P2</span>: shared handles, the fd table split.</td>
     <td>Offset and flags shared across <code>fork</code>/<code>dup</code>.</td><td>&mdash;</td></tr>
@@ -1981,7 +2145,7 @@ inode object and the deny-write counters can land before the locking change.
 </p>
 
 <!-- ====================================================================== -->
-<h2 id="questions">21. Open questions</h2>
+<h2 id="questions">22. Open questions</h2>
 
 <p>These are the decisions I could not take for you. My recommendation is given
 where I have one.</p>
@@ -2079,7 +2243,7 @@ ahead of them, unless you want the close-time race closed now.</dd>
 </dl>
 
 <!-- ====================================================================== -->
-<h2 id="coverage">22. What this review did not cover</h2>
+<h2 id="coverage">23. What this review did not cover</h2>
 <p>
 You asked for the kernel's design and architecture as a whole. This document
 goes deep on the storage stack because that is where your specific questions

@@ -4,8 +4,10 @@ Status on 2026-12-21: the design is agreed. Step 0, the terminal rework, is
 implemented and reviewed on `exp-work` (`a4a9f0355`..`f8d474fe3`); D-27 and
 D-28 are fixed, and the three kernel CI workflows passed on that tree
 (`d0e838769`: i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1). Steps 1 to
-4 of the cursor are implemented and reviewed (`7bd293e79`..`c618356cc`, see
-"Steps 1 to 3: done" and "Step 4: done"); steps 5 and 6 come next. This file is the working plan; the reasoning and the wider context
+6 of the cursor are all implemented and reviewed (`7bd293e79`..`a95bd816e`,
+see "Steps 1 to 3: done", "Step 4: done" and "Steps 5 and 6: done"). Not
+pushed yet: the last push was `d0e838769`. What is left on this plan is the
+pipes (D-34, see "After the cursor") and a CI run. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
 question Q8).
 
@@ -22,6 +24,9 @@ filesystem keeps it and the caller's memory. Today it moves twice, through a
 
 Rules of the design, from the project owner:
 
+- Tilck's behaviour needs a good design or architectural reason to differ
+  from Linux's. Without one, the difference is a bug (said on 2026-12-21,
+  about the pipes).
 - the minimal set of abstractions, obviously correct before fast;
 - fail upfront or not at all; no allocation in the middle of a system call;
 - no retry paths that almost never run;
@@ -305,6 +310,81 @@ Left for the owner to decide:
 Review finding, to be folded into `5694910fe`: sysfs's 256-byte stack
 buffer happens to equal the bound of `struct trace_event`. sysfs must
 publish its limit and the tracing module assert that an event fits it.
+
+## Steps 5 and 6: done
+
+Eight commits by the same agent, each reviewed by the architect session,
+which re-ran the build, the unit tests (363), the selftests (25) and the
+shell-command tests at the final tree. Several review findings were folded
+into the commits they belonged to, so the hashes of step 4 from the sysfs
+commit on changed: the sysfs conversion is `7426244a7`, fbdev `55bf69fad`,
+sb16 `8291b7e6e`.
+
+- `dcb4113da`, `16a791d17`: a stream property's `on_undelivered()` hook in
+  sysfs, and the tracing module's use of it (see below).
+- `f10947dd1` the old read and write path removed; `437c055fe` the cursor
+  operations take the names `read` and `write`.
+- `5ef149456` `io_copybuf` removed. `c810c06c7` `KRN_BIG_IO_BUF` removed.
+- `209085b1a` the cap, `IO_MAX_PER_CALL` (64 KB), in `config_userlim.h`,
+  applied in `user_buf_cursor()` / `user_segs_cursor()` of
+  `fs_syscalls.c`; with it `VFS_SPFL_RAW_MEMORY`.
+- `de36d3cb1` test `fsio5` (the cap), `a95bd816e` test `fsio6` (the
+  framebuffer moves a whole frame in one call; it skips where there is no
+  framebuffer, which is every CI run today).
+
+What differs from the plan as written:
+
+- The saving is 8 KB per user task, not 12. `struct task` held the bounce
+  buffer in a union with `misc_buf`, the scratch page of `execve()` and of
+  every path lookup. That page stays, as a field of its own. Measured: 8192
+  bytes less kernel heap per process with 20 idle processes.
+- `KRN_BIG_IO_BUF` had no build generator, CI workflow or document to
+  clean up: only the option and its sysfs entry.
+
+Decided by the owner on 2026-12-21:
+
+- `VFS_SPFL_RAW_MEMORY`: a file that is a plain region of memory, copied to
+  or from the caller with no lock held, is not bound by `IO_MAX_PER_CALL`.
+  `/dev/fb0` sets it (fbdoom writes a whole frame with one `write()` and
+  ignores the result). The name states the condition that makes the
+  exception safe, not its effect; `O_DIRECT` was considered and rejected,
+  because every Tilck file is "direct" today by the comment in `sys_open()`
+  and a program could then switch the cap off for a ramfs file.
+- A trace event that a read took off the tracing ring but that did not
+  reach the reader is lost, and is logged with `printk()` as one line, for
+  example `tracing: lost event (copy to reader failed): time 4.987654, tid
+  7, syscall 3 (sys_read) exit, ret -14`.
+- The stricter walk is accepted: it covers the whole buffer a call can
+  fill, at most 64 KB (17 pages), so a `read()` with a count larger than
+  the caller's real buffer can fail with `EFAULT` where Linux returns the
+  data. The design reason is "fail upfront".
+- The three kinds of sysfs value with no natural bound are not cut at
+  `SYSFS_LOAD_STORE_MAX` (256): kernel-option strings became an immutable
+  string read by offset, ACPI `value` and `methods` became buffered (16 KB
+  per open).
+
+Final measurements against the tree before the cursor (TCG, i386 debug,
+medians): ramfs read with 4 KB blocks 500 and 800 MB/s, with 64 KB blocks
+727 and 2000; ramfs write with 4 KB blocks 296 and 348, with 64 KB blocks
+375 and 533; pipe with 64 KB blocks 91 and 111; boot time unchanged.
+
+Not verified locally: the three clang build configurations (this
+checkout's toolchain reports host packages that need a rebuild); x86_64 at
+run time; fbdoom itself.
+
+## After the cursor
+
+- Pipes (D-34): to be fixed now by a new agent. The whole Linux table: a
+  blocking write waits until every byte is written, whatever its size; a
+  non-blocking write of at most `PIPE_BUF` bytes writes all of them or
+  fails with `EAGAIN`; only a non-blocking write larger than `PIPE_BUF` may
+  return a short count.
+- Push `exp-work` and run the three kernel CI workflows (not the
+  toolchain ones); a failure is fixed in the commit that introduced it and
+  force-pushed, which the owner allows on this branch until it is merged.
+- Recorded in the review for later: P11 (memory commitment, with the
+  "reserved" mode to become the default), and defects D-29 to D-33 (ramfs
+  mmap), D-35 to D-37 (small).
 
 ## The terminal: done (step 0)
 
