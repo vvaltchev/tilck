@@ -36,6 +36,12 @@ static ALWAYS_INLINE void term_unit_end(void)
 }
 
 /*
+ * The longest unit a terminal may draw: the size of the chunk of text that
+ * term_write_in_units() keeps on its stack.
+ */
+#define TERM_UNIT_MAX_LEN                                80
+
+/*
  * The length of the next unit of a write: up to and including a newline, and
  * no more than `unit_max` bytes.
  */
@@ -59,11 +65,10 @@ term_unit_len(const char *buf, size_t len, size_t unit_max)
 typedef void
 (*term_draw_func)(term *t, const char *buf, size_t len, u8 *color, bool last);
 
-void
+size_t
 term_write_in_units(term *t,
                     struct kmutex *write_lock,
                     size_t unit_max,
                     term_draw_func draw,
-                    const char *buf,
-                    size_t len,
+                    struct io_cursor *c,
                     u8 color);

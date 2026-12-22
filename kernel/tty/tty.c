@@ -41,24 +41,24 @@ static struct keypress_handler_elem tty_keypress_handler_elem =
 
 STATIC_ASSERT(ARRAY_SIZE(ttys) > MAX_TTYS);
 
-static ssize_t tty_read(fs_handle h, char *buf, size_t size, offt *pos)
+static ssize_t tty_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct devfs_handle *dh = h;
     struct devfs_file *df = dh->file;
     struct tty *t = df->dev_minor ? ttys[df->dev_minor] : get_curr_tty();
 
     ASSERT(*pos == 0);
-    return tty_read_int(t, dh, buf, size);
+    return tty_read_int(t, dh, c);
 }
 
-static ssize_t tty_write(fs_handle h, char *buf, size_t size, offt *pos)
+static ssize_t tty_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct devfs_handle *dh = h;
     struct devfs_file *df = dh->file;
     struct tty *t = df->dev_minor ? ttys[df->dev_minor] : get_curr_tty();
 
     ASSERT(*pos == 0);
-    return tty_write_int(t, dh, buf, size);
+    return tty_write_int(t, dh, c);
 }
 
 static int tty_ioctl(fs_handle h, ulong request, void *argp)
@@ -131,8 +131,8 @@ tty_create_device_file(int minor,
 {
     static const struct file_ops static_ops_tty = {
 
-        .read = tty_read,
-        .write = tty_write,
+        .read_io = tty_read,
+        .write_io = tty_write,
         .ioctl = tty_ioctl,
         .get_rready_cond = tty_get_rready_cond,
         .read_ready = tty_read_ready,
@@ -371,32 +371,31 @@ struct tty *get_serial_tty(int n)
  * The tty's write path: `color` is the color of the text before any escape
  * sequence in it changes the tty's color.
  */
-static void
-tty_write_text(struct tty *t, const char *buf, size_t size, u8 color)
+static size_t
+tty_write_text(struct tty *t, struct io_cursor *c, u8 color)
 {
-    t->tintf->write(t->tstate, buf, size, color);
+    return t->tintf->write(t->tstate, c, color);
 }
 
 ssize_t
-tty_write_int(struct tty *t,
-              struct devfs_handle *h,
-              const char *buf,
-              size_t size)
+tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 {
-    size = MIN(size, MAX_TERM_WRITE_LEN);
-    tty_write_text(t, buf, size, t->curr_color);
-    return (ssize_t) size;
+    io_cursor_limit(c, MAX_TERM_WRITE_LEN);
+    return (ssize_t) tty_write_text(t, c, t->curr_color);
 }
 
 void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color)
 {
+    struct io_cursor c;
+
     /* Like a program's write: from a task that can sleep, on a real tty */
     ASSERT(!in_irq());
     ASSERT(is_preemption_enabled());
     ASSERT(t != NULL);
     ASSERT(size <= MAX_TERM_WRITE_LEN);
 
-    tty_write_text(t, buf, size, color);
+    io_cursor_kernel(&c, (void *)buf, size);
+    tty_write_text(t, &c, color);
 }
 
 /* printk()'s text: drawn on the tty's terminal, without the tty's parser */

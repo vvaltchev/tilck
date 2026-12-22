@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck/common/string_util.h>
+
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/term_aux.h>
 
@@ -9,39 +11,67 @@
  * interleave, while printk(), the echo and the scrolling, which do not take
  * the mutex, land between two units. A caller that cannot sleep draws its
  * write as one unit.
+ *
+ * The text comes from the cursor, a unit at a time, into a chunk on the stack,
+ * copied with the preemption enabled: the cursor may describe user memory.
+ * The unit is drawn from the chunk, up to and including its first newline,
+ * and what is left of the chunk moves to its front before it is topped up
+ * again. Returns the bytes drawn: when a copy stops short, the write ends
+ * with the bytes that came before.
  */
-void
+size_t
 term_write_in_units(term *t,
                     struct kmutex *write_lock,
                     size_t unit_max,
                     term_draw_func draw,
-                    const char *buf,
-                    size_t len,
+                    struct io_cursor *c,
                     u8 color)
 {
+    char chunk[TERM_UNIT_MAX_LEN];
+    size_t have = 0, tot = 0;
     size_t n;
+
+    ASSERT(unit_max <= sizeof(chunk));
 
     if (in_panic() || !is_preemption_enabled()) {
 
+        /* Such a caller always writes kernel memory, which never faults */
+        ASSERT(!c->user);
+
         term_unit_begin();
         {
-            draw(t, buf, len, &color, true);
+            while ((n = io_copy_from(c, chunk, sizeof(chunk))) > 0) {
+                draw(t, chunk, n, &color, !c->left);
+                tot += n;
+            }
         }
         term_unit_end();
-        return;
+        return tot;
     }
 
     kmutex_lock(write_lock);
     {
-        for (; len > 0; buf += n, len -= n) {
+        while (true) {
 
-            n = term_unit_len(buf, len, unit_max);
+            bool last;
+
+            have += io_copy_from(c, chunk + have, unit_max - have);
+
+            if (!have)
+                break;
+
+            n = term_unit_len(chunk, have, unit_max);
+            last = n == have && (!c->left || c->err);
 
             term_unit_begin();
             {
-                draw(t, buf, n, &color, n == len);
+                draw(t, chunk, n, &color, last);
             }
             term_unit_end();
+
+            tot += n;
+            have -= n;
+            memmove(chunk, chunk + n, have);
 
             /*
              * A timer tick that asked for a reschedule during the unit found
@@ -54,4 +84,5 @@ term_write_in_units(term *t,
         }
     }
     kmutex_unlock(write_lock);
+    return tot;
 }

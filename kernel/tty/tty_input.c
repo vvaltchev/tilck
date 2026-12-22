@@ -52,6 +52,15 @@ static int tty_echo_width(struct tty *t, char c)
     return tty_char_echoed_as_caret(t, c) ? 2 : 1;
 }
 
+/* The echo: a kernel write of one or two bytes, from the input's handler */
+static void tty_echo(struct tty *t, const char *buf, size_t len)
+{
+    struct io_cursor c;
+
+    io_cursor_kernel(&c, (void *)buf, len);
+    t->tintf->write(t->tstate, &c, t->curr_color);
+}
+
 static void tty_keypress_echo(struct tty *t, char c)
 {
     struct termios *const c_term = &t->c_term;
@@ -66,7 +75,7 @@ static void tty_keypress_echo(struct tty *t, char c)
          *    ECHONL: If ICANON is also set, echo the NL character even if ECHO
          *            is not set.
          */
-        t->tintf->write(t->tstate, &c, 1, t->curr_color);
+        tty_echo(t, &c, 1);
         return;
     }
 
@@ -86,7 +95,7 @@ static void tty_keypress_echo(struct tty *t, char c)
 
         if (c_term->c_lflag & ECHOK) {
             if (c == c_term->c_cc[VKILL]) {
-                t->tintf->write(t->tstate, &c, 1, t->curr_color);
+                tty_echo(t, &c, 1);
                 return;
             }
         }
@@ -104,7 +113,7 @@ static void tty_keypress_echo(struct tty *t, char c)
 
 
             if (c == c_term->c_cc[VWERASE] || c == c_term->c_cc[VERASE]) {
-                t->tintf->write(t->tstate, &c, 1, t->curr_color);
+                tty_echo(t, &c, 1);
                 return;
             }
         }
@@ -123,12 +132,12 @@ static void tty_keypress_echo(struct tty *t, char c)
      */
     if (tty_char_echoed_as_caret(t, c)) {
         char mini_buf[2] = { '^', c + 0x40 };
-        t->tintf->write(t->tstate, mini_buf, 2, t->curr_color);
+        tty_echo(t, mini_buf, 2);
         return;
     }
 
     /* Just ECHO a regular character */
-    t->tintf->write(t->tstate, &c, 1, t->curr_color);
+    tty_echo(t, &c, 1);
 }
 
 static inline bool tty_inbuf_is_empty(struct tty *t)
@@ -463,16 +472,21 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
     return tty_keypress_handler_int(t, kb, ke);
 }
 
-static size_t tty_flush_read_buf(struct devfs_handle *h, char *buf, size_t size)
+/*
+ * Copies the handle's read buffer to the caller, as much as the cursor takes:
+ * only that leaves the buffer.
+ */
+static size_t
+tty_flush_read_buf(struct devfs_handle *h, struct io_cursor *c)
 {
     struct tty_handle_extra *eh = (void *)&h->extra;
     offt rem = eh->read_buf_used - eh->read_pos;
+    size_t m;
 
     ASSERT(rem >= 0);
 
-    size_t m = MIN((size_t)rem, size);
-    memcpy(buf, eh->read_buf + eh->read_pos, m);
-    eh->read_pos += m;
+    m = io_copy_to(c, eh->read_buf + eh->read_pos, (size_t)rem);
+    eh->read_pos += (offt)m;
 
     if (eh->read_pos == eh->read_buf_used) {
         eh->read_buf_used = 0;
@@ -551,7 +565,7 @@ bool tty_read_ready_int(struct tty *t, struct devfs_handle *h)
 }
 
 ssize_t
-tty_read_int(struct tty *t, struct devfs_handle *h, char *buf, size_t size)
+tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 {
     struct tty_handle_extra *eh = (void *)&h->extra;
     bool delim_break;
@@ -581,13 +595,13 @@ tty_read_int(struct tty *t, struct devfs_handle *h, char *buf, size_t size)
         }
     }
 
-    if (!size)
+    if (!c->left)
         return 0;
 
     if (eh->read_buf_used) {
 
         if (!(h->fl_flags & O_NONBLOCK))
-            return (ssize_t) tty_flush_read_buf(h, buf, size);
+            return (ssize_t) tty_flush_read_buf(h, c);
 
         /*
          * The file description is in NON-BLOCKING mode: this means we cannot
@@ -603,7 +617,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, char *buf, size_t size)
 
         if (eh->read_allowed_to_return) {
 
-            ssize_t ret = (ssize_t) tty_flush_read_buf(h, buf, size);
+            ssize_t ret = (ssize_t) tty_flush_read_buf(h, c);
 
             if (!eh->read_buf_used)
                 eh->read_allowed_to_return = false;
@@ -668,10 +682,13 @@ tty_read_int(struct tty *t, struct devfs_handle *h, char *buf, size_t size)
                tty_internal_read_single_char_from_kb(t, h, &delim_break)) { }
 
         if (!(h->fl_flags & O_NONBLOCK) || !(t->c_term.c_lflag & ICANON))
-            read_count +=
-                tty_flush_read_buf(h, buf+read_count, size-read_count);
+            read_count += tty_flush_read_buf(h, c);
 
         ASSERT(t->end_line_delim_count >= 0);
+
+        /* A copy to the caller stopped short: return what reached it */
+        if (c->err)
+            return (ssize_t) read_count;
 
     } while (!tty_internal_should_read_return(t, h, read_count, delim_break));
 
@@ -683,7 +700,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, char *buf, size_t size)
          * we have to flush the read buffer.
          */
 
-        read_count += tty_flush_read_buf(h, buf+read_count, size-read_count);
+        read_count += tty_flush_read_buf(h, c);
 
         if (eh->read_buf_used)
             eh->read_allowed_to_return = true;

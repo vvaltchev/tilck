@@ -79,26 +79,27 @@ static void term_execute_action(struct vterm *t, struct term_action *a)
  */
 #define VTERM_UNIT_MAX                                   80
 
+STATIC_ASSERT(VTERM_UNIT_MAX <= TERM_UNIT_MAX_LEN);
+
 static void
 vterm_draw_text(term *t, const char *buf, size_t len, u8 *color, bool last)
 {
     term_draw_text(t, buf, (u32)len, color, last);
 }
 
-static void
-vterm_write(term *_t, const char *buf, size_t len, u8 color)
+static size_t
+vterm_write(term *_t, struct io_cursor *c, u8 color)
 {
     struct vterm *const t = _t;
 
-    ASSERT(len < MB);
+    ASSERT(c->left < MB);
 
-    term_write_in_units(t,
-                        &t->write_lock,
-                        VTERM_UNIT_MAX,
-                        &vterm_draw_text,
-                        buf,
-                        len,
-                        color);
+    return term_write_in_units(t,
+                               &t->write_lock,
+                               VTERM_UNIT_MAX,
+                               &vterm_draw_text,
+                               c,
+                               color);
 }
 
 /*

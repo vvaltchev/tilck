@@ -33,6 +33,9 @@ extern "C" {
      * the test binary via libkernel_test_patched.a.
      */
     void tty_input_init(struct tty *t);
+
+    /* Fault-injection knob of the arch_user_copy() fake (asm_fake_funcs.c). */
+    void set_user_copy_fault(ulong lo, ulong hi, int fault_after);
 }
 
 using namespace std;
@@ -272,12 +275,14 @@ public:
         __curr_term_intf = nullptr;
     }
 
-    void console_write(const char *buf, size_t n) {
-        t->tintf->write(t->tstate, buf, n, t->curr_color);
+    size_t console_write(const char *buf, size_t n) {
+        struct io_cursor c;
+        io_cursor_kernel(&c, (void *)buf, n);
+        return t->tintf->write(t->tstate, &c, t->curr_color);
     }
 
-    void console_write(const char *buf) {
-        console_write(buf, strlen(buf));
+    size_t console_write(const char *buf) {
+        return console_write(buf, strlen(buf));
     }
 
     /*
@@ -1914,7 +1919,11 @@ TEST_F(console_test, secondary_term_alloc_init_dispose)
     ASSERT_EQ(p.cols, 30);
 
     /* Writing to it exercises the buffer path (drawing is a no-op). */
-    t->tintf->write(t2, "hi\r\nthere\r\n", 11, DEFAULT_COLOR16);
+    {
+        struct io_cursor c;
+        io_cursor_kernel(&c, (void *)"hi\r\nthere\r\n", 11);
+        ASSERT_EQ(t->tintf->write(t2, &c, DEFAULT_COLOR16), 11u);
+    }
 
     t->tintf->dispose(t2);
     t->tintf->free(t2);
@@ -2533,6 +2542,51 @@ TEST_F(console_test_units, a_write_is_drawn_unit_by_unit)
     console_write("\033[2J\033[H");
     ASSERT_EQ(units_of("ab\ncd\nef", 8, true), 3);   /* "ab\n" "cd\n" "ef" */
     ASSERT_EQ(units_of("ab\n", 3, true), 1);
+}
+
+/*
+ * "User" memory for a cursor: static data of the test binary, below the test
+ * heap that BASE_VA points to (see ramfs_io_test.cpp).
+ */
+alignas(PAGE_SIZE) static char console_ubuf[2 * PAGE_SIZE];
+
+TEST_F(console_test_units, a_write_ends_where_a_copy_stops)
+{
+    char *const text = console_ubuf + PAGE_SIZE - 6;
+    struct io_cursor c;
+    size_t drawn;
+    int units;
+
+    if ((ulong)console_ubuf + sizeof(console_ubuf) > BASE_VA)
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    /* "ab\ncd\n" before a page of the caller's memory that is "unmapped" */
+    memcpy(text, "ab\ncd\nef", 8);
+    set_user_copy_fault((ulong)console_ubuf + PAGE_SIZE,
+                        (ulong)console_ubuf + 2 * PAGE_SIZE,
+                        0);
+
+    io_cursor_user(&c, text, 8);
+    units = printk_end_drawing_calls;
+    force_enable_preemption();
+    drawn = t->tintf->write(t->tstate, &c, t->curr_color);
+    disable_preemption();
+    units = printk_end_drawing_calls - units;
+    set_user_copy_fault(0, 0, -1);
+
+    /* The two lines before the fault, each its own unit, and nothing else */
+    EXPECT_EQ(drawn, 6u);
+    EXPECT_EQ(c.err, -EFAULT);
+    EXPECT_EQ(units, 2);
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'a');
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][1]), 'b');
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[1][0]), 'c');
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[1][1]), 'd');
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[2][0]), ' ');
+
+    /* A write of kernel memory draws all of it */
+    EXPECT_EQ(console_write("xyz"), 3u);
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[2][0]), 'x');
 }
 
 TEST_F(console_test_units, a_write_that_cannot_sleep_is_one_unit)

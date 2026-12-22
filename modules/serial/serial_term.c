@@ -16,6 +16,8 @@
  */
 #define STERM_UNIT_MAX                                   64
 
+STATIC_ASSERT(STERM_UNIT_MAX <= TERM_UNIT_MAX_LEN);
+
 struct sterm {
 
     bool initialized;
@@ -62,18 +64,17 @@ sterm_draw(term *_t, const char *buf, size_t len, u8 *color, bool last)
     }
 }
 
-static void
-sterm_write(term *_t, const char *buf, size_t len, u8 color)
+static size_t
+sterm_write(term *_t, struct io_cursor *c, u8 color)
 {
     struct sterm *const t = _t;
 
-    term_write_in_units(t,
-                        &t->write_lock,
-                        STERM_UNIT_MAX,
-                        &sterm_draw,
-                        buf,
-                        len,
-                        color);
+    return term_write_in_units(t,
+                               &t->write_lock,
+                               STERM_UNIT_MAX,
+                               &sterm_draw,
+                               c,
+                               color);
 }
 
 /*

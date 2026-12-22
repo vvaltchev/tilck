@@ -187,7 +187,10 @@ ta_term_destroy(void)
 static void
 ta_write(const char *buf, size_t len)
 {
-    ta_intf->write(ta_term, buf, len, DEFAULT_COLOR16);
+    struct io_cursor c;
+
+    io_cursor_kernel(&c, (void *)buf, len);
+    ta_intf->write(ta_term, &c, DEFAULT_COLOR16);
 }
 
 /* Whether the drawing bit is clear, as it must be between two units */

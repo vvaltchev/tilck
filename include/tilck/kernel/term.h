@@ -2,6 +2,7 @@
 
 #pragma once
 #include <tilck/common/basic_defs.h>
+#include <tilck/kernel/io_cursor.h>
 
 struct term_action;
 struct term_interface;
@@ -60,7 +61,14 @@ struct term_interface {
     bool (*is_initialized)(term *t);
     void (*get_params)(term *t, struct term_params *out);
 
-    void (*write)(term *t, const char *buf, size_t len, u8 color);
+    /*
+     * Writes the text that the cursor describes, through the filter, in
+     * `color` until an escape sequence changes it. The caller's memory is
+     * copied a unit at a time: it may be a user cursor, unless the caller has
+     * the preemption disabled. Returns the bytes drawn: fewer than the cursor
+     * had only when a copy from it stopped short.
+     */
+    size_t (*write)(term *t, struct io_cursor *c, u8 color);
 
     /*
      * Writes plain text in `color`, bypassing the filter: no escape sequence
@@ -143,8 +151,10 @@ static ALWAYS_INLINE void term_write(const char *buf, size_t len, u8 color)
 {
     extern term *__curr_term;
     extern const struct term_interface *__curr_term_intf;
+    struct io_cursor c;
 
-    __curr_term_intf->write(__curr_term, buf, len, color);
+    io_cursor_kernel(&c, (void *)buf, len);
+    __curr_term_intf->write(__curr_term, &c, color);
 }
 
 static ALWAYS_INLINE void term_write_raw(const char *buf, size_t len, u8 color)

@@ -31,13 +31,10 @@ void tty_update_ctrl_handlers(struct tty *t);
 void tty_update_default_state_tables(struct tty *t);
 
 ssize_t
-tty_read_int(struct tty *t, struct devfs_handle *h, char *buf, size_t size);
+tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 
 ssize_t
-tty_write_int(struct tty *t,
-              struct devfs_handle *h,
-              const char *buf,
-              size_t size);
+tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 
 int
 tty_ioctl_int(struct tty *t, struct devfs_handle *h, ulong request, void *argp);

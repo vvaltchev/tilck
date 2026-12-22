@@ -23,16 +23,16 @@ struct tty *get_curr_process_tty(void)
     return get_curr_proc()->proc_tty;
 }
 
-static ssize_t ttyaux_read(fs_handle h, char *buf, size_t size, offt *pos)
+static ssize_t ttyaux_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     ASSERT(*pos == 0);
-    return tty_read_int(get_curr_process_tty(), h, buf, size);
+    return tty_read_int(get_curr_process_tty(), h, c);
 }
 
-static ssize_t ttyaux_write(fs_handle h, char *buf, size_t size, offt *pos)
+static ssize_t ttyaux_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     ASSERT(*pos == 0);
-    return tty_write_int(get_curr_process_tty(), h, buf, size);
+    return tty_write_int(get_curr_process_tty(), h, c);
 }
 
 static int ttyaux_ioctl(fs_handle h, ulong request, void *argp)
@@ -57,8 +57,8 @@ ttyaux_create_device_file(int minor,
 {
     static const struct file_ops static_ops_ttyaux = {
 
-        .read = ttyaux_read,
-        .write = ttyaux_write,
+        .read_io = ttyaux_read,
+        .write_io = ttyaux_write,
         .ioctl = ttyaux_ioctl,
         .get_rready_cond = ttyaux_get_rready_cond,
         .read_ready = ttyaux_read_ready,
