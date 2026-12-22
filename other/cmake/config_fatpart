@@ -10,9 +10,7 @@ tree_cmd = @EXTRA_TREE_CMD@
 
 devshell = @USERAPPS_devshell@
 dp = @USERAPPS_dp@
-extra = @USERAPPS_extra@
 fbtest = @USERAPPS_fbtest@
 ncapp = @USERAPPS_ncapp@
 termtest = @USERAPPS_termtest@
 filedump = @USERAPPS_filedump@
-extra = @USERAPPS_extra@

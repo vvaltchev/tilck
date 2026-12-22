@@ -32,6 +32,5 @@ $CM                                   \
         -DMOD_serial=1                \
         -DKRN_PCI_VENDORS_LIST=0      \
         -DKRN_TINY_KERNEL=1           \
-        -DUSERAPPS_extra=0            \
         -DTYPICAL_DEVEL_USERAPPS=0    \
         "$@"
