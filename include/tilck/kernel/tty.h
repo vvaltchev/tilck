@@ -20,11 +20,12 @@ struct tty *get_serial_tty(int n);
 void tty_reset_termios(struct tty *t);
 struct tty *get_curr_process_tty(void);
 int get_curr_proc_tty_term_type(void);
-ssize_t tty_curr_proc_write(const char *buf, size_t size);
-void tty_write_on_all_ttys(const char *buf, size_t size);
-
 /* Writes kernel text like a program does, starting from `color` */
 void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color);
+
+/* Draws printk()'s text on the tty's terminal, bypassing the tty */
+void tty_write_raw(struct tty *t, const char *buf, size_t size, u8 color);
+void tty_write_raw_on_all_ttys(const char *buf, size_t size, u8 color);
 
 static inline int get_curr_tty_num(void)
 {

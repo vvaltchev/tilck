@@ -143,6 +143,14 @@ static ALWAYS_INLINE void term_write(const char *buf, size_t len, u8 color)
     __curr_term_intf->write(__curr_term, buf, len, color);
 }
 
+static ALWAYS_INLINE void term_write_raw(const char *buf, size_t len, u8 color)
+{
+    extern term *__curr_term;
+    extern const struct term_interface *__curr_term_intf;
+
+    __curr_term_intf->write_raw(__curr_term, buf, len, color);
+}
+
 static ALWAYS_INLINE void term_pause_output(void)
 {
     extern term *__curr_term;

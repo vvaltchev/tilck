@@ -69,23 +69,6 @@ bool __in_printk;
  */
 STATIC_ASSERT(sizeof(printk_rbuf) <= 16 * KB);
 
-static void
-printk_direct_flush_no_tty(const char *buf, size_t size, u8 color)
-{
-    /*
-     * tty has not been initialized yet, therefore we have to translate here
-     * \n to \r\n, by writing character by character to term.
-     */
-
-    for (u32 i = 0; i < size; i++) {
-
-        if (buf[i] == '\n')
-            term_write("\r", 1, color);
-
-        term_write(&buf[i], 1, color);
-    }
-}
-
 static ALWAYS_INLINE u32
 printk_calc_used(const struct ringbuf_stat *cs)
 {
@@ -176,6 +159,10 @@ struct tty *printk_get_tty(void)
     return get_curr_process_tty();
 }
 
+/*
+ * Draws printk()'s text raw: no escape sequence is interpreted, the tty's
+ * parser and colors are not touched, and a scrolled-back view does not move.
+ */
 static void
 printk_direct_flush(const char *buf, size_t size, u8 color)
 {
@@ -184,24 +171,14 @@ printk_direct_flush(const char *buf, size_t size, u8 color)
 
     __in_printk = true;
     {
-        if (LIKELY(get_curr_tty() != NULL)) {
-
-            /* tty has been initialized and set a term write filter func */
-
-            if (UNLIKELY(in_kernel_shutdown()))
-                tty_write_on_all_ttys(buf, size);
-            else if (KRN_PRINTK_ON_CURR_TTY || !get_curr_process_tty())
-                term_write(buf, size, color);
-            else
-                tty_curr_proc_write(buf, size);
-
-        } else {
-
-            printk_direct_flush_no_tty(buf, size, color);
-        }
+        if (UNLIKELY(!get_curr_tty()))
+            term_write_raw(buf, size, color);    /* no ttys yet */
+        else if (UNLIKELY(in_kernel_shutdown()))
+            tty_write_raw_on_all_ttys(buf, size, color);
+        else
+            tty_write_raw(printk_get_tty(), buf, size, color);
     }
     __in_printk = false;
-    return;
 }
 
 static void

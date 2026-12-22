@@ -399,17 +399,18 @@ void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color)
     tty_write_text(t, buf, size, color);
 }
 
-ssize_t tty_curr_proc_write(const char *buf, size_t size)
+/* printk()'s text: drawn on the tty's terminal, without the tty's parser */
+void tty_write_raw(struct tty *t, const char *buf, size_t size, u8 color)
 {
-    return tty_write_int(get_curr_process_tty(), NULL, buf, size);
+    t->tintf->write_raw(t->tstate, buf, size, color);
 }
 
-void tty_write_on_all_ttys(const char *buf, size_t size)
+void tty_write_raw_on_all_ttys(const char *buf, size_t size, u8 color)
 {
     for (u32 i = 0; i < ARRAY_SIZE(ttys); i++) {
 
         if (ttys[i])
-            tty_write_int(ttys[i], NULL, buf, size);
+            tty_write_raw(ttys[i], buf, size, color);
     }
 }
 
