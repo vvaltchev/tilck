@@ -4,7 +4,8 @@ Status on 2026-12-21: the design is agreed. Step 0, the terminal rework, is
 implemented and reviewed on `exp-work` (`a4a9f0355`..`f8d474fe3`); D-27 and
 D-28 are fixed, and the three kernel CI workflows passed on that tree
 (`d0e838769`: i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1). Steps 1 to
-6, the cursor itself, come next. This file is the working plan; the reasoning and the wider context
+3 of the cursor are implemented and reviewed (`7bd293e79`..`e35a199a7`, see
+"Steps 1 to 3: done"); steps 4 to 6 come next. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
 question Q8).
 
@@ -185,6 +186,66 @@ uses it as a source like any filesystem does:
   cursor, and its write stays one unit.
 - `write_raw()`, `printk()`'s entry, keeps `(buf, len)`: `printk()` must
   not depend on anything it does not need.
+
+## Steps 1 to 3: done
+
+Six commits by an Opus agent (effort xhigh), each reviewed by the architect
+session, which also re-ran the build, the unit tests (339), the selftests
+(25), the shell-command tests and the five new tests by name.
+
+- `7bd293e79` the object: `include/tilck/kernel/io_cursor.h`,
+  `kernel/io_cursor.c`, 17 unit tests.
+- `cdb8cef1d` `get_page_state(pdir, va)`: absent, read-only, copy-on-write
+  or writable, in one page-table lookup. i386 and riscv64; x86_64 is
+  `NOT_IMPLEMENTED()` like the rest of its paging code.
+- `1c5aa76b6` the walk: `io_cursor_prepare(c, to_caller)` over the cursor's
+  segments, `user_prepare_range(va, len, write)` in `process_mm_base.c` per
+  range.
+- `199f6cbb6` `vfs_read_io()`, `vfs_write_io()`, `vfs_pread_io()`,
+  `vfs_pwrite_io()`; `file_ops.read_io` / `write_io` are the new
+  operations, under temporary names until step 5.
+- `3f1619f38` the six system calls build user cursors. A file with only
+  the old operations is served by `vfs_read_old()` / `vfs_write_old()`
+  through the bounce buffer.
+- `e35a199a7` the system tests `iobuf1`..`iobuf5`.
+
+Choices made while implementing:
+
+- A copy to or from user memory goes one page of the caller's memory at a
+  time, because `copy_to_user()` reports failure and not a count. A fault
+  then stops at a page boundary, so the count returned is exact.
+- A failed copy is sticky: once `err` is set the cursor moves nothing, so
+  a filesystem that ignored a short count cannot put bytes past a gap.
+- `io_cursor_limit(c, max)` was added: it lowers what the cursor may still
+  move. It applies the bounce buffer's 12 KB today and the cap in step 5.
+- The walk runs in the VFS, after the handle checks and before the file is
+  called, not in the system calls: `EBADF` stays ahead of `EFAULT`, and
+  only the VFS knows how much the call can move.
+- A page that is present, read-only and not copy-on-write fails the walk
+  as the destination of a read, on i386 and on riscv64, which is what the
+  copy does.
+
+What a program can see after step 3:
+
+- A bad address fails before the file is called: nothing is written, the
+  position does not move, a pipe keeps its data.
+- D-11 is fixed: a buffer in an untouched page of a file mapping works.
+- `readv()` / `writev()` check the open mode. ramfs's own did not, so
+  `writev()` could write a file opened read-only.
+- `write(fd, NULL, 0)` returns 0.
+- The walk covers the whole buffer the call can fill. A read of a 10-byte
+  file into a 4 KB buffer whose tail is unmapped now fails with `EFAULT`,
+  where it returned 10. This is what "prepare upfront" means, and it is
+  stricter than Linux; to confirm with the owner.
+
+Found by the agent while reading ramfs's mmap code, not fixed, in the
+review as D-29 to D-32: a read fault on a hole maps the global zero page
+writable; the fault handler ignores blocks written after the `mmap()`;
+`ramfs_mmap()` maps blocks at consecutive pages whatever their offsets;
+a write fault on a mapping of a write-only descriptor trips an assertion.
+
+For step 5: fbdev and sb16 are not capped today (they take the user's
+pointer). With the 64 KB cap a large `write()` to `/dev/fb0` returns short.
 
 ## The terminal: done (step 0)
 

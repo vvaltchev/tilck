@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 8 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 9 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -262,14 +262,16 @@ the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
 
 <h3>Defects</h3>
 <p>
-The review and the fixes that followed it turned up twenty-eight defects.
-Twenty are fixed. The eight that are
-open are listed in <a href="#defects">section 8</a>: three wait for the
-structural work (<span class="id">D-1</span>, <span class="id">D-8</span>,
-<span class="id">D-11</span>), two need a decision from you
+The review and the fixes that followed it turned up thirty-two defects.
+Twenty-one are fixed. The eleven that are open are listed in
+<a href="#defects">section 8</a>: two wait for the structural work
+(<span class="id">D-1</span>, <span class="id">D-8</span>), two need a
+decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>;
-<span class="id">Q13</span>, <span class="id">Q14</span>), and three are small
-and local (<span class="id">D-24</span> to <span class="id">D-26</span>).
+<span class="id">Q13</span>, <span class="id">Q14</span>), three are small
+and local (<span class="id">D-24</span> to <span class="id">D-26</span>), and
+four are in ramfs's <code>mmap</code> code (<span class="id">D-29</span> to
+<span class="id">D-32</span>), one of them serious.
 </p>
 
 <!-- ====================================================================== -->
@@ -763,13 +765,15 @@ instance. Memory has no reclaim hook, which a cache needs.
 
 <p>
 The review, the two rounds of fixes that followed it, and the discussion of
-<span class="id">P1</span> turned up twenty-eight defects. Twenty are fixed on
+<span class="id">P1</span> turned up thirty-two defects. Twenty-one are fixed on
 <code>exp-work</code> and are no longer listed: eighteen in
 <code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
 regression test wherever user space can trigger the defect, and the two of
 the terminal (<span class="id">D-27</span>, <span class="id">D-28</span>) in
-<code>a4a9f0355</code>..<code>f8d474fe3</code>. The commit messages name them
-by ID. The eight below are open. The
+<code>a4a9f0355</code>..<code>f8d474fe3</code>, and <span class="id">D-11</span>
+with the upfront walk of <span class="id">P1</span>
+(<code>1c5aa76b6</code>, <code>3f1619f38</code>). The commit messages name
+them by ID. The eleven below are open. The
 numbering keeps its gaps, so an ID means what it meant before.
 </p>
 <p>
@@ -799,13 +803,6 @@ did not confirm it myself.
         (<span class="id">P10</span>); the only local fix is to spread
         <code>disable_preemption()</code> over every access to the block
         tree</td></tr>
-<tr><td class="id">D-11</td>
-    <td>A valid buffer inside an unpopulated page of a file mapping makes
-        <code>read()</code> return <code>EFAULT</code>
-        (<span class="id">F-A5</span>).</td>
-    <td><code>idt_generic.c:106</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>the upfront walk of the buffer (<span class="id">P1</span>)</td></tr>
 <tr><td class="id">D-19</td>
     <td>A file's <code>parent_dir</code> is not updated on rename or hard
         link (a directory's is). Its one real use is a permission check in
@@ -846,6 +843,35 @@ did not confirm it myself.
     <td>Renaming a mount point, named from its parent filesystem, fails with
         <code>EXDEV</code>; Linux gives <code>EBUSY</code>.</td>
     <td><code>vfs_rename_or_link()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-29</td>
+    <td>A read fault on a page of a file mapping that has no block maps the
+        kernel's global zero page with write permission, whatever the
+        mapping's protection. The process can then write the zero page, which
+        every untouched anonymous page of every process shares.</td>
+    <td><code>ramfs_handle_fault_int()</code>, <code>ramfs/mmap.c.h</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing; to be reproduced first</td></tr>
+<tr><td class="id">D-30</td>
+    <td>The fault handler ignores blocks the file already has: a read fault
+        maps zeros over data written after the <code>mmap()</code>, and a
+        write fault appends a duplicate block.</td>
+    <td>the same function</td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-31</td>
+    <td><code>mmap()</code> maps the file's blocks at consecutive pages
+        whatever their offsets, so a hole inside the mapped range shifts
+        everything after it. It also maps them writable for a read-write
+        descriptor even when the mapping is read-only.</td>
+    <td><code>ramfs_mmap()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-32</td>
+    <td>A write-only descriptor mapped readable and writable: the first write
+        fault trips an assertion.</td>
+    <td><code>ramfs_handle_fault_int()</code></td>
     <td><span class="pill muted">reported</span></td>
     <td>nothing</td></tr>
 </table></div>
@@ -912,7 +938,9 @@ altogether.
 
 <p>
 <span class="pill ok">agreed</span> on 2026-12-21, the terminal rework of the
-last subsection included. The working plan is
+last subsection included. Steps 1 to 3 of the plan are implemented
+(<code>7bd293e79</code>..<code>e35a199a7</code>): the object, the upfront walk
+and the six system calls; no filesystem is converted yet. The working plan is
 <code>docs/plans/io-cursor-plan.md</code>.
 </p>
 <p>
