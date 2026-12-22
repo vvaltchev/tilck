@@ -187,6 +187,8 @@ __printk_flush_ringbuf(char *tmpbuf, u32 buf_size)
     struct ringbuf_stat cs, ns;
     u32 used, to_read = 0;
 
+    ASSERT(!is_preemption_enabled());
+
     if (MOD_tracing_actual) {
         static bool printk_flush_ringbuf_done_once;
         if (UNLIKELY(!printk_flush_ringbuf_done_once)) {
@@ -232,11 +234,55 @@ __printk_flush_ringbuf(char *tmpbuf, u32 buf_size)
     }
 }
 
-void
-printk_flush_ringbuf(void)
+/*
+ * The drawing bit (`first_printk`) is set while code on this stack draws on a
+ * terminal: a printk() call, or a unit of the term layer. A printk() called
+ * while it is set, from an interrupt handler or from code called while
+ * drawing, appends its text to the ring instead of drawing it, and whoever
+ * set the bit draws the ring before clearing it.
+ *
+ * The bit is held only with the preemption disabled, so on one CPU nothing
+ * but an interrupt handler or code called while drawing can find it set: a
+ * printk() is never deferred behind another task's drawing.
+ *
+ * Sets the bit and tells whether it was already set. Unlike printk() itself,
+ * it leaves the `newline` state alone: what a unit draws is not a message.
+ */
+bool printk_begin_drawing(void)
+{
+    struct ringbuf_stat cs, ns;
+
+    ASSERT(!is_preemption_enabled());
+
+    do {
+        cs = printk_rbuf_stat;
+        ns = printk_rbuf_stat;
+        ns.first_printk = 1;
+    } while (!atomic_cas_weak(&printk_rbuf_stat.raw,
+                                  &cs.__raw,
+                                  ns.__raw));
+
+    return cs.first_printk;
+}
+
+/*
+ * Draws what the nested printk() calls left in the ring, then clears the
+ * drawing bit in the same atomic step that finds the ring empty.
+ */
+void printk_end_drawing(void)
 {
     char minibuf[80];
     __printk_flush_ringbuf(minibuf, sizeof(minibuf));
+}
+
+void printk_flush_ringbuf(void)
+{
+    disable_preemption();
+    {
+        if (!printk_begin_drawing())
+            printk_end_drawing();
+    }
+    enable_preemption();
 }
 
 static void printk_append_to_ringbuf(const char *buf, size_t size)
@@ -294,6 +340,8 @@ try_set_first_printk_on_stack(bool newline)
 {
     struct ringbuf_stat cs, ns;
 
+    ASSERT(!is_preemption_enabled());
+
     do {
         cs = printk_rbuf_stat;
         ns = printk_rbuf_stat;
@@ -310,6 +358,8 @@ static void
 restore_first_printk_value(void)
 {
     struct ringbuf_stat cs, ns;
+
+    ASSERT(!is_preemption_enabled());
 
     do {
         cs = printk_rbuf_stat;
@@ -409,59 +459,74 @@ __tilck_vprintk(char *prefixbuf,
         }
     }
 
+    /*
+     * The drawing bit is held only with the preemption disabled, from before
+     * it is set to after it is cleared: a task switched away while holding it
+     * would leave it set for another task, whose printk() would then be
+     * deferred and whose draw unit would find it set.
+     */
+    disable_preemption();
     old = try_set_first_printk_on_stack(has_newline);
 
     if (prefix && old.newline)
         prefix_sz = printk_make_prefix(prefixbuf, bufsz < PRINTK_BUF_SZ);
 
-
     if (!term_is_initialized()) {
+
         printk_append_to_ringbuf(prefixbuf, (size_t) prefix_sz);
         printk_append_to_ringbuf(buf, (size_t) written);
-        restore_first_printk_value();
+
+        if (!old.first_printk)
+            restore_first_printk_value();
+
+        enable_preemption();
         return;
     }
 
     if (panic) {
+
         u8 color = in_panic_debugger() ? DEFAULT_FG_COLOR : PRINTK_PANIC_COLOR;
         printk_direct_flush(buf, (size_t) written, color);
-        restore_first_printk_value();
+
+        if (!old.first_printk)
+            restore_first_printk_value();
+
+        enable_preemption();
         return;
     }
 
     trace_printk_raw(1, buf, (size_t) written);
-    disable_preemption();
-    {
-        if (!old.first_printk) {
 
-            /*
-             * OK, we were the first. Now, flush our buffer directly and loop
-             * flushing anything that, in the meanwhile, printk() calls from
-             * IRQs generated.
-             */
+    if (!old.first_printk) {
 
-            printk_direct_flush(prefixbuf, (size_t) prefix_sz, PRINTK_COLOR);
-            printk_direct_flush(buf, (size_t) written, PRINTK_COLOR);
-            __printk_flush_ringbuf(buf, bufsz);
+        /*
+         * OK, we were the first. Now, flush our buffer directly and loop
+         * flushing anything that, in the meanwhile, printk() calls from
+         * IRQs generated.
+         */
 
-            /*
-             * No need to call restore_first_printk_value():
-             * printk_flush_ringbuf clears the `first_printk` bit for us.
-             */
+        printk_direct_flush(prefixbuf, (size_t) prefix_sz, PRINTK_COLOR);
+        printk_direct_flush(buf, (size_t) written, PRINTK_COLOR);
+        __printk_flush_ringbuf(buf, bufsz);
 
-        } else {
+        /*
+         * No need to call restore_first_printk_value():
+         * printk_flush_ringbuf clears the `first_printk` bit for us.
+         */
 
-            /*
-             * We were NOT the first printk on the stack: we're in an IRQ
-             * handler and can only append our data to the ringbuf. On return,
-             * at some point, the first printk(), in printk_flush_ringbuf()
-             * [case above] will flush our data.
-             */
+    } else {
 
-            printk_append_to_ringbuf(prefixbuf, (size_t) prefix_sz);
-            printk_append_to_ringbuf(buf, (size_t) written);
-        }
+        /*
+         * We were NOT the first printk on the stack: we're in an IRQ
+         * handler and can only append our data to the ringbuf. On return,
+         * at some point, the first printk(), in printk_flush_ringbuf()
+         * [case above] will flush our data.
+         */
+
+        printk_append_to_ringbuf(prefixbuf, (size_t) prefix_sz);
+        printk_append_to_ringbuf(buf, (size_t) written);
     }
+
     enable_preemption();
 }
 

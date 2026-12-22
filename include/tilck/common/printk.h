@@ -23,6 +23,8 @@
         int vsnprintk(char *buf, size_t size, const char *fmt, va_list args);
         int snprintk(char *buf, size_t size, const char *fmt, ...);
         void printk_flush_ringbuf(void);
+        bool printk_begin_drawing(void);
+        void printk_end_drawing(void);
 
         ATTR_PRINTF_LIKE(1)
         void tty_printk(const char *fmt, ...);

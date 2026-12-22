@@ -6,11 +6,18 @@
 #include <string>
 #include <type_traits>
 #include <gtest/gtest.h>
+#include "mocking.h"
+#include "kernel_init_funcs.h"
 
 using namespace std;
 
 extern "C" {
     #include <tilck/common/printk.h>
+    #include <tilck/kernel/sched.h>
+    #include <tilck/kernel/hal.h>
+    #include <tilck/kernel/term.h>
+    #include <tilck/kernel/test/tty_test.h>
+    #include <tilck/mods/tracing.h>
 }
 
 template <typename ...Args>
@@ -190,4 +197,94 @@ TEST(printk, ptrdiff_t)
 #if NBITS == 64
     EXPECT_EQ(spk_wrapper("%tu",(size_t)9223372036854775ll),"9223372036854775");
 #endif
+}
+
+/*
+ * printk()'s drawing bit may only be held with the preemption disabled: a task
+ * switched away while holding it would leave it set, and the next task that
+ * starts drawing would find it set (a draw unit VERIFY()s it is not; CI saw
+ * that panic). The test runs the real printk() from a context that can be
+ * preempted, as a task's, on a fake terminal, and looks from inside it: in
+ * get_sys_time(), which printk() calls for the "[ t.ttt] " prefix once it has
+ * set the bit, and in the terminal's write_raw(), every call must find the
+ * preemption disabled and the bit set.
+ */
+class printk_drawing_bit_probe : public KernelSingleton {
+public:
+
+    int with_bit = 0;
+    int preemptible = 0;
+
+    void probe() {
+
+        if (is_preemption_enabled())
+            preemptible++;
+        else if (printk_begin_drawing())
+            with_bit++;           /* the bit was set: we changed nothing */
+    }
+
+    /* The real printk(), instead of the test binary's stand-in */
+    void tilck_vprintk(u32 flags, const char *fmt, va_list args) override {
+        __real_tilck_vprintk(flags, fmt, args);
+    }
+
+    u64 get_sys_time() override {
+        probe();
+        return __real_get_sys_time();
+    }
+};
+
+static printk_drawing_bit_probe *bit_probe;
+
+static bool fake_term_is_initialized(term *t)
+{
+    return true;
+}
+
+static void fake_term_write_raw(term *t, const char *buf, size_t len, u8 c)
+{
+    bit_probe->probe();
+}
+
+TEST(printk, drawing_bit_held_only_with_preemption_disabled)
+{
+    printk_drawing_bit_probe probe;
+    struct term_interface fake_intf = { };
+    const struct term_interface *const saved_intf = __curr_term_intf;
+    const int saved_trace_lvl = tracing_get_printk_lvl();
+
+    /* No tty in the test binary: printk() draws on the current term */
+    ASSERT_EQ(get_curr_tty(), nullptr);
+
+    init_kmalloc_for_tests();          /* the trace's first flush allocates */
+
+    /*
+     * No trace event for the probe's printk(): the trace's buffer was
+     * allocated from the test heap by whichever test flushed printk()'s ring
+     * first in this process, and other tests rebuild that heap.
+     */
+    tracing_set_printk_lvl(0);
+
+    fake_intf.is_initialized = &fake_term_is_initialized;
+    fake_intf.write_raw = &fake_term_write_raw;
+    __curr_term_intf = &fake_intf;
+    bit_probe = &probe;
+
+    /* What init_console() does once the first terminal exists */
+    disable_interrupts_forced();
+    printk_flush_ringbuf();
+    enable_interrupts_forced();
+
+    force_enable_preemption();         /* a task's context */
+    {
+        printk("drawing bit probe\n");
+    }
+    disable_preemption();              /* the test binary's initial state */
+
+    __curr_term_intf = saved_intf;
+    bit_probe = nullptr;
+    tracing_set_printk_lvl(saved_trace_lvl);
+
+    EXPECT_EQ(probe.preemptible, 0);
+    EXPECT_GE(probe.with_bit, 2);      /* the prefix's time, the drawing */
 }
