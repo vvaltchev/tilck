@@ -53,12 +53,15 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
 - Checked: a small heap is a 32 KB chunk taken from a main heap, with a
   32-byte minimum block, serving allocations up to 2047 bytes
   (`kmalloc_small_heaps.c.h`, `SMALL_HEAP_SIZE`, `SMALL_HEAP_MBS`).
-- Open, the owner's words on 2026-12-21: original code is preferred in
-  general, and dlmalloc's coding style is not very good; but it is not
-  clear how easy it is to write a general free-list allocator as good as
-  dlmalloc, and dlmalloc can always go under third-party code, since its
-  license is permissive. "Not sure what's best at this point."
-- Considerations given in reply, for that discussion:
+- Decided by the owner on 2026-12-21: the general-purpose allocator is
+  written from scratch, more deterministic than dlmalloc and tailored to
+  Tilck's use cases; dlmalloc is used in the unit tests, on the host, for
+  performance comparison, and is not kernel code.
+- How that came about. The owner prefers original code in general and
+  finds dlmalloc's coding style not very good, but was not sure a
+  from-scratch allocator could be as good, with third-party dlmalloc as the
+  alternative (its license is permissive). The considerations that settled
+  it:
   - The techniques (boundary tags, segregated size bins, immediate
     coalescing) are well known and need none of dlmalloc's code. What cannot
     be claimed without measuring is its tuning for general workloads.
@@ -67,12 +70,12 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
     and free take a constant number of steps whatever the heap's state (the
     two-level segregated-fit technique) fits a kernel with real-time
     ambitions better, and is small enough to be obviously correct.
-  - dlmalloc can be the measuring stick without being kernel code: a
-    host-side benchmark in the unit tests drives both allocators with the
-    same workloads and compares fragmentation and speed.
-  - Suggested: write it from scratch, choose the design for
-    predictability, decide with numbers; third-party dlmalloc stays the
-    fallback.
+  - A host-side benchmark in the unit tests drives both allocators with the
+    same recorded and randomized workloads and compares fragmentation and
+    speed.
+- Still open: the design itself, and what happens if the measurements show
+  the from-scratch allocator clearly worse where it matters (third-party
+  dlmalloc was the fallback named in the discussion).
 
 ## Arbitrary-sized allocations, in particular of user virtual memory
 
