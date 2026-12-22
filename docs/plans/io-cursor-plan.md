@@ -434,7 +434,8 @@ run time; fbdoom itself.
     of `write()`, `poll()` and `select()` are the same. Known limits of the
     line: small writers wait behind a large one at its head even when
     their bytes would fit, and a non-blocking writer, which cannot wait,
-    writes past the line whenever its bytes fit.
+    writes past the line whenever its bytes fit. The owner keeps that for
+    now (2026-12-22): to revisit when Tilck is tuned for real time.
 - CI: done. The first run, at `2e52fbaee`, failed in the three `minimal`
   jobs only: the new test `fsio4` read `/syst/tracing/metadata`, which a
   build without the tracing module does not have. The test now skips that

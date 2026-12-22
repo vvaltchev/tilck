@@ -94,6 +94,22 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .pill.warn { color: var(--warn); }
 .pill.ok { color: var(--ok); }
 .pill.muted { color: var(--muted); }
+.pill.done { color: var(--bg); background: var(--ok); border-color: var(--ok); }
+details.done {
+    border-left: 3px solid var(--ok); padding: 0 0 0 1rem; margin: 0 0 1.25rem;
+}
+details.done > summary {
+    cursor: pointer; padding: .35rem 0; color: var(--muted);
+    font-size: .93rem; font-weight: 600;
+}
+details.done > summary:hover { color: var(--fg); }
+details.done[open] > summary { margin-bottom: .9rem; }
+details.done > h3:first-of-type { margin-top: .5rem; }
+details.done > :last-child { margin-bottom: 0; }
+ul.todo { list-style: none; padding-left: 0; }
+ul.todo li { padding-left: 1.4rem; text-indent: -1.4rem; }
+ul.todo li::before { content: "\25A1"; display: inline-block; width: 1.4rem;
+    text-indent: 0; color: var(--accent); }
 nav.toc {
     background: var(--panel); padding: 1rem 1.25rem; border-radius: 6px;
     columns: 2; column-gap: 2rem; font-size: .93rem;
@@ -131,7 +147,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 15 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 16 for discussion &middot; 2026-12-22 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -140,6 +156,10 @@ are open.
 Every finding, proposal and question has an ID (<span class="id">F-C2</span>,
 <span class="id">P4</span>, <span class="id">Q3</span>) so we can refer to them
 while iterating.
+What is in the tree carries the tag
+<span class="pill done">implemented</span> and its details are folded: click a
+grey line with a triangle to open it. Everything that is not tagged is still
+to do or to decide.
 </p>
 
 <nav class="toc">
@@ -172,6 +192,56 @@ while iterating.
 
 <!-- ====================================================================== -->
 <h2 id="summary">1. Summary and verdicts</h2>
+
+<h3 id="status">Where the work stands</h3>
+
+<p>
+<span class="pill done">implemented</span> on <code>exp-work</code>; the three
+kernel CI workflows pass on it, since <code>5077a509a</code> at the timer rate
+of 500&nbsp;Hz that they were meant to have:
+</p>
+<ul>
+    <li><a href="#p1"><span class="id">P1</span>, the I/O cursor</a>: one
+        copy between a caller and a filesystem, vectored I/O on the same
+        path, 64&nbsp;KB per call, the bounce buffer gone.</li>
+    <li><a href="#p1-term">The terminal rework</a> that P1 needed first: draw
+        units, a <code>printk()</code> that draws raw and never waits,
+        <code>tty_printk()</code>.</li>
+    <li><a href="#p1-pipes">Pipes</a>: the write rules of Linux and POSIX, a
+        FIFO line of waiting writers, readiness for <code>poll()</code> and
+        <code>select()</code> as on Linux.</li>
+    <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
+        permissions.</li>
+    <li>Twenty-six of the forty-two <a href="#defects">defects</a> found.</li>
+</ul>
+
+<p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
+<ul class="todo">
+    <li>Sixteen <a href="#defects">open defects</a>. Ten need no structural
+        work and no decision: <span class="id">D-24</span> to
+        <span class="id">D-26</span>, <span class="id">D-35</span> to
+        <span class="id">D-40</span> and <span class="id">D-42</span>;
+        <span class="id">D-38</span> is a panic that any program can
+        cause.</li>
+    <li>Two decisions that two more defects wait for:
+        <span class="id">Q13</span> (<span class="id">D-19</span>) and
+        <span class="id">Q14</span> (<span class="id">D-21</span>).</li>
+    <li><a href="#p2"><span class="id">P2</span></a>, the shared open-file
+        object, and the part of <a href="#p10"><span class="id">P10</span></a>
+        (the address-space map) that needs nothing else: both independent of
+        everything below.</li>
+    <li><a href="#p3"><span class="id">P3</span></a> and
+        <a href="#p4"><span class="id">P4</span></a>, the VFS inode and the
+        locking model: the largest step, and the one the storage work stands
+        on.</li>
+    <li><a href="#p5"><span class="id">P5</span></a> to
+        <a href="#p9"><span class="id">P9</span></a>: page cache, block
+        layer, FAT32 on a block device, mounting, file locks.</li>
+    <li><a href="#p11"><span class="id">P11</span></a>, memory commitment:
+        proposed, to be discussed after the I/O and filesystem work.</li>
+</ul>
+
+<h3>The verdict of the review</h3>
 
 <p>
 The VFS is a compact and coherent design <em>for what it serves today</em>:
@@ -228,14 +298,15 @@ filesystem.
         (<code>get_entry</code> returns <code>void</code>).
         <a href="#p9">P9</a> lists what a network filesystem needs from the
         VFS; almost all of it is the same work a disk filesystem needs.</li>
-    <li><b>Copies.</b> Today every <code>read()</code>/<code>write()</code>
-        costs two copies except on <code>/dev/fb0</code> and the SB16 device;
-        the worst cases are three (sysfs buffered files, tty input) and a byte
-        crossing a pipe is copied four times. One copy for every filesystem is
-        achievable with one new type and <em>without</em> a per-filesystem
-        flag (<a href="#p1">P1</a>). It also removes the 12&nbsp;KB cap on
-        every <code>read()</code>/<code>write()</code> and 12&nbsp;KB of kernel
-        memory per user task.</li>
+    <li><b>Copies.</b> <span class="pill done">implemented</span> When the
+        review was written every <code>read()</code>/<code>write()</code> cost
+        two copies except on <code>/dev/fb0</code> and the SB16 device, three
+        in the worst cases (sysfs buffered files, tty input), and a byte
+        crossing a pipe was copied four times. Now it is one copy for every
+        filesystem and two across a pipe, with one new type and
+        <em>without</em> a per-filesystem flag (<a href="#p1">P1</a>). The
+        cap of 12&nbsp;KB on every call became 64&nbsp;KB, and a user task
+        costs 8&nbsp;KB less kernel memory.</li>
     <li><b>FAT32 on a generic block device that may be memory.</b> Yes, and
         without giving up what the ramdisk gives today (zero-copy reads and
         <code>mmap</code>, no extra RAM, no boot-time cost), provided the block
@@ -245,15 +316,16 @@ filesystem.
 
 <h3>Missing layers</h3>
 <p>
-Six things do not exist yet and each later feature depends on some of them:
-an I/O transfer descriptor (<a href="#p1">P1</a>), an open-file object shared
+Five things do not exist yet and each later feature depends on some of them:
+an open-file object shared
 by <code>dup()</code>/<code>fork()</code> (<a href="#p2">P2</a>), a VFS-owned
 inode (<a href="#p3">P3</a>), a page cache (<a href="#p5">P5</a>), a block
 layer (<a href="#p6">P6</a>) and mount/umount with a filesystem-type registry
-(<a href="#p8">P8</a>).
+(<a href="#p8">P8</a>). A sixth was missing when the review was written and
+exists now: the I/O transfer descriptor (<a href="#p1">P1</a>).
 </p>
 <p>
-A seventh exists in part. The process address-space map was started in May
+One more exists in part. The process address-space map was started in May
 and stopped after its first step: every process now always has one and it
 lists every region, but an entry still cannot say which file backs a program
 segment, its permissions are not what the page tables enforce, and it dies
@@ -325,8 +397,9 @@ and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
 <div class="stack">
     <div class="row">
         <div class="cell"><b>Syscall layer</b>
-            <span><code>kernel/fs/fs_syscalls.c</code> &mdash; copies through the
-            per-task <code>io_copybuf</code> (3 pages), paths through
+            <span><code>kernel/fs/fs_syscalls.c</code> &mdash; builds an
+            <code>io_cursor</code> over the caller's buffers
+            (<span class="id">P1</span>); paths through
             <code>args_copybuf</code></span></div>
     </div>
     <div class="row">
@@ -415,6 +488,16 @@ keeping.
 <!-- ====================================================================== -->
 <h2 id="f-data">4. Findings: data path and copies</h2>
 
+<p>
+<span class="pill done">implemented</span> <a href="#p1">P1</a> resolved the
+first four findings: a read or a write is one copy, a call moves up to
+64&nbsp;KB, the bounce buffer is gone, and vectored I/O is the same path as a
+single buffer. The fifth is a property that P1 kept.
+</p>
+
+<details class="done">
+<summary>F-A1 to F-A4, as they were found before P1</summary>
+
 <h3><span class="id">F-A1</span> Two copies is the rule; one is an opt-in for two devices</h3>
 <p>
 <code>sys_read()</code>/<code>sys_write()</code> (<code>fs_syscalls.c:206-279</code>)
@@ -429,7 +512,7 @@ one.
 </p>
 
 <div class="tbl"><table>
-<tr><th>Path</th><th class="num">Copies today</th><th>Route</th><th class="num">After P1</th></tr>
+<tr><th>Path</th><th class="num">Copies then</th><th>Route then</th><th class="num">Now</th></tr>
 <tr><td><code>read()</code>/<code>write()</code> on ramfs or FAT</td><td class="num">2</td>
     <td>block &harr; <code>io_copybuf</code> &harr; user</td><td class="num">1</td></tr>
 <tr><td><code>readv()</code>/<code>writev()</code> on ramfs</td><td class="num">2</td>
@@ -478,18 +561,21 @@ operation also means that each rule of the data path is written up to four
 times.
 </p>
 
-<h3><span class="id">F-A5</span> A user copy already never enters a filesystem &mdash; a property worth keeping</h3>
+</details>
+
+<h3><span class="id">F-A5</span> A user copy never enters a filesystem &mdash; a property worth keeping</h3>
 <p>
 On a page fault, <code>handle_fault()</code> resolves copy-on-write first and
 then, if the task is inside <code>copy_{to,from}_user()</code>, resumes at the
 fixup <em>before</em> the ordinary fault handler runs
 (<code>idt_generic.c:106</code>). So a user copy never sleeps and never calls
 <code>vfs_handle_fault()</code>. That makes it safe to copy while holding a
-sleeping lock, which is exactly what a one-copy design needs. Its one cost
-today: a buffer that lies in a not-yet-populated page of a file mapping (a
-hole in a mapped ramfs file) makes <code>read()</code> fail with
-<code>EFAULT</code> although the address is valid. P1 keeps the property and
-fixes the cost.
+sleeping lock, which is exactly what a one-copy design needs. It had one
+cost: a buffer that lay in a not-yet-populated page of a file mapping (a
+hole in a mapped ramfs file) made <code>read()</code> fail with
+<code>EFAULT</code> although the address was valid
+(<span class="id">D-11</span>). P1 kept the property and removed the cost:
+its upfront walk populates such a page before the filesystem is called.
 </p>
 
 <!-- ====================================================================== -->
@@ -769,24 +855,37 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-The review, the two rounds of fixes that followed it, and the discussion of
-<span class="id">P1</span> turned up forty-two defects. Twenty-six are fixed on
-<code>exp-work</code> and are no longer listed: eighteen in
-<code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
-regression test wherever user space can trigger the defect, and the two of
-the terminal (<span class="id">D-27</span>, <span class="id">D-28</span>) in
-<code>a4a9f0355</code>..<code>ce1e9ef32</code>, and <span class="id">D-11</span>
-with the upfront walk of <span class="id">P1</span>
-(<code>19c3cfdcf</code>, <code>3d3b68abc</code>), and <span class="id">D-34</span>,
-the pipes' writes, which now follow the <code>PIPE_BUF</code> rules of Linux
-and POSIX (<code>e27ef7e79</code>, <code>4be48a1ef</code>), and
-<span class="id">D-29</span> to <span class="id">D-32</span>, in ramfs's
-<code>mmap</code> code (<code>40d0414ff</code>..<code>4d71bdb48</code>): a hole
-of a mapped file shows the zero page read-only, a page is mapped at its offset
-and as writable as its mapping, and the fault handler uses the blocks the file
-has. The commit messages name them by ID. The sixteen below are open. The
-numbering keeps its gaps, so an ID means what it meant before.
+The review and the work that followed it turned up forty-two defects.
+<span class="pill done">implemented</span> Twenty-six are fixed on
+<code>exp-work</code> and are no longer listed. The sixteen below are open.
+The numbering keeps its gaps, so an ID means what it meant before.
 </p>
+
+<details class="done">
+<summary>The twenty-six that are fixed, and where</summary>
+<ul>
+    <li>Eighteen local defects, in
+        <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
+        with a regression test wherever user space can trigger the defect.
+        The commit messages name them by ID.</li>
+    <li><span class="id">D-27</span> and <span class="id">D-28</span>, the
+        two of the terminal, in
+        <code>a4a9f0355</code>..<code>ce1e9ef32</code>
+        (<a href="#p1-term">the terminal rework</a>).</li>
+    <li><span class="id">D-11</span>, with the upfront walk of
+        <span class="id">P1</span> (<code>19c3cfdcf</code>,
+        <code>3d3b68abc</code>).</li>
+    <li><span class="id">D-34</span>, the pipes' writes, which now follow the
+        <code>PIPE_BUF</code> rules of Linux and POSIX
+        (<code>e27ef7e79</code>, <code>4be48a1ef</code>;
+        <a href="#p1-pipes">pipes</a>).</li>
+    <li><span class="id">D-29</span> to <span class="id">D-32</span>, in
+        ramfs's <code>mmap</code> code
+        (<code>40d0414ff</code>..<code>4d71bdb48</code>;
+        <a href="#p1-mmap">mapped ramfs files</a>).</li>
+</ul>
+</details>
+
 <p>
 &ldquo;Ran&rdquo; means it was reproduced on the i386 debug build under QEMU,
 by me or by a test I re-ran;
@@ -946,7 +1045,8 @@ before.
 <div class="stack">
     <div class="row">
         <div class="cell"><b>Syscall layer</b><span>builds an
-            <code>io_cursor</code> over the user's buffers; no bounce buffer</span></div>
+            <code>io_cursor</code> over the user's buffers; no bounce buffer
+            (done, <span class="id">P1</span>)</span></div>
     </div>
     <div class="row">
         <div class="cell new"><b>fd table</b><span>pointer + close-on-exec bit</span></div>
@@ -993,17 +1093,48 @@ altogether.
 <h2 id="p1">10. <span class="id">P1</span> One copy: the I/O cursor</h2>
 
 <p>
-<span class="pill ok">agreed</span> on 2026-12-21, the terminal rework of the
-last subsection included. All six steps of the plan are implemented and
-reviewed (<code>c0e3357e7</code>..<code>1e961c810</code>): the object, the
-upfront walk, the six system calls, every filesystem and driver converted, the
-old path and the bounce buffer removed, the cap at 64&nbsp;KB. Measured on
-ramfs against the tree before the cursor: reads 1.6 to 2.8 times as fast,
-writes 1.2 to 1.4 times; boot time unchanged; 8&nbsp;KB less kernel memory per
-user task (not 12: the bounce buffer's first page was also the scratch page of
-<code>execve()</code> and of path lookup, which stays). The working plan is
-<code>docs/plans/io-cursor-plan.md</code>.
+<span class="pill done">implemented</span> in
+<code>c0e3357e7</code>..<code>1e961c810</code>, as agreed on 2026-12-21. The
+working plan, with every commit, is <code>docs/plans/io-cursor-plan.md</code>.
+What is in the tree:
 </p>
+<ul>
+    <li><b>One object, <code>struct io_cursor</code>,</b> describes the
+        caller's side of a transfer. Every <code>file_ops</code> read and
+        write takes it; no filesystem sees a pointer to the caller's
+        memory.</li>
+    <li><b>One copy</b> between the caller and the filesystem, for every
+        filesystem and driver; two across a pipe. <code>readv()</code> and
+        <code>writev()</code> are the same path and as atomic as a single
+        call.</li>
+    <li><b>The buffer is checked upfront.</b> A bad address is reported
+        before the file changes: <code>write()</code> fails upfront or not at
+        all. This is stricter than Linux, which you accepted.</li>
+    <li><b>A call moves at most 64&nbsp;KB</b> (<code>IO_MAX_PER_CALL</code>)
+        and returns a short count. The one exception is
+        <code>VFS_SPFL_RAW_MEMORY</code>, set only by <code>/dev/fb0</code>.</li>
+    <li><b>Removed:</b> the bounce buffer, <code>KRN_BIG_IO_BUF</code>,
+        <code>VFS_SPFL_NO_USER_COPY</code>,
+        <code>file_ops.readv</code>/<code>writev</code> and the fallback
+        loops.</li>
+    <li><b>Measured</b> on ramfs against the tree before the cursor: reads
+        1.6 to 2.8 times as fast, writes 1.2 to 1.4 times; boot time
+        unchanged; 8&nbsp;KB less kernel memory per user task.</li>
+</ul>
+<p>Left open by it:</p>
+<ul class="todo">
+    <li>A <code>read()</code> can still stop midway with <code>ENOMEM</code>
+        on a copy-on-write page, for as long as lazy allocation exists:
+        <a href="#p11"><span class="id">P11</span></a>.</li>
+    <li>On x86_64 the walk's page query, <code>get_page_state()</code>, is
+        <code>NOT_IMPLEMENTED()</code>; the cursor was not run there.</li>
+    <li>The logo at boot goes through a tty write now; you are reviewing
+        whether your original <code>term_write()</code> code comes back.</li>
+</ul>
+
+<details class="done">
+<summary>The design: the object, what was decided and why, faults, what changed in the code</summary>
+
 <p>
 Replace &ldquo;pointer and length, and a flag saying whose pointer it is&rdquo;
 with one small object that describes the caller's side of a transfer. Every
@@ -1079,8 +1210,10 @@ it is the POSIX type of the system call.
         memory copied with no lock held, such as <code>/dev/fb0</code>, whose
         calls move as much as the caller asks.</li>
     <li><b>The bounce buffer is removed.</b> <code>io_copybuf</code> has no
-        user left: 12&nbsp;KB less per user task, and
-        <code>KRN_BIG_IO_BUF</code> loses its purpose and is removed.
+        user left, and <code>KRN_BIG_IO_BUF</code> loses its purpose and is
+        removed. A user task costs 8&nbsp;KB less, not 12: the buffer's first
+        page was also the scratch page of <code>execve()</code> and of path
+        lookup, and stays as <code>misc_buf</code>.
         <code>args_copybuf</code> stays.</li>
 </ul>
 
@@ -1126,15 +1259,15 @@ does.
         a large buffer that receives a few bytes would be committed
         whole.</li>
     <li><b>Nothing is lost on a failed read.</b> A pipe consumes only what
-        <code>io_copy_to()</code> accepted; today it consumes into the bounce
-        buffer first, and a failing second copy loses the bytes.</li>
+        <code>io_copy_to()</code> accepted; before, it consumed into the
+        bounce buffer first, and a failing second copy lost the bytes.</li>
     <li><b>The walk is a guarantee only while an address space has one
         thread</b>, as today (<code>vfork</code> suspends the parent). With
         user threads it becomes a best effort, and the fault-safe copy
         underneath still keeps it safe.</li>
 </ul>
 
-<h3>What changes in the code</h3>
+<h3>What changed in the code</h3>
 <ul>
     <li><code>read</code>, <code>write</code>, <code>pread</code>,
         <code>pwrite</code>, <code>readv</code>, <code>writev</code> become
@@ -1149,16 +1282,29 @@ does.
         the cursor. sysfs <code>store()</code> copies into the buffer it
         already owns.</li>
     <li>Blast radius: 11 files define a <code>struct file_ops</code>, 30
-        read/write entry points between them. Each can be converted and
-        tested on its own if the old signature is kept behind a temporary
-        adapter for the duration of the series.</li>
+        read/write entry points between them. Each was converted and tested
+        on its own, behind a temporary adapter for the old signature that
+        the end of the series removed.</li>
 </ul>
 
-<h3>The terminal: fixed first</h3>
+</details>
+
+<h3 id="p1-term">The terminal: fixed first</h3>
 <p>
-<span class="pill ok">agreed</span> on 2026-12-21; the full text, with the
-history and the testing rules, is in the plan file.
+<span class="pill done">implemented</span> in
+<code>a4a9f0355</code>..<code>ce1e9ef32</code>, as agreed on 2026-12-21;
+<span class="id">D-27</span> and <span class="id">D-28</span> are fixed. A
+terminal changes only inside a short draw unit; <code>printk()</code> draws
+raw, never waits and is never deferred to another task;
+<code>tty_printk()</code> carries the decorated messages; the action queue is
+deleted; the terminal's write takes a cursor, so there is no buffer per tty
+and none per task. The full text, with the history and the testing rules, is
+in the plan file.
 </p>
+
+<details class="done">
+<summary>The two defects, the design of the draw units, <code>printk()</code> and <code>tty_printk()</code></summary>
+
 <p>
 The tty's read side needs nothing: its per-descriptor read buffer (4&nbsp;KB;
 it carries a completed line from the input ring to the caller and keeps the
@@ -1170,9 +1316,8 @@ pointer included. Reading that code showed two defects,
 at) and <span class="id">D-28</span> (two actions ran nested on one terminal),
 both then reproduced by selftests. The bounce buffer kept the first one mostly
 harmless for tty writes, so the terminal was reworked before
-<code>io_cursor</code> is introduced. It is done, in
-<code>a4a9f0355</code>..<code>ce1e9ef32</code>; the plan file lists the
-commits and what implementing it added to the design below.
+<code>io_cursor</code> was introduced; the plan file lists the commits and
+what implementing it added to the design below.
 </p>
 <p>
 The rework is shaped by what <code>printk()</code> must guarantee: it is the
@@ -1190,10 +1335,14 @@ stack. Ordering with tty output is best effort; delivery wins.
     <li><b>Interrupt handlers.</b> Only a handler can arrive inside a unit.
         Its <code>printk()</code> copies the text into <code>printk()</code>'s
         ring, and the interrupted unit draws the ring before it ends. This is
-        the bit <code>printk()</code> sets for itself today
+        the bit <code>printk()</code> sets for itself
         (<code>first_printk</code>), now set by every unit. The bit, the ring
         and the three colours stay in <code>printk.c</code>, which exports two
-        functions that the term layer calls around a unit.</li>
+        functions that the term layer calls around a unit. The bit is set
+        and cleared only with preemption disabled, which four assertions
+        check: <code>printk()</code> used to set it a few lines before
+        disabling preemption, and CI caught the window as a panic
+        (fixed in <code>23c26e965</code>).</li>
     <li><b>A write mutex per terminal</b> for callers that can sleep, held for
         a whole write. <code>printk()</code>, echo and scroll do not take it
         and land between two units of a long write.</li>
@@ -1208,14 +1357,115 @@ stack. Ordering with tty output is best effort; delivery wins.
         handling, the branch that runs without the lock.</li>
 </ul>
 <p>
-With the cursor, the terminal's own write takes it: the loop that draws unit
-by unit under the write mutex fills a chunk of one unit on its stack with
+The terminal's own write takes the cursor: the loop that draws unit by unit
+under the write mutex fills a chunk of one unit on its stack with
 <code>io_copy_from()</code> and draws it. The mutex stays inside the terminal
 and is held for the whole write, and there is no buffer per tty and none per
 task. Kernel callers pass a kernel cursor; <code>printk()</code>'s raw entry
 keeps a plain buffer. (My decision of 2026-12-21, yours to veto; the plan file
-has the alternatives.) Today the same loop runs over the bounce buffer.
+has the alternatives.)
 </p>
+
+</details>
+
+<h3 id="p1-pipes">Pipes: the write rules, the line of writers, readiness</h3>
+<p>
+<span class="pill done">implemented</span> A pipe's <code>write()</code>
+follows the rules of Linux and POSIX (<span class="id">D-34</span>), writers
+that have to wait are served in FIFO order, and <code>poll()</code> and
+<code>select()</code> call a pipe writable when Linux does. The pipe still
+holds 4&nbsp;KB.
+</p>
+
+<details class="done">
+<summary>The rules, the line and why it stays, readiness, a bug in the condition variables, measurements</summary>
+
+<div class="tbl"><table>
+<tr><th>Write of</th><th>Blocking</th><th>Non-blocking</th></tr>
+<tr><td>at most 4096 bytes (<code>PIPE_ATOMIC_MAX</code>)</td>
+    <td>waits until all of them fit, then puts them as one piece</td>
+    <td>all of them, or <code>EAGAIN</code></td></tr>
+<tr><td>more than that</td>
+    <td>waits until every byte is written, in pieces between which other
+        writes can land</td>
+    <td>what fits now, as a short count; <code>EAGAIN</code> if the pipe is
+        full</td></tr>
+</table></div>
+<ul>
+    <li><b>The write path</b> (<code>e27ef7e79</code>,
+        <code>4be48a1ef</code>). A small write is all or nothing even when
+        the copy from the caller stops short. Before, Tilck's pipes had no
+        such rule: a blocking write returned a short count and records could
+        be split.</li>
+    <li><b>The line of writers.</b> Blocking writers that have to wait form
+        a line in the order in which they began to wait; only the first may
+        write, and a newcomer joins the end even if its bytes would fit. A
+        read wakes at most one writer, and only when it can go on. Linux has
+        no line. You decided on 2026-12-22 that it stays: with a 4&nbsp;KB
+        pipe a 4096-byte write needs the pipe empty and a stream of small
+        writes could keep it waiting without bound, and where a difference
+        from Linux stays within what a program may rely on, Tilck takes the
+        deterministic choice, as its mutexes do.</li>
+    <li><b>Non-blocking writers skip the line</b>, because they cannot wait.
+        Kept for now by your decision; to revisit when Tilck is tuned for
+        real time.</li>
+    <li><b>Readiness</b> (<code>b14d09b75</code>, <code>270e0ff1c</code>). A
+        pipe is writable when a write of 4096 bytes would not block: room for
+        them, or no reader left. <code>poll()</code> reports every condition
+        of a descriptor at once. A <code>poll()</code>-driven writer of
+        100-byte records took 41&nbsp;s for 20&nbsp;MB before, spinning on
+        <code>EAGAIN</code>, and takes 0.79&nbsp;s now.</li>
+    <li><b>Found on the way, older than this work</b>
+        (<code>1fed0aba6</code>): a signal on a condition variable woke a
+        task in <code>poll()</code> or <code>select()</code> whatever it was
+        sleeping on, so one asleep in <code>kmutex_lock()</code> resumed
+        without the lock.</li>
+    <li><b>Tests:</b> <code>pipe7</code> to <code>pipe18</code> and the
+        selftest <code>mobj_waiter_mutex</code>.</li>
+    <li><b>Measured</b> (i386 debug): 64&nbsp;KB blocks faster, one system
+        call where there were sixteen; 4&nbsp;KB blocks the same; 100-byte
+        blocks the same under KVM and 8 to 20% slower under TCG, from more
+        context switches.</li>
+</ul>
+
+</details>
+
+<h3 id="p1-mmap">Mapped ramfs files: holes, offsets, permissions</h3>
+<p>
+<span class="pill done">implemented</span> in
+<code>40d0414ff</code>..<code>4d71bdb48</code>: <span class="id">D-29</span>
+to <span class="id">D-32</span>, found while designing the upfront walk. With
+a writable hole, three sources of zeros (a hole read, <code>/dev/zero</code>,
+fresh anonymous memory) returned bytes that a program had written.
+</p>
+
+<details class="done">
+<summary>What each fix does</summary>
+<ul>
+    <li><span class="id">D-29</span> A hole of a mapped file shows the zero
+        page read-only. A write through a writable mapping faults again and
+        gives the file a block, which every other mapping of the file then
+        shows.</li>
+    <li><span class="id">D-30</span> The fault handler maps the block the
+        file has for the page.</li>
+    <li><span class="id">D-31</span>, <span class="id">D-32</span> A page is
+        as writable as its mapping, not as its descriptor, and
+        <code>mmap()</code> maps each page at its offset, holes
+        included.</li>
+    <li>Every change of a file's block tree is made with preemption
+        disabled, so the fault handler never meets it halfway. This narrows
+        <span class="id">D-8</span>; the handler still cannot take the inode
+        lock.</li>
+    <li>An assertion in the mapping primitive (i386, riscv64): a user page
+        of the zero page is never writable.</li>
+    <li>Tests <code>fmmap8</code> to <code>fmmap14</code> and
+        <code>iobuf6</code>. A fault costs the same as before;
+        <code>mmap()</code> of a dense file costs about 80 cycles more per
+        page; boot time unchanged.</li>
+    <li>Found while fixing it and still open: <span class="id">D-38</span>
+        to <span class="id">D-42</span>.</li>
+</ul>
+</details>
 
 <!-- ====================================================================== -->
 <h2 id="p2">11. <span class="id">P2</span> Shared open-file object</h2>
@@ -1753,6 +2003,8 @@ it yet.
 </p>
 
 <h3>What was done</h3>
+<details class="done">
+<summary>The four commits of May 2026</summary>
 <div class="tbl"><table>
 <tr><th>Commit</th><th>What it did</th></tr>
 <tr><td><code>7c7f9832e</code></td>
@@ -1780,6 +2032,7 @@ it yet.
         backing object exposing get_page/put_page&rdquo;. It was never
         started.</td></tr>
 </table></div>
+</details>
 
 <p>So today, for any user address, <code>process_get_user_mapping()</code>
 answers with one of:</p>
@@ -2084,38 +2337,61 @@ to be discussed after the I/O and filesystem work.
 
 <p>
 Each phase is a series of self-contained, bisectable commits, leaves every
-existing test passing, and adds the tests named. Phases 1, 2 and 2b are
+existing test passing, and adds the tests named. Phases 2 and 2b are
 independent of each other.
 </p>
+
+<p>
+<span class="pill done">implemented</span> Phases 0b (the terminal) and 1
+(<span class="id">P1</span>), and the defects found on the way.
+</p>
+
+<details class="done">
+<summary>The phases that are done</summary>
+<div class="tbl"><table>
+<tr><th>Phase</th><th>Content</th><th>Tests added</th></tr>
+<tr><td class="id">0b</td>
+    <td><code>a4a9f0355</code>..<code>ce1e9ef32</code>: the terminal runs
+        draw units, <code>printk()</code> draws raw,
+        <code>tty_printk()</code> exists, the action queue is deleted;
+        <span class="id">D-27</span> and <span class="id">D-28</span> are
+        fixed.</td>
+    <td>Two selftests, failing on the tree before the units; unit tests for
+        the raw write and the unit boundaries.</td></tr>
+<tr><td class="id">1</td>
+    <td><code>c0e3357e7</code>..<code>1e961c810</code>:
+        <span class="id">P1</span>, the I/O cursor, with the upfront walk,
+        every owner of a <code>file_ops</code> converted, the bounce buffer
+        and <code>KRN_BIG_IO_BUF</code> removed, the cap at 64&nbsp;KB;
+        <span class="id">D-11</span> fixed.</td>
+    <td>44 unit tests and 13 system tests
+        (<code>iobuf1</code>..<code>5</code>,
+        <code>fsio1</code>..<code>6</code>, <code>pipe7</code>,
+        <code>dev_null_big</code>).</td></tr>
+<tr><td class="id">&mdash;</td>
+    <td>Found on the way and fixed: the pipes' write rules
+        (<span class="id">D-34</span>) and readiness, a wake-up bug of the
+        condition variables, mapped ramfs files
+        (<span class="id">D-29</span> to <span class="id">D-32</span>).</td>
+    <td><code>pipe8</code>..<code>18</code>,
+        <code>fmmap8</code>..<code>14</code>, <code>iobuf6</code>, the
+        selftest <code>mobj_waiter_mutex</code>.</td></tr>
+</table></div>
+</details>
 
 <div class="tbl"><table>
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work:
-        <span class="id">D-24</span> to <span class="id">D-26</span>, and
+        <span class="id">D-24</span> to <span class="id">D-26</span>,
+        <span class="id">D-35</span> to <span class="id">D-40</span> and
+        <span class="id">D-42</span>, and
         <span class="id">D-19</span> and <span class="id">D-21</span> once
         <span class="id">Q13</span> and <span class="id">Q14</span> are
         decided.</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td><span class="id">Q13</span>, <span class="id">Q14</span></td></tr>
-<tr><td class="id">0b</td>
-    <td><b>Done</b> (<code>a4a9f0355</code>..<code>ce1e9ef32</code>): the
-        terminal runs draw units, <code>printk()</code> draws raw,
-        <code>tty_printk()</code> exists, the action queue is deleted;
-        <span class="id">D-27</span> and <span class="id">D-28</span> are
-        fixed. The three kernel CI workflows passed on that tree.</td>
-    <td>Two selftests, failing on the tree before the units; unit tests for
-        the raw write and the unit boundaries.</td>
-    <td>&mdash;</td></tr>
-<tr><td class="id">1</td>
-    <td><b>Done</b> (<code>c0e3357e7</code>..<code>1e961c810</code>):
-        <span class="id">P1</span>, the I/O cursor, with the upfront walk,
-        every owner of a <code>file_ops</code> converted, the bounce buffer
-        and <code>KRN_BIG_IO_BUF</code> removed, the cap at 64&nbsp;KB;
-        <span class="id">D-11</span> fixed.</td>
-    <td>44 unit tests and 13 system tests added (<code>iobuf1</code>..<code>5</code>, <code>fsio1</code>..<code>6</code>, <code>pipe7</code>, <code>dev_null_big</code>).</td>
-    <td>&mdash;</td></tr>
 <tr><td class="id">2</td>
     <td><span class="id">P2</span>: shared handles, the fd table split.</td>
     <td>Offset and flags shared across <code>fork</code>/<code>dup</code>.</td><td>&mdash;</td></tr>
@@ -2176,6 +2452,37 @@ inode object and the deny-write counters can land before the locking change.
 <p>These are the decisions I could not take for you. My recommendation is given
 where I have one.</p>
 
+<details class="done">
+<summary>Decided and implemented: Q8, and four decisions taken on the way</summary>
+<dl class="q">
+<dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
+<dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
+did. It bounds how long an inode lock is held and how many pages the upfront
+walk of <span class="id">P1</span> visits. <code>/dev/fb0</code> is exempt
+(<code>VFS_SPFL_RAW_MEMORY</code>).</dd>
+
+<dt>A bad buffer address fails before the file changes, where Linux writes what it can first.</dt>
+<dd>Accepted: stricter than Linux, and a call fails upfront or not at
+all.</dd>
+
+<dt>A pipe's behaviour has no reason to differ from Linux's.</dt>
+<dd>So blocking writes wait until every byte is written, and readiness is
+what Linux reports. The rule behind it: Tilck's behaviour needs a design or
+architectural reason to differ from Linux's; without one the difference is a
+bug.</dd>
+
+<dt>The line of waiting writers of a pipe stays.</dt>
+<dd>FIFO order, like the mutexes: where a difference from Linux stays within
+what a program may rely on, the deterministic choice wins, even over one with
+a higher throughput in the general case. Non-blocking writers skip the line
+for now; to revisit when tuning for real time.</dd>
+
+<dt>A tracing event lost in the copy to its reader is acceptable.</dt>
+<dd>As long as <code>printk()</code> logs it, with a readable rendering of
+what was lost.</dd>
+</dl>
+</details>
+
 <dl class="q">
 <dt><span class="id">Q1</span> One locking model for all filesystems, or keep the per-mount lock as an option for in-memory ones?</dt>
 <dd>Recommended: one model (P4). The measured cost on ramfs should confirm it
@@ -2213,12 +2520,6 @@ use? The page and block interfaces above fit the first two. A log-structured
 flash filesystem would want raw flash access rather than a block device, which
 affects P6.</dd>
 
-<dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
-<dd><span class="pill ok">decided</span> Yes: 64&nbsp;KB per call, returning a
-short count, as today's 12&nbsp;KB limit does. It bounds how long an inode lock
-is held and how many pages the upfront walk of <span class="id">P1</span>
-visits.</dd>
-
 <dt><span class="id">Q9</span> The root filesystem of a disk-booted system.</dt>
 <dd>ramfs root with the disk mounted below it (today's shape, simplest), or
 root on disk? The second needs either a root switch, which <code>mp_init()</code>
@@ -2238,7 +2539,7 @@ heap is your design and it is fast; I would replace it, but only after the
 tree exists and the two can be measured against each other.</dd>
 
 <dt><span class="id">Q12</span> Names.</dt>
-<dd><code>io_cursor</code> and its functions are settled
+<dd><code>io_cursor</code> and its functions are settled and in the tree
 (<span class="id">P1</span>); <code>vfs_inode</code>, <code>vfs_page</code>,
 <code>blkdev</code>, <code>blk_req</code>, <code>fat_vol</code> are
 placeholders.</dd>
