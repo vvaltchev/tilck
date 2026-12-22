@@ -199,16 +199,26 @@ void ringbuf_read_commit(struct ringbuf *rb, size_t n)
 
 size_t ringbuf_write_span(struct ringbuf *rb, u8 **span)
 {
-    ASSERT(rb->elem_size == 1);
+    return ringbuf_write_span_at(rb, 0, span);
+}
 
-    *span = rb->buf + rb->write_pos;
-    return MIN(rb->max_elems - rb->elems, rb->max_elems - rb->write_pos);
+size_t ringbuf_write_span_at(struct ringbuf *rb, size_t off, u8 **span)
+{
+    const size_t room = rb->max_elems - rb->elems;
+    size_t pos;
+
+    ASSERT(rb->elem_size == 1);
+    ASSERT(off <= room);
+
+    pos = (rb->write_pos + off) % rb->max_elems;
+    *span = rb->buf + pos;
+    return MIN(room - off, rb->max_elems - pos);
 }
 
 void ringbuf_write_commit(struct ringbuf *rb, size_t n)
 {
     ASSERT(rb->elem_size == 1);
-    ASSERT(n <= MIN(rb->max_elems - rb->elems, rb->max_elems - rb->write_pos));
+    ASSERT(n <= rb->max_elems - rb->elems);
 
     rb->write_pos = (u32)((rb->write_pos + n) % rb->max_elems);
     rb->elems += (u32)n;

@@ -47,10 +47,16 @@ size_t ringbuf_read_bytes(struct ringbuf *rb, u8 *buf, size_t len);
  * written, which moves the ring forward. A ring holds up to two runs of each
  * kind, as its contents may wrap around the end of its buffer: once the first
  * run is committed whole, the span functions return the second one.
+ *
+ * The room can also be filled before any of it is committed, so that bytes
+ * enter the ring all together or not at all: ringbuf_write_span_at() gives the
+ * run of room that starts `off` bytes past the first free byte, and a write
+ * commit takes any count up to the whole room, across the end of the buffer.
  */
 size_t ringbuf_read_span(struct ringbuf *rb, u8 **span);
 void ringbuf_read_commit(struct ringbuf *rb, size_t n);
 size_t ringbuf_write_span(struct ringbuf *rb, u8 **span);
+size_t ringbuf_write_span_at(struct ringbuf *rb, size_t off, u8 **span);
 void ringbuf_write_commit(struct ringbuf *rb, size_t n);
 
 

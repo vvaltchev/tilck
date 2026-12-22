@@ -311,3 +311,80 @@ TEST(ringbuf, spans)
         EXPECT_TRUE(ringbuf_is_empty(&rb));
     }
 }
+
+TEST(ringbuf, room_filled_before_commit)
+{
+    u8 buffer[8];
+    struct ringbuf rb;
+    char rbuf[9] = {0};
+    u8 *span;
+
+    ringbuf_init(&rb, ARRAY_SIZE(buffer), 1, buffer);
+
+    /* "ef" in the ring, at 4 and 5: the room is 6..7, then 0..3 */
+    ringbuf_write_bytes(&rb, (u8 *)"abcdef", 6);
+    ringbuf_read_bytes(&rb, (u8 *)rbuf, 4);
+
+    /* Offset 0 is the first run, as ringbuf_write_span() gives it */
+    ASSERT_EQ(ringbuf_write_span_at(&rb, 0, &span), 2u);
+    EXPECT_EQ(span, buffer + 6);
+    ASSERT_EQ(ringbuf_write_span_at(&rb, 1, &span), 1u);
+    EXPECT_EQ(span, buffer + 7);
+
+    /* Past the first run: the second one, from the start of the buffer */
+    ASSERT_EQ(ringbuf_write_span_at(&rb, 2, &span), 4u);
+    EXPECT_EQ(span, buffer);
+    ASSERT_EQ(ringbuf_write_span_at(&rb, 5, &span), 1u);
+    EXPECT_EQ(span, buffer + 3);
+
+    /* At the end of the room, nothing is left */
+    EXPECT_EQ(ringbuf_write_span_at(&rb, 6, &span), 0u);
+
+    /* Both runs filled, nothing committed: the ring has not changed */
+    ringbuf_write_span_at(&rb, 0, &span);
+    memcpy(span, "gh", 2);
+    ringbuf_write_span_at(&rb, 2, &span);
+    memcpy(span, "ijkl", 4);
+
+    EXPECT_EQ(ringbuf_get_elems(&rb), 2u);
+    ASSERT_EQ(ringbuf_read_span(&rb, &span), 2u);
+    EXPECT_EQ(memcmp(span, "ef", 2), 0);
+
+    /* One commit takes both runs, across the end of the buffer */
+    ringbuf_write_commit(&rb, 6);
+    EXPECT_TRUE(ringbuf_is_full(&rb));
+    EXPECT_EQ(ringbuf_write_span_at(&rb, 0, &span), 0u);
+
+    EXPECT_EQ(ringbuf_read_bytes(&rb, (u8 *)rbuf, 8), 8u);
+    EXPECT_STREQ(rbuf, "efghijkl");
+    EXPECT_TRUE(ringbuf_is_empty(&rb));
+}
+
+TEST(ringbuf, write_commit_across_the_end)
+{
+    u8 buffer[8];
+    struct ringbuf rb;
+    char rbuf[9] = {0};
+    u8 *span;
+
+    ringbuf_init(&rb, ARRAY_SIZE(buffer), 1, buffer);
+
+    /* Empty, with the positions at 6: the room is 6..7, then 0..5 */
+    ringbuf_write_bytes(&rb, (u8 *)"xxxxxx", 6);
+    ringbuf_read_bytes(&rb, (u8 *)rbuf, 6);
+
+    ringbuf_write_span_at(&rb, 0, &span);
+    memcpy(span, "ab", 2);
+    ringbuf_write_span_at(&rb, 2, &span);
+    memcpy(span, "c", 1);
+
+    /* A commit of part of the room: the next write starts after it */
+    ringbuf_write_commit(&rb, 3);
+    EXPECT_EQ(ringbuf_get_elems(&rb), 3u);
+    ASSERT_EQ(ringbuf_write_span(&rb, &span), 5u);
+    EXPECT_EQ(span, buffer + 1);
+
+    memset(rbuf, 0, sizeof(rbuf));
+    EXPECT_EQ(ringbuf_read_bytes(&rb, (u8 *)rbuf, 8), 3u);
+    EXPECT_STREQ(rbuf, "abc");
+}
