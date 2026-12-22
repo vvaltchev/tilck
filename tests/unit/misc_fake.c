@@ -47,6 +47,17 @@ int __tilck_test_irqs_disabled;
 void *__real_general_kmalloc(size_t *size, u32 flags);
 void __real_general_kfree(void *ptr, size_t *size, u32 flags);
 
+/*
+ * Abort the test binary, after flushing what the fake printed: when stdout
+ * is a pipe (as in CI) it is fully buffered, and abort() would drop the
+ * message that names the failure.
+ */
+static NORETURN void abort_with_message_flushed(void)
+{
+    fflush(stdout);
+    abort();
+}
+
 void panic(const char *fmt, ...)
 {
     va_list args;
@@ -58,7 +69,7 @@ void panic(const char *fmt, ...)
     va_end(args);
 
     printf("\n--- END PANIC MESSAGE ---\n");
-    abort();
+    abort_with_message_flushed();
 }
 
 void __wrap_tilck_vprintk(u32 flags, const char *fmt, va_list args)
@@ -82,19 +93,19 @@ void __wrap_printk_end_drawing(void)
 void __wrap_assert_failed(const char *expr, const char *file, int line)
 {
     printf("Kernel assertion '%s' FAILED in %s:%d\n", expr, file, line);
-    abort();
+    abort_with_message_flushed();
 }
 
 void __wrap_not_reached(const char *file, int line)
 {
     printf("Kernel NOT_REACHED statement in %s:%d\n", file, line);
-    abort();
+    abort_with_message_flushed();
 }
 
 void __wrap_not_implemented(const char *file, int line)
 {
     printf("Kernel NOT_IMPLEMENTED at %s:%d\n", file, line);
-    abort();
+    abort_with_message_flushed();
 }
 
 int __wrap_fat_ramdisk_prepare_for_mmap(void *hdr, size_t rd_size)
