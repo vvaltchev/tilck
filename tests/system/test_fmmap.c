@@ -342,11 +342,7 @@ int cmd_fmmap11(int argc, char **argv)
     return 0;
 }
 
-/*
- * The child of fmmap12: maps the hole read-only on its own, reads it and
- * writes it. On its own, as a mapping inherited from the parent would be a
- * private copy with FORK_NO_COW, which the write could not take past.
- */
+/* The child of fmmap12: maps the hole read-only, reads it and writes it */
 static void fmmap12_child(void *unused)
 {
     const size_t pg = getpagesize();
@@ -638,4 +634,95 @@ int cmd_fmmap15(int argc, char **argv)
 
     fm_remove(fd, fm_file);
     return failed;
+}
+
+/*
+ * The child of fmmap16: through the mapping inherited from its parent, it
+ * waits for the writes of the parent, checks them, and writes its own.
+ */
+static int fmmap16_child(char *map, int ready_fd, int go_fd)
+{
+    const size_t pg = getpagesize();
+    char c, got[2];
+
+    if (fm_read_byte(map) != 'A' || fm_read_byte(map + pg))
+        return 1;
+
+    if (write(ready_fd, "r", 1) != 1 || read(go_fd, &c, 1) != 1)
+        return 1;
+
+    got[0] = fm_read_byte(map + 1);
+    got[1] = fm_read_byte(map + pg + 1);
+    printf("    child: 0x%02x, 0x%02x, expected: 0x%02x, 0x%02x ('p', 'q')\n",
+           got[0], got[1], 'p', 'q');
+
+    fm_write_byte(map + 2, 'c');
+    fm_write_byte(map + pg + 2, 'd');
+
+    return got[0] != 'p' || got[1] != 'q';
+}
+
+/*
+ * A shared mapping of a file stays shared in the child of fork(): the child
+ * sees what the parent writes after the fork(), and the parent and the file
+ * see what the child writes, in a page with a block and in a hole.
+ */
+int cmd_fmmap16(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    int fd, rc, wstatus, child;
+    int ready_pipe[2], go_pipe[2];
+    char c, got[2], buf[4];
+    char *map;
+
+    fd = fm_create(fm_file, "A\0", 2);
+    map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'A' && !fm_read_byte(map + pg));
+
+    rc = pipe(ready_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = pipe(go_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fflush(stdout);
+
+    if (!(child = fork())) {
+        close(ready_pipe[0]);
+        close(go_pipe[1]);
+        exit(fmmap16_child(map, ready_pipe[1], go_pipe[0]));
+    }
+
+    DEVSHELL_CMD_ASSERT(child > 0);
+    close(ready_pipe[1]);
+    close(go_pipe[0]);
+    rc = read(ready_pipe[0], &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    printf("The parent writes the page of a block and a hole\n");
+    fm_write_byte(map + 1, 'p');
+    fm_write_byte(map + pg + 1, 'q');
+
+    rc = write(go_pipe[1], "g", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    rc = waitpid(child, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == child);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+
+    printf("The child wrote the same two pages\n");
+    got[0] = fm_read_byte(map + 2);
+    got[1] = fm_read_byte(map + pg + 2);
+    printf("    parent: 0x%02x, 0x%02x, expected: 0x%02x, 0x%02x ('c', 'd')\n",
+           got[0], got[1], 'c', 'd');
+    DEVSHELL_CMD_ASSERT(got[0] == 'c' && got[1] == 'd');
+
+    rc = pread(fd, buf, 3, 0);
+    DEVSHELL_CMD_ASSERT(rc == 3 && !memcmp(buf, "Apc", 3));
+    rc = pread(fd, buf, 3, pg);
+    DEVSHELL_CMD_ASSERT(rc == 3 && !memcmp(buf, "\0qd", 3));
+
+    close(ready_pipe[0]);
+    close(go_pipe[1]);
+    munmap(map, 2 * pg);
+    fm_remove(fd, fm_file);
+    return 0;
 }

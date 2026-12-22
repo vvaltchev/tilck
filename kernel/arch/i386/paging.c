@@ -725,6 +725,12 @@ pdir_deep_clone(pdir_t *pdir)
 
     struct kmalloc_acc acc;
 
+    /*
+     * The shared pages are not copied: fork() registers the child's mappings
+     * with their files in the same non-preemptible step, before a file can
+     * change a page that they show.
+     */
+    ASSERT(!is_preemption_enabled());
     kmalloc_create_accelerator(&acc, PAGE_SIZE, 4);
 
     pdir_t *const new_pdir = kmalloc_accelerator_get_elem(&acc);
@@ -759,15 +765,21 @@ pdir_deep_clone(pdir_t *pdir)
             if (!orig_pt->pages[j].present)
                 continue;
 
+            const ulong orig_page_paddr =
+                (ulong)orig_pt->pages[j].pageAddr << PAGE_SHIFT;
+
+            if (orig_pt->pages[j].avail & PAGE_SHARED) {
+                /* A shared page, as of a file mapping: the child maps it too */
+                pf_ref_count_inc(orig_page_paddr);
+                continue;
+            }
+
             void *const new_page = kmalloc_accelerator_get_elem(&acc);
 
             if (!new_page)
                 goto oom_exit;
 
             ASSERT(IS_PAGE_ALIGNED(new_page));
-
-            const ulong orig_page_paddr =
-                (ulong)orig_pt->pages[j].pageAddr << PAGE_SHIFT;
 
             void *const orig_page = PA_TO_LIN_VA(orig_page_paddr);
 

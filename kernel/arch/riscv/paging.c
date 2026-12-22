@@ -707,6 +707,11 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
 
                 pf_ref_count_inc(orig_paddr);
 
+            } else if (e->raw & PAGE_SHARED) {
+
+                /* A shared page, as of a file mapping: the child maps it too */
+                pf_ref_count_inc(orig_paddr);
+
             } else {
 
                 void *new_page = kalloc_obj(page_table_t);
@@ -835,7 +840,15 @@ void pdir_destroy(pdir_t *pdir)
 pdir_t *
 pdir_deep_clone(pdir_t *pdir)
 {
-    pdir_t *new_pdir = kzalloc_obj(page_table_t);
+    pdir_t *new_pdir;
+
+    /*
+     * The shared pages are not copied: fork() registers the child's mappings
+     * with their files in the same non-preemptible step, before a file can
+     * change a page that they show.
+     */
+    ASSERT(!is_preemption_enabled());
+    new_pdir = kzalloc_obj(page_table_t);
 
     if (!new_pdir)
         return NULL;
