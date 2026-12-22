@@ -152,13 +152,13 @@ create_dev_file(const char *filename, u16 major, u16 minor, void **devfile)
 }
 
 static ssize_t
-devfs_dir_read(fs_handle h, char *buf, size_t len, offt *pos)
+devfs_dir_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     return -EISDIR;
 }
 
 static ssize_t
-devfs_dir_write(fs_handle h, char *buf, size_t len, offt *pos)
+devfs_dir_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     return -EISDIR;
 }
@@ -251,8 +251,8 @@ devfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 
 static const struct file_ops static_ops_devfs =
 {
-    .read = devfs_dir_read,
-    .write = devfs_dir_write,
+    .read_io = devfs_dir_read,
+    .write_io = devfs_dir_write,
     .seek = devfs_dir_seek,
     .ioctl = devfs_dir_ioctl,
     .mmap = NULL,
