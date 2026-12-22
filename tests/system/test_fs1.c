@@ -676,6 +676,63 @@ int cmd_fs12(int argc, char **argv)
     return 0;
 }
 
+static blkcnt_t
+fs13_blocks(int fd)
+{
+    struct stat st;
+    int rc;
+
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return st.st_blocks;
+}
+
+/*
+ * A truncate() frees the pages of a file past its new end, and st_blocks
+ * counts, in 512-byte units, the pages left: in a file with holes too.
+ */
+int cmd_fs13(int argc, char **argv)
+{
+    const char *path = "/tmp/fs13";
+    const blkcnt_t page_blocks = sizeof(pagebuf) / 512;
+    int fd, rc;
+
+    fd = open(path, O_CREAT | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    memset(pagebuf, 'a', sizeof(pagebuf));
+
+    for (int i = 0; i < 3; i++) {
+        rc = write(fd, pagebuf, sizeof(pagebuf));
+        DEVSHELL_CMD_ASSERT(rc == sizeof(pagebuf));
+    }
+
+    DEVSHELL_CMD_ASSERT(fs13_blocks(fd) == 3 * page_blocks);
+
+    /* The new end inside the second page: two pages are left */
+    rc = ftruncate(fd, sizeof(pagebuf) + 1);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(fs13_blocks(fd) == 2 * page_blocks);
+
+    /* A page past a hole, then a truncate inside the hole */
+    rc = pwrite(fd, "x", 1, 5 * sizeof(pagebuf));
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    DEVSHELL_CMD_ASSERT(fs13_blocks(fd) == 3 * page_blocks);
+
+    rc = ftruncate(fd, 3 * sizeof(pagebuf));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(fs13_blocks(fd) == 2 * page_blocks);
+
+    rc = ftruncate(fd, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(fs13_blocks(fd) == 0);
+    close(fd);
+
+    rc = unlink(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 static void
 rename1_check_file(const char *path)
 {

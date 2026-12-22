@@ -222,6 +222,8 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
                                    struct ramfs_block,
                                    node,
                                    offset);
+
+                i->blocks_count--;
             }
         }
         enable_preemption();
@@ -241,7 +243,6 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
         bzero(b->vaddr + off, PAGE_SIZE - off);
     }
 
-    i->blocks_count = pow2_round_up_at((ulong) len, PAGE_SIZE);
     return 0;
 }
 
