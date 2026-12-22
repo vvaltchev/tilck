@@ -460,6 +460,11 @@ run time; fbdoom itself.
   gone in the `minimal` generator, and `./scripts/cmake_run -DRELEASE=1`,
   which the documentation promised and the script never implemented. A
   misnamed flag now gets CMake's warning.
+- A fifth CI run, at `ba54e772d`, the first at the real 500 Hz: all green
+  (i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1), no unused-variable
+  warning in any job. The two coverage jobs still run at 250 Hz: their
+  flags never carried the timer rate. The longest test step takes 70 s of
+  the 144 s a batch is allowed.
 - How the work is run, agreed with the owner on 2026-12-22:
   - A fix always goes into the commit that introduced the problem, pushed
     or not: on a topic branch there is no history to break. The cost is
