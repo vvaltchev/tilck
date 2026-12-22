@@ -26,6 +26,7 @@
 #if MOD_sysfs
     #include <tilck/mods/sysfs.h>
     #include <tilck/mods/sysfs_utils.h>
+    #include <tilck/kernel/test/tracing_events.h>
 #endif
 
 /* Defined in tracing_cmd.c; registers the TILCK_CMD_DP_TRACE_* /
@@ -942,9 +943,155 @@ tracing_events_load(struct sysobj *obj, void *data,
     return -EAGAIN;
 }
 
+/*
+ * An event that a read took off the ring but did not copy to the reader is
+ * lost. It is logged with printk(), as one line rendered by the function
+ * below, so that it can still be recovered from the kernel's log.
+ *
+ * At most LOST_EV_TEXT_MAX chars of a printk event's text are shown, and the
+ * line fits in LOST_EV_LINE_SZ: both within what printk() writes in one call.
+ */
+#define LOST_EV_TEXT_MAX                                      96
+#define LOST_EV_LINE_SZ                                      200
+
+/*
+ * The text of a printk event, made printable: up to its first NUL (a full
+ * buffer has none), without its trailing newlines, with each inner newline as
+ * "\n" and any other control char as '?'. Longer than LOST_EV_TEXT_MAX
+ * chars, it is cut there and ends with "...". `out` holds LOST_EV_TEXT_MAX + 4
+ * bytes.
+ */
+static void
+lost_event_printk_text(const struct printk_event_data *p, char *out)
+{
+    size_t len = 0, n = 0;
+
+    while (len < sizeof(p->buf) && p->buf[len])
+        len++;
+
+    while (len > 0 && p->buf[len - 1] == '\n')
+        len--;
+
+    for (size_t i = 0; i < len; i++) {
+
+        const u8 ch = (u8)p->buf[i];
+        const size_t w = ch == '\n' ? 2 : 1;
+
+        if (n + w > LOST_EV_TEXT_MAX) {
+            memcpy(out + n, "...", 4);
+            return;
+        }
+
+        if (ch == '\n') {
+            out[n++] = '\\';
+            out[n++] = 'n';
+        } else {
+            out[n++] = (ch < ' ' || ch == 0x7f) ? '?' : p->buf[i];
+        }
+    }
+
+    out[n] = 0;
+}
+
+/* " (name)" after a number, or nothing when the number has no name */
+static void
+lost_event_name(char *buf, size_t sz, const char *name)
+{
+    if (name && *name)
+        snprintk(buf, sz, " (%s)", name);
+    else
+        buf[0] = 0;
+}
+
+/* A signal's name, when it is a valid signal */
+static const char *
+lost_event_sig_name(int signum)
+{
+    return signum > 0 && signum < _NSIG ? get_signal_name(signum) : NULL;
+}
+
+/*
+ * Renders a lost event as one line in `buf`, cut to fit `sz`: why it is
+ * there, the event's time in seconds, its tid, and per type what is cheap and
+ * safe to show.
+ */
+STATIC void
+tracing_render_lost_event(const struct trace_event *e, char *buf, size_t sz)
+{
+    const u32 secs = (u32)(e->sys_time / TS_SCALE);
+    const u32 usecs = (u32)((e->sys_time % TS_SCALE) / 1000);
+    const u32 sys = e->sys_ev.sys;
+    const int signum = e->sig_ev.signum;
+    char text[LOST_EV_TEXT_MAX + 4];
+    char what[LOST_EV_TEXT_MAX + 16];
+    char nm[32];
+
+    switch (e->type) {
+
+        case te_sys_enter:
+            lost_event_name(nm, sizeof(nm), tracing_get_syscall_name(sys));
+            snprintk(what, sizeof(what), "syscall %u%s enter", sys, nm);
+            break;
+
+        case te_sys_exit:
+            lost_event_name(nm, sizeof(nm), tracing_get_syscall_name(sys));
+            snprintk(what, sizeof(what), "syscall %u%s exit, ret %ld",
+                     sys, nm, e->sys_ev.retval);
+            break;
+
+        case te_printk:
+            lost_event_printk_text(&e->p_ev, text);
+            snprintk(what, sizeof(what), "printk \"%s\"", text);
+            break;
+
+        case te_signal_delivered:
+            lost_event_name(nm, sizeof(nm), lost_event_sig_name(signum));
+            snprintk(what, sizeof(what), "signal %d%s delivered", signum, nm);
+            break;
+
+        case te_killed:
+            lost_event_name(nm, sizeof(nm), lost_event_sig_name(signum));
+            snprintk(what, sizeof(what), "killed by signal %d%s", signum, nm);
+            break;
+
+        default:
+            snprintk(what, sizeof(what), "type %d", (int)e->type);
+            break;
+    }
+
+    snprintk(buf, sz, "tracing: lost event (copy to reader failed): "
+                      "time %u.%06u, tid %d, %s",
+                      secs, usecs, e->tid, what);
+}
+
+/*
+ * The stream's on_undelivered(): runs in the reader's task, inside its read
+ * of the events file, with no lock held. When printk() is traced, its line
+ * becomes an event on the ring like any other: a later read takes it, and this
+ * function is not called again until a read's copy fails again.
+ */
+static void
+tracing_events_on_undelivered(struct sysobj *obj,
+                              void *data,
+                              const void *buf,
+                              offt len,
+                              offt delivered)
+{
+    struct trace_event e;
+    char line[LOST_EV_LINE_SZ];
+
+    if (len != (offt)sizeof(e))
+        return;   /* not an event: load() returns whole events only */
+
+    memcpy(&e, buf, sizeof(e));   /* `buf` is not aligned for an event */
+    tracing_render_lost_event(&e, line, sizeof(line));
+    printk("%s\n", line);
+}
+
 static const struct sysobj_prop_type tracing_events_prop_type = {
-    .buf_type = SYSFS_BUF_STREAM,
-    .load     = &tracing_events_load,
+    .buf_type       = SYSFS_BUF_STREAM,
+    .load           = &tracing_events_load,
+    .on_undelivered = &tracing_events_on_undelivered,
 };
 
 /* A read of the stream loads one whole event, or fails with -EINVAL */

@@ -22,6 +22,7 @@ set(
     vfs_close
     use_kernel_arg
     handle_sys_trace_arg
+    tracing_get_syscall_name
     copy_str_from_user
     copy_from_user
     user_prepare_range
