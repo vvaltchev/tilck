@@ -897,3 +897,169 @@ int cmd_pipe11(int argc, char **argv)
     free(buf);
     return 0;
 }
+
+#define PIPE12_WRITERS     4
+#define PIPE12_RECORDS    24
+
+/* The record sizes, all of them at most PIPE_BUF */
+static const int pipe12_sizes[] =
+{
+    4096, 100, 2500, 7, 4000, 1000, 3333, 4095,
+};
+
+/*
+ * A writer of pipe12: records of the sizes above, each a header (its letter,
+ * then its length in two bytes) and a body of its letter. A program that
+ * writes the rest of a record after a short count is how a record gets split:
+ * the writer does so, and also fails if any write was short.
+ */
+static void pipe12_writer(int wfd, char letter, int first)
+{
+    char rec[4096];
+    int shorts = 0;
+    int rc, len;
+
+    for (int r = 0; r < PIPE12_RECORDS; r++) {
+
+        len = pipe12_sizes[(first + r) % ARRAY_SIZE(pipe12_sizes)];
+
+        memset(rec, letter, len);
+        rec[1] = (char)(len & 0xff);
+        rec[2] = (char)(len >> 8);
+
+        for (int done = 0; done < len; done += rc) {
+
+            rc = write(wfd, rec + done, len - done);
+
+            if (rc <= 0)
+                exit(1);
+
+            if (rc < len - done)
+                shorts++;
+        }
+    }
+
+    if (shorts)
+        printf(STR_CHILD "%c: %d short writes\n", letter, shorts);
+
+    exit(shorts ? 2 : 0);
+}
+
+/* The reader's view of the stream of records */
+struct pipe12_parser {
+    int pos;                       /* bytes of the stream so far */
+    int hdr;                       /* bytes of the current header seen */
+    char letter;                   /* the current record's letter */
+    int len;                       /* the current record's length */
+    int left;                      /* bytes of its body still to come */
+    int counts[PIPE12_WRITERS];    /* records seen, per writer */
+    int bad_pos;                   /* where the stream went wrong, or -1 */
+};
+
+static bool pipe12_is_size(int len)
+{
+    for (int i = 0; i < ARRAY_SIZE(pipe12_sizes); i++) {
+        if (pipe12_sizes[i] == len)
+            return true;
+    }
+
+    return false;
+}
+
+/* Takes one byte of the stream: returns false when it breaks a record */
+static bool pipe12_take(struct pipe12_parser *ps, char b)
+{
+    switch (ps->hdr) {
+
+        case 0:
+            ps->letter = b;
+            ps->hdr++;
+            return b >= 'A' && b < 'A' + PIPE12_WRITERS;
+
+        case 1:
+            ps->len = (u8)b;
+            ps->hdr++;
+            return true;
+
+        case 2:
+            ps->len |= (u8)b << 8;
+            ps->left = ps->len - 3;
+            ps->hdr++;
+            return pipe12_is_size(ps->len);
+
+        default:
+            if (b != ps->letter)
+                return false;
+
+            if (--ps->left == 0) {
+                ps->counts[ps->letter - 'A']++;
+                ps->hdr = 0;
+            }
+
+            return true;
+    }
+}
+
+/*
+ * Several writers of records of at most PIPE_BUF bytes, from 7 to 4096, into
+ * one pipe, and a reader that drains it slowly, in reads of random sizes: no
+ * record is ever split, nor mixed with another writer's bytes. With a slow
+ * reader, the pipe is often nearly full, and a record that did not fit would
+ * be split if it were written in part.
+ */
+int cmd_pipe12(int argc, char **argv)
+{
+    struct pipe12_parser ps = { .bad_pos = -1 };
+    char buf[4096];
+    int pipefd[2];
+    int wstatus;
+    int rc;
+
+    small_pipe(pipefd);
+
+    for (int w = 0; w < PIPE12_WRITERS; w++) {
+
+        int pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid) {
+            close(pipefd[0]);
+            pipe12_writer(pipefd[1], (char)('A' + w), 2 * w);
+        }
+    }
+
+    close(pipefd[1]);
+
+    for (int r = 0; (rc = read(pipefd[0], buf, 1 + rand() % 3000)) > 0; r++) {
+
+        for (int i = 0; i < rc && ps.bad_pos < 0; i++) {
+            if (!pipe12_take(&ps, buf[i]))
+                ps.bad_pos = ps.pos + i;
+        }
+
+        ps.pos += rc;
+
+        if (r % 2 == 0)
+            usleep(1000);
+    }
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (ps.bad_pos >= 0)
+        printf("The stream breaks a record at byte %d\n", ps.bad_pos);
+
+    for (int w = 0; w < PIPE12_WRITERS; w++) {
+        rc = wait(&wstatus);
+        DEVSHELL_CMD_ASSERT(rc > 0);
+        DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && !WEXITSTATUS(wstatus));
+    }
+
+    DEVSHELL_CMD_ASSERT(ps.bad_pos < 0);
+    DEVSHELL_CMD_ASSERT(ps.hdr == 0);
+
+    for (int w = 0; w < PIPE12_WRITERS; w++)
+        DEVSHELL_CMD_ASSERT(ps.counts[w] == PIPE12_RECORDS);
+
+    close(pipefd[0]);
+    return 0;
+}
