@@ -76,6 +76,67 @@ register_mapping:
     return 0;
 }
 
+/*
+ * Maps at `vaddr` the page of the file that the mapping `um` shows there: the
+ * block `b`, writable if the mapping is, or the zero page for a hole.
+ */
+static int
+ramfs_map_file_page(pdir_t *pdir,
+                    struct user_mapping *um,
+                    void *vaddr,
+                    struct ramfs_block *b)
+{
+    u32 pg_flags = PAGING_FL_US | PAGING_FL_SHARED;
+
+    if (!b) {
+        pg_flags |= PAGING_FL_RW;
+        return map_page(pdir, vaddr, KERNEL_VA_TO_PA(&zero_page), pg_flags);
+    }
+
+    if (um->prot & PROT_WRITE)
+        pg_flags |= PAGING_FL_RW;
+
+    return map_page(pdir, vaddr, LIN_VA_TO_PA(b->vaddr), pg_flags);
+}
+
+/*
+ * Tells if the mapping `um` shows the physical page `paddr` as the page of the
+ * file at `off`, and at which address: `*vaddr`.
+ */
+static bool
+ramfs_um_shows(struct user_mapping *um, offt off, ulong paddr, void **vaddr)
+{
+    const size_t page_off = (size_t)off;
+    ulong curr;
+
+    if (page_off < um->off || page_off - um->off >= um->len)
+        return false;
+
+    *vaddr = TO_PTR(um->vaddr + (page_off - um->off));
+    return !get_mapping2(um->pi->pdir, *vaddr, &curr) && curr == paddr;
+}
+
+/*
+ * The block `b` leaves the file: no mapping of the file may show it any more.
+ * Where one does, its page is unmapped, and the next access to it faults.
+ * Called in the same step that removes `b` from the tree (see the top of
+ * blocks.c.h).
+ */
+static void
+ramfs_hide_block(struct ramfs_inode *i, struct ramfs_block *b)
+{
+    struct user_mapping *um;
+    void *vaddr;
+    const ulong paddr = LIN_VA_TO_PA(b->vaddr);
+
+    ASSERT(!is_preemption_enabled());
+
+    list_for_each_ro(um, &i->mappings_list, inode_node) {
+        if (ramfs_um_shows(um, b->offset, paddr, &vaddr))
+            unmap_page(um->pi->pdir, vaddr, false);
+    }
+}
+
 static bool
 ramfs_handle_fault_int(struct process *pi,
                        struct user_mapping *um,
@@ -84,9 +145,10 @@ ramfs_handle_fault_int(struct process *pi,
                        bool rw)
 {
     ulong abs_off;
+    offt page;
     struct ramfs_block *block;
-    int rc;
     struct ramfs_handle *rh = um->h;
+    struct ramfs_inode *i = rh->inode;
     ulong vaddr = (ulong) vaddrp;
 
     ASSERT(um != NULL);
@@ -105,25 +167,29 @@ ramfs_handle_fault_int(struct process *pi,
 
     /* The page is *not* present */
     abs_off = um->off + (vaddr - um->vaddr);
+    page = (offt)(abs_off & PAGE_MASK);
 
-    if (abs_off >= (ulong)rh->inode->fsize)
+    if (abs_off >= (ulong)i->fsize)
         return false; /* Read/write past EOF */
 
-    if (rw) {
-        /* Create and map on-the-fly a struct ramfs_block */
-        if (!(block = ramfs_new_block((offt)(abs_off & PAGE_MASK))))
+    /* The block that the file has for this page, if any */
+    block = bintree_find_ptr(i->blocks_tree_root,
+                             page,
+                             struct ramfs_block,
+                             node,
+                             offset);
+
+    if (!block && rw) {
+
+        /* A write to a hole: create on-the-fly a struct ramfs_block */
+        if (!(block = ramfs_new_block(page)))
             panic("Out-of-memory: unable to alloc a ramfs_block. "
                   "No OOM killer");
 
-        ramfs_append_new_block(rh->inode, block);
+        ramfs_append_new_block(i, block);
     }
 
-    rc = map_page(pi->pdir,
-                  (void *)(vaddr & PAGE_MASK),
-                  rw ? LIN_VA_TO_PA(block->vaddr) : KERNEL_VA_TO_PA(&zero_page),
-                  PAGING_FL_US | PAGING_FL_RW | PAGING_FL_SHARED);
-
-    if (rc)
+    if (ramfs_map_file_page(pi->pdir, um, (void *)(vaddr & PAGE_MASK), block))
         panic("Out-of-memory: unable to map a ramfs_block. No OOM killer");
 
     invalidate_page(vaddr);

@@ -193,4 +193,7 @@ ramfs_destroy_block(struct ramfs_block *b);
 static void
 ramfs_append_new_block(struct ramfs_inode *inode, struct ramfs_block *block);
 
+static void
+ramfs_hide_block(struct ramfs_inode *i, struct ramfs_block *b);
+
 

@@ -66,6 +66,7 @@ ramfs_remove_block(struct ramfs_inode *inode, struct ramfs_block *block)
 {
     disable_preemption();
     {
+        ramfs_hide_block(inode, block);
         bintree_remove_ptr(&inode->blocks_tree_root,
                            block,
                            struct ramfs_block,

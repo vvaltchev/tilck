@@ -20,6 +20,7 @@ extern "C" {
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/errno.h>
 #include <tilck/kernel/kmalloc.h>
 #include <kernel/kmalloc/kmalloc_heap_struct.h> // kmalloc private header
 #include <kernel/kmalloc/kmalloc_block_node.h>  // kmalloc private header
@@ -139,6 +140,17 @@ bool is_mapped(pdir_t *, void *vaddrp)
 ulong get_mapping(pdir_t *, void *vaddrp)
 {
     return mappings[(ulong)vaddrp];
+}
+
+int get_mapping2(pdir_t *, void *vaddrp, ulong *pa_ref)
+{
+    const auto it = mappings.find((ulong)vaddrp & PAGE_MASK);
+
+    if (it == mappings.end() || it->second == INVALID_PADDR)
+        return -EFAULT;
+
+    *pa_ref = it->second | ((ulong)vaddrp & OFFSET_IN_PAGE_MASK);
+    return 0;
 }
 
 int virtual_read(pdir_t *pdir, void *extern_va, void *dest, size_t len)
