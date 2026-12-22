@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 9 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 10 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -938,9 +938,12 @@ altogether.
 
 <p>
 <span class="pill ok">agreed</span> on 2026-12-21, the terminal rework of the
-last subsection included. Steps 1 to 3 of the plan are implemented
-(<code>7bd293e79</code>..<code>e35a199a7</code>): the object, the upfront walk
-and the six system calls; no filesystem is converted yet. The working plan is
+last subsection included. Steps 1 to 4 of the plan are implemented
+(<code>7bd293e79</code>..<code>c618356cc</code>): the object, the upfront walk,
+the six system calls, and every filesystem and driver converted. What is left
+is removing the old path and the bounce buffer, and raising the cap. Measured
+on ramfs after the conversions: reads 1.7 to 2.9 times as fast, writes 1.4 to
+1.5 times. The working plan is
 <code>docs/plans/io-cursor-plan.md</code>.
 </p>
 <p>

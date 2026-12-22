@@ -4,8 +4,8 @@ Status on 2026-12-21: the design is agreed. Step 0, the terminal rework, is
 implemented and reviewed on `exp-work` (`a4a9f0355`..`f8d474fe3`); D-27 and
 D-28 are fixed, and the three kernel CI workflows passed on that tree
 (`d0e838769`: i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1). Steps 1 to
-3 of the cursor are implemented and reviewed (`7bd293e79`..`e35a199a7`, see
-"Steps 1 to 3: done"); steps 4 to 6 come next. This file is the working plan; the reasoning and the wider context
+4 of the cursor are implemented and reviewed (`7bd293e79`..`c618356cc`, see
+"Steps 1 to 3: done" and "Step 4: done"); steps 5 and 6 come next. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
 question Q8).
 
@@ -246,6 +246,65 @@ a write fault on a mapping of a write-only descriptor trips an assertion.
 
 For step 5: fbdev and sb16 are not capped today (they take the user's
 pointer). With the 64 KB cap a large `write()` to `/dev/fb0` returns short.
+
+## Step 4: done
+
+Eleven commits by the same agent, each reviewed by the architect session,
+which re-ran the build, the unit tests (353), the selftests (25), the
+shell-command tests and the ten new system tests by name. No `file_ops` has
+an old operation left and no driver sets `VFS_SPFL_NO_USER_COPY`.
+
+- `dc70a0a14` ramfs; `347f67dca` tests `fsio1`..`fsio3`.
+- `91a87ae51` pipes, with `ringbuf_read_span()` / `ringbuf_read_commit()` /
+  `ringbuf_write_span()` / `ringbuf_write_commit()`; `b8874b141` test `pipe7`.
+- `499d3419d` the tty and `/dev/tty`, and the terminal's write, which takes
+  a cursor.
+- `e7037ab30` devfs directories, `34482b564` FAT, `0c61f9a69` `/dev/null`,
+  `/dev/zero`, `/dev/full`, `5694910fe` sysfs, `969d03806` fbdev,
+  `c618356cc` sb16.
+
+How the owners handle a copy that stops short:
+
+- ramfs: the file grows only by what arrived. A block allocated for a
+  write that got none of its bytes is taken out of the tree again.
+- pipes and the tty's read: only what the cursor accepted leaves the ring
+  or the read buffer.
+- the terminal: the write returns the bytes drawn.
+- sb16: a slot plays whole or not at all.
+- sysfs: the buffered mode copies into the buffer the handle owns; the
+  one-shot, immutable and stream modes pass `load()`/`store()` data
+  through a 256-byte buffer on the stack. A stream read still loses what
+  `load()` consumed if the copy to the caller fails: fixing that needs a
+  `load()` that writes to a cursor.
+
+Measured (TCG, i386 debug, medians, before and after step 4):
+
+- ramfs read with 4 KB blocks 462 and 800 MB/s; with 64 KB blocks 690 and
+  2000 MB/s.
+- ramfs write with 4 KB blocks 251 and 348 MB/s; with 64 KB blocks 375
+  and 571 MB/s.
+- pipe with 64 KB blocks 90 and 111 MB/s.
+- boot stamp of the last boot line unchanged at 0.152 s.
+
+What a program can see after step 4:
+
+- ramfs, `/dev/zero`, `/dev/null` and sysfs immutable files are no longer
+  cut at 12 KB per call. Until step 5 a transfer on a converted owner is
+  bounded only by `INT32_MAX`.
+- The tty's write limit is 64 KB - 1.
+- An fb read or write at the end returns 0, where it failed with `EFAULT`.
+- A tty read whose copy stops short returns what was delivered.
+
+Left for the owner to decide:
+
+- Pipes never had the `PIPE_BUF` rule: a small write into a nearly full
+  pipe puts what fits and returns short, instead of waiting for room. A
+  `writev()` is now as atomic as a `write()` of the same size, but not
+  all-or-nothing. Adding the rule changes blocking behaviour.
+
+Review finding, to be folded into `5694910fe`: sysfs's 256-byte stack
+buffer happens to equal the bound of `struct trace_event`. sysfs must
+publish its limit and the tracing module assert that an event fits it.
 
 ## The terminal: done (step 0)
 
