@@ -109,6 +109,12 @@ poll_set_conds(struct multi_obj_waiter *w,
     }
 }
 
+/*
+ * Every condition of each fd, all of them at once, as on Linux: an fd can be
+ * readable or writable and have an error or a hang-up too, which are reported
+ * without being asked for (a pipe with no reader left reports POLLERR, also
+ * to whoever waits for POLLOUT). Returns the count of fds with any condition.
+ */
 static int
 poll_count_ready_fds(struct pollfd *fds, nfds_t nfds)
 {
@@ -124,31 +130,17 @@ poll_count_ready_fds(struct pollfd *fds, nfds_t nfds)
             continue;
         }
 
-        if (fds[i].events & POLLIN) {
-            if (vfs_read_ready(h)) {
+        if ((fds[i].events & POLLIN) && vfs_read_ready(h))
+            fds[i].revents |= POLLIN;
 
-                fds[i].revents |= POLLIN;
-                cnt++;
-                continue;
-            }
-        }
+        if ((fds[i].events & POLLOUT) && vfs_write_ready(h))
+            fds[i].revents |= POLLOUT;
 
-        if (fds[i].events & POLLOUT) {
-            if (vfs_write_ready(h)) {
+        if ((rc = vfs_except_ready(h)))
+            fds[i].revents |= rc > 0 ? rc : POLLERR;
 
-                fds[i].revents |= POLLOUT;
-                cnt++;
-                continue;
-            }
-        }
-
-        if (true) { /* just for symmetry */
-            if ((rc = vfs_except_ready(h))) {
-                fds[i].revents |= rc > 0 ? rc : POLLERR;
-                cnt++;
-                continue;
-            }
-        }
+        if (fds[i].revents)
+            cnt++;
     }
 
     return cnt;
