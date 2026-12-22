@@ -14,6 +14,9 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <sys/ioctl.h>
+#include <linux/fb.h>
+#include <linux/kd.h>
 
 #include "devshell.h"
 #include "test_common.h"
@@ -329,5 +332,91 @@ int cmd_fsio5(int argc, char **argv)
     fsio_close(fd);
     free(buf2);
     free(buf);
+    return 0;
+}
+
+/*
+ * /dev/fb0 is a file of raw memory (VFS_SPFL_RAW_MEMORY): a read() or a
+ * write() of the whole framebuffer, more than 64 KB, is complete in one call,
+ * and so are a readv() and a writev() of two segments. The console on the
+ * screen is paused meanwhile, and the framebuffer gets its contents back,
+ * wherever the test runs from (the serial console too). Skipped without a
+ * framebuffer larger than 64 KB, as in text mode or under the test runner's
+ * QEMU, which has no display.
+ */
+int cmd_fsio6(int argc, char **argv)
+{
+    const size_t cap = 64 * 1024;
+    struct fb_fix_screeninfo fix;
+    struct iovec iov[2];
+    char *saved, *buf, *buf2;
+    int rc_w = -1, rc_rv = -1, rc_wv = -1;
+    int fd, ttyfd, rc;
+    bool same = false;
+    size_t len;
+
+    if ((fd = open("/dev/fb0", O_RDWR)) < 0) {
+        printf("No /dev/fb0: skipping the test\n");
+        return 0;
+    }
+
+    rc = ioctl(fd, FBIOGET_FSCREENINFO, &fix);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    len = fix.smem_len;
+
+    if (len <= cap) {
+        printf("A framebuffer of %zu bytes: skipping the test\n", len);
+        close(fd);
+        return 0;
+    }
+
+    saved = malloc(len);
+    buf = malloc(len);
+    buf2 = malloc(len);
+    DEVSHELL_CMD_ASSERT(saved && buf && buf2);
+    fsio_fill(buf, len, 'a');
+    memset(buf2, 0, len);
+
+    printf("read(), write(), readv() and writev() of %zu bytes\n", len);
+    ttyfd = open("/dev/tty0", O_RDWR);     /* the console on the screen */
+
+    if (ttyfd >= 0)
+        ioctl(ttyfd, KDSETMODE, KD_GRAPHICS);
+
+    rc = read(fd, saved, len);
+
+    if (rc == (int)len) {
+
+        rc_w = pwrite(fd, buf, len, 0);
+
+        lseek(fd, 0, SEEK_SET);
+        iov[0] = (struct iovec) { .iov_base = buf2, .iov_len = len / 2 };
+        iov[1] = (struct iovec) { .iov_base = buf2 + len / 2,
+                                  .iov_len = len - len / 2 };
+        rc_rv = readv(fd, iov, 2);
+        same = !memcmp(buf, buf2, len);
+
+        /* The framebuffer gets its contents back */
+        lseek(fd, 0, SEEK_SET);
+        iov[0] = (struct iovec) { .iov_base = saved, .iov_len = len / 2 };
+        iov[1] = (struct iovec) { .iov_base = saved + len / 2,
+                                  .iov_len = len - len / 2 };
+        rc_wv = writev(fd, iov, 2);
+    }
+
+    if (ttyfd >= 0) {
+        ioctl(ttyfd, KDSETMODE, KD_TEXT);
+        close(ttyfd);
+    }
+
+    close(fd);
+    DEVSHELL_CMD_ASSERT(rc == (int)len);
+    DEVSHELL_CMD_ASSERT(rc_w == (int)len);
+    DEVSHELL_CMD_ASSERT(rc_rv == (int)len);
+    DEVSHELL_CMD_ASSERT(same);
+    DEVSHELL_CMD_ASSERT(rc_wv == (int)len);
+    free(buf2);
+    free(buf);
+    free(saved);
     return 0;
 }
