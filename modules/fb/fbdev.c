@@ -190,8 +190,8 @@ create_fb_device(int minor,
                  struct devfs_file_info *nfo)
 {
     static const struct file_ops static_ops_fb = {
-        .read_io = fb_read,
-        .write_io = fb_write,
+        .read = fb_read,
+        .write = fb_write,
         .seek = fb_seek,
         .ioctl = fb_ioctl,
         .mmap = fbdev_mmap,

@@ -418,8 +418,8 @@ create_sb16_device(int minor,
                    struct devfs_file_info *nfo)
 {
     static const struct file_ops static_ops_sb16 = {
-        .read_io = sb16_read,
-        .write_io = sb16_write,
+        .read = sb16_read,
+        .write = sb16_write,
         .ioctl = sb16_ioctl,
     };
 

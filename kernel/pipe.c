@@ -340,7 +340,7 @@ static struct kcond *pipe_get_except_cond(fs_handle h)
 
 static const struct file_ops static_ops_pipe_read_end =
 {
-    .read_io = pipe_read,
+    .read = pipe_read,
     .read_ready = pipe_read_ready,
     .except_ready = pipe_except_ready,
     .get_rready_cond = pipe_get_rready_cond,
@@ -349,7 +349,7 @@ static const struct file_ops static_ops_pipe_read_end =
 
 static const struct file_ops static_ops_pipe_write_end =
 {
-    .write_io = pipe_write,
+    .write = pipe_write,
     .except_ready = pipe_except_ready,
     .write_ready = pipe_write_ready,
     .get_wready_cond = pipe_get_wready_cond,

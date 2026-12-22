@@ -57,8 +57,8 @@ ttyaux_create_device_file(int minor,
 {
     static const struct file_ops static_ops_ttyaux = {
 
-        .read_io = ttyaux_read,
-        .write_io = ttyaux_write,
+        .read = ttyaux_read,
+        .write = ttyaux_write,
         .ioctl = ttyaux_ioctl,
         .get_rready_cond = ttyaux_get_rready_cond,
         .read_ready = ttyaux_read_ready,

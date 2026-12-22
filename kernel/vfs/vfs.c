@@ -130,7 +130,7 @@ vfs_read_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
     NO_TEST_ASSERT(is_preemption_enabled());
     ASSERT(hb != NULL);
 
-    if (!hb->fops->read_io)
+    if (!hb->fops->read)
         return -EBADF;
 
     if ((hb->fl_flags & O_WRONLY) && !(hb->fl_flags & O_RDWR))
@@ -139,7 +139,7 @@ vfs_read_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
     if (c->user && (rc = io_cursor_prepare(c, true)))
         return rc;
 
-    rc = hb->fops->read_io(hb, c, pos);
+    rc = hb->fops->read(hb, c, pos);
     return rc ? rc : c->err;
 }
 
@@ -151,7 +151,7 @@ vfs_write_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
     NO_TEST_ASSERT(is_preemption_enabled());
     ASSERT(hb != NULL);
 
-    if (!hb->fops->write_io)
+    if (!hb->fops->write)
         return -EBADF;
 
     if (!(hb->fl_flags & (O_WRONLY | O_RDWR)))
@@ -160,7 +160,7 @@ vfs_write_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
     if (c->user && (rc = io_cursor_prepare(c, false)))
         return rc;
 
-    rc = hb->fops->write_io(hb, c, pos);
+    rc = hb->fops->write(hb, c, pos);
     return rc ? rc : c->err;
 }
 

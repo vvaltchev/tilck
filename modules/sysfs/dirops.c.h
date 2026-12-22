@@ -52,8 +52,8 @@ sysfs_dir_seek(fs_handle h, offt target_off, int whence)
 
 static const struct file_ops static_ops_dir_sysfs =
 {
-    .read_io = sysfs_dir_read,
-    .write_io = sysfs_dir_write,
+    .read = sysfs_dir_read,
+    .write = sysfs_dir_write,
     .seek = sysfs_dir_seek,
     .ioctl = sysfs_dir_ioctl,
     .mmap = NULL,

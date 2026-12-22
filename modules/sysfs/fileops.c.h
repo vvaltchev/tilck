@@ -527,8 +527,8 @@ int sysfs_munmap(struct user_mapping *um, void *vaddrp, size_t len)
 
 static const struct file_ops static_ops_file_sysfs =
 {
-    .read_io = sysfs_file_read,
-    .write_io = sysfs_file_write,
+    .read = sysfs_file_read,
+    .write = sysfs_file_write,
     .seek = sysfs_file_seek,
     .ioctl = sysfs_file_ioctl,
     .mmap = sysfs_mmap,

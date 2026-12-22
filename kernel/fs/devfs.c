@@ -251,8 +251,8 @@ devfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 
 static const struct file_ops static_ops_devfs =
 {
-    .read_io = devfs_dir_read,
-    .write_io = devfs_dir_write,
+    .read = devfs_dir_read,
+    .write = devfs_dir_write,
     .seek = devfs_dir_seek,
     .ioctl = devfs_dir_ioctl,
     .mmap = NULL,

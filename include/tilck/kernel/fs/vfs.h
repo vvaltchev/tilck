@@ -93,11 +93,11 @@ typedef int            (*func_rwe_ready)    (fs_handle);
 typedef struct kcond  *(*func_get_rwe_cond) (fs_handle);
 typedef int            (*func_on_dup_cb)    (fs_handle);
 
-typedef ssize_t        (*func_read_io)      (fs_handle,
+typedef ssize_t        (*func_read)         (fs_handle,
                                              struct io_cursor *,
                                              offt *);
 
-typedef ssize_t        (*func_write_io)     (fs_handle,
+typedef ssize_t        (*func_write)        (fs_handle,
                                              struct io_cursor *,
                                              offt *);
 
@@ -161,8 +161,8 @@ struct file_ops {
      * caller's memory: they move the bytes with io_copy_to() and
      * io_copy_from(), and return how many they moved (see io_cursor.h).
      */
-    func_read_io read_io;              /* if NULL -> -EBADF  */
-    func_write_io write_io;            /* if NULL -> -EBADF  */
+    func_read read;                    /* if NULL -> -EBADF  */
+    func_write write;                  /* if NULL -> -EBADF  */
     func_ioctl ioctl;                  /* if NULL -> -ENOTTY */
     func_seek seek;                    /* if NULL -> -ESPIPE */
     func_mmap mmap;                    /* if NULL -> -ENODEV */

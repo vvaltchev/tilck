@@ -34,8 +34,8 @@ static offt null_seek(fs_handle h, offt off, int whence)
 }
 
 static const struct file_ops static_ops_null = {
-    .read_io = null_read,
-    .write_io = null_write,
+    .read = null_read,
+    .write = null_write,
     .seek = null_seek,
 };
 
@@ -46,8 +46,8 @@ static ssize_t zero_read(fs_handle h, struct io_cursor *c, offt *pos)
 }
 
 static const struct file_ops static_ops_zero = {
-    .read_io = zero_read,
-    .write_io = null_write,
+    .read = zero_read,
+    .write = null_write,
     .seek = null_seek,
 };
 
@@ -57,8 +57,8 @@ static ssize_t full_write(fs_handle h, struct io_cursor *c, offt *pos)
 }
 
 static const struct file_ops static_ops_full = {
-    .read_io = zero_read,
-    .write_io = full_write,
+    .read = zero_read,
+    .write = full_write,
     .seek = null_seek,
 };
 

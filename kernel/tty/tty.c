@@ -131,8 +131,8 @@ tty_create_device_file(int minor,
 {
     static const struct file_ops static_ops_tty = {
 
-        .read_io = tty_read,
-        .write_io = tty_write,
+        .read = tty_read,
+        .write = tty_write,
         .ioctl = tty_ioctl,
         .get_rready_cond = tty_get_rready_cond,
         .read_ready = tty_read_ready,

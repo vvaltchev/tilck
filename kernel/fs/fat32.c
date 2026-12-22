@@ -480,9 +480,9 @@ STATIC int fat_ioctl(fs_handle h, ulong request, void *arg)
 
 static const struct file_ops static_ops_fat =
 {
-    .read_io = fat_read,
+    .read = fat_read,
     .seek = fat_seek,
-    .write_io = fat_write,
+    .write = fat_write,
     .ioctl = fat_ioctl,
     .mmap = fat_mmap,
     .munmap = fat_munmap,
