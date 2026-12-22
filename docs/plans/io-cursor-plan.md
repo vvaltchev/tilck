@@ -6,8 +6,9 @@ D-28 are fixed, and the three kernel CI workflows passed on that tree
 (`d0e838769`: i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1). Steps 1 to
 6 of the cursor are all implemented and reviewed (`7bd293e79`..`a95bd816e`,
 see "Steps 1 to 3: done", "Step 4: done" and "Steps 5 and 6: done"). Not
-pushed yet: the last push was `d0e838769`. What is left on this plan is the
-pipes (D-34, see "After the cursor") and a CI run. This file is the working plan; the reasoning and the wider context
+pushed yet: the last push was `d0e838769`. The pipes (D-34) are fixed too
+(see "After the cursor"). What is left on this plan is a CI run and two
+decisions about pipes. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
 question Q8).
 
@@ -374,11 +375,38 @@ run time; fbdoom itself.
 
 ## After the cursor
 
-- Pipes (D-34): to be fixed now by a new agent. The whole Linux table: a
-  blocking write waits until every byte is written, whatever its size; a
-  non-blocking write of at most `PIPE_BUF` bytes writes all of them or
-  fails with `EAGAIN`; only a non-blocking write larger than `PIPE_BUF` may
-  return a short count.
+- Pipes (D-34): done by a new agent (Opus 5.5, effort xhigh), reviewed
+  by the architect session, which re-ran the build, the unit tests (368),
+  the selftests (25), the shell-command tests and the 14 pipe tests.
+  - `cf719c5d9` the ring buffer's room can be filled across its end before
+    a commit (`ringbuf_write_span_at()`).
+  - `5f9a92fd1` the write path: the whole Linux table. A write of at most
+    `PIPE_ATOMIC_MAX` (4096) bytes is all or nothing, even when the copy
+    from the caller stops short (`pipe_copy_whole_from()` commits once); a
+    blocking write waits until every byte is written; only a non-blocking
+    write larger than that returns a short count.
+  - `0185c46d2`, `82e671287`, `b4ce4bf49` tests `pipe8`..`pipe14`. Six of
+    the seven fail on the kernel before the fix; `pipe11` covers the cell
+    that was already right. `pipe12` is a real reproducer of split records.
+  - Added by the implementation: blocking writers that have to wait form a
+    line, in the order in which they began to wait, and only the first may
+    write; a blocking newcomer joins the end even if its bytes would fit.
+    Without it a stream of small writes can keep a 4096-byte write, which
+    needs the pipe empty, waiting forever. Linux has no such line: this is
+    a difference with a design reason, for the owner to confirm.
+    Non-blocking writers never wait and never join it.
+  - Measured (i386 debug): 64 KB blocks faster (one system call where
+    there were sixteen), 4 KB blocks the same, 100-byte blocks the same
+    under KVM and 8 to 20% slower under TCG, from a different scheduling
+    pattern (more context switches), not from more work per byte.
+  - Left for the owner: when a pipe reports itself writable to `poll()` and
+    `select()`. Today "not full", so a non-blocking writer of a small
+    record can be told "writable", get `EAGAIN`, and spin. Options: keep it;
+    writable when `PIPE_BUF` bytes fit (with a 4 KB pipe: only when empty;
+    the agent's recommendation, and what Linux does for a pipe of that
+    size); an 8 KB pipe with that rule; a 64 KB pipe as on Linux (60 KB
+    more per pipe, allocated upfront). Nothing in the image polls a pipe
+    for writing today.
 - Push `exp-work` and run the three kernel CI workflows (not the
   toolchain ones); a failure is fixed in the commit that introduced it and
   force-pushed, which the owner allows on this branch until it is merged.

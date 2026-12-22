@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 12 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 13 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -264,7 +264,7 @@ the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up thirty-seven defects.
-Twenty-one are fixed. The sixteen that are open are listed in
+Twenty-two are fixed. The fifteen that are open are listed in
 <a href="#defects">section 8</a>: two wait for the structural work
 (<span class="id">D-1</span>, <span class="id">D-8</span>), two need a
 decision from you
@@ -272,8 +272,7 @@ decision from you
 <span class="id">Q13</span>, <span class="id">Q14</span>), three are small
 and local (<span class="id">D-24</span> to <span class="id">D-26</span>), and
 five are in ramfs's <code>mmap</code> code (<span class="id">D-29</span> to
-<span class="id">D-33</span>), two of them serious, one is in the pipes and is
-being fixed (<span class="id">D-34</span>), and three are small
+<span class="id">D-33</span>), two of them serious, and three are small
 (<span class="id">D-35</span> to <span class="id">D-37</span>).
 </p>
 
@@ -768,15 +767,17 @@ instance. Memory has no reclaim hook, which a cache needs.
 
 <p>
 The review, the two rounds of fixes that followed it, and the discussion of
-<span class="id">P1</span> turned up thirty-seven defects. Twenty-one are fixed on
+<span class="id">P1</span> turned up thirty-seven defects. Twenty-two are fixed on
 <code>exp-work</code> and are no longer listed: eighteen in
 <code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
 regression test wherever user space can trigger the defect, and the two of
 the terminal (<span class="id">D-27</span>, <span class="id">D-28</span>) in
 <code>a4a9f0355</code>..<code>f8d474fe3</code>, and <span class="id">D-11</span>
 with the upfront walk of <span class="id">P1</span>
-(<code>1c5aa76b6</code>, <code>3f1619f38</code>). The commit messages name
-them by ID. The sixteen below are open. The
+(<code>1c5aa76b6</code>, <code>3f1619f38</code>), and <span class="id">D-34</span>,
+the pipes' writes, which now follow the <code>PIPE_BUF</code> rules of Linux
+and POSIX (<code>cf719c5d9</code>, <code>5f9a92fd1</code>). The commit messages
+name them by ID. The fifteen below are open. The
 numbering keeps its gaps, so an ID means what it meant before.
 </p>
 <p>
@@ -888,16 +889,6 @@ did not confirm it myself.
     <td><code>ramfs_handle_fault_int()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>reserved memory (<span class="id">P11</span>)</td></tr>
-<tr><td class="id">D-34</td>
-    <td>A blocking write to a pipe that does not fit returns a short count
-        instead of waiting, whatever its size, and a non-blocking write of at
-        most <code>PIPE_BUF</code> bytes writes part of its data instead of all
-        or <code>EAGAIN</code>. Linux and POSIX require a write of at most
-        <code>PIPE_BUF</code> bytes to be atomic and a blocking write to be
-        complete; a program that does not loop loses data.</td>
-    <td><code>pipe_write()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing: being fixed</td></tr>
 <tr><td class="id">D-35</td>
     <td><code>fcntl(fd, F_SETFL, O_DIRECT)</code> (or <code>O_ASYNC</code>)
         hits <code>NOT_IMPLEMENTED()</code>, on purpose according to its
