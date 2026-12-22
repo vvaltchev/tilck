@@ -5,6 +5,7 @@
 #include <fcntl.h>
 
 #include "vfs_test.h"
+#include "user_io_test.h"
 
 extern "C" {
     #include <tilck/common/page_size.h>
@@ -53,15 +54,52 @@ text_load(struct sysobj *obj, void *data, void *buf, offt sz, offt off)
     return static_cast<offt>(n);
 }
 
+/*
+ * A stream property: each load() consumes `stream_len` bytes, and what does
+ * not reach the reader is reported to on_undelivered(), recorded here.
+ */
+
+static const size_t stream_len = 100;
+static int undelivered_calls;
+static string undelivered_buf;
+static offt undelivered_delivered;
+
+/* "User" memory for the cursors: see user_io_test.h */
+alignas(PAGE_SIZE) static char ubuf[2 * PAGE_SIZE];
+
+static offt
+stream_load(struct sysobj *obj, void *data, void *buf, offt sz, offt off)
+{
+    const string text = make_text(stream_len, 'S');
+    const size_t n = min(text.size(), static_cast<size_t>(sz));
+
+    memcpy(buf, text.data(), n);
+    return static_cast<offt>(n);
+}
+
+static void
+stream_on_undelivered(struct sysobj *obj,
+                      void *data,
+                      const void *buf,
+                      offt len,
+                      offt delivered)
+{
+    undelivered_calls++;
+    undelivered_buf.assign(static_cast<const char *>(buf),
+                           static_cast<size_t>(len));
+    undelivered_delivered = delivered;
+}
+
 class sysfs_io : public vfs_test_base {
 
 protected:
 
     string imm_str;
-    struct sysobj_prop_type text_type;
-    struct sysobj_prop prop_imm, prop_unset, prop_text;
-    struct sysobj_prop *props[4];
+    struct sysobj_prop_type text_type, stream_type;
+    struct sysobj_prop prop_imm, prop_unset, prop_text, prop_stream;
+    struct sysobj_prop *props[5];
     struct sysobj_type type;
+    NoWalk no_walk;
 
     void SetUp() override {
 
@@ -72,20 +110,31 @@ protected:
 
         imm_str = make_text(2 * limit + 5, 'a');
         text_loads = 0;
+        undelivered_calls = 0;
+        undelivered_buf.clear();
+        undelivered_delivered = -1;
+        set_user_copy_fault(0, 0, -1);
 
         text_type = {};
         text_type.buf_type = SYSFS_BUF_BUFFERED;
         text_type.get_buf_sz = &text_get_buf_sz;
         text_type.load = &text_load;
 
+        stream_type = {};
+        stream_type.buf_type = SYSFS_BUF_STREAM;
+        stream_type.load = &stream_load;
+        stream_type.on_undelivered = &stream_on_undelivered;
+
         prop_imm = { "imm", &sysobj_ptype_imm_string };
         prop_unset = { "unset", &sysobj_ptype_imm_string };
         prop_text = { "text", &text_type };
+        prop_stream = { "stream", &stream_type };
 
         props[0] = &prop_imm;
         props[1] = &prop_unset;
         props[2] = &prop_text;
-        props[3] = nullptr;
+        props[3] = &prop_stream;
+        props[4] = nullptr;
         type = { "test", props };
 
         fs = create_sysfs();
@@ -100,7 +149,8 @@ protected:
                                nullptr,                      /* hooks */
                                imm_str.data(),               /* `imm` */
                                nullptr,                      /* `unset` */
-                               nullptr);                     /* `text` */
+                               nullptr,                      /* `text` */
+                               nullptr);                     /* `stream` */
 
         ASSERT_TRUE(obj != nullptr);
         ASSERT_EQ(sysfs_register_obj(fs, root, "t", obj), 0);
@@ -153,6 +203,28 @@ protected:
         return s;
     }
 
+    void TearDown() override {
+        set_user_copy_fault(0, 0, -1);
+        vfs_test_base::TearDown();
+    }
+
+    /* One read() of the stream into `len` bytes of "user" memory at `dst` */
+    ssize_t read_stream(char *dst, size_t len, struct io_cursor *c) {
+
+        fs_handle h = nullptr;
+        ssize_t rc;
+
+        EXPECT_EQ(vfs_open("/t/stream", &h, O_RDONLY, 0), 0);
+
+        if (!h)
+            return -1;
+
+        io_cursor_user(c, dst, len);
+        rc = vfs_read_io(h, c);
+        vfs_close(h);
+        return rc;
+    }
+
     size_t size_of(const char *path) {
 
         struct k_stat64 st = {};
@@ -202,4 +274,46 @@ TEST_F(sysfs_io, buffered_read_past_the_end_after_a_seek)
     EXPECT_EQ(vfs_seek(h, end, SEEK_SET), end);
     EXPECT_EQ(vfs_read(h, buf, sizeof(buf)), 0);
     vfs_close(h);
+}
+
+TEST_F(sysfs_io, stream_copy_stopped_short_reports_the_rest)
+{
+    const string expected = make_text(stream_len, 'S');
+    char *const page2 = ubuf + PAGE_SIZE;
+    struct io_cursor c;
+
+    if (!is_test_user_mem(ubuf, sizeof(ubuf)))
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    /* The reader's buffer crosses into a second page, "unmapped" */
+    set_user_copy_fault((ulong)page2, (ulong)page2 + PAGE_SIZE, 0);
+
+    EXPECT_EQ(read_stream(page2 - 40, stream_len, &c), 40);
+    EXPECT_EQ(c.err, -EFAULT);
+    EXPECT_EQ(memcmp(page2 - 40, expected.data(), 40), 0);
+    EXPECT_EQ(undelivered_calls, 1);
+    EXPECT_EQ(undelivered_buf, expected);
+    EXPECT_EQ(undelivered_delivered, 40);
+
+    /* Nothing reached the reader: the copy's error, all of it reported */
+    EXPECT_EQ(read_stream(page2, stream_len, &c), -EFAULT);
+    EXPECT_EQ(undelivered_calls, 2);
+    EXPECT_EQ(undelivered_buf, expected);
+    EXPECT_EQ(undelivered_delivered, 0);
+}
+
+TEST_F(sysfs_io, stream_copy_complete_reports_nothing)
+{
+    const string expected = make_text(stream_len, 'S');
+    struct io_cursor c;
+
+    if (!is_test_user_mem(ubuf, sizeof(ubuf)))
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    EXPECT_EQ(read_stream(ubuf + PAGE_SIZE - 40, stream_len, &c),
+              static_cast<ssize_t>(stream_len));
+
+    EXPECT_EQ(c.err, 0);
+    EXPECT_EQ(memcmp(ubuf + PAGE_SIZE - 40, expected.data(), stream_len), 0);
+    EXPECT_EQ(undelivered_calls, 0);
 }

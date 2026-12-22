@@ -222,6 +222,7 @@ sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
     char buf[SYSFS_LOAD_STORE_MAX];
     const offt sz = (offt)MIN(c->left, sizeof(buf));
     offt rc = 0, rem;
+    size_t n;
 
     if (!prop->type || !prop->type->load)
         return 0;
@@ -271,12 +272,19 @@ sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
              * Stream mode: call load() afresh on every read(), don't
              * advance *pos, never report EOF. The load() implementation
              * may block. What it loads is consumed: if the copy to the
-             * caller fails, it is lost.
+             * caller fails, it is lost, and the property hears of it.
              */
             rc = sysfs_call_load(obj, prop, pd, buf, sz, 0);
 
-            if (rc > 0)
-                rc = (offt)io_copy_to(c, buf, (size_t)rc);
+            if (rc <= 0)
+                break;
+
+            n = io_copy_to(c, buf, (size_t)rc);
+
+            if (n < (size_t)rc && prop->type->on_undelivered)
+                prop->type->on_undelivered(obj, pd, buf, rc, (offt)n);
+
+            rc = (offt)n;
             break;
     }
 

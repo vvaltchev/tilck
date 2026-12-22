@@ -95,6 +95,19 @@ struct sysobj_prop_type {
     offt (*load)(struct sysobj *obj, void *data, void *buf, offt sz, offt off);
 
     /*
+     * Optional, for SYSFS_BUF_STREAM only. A stream's load() consumes what it
+     * puts in `buf`: when the copy of those `len` bytes to the reader stops
+     * short, after `delivered` of them (maybe 0), the rest is lost, and sysfs
+     * calls this with what load() returned. The property can log what was
+     * lost. It runs in the reader's context, with no lock held.
+     */
+    void (*on_undelivered)(struct sysobj *obj,
+                           void *data,
+                           const void *buf,
+                           offt len,
+                           offt delivered);
+
+    /*
      * Store data into `buf` into the property rappresented by `prop_data`.
      * The `buf` buffer is assumed to be at least `sz` large.
      *
