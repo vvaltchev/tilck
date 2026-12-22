@@ -4,11 +4,12 @@ Status on 2026-12-21: the design is agreed. Step 0, the terminal rework, is
 implemented and reviewed on `exp-work` (`a4a9f0355`..`f8d474fe3`); D-27 and
 D-28 are fixed, and the three kernel CI workflows passed on that tree
 (`d0e838769`: i386 9 of 9 jobs, riscv64 15 of 15, x86_64 1 of 1). Steps 1 to
-6 of the cursor are all implemented and reviewed (`7bd293e79`..`a95bd816e`,
+6 of the cursor are all implemented and reviewed (`7bd293e79`..`b247eb187`,
 see "Steps 1 to 3: done", "Step 4: done" and "Steps 5 and 6: done"). Not
-pushed yet: the last push was `d0e838769`. The pipes (D-34) are fixed too
-(see "After the cursor"). What is left on this plan is a CI run and two
-decisions about pipes. This file is the working plan; the reasoning and the wider context
+The pipes (D-34) are fixed too (see "After the cursor"). All of it is pushed
+(`exp-work` at `9a3d615ba` plus this documentation), and the three kernel CI
+workflows pass on it. What is left on this plan is two decisions about
+pipes. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
 question Q8).
 
@@ -266,8 +267,8 @@ an old operation left and no driver sets `VFS_SPFL_NO_USER_COPY`.
 - `499d3419d` the tty and `/dev/tty`, and the terminal's write, which takes
   a cursor.
 - `e7037ab30` devfs directories, `34482b564` FAT, `0c61f9a69` `/dev/null`,
-  `/dev/zero`, `/dev/full`, `5694910fe` sysfs, `969d03806` fbdev,
-  `c618356cc` sb16.
+  `/dev/zero`, `/dev/full`, `180366838` sysfs, `f77a20886` fbdev,
+  `3e28b5447` sb16.
 
 How the owners handle a copy that stops short:
 
@@ -308,7 +309,7 @@ Left for the owner to decide:
   `writev()` is now as atomic as a `write()` of the same size, but not
   all-or-nothing. Adding the rule changes blocking behaviour.
 
-Review finding, to be folded into `5694910fe`: sysfs's 256-byte stack
+Review finding, to be folded into `180366838`: sysfs's 256-byte stack
 buffer happens to equal the bound of `struct trace_event`. sysfs must
 publish its limit and the tracing module assert that an event fits it.
 
@@ -316,20 +317,19 @@ publish its limit and the tracing module assert that an event fits it.
 
 Eight commits by the same agent, each reviewed by the architect session,
 which re-ran the build, the unit tests (363), the selftests (25) and the
-shell-command tests at the final tree. Several review findings were folded
-into the commits they belonged to, so the hashes of step 4 from the sysfs
-commit on changed: the sysfs conversion is `7426244a7`, fbdev `55bf69fad`,
-sb16 `8291b7e6e`.
+shell-command tests at the final tree. Several review findings, and one
+CI failure, were folded into the commits they belonged to; the hashes in
+this file are the final ones, as pushed.
 
-- `dcb4113da`, `16a791d17`: a stream property's `on_undelivered()` hook in
+- `ee8cfccff`, `1bc371189`: a stream property's `on_undelivered()` hook in
   sysfs, and the tracing module's use of it (see below).
-- `f10947dd1` the old read and write path removed; `437c055fe` the cursor
+- `72ef5d5c3` the old read and write path removed; `5c2b6ddc0` the cursor
   operations take the names `read` and `write`.
-- `5ef149456` `io_copybuf` removed. `c810c06c7` `KRN_BIG_IO_BUF` removed.
-- `209085b1a` the cap, `IO_MAX_PER_CALL` (64 KB), in `config_userlim.h`,
+- `ad6bb5fc5` `io_copybuf` removed. `fd5e3af31` `KRN_BIG_IO_BUF` removed.
+- `5db62a57b` the cap, `IO_MAX_PER_CALL` (64 KB), in `config_userlim.h`,
   applied in `user_buf_cursor()` / `user_segs_cursor()` of
   `fs_syscalls.c`; with it `VFS_SPFL_RAW_MEMORY`.
-- `de36d3cb1` test `fsio5` (the cap), `a95bd816e` test `fsio6` (the
+- `4a2b8773d` test `fsio5` (the cap), `b247eb187` test `fsio6` (the
   framebuffer moves a whole frame in one call; it skips where there is no
   framebuffer, which is every CI run today).
 
@@ -378,14 +378,14 @@ run time; fbdoom itself.
 - Pipes (D-34): done by a new agent (Opus 5.5, effort xhigh), reviewed
   by the architect session, which re-ran the build, the unit tests (368),
   the selftests (25), the shell-command tests and the 14 pipe tests.
-  - `cf719c5d9` the ring buffer's room can be filled across its end before
+  - `ab54c76d1` the ring buffer's room can be filled across its end before
     a commit (`ringbuf_write_span_at()`).
-  - `5f9a92fd1` the write path: the whole Linux table. A write of at most
+  - `cc44c6840` the write path: the whole Linux table. A write of at most
     `PIPE_ATOMIC_MAX` (4096) bytes is all or nothing, even when the copy
     from the caller stops short (`pipe_copy_whole_from()` commits once); a
     blocking write waits until every byte is written; only a non-blocking
     write larger than that returns a short count.
-  - `0185c46d2`, `82e671287`, `b4ce4bf49` tests `pipe8`..`pipe14`. Six of
+  - `2dfc7c5a5`, `08f952cf6`, `9bdabad80` tests `pipe8`..`pipe14`. Six of
     the seven fail on the kernel before the fix; `pipe11` covers the cell
     that was already right. `pipe12` is a real reproducer of split records.
   - Added by the implementation: blocking writers that have to wait form a
@@ -407,9 +407,13 @@ run time; fbdoom itself.
     size); an 8 KB pipe with that rule; a 64 KB pipe as on Linux (60 KB
     more per pipe, allocated upfront). Nothing in the image polls a pipe
     for writing today.
-- Push `exp-work` and run the three kernel CI workflows (not the
-  toolchain ones); a failure is fixed in the commit that introduced it and
+- CI: done. The first run, at `366558faa`, failed in the three `minimal`
+  jobs only: the new test `fsio4` read `/syst/tracing/metadata`, which a
+  build without the tracing module does not have. The test now skips that
+  part there; the fix was folded into the sysfs commit and the branch
   force-pushed, which the owner allows on this branch until it is merged.
+  The second run, at `9a3d615ba`, passed: i386 9 of 9 jobs, riscv64 15 of
+  15, x86_64 1 of 1.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and defects D-29 to D-33 (ramfs
   mmap), D-35 to D-37 (small).

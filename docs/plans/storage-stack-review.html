@@ -776,7 +776,7 @@ the terminal (<span class="id">D-27</span>, <span class="id">D-28</span>) in
 with the upfront walk of <span class="id">P1</span>
 (<code>1c5aa76b6</code>, <code>3f1619f38</code>), and <span class="id">D-34</span>,
 the pipes' writes, which now follow the <code>PIPE_BUF</code> rules of Linux
-and POSIX (<code>cf719c5d9</code>, <code>5f9a92fd1</code>). The commit messages
+and POSIX (<code>ab54c76d1</code>, <code>cc44c6840</code>). The commit messages
 name them by ID. The fifteen below are open. The
 numbering keeps its gaps, so an ID means what it meant before.
 </p>
@@ -978,7 +978,7 @@ altogether.
 <p>
 <span class="pill ok">agreed</span> on 2026-12-21, the terminal rework of the
 last subsection included. All six steps of the plan are implemented and
-reviewed (<code>7bd293e79</code>..<code>a95bd816e</code>): the object, the
+reviewed (<code>7bd293e79</code>..<code>b247eb187</code>): the object, the
 upfront walk, the six system calls, every filesystem and driver converted, the
 old path and the bounce buffer removed, the cap at 64&nbsp;KB. Measured on
 ramfs against the tree before the cursor: reads 1.6 to 2.8 times as fast,
@@ -2092,7 +2092,7 @@ independent of each other.
         the raw write and the unit boundaries.</td>
     <td>&mdash;</td></tr>
 <tr><td class="id">1</td>
-    <td><b>Done</b> (<code>7bd293e79</code>..<code>a95bd816e</code>):
+    <td><b>Done</b> (<code>7bd293e79</code>..<code>b247eb187</code>):
         <span class="id">P1</span>, the I/O cursor, with the upfront walk,
         every owner of a <code>file_ops</code> converted, the bounce buffer
         and <code>KRN_BIG_IO_BUF</code> removed, the cap at 64&nbsp;KB;
