@@ -4,11 +4,16 @@
 #include <vector>
 #include <string>
 #include <gtest/gtest.h>
+#include <gmock/gmock.h>
+
+#include "mocking.h"
 
 using namespace std;
+using namespace testing;
 
 extern "C" {
     #include <tilck/kernel/cmdline.h>
+    #include <tilck/kernel/elf_utils.h>
     #include <tilck/kernel/test/cmdline.h>
 }
 
@@ -71,4 +76,26 @@ TEST(cmdline, arg_truncation)
 
     long_line += "last";
     EXPECT_EQ(parse_wrapper(long_line.c_str()), (tvec{"a", truncated, "last"}));
+}
+
+class selftest_kopt_mock : public KernelSingleton {
+public:
+    MOCK_METHOD(ulong, find_addr_of_symbol, (const char *), (override));
+};
+
+/*
+ * The selftest to run is looked up by its name with a prefix: the longest
+ * value that the parser keeps, MAX_CMD_ARG_LEN characters, fits with it.
+ */
+TEST(cmdline, selftest_of_the_longest_name)
+{
+    selftest_kopt_mock mock;
+    const string name(MAX_CMD_ARG_LEN, 'x');
+
+    EXPECT_CALL(mock, find_addr_of_symbol(StrEq(SELFTEST_PREFIX + name)))
+        .WillOnce(Return(0));
+
+    kopt_selftest = name.c_str();
+    parse_kernel_cmdline("");
+    kopt_selftest = nullptr;
 }

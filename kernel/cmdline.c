@@ -131,13 +131,12 @@ static void
 handle_selftest_kopt(void)
 {
     ulong addr;
-    char buf[MAX_CMD_ARG_LEN + 1] = SELFTEST_PREFIX;
+    char buf[sizeof(SELFTEST_PREFIX) + MAX_CMD_ARG_LEN];
 
     if (!kopt_selftest)
         return;
 
-    strcat(buf, kopt_selftest);
-    buf[sizeof(buf) - 1] = 0; /* Always truncate the buffer */
+    snprintk(buf, sizeof(buf), SELFTEST_PREFIX "%s", kopt_selftest);
     addr = find_addr_of_symbol(buf);
 
     if (!addr) {

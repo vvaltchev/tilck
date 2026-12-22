@@ -21,6 +21,7 @@ set(
     vfs_dup
     vfs_close
     use_kernel_arg
+    find_addr_of_symbol
     handle_sys_trace_arg
     tracing_get_syscall_name
     copy_str_from_user
