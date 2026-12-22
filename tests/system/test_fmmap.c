@@ -24,6 +24,7 @@
 #include "test_common.h"
 
 static const char fm_file[] = "/tmp/fmmap_file";
+static const char fm_poison[] = "zeros that are not zeros";
 
 static char fm_read_byte(const char *p)
 {
@@ -33,6 +34,12 @@ static char fm_read_byte(const char *p)
 static void fm_write_byte(char *p, char c)
 {
     *(volatile char *)p = c;
+}
+
+/* Writes `fm_poison` at `arg`: the body of a child */
+static void fm_write_poison(void *arg)
+{
+    memcpy(arg, fm_poison, sizeof(fm_poison));
 }
 
 /* A file of `pages` pages, all of them holes, open for reading and writing */
@@ -130,4 +137,73 @@ int cmd_fmmap8(int argc, char **argv)
     munmap(map1, 2 * pg);
     fm_remove(fd, fm_file);
     return failed;
+}
+
+/*
+ * A read-only mapping of a file open for reading and writing is read-only: a
+ * write through it is a SIGSEGV and leaves the file as it was.
+ */
+int cmd_fmmap9(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char buf[4] = {0};
+    int fd, rc, sig_rc;
+    char *map;
+
+    fd = fm_create(fm_file, "A", 1);
+    map = mmap(NULL, pg, PROT_READ, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'A');
+
+    printf("Write through the read-only mapping, in a child\n");
+    sig_rc = test_sig(fm_write_poison, map, SIGSEGV, 0, 0);
+
+    rc = pread(fd, buf, 3, 0);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+    printf("The file starts with: '%.3s', expected: 'AAA'\n", buf);
+
+    munmap(map, pg);
+    fm_remove(fd, fm_file);
+
+    return sig_rc || memcmp(buf, "AAA", 3);
+}
+
+/*
+ * A descriptor open for writing only, mapped readable and writable: a write
+ * through the mapping reaches the file. Linux refuses such a mapping with
+ * EACCES, and then there is nothing more to check.
+ */
+int cmd_fmmap10(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char buf[4] = {0};
+    int fd, wfd, rc;
+    char *map;
+
+    fd = fm_create(fm_file, "A", 1);
+    wfd = open(fm_file, O_WRONLY);
+    DEVSHELL_CMD_ASSERT(wfd > 0);
+
+    map = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, wfd, 0);
+
+    if (map == MAP_FAILED) {
+        printf("mmap() refused the mapping: %s\n", strerror(errno));
+        DEVSHELL_CMD_ASSERT(errno == EACCES);
+        close(wfd);
+        fm_remove(fd, fm_file);
+        return 0;
+    }
+
+    printf("Write through the mapping of the write-only descriptor\n");
+    fm_write_byte(map + 10, 'W');
+
+    rc = pread(fd, buf, 3, 9);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+    printf("The file has: '%.3s', expected: 'AWA'\n", buf);
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, "AWA", 3));
+
+    munmap(map, pg);
+    close(wfd);
+    fm_remove(fd, fm_file);
+    return 0;
 }
