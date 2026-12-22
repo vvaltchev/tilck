@@ -3,6 +3,7 @@
 #include <tilck_gen_headers/mod_sysfs.h>
 
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/page_size.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/string_util.h>
 #include <tilck/common/unaligned.h>
@@ -22,6 +23,7 @@
 
 #define PROP_NAME_BUF_SZ                         32
 #define ACPI_SERIALIZE_MAX_DEPTH                  3
+#define ACPI_SYSFS_TEXT_MAX         (4 * PAGE_SIZE)
 
 typedef offt (*acpi_serialize_func)(ACPI_OBJECT *, char *, offt, int);
 
@@ -362,18 +364,48 @@ acpi_prop_methods_load(struct sysobj *s_obj,
     return written;
 }
 
-/* Property types */
+/*
+ * Property types
+ *
+ * An object's value and a device's list of methods come from the firmware,
+ * which bounds neither: a file showing them is loaded at open into a buffer of
+ * ACPI_SYSFS_TEXT_MAX bytes, and what does not fit is cut.
+ */
+
+static offt
+acpi_sysfs_text_buf_sz(struct sysobj *s_obj, void *data)
+{
+    return (offt)ACPI_SYSFS_TEXT_MAX;
+}
+
+static struct sysobj_prop_type acpi_prop_type_value_ro = {
+    .buf_type = SYSFS_BUF_BUFFERED,
+    .get_buf_sz = &acpi_sysfs_text_buf_sz,
+    .load = &acpi_generic_data_load,
+};
+
+static struct sysobj_prop_type acpi_prop_type_methods_ro = {
+    .buf_type = SYSFS_BUF_BUFFERED,
+    .get_buf_sz = &acpi_sysfs_text_buf_sz,
+    .load = &acpi_prop_methods_load,
+};
+
+/*
+ * One-shot: the battery's properties, each one integer of a package
+ * (`_BST/2u`, `_BST/0:1`, ...), shown as a 64-bit number in decimal or a
+ * single bit, and a newline: well within SYSFS_LOAD_STORE_MAX.
+ */
 static struct sysobj_prop_type acpi_prop_type_generic_ro = {
     .load = &acpi_generic_data_load
 };
 
-static struct sysobj_prop_type acpi_prop_type_methods_ro = {
-    .load = &acpi_prop_methods_load
-};
-
-/* Properties */
+/*
+ * Properties. The string literals are bounded by this module's own text: an
+ * entry of acpi_types_str[] or "EISAID" for `type`, "battery" and the units
+ * of battery.c for `device_type` and `power_unit`.
+ */
 DEF_STATIC_SYSOBJ_PROP(type, &sysobj_ptype_ro_string_literal);
-DEF_STATIC_SYSOBJ_PROP(value, &acpi_prop_type_generic_ro);
+DEF_STATIC_SYSOBJ_PROP(value, &acpi_prop_type_value_ro);
 DEF_STATIC_SYSOBJ_PROP(methods, &acpi_prop_type_methods_ro);
 DEF_STATIC_SYSOBJ_PROP(device_type, &sysobj_ptype_ro_string_literal);
 DEF_STATIC_SYSOBJ_PROP(power_unit, &sysobj_ptype_ro_string_literal);

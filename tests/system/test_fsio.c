@@ -155,3 +155,90 @@ int cmd_fsio3(int argc, char **argv)
     free(buf);
     return 0;
 }
+
+static int fsio_read_all(const char *path, char *buf, size_t len, size_t piece)
+{
+    int fd, rc, tot = 0;
+
+    fd = open(path, O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    while ((size_t)tot < len) {
+
+        rc = read(fd, buf + tot, MIN(piece, len - (size_t)tot));
+        DEVSHELL_CMD_ASSERT(rc >= 0);
+
+        if (!rc)
+            break;
+
+        tot += rc;
+    }
+
+    close(fd);
+    return tot;
+}
+
+/*
+ * An immutable file of sysfs reads the same in one call as in pieces of 100
+ * bytes. Not every build has the file: then this part is skipped, while any
+ * other failure to open it is still one.
+ */
+static void
+fsio_immutable_file(const char *path, char *buf, char *buf2, size_t len)
+{
+    int fd, n, n2;
+
+    printf("An immutable file: %s\n", path);
+    fd = open(path, O_RDONLY);
+
+    if (fd < 0 && errno == ENOENT) {
+        printf("No %s in this build: skipping the immutable file\n", path);
+        return;
+    }
+
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    n = fsio_read_all(path, buf, len, 100);
+    n2 = read(fd, buf2, len);
+    close(fd);
+
+    printf("%d bytes in pieces of 100, %d bytes in one read()\n", n, n2);
+    DEVSHELL_CMD_ASSERT(n > 0 && (size_t)n < len);
+    DEVSHELL_CMD_ASSERT(n2 == n);
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, buf2, (size_t)n));
+}
+
+/*
+ * Files of sysfs: a one-shot value is read whole and once, and an immutable
+ * file reads the same in one call as in small pieces. The immutable file,
+ * /syst/tracing/metadata, needs the tracing module, which the `minimal`
+ * build leaves out.
+ */
+int cmd_fsio4(int argc, char **argv)
+{
+    const size_t len = 256 * 1024;
+    char *buf, *buf2;
+    int fd, rc;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    buf = malloc(len);
+    buf2 = malloc(len);
+    DEVSHELL_CMD_ASSERT(buf && buf2);
+
+    printf("A one-shot value: /syst/config/arch\n");
+    fd = open("/syst/config/arch", O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    rc = read(fd, buf, 64);
+    DEVSHELL_CMD_ASSERT(rc > 1 && buf[rc - 1] == '\n');
+    rc = read(fd, buf, 64);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(fd);
+
+    fsio_immutable_file("/syst/tracing/metadata", buf, buf2, len);
+    free(buf2);
+    free(buf);
+    return 0;
+}

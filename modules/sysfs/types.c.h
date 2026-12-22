@@ -8,6 +8,12 @@
 #include <tilck/mods/sysfs.h>
 #include <tilck/mods/sysfs_utils.h>
 
+/*
+ * The longest text of the integer and boolean types below: a 64-bit long in
+ * decimal, with its newline and the terminating NUL of snprintk().
+ */
+STATIC_ASSERT(sizeof("-9223372036854775808\n") <= SYSFS_LOAD_STORE_MAX);
+
 /*                literal string             */
 
 static offt
@@ -281,6 +287,56 @@ const struct sysobj_prop_type sysobj_ptype_imm_data = {
     .get_buf_sz = &sysobj_imm_data_get_buf_sz,
     .load = &sysfs_imm_data_load,
     .get_data_ptr = &sysobj_imm_data_get_data_ptr,
+};
+
+/*                immutable string             */
+
+/*
+ * The data is the string itself, fixed for the lifetime of the sysobj, and the
+ * file shows it followed by a newline; a NULL string is an empty file. Read in
+ * pieces by offset, the string can be of any length.
+ */
+
+static offt
+sysfs_imm_string_text_len(const char *str)
+{
+    return str ? (offt)strlen(str) + 1 : 0;
+}
+
+static offt
+sysobj_imm_string_get_buf_sz(struct sysobj *obj, void *data)
+{
+    return sysfs_imm_string_text_len(data);
+}
+
+static offt
+sysfs_imm_string_load(struct sysobj *obj,
+                      void *data,
+                      void *buf,
+                      offt buf_sz,
+                      offt off)
+{
+    const char *str = data;
+    const offt len = sysfs_imm_string_text_len(str);
+    offt n;
+
+    if (off >= len)
+        return 0;
+
+    /* The bytes of the string from `off`, and the newline if they reach it */
+    n = MIN(len - off, buf_sz);
+    memcpy(buf, str + off, (size_t)MIN(n, len - 1 - off));
+
+    if (off + n == len)
+        ((char *)buf)[n - 1] = '\n';
+
+    return n;
+}
+
+const struct sysobj_prop_type sysobj_ptype_imm_string = {
+    .buf_type = SYSFS_BUF_IMMUTABLE,
+    .get_buf_sz = &sysobj_imm_string_get_buf_sz,
+    .load = &sysfs_imm_string_load,
 };
 
 

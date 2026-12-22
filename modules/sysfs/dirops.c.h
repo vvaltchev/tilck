@@ -6,13 +6,13 @@
 #include "sysfs_int.h"
 
 static ssize_t
-sysfs_dir_read(fs_handle h, char *buf, size_t len, offt *pos)
+sysfs_dir_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     return -EISDIR;
 }
 
 static ssize_t
-sysfs_dir_write(fs_handle h, char *buf, size_t len, offt *pos)
+sysfs_dir_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     return -EISDIR;
 }
@@ -52,8 +52,8 @@ sysfs_dir_seek(fs_handle h, offt target_off, int whence)
 
 static const struct file_ops static_ops_dir_sysfs =
 {
-    .read = sysfs_dir_read,
-    .write = sysfs_dir_write,
+    .read_io = sysfs_dir_read,
+    .write_io = sysfs_dir_write,
     .seek = sysfs_dir_seek,
     .ioctl = sysfs_dir_ioctl,
     .mmap = NULL,

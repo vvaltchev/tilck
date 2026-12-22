@@ -367,13 +367,14 @@ kopt_sysfs_prop_type(enum kopt_type t)
 
         case KOPT_TYPE_wordstr:
             /*
-             * The string-literal load() callback expects `data` to be the
+             * The immutable-string load() callback expects `data` to be the
              * string itself, not a pointer to it. The wordstr value is
              * fixed at boot (kopt_handle_wordstr stashes it in args_buf
              * and never moves it), so capturing the dereferenced pointer
-             * at registration time is stable for the kernel's lifetime.
+             * at registration time is stable for the kernel's lifetime,
+             * as the immutable kind requires.
              */
-            return &sysobj_ptype_ro_string_literal;
+            return &sysobj_ptype_imm_string;
 
         default:
             return NULL;
@@ -423,7 +424,7 @@ void register_kopts_sysfs(void)
             /*
              * `data` field of all_kopts is &kopt_<name>, where kopt_<name>
              * is a (const char *). Deref one level so the prop_data is
-             * the string itself, matching ro_string_literal's contract.
+             * the string itself, matching imm_string's contract.
              */
             prop_data[i] = *(void **)all_kopts[i].data;
 

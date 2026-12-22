@@ -947,6 +947,9 @@ static const struct sysobj_prop_type tracing_events_prop_type = {
     .load     = &tracing_events_load,
 };
 
+/* A read of the stream loads one whole event, or fails with -EINVAL */
+STATIC_ASSERT(sizeof(struct trace_event) <= SYSFS_LOAD_STORE_MAX);
+
 DEF_STATIC_SYSOBJ_PROP(events, &tracing_events_prop_type);
 
 /* ----------------- /syst/tracing/metadata immutable blob -------------- */

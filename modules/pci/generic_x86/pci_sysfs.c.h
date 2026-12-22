@@ -45,6 +45,13 @@ DEF_STATIC_SYSOBJ_TYPE(pci_device_sysobj_type,
                        &prop_vendor_name,
                        NULL);
 
+/* A name is a one-shot string property: with its newline, one load() */
+static inline bool
+pci_name_fits_load(const char *name)
+{
+    return !name || strlen(name) + 2 <= SYSFS_LOAD_STORE_MAX;
+}
+
 static int
 pci_create_obj_for_device(struct pci_device *dev)
 {
@@ -64,6 +71,11 @@ pci_create_obj_for_device(struct pci_device *dev)
 
     pci_find_device_class_name(&dc);
     vendor = pci_find_vendor_name(nfo.vendor_id);
+
+    ASSERT(pci_name_fits_load(dc.class_name));
+    ASSERT(pci_name_fits_load(dc.subclass_name));
+    ASSERT(pci_name_fits_load(dc.progif_name));
+    ASSERT(pci_name_fits_load(vendor));
 
     obj = sysfs_create_obj(&pci_device_sysobj_type,
                            NULL,                    /* hooks */

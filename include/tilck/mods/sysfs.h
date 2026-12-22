@@ -42,8 +42,8 @@ enum sysfs_buf_type {
      * assumed to be immutable for the lifetime of the sysobj. Allows
      * mmap() (via get_data_ptr). Example: kernel symbol table.
      *
-     * `get_buf_sz` MUST be non-NULL and MUST return a positive value
-     * (the total size of the immutable region).
+     * `get_buf_sz` MUST be non-NULL and MUST return the total size of the
+     * immutable region, which can be 0 (an empty file).
      */
     SYSFS_BUF_IMMUTABLE,
 
@@ -62,6 +62,15 @@ enum sysfs_buf_type {
     SYSFS_BUF_STREAM,
 };
 
+/*
+ * The most data that a load() or a store() of a SYSFS_BUF_ONESHOT or of a
+ * SYSFS_BUF_STREAM property handles in one call. Such a file has no buffer
+ * of its own: what it loads or stores passes through one of this size. A
+ * property whose data can be longer gets it cut at this size. The other
+ * kinds are not bounded by it.
+ */
+#define SYSFS_LOAD_STORE_MAX                   256
+
 struct sysobj_prop_type {
 
     /* See enum sysfs_buf_type. */
@@ -69,8 +78,9 @@ struct sysobj_prop_type {
 
     /*
      * Get the size of a buffer able to contain all the data returned by load().
-     * Required (and must return a positive value) for SYSFS_BUF_BUFFERED and
-     * SYSFS_BUF_IMMUTABLE; ignored (may be NULL) for SYSFS_BUF_ONESHOT.
+     * Required for SYSFS_BUF_BUFFERED (a positive value) and for
+     * SYSFS_BUF_IMMUTABLE (0 or more); ignored (may be NULL) for
+     * SYSFS_BUF_ONESHOT.
      */
     offt (*get_buf_sz)(struct sysobj *obj, void *data);
 

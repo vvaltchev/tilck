@@ -53,6 +53,7 @@
 
 #define DEF_STATIC_CONF_RW_STRING(_name, _value, _max_len)            \
                                                                       \
+    STATIC_ASSERT((_max_len) + 1 <= SYSFS_LOAD_STORE_MAX);            \
     DEF_STATIC_SYSOBJ_PROP(_name, &sysobj_ptype_rw_config_str);       \
                                                                       \
     static char _name##_buf[_max_len] = _value;                       \
@@ -63,6 +64,7 @@
 
 #define DEF_STATIC_CONF_RO_STRING(_name, _value)                      \
                                                                       \
+    STATIC_ASSERT(sizeof(_value) + 1 <= SYSFS_LOAD_STORE_MAX);        \
     DEF_STATIC_SYSOBJ_PROP(_name, &sysobj_ptype_ro_config_str);       \
     DEF_STATIC_RO_STR_BUF(conf_##_name, _value)
 
@@ -125,4 +127,5 @@ extern const struct sysobj_prop_type sysobj_ptype_ro_bool;
 extern const struct sysobj_prop_type sysobj_ptype_rw_config_str;
 extern const struct sysobj_prop_type sysobj_ptype_ro_config_str;
 extern const struct sysobj_prop_type sysobj_ptype_imm_data;
+extern const struct sysobj_prop_type sysobj_ptype_imm_string;
 extern const struct sysobj_prop_type sysobj_ptype_databuf;

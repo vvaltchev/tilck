@@ -7,6 +7,7 @@
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/process_mm.h>
+#include <tilck/kernel/io_cursor.h>
 #include "sysfs_int.h"
 
 static offt
@@ -168,14 +169,58 @@ sysfs_fsync(fs_handle h)
     return 0;
 }
 
+/*
+ * An immutable file is read in pieces through `buf`, each one loaded at its
+ * offset, until the cursor is full or the data ends. Returns the bytes that
+ * reached the caller, or load()'s error if it failed before any did.
+ */
+static offt
+sysfs_read_immutable(struct sysfs_handle *sh,
+                     struct io_cursor *c,
+                     char *buf,
+                     size_t buf_sz,
+                     offt *pos)
+{
+    struct sysfs_inode *i = sh->inode;
+    offt tot = 0;
+    offt rc;
+    size_t n;
+
+    while (c->left > 0) {
+
+        const offt piece = (offt)MIN(c->left, buf_sz);
+
+        rc = sysfs_call_load(i->file.obj,
+                             i->file.prop,
+                             i->file.prop_data,
+                             buf,
+                             piece,
+                             *pos);
+
+        if (rc <= 0)
+            return tot ? tot : rc;
+
+        n = io_copy_to(c, buf, (size_t)rc);
+        *pos += (offt)n;
+        tot += (offt)n;
+
+        if (n < (size_t)rc || rc < piece)
+            break;   /* the caller took fewer bytes, or the data ended */
+    }
+
+    return tot;
+}
+
 static ssize_t
-sysfs_file_read(fs_handle h, char *buf, size_t len, offt *pos)
+sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct sysfs_handle *sh = h;
     struct sysfs_inode *i = sh->inode;
     struct sysobj_prop *prop = i->file.prop;
     struct sysobj *obj = i->file.obj;
     void *pd = i->file.prop_data;
+    char buf[SYSFS_LOAD_STORE_MAX];
+    const offt sz = (offt)MIN(c->left, sizeof(buf));
     offt rc = 0, rem;
 
     if (!prop->type || !prop->type->load)
@@ -186,17 +231,21 @@ sysfs_file_read(fs_handle h, char *buf, size_t len, offt *pos)
         case SYSFS_BUF_ONESHOT:
 
             if (*pos == 0) {
-                rc = sysfs_call_load(obj, prop, pd, buf, (offt)len, 0);
-                *pos = LONG_MAX;
+
+                rc = sysfs_call_load(obj, prop, pd, buf, sz, 0);
+
+                if (rc > 0)
+                    rc = (offt)io_copy_to(c, buf, (size_t)rc);
+
+                /* The data is read once: unless nothing reached the caller */
+                if (rc || !c->err)
+                    *pos = LONG_MAX;
             }
             break;
 
         case SYSFS_BUF_IMMUTABLE:
 
-            rc = sysfs_call_load(obj, prop, pd, buf, (offt)len, *pos);
-
-            if (rc > 0)
-                *pos += rc;
+            rc = sysfs_read_immutable(sh, c, buf, sizeof(buf), pos);
             break;
 
         case SYSFS_BUF_BUFFERED:
@@ -207,10 +256,12 @@ sysfs_file_read(fs_handle h, char *buf, size_t len, offt *pos)
             }
 
             rem = sh->file.data_len - *pos;
-            ASSERT(rem >= 0);
 
-            rc = CLAMP(rem, 0, (offt)len);
-            memcpy(buf, sh->file.data + *pos, (size_t)rc);
+            if (rem <= 0)
+                break;   /* at or past the end of the data, after a seek */
+
+            rc = MIN(rem, (offt)c->left);
+            rc = (offt)io_copy_to(c, sh->file.data + *pos, (size_t)rc);
             *pos += rc;
             break;
 
@@ -219,9 +270,13 @@ sysfs_file_read(fs_handle h, char *buf, size_t len, offt *pos)
             /*
              * Stream mode: call load() afresh on every read(), don't
              * advance *pos, never report EOF. The load() implementation
-             * may block.
+             * may block. What it loads is consumed: if the copy to the
+             * caller fails, it is lost.
              */
-            rc = sysfs_call_load(obj, prop, pd, buf, (offt)len, 0);
+            rc = sysfs_call_load(obj, prop, pd, buf, sz, 0);
+
+            if (rc > 0)
+                rc = (offt)io_copy_to(c, buf, (size_t)rc);
             break;
     }
 
@@ -229,7 +284,7 @@ sysfs_file_read(fs_handle h, char *buf, size_t len, offt *pos)
 }
 
 static ssize_t
-sysfs_file_write(fs_handle h, char *buf, size_t len, offt *pos)
+sysfs_file_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct sysfs_handle *sh = h;
     struct sysfs_inode *i = sh->inode;
@@ -237,7 +292,9 @@ sysfs_file_write(fs_handle h, char *buf, size_t len, offt *pos)
     struct sysobj *obj = i->file.obj;
     void *pd = i->file.prop_data;
     struct sysfs_data *d = sh->fs->device_data;
+    char buf[SYSFS_LOAD_STORE_MAX];
     offt rc, rem;
+    size_t n;
 
     if (!prop->type || !prop->type->store)
         return -EINVAL;
@@ -245,8 +302,18 @@ sysfs_file_write(fs_handle h, char *buf, size_t len, offt *pos)
     switch (prop->type->buf_type) {
 
         case SYSFS_BUF_ONESHOT:
+        case SYSFS_BUF_STREAM:
 
-            rc = sysfs_call_store(obj, prop, pd, buf, (offt)len);
+            /*
+             * One-shot: store() called on every write(), with no buffer.
+             * Stream: store() called once per write(), no buffering.
+             */
+            n = io_copy_from(c, buf, MIN(c->left, sizeof(buf)));
+
+            if (c->err)
+                return 0;   /* nothing arrived: the copy's error */
+
+            rc = sysfs_call_store(obj, prop, pd, buf, (offt)n);
             break;
 
         case SYSFS_BUF_IMMUTABLE:
@@ -270,9 +337,12 @@ sysfs_file_write(fs_handle h, char *buf, size_t len, offt *pos)
             rem = sh->file.data_max_len - *pos;
             ASSERT(rem >= 0);
 
-            rc = CLAMP(rem, 0, (offt)len);
-            memcpy(sh->file.data + *pos, buf, (size_t)rc);
+            rc = CLAMP(rem, 0, (offt)c->left);
+            rc = (offt)io_copy_from(c, sh->file.data + *pos, (size_t)rc);
             *pos += rc;
+
+            if (!rc)
+                break;   /* nothing arrived: nothing changed */
 
             disable_preemption();
             {
@@ -282,12 +352,6 @@ sysfs_file_write(fs_handle h, char *buf, size_t len, offt *pos)
                 list_add_tail(&d->dirty_handles, &sh->file.dirty_node);
             }
             enable_preemption();
-            break;
-
-        case SYSFS_BUF_STREAM:
-
-            /* Stream mode: store() called once per write(), no buffering. */
-            rc = sysfs_call_store(obj, prop, pd, buf, (offt)len);
             break;
 
         default:
@@ -455,8 +519,8 @@ int sysfs_munmap(struct user_mapping *um, void *vaddrp, size_t len)
 
 static const struct file_ops static_ops_file_sysfs =
 {
-    .read = sysfs_file_read,
-    .write = sysfs_file_write,
+    .read_io = sysfs_file_read,
+    .write_io = sysfs_file_write,
     .seek = sysfs_file_seek,
     .ioctl = sysfs_file_ioctl,
     .mmap = sysfs_mmap,
@@ -482,7 +546,9 @@ sysfs_open_file(struct mnt_fs *fs, struct sysfs_inode *pos, fs_handle *out)
 
             ASSERT(prop->type->get_buf_sz != NULL);
             buf_sz = prop->type->get_buf_sz(pos->file.obj, prop_data);
-            ASSERT(buf_sz > 0);
+
+            /* An immutable file can be empty; a buffer cannot */
+            ASSERT(buf_sz > 0 || (!buf_sz && bt == SYSFS_BUF_IMMUTABLE));
         }
     }
 
