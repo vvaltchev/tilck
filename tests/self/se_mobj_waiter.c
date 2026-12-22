@@ -7,6 +7,7 @@
 #include <tilck/kernel/self_tests.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/sync.h>
+#include <tilck/kernel/timer.h>
 
 static struct kcond conds[2];
 static atomic_int_t mobj_se_test_signal_counter;
@@ -183,3 +184,86 @@ void selftest_mobj_waiter_rearm(void)
 }
 
 REGISTER_SELF_TEST(mobj_waiter_rearm, se_short, &selftest_mobj_waiter_rearm)
+
+/* -------------------------------------------------- */
+/*     multi-obj waiter: asleep on a mutex meanwhile  */
+/* -------------------------------------------------- */
+
+/*
+ * poll() and select() stay registered on their kconds while they look at the
+ * files, and looking can put them to sleep on a mutex: pipe_write_ready() and
+ * the others take the pipe's. A kcond signalled then must not wake the task
+ * from the mutex: that would return it from kmutex_lock() without the lock.
+ * The signal must only be recorded, for the waiter to find before it sleeps.
+ *
+ * The test task holds a mutex; a thread registers a waiter on a kcond, as
+ * poll() does, and blocks on the mutex; the test task signals the kcond, then
+ * releases the mutex. The thread must own the mutex when kmutex_lock()
+ * returns, and find the signal in its signaled_list.
+ */
+
+static struct kmutex mwm_mutex;
+static struct kcond mwm_cond;
+static bool mwm_owned;
+static bool mwm_recorded;
+
+static void mobj_waiter_mutex_thread(void *unused)
+{
+    struct multi_obj_waiter *w = allocate_mobj_waiter(1);
+    VERIFY(w != NULL);
+
+    mobj_waiter_set(w, 0, WOBJ_KCOND, &mwm_cond, &mwm_cond.wait_list);
+
+    kmutex_lock(&mwm_mutex);
+    mwm_owned = mwm_mutex.owner_task == get_curr_task();
+
+    if (mwm_owned)
+        kmutex_unlock(&mwm_mutex);
+
+    mwm_recorded = !list_is_empty(&w->signaled_list);
+    free_mobj_waiter(w);
+}
+
+static bool mwm_is_anyone_waiting_on_mutex(void)
+{
+    bool ret;
+
+    disable_preemption();
+    {
+        ret = !list_is_empty(&mwm_mutex.wait_list);
+    }
+    enable_preemption();
+    return ret;
+}
+
+void selftest_mobj_waiter_mutex(void)
+{
+    int tid;
+
+    kmutex_init(&mwm_mutex, 0);
+    kcond_init(&mwm_cond);
+    mwm_owned = mwm_recorded = false;
+
+    kmutex_lock(&mwm_mutex);
+    tid = kthread_create(&mobj_waiter_mutex_thread, 0, NULL);
+    VERIFY(tid > 0);
+
+    /* Let the thread register on the kcond and block on the mutex */
+    for (int i = 0; i < KRN_TIMER_HZ && !mwm_is_anyone_waiting_on_mutex(); i++)
+        kernel_sleep(1);
+
+    VERIFY(mwm_is_anyone_waiting_on_mutex());
+
+    kcond_signal_one(&mwm_cond);
+    kmutex_unlock(&mwm_mutex);
+    kthread_join(tid, true);
+
+    VERIFY(mwm_owned);
+    VERIFY(mwm_recorded);
+
+    kcond_destroy(&mwm_cond);
+    kmutex_destroy(&mwm_mutex);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(mobj_waiter_mutex, se_short, &selftest_mobj_waiter_mutex)
