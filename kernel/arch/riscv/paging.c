@@ -189,9 +189,10 @@ void handle_page_fault_int(regs_t *r)
     if (um && um->h) {
         /*
          * Call vfs_handle_fault() only if in first place the mapping allowed
-         * writing or if it didn't but the memory access type was a READ.
+         * writing or if it didn't but the memory access type was not a WRITE:
+         * a READ, or the fetch of an instruction, which reads the page too.
          */
-        if (!!(um->prot & PROT_WRITE) || rd) {
+        if (!!(um->prot & PROT_WRITE) || !wr) {
 
             if (vfs_handle_fault(um, (void *)vaddr, p, wr))
                 return;

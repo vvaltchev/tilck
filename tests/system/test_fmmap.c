@@ -726,3 +726,63 @@ int cmd_fmmap16(int argc, char **argv)
     fm_remove(fd, fm_file);
     return 0;
 }
+
+/* The machine code of a function that returns 42 */
+static const unsigned char fm_ret42_code[] = {
+
+#if defined(__i386__) || defined(__x86_64__)
+
+    0xb8, 0x2a, 0x00, 0x00, 0x00,   /* mov $42, %eax */
+    0xc3,                           /* ret */
+
+#elif defined(__riscv)
+
+    0x13, 0x05, 0xa0, 0x02,         /* addi a0, zero, 42 */
+    0x67, 0x80, 0x00, 0x00,         /* jalr zero, 0(ra) */
+
+#else
+    #error fmmap17 has no machine code for this architecture
+#endif
+};
+
+/* The child of fmmap17: calls the function at `code`, which returns 42 */
+static void fmmap17_call(void *code)
+{
+    int (*ret42)(void);
+
+    memcpy(&ret42, &code, sizeof(code));
+
+#if defined(__riscv)
+    asm volatile ("fence.i" ::: "memory");
+#endif
+
+    exit(ret42() != 42);
+}
+
+/*
+ * The code of a function, written to a page that a file gets after it was
+ * mapped readable and executable: a call into the page runs it. The first
+ * access to the page is the fetch of an instruction, and the fault handler
+ * maps the page, as it does for a read.
+ */
+int cmd_fmmap17(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char *map;
+    int fd, rc;
+
+    fd = fm_create(fm_file, "A", 1);
+    map = mmap(NULL, 2 * pg, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    printf("write() a function to a second page of the file\n");
+    rc = pwrite(fd, fm_ret42_code, sizeof(fm_ret42_code), pg);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(fm_ret42_code));
+
+    printf("Call it through the mapping, in a child\n");
+    rc = test_sig(fmmap17_call, map + pg, 0, 0, 0);
+
+    munmap(map, 2 * pg);
+    fm_remove(fd, fm_file);
+    return rc;
+}
