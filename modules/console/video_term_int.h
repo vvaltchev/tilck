@@ -32,6 +32,7 @@ enum term_action_type {
     a_insert_blank_chars,
     a_simple_del_chars,
     a_simple_erase_chars,
+    a_raw_write,                  // [4]
 };
 
 /*
@@ -50,6 +51,9 @@ enum term_action_type {
  *          REASON: because the `CSI n S` sequence is called SU (Scroll Up) and
  *             the `CSI n T` sequence is called SD (Scroll Down), despite what
  *             traditionally up and down mean when it's about scrolling.
+ *
+ *    [4] raw write: printk()'s text, without filters; the view stays where
+ *        it is (see term_action_raw_write())
  */
 
 enum term_del_type {
@@ -121,6 +125,20 @@ term_make_action_direct_write(struct term_action *a,
 {
     *a = (struct term_action) {
         .type3 = a_direct_write,
+        .len = UNSAFE_MIN((u32)len, MAX_TERM_WRITE_LEN),
+        .col = color,
+        .ptr = (void *)buf,
+    };
+}
+
+static ALWAYS_INLINE void
+term_make_action_raw_write(struct term_action *a,
+                           const char *buf,
+                           size_t len,
+                           u8 color)
+{
+    *a = (struct term_action) {
+        .type3 = a_raw_write,
         .len = UNSAFE_MIN((u32)len, MAX_TERM_WRITE_LEN),
         .col = color,
         .ptr = (void *)buf,
@@ -333,6 +351,8 @@ static void buf_copy_row(struct vterm *t, u32 dest, u32 src);
 static ALWAYS_INLINE void ts_scroll_up(struct vterm *t, u32 lines);
 static ALWAYS_INLINE void ts_scroll_down(struct vterm *t, u32 lines);
 static ALWAYS_INLINE void ts_scroll_to_bottom(struct vterm *t);
+static ALWAYS_INLINE bool ts_is_at_bottom(struct vterm *t);
+static void ts_return_to_view(struct vterm *t, u32 scroll);
 static ALWAYS_INLINE u8 get_curr_cell_color(struct vterm *t);
 static ALWAYS_INLINE u8 get_curr_cell_fg_color(struct vterm *t);
 

@@ -104,7 +104,7 @@ static inline void term_redraw_scroll_region(struct vterm *t)
     term_redraw2(t, *t->start_scroll_region, *t->end_scroll_region + 1);
 }
 
-static void ts_set_scroll(struct vterm *t, u32 requested_scroll)
+static u32 ts_get_min_scroll(struct vterm *t)
 {
     /*
      * 1. scroll cannot be > max_scroll
@@ -115,10 +115,14 @@ static void ts_set_scroll(struct vterm *t, u32 requested_scroll)
      *    exactly 1 scroll row (extra_buffer_rows == 1).
      */
 
-    const u32 min_scroll =
-        t->max_scroll > t->extra_buffer_rows
-          ? t->max_scroll - t->extra_buffer_rows
-          : 0;
+    return t->max_scroll > t->extra_buffer_rows
+             ? t->max_scroll - t->extra_buffer_rows
+             : 0;
+}
+
+static void ts_set_scroll(struct vterm *t, u32 requested_scroll)
+{
+    const u32 min_scroll = ts_get_min_scroll(t);
 
     requested_scroll = CLAMP(requested_scroll, min_scroll, t->max_scroll);
 
@@ -126,6 +130,25 @@ static void ts_set_scroll(struct vterm *t, u32 requested_scroll)
         return; /* nothing to do */
 
     t->scroll = requested_scroll;
+    term_redraw(t);
+}
+
+/*
+ * Puts the view back where it was before a write that addressed the live
+ * screen. The rows it shows are still in the buffer, unless the write reused
+ * them for its new lines: then the view moves forward by those lines, to the
+ * oldest line left, and gets redrawn.
+ */
+static void ts_return_to_view(struct vterm *t, u32 scroll)
+{
+    const u32 min_scroll = ts_get_min_scroll(t);
+
+    if (scroll >= min_scroll) {
+        t->scroll = scroll;
+        return;
+    }
+
+    t->scroll = min_scroll;
     term_redraw(t);
 }
 
@@ -704,6 +727,7 @@ static const struct term_interface intf = {
     .get_params = vterm_get_params,
 
     .write = vterm_write,
+    .write_raw = vterm_write_raw,
     .scroll_up = vterm_scroll_up,
     .scroll_down = vterm_scroll_down,
     .pause_output = vterm_pause_output,

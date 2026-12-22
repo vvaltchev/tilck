@@ -148,6 +148,7 @@ static const struct term_interface intf = {
     .get_params = sterm_get_params,
 
     .write = sterm_write,
+    .write_raw = sterm_write,   /* no filter and no view: always raw */
     .scroll_up = (void*)sterm_ignored,
     .scroll_down = (void*)sterm_ignored,
     .pause_output = (void*)sterm_ignored,

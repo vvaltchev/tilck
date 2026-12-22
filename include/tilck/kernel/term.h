@@ -61,6 +61,15 @@ struct term_interface {
     void (*get_params)(term *t, struct term_params *out);
 
     void (*write)(term *t, const char *buf, size_t len, u8 color);
+
+    /*
+     * Writes plain text in `color`, bypassing the filter: no escape sequence
+     * is interpreted, and '\n' starts a new line at column 0. It never moves
+     * the view: when the user has scrolled back, the text goes only into the
+     * buffer, at the live position. Only the panic brings the view back.
+     */
+    void (*write_raw)(term *t, const char *buf, size_t len, u8 color);
+
     void (*scroll_up)(term *t, u32 lines);
     void (*scroll_down)(term *t, u32 lines);
     void (*pause_output)(term *t);

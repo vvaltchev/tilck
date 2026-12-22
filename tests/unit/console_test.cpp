@@ -240,12 +240,18 @@ static const struct video_interface test_console_vi =
 class console_test : public Test {
 public:
 
+    /* Rows of history beyond the screen: < 0 means the default */
+    virtual int history_rows() {
+        return -1;
+    }
+
     void SetUp() override {
         init_kmalloc_for_tests();
         suppress_printk = true;
         init_first_video_term(&test_console_vi,
                               TEST_TERM_ROWS,
-                              TEST_TERM_COLS, -1);
+                              TEST_TERM_COLS,
+                              history_rows());
         suppress_printk = false;
         t = allocate_and_init_tty(1, false, 0);
         ASSERT_NE(t, nullptr);
@@ -263,6 +269,20 @@ public:
 
     void console_write(const char *buf) {
         console_write(buf, strlen(buf));
+    }
+
+    /* What printk() does: a raw write, without the tty's escape parser */
+    void console_write_raw(const char *buf, u8 color = DEFAULT_COLOR16) {
+        t->tintf->write_raw(t->tstate, buf, strlen(buf), color);
+    }
+
+    /* Writes the lines "row00", "row01", ... each one ending with CR LF */
+    void write_numbered_rows(int count) {
+        for (int i = 0; i < count; i++) {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "row%02d\r\n", i);
+            console_write(buf);
+        }
     }
 
     void set_cursor_to(int row, int col) {
@@ -2235,6 +2255,180 @@ TEST_F(console_test, term_word_erase_uses_backspace)
       |                    |
       |                    |
       |                    |
+      +--------------------+
+   )");
+}
+
+/* =============================================================== */
+/* Raw writes: what printk() draws, without the tty's parser       */
+/* =============================================================== */
+
+TEST_F(console_test, raw_write_newline_starts_a_line_at_column_0)
+{
+    console_write("ab");
+    console_write_raw("cd\nef\n");
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |abcd                |
+      |ef                  |
+      |$                   |
+      |                    |
+      |                    |
+      +--------------------+
+   )");
+}
+
+TEST_F(console_test, raw_write_moves_the_cursor_to_its_end)
+{
+    console_write("\033[3;5H");
+    console_write_raw("kmsg");
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |                    |
+      |                    |
+      |    kmsg$           |
+      |                    |
+      |                    |
+      +--------------------+
+   )");
+}
+
+TEST_F(console_test, raw_write_leaves_a_hidden_cursor_hidden)
+{
+    console_write("\033[?25l");
+    console_write_raw("kmsg\n");
+    ASSERT_FALSE(cursor_enabled);
+}
+
+TEST_F(console_test, raw_write_leaves_an_escape_sequence_intact)
+{
+    /* A program has written half of "ESC [ 3 1 m" when printk() arrives */
+    console_write("\033[3");
+    console_write_raw("kmsg", COLOR_GREEN);
+    console_write("1mX");
+
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |kmsgX$              |
+      |                    |
+      |                    |
+      |                    |
+      |                    |
+      +--------------------+
+   )");
+
+    check_color_at(0, 0, COLOR_GREEN);
+    check_color_at(0, 4, make_color(COLOR_RED, COLOR_BLACK));
+}
+
+TEST_F(console_test, raw_write_ignores_the_tty_charset_and_color)
+{
+    /* The program selected the graphics charset and red; printk() did not */
+    console_write("\033(0\033[31m");
+    console_write_raw("q", COLOR_GREEN);
+    console_write("q");
+
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'q');
+    ASSERT_NE(vgaentry_get_char(test_video_framebuffer[0][1]), 'q');
+    check_color_at(0, 0, COLOR_GREEN);
+    check_color_at(0, 1, make_color(COLOR_RED, COLOR_BLACK));
+}
+
+TEST_F(console_test, raw_write_while_scrolled_back_keeps_the_view)
+{
+    write_numbered_rows(14);
+    t->tintf->scroll_up(t->tstate, 3);
+
+    /* The text goes into the buffer only: the view does not move */
+    console_write_raw("kmsg\n");
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |row07               |
+      |row08               |
+      |row09               |
+      |row10               |
+      |row11               |
+      +--------------------+
+   )");
+
+    /* Back at the bottom, the text is where it was written */
+    t->tintf->scroll_down(t->tstate, 100);
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |row11               |
+      |row12               |
+      |row13               |
+      |kmsg                |
+      |$                   |
+      +--------------------+
+   )");
+}
+
+TEST_F(console_test, program_output_while_scrolled_back_snaps_to_bottom)
+{
+    write_numbered_rows(14);
+    t->tintf->scroll_up(t->tstate, 3);
+
+    console_write_raw("kmsg\n");
+    console_write("prog");
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |row11               |
+      |row12               |
+      |row13               |
+      |kmsg                |
+      |prog$               |
+      +--------------------+
+   )");
+}
+
+/* A terminal with 3 rows of history: new lines soon reuse the viewed rows */
+class console_test_short_history : public console_test {
+public:
+    int history_rows() override {
+        return 3;
+    }
+};
+
+TEST_F(console_test_short_history, raw_write_moves_a_view_whose_rows_are_reused)
+{
+    write_numbered_rows(8);
+
+    /* The oldest view: three rows above the live screen */
+    t->tintf->scroll_up(t->tstate, 100);
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |row01               |
+      |row02               |
+      |row03               |
+      |row04               |
+      |row05               |
+      +--------------------+
+   )");
+
+    /*
+     * Two new lines reuse the rows of "row01" and "row02": the view moves
+     * forward by two lines, still above the live screen.
+     */
+    console_write_raw("k1\nk2\n");
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |row03               |
+      |row04               |
+      |row05               |
+      |row06               |
+      |row07               |
+      +--------------------+
+   )");
+
+    t->tintf->scroll_down(t->tstate, 100);
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |row06               |
+      |row07               |
+      |k1                  |
+      |k2                  |
+      |$                   |
       +--------------------+
    )");
 }

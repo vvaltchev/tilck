@@ -44,6 +44,7 @@ static const struct actions_table_item actions_table[] = {
     [a_insert_blank_chars]   = ENTRY(ins_blank_chars, 1),
     [a_simple_del_chars]     = ENTRY(del_chars_in_line, 1),
     [a_simple_erase_chars]   = ENTRY(erase_chars_in_line, 1),
+    [a_raw_write]            = ENTRY(raw_write, 3),
 };
 
 #undef ENTRY
@@ -96,6 +97,28 @@ vterm_write(term *t, const char *buf, size_t len, u8 color)
     }
 
     term_make_action_write(&a, buf, (u32)len, color);
+    term_execute_or_enqueue_action(t, &a);
+}
+
+static void
+vterm_write_raw(term *_t, const char *buf, size_t len, u8 color)
+{
+    struct vterm *const t = _t;
+    struct term_action a;
+
+    ASSERT(len < MB);
+
+    if (in_panic()) {
+
+        /* The panic is the only writer that brings the view to the bottom */
+        if (!ts_is_at_bottom(t))
+            term_int_scroll_down(t, t->max_scroll - t->scroll);
+
+        term_action_raw_write(t, buf, (u32)len, color);
+        return;
+    }
+
+    term_make_action_raw_write(&a, buf, len, color);
     term_execute_or_enqueue_action(t, &a);
 }
 

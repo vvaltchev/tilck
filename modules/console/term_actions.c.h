@@ -154,6 +154,47 @@ term_action_direct_write(struct vterm *const t, char *buf, u32 len, u8 color)
 
 DEFINE_TERM_ACTION_3(direct_write, char *, u32, u8)
 
+/*
+ * printk()'s write: plain text, no filter, '\n' starts a new line at column 0,
+ * and the view stays where it is. When the user has scrolled back, the text
+ * goes only into the buffer, at the live position, and shows when the view
+ * returns to the bottom.
+ */
+static void
+term_action_raw_write(struct vterm *const t,
+                      const char *buf,
+                      u32 len,
+                      u8 color)
+{
+    const struct video_interface *const vi = t->vi;
+    const u32 view = t->scroll;
+    const bool at_bottom = ts_is_at_bottom(t);
+
+    if (!at_bottom) {
+        t->scroll = t->max_scroll;      /* address the live screen */
+        t->vi = &no_output_vi;
+    }
+
+    for (u32 i = 0; i < len; i++) {
+
+        if (buf[i] == '\n')
+            t->c = 0;
+
+        term_internal_write_char2(t, buf[i], color);
+    }
+
+    if (!at_bottom) {
+        t->vi = vi;
+        ts_return_to_view(t, view);
+        return;
+    }
+
+    if (t->cursor_enabled)
+        vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+}
+
+DEFINE_TERM_ACTION_3(raw_write, const char *, u32, u8)
+
 static void
 term_action_move_cur_rel(struct vterm *const t, s16 dr, s16 dc)
 {
