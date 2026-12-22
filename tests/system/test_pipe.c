@@ -599,3 +599,301 @@ int cmd_pipe7(int argc, char **argv)
     free(buf);
     return 0;
 }
+
+/*
+ * The rules of a write to a pipe, as Linux and POSIX give them. A write of at
+ * most PIPE_BUF bytes is atomic: blocking, it waits until all of it fits;
+ * non-blocking, it writes all of it or fails with EAGAIN. A larger blocking
+ * write is complete, in pieces; a larger non-blocking one writes what fits.
+ *
+ * The tests use a pipe that holds 4096 bytes, as Tilck's pipes do; on Linux,
+ * whose pipes hold 64 KB, F_SETPIPE_SZ makes it so.
+ */
+
+#define SMALL_PIPE_SIZE        4096
+
+static void small_pipe(int pipefd[2])
+{
+    int rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (!running_on_tilck()) {
+        rc = fcntl(pipefd[1], F_SETPIPE_SZ, SMALL_PIPE_SIZE);
+        DEVSHELL_CMD_ASSERT(rc == SMALL_PIPE_SIZE);
+    }
+}
+
+static void set_nonblock(int fd)
+{
+    int fl = fcntl(fd, F_GETFL);
+    DEVSHELL_CMD_ASSERT(fl >= 0);
+    DEVSHELL_CMD_ASSERT(fcntl(fd, F_SETFL, fl | O_NONBLOCK) == 0);
+}
+
+/* Writes `n` bytes of `c`, at most a pipe's worth, in one call */
+static void put_bytes(int fd, char c, int n)
+{
+    char buf[SMALL_PIPE_SIZE];
+    int rc;
+
+    DEVSHELL_CMD_ASSERT(n <= SMALL_PIPE_SIZE);
+    memset(buf, c, n);
+
+    rc = write(fd, buf, n);
+    DEVSHELL_CMD_ASSERT(rc == n);
+}
+
+/* Reads `n` bytes, which must all be `c`, in as many calls as it takes */
+static void expect_bytes(int fd, char c, int n)
+{
+    char buf[1024];
+    int rc;
+
+    while (n > 0) {
+
+        rc = read(fd, buf, MIN(n, (int)sizeof(buf)));
+        DEVSHELL_CMD_ASSERT(rc > 0);
+
+        for (int i = 0; i < rc; i++)
+            DEVSHELL_CMD_ASSERT(buf[i] == c);
+
+        n -= rc;
+    }
+}
+
+/* The pipe has nothing more to read now */
+static void expect_empty(int fd)
+{
+    char c;
+    int rc;
+
+    set_nonblock(fd);
+    rc = read(fd, &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EAGAIN);
+}
+
+static bool still_running(int pid)
+{
+    int wstatus;
+    return waitpid(pid, &wstatus, WNOHANG) == 0;
+}
+
+static void expect_child_ok(int pid)
+{
+    int wstatus;
+    int rc = waitpid(pid, &wstatus, 0);
+
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+    DEVSHELL_CMD_ASSERT(WEXITSTATUS(wstatus) == 0);
+}
+
+/*
+ * A blocking write of 200 bytes, into a pipe with 4000 bytes in it: there is
+ * room for 96. The write waits until a reader makes room for all of it, and
+ * the 200 bytes arrive as one piece.
+ */
+int cmd_pipe8(int argc, char **argv)
+{
+    char buf[256];
+    int pipefd[2];
+    int rc, pid;
+
+    small_pipe(pipefd);
+    put_bytes(pipefd[1], 'a', 4000);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        close(pipefd[0]);
+        memset(buf, 'b', 200);
+        rc = write(pipefd[1], buf, 200);
+        printf(STR_CHILD "write(200) returned %d\n", rc);
+        exit(rc == 200 ? 0 : 1);
+    }
+
+    close(pipefd[1]);
+
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+
+    /* 100 bytes read, the room is 196: still not enough */
+    expect_bytes(pipefd[0], 'a', 100);
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+
+    /* All read: the write goes on */
+    expect_bytes(pipefd[0], 'a', 3900);
+    expect_child_ok(pid);
+
+    rc = read(pipefd[0], buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == 200);
+
+    for (int i = 0; i < 200; i++)
+        DEVSHELL_CMD_ASSERT(buf[i] == 'b');
+
+    rc = read(pipefd[0], buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    close(pipefd[0]);
+    return 0;
+}
+
+/*
+ * A non-blocking write of 200 bytes, into a pipe with room for 96: it fails
+ * with EAGAIN and writes nothing. A write of 96 bytes fits, and is written.
+ */
+int cmd_pipe9(int argc, char **argv)
+{
+    char buf[256];
+    int pipefd[2];
+    int rc;
+
+    small_pipe(pipefd);
+    put_bytes(pipefd[1], 'a', 4000);
+    set_nonblock(pipefd[1]);
+
+    memset(buf, 'b', 200);
+    rc = write(pipefd[1], buf, 200);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EAGAIN);
+
+    memset(buf, 'c', 96);
+    rc = write(pipefd[1], buf, 96);
+    DEVSHELL_CMD_ASSERT(rc == 96);
+
+    /* Now the pipe is full: even one byte does not fit */
+    rc = write(pipefd[1], buf, 1);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EAGAIN);
+
+    /* The 4000 bytes and the 96, and nothing of the 200 */
+    expect_bytes(pipefd[0], 'a', 4000);
+    expect_bytes(pipefd[0], 'c', 96);
+    expect_empty(pipefd[0]);
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return 0;
+}
+
+/* The byte at position `i` of the stream that pipe10 writes */
+static char pipe10_byte(int i)
+{
+    return (char)('a' + i % 23);
+}
+
+/*
+ * Blocking writes larger than the pipe, of 20000 bytes and of 64 KB, with a
+ * reader that drains the pipe slowly: each one returns its whole count, and
+ * the reader gets every byte, in order.
+ */
+int cmd_pipe10(int argc, char **argv)
+{
+    static const int sizes[] = { 20000, 64 * KB };
+    const int tot = sizes[0] + sizes[1];
+    char buf[1500];
+    int pipefd[2];
+    int rc, pid;
+    int n = 0;
+
+    small_pipe(pipefd);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        char *data = malloc(64 * KB);
+        int off = 0;
+
+        if (!data)
+            exit(1);
+
+        close(pipefd[0]);
+
+        for (int k = 0; k < 2; k++) {
+
+            for (int i = 0; i < sizes[k]; i++)
+                data[i] = pipe10_byte(off + i);
+
+            rc = write(pipefd[1], data, sizes[k]);
+            printf(STR_CHILD "write(%d) returned %d\n", sizes[k], rc);
+
+            if (rc != sizes[k])
+                exit(1);
+
+            off += sizes[k];
+        }
+
+        exit(0);
+    }
+
+    close(pipefd[1]);
+
+    for (int r = 0; n < tot; r++) {
+
+        rc = read(pipefd[0], buf, 1 + rand() % sizeof(buf));
+        DEVSHELL_CMD_ASSERT(rc > 0);
+
+        for (int i = 0; i < rc; i++)
+            DEVSHELL_CMD_ASSERT(buf[i] == pipe10_byte(n + i));
+
+        n += rc;
+
+        /* A slow reader: the writer finds the pipe full, again and again */
+        if (r % 4 == 0)
+            usleep(1000);
+    }
+
+    expect_child_ok(pid);
+
+    rc = read(pipefd[0], buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    close(pipefd[0]);
+    return 0;
+}
+
+/*
+ * A non-blocking write larger than the pipe writes what fits and returns that
+ * count; on a full pipe, it fails with EAGAIN.
+ */
+int cmd_pipe11(int argc, char **argv)
+{
+    const int len = 20000;
+    int pipefd[2];
+    char *buf;
+    int rc;
+
+    buf = malloc(len);
+    DEVSHELL_CMD_ASSERT(buf != NULL);
+    memset(buf, 'x', len);
+
+    small_pipe(pipefd);
+    set_nonblock(pipefd[1]);
+
+    rc = write(pipefd[1], buf, len);
+    DEVSHELL_CMD_ASSERT(rc == SMALL_PIPE_SIZE);
+
+    rc = write(pipefd[1], buf, len);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EAGAIN);
+
+    if (running_on_tilck()) {
+
+        /*
+         * The room that a read makes is there to write at once. On Linux, a
+         * pipe is not full only when a whole page of it is free.
+         */
+        expect_bytes(pipefd[0], 'x', 1000);
+        rc = write(pipefd[1], buf, len);
+        DEVSHELL_CMD_ASSERT(rc == 1000);
+    }
+
+    expect_bytes(pipefd[0], 'x', SMALL_PIPE_SIZE);
+    expect_empty(pipefd[0]);
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+    free(buf);
+    return 0;
+}
