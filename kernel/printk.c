@@ -61,8 +61,6 @@ static struct ringbuf_stat printk_rbuf_stat =
     .newline = 1
 };
 
-bool __in_printk;
-
 /*
  * NOTE: the ring buf cannot be larger than 16K elems because of the size of the
  * read_pos and write_pos bit-fields.
@@ -169,16 +167,12 @@ printk_direct_flush(const char *buf, size_t size, u8 color)
     if (!size)
         return;
 
-    __in_printk = true;
-    {
-        if (UNLIKELY(!get_curr_tty()))
-            term_write_raw(buf, size, color);    /* no ttys yet */
-        else if (UNLIKELY(in_kernel_shutdown()))
-            tty_write_raw_on_all_ttys(buf, size, color);
-        else
-            tty_write_raw(printk_get_tty(), buf, size, color);
-    }
-    __in_printk = false;
+    if (UNLIKELY(!get_curr_tty()))
+        term_write_raw(buf, size, color);    /* no ttys yet */
+    else if (UNLIKELY(in_kernel_shutdown()))
+        tty_write_raw_on_all_ttys(buf, size, color);
+    else
+        tty_write_raw(printk_get_tty(), buf, size, color);
 }
 
 static void
@@ -301,7 +295,10 @@ static void printk_append_to_ringbuf(const char *buf, size_t size)
 
         if (used + size >= sizeof(printk_rbuf)) {
 
-            /* Corner case: the ring buffer is full */
+            /*
+             * Corner case: the ring buffer is full. Draw at once, even in the
+             * middle of someone else's drawing: delivery wins.
+             */
 
             if (term_is_initialized()) {
                 printk_direct_flush(buf, size,
@@ -517,10 +514,11 @@ __tilck_vprintk(char *prefixbuf,
     } else {
 
         /*
-         * We were NOT the first printk on the stack: we're in an IRQ
-         * handler and can only append our data to the ringbuf. On return,
-         * at some point, the first printk(), in printk_flush_ringbuf()
-         * [case above] will flush our data.
+         * Someone on this stack is drawing: a printk() or a draw unit of
+         * the term layer, which we interrupted (from an IRQ handler) or
+         * which called us. We can only append our data to the ringbuf:
+         * whoever set the drawing bit will flush it, in
+         * printk_end_drawing() or in the [case above].
          */
 
         printk_append_to_ringbuf(prefixbuf, (size_t) prefix_sz);

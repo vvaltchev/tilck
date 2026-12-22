@@ -31,24 +31,11 @@
  *
  * Usage example:
  *
- *    - vterm_write() creates an action and calls
- *      term_execute_or_enqueue_action().
- *
- *    - term_execute_or_enqueue_action() calls
- *      term_execute_or_enqueue_action_template().
- *
- *    - term_execute_or_enqueue_action_template() writes to the ring buffer and
- *      ONLY in the case `was_empty` was true, starts acting like a consumer
- *      by calling term_exec_everything() which reads from the buffer in a loop.
- *
- * It doesn't matter the context IRQ (handler or not) in which vterm_write() was
- * called. The point is that only the task that wrote to the ringbuffer first
- * and found it empty becomes the consumer. All the other tasks or nested
- * interrupt handlers, interrupting the consumer will just write to the ring
- * buffer and exit. Wait a second: how on earth IRQ handlers will end up calling
- * vterm_write()? Only one way: if they call printk (they shouldn't but can) and
- * printk's buffer got full and it has no other choice than to flush directly
- * its to buffer to the term. Pretty unlikely, but possible.
+ *    - The worker threads (kernel/wth.c): IRQ handlers, like the keyboard's,
+ *      enqueue jobs with wth_enqueue_on(), which writes to the ring buffer,
+ *      and the worker thread, in task context, reads them one at a time in
+ *      wth_process_single_job(). A handler can interrupt the worker thread
+ *      while it reads, never the other way around.
  */
 
 
