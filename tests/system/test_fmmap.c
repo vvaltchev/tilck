@@ -571,3 +571,71 @@ int cmd_fmmap14(int argc, char **argv)
     fm_remove(fd, fm_file);
     return failed;
 }
+
+/*
+ * A shared mapping of a file needs the descriptor open for reading, whatever
+ * its protection, and also open for writing if the mapping is writable. Each
+ * other combination is refused with EACCES, as on Linux. (The combinations
+ * that Tilck does not support, private mappings of a file and protections
+ * without PROT_READ, are not tried.)
+ */
+int cmd_fmmap15(int argc, char **argv)
+{
+    static const struct {
+        int mode;
+        int prot;
+        int err;
+    } cases[] = {
+        { O_RDONLY, PROT_READ,              0      },
+        { O_RDONLY, PROT_READ | PROT_EXEC,  0      },
+        { O_RDONLY, PROT_READ | PROT_WRITE, EACCES },
+        { O_WRONLY, PROT_READ,              EACCES },
+        { O_WRONLY, PROT_READ | PROT_EXEC,  EACCES },
+        { O_WRONLY, PROT_READ | PROT_WRITE, EACCES },
+        { O_RDWR,   PROT_READ,              0      },
+        { O_RDWR,   PROT_READ | PROT_EXEC,  0      },
+        { O_RDWR,   PROT_READ | PROT_WRITE, 0      },
+    };
+
+    static const char *const mode_names[] = {
+        [O_RDONLY] = "O_RDONLY",
+        [O_WRONLY] = "O_WRONLY",
+        [O_RDWR]   = "O_RDWR",
+    };
+
+    const size_t pg = getpagesize();
+    bool failed = false;
+    int fd, fd2, err;
+    char *map;
+
+    fd = fm_create(fm_file, "A", 1);
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        fd2 = open(fm_file, cases[i].mode);
+        DEVSHELL_CMD_ASSERT(fd2 > 0);
+
+        map = mmap(NULL, pg, cases[i].prot, MAP_SHARED, fd2, 0);
+        err = map == MAP_FAILED ? errno : 0;
+
+        printf("    %-8s prot: %c%c%c: %-17s expected: %s\n",
+               mode_names[cases[i].mode],
+               cases[i].prot & PROT_READ ? 'r' : '-',
+               cases[i].prot & PROT_WRITE ? 'w' : '-',
+               cases[i].prot & PROT_EXEC ? 'x' : '-',
+               err ? strerror(err) : "mapped",
+               cases[i].err ? strerror(cases[i].err) : "mapped");
+
+        failed = failed || err != cases[i].err;
+
+        if (!err) {
+            failed = failed || fm_read_byte(map) != 'A';
+            munmap(map, pg);
+        }
+
+        close(fd2);
+    }
+
+    fm_remove(fd, fm_file);
+    return failed;
+}

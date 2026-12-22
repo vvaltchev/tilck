@@ -276,10 +276,15 @@ sys_mmap_pgoff(void *addr, size_t len, int prot,
         if ((prot & (PROT_READ | PROT_WRITE)) == PROT_WRITE)
             return -EINVAL; /* disallow write-only mappings */
 
-        if (prot & PROT_WRITE) {
-            if (!(fl & O_WRONLY) && (fl & O_RDWR) != O_RDWR)
-                return -EACCES;
-        }
+        /*
+         * A file mapping needs the descriptor open for reading, whatever its
+         * protection, and a writable one (always shared) for writing too.
+         */
+        if ((fl & O_ACCMODE) == O_WRONLY)
+            return -EACCES;
+
+        if ((prot & PROT_WRITE) && (fl & O_ACCMODE) != O_RDWR)
+            return -EACCES;
 
         per_heap_kmalloc_flags |= KMALLOC_FL_NO_ACTUAL_ALLOC;
     }
