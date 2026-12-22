@@ -3,6 +3,10 @@
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/paging_hw.h>
+#include <tilck/kernel/user.h>
+#include <tilck/kernel/errno.h>
+
+#include <sys/mman.h>      // system header
 
 struct user_mapping *
 new_user_mapping(struct list *mappings,
@@ -84,6 +88,74 @@ struct user_mapping *process_get_user_mapping(void *vaddrp)
     }
 
     return NULL;
+}
+
+/*
+ * Populates the absent page at `vaddr` through the fault function of its
+ * mapping, called as an ordinary function, as the page fault handler would
+ * for an access by the user. Only a file mapping can do that, and only for an
+ * access the mapping allows. Returns true if the page is there now.
+ */
+static bool
+user_populate_page(ulong vaddr, bool write)
+{
+    struct user_mapping *um;
+    bool ok = false;
+
+    disable_preemption();
+    {
+        um = process_get_user_mapping(TO_PTR(vaddr));
+
+        if (um && um->h && ((um->prot & PROT_WRITE) || !write))
+            ok = vfs_handle_fault(um, TO_PTR(vaddr), false, write);
+    }
+    enable_preemption();
+    return ok;
+}
+
+/*
+ * Makes [vaddr, vaddr + len) of the current process ready for a copy by the
+ * kernel that reads it, or that writes it if `write` is true. Called before a
+ * transfer starts and before any lock is taken, so that a bad address fails
+ * the transfer before anything has changed and the copy itself never needs to
+ * enter a file system: a user copy never does (see handle_fault()).
+ *
+ * Each page must be present and usable for the access, or an absent page of a
+ * file mapping, which is populated here. Anything else is -EFAULT. A present
+ * read-only page fails a write here as the copy would fail it, but a
+ * copy-on-write page is fine: the fault handler copies it during the copy,
+ * and only if the copy reaches it. The common case, a present page, costs one
+ * page-table lookup and no mapping lookup.
+ */
+int user_prepare_range(void *vaddrp, size_t len, bool write)
+{
+    pdir_t *pdir = get_curr_pdir();
+    const ulong begin = (ulong)vaddrp;
+    const ulong end = begin + len;
+
+    if (user_out_of_range(vaddrp, len) || end < begin)
+        return -EFAULT;
+
+    for (ulong va = begin & PAGE_MASK; va < end; va += PAGE_SIZE) {
+
+        const enum page_state state = get_page_state(pdir, TO_PTR(va));
+
+        if (state == PAGE_STATE_RW || state == PAGE_STATE_COW)
+            continue;
+
+        if (state == PAGE_STATE_RO) {
+
+            if (write)
+                return -EFAULT;
+
+            continue;
+        }
+
+        if (!user_populate_page(va, write))
+            return -EFAULT;
+    }
+
+    return 0;
 }
 
 void remove_all_user_mappings(struct process *pi)

@@ -14,6 +14,7 @@
 
 #include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/user.h>
 #include <tilck/kernel/errno.h>
 
@@ -75,6 +76,43 @@ int io_cursor_user_segs(struct io_cursor *c, const struct iovec *segs, u32 n)
 void io_cursor_limit(struct io_cursor *c, size_t max)
 {
     c->left = MIN(c->left, max);
+}
+
+/*
+ * The upfront walk of a user cursor's memory: makes ready every byte that the
+ * cursor can still move (see user_prepare_range()). Called before the
+ * transfer starts and before any lock is taken; `to_caller` is true when the
+ * transfer writes the caller's memory, as a read does. Returns 0 or -EFAULT.
+ */
+int io_cursor_prepare(struct io_cursor *c, bool to_caller)
+{
+    u32 seg = c->seg;
+    size_t done = c->seg_done;
+    size_t left = c->left;
+    int rc;
+
+    ASSERT(c->user);
+
+    for (; left > 0; seg++, done = 0) {
+
+        const struct iovec *s;
+        size_t len;
+
+        ASSERT(seg < c->seg_count);
+        s = &c->segs[seg];
+        len = MIN(left, s->iov_len - done);
+
+        if (!len)
+            continue;
+
+        rc = user_prepare_range(s->iov_base + done, len, to_caller);
+        if (rc)
+            return rc;
+
+        left -= len;
+    }
+
+    return 0;
 }
 
 /*

@@ -37,6 +37,7 @@ void io_cursor_user(struct io_cursor *c, void *buf, size_t len);
 int io_cursor_user_segs(struct io_cursor *c, const struct iovec *segs, u32 n);
 void io_cursor_kernel(struct io_cursor *c, void *buf, size_t len);
 void io_cursor_limit(struct io_cursor *c, size_t max);
+int io_cursor_prepare(struct io_cursor *c, bool to_caller);
 
 /* Whoever moves the data: each returns the bytes moved, maybe fewer than n */
 size_t io_copy_to(struct io_cursor *c, const void *src, size_t n);

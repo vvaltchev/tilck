@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <gtest/gtest.h>
+#include <gmock/gmock.h>
 #include <cstring>
 #include <cstdlib>
 #include <vector>
+
+#include "mocking.h"
 
 extern "C" {
     #include <tilck/common/basic_defs.h>
@@ -20,6 +23,7 @@ extern "C" {
 }
 
 using namespace std;
+using namespace testing;
 
 /*
  * As in user_copy_str.cpp: base_va is set above every real host address, so
@@ -427,4 +431,96 @@ TEST_F(io_cursor_test, segments_never_modified)
 
     EXPECT_EQ(memcmp(saved, segs, sizeof(segs)), 0);
     free(pg);
+}
+
+/*
+ * The upfront walk, io_cursor_prepare(): what it asks user_prepare_range() to
+ * make ready, a range for each segment, from the cursor's position on.
+ */
+class MockingWalk : public KernelSingleton {
+public:
+
+    MOCK_METHOD(int,
+                user_prepare_range,
+                (void *, size_t, bool),
+                (override));
+};
+
+TEST_F(io_cursor_test, prepare_from_the_position)
+{
+    MockingWalk mock;
+    char s0[10], s2[20], s3[30], src[4] = {0};
+    const struct iovec segs[] = {
+        { s0, sizeof(s0) },
+        { nullptr, 0 },
+        { s2, sizeof(s2) },
+        { s3, sizeof(s3) },
+    };
+    struct io_cursor c;
+
+    ASSERT_EQ(io_cursor_user_segs(&c, segs, ARRAY_SIZE(segs)), 0);
+    EXPECT_EQ(io_copy_to(&c, src, sizeof(src)), sizeof(src));
+    io_cursor_limit(&c, 6 + 20 + 5);
+
+    /* The rest of s0, all of s2, and of s3 only what the limit leaves */
+    {
+        InSequence seq;
+        EXPECT_CALL(mock, user_prepare_range(s0 + 4, 6, true))
+            .WillOnce(Return(0));
+        EXPECT_CALL(mock, user_prepare_range(s2, 20, true))
+            .WillOnce(Return(0));
+        EXPECT_CALL(mock, user_prepare_range(s3, 5, true))
+            .WillOnce(Return(0));
+    }
+
+    EXPECT_EQ(io_cursor_prepare(&c, true), 0);
+
+    /* The walk does not move the cursor */
+    EXPECT_EQ(c.seg, 0u);
+    EXPECT_EQ(c.seg_done, 4u);
+    EXPECT_EQ(c.left, 31u);
+}
+
+TEST_F(io_cursor_test, prepare_stops_at_the_first_failure)
+{
+    MockingWalk mock;
+    char s0[10], s1[10], s2[10];
+    const struct iovec segs[] = {
+        { s0, sizeof(s0) },
+        { s1, sizeof(s1) },
+        { s2, sizeof(s2) },
+    };
+    struct io_cursor c;
+
+    ASSERT_EQ(io_cursor_user_segs(&c, segs, ARRAY_SIZE(segs)), 0);
+
+    {
+        InSequence seq;
+        EXPECT_CALL(mock, user_prepare_range(s0, 10, false))
+            .WillOnce(Return(0));
+        EXPECT_CALL(mock, user_prepare_range(s1, 10, false))
+            .WillOnce(Return(-EFAULT));
+    }
+
+    EXPECT_EQ(io_cursor_prepare(&c, false), -EFAULT);
+}
+
+TEST_F(io_cursor_test, prepare_nothing_left)
+{
+    MockingWalk mock;
+    char buf[8];
+    const struct iovec segs[] = { { nullptr, 0 }, { nullptr, 0 } };
+    struct io_cursor c;
+
+    EXPECT_CALL(mock, user_prepare_range).Times(0);
+
+    io_cursor_user(&c, buf, 0);
+    EXPECT_EQ(io_cursor_prepare(&c, true), 0);
+
+    ASSERT_EQ(io_cursor_user_segs(&c, segs, ARRAY_SIZE(segs)), 0);
+    EXPECT_EQ(io_cursor_prepare(&c, false), 0);
+
+    io_cursor_user(&c, buf, sizeof(buf));
+    EXPECT_EQ(io_copy_to(&c, "12345678", sizeof(buf)), sizeof(buf));
+    EXPECT_EQ(io_cursor_prepare(&c, true), 0);
 }

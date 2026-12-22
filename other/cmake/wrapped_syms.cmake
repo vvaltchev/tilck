@@ -24,6 +24,7 @@ set(
     handle_sys_trace_arg
     copy_str_from_user
     copy_from_user
+    user_prepare_range
 
     experiment_bar
     experiment_foo

@@ -60,6 +60,7 @@ void full_remove_user_mapping(struct process *pi, struct user_mapping *um);
 void remove_all_mappings_of_handle(struct process *pi, fs_handle h);
 void remove_all_user_mappings(struct process *pi);
 struct user_mapping *process_get_user_mapping(void *vaddr);
+int user_prepare_range(void *vaddr, size_t len, bool write);
 void remove_all_file_mappings(struct process *pi);
 struct mappings_info *
 duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi);
