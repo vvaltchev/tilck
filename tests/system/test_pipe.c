@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <unistd.h>
 #include <sched.h>
@@ -14,6 +15,8 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <sys/select.h>
+#include <sys/time.h>
 
 #include "devshell.h"
 #include "test_common.h"
@@ -1221,5 +1224,162 @@ int cmd_pipe14(int argc, char **argv)
     expect_child_ok(pid);
 
     free(buf);
+    return 0;
+}
+
+/*
+ * When a pipe is writable, for poll() and select(): as on Linux, when a write
+ * of PIPE_BUF bytes would not block, so, in a pipe of 4096 bytes, only when it
+ * is empty; or when no reader is left, as a write then fails at once.
+ */
+
+/* poll() and select() for writing on `wfd`, without waiting: they agree */
+static bool writable_now(int wfd)
+{
+    struct pollfd pfd = { .fd = wfd, .events = POLLOUT };
+    struct timeval tv = { 0 };
+    bool by_poll, by_select;
+    fd_set set;
+
+    DEVSHELL_CMD_ASSERT(poll(&pfd, 1, 0) >= 0);
+    by_poll = !!(pfd.revents & POLLOUT);
+
+    FD_ZERO(&set);
+    FD_SET(wfd, &set);
+    DEVSHELL_CMD_ASSERT(select(wfd + 1, NULL, &set, NULL, &tv) >= 0);
+    by_select = !!FD_ISSET(wfd, &set);
+
+    DEVSHELL_CMD_ASSERT(by_poll == by_select);
+    return by_poll;
+}
+
+/*
+ * An empty pipe is writable; with one byte in it, it is not, as a write of
+ * PIPE_BUF bytes would block; once the byte is read, it is again.
+ */
+int cmd_pipe15(int argc, char **argv)
+{
+    int pipefd[2];
+
+    small_pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(writable_now(pipefd[1]));
+
+    put_bytes(pipefd[1], 'a', 1);
+    DEVSHELL_CMD_ASSERT(!writable_now(pipefd[1]));
+
+    expect_bytes(pipefd[0], 'a', 1);
+    DEVSHELL_CMD_ASSERT(writable_now(pipefd[1]));
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return 0;
+}
+
+/* Waits up to 3 s in poll() or select() for `wfd` to become writable */
+static void pipe16_child(int wfd, bool use_select)
+{
+    struct pollfd pfd = { .fd = wfd, .events = POLLOUT };
+    struct timeval tv = { .tv_sec = 3 };
+    fd_set set;
+    int rc;
+
+    if (use_select) {
+
+        FD_ZERO(&set);
+        FD_SET(wfd, &set);
+        rc = select(wfd + 1, NULL, &set, NULL, &tv);
+        printf(STR_CHILD "select() returned %d\n", rc);
+        exit(rc == 1 && FD_ISSET(wfd, &set) ? 0 : 1);
+    }
+
+    rc = poll(&pfd, 1, 3000);
+    printf(STR_CHILD "poll() returned %d, revents: %#x\n", rc, pfd.revents);
+    exit(rc == 1 && pfd.revents == POLLOUT ? 0 : 1);
+}
+
+/*
+ * A process waiting in poll() for POLLOUT, then one in select() for writing,
+ * on a pipe with 4000 bytes in it: they still wait when 1 byte is left, and
+ * wake up when the reader takes it.
+ */
+int cmd_pipe16(int argc, char **argv)
+{
+    int pipefd[2];
+    int pid;
+
+    for (int k = 0; k < 2; k++) {
+
+        small_pipe(pipefd);
+        put_bytes(pipefd[1], 'a', 4000);
+
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid) {
+            close(pipefd[0]);
+            pipe16_child(pipefd[1], k == 1);
+        }
+
+        usleep(100 * 1000);
+        DEVSHELL_CMD_ASSERT(still_running(pid));
+
+        expect_bytes(pipefd[0], 'a', 3999);
+        usleep(100 * 1000);
+        DEVSHELL_CMD_ASSERT(still_running(pid));
+
+        expect_bytes(pipefd[0], 'a', 1);
+        expect_child_ok(pid);
+
+        close(pipefd[0]);
+        close(pipefd[1]);
+    }
+
+    return 0;
+}
+
+/*
+ * A process waiting in poll() for POLLOUT on a pipe with 1 byte in it, when
+ * the reader closes its end: it wakes up with POLLERR. Then, without waiting,
+ * poll() reports POLLERR, and select() the end as writable: a write would
+ * fail at once.
+ */
+int cmd_pipe17(int argc, char **argv)
+{
+    struct pollfd pfd;
+    struct timeval tv = { 0 };
+    int pipefd[2];
+    fd_set set;
+    int rc, pid;
+
+    small_pipe(pipefd);
+    put_bytes(pipefd[1], 'a', 1);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        close(pipefd[0]);
+        pfd = (struct pollfd) { .fd = pipefd[1], .events = POLLOUT };
+        rc = poll(&pfd, 1, 3000);
+        printf(STR_CHILD "poll() returned %d, revents: %#x\n", rc, pfd.revents);
+        exit(rc == 1 && (pfd.revents & POLLERR) ? 0 : 1);
+    }
+
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+
+    close(pipefd[0]);
+    expect_child_ok(pid);
+
+    pfd = (struct pollfd) { .fd = pipefd[1], .events = POLLOUT };
+    rc = poll(&pfd, 1, 0);
+    DEVSHELL_CMD_ASSERT(rc == 1 && (pfd.revents & POLLERR));
+
+    FD_ZERO(&set);
+    FD_SET(pipefd[1], &set);
+    rc = select(pipefd[1] + 1, NULL, &set, NULL, &tv);
+    DEVSHELL_CMD_ASSERT(rc == 1 && FD_ISSET(pipefd[1], &set));
+
+    close(pipefd[1]);
     return 0;
 }
