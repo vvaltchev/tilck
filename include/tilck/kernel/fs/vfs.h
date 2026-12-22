@@ -73,8 +73,6 @@ typedef int     (*func_trunc)  (struct mnt_fs *,
 typedef int     (*func_exlock_noblk) (struct mnt_fs *, vfs_inode_ptr_t);
 
 /* file ops */
-typedef ssize_t        (*func_read)         (fs_handle, char *, size_t, offt *);
-typedef ssize_t        (*func_write)        (fs_handle, char *, size_t, offt *);
 typedef offt           (*func_seek)         (fs_handle, offt, int);
 typedef int            (*func_ioctl)        (fs_handle, ulong, void *);
 
@@ -94,14 +92,6 @@ typedef bool           (*func_handle_fault) (struct user_mapping *,
 typedef int            (*func_rwe_ready)    (fs_handle);
 typedef struct kcond  *(*func_get_rwe_cond) (fs_handle);
 typedef int            (*func_on_dup_cb)    (fs_handle);
-
-typedef ssize_t        (*func_readv)        (fs_handle,
-                                             const struct iovec *,
-                                             int);
-
-typedef ssize_t        (*func_writev)       (fs_handle,
-                                             const struct iovec *,
-                                             int);
 
 typedef ssize_t        (*func_read_io)      (fs_handle,
                                              struct io_cursor *,
@@ -166,30 +156,19 @@ struct fs_ops {
 
 struct file_ops {
 
-    /* Main funcs, all optional */
-    func_read read;                    /* if NULL -> -EBADF  */
-    func_write write;                  /* if NULL -> -EBADF  */
+    /*
+     * Main funcs, all optional. The read and the write are never given the
+     * caller's memory: they move the bytes with io_copy_to() and
+     * io_copy_from(), and return how many they moved (see io_cursor.h).
+     */
+    func_read_io read_io;              /* if NULL -> -EBADF  */
+    func_write_io write_io;            /* if NULL -> -EBADF  */
     func_ioctl ioctl;                  /* if NULL -> -ENOTTY */
     func_seek seek;                    /* if NULL -> -ESPIPE */
     func_mmap mmap;                    /* if NULL -> -ENODEV */
     func_munmap munmap;                /* if NULL -> -ENODEV */
     func_fsync sync;                   /* if NULL -> -EROFS or 0 */
     func_fsync datasync;               /* if NULL -> -EROFS or 0 */
-
-    func_readv readv;                  /* if NULL, emulated in non-atomic way */
-    func_writev writev;                /* if NULL, emulated in non-atomic way */
-
-    /*
-     * Transitional: the read and the write that take a cursor, which are
-     * never given the caller's memory and move each byte once, with
-     * io_copy_to() and io_copy_from(). A file whose file_ops does not have
-     * them yet is served through `read` and `write`, and the bounce buffer
-     * for a user buffer, as before. Once every owner of a file_ops has them,
-     * they replace `read` and `write` and take their names.
-     */
-    func_read_io read_io;              /* if NULL, `read` serves the read */
-    func_write_io write_io;            /* if NULL, `write` serves the write */
-
     func_handle_fault handle_fault;    /* if NULL -> false     */
 
     /*

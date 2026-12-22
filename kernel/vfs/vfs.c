@@ -117,159 +117,6 @@ int vfs_dup(fs_handle h, fs_handle *dup_h)
 }
 
 /*
- * Transitional, until every owner of a file_ops has `read_io` and `write_io`.
- *
- * A file that has only `read` and `write`, which take a pointer and a length,
- * is served as the system calls served it before the cursor. A kernel buffer
- * is given as it is. A user buffer is given as it is to a file that copies to
- * and from the user itself (VFS_SPFL_NO_USER_COPY); otherwise it goes through
- * the task's bounce buffer, at most IO_COPYBUF_SIZE bytes per call, or per
- * segment for readv() and writev(), whose segments are served one at a time,
- * with no atomicity across them, when the file has no `readv` or `writev`.
- *
- * The upfront walk covers what the call can move: the cursor, after the
- * bounce buffer's limit for a single buffer.
- */
-
-static ssize_t
-vfs_readv_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
-{
-    struct task *curr = get_curr_task();
-    const struct iovec *iov = c->segs;
-    ssize_t ret = 0;
-    ssize_t rc;
-    size_t len;
-    int copy_rc;
-
-    if ((rc = io_cursor_prepare(c, true)))
-        return rc;
-
-    if (hb->fops->readv)
-        return hb->fops->readv(hb, iov, (int)c->seg_count);
-
-    for (u32 i = 0; i < c->seg_count; i++) {
-
-        len = MIN(iov[i].iov_len, IO_COPYBUF_SIZE);
-        rc = hb->fops->read(hb, curr->io_copybuf, len, pos);
-
-        if (rc < 0) {
-            ret = rc;
-            break;
-        }
-
-        copy_rc = copy_to_user(iov[i].iov_base, curr->io_copybuf, (size_t)rc);
-        if (copy_rc < 0)
-            return copy_rc;
-
-        ret += rc;
-
-        if (rc < (ssize_t)iov[i].iov_len)
-            break; /* not enough data to fill all the segments */
-    }
-
-    return ret;
-}
-
-static ssize_t
-vfs_writev_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
-{
-    struct task *curr = get_curr_task();
-    const struct iovec *iov = c->segs;
-    ssize_t ret = 0;
-    ssize_t rc;
-    size_t len;
-
-    if ((rc = io_cursor_prepare(c, false)))
-        return rc;
-
-    if (hb->fops->writev)
-        return hb->fops->writev(hb, iov, (int)c->seg_count);
-
-    for (u32 i = 0; i < c->seg_count; i++) {
-
-        len = MIN(iov[i].iov_len, IO_COPYBUF_SIZE);
-
-        if (copy_from_user(curr->io_copybuf, iov[i].iov_base, len))
-            return -EFAULT;
-
-        rc = hb->fops->write(hb, curr->io_copybuf, len, pos);
-
-        if (rc < 0) {
-            ret = rc;
-            break;
-        }
-
-        ret += rc;
-
-        if (rc < (ssize_t)iov[i].iov_len)
-            break; /* the file could not take it all, e.g. a full pipe */
-    }
-
-    return ret;
-}
-
-static ssize_t
-vfs_read_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
-{
-    struct task *curr = get_curr_task();
-    char *const buf = c->segs[0].iov_base;
-    const bool direct = !c->user || (hb->spec_flags & VFS_SPFL_NO_USER_COPY);
-    ssize_t rc;
-
-    ASSERT(c->seg == 0 && c->seg_done == 0);
-
-    if (c->seg_count > 1)
-        return vfs_readv_old(hb, c, pos);
-
-    if (!direct)
-        io_cursor_limit(c, IO_COPYBUF_SIZE);
-
-    if (c->user && (rc = io_cursor_prepare(c, true)))
-        return rc;
-
-    if (direct)
-        return hb->fops->read(hb, buf, c->left, pos);
-
-    rc = hb->fops->read(hb, curr->io_copybuf, c->left, pos);
-
-    if (rc > 0 && io_copy_to(c, curr->io_copybuf, (size_t)rc) < (size_t)rc)
-        return c->err;
-
-    return rc;
-}
-
-static ssize_t
-vfs_write_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
-{
-    struct task *curr = get_curr_task();
-    char *const buf = c->segs[0].iov_base;
-    const bool direct = !c->user || (hb->spec_flags & VFS_SPFL_NO_USER_COPY);
-    size_t len;
-    int rc;
-
-    ASSERT(c->seg == 0 && c->seg_done == 0);
-
-    if (c->seg_count > 1)
-        return vfs_writev_old(hb, c, pos);
-
-    if (!direct)
-        io_cursor_limit(c, IO_COPYBUF_SIZE);
-
-    if (c->user && (rc = io_cursor_prepare(c, false)))
-        return rc;
-
-    if (direct)
-        return hb->fops->write(hb, buf, c->left, pos);
-
-    len = c->left;
-
-    if (io_copy_from(c, curr->io_copybuf, len) < len)
-        return c->err;
-
-    return hb->fops->write(hb, curr->io_copybuf, len, pos);
-}
-
-/*
  * The data path. The memory of a user cursor is made ready by the upfront walk
  * before the file is called, and the file moves the bytes with the cursor; it
  * returns how many it moved or its own error, and a count of zero after a
@@ -283,14 +130,11 @@ vfs_read_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
     NO_TEST_ASSERT(is_preemption_enabled());
     ASSERT(hb != NULL);
 
-    if (!hb->fops->read_io && !hb->fops->read)
+    if (!hb->fops->read_io)
         return -EBADF;
 
     if ((hb->fl_flags & O_WRONLY) && !(hb->fl_flags & O_RDWR))
         return -EBADF; /* file not opened for reading */
-
-    if (!hb->fops->read_io)
-        return vfs_read_old(hb, c, pos);
 
     if (c->user && (rc = io_cursor_prepare(c, true)))
         return rc;
@@ -307,14 +151,11 @@ vfs_write_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
     NO_TEST_ASSERT(is_preemption_enabled());
     ASSERT(hb != NULL);
 
-    if (!hb->fops->write_io && !hb->fops->write)
+    if (!hb->fops->write_io)
         return -EBADF;
 
     if (!(hb->fl_flags & (O_WRONLY | O_RDWR)))
         return -EBADF; /* file not opened for writing */
-
-    if (!hb->fops->write_io)
-        return vfs_write_old(hb, c, pos);
 
     if (c->user && (rc = io_cursor_prepare(c, false)))
         return rc;
