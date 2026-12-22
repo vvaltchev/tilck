@@ -53,10 +53,26 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
 - Checked: a small heap is a 32 KB chunk taken from a main heap, with a
   32-byte minimum block, serving allocations up to 2047 bytes
   (`kmalloc_small_heaps.c.h`, `SMALL_HEAP_SIZE`, `SMALL_HEAP_MBS`).
-- To settle when this is discussed: `CLAUDE.md` asks for Tilck to stay
-  original work written from scratch. dlmalloc was named as an example of
-  the kind of allocator; whether its code may be used, or only its ideas, is
-  the owner's call.
+- Open, the owner's words on 2026-12-21: original code is preferred in
+  general, and dlmalloc's coding style is not very good; but it is not
+  clear how easy it is to write a general free-list allocator as good as
+  dlmalloc, and dlmalloc can always go under third-party code, since its
+  license is permissive. "Not sure what's best at this point."
+- Considerations given in reply, for that discussion:
+  - The techniques (boundary tags, segregated size bins, immediate
+    coalescing) are well known and need none of dlmalloc's code. What cannot
+    be claimed without measuring is its tuning for general workloads.
+  - Tilck's goal is the best performance under a bounded algorithmic
+    complexity, which dlmalloc does not aim at. A design whose allocation
+    and free take a constant number of steps whatever the heap's state (the
+    two-level segregated-fit technique) fits a kernel with real-time
+    ambitions better, and is small enough to be obviously correct.
+  - dlmalloc can be the measuring stick without being kernel code: a
+    host-side benchmark in the unit tests drives both allocators with the
+    same workloads and compares fragmentation and speed.
+  - Suggested: write it from scratch, choose the design for
+    predictability, decide with numbers; third-party dlmalloc stays the
+    fallback.
 
 ## Arbitrary-sized allocations, in particular of user virtual memory
 
