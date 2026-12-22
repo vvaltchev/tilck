@@ -1075,3 +1075,60 @@ int cmd_rename7(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+static void
+rename8_expect_failure(const char *oldpath, const char *newpath, int err)
+{
+    int rc;
+
+    printf("rename(\"%s\", \"%s\")\n", oldpath, newpath);
+    rc = rename(oldpath, newpath);
+    DEVSHELL_CMD_ASSERT(rc < 0);
+    DEVSHELL_CMD_ASSERT(errno == err);
+}
+
+/*
+ * A mount point named from the file system it is mounted on, like /dev, is in
+ * use: rename() neither moves it nor replaces it, and fails with EBUSY, as on
+ * Linux, once the types of the two paths match. With a path on a third file
+ * system, it fails with EXDEV.
+ */
+int cmd_rename8(int argc, char **argv)
+{
+    struct stat st;
+    int fd, rc;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    rc = mkdir("/tmp/rn8_d", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    fd = open("/tmp/rn8_f", O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    close(fd);
+
+    rename8_expect_failure("/dev",       "/tmp/rn8_x",    EBUSY);
+    rename8_expect_failure("/dev/",      "/tmp/rn8_x",    EBUSY);
+    rename8_expect_failure("/dev",       "/tmp/rn8_d",    EBUSY);
+    rename8_expect_failure("/tmp/rn8_d", "/dev",          EBUSY);
+    rename8_expect_failure("/dev",       "/tmp/rn8_f",    ENOTDIR);
+    rename8_expect_failure("/tmp/rn8_f", "/dev",          EISDIR);
+    rename8_expect_failure("/dev",       "/initrd/rn8_x", EXDEV);
+
+    rc = stat("/dev", &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(S_ISDIR(st.st_mode));
+
+    rc = stat("/tmp/rn8_x", &st);
+    DEVSHELL_CMD_ASSERT(rc < 0);
+
+    rc = unlink("/tmp/rn8_f");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn8_d");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}

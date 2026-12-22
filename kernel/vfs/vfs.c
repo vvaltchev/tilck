@@ -729,10 +729,14 @@ vfs_lookup_again(struct vfs_path *p)
     return 0;
 }
 
+/* The error of an operation on two paths that resolved to different fs */
+typedef int (*vfs_func_xdev_err)(struct vfs_path *, struct vfs_path *);
+
 static int
 vfs_rename_or_link(const char *oldpath,
                    const char *newpath,
-                   func_2paths func)
+                   func_2paths func,
+                   vfs_func_xdev_err xdev_err)
 {
     struct mnt_fs *fs;
     struct vfs_path oldp, newp;
@@ -790,10 +794,13 @@ vfs_rename_or_link(const char *oldpath,
     if (newp.fs != fs) {
 
         /*
-         * They do *not* belong to the same fs. It's impossible to continue.
-         * We have to release: the exlock and the retain count of the new
-         * fs plus the retain count of old's inodes and its struct mnt_fs.
+         * They do *not* belong to the same fs. It's impossible to continue:
+         * the operation tells with which error, if not just -EXDEV. Then, we
+         * have to release: the exlock and the retain count of the new fs plus
+         * the retain count of old's inodes and its struct mnt_fs.
          */
+
+        rc = xdev_err ? xdev_err(&oldp, &newp) : -EXDEV;
 
         vfs_smart_fs_unlock(newp.fs, true);
         release_obj(newp.fs);
@@ -801,7 +808,7 @@ vfs_rename_or_link(const char *oldpath,
         vfs_release_inode(fs, old_dir);
         vfs_release_inode_at(&oldp);
         release_obj(fs);
-        return -EXDEV;
+        return rc;
     }
 
     /*
@@ -859,11 +866,32 @@ vfs_is_dot_or_dotdot(const struct vfs_path *p)
     return is_dot_or_dotdot(p->last_comp, (int)vfs_last_comp_len(p));
 }
 
+/* An existing new path must be a directory if and only if the old one is */
+static int
+vfs_rename_check_types(struct vfs_path *oldp, struct vfs_path *newp)
+{
+    const bool old_is_dir = oldp->fs_path.type == VFS_DIR;
+    const bool new_is_dir = newp->fs_path.type == VFS_DIR;
+
+    if (!newp->fs_path.inode)
+        return 0;
+
+    if (old_is_dir && !new_is_dir)
+        return -ENOTDIR;
+
+    if (!old_is_dir && new_is_dir)
+        return -EISDIR;
+
+    return 0;
+}
+
 static int
 vfs_rename_impl(struct mnt_fs *fs,
                 struct vfs_path *oldp,
                 struct vfs_path *newp)
 {
+    int rc;
+
     if (!fs->fsops->rename)
         return -EPERM;
 
@@ -893,19 +921,52 @@ vfs_rename_impl(struct mnt_fs *fs,
             return -EINVAL;
     }
 
-    /* An existing new path must be a directory if and only if the old one is */
-    if (newp->fs_path.inode) {
-        const bool old_is_dir = oldp->fs_path.type == VFS_DIR;
-        const bool new_is_dir = newp->fs_path.type == VFS_DIR;
-
-        if (old_is_dir && !new_is_dir)
-            return -ENOTDIR;
-
-        if (!old_is_dir && new_is_dir)
-            return -EISDIR;
-    }
+    if ((rc = vfs_rename_check_types(oldp, newp)))
+        return rc;
 
     return fs->fsops->rename(fs, oldp, newp);
+}
+
+/*
+ * The file system holding the entry named by the last component of `p`: that
+ * of `p`, unless `p` names a mount point, like "/dev", from the file system it
+ * is mounted on. Then, vfs_resolve() goes into the file system mounted there,
+ * whose root has no entry: the entry with that name is in the host one.
+ */
+static struct mnt_fs *
+vfs_get_entry_fs(struct vfs_path *p)
+{
+    struct mountpoint *mp;
+    struct mnt_fs *host_fs;
+
+    if (p->fs == mp_get_root() || !vfs_is_fs_root(p) || vfs_is_dot_or_dotdot(p))
+        return p->fs;
+
+    mp = mp_get_retained_mp_of(p->fs);
+    ASSERT(mp != NULL);
+
+    host_fs = mp->host_fs;
+    release_obj(mp);
+    return host_fs;
+}
+
+/*
+ * A rename() whose paths resolved to different file systems might still have
+ * both entries in one, when a path names a mount point from its host: then, as
+ * on Linux, the mount point is in use, and can be neither moved nor replaced.
+ */
+static int
+vfs_rename_xdev_err(struct vfs_path *oldp, struct vfs_path *newp)
+{
+    int rc;
+
+    if (vfs_get_entry_fs(oldp) != vfs_get_entry_fs(newp))
+        return -EXDEV;
+
+    if ((rc = vfs_rename_check_types(oldp, newp)))
+        return rc;
+
+    return -EBUSY;
 }
 
 static int
@@ -924,12 +985,18 @@ vfs_link_impl(struct mnt_fs *fs,
 
 int vfs_rename(const char *oldpath, const char *newpath)
 {
-    return vfs_rename_or_link(oldpath, newpath, &vfs_rename_impl);
+    return vfs_rename_or_link(oldpath,
+                              newpath,
+                              &vfs_rename_impl,
+                              &vfs_rename_xdev_err);
 }
 
 int vfs_link(const char *oldpath, const char *newpath)
 {
-    return vfs_rename_or_link(oldpath, newpath, &vfs_link_impl);
+    return vfs_rename_or_link(oldpath,
+                              newpath,
+                              &vfs_link_impl,
+                              NULL);
 }
 
 int vfs_fchmod(fs_handle h, mode_t mode)
