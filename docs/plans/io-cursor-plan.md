@@ -29,6 +29,14 @@ Rules of the design, from the project owner:
 - Tilck's behaviour needs a good design or architectural reason to differ
   from Linux's. Without one, the difference is a bug (said on 2026-12-21,
   about the pipes).
+- Where a difference from Linux stays within what a program may rely on,
+  the deterministic choice wins, even over one with a higher throughput in
+  the general case: FIFO order for the writers that wait on a pipe, as for
+  the tasks that wait on a mutex. Predictable beats fast on average, like
+  mergesort against quicksort. On one CPU, without address randomisation
+  and without physical I/O, a run from boot to userspace is almost fully
+  deterministic (only the timer's ticks vary), and that is worth
+  protecting (said on 2026-12-22, about the line of writers).
 - the minimal set of abstractions, obviously correct before fast;
 - fail upfront or not at all; no allocation in the middle of a system call;
 - no retry paths that almost never run;
@@ -393,7 +401,7 @@ run time; fbdoom itself.
     write; a blocking newcomer joins the end even if its bytes would fit.
     Without it a stream of small writes can keep a 4096-byte write, which
     needs the pipe empty, waiting forever. Linux has no such line: this is
-    a difference with a design reason, for the owner to confirm.
+    a difference with a design reason, confirmed by the owner (below).
     Non-blocking writers never wait and never join it.
   - Measured (i386 debug): 64 KB blocks faster (one system call where
     there were sixteen), 4 KB blocks the same, 100-byte blocks the same
@@ -417,10 +425,16 @@ run time; fbdoom itself.
     pipe's mutex) resumed without the lock. Fixed in `1fed0aba6`, with the
     selftest `mobj_waiter_mutex` (`e73c5c733`), which panics every time
     without the fix.
-  - Still for the owner: whether the line of waiting writers stays. Linux
+  - The line of waiting writers stays: decided by the owner on 2026-12-22,
+    who had wanted FIFO order there (see the rules of the design). Linux
     has none: its pipe is a ring of page-sized slots, an atomic write needs
     exactly one slot, so no writer needs more room than another; waiters
     are woken one at a time, and a newcomer may write if a slot is free.
+    No program can rely on an order among blocked writers, so the results
+    of `write()`, `poll()` and `select()` are the same. Known limits of the
+    line: small writers wait behind a large one at its head even when
+    their bytes would fit, and a non-blocking writer, which cannot wait,
+    writes past the line whenever its bytes fit.
 - CI: done. The first run, at `2e52fbaee`, failed in the three `minimal`
   jobs only: the new test `fsio4` read `/syst/tracing/metadata`, which a
   build without the tracing module does not have. The test now skips that
