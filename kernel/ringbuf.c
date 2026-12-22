@@ -180,6 +180,40 @@ size_t ringbuf_read_bytes(struct ringbuf *rb, u8 *buf, size_t len)
     return actual_len + actual_len2;
 }
 
+size_t ringbuf_read_span(struct ringbuf *rb, u8 **span)
+{
+    ASSERT(rb->elem_size == 1);
+
+    *span = rb->buf + rb->read_pos;
+    return MIN(rb->elems, rb->max_elems - rb->read_pos);
+}
+
+void ringbuf_read_commit(struct ringbuf *rb, size_t n)
+{
+    ASSERT(rb->elem_size == 1);
+    ASSERT(n <= MIN(rb->elems, rb->max_elems - rb->read_pos));
+
+    rb->read_pos = (u32)((rb->read_pos + n) % rb->max_elems);
+    rb->elems -= (u32)n;
+}
+
+size_t ringbuf_write_span(struct ringbuf *rb, u8 **span)
+{
+    ASSERT(rb->elem_size == 1);
+
+    *span = rb->buf + rb->write_pos;
+    return MIN(rb->max_elems - rb->elems, rb->max_elems - rb->write_pos);
+}
+
+void ringbuf_write_commit(struct ringbuf *rb, size_t n)
+{
+    ASSERT(rb->elem_size == 1);
+    ASSERT(n <= MIN(rb->max_elems - rb->elems, rb->max_elems - rb->write_pos));
+
+    rb->write_pos = (u32)((rb->write_pos + n) % rb->max_elems);
+    rb->elems += (u32)n;
+}
+
 bool ringbuf_read_elem(struct ringbuf *rb, void *elem_ptr /* out */)
 {
     if (ringbuf_is_empty(rb))

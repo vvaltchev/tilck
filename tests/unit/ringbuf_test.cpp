@@ -248,3 +248,66 @@ TEST(ringbuf, read_write_bytes)
     ASSERT_TRUE(ringbuf_is_empty(&rb));
     ringbuf_destory(&rb);
 }
+
+TEST(ringbuf, spans)
+{
+    u8 buffer[8];
+    struct ringbuf rb;
+    size_t len;
+    u8 *span;
+
+    ringbuf_init(&rb, ARRAY_SIZE(buffer), 1, buffer);
+
+    /* Empty: nothing to read, all the room in one run */
+    EXPECT_EQ(ringbuf_read_span(&rb, &span), 0u);
+    ASSERT_EQ(ringbuf_write_span(&rb, &span), 8u);
+    ASSERT_EQ(span, buffer);
+
+    memcpy(span, "abcdef", 6);
+    ringbuf_write_commit(&rb, 6);
+    EXPECT_EQ(ringbuf_get_elems(&rb), 6u);
+
+    ASSERT_EQ(ringbuf_read_span(&rb, &span), 6u);
+    EXPECT_EQ(memcmp(span, "abcdef", 6), 0);
+    ringbuf_read_commit(&rb, 4);
+
+    /* The room wraps around: first the 2 bytes up to the end */
+    ASSERT_EQ(ringbuf_write_span(&rb, &span), 2u);
+    ASSERT_EQ(span, buffer + 6);
+    memcpy(span, "gh", 2);
+    ringbuf_write_commit(&rb, 2);
+
+    /* Then the 4 at the start, up to the bytes not read yet */
+    ASSERT_EQ(ringbuf_write_span(&rb, &span), 4u);
+    ASSERT_EQ(span, buffer);
+    memcpy(span, "ijkl", 4);
+    ringbuf_write_commit(&rb, 4);
+    EXPECT_TRUE(ringbuf_is_full(&rb));
+    EXPECT_EQ(ringbuf_write_span(&rb, &span), 0u);
+
+    /* The bytes to read wrap around too: "efgh", then "ijkl" */
+    ASSERT_EQ(ringbuf_read_span(&rb, &span), 4u);
+    EXPECT_EQ(memcmp(span, "efgh", 4), 0);
+
+    /* A commit of part of a run: the rest of the run comes next */
+    ringbuf_read_commit(&rb, 3);
+    ASSERT_EQ(ringbuf_read_span(&rb, &span), 1u);
+    EXPECT_EQ(*span, 'h');
+
+    /* A commit of nothing changes nothing */
+    ringbuf_read_commit(&rb, 0);
+    ASSERT_EQ(ringbuf_read_span(&rb, &span), 1u);
+    ringbuf_read_commit(&rb, 1);
+
+    len = ringbuf_read_span(&rb, &span);
+    ASSERT_EQ(len, 4u);
+    EXPECT_EQ(memcmp(span, "ijkl", 4), 0);
+
+    /* The spans and the byte functions see the same ring */
+    {
+        char rbuf[8] = {0};
+        EXPECT_EQ(ringbuf_read_bytes(&rb, (u8 *)rbuf, 8), 4u);
+        EXPECT_STREQ(rbuf, "ijkl");
+        EXPECT_TRUE(ringbuf_is_empty(&rb));
+    }
+}

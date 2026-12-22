@@ -41,6 +41,18 @@ bool ringbuf_unwrite_elem(struct ringbuf *rb, void *elem_ptr /* out */);
 size_t ringbuf_write_bytes(struct ringbuf *rb, u8 *buf, size_t len);
 size_t ringbuf_read_bytes(struct ringbuf *rb, u8 *buf, size_t len);
 
+/*
+ * The bytes of a ring of bytes, in place: the next contiguous run of bytes to
+ * read, or of free room to write, and the count of them actually read or
+ * written, which moves the ring forward. A ring holds up to two runs of each
+ * kind, as its contents may wrap around the end of its buffer: once the first
+ * run is committed whole, the span functions return the second one.
+ */
+size_t ringbuf_read_span(struct ringbuf *rb, u8 **span);
+void ringbuf_read_commit(struct ringbuf *rb, size_t n);
+size_t ringbuf_write_span(struct ringbuf *rb, u8 **span);
+void ringbuf_write_commit(struct ringbuf *rb, size_t n);
+
 
 inline bool ringbuf_write_elem1(struct ringbuf *rb, u8 val)
 {

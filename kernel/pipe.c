@@ -11,9 +11,11 @@
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/pipe.h>
 #include <tilck/kernel/fs/kernelfs.h>
+#include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/ringbuf.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/test/pipe.h>
 
 #if KRN_HANG_DETECTION
     #include <tilck/kernel/list.h>
@@ -97,7 +99,52 @@ record_pipe_event(struct pipe *p, char op, bool is_write)
 }
 #endif /* KRN_HANG_DETECTION */
 
-static ssize_t pipe_read(fs_handle h, char *buf, size_t size, offt *pos)
+/*
+ * Moves bytes from the ring to the caller, one contiguous run of the ring at a
+ * time. Only what the caller's memory accepted leaves the ring.
+ */
+STATIC size_t
+pipe_copy_to(struct pipe *p, struct io_cursor *c)
+{
+    size_t tot = 0;
+    size_t len, n;
+    u8 *span;
+
+    while ((len = ringbuf_read_span(&p->rb, &span)) > 0) {
+
+        n = io_copy_to(c, span, len);
+        ringbuf_read_commit(&p->rb, n);
+        tot += n;
+
+        if (n < len)
+            break;
+    }
+
+    return tot;
+}
+
+/* As pipe_copy_to(), the other way: only what arrived enters the ring */
+STATIC size_t
+pipe_copy_from(struct pipe *p, struct io_cursor *c)
+{
+    size_t tot = 0;
+    size_t len, n;
+    u8 *span;
+
+    while ((len = ringbuf_write_span(&p->rb, &span)) > 0) {
+
+        n = io_copy_from(c, span, len);
+        ringbuf_write_commit(&p->rb, n);
+        tot += n;
+
+        if (n < len)
+            break;
+    }
+
+    return tot;
+}
+
+static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct kfs_handle *kh = h;
     struct pipe *p = (void *)kh->kobj;
@@ -106,17 +153,17 @@ static ssize_t pipe_read(fs_handle h, char *buf, size_t size, offt *pos)
 
     ASSERT(*pos == 0);
 
-    if (!size)
+    if (!c->left)
         return 0;
 
     kmutex_lock(&p->mutex);
 
     while (true) {
 
-        rc = (ssize_t)ringbuf_read_bytes(&p->rb, (u8 *)buf, size);
-
-        if (rc)
-            break; /* Everything is alright, we read something */
+        if (!ringbuf_is_empty(&p->rb)) {
+            rc = (ssize_t)pipe_copy_to(p, c);
+            break; /* We read something, or the copy failed */
+        }
 
         if (atomic_load(&p->write_handles) == 0) {
             /* No more writers, always return 0, no matter what. */
@@ -162,7 +209,7 @@ static ssize_t pipe_read(fs_handle h, char *buf, size_t size, offt *pos)
     return !sig_pending ? rc : -EINTR;
 }
 
-static ssize_t pipe_write(fs_handle h, char *buf, size_t size, offt *pos)
+static ssize_t pipe_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct kfs_handle *kh = h;
     struct pipe *p = (void *)kh->kobj;
@@ -171,7 +218,7 @@ static ssize_t pipe_write(fs_handle h, char *buf, size_t size, offt *pos)
 
     ASSERT(*pos == 0);
 
-    if (!size)
+    if (!c->left)
         return 0;
 
     kmutex_lock(&p->mutex);
@@ -186,10 +233,10 @@ static ssize_t pipe_write(fs_handle h, char *buf, size_t size, offt *pos)
             break;
         }
 
-        rc = (ssize_t)ringbuf_write_bytes(&p->rb, (u8 *)buf, size);
-
-        if (rc)
-            break; /* Everything is alright, we wrote something */
+        if (!ringbuf_is_full(&p->rb)) {
+            rc = (ssize_t)pipe_copy_from(p, c);
+            break; /* We wrote something, or the copy failed */
+        }
 
         if (kh->fl_flags & O_NONBLOCK) {
             rc = -EAGAIN;
@@ -293,7 +340,7 @@ static struct kcond *pipe_get_except_cond(fs_handle h)
 
 static const struct file_ops static_ops_pipe_read_end =
 {
-    .read = pipe_read,
+    .read_io = pipe_read,
     .read_ready = pipe_read_ready,
     .except_ready = pipe_except_ready,
     .get_rready_cond = pipe_get_rready_cond,
@@ -302,7 +349,7 @@ static const struct file_ops static_ops_pipe_read_end =
 
 static const struct file_ops static_ops_pipe_write_end =
 {
-    .write = pipe_write,
+    .write_io = pipe_write,
     .except_ready = pipe_except_ready,
     .write_ready = pipe_write_ready,
     .get_wready_cond = pipe_get_wready_cond,
