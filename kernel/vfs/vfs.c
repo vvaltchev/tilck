@@ -117,26 +117,156 @@ int vfs_dup(fs_handle h, fs_handle *dup_h)
 }
 
 /*
- * Transitional, until every owner of a file_ops has `read_io`: serves a read
- * through `read`, which takes a pointer and a length.
+ * Transitional, until every owner of a file_ops has `read_io` and `write_io`.
+ *
+ * A file that has only `read` and `write`, which take a pointer and a length,
+ * is served as the system calls served it before the cursor. A kernel buffer
+ * is given as it is. A user buffer is given as it is to a file that copies to
+ * and from the user itself (VFS_SPFL_NO_USER_COPY); otherwise it goes through
+ * the task's bounce buffer, at most IO_COPYBUF_SIZE bytes per call, or per
+ * segment for readv() and writev(), whose segments are served one at a time,
+ * with no atomicity across them, when the file has no `readv` or `writev`.
+ *
+ * The upfront walk covers what the call can move: the cursor, after the
+ * bounce buffer's limit for a single buffer.
  */
+
+static ssize_t
+vfs_readv_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
+{
+    struct task *curr = get_curr_task();
+    const struct iovec *iov = c->segs;
+    ssize_t ret = 0;
+    ssize_t rc;
+    size_t len;
+    int copy_rc;
+
+    if ((rc = io_cursor_prepare(c, true)))
+        return rc;
+
+    if (hb->fops->readv)
+        return hb->fops->readv(hb, iov, (int)c->seg_count);
+
+    for (u32 i = 0; i < c->seg_count; i++) {
+
+        len = MIN(iov[i].iov_len, IO_COPYBUF_SIZE);
+        rc = hb->fops->read(hb, curr->io_copybuf, len, pos);
+
+        if (rc < 0) {
+            ret = rc;
+            break;
+        }
+
+        copy_rc = copy_to_user(iov[i].iov_base, curr->io_copybuf, (size_t)rc);
+        if (copy_rc < 0)
+            return copy_rc;
+
+        ret += rc;
+
+        if (rc < (ssize_t)iov[i].iov_len)
+            break; /* not enough data to fill all the segments */
+    }
+
+    return ret;
+}
+
+static ssize_t
+vfs_writev_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
+{
+    struct task *curr = get_curr_task();
+    const struct iovec *iov = c->segs;
+    ssize_t ret = 0;
+    ssize_t rc;
+    size_t len;
+
+    if ((rc = io_cursor_prepare(c, false)))
+        return rc;
+
+    if (hb->fops->writev)
+        return hb->fops->writev(hb, iov, (int)c->seg_count);
+
+    for (u32 i = 0; i < c->seg_count; i++) {
+
+        len = MIN(iov[i].iov_len, IO_COPYBUF_SIZE);
+
+        if (copy_from_user(curr->io_copybuf, iov[i].iov_base, len))
+            return -EFAULT;
+
+        rc = hb->fops->write(hb, curr->io_copybuf, len, pos);
+
+        if (rc < 0) {
+            ret = rc;
+            break;
+        }
+
+        ret += rc;
+
+        if (rc < (ssize_t)iov[i].iov_len)
+            break; /* the file could not take it all, e.g. a full pipe */
+    }
+
+    return ret;
+}
+
 static ssize_t
 vfs_read_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
 {
-    ASSERT(!c->user);
-    ASSERT(c->seg_count == 1 && c->left == c->segs[0].iov_len);
+    struct task *curr = get_curr_task();
+    char *const buf = c->segs[0].iov_base;
+    const bool direct = !c->user || (hb->spec_flags & VFS_SPFL_NO_USER_COPY);
+    ssize_t rc;
 
-    return hb->fops->read(hb, c->segs[0].iov_base, c->left, pos);
+    ASSERT(c->seg == 0 && c->seg_done == 0);
+
+    if (c->seg_count > 1)
+        return vfs_readv_old(hb, c, pos);
+
+    if (!direct)
+        io_cursor_limit(c, IO_COPYBUF_SIZE);
+
+    if (c->user && (rc = io_cursor_prepare(c, true)))
+        return rc;
+
+    if (direct)
+        return hb->fops->read(hb, buf, c->left, pos);
+
+    rc = hb->fops->read(hb, curr->io_copybuf, c->left, pos);
+
+    if (rc > 0 && io_copy_to(c, curr->io_copybuf, (size_t)rc) < (size_t)rc)
+        return c->err;
+
+    return rc;
 }
 
-/* Transitional, as vfs_read_old() */
 static ssize_t
 vfs_write_old(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
 {
-    ASSERT(!c->user);
-    ASSERT(c->seg_count == 1 && c->left == c->segs[0].iov_len);
+    struct task *curr = get_curr_task();
+    char *const buf = c->segs[0].iov_base;
+    const bool direct = !c->user || (hb->spec_flags & VFS_SPFL_NO_USER_COPY);
+    size_t len;
+    int rc;
 
-    return hb->fops->write(hb, c->segs[0].iov_base, c->left, pos);
+    ASSERT(c->seg == 0 && c->seg_done == 0);
+
+    if (c->seg_count > 1)
+        return vfs_writev_old(hb, c, pos);
+
+    if (!direct)
+        io_cursor_limit(c, IO_COPYBUF_SIZE);
+
+    if (c->user && (rc = io_cursor_prepare(c, false)))
+        return rc;
+
+    if (direct)
+        return hb->fops->write(hb, buf, c->left, pos);
+
+    len = c->left;
+
+    if (io_copy_from(c, curr->io_copybuf, len) < len)
+        return c->err;
+
+    return hb->fops->write(hb, curr->io_copybuf, len, pos);
 }
 
 /*
@@ -1016,103 +1146,6 @@ int vfs_futimens(fs_handle h, const struct k_timespec64 times[2])
         return -EROFS;
 
     return fsops->futimens(hb->fs, fsops->get_inode(h), times);
-}
-
-ssize_t vfs_readv(fs_handle h, const struct iovec *iov, int iovcnt)
-{
-    ssize_t rc;
-    size_t len;
-    struct fs_handle_base *hb = h;
-    struct task *curr = get_curr_task();
-    ssize_t ret = 0;
-
-    if (hb->fops->readv)
-        return hb->fops->readv(h, iov, iovcnt);
-
-    /*
-     * readv() is not implemented in the file system: implement here it in a
-     * generic but non-atomic way. There's nothing more we can do. Also, the
-     * POSIX standard does not require readv() to be atomic:
-     *
-     *    https://pubs.opengroup.org/onlinepubs/9699919799/
-     *
-     * Note: Linux's man page claims that readv/writev must be atomic: that's
-     * possible now because all of the Linux file systems support internally the
-     * scatter/gather I/O. On Tilck, not all the file systems will support it.
-     */
-
-    for (int i = 0; i < iovcnt; i++) {
-
-        int copy_rc;
-        len = MIN(iov[i].iov_len, IO_COPYBUF_SIZE);
-
-        rc = vfs_read(h, curr->io_copybuf, len);
-
-        if (rc < 0) {
-            ret = rc;
-            break;
-        }
-
-        copy_rc = copy_to_user(iov[i].iov_base, curr->io_copybuf, (size_t)rc);
-        if (copy_rc < 0)
-            return copy_rc;
-
-        ret += rc;
-
-        if (rc < (ssize_t)iov[i].iov_len)
-            break; // Not enough data to fill all the user buffers.
-    }
-
-    return ret;
-}
-
-ssize_t vfs_writev(fs_handle h, const struct iovec *iov, int iovcnt)
-{
-    ssize_t rc;
-    size_t len;
-    struct fs_handle_base *hb = h;
-    struct task *curr = get_curr_task();
-    ssize_t ret = 0;
-
-    if (hb->fops->writev)
-        return hb->fops->writev(h, iov, iovcnt);
-
-    /*
-     * writev() is not implemented in the file system: implement here it in a
-     * generic but non-atomic way. There's nothing more we can do. Also, the
-     * POSIX standard does not require writev() to be atomic:
-     *
-     *    https://pubs.opengroup.org/onlinepubs/9699919799/
-     *
-     * Note: Linux's man page claims that readv/writev must be atomic: that's
-     * possible now because all of the Linux file systems support internally the
-     * scatter/gather I/O. On Tilck, not all the file systems will support it.
-     */
-
-    for (int i = 0; i < iovcnt; i++) {
-
-        len = MIN(iov[i].iov_len, IO_COPYBUF_SIZE);
-
-        if (copy_from_user(curr->io_copybuf, iov[i].iov_base, len))
-            return -EFAULT;
-
-        rc = vfs_write(h, curr->io_copybuf, len);
-
-        if (rc < 0) {
-            ret = rc;
-            break;
-        }
-
-        ret += rc;
-
-        if (rc < (ssize_t)iov[i].iov_len) {
-            // For some reason (perfectly legit) we couldn't write the whole
-            // user data (i.e. network card's buffers are full).
-            break;
-        }
-    }
-
-    return ret;
 }
 
 u32 vfs_get_new_device_id(void)

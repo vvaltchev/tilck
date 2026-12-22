@@ -6,6 +6,7 @@
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/fs/kernelfs.h>
+#include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/user.h>
 #include <tilck/kernel/fault_resumable.h>
@@ -203,86 +204,49 @@ long sys_mkdirat(int dfd, const char *pathname, mode_t mode)
     return -ENOSYS;
 }
 
+/*
+ * The data system calls describe the caller's buffer with a user cursor and
+ * give it to the VFS, which walks its pages before the file is called.
+ *
+ * NOTE: from `man 2 read`:
+ *
+ *    On  Linux,  read()  (and similar system calls) will transfer at most
+ *    0x7ffff000 (2,147,479,552) bytes, returning the number of bytes
+ *    actually transferred. (This is true on both 32-bit and
+ *    64-bit systems.)
+ *
+ * This means that it's perfectly fine to use `int` instead of ssize_t as the
+ * return type of these system calls, with the count capped at INT32_MAX.
+ */
+
 int sys_read(int fd, void *u_buf, size_t count)
 {
-    int ret, rc;
-    struct fs_handle_base *h;
-    struct task *curr = get_curr_task();
+    struct io_cursor c;
+    fs_handle h;
 
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    /*
-     * NOTE:
-     *
-     * From `man 2 read`:
-     *
-     *    On  Linux,  read()  (and similar system calls) will transfer at most
-     *    0x7ffff000 (2,147,479,552) bytes, returning the number of bytes
-     *    actually transferred. (This is true on both 32-bit and
-     *    64-bit systems.)
-     *
-     * This means that it's perfectly fine to use `int` instead of ssize_t as
-     * return type of sys_read().
-     */
-
-    count = MIN(count, (size_t)INT32_MAX);
-
-    if (h->spec_flags & VFS_SPFL_NO_USER_COPY) {
-
-        ret = (int) vfs_read(h, u_buf, count);
-
-    } else {
-
-        count = MIN(count, IO_COPYBUF_SIZE);
-        ret = (int) vfs_read(h, curr->io_copybuf, count);
-
-        if (ret > 0) {
-            if ((rc = copy_to_user(u_buf, curr->io_copybuf, (size_t)ret)) < 0) {
-
-                // Do we have to rewind the stream in this case? I don't
-                // think so.
-                ret = rc;
-            }
-        }
-    }
-
-    return ret;
+    io_cursor_user(&c, u_buf, MIN(count, (size_t)INT32_MAX));
+    return (int)vfs_read_io(h, &c);
 }
 
 int sys_write(int fd, const void *u_buf, size_t count)
 {
-    struct fs_handle_base *h;
-    int ret;
-    struct task *curr = get_curr_task();
+    struct io_cursor c;
+    fs_handle h;
 
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    count = MIN(count, (size_t)INT32_MAX);
-
-    if (h->spec_flags & VFS_SPFL_NO_USER_COPY) {
-
-        ret = (int)vfs_write(h, (void *)u_buf, count);
-
-    } else {
-
-        count = MIN(count, IO_COPYBUF_SIZE);
-
-        if (!copy_from_user(curr->io_copybuf, u_buf, count))
-            ret = (int)vfs_write(h, (char *)curr->io_copybuf, count);
-        else
-            ret = -EFAULT;
-    }
-
-    return ret;
+    io_cursor_user(&c, (void *)u_buf, MIN(count, (size_t)INT32_MAX));
+    return (int)vfs_write_io(h, &c);
 }
 
 int sys_pread64(int fd, void *u_buf, size_t count, s64 off)
 {
-    int ret, rc;
-    struct fs_handle_base *h;
-    struct task *curr = get_curr_task();
+    struct io_cursor c;
+    fs_handle h;
 
     if (off < 0 || off > OFFT_MAX)
         return -EINVAL;
@@ -290,35 +254,14 @@ int sys_pread64(int fd, void *u_buf, size_t count, s64 off)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    count = MIN(count, (size_t)INT32_MAX);
-
-    if (h->spec_flags & VFS_SPFL_NO_USER_COPY) {
-
-        ret = (int) vfs_pread(h, u_buf, count, (offt)off);
-
-    } else {
-
-        count = MIN(count, IO_COPYBUF_SIZE);
-        ret = (int) vfs_pread(h, curr->io_copybuf, count, (offt)off);
-
-        if (ret > 0) {
-            if ((rc = copy_to_user(u_buf, curr->io_copybuf, (size_t)ret))) {
-
-                // Do we have to rewind the stream in this case? I don't
-                // think so.
-                ret = rc;
-            }
-        }
-    }
-
-    return ret;
+    io_cursor_user(&c, u_buf, MIN(count, (size_t)INT32_MAX));
+    return (int)vfs_pread_io(h, &c, (offt)off);
 }
 
 int sys_pwrite64(int fd, const void *u_buf, size_t count, s64 off)
 {
-    struct fs_handle_base *h;
-    int ret;
-    struct task *curr = get_curr_task();
+    struct io_cursor c;
+    fs_handle h;
 
     if (off < 0 || off > OFFT_MAX)
         return -EINVAL;
@@ -326,24 +269,8 @@ int sys_pwrite64(int fd, const void *u_buf, size_t count, s64 off)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    count = MIN(count, (size_t)INT32_MAX);
-
-    if (h->spec_flags & VFS_SPFL_NO_USER_COPY) {
-
-        ret = (int)vfs_pwrite(h, (void *)u_buf, count, (offt)off);
-
-    } else {
-
-        count = MIN(count, IO_COPYBUF_SIZE);
-
-        if (!copy_from_user(curr->io_copybuf, u_buf, count))
-            ret =
-                (int)vfs_pwrite(h, (char *)curr->io_copybuf, count, (offt)off);
-        else
-            ret = -EFAULT;
-    }
-
-    return ret;
+    io_cursor_user(&c, (void *)u_buf, MIN(count, (size_t)INT32_MAX));
+    return (int)vfs_pwrite_io(h, &c, (offt)off);
 }
 
 int sys_ioctl(int fd, ulong request, void *argp)
@@ -356,69 +283,57 @@ int sys_ioctl(int fd, ulong request, void *argp)
     return vfs_ioctl(handle, request, argp);
 }
 
-static bool iov_len_overflow(const struct iovec *iov, int iovcnt)
+/*
+ * Copies the segments of a readv() or writev() into the task's args_copybuf
+ * and builds a user cursor over the copy.
+ */
+static int
+user_segs_cursor(struct io_cursor *c, const struct iovec *u_iov, int u_iovcnt)
 {
-    ssize_t tot_len = 0;
+    const u32 iovcnt = (u32) u_iovcnt;
+    struct task *curr = get_curr_task();
+    struct iovec *iov = (void *)curr->args_copybuf;
 
-    for (int i = 0; i < iovcnt; i++) {
+    if (u_iovcnt <= 0)
+        return -EINVAL;
 
-        tot_len += iov[i].iov_len;
+    if (sizeof(struct iovec) * iovcnt > ARGS_COPYBUF_SIZE)
+        return -EINVAL;
 
-        if (tot_len < 0)
-            return true; /* overflow detected */
-    }
+    if (copy_from_user(iov, u_iov, sizeof(struct iovec) * iovcnt))
+        return -EFAULT;
 
-    return false;
+    return io_cursor_user_segs(c, iov, iovcnt);
 }
 
 int sys_writev(int fd, const struct iovec *u_iov, int u_iovcnt)
 {
-    fs_handle handle;
-    const u32 iovcnt = (u32) u_iovcnt;
-    struct task *curr = get_curr_task();
-    struct iovec *iov = (void *)curr->args_copybuf;
+    struct io_cursor c;
+    fs_handle h;
+    int rc;
 
-    if (u_iovcnt <= 0)
-        return -EINVAL;
+    if ((rc = user_segs_cursor(&c, u_iov, u_iovcnt)))
+        return rc;
 
-    if (sizeof(struct iovec) * iovcnt > ARGS_COPYBUF_SIZE)
-        return -EINVAL;
-
-    if (copy_from_user(iov, u_iov, sizeof(struct iovec) * iovcnt))
-        return -EFAULT;
-
-    if (iov_len_overflow(iov, u_iovcnt))
-        return -EINVAL;
-
-    if (!(handle = get_fs_handle(fd)))
+    if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    return (int)vfs_writev(handle, iov, u_iovcnt);
+    return (int)vfs_write_io(h, &c);
 }
 
 int sys_readv(int fd, const struct iovec *u_iov, int u_iovcnt)
 {
-    fs_handle handle;
-    const u32 iovcnt = (u32) u_iovcnt;
-    struct task *curr = get_curr_task();
-    struct iovec *iov = (void *)curr->args_copybuf;
+    struct io_cursor c;
+    fs_handle h;
+    int rc;
 
-    if (u_iovcnt <= 0)
-        return -EINVAL;
+    if ((rc = user_segs_cursor(&c, u_iov, u_iovcnt)))
+        return rc;
 
-    if (sizeof(struct iovec) * iovcnt > ARGS_COPYBUF_SIZE)
-        return -EINVAL;
-
-    if (copy_from_user(iov, u_iov, sizeof(struct iovec) * iovcnt))
-        return -EFAULT;
-
-    if (iov_len_overflow(iov, u_iovcnt))
-        return -EINVAL;
-
-    if (!(handle = get_fs_handle(fd)))
+    if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    return (int)vfs_readv(handle, iov, u_iovcnt);
+    return (int)vfs_read_io(h, &c);
 }
 
 static int
