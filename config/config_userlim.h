@@ -10,9 +10,6 @@
 /* ------ Value-based config variables -------- */
 #define MAX_HANDLES            @MAX_HANDLES@
 
-/* --------- Boolean config variables --------- */
-#cmakedefine01 KERNEL_BIG_IO_BUF
-
 /*
  * --------------------------------------------------------------------------
  *                  Hard-coded global & derived constants

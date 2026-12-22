@@ -60,13 +60,6 @@ tilck_option(KRN_KMALLOC_FIRST_HEAP_SIZE_KB
              "derived 'auto' value applies."
 )
 
-tilck_option(KRN_BIG_IO_BUF
-    TYPE     BOOL
-    CATEGORY "Kernel Memory"
-    DEFAULT  OFF
-    HELP     "Use a larger buffer for I/O"
-)
-
 tilck_option(KRN_KMALLOC_HEAVY_STATS
     TYPE     BOOL
     CATEGORY "Kernel Memory"

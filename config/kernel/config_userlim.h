@@ -10,9 +10,6 @@
 /* ------ Value-based config variables -------- */
 #define KRN_MAX_HANDLES            @KRN_MAX_HANDLES@
 
-/* --------- Boolean config variables --------- */
-#cmakedefine01 KRN_BIG_IO_BUF
-
 /*
  * --------------------------------------------------------------------------
  *                  Hard-coded global & derived constants

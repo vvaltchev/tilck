@@ -36,7 +36,6 @@ DEF_STATIC_CONF_RO(BOOL,  stack_isolation,         KRN_STACK_ISOLATION);
 DEF_STATIC_CONF_RO(BOOL,  symbols,                 KRN_SYMBOLS);
 DEF_STATIC_CONF_RO(BOOL,  printk_on_curr_tty,      KRN_PRINTK_ON_CURR_TTY);
 DEF_STATIC_CONF_RO(BOOL,  resched_enable_preempt,  KRN_RESCHED_ENABLE_PREEMPT);
-DEF_STATIC_CONF_RO(BOOL,  big_io_buf,              KRN_BIG_IO_BUF);
 DEF_STATIC_CONF_RO(BOOL,  gcov,                    KERNEL_GCOV);
 DEF_STATIC_CONF_RO(BOOL,  fork_no_cow,             FORK_NO_COW);
 DEF_STATIC_CONF_RO(BOOL,  mmap_no_cow,             MMAP_NO_COW);
