@@ -6,22 +6,24 @@
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/fs/devfs.h>
 #include <tilck/kernel/fs/vfs.h>
+#include <tilck/kernel/io_cursor.h>
 #include <linux/major.h>
 
 #define DEV_MINOR_NULL 3
 #define DEV_MINOR_ZERO 5
 #define DEV_MINOR_FULL 7
 
-static ssize_t null_read(fs_handle h, char *buf, size_t size, offt *pos)
+static ssize_t null_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     ASSERT(*pos == 0);
     return 0;
 }
 
-static ssize_t null_write(fs_handle h, char *buf, size_t size, offt *pos)
+/* The bytes are discarded: there is nothing to copy them to */
+static ssize_t null_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     ASSERT(*pos == 0);
-    return (ssize_t) size;
+    return (ssize_t) c->left;
 }
 
 static offt null_seek(fs_handle h, offt off, int whence)
@@ -32,32 +34,31 @@ static offt null_seek(fs_handle h, offt off, int whence)
 }
 
 static const struct file_ops static_ops_null = {
-    .read = null_read,
-    .write = null_write,
+    .read_io = null_read,
+    .write_io = null_write,
     .seek = null_seek,
 };
 
-static ssize_t zero_read(fs_handle h, char *buf, size_t size, offt *pos)
+static ssize_t zero_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     ASSERT(*pos == 0);
-    bzero(buf, size);
-    return (ssize_t) size;
+    return (ssize_t) io_write_zero(c, c->left);
 }
 
 static const struct file_ops static_ops_zero = {
-    .read = zero_read,
-    .write = null_write,
+    .read_io = zero_read,
+    .write_io = null_write,
     .seek = null_seek,
 };
 
-static ssize_t full_write(fs_handle h, char *buf, size_t size, offt *pos)
+static ssize_t full_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     return -ENOSPC;
 }
 
 static const struct file_ops static_ops_full = {
-    .read = zero_read,
-    .write = full_write,
+    .read_io = zero_read,
+    .write_io = full_write,
     .seek = null_seek,
 };
 

@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <stdlib.h>
 
 #include "devshell.h"
 
@@ -87,4 +88,34 @@ void cmd_dev_full(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
 
     close(fd);
+}
+
+/* /dev/zero and /dev/null move a large buffer in one call */
+int cmd_dev_null_big(int argc, char **argv)
+{
+    const size_t len = 64 * 1024 + 1;
+    char *buf = malloc(len);
+    int rc, fd;
+
+    DEVSHELL_CMD_ASSERT(buf != NULL);
+    memset(buf, 0x41, len);
+
+    fd = open("/dev/zero", O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    rc = read(fd, buf, len);
+    DEVSHELL_CMD_ASSERT(rc == (int)len);
+
+    for (size_t i = 0; i < len; i++)
+        DEVSHELL_CMD_ASSERT(buf[i] == 0);
+
+    close(fd);
+
+    fd = open("/dev/null", O_WRONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    rc = write(fd, buf, len);
+    DEVSHELL_CMD_ASSERT(rc == (int)len);
+    close(fd);
+
+    free(buf);
+    return 0;
 }
