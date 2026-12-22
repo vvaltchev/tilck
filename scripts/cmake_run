@@ -50,8 +50,14 @@ show_help() {
     echo
     echo "   -h, --help  Show this help and exit."
     echo
+    echo "Build type:"
+    echo
+    echo "   -DRELEASE=1 -O3 release build; -DRELEASE=0 (the default) a debug"
+    echo "               build. Read by cmake_run, not passed to cmake. Same"
+    echo "               as RELEASE=1 or REL=1 in the environment: when both"
+    echo "               forms are given, they must agree."
+    echo
     echo "Any other argument is forwarded verbatim to cmake, e.g.:"
-    echo "   -DRELEASE=1       -O3 release build (also: env RELEASE=1 or REL=1)"
     echo "   -DARCH=riscv64    cross-build for another target arch"
     echo "   -DDEBUG_CHECKS=0  disable debug checks"
     echo
@@ -68,19 +74,50 @@ show_help() {
 opt_contrib=0
 opt_intr=0
 opt_gcov=0
+opt_release=""
 declare -a EXTRA_ARGS=()
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --contrib) opt_contrib=1 ;;
-        --intr)    opt_intr=1 ;;
-        --gcov)    opt_gcov=1 ;;
-        -h|--help) show_help; exit 0 ;;
-        *)         EXTRA_ARGS+=("$1") ;;
+        --contrib)    opt_contrib=1 ;;
+        --intr)       opt_intr=1 ;;
+        --gcov)       opt_gcov=1 ;;
+        -DRELEASE=*)  opt_release="${1#-DRELEASE=}" ;;
+        -h|--help)    show_help; exit 0 ;;
+        *)            EXTRA_ARGS+=("$1") ;;
     esac
     shift
 done
 set -- "${EXTRA_ARGS[@]}"
+
+# The build type. RELEASE (or REL) in the environment is how the CI jobs and
+# build_generators/* ask for a release build; -DRELEASE on the command line
+# is the same request. There is no CMake variable of that name: cmake_run
+# turns either form into CMAKE_BUILD_TYPE, below.
+
+env_release=0
+
+if [[ "$RELEASE" == "1" || "$REL" == "1" ]]; then
+    env_release=1
+fi
+
+release=$env_release
+
+if [ -n "$opt_release" ]; then
+
+    if [ "$opt_release" != "0" ] && [ "$opt_release" != "1" ]; then
+        echo "cmake_run: -DRELEASE must be 0 or 1, not '$opt_release'."
+        exit 1
+    fi
+
+    if [ -n "$RELEASE$REL" ] && [ "$opt_release" != "$env_release" ]; then
+        echo "cmake_run: -DRELEASE=$opt_release on the command line, but" \
+             "RELEASE='$RELEASE' REL='$REL' in the environment."
+        exit 1
+    fi
+
+    release=$opt_release
+fi
 
 # Seed from any CMAKE_ARGS inherited from the environment: the CI jobs and
 # build_generators/* pass their build flags this way and call cmake_run with
@@ -219,7 +256,7 @@ else
     export CMAKE="cmake"
 fi
 
-if [[ "$RELEASE" == "1" || "$REL" == "1" ]]; then
+if [ $release -eq 1 ]; then
     BUILD_TYPE="Release"
 else
     BUILD_TYPE="Debug"
