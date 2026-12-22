@@ -24,6 +24,8 @@
 #include "test_common.h"
 
 static const char fm_file[] = "/tmp/fmmap_file";
+static const char fm_file2[] = "/tmp/fmmap_file2";
+static const char fm_probe[] = "/tmp/fmmap_probe";
 static const char fm_poison[] = "zeros that are not zeros";
 
 static char fm_read_byte(const char *p)
@@ -34,6 +36,12 @@ static char fm_read_byte(const char *p)
 static void fm_write_byte(char *p, char c)
 {
     *(volatile char *)p = c;
+}
+
+/* Reads at `arg`: the body of a child */
+static void fm_read_child(void *arg)
+{
+    fm_read_byte(arg);
 }
 
 /* Writes `fm_poison` at `arg`: the body of a child */
@@ -86,6 +94,97 @@ static void fm_remove(int fd, const char *path)
     close(fd);
     rc = unlink(path);
     DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * Tells if the `len` bytes at `buf` are all zeros, and prints 16 of them: from
+ * the first one that is not a zero, if any.
+ */
+static bool fm_all_zeros(const char *what, const char *buf, size_t len)
+{
+    size_t off = 0, end;
+
+    while (off < len && !buf[off])
+        off++;
+
+    const bool zeros = off == len;
+
+    off = zeros ? 0 : off & ~(size_t)15;
+    end = off + 16 < len ? off + 16 : len;
+    printf("    %-24s at %4zu:", what, off);
+
+    for (size_t i = off; i < end; i++)
+        printf(" %02x", (unsigned char)buf[i]);
+
+    printf("%s\n", zeros ? "" : "   <-- NOT ZEROS");
+    return zeros;
+}
+
+/*
+ * Returns true if the zeros that the kernel hands out are not zeros: a hole
+ * of a file read with read(), /dev/zero and fresh anonymous memory all come
+ * from the kernel's zero page (the last one only with copy-on-write mmap).
+ * Each of them is checked for a whole page. Nothing here may need memory that
+ * is new to the process, as malloc() does: it would read the damaged zeros.
+ */
+bool kernel_zeros_damaged(void)
+{
+    static char buf[4096];
+    const size_t pg = getpagesize();
+    bool ok = true;
+    char *anon;
+    int fd, rc;
+
+    DEVSHELL_CMD_ASSERT(pg <= sizeof(buf));
+    printf("The zeros of the kernel:\n");
+
+    fd = fm_sparse(fm_probe, 1);
+    rc = pread(fd, buf, pg, 0);
+    DEVSHELL_CMD_ASSERT(rc == (int)pg);
+    ok = fm_all_zeros("read() of a hole", buf, pg) && ok;
+    fm_remove(fd, fm_probe);
+
+    if ((fd = open("/dev/zero", O_RDONLY)) >= 0) {
+        rc = read(fd, buf, pg);
+        DEVSHELL_CMD_ASSERT(rc == (int)pg);
+        ok = fm_all_zeros("read() of /dev/zero", buf, pg) && ok;
+        close(fd);
+    }
+
+    anon = mmap(NULL,
+                pg,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS,
+                -1,
+                0);
+
+    DEVSHELL_CMD_ASSERT(anon != MAP_FAILED);
+    ok = fm_all_zeros("new anonymous memory", anon, pg) && ok;
+    munmap(anon, pg);
+    return !ok;
+}
+
+/*
+ * Puts zeros back where a kernel that maps its zero page writable for a hole
+ * of a file let them be overwritten: through such a hole. On a kernel that
+ * does not, this writes zeros in a new file and changes nothing else.
+ */
+void kernel_zeros_restore(void)
+{
+    const size_t pg = getpagesize();
+    char *map;
+    int fd;
+
+    printf("Restore the zeros of the kernel\n");
+    fd = fm_sparse(fm_probe, 1);
+    map = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    fm_read_byte(map);
+    memset(map, 0, pg);
+    munmap(map, pg);
+    fm_remove(fd, fm_probe);
+    DEVSHELL_CMD_ASSERT(!kernel_zeros_damaged());
 }
 
 /*
@@ -204,6 +303,215 @@ int cmd_fmmap10(int argc, char **argv)
 
     munmap(map, pg);
     close(wfd);
+    fm_remove(fd, fm_file);
+    return 0;
+}
+
+/*
+ * A hole read through a writable mapping and then written: the bytes go to
+ * the file, and the zeros of the kernel stay zeros.
+ */
+int cmd_fmmap11(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char buf[sizeof(fm_poison)];
+    bool damaged;
+    char *map;
+    int fd, rc;
+
+    fd = fm_sparse(fm_file, 2);
+    map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    printf("Read a hole through the mapping, then write it\n");
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 0);
+    memcpy(map, fm_poison, sizeof(fm_poison));
+
+    if ((damaged = kernel_zeros_damaged()))
+        kernel_zeros_restore();
+
+    DEVSHELL_CMD_ASSERT(!damaged);
+
+    printf("The bytes are in the file\n");
+    rc = pread(fd, buf, sizeof(buf), 0);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, fm_poison, sizeof(fm_poison)));
+
+    munmap(map, 2 * pg);
+    fm_remove(fd, fm_file);
+    return 0;
+}
+
+/*
+ * The child of fmmap12: maps the hole read-only on its own, reads it and
+ * writes it. On its own, as a mapping inherited from the parent would be a
+ * private copy with FORK_NO_COW, which the write could not take past.
+ */
+static void fmmap12_child(void *unused)
+{
+    const size_t pg = getpagesize();
+    int fd = open(fm_file, O_RDONLY);
+    char *map = mmap(NULL, pg, PROT_READ, MAP_SHARED, fd, 0);
+
+    if (fd < 0 || map == MAP_FAILED || fm_read_byte(map))
+        exit(1);
+
+    fm_write_poison(map);
+}
+
+/*
+ * A hole read through a read-only mapping of a descriptor open read-only: a
+ * write through it is a SIGSEGV, and the zeros of the kernel stay zeros.
+ */
+int cmd_fmmap12(int argc, char **argv)
+{
+    char buf[sizeof(fm_poison)];
+    int fd, rc, sig_rc;
+    bool damaged;
+
+    fd = fm_sparse(fm_file, 1);
+
+    printf("In a child: map the hole read-only, read it, write it\n");
+    sig_rc = test_sig(fmmap12_child, NULL, SIGSEGV, 0, 0);
+
+    if ((damaged = kernel_zeros_damaged()))
+        kernel_zeros_restore();
+
+    DEVSHELL_CMD_ASSERT(!damaged);
+    DEVSHELL_CMD_ASSERT(sig_rc == 0);
+
+    printf("The file is still a hole\n");
+    rc = pread(fd, buf, sizeof(buf), 0);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+    DEVSHELL_CMD_ASSERT(fm_all_zeros("the file", buf, sizeof(buf)));
+
+    fm_remove(fd, fm_file);
+    return 0;
+}
+
+/* The child of fmmap13: shows the zeros of a hole, then waits for a block */
+static int fmmap13_child(int ready_fd, int go_fd)
+{
+    const size_t pg = getpagesize();
+    char *map;
+    int fd;
+    char c;
+
+    fd = open(fm_file2, O_RDONLY);
+    map = mmap(NULL, pg, PROT_READ, MAP_SHARED, fd, 0);
+
+    if (fd < 0 || map == MAP_FAILED || fm_read_byte(map + 5))
+        return 1;
+
+    if (write(ready_fd, "r", 1) != 1 || read(go_fd, &c, 1) != 1)
+        return 1;
+
+    c = fm_read_byte(map + 5);
+    printf("    child: '%c', expected: 'e'\n", c);
+    return c != 'e';
+}
+
+/*
+ * A hole that several mappings show as zeros becomes a block for all of them:
+ * when written through one of them, from the same process, from a child that
+ * inherited the mapping and from a process with its own mapping, and when
+ * written by write(). After a truncate, the hole is a hole again.
+ */
+int cmd_fmmap13(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    int fd, fd2, rc, wstatus, child;
+    int ready_pipe[2], go_pipe[2];
+    char *m1, *m2, *m3;
+    bool damaged;
+    char c;
+
+    fd = fm_sparse(fm_file, 2);
+    m1 = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    m2 = mmap(NULL, 2 * pg, PROT_READ, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(m1 != MAP_FAILED && m2 != MAP_FAILED);
+    DEVSHELL_CMD_ASSERT(!fm_read_byte(m1) && !fm_read_byte(m2));
+    DEVSHELL_CMD_ASSERT(!fm_read_byte(m1 + pg) && !fm_read_byte(m2 + pg));
+
+    printf("Write a hole through one of two mappings\n");
+    fm_write_byte(m1 + 1, 'a');
+    DEVSHELL_CMD_ASSERT(fm_read_byte(m2 + 1) == 'a');
+
+    printf("Write a hole through a mapping inherited by a child\n");
+    rc = test_sig(fm_write_poison, m1 + pg, 0, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(!memcmp(m1 + pg, fm_poison, sizeof(fm_poison)));
+    DEVSHELL_CMD_ASSERT(!memcmp(m2 + pg, fm_poison, sizeof(fm_poison)));
+
+    if ((damaged = kernel_zeros_damaged()))
+        kernel_zeros_restore();
+
+    DEVSHELL_CMD_ASSERT(!damaged);
+
+    printf("Write a hole that another process maps on its own\n");
+    fd2 = fm_sparse(fm_file2, 1);
+    rc = pipe(ready_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = pipe(go_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (!(child = fork())) {
+        close(ready_pipe[0]);
+        close(go_pipe[1]);
+        exit(fmmap13_child(ready_pipe[1], go_pipe[0]));
+    }
+
+    DEVSHELL_CMD_ASSERT(child > 0);
+    close(ready_pipe[1]);
+    close(go_pipe[0]);
+    rc = read(ready_pipe[0], &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    m3 = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd2, 0);
+    DEVSHELL_CMD_ASSERT(m3 != MAP_FAILED);
+    DEVSHELL_CMD_ASSERT(!fm_read_byte(m3 + 5));
+    fm_write_byte(m3 + 5, 'e');
+
+    rc = write(go_pipe[1], "g", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    rc = waitpid(child, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == child);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+
+    printf("write() a hole that a mapping shows\n");
+    rc = ftruncate(fd2, 2 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    munmap(m3, pg);
+    m3 = mmap(NULL, 2 * pg, PROT_READ, MAP_SHARED, fd2, 0);
+    DEVSHELL_CMD_ASSERT(m3 != MAP_FAILED);
+    DEVSHELL_CMD_ASSERT(!fm_read_byte(m3 + pg + 7));
+    rc = pwrite(fd2, "c", 1, pg + 7);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(m3 + pg + 7) == 'c');
+
+    printf("Truncate the file, then make it longer again\n");
+    rc = ftruncate(fd, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = test_sig(fm_read_child, m2, SIGBUS, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = ftruncate(fd, 2 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(!fm_read_byte(m1 + 1) && !fm_read_byte(m2 + 1));
+    fm_write_byte(m1 + pg + 1, 'd');
+    DEVSHELL_CMD_ASSERT(fm_read_byte(m2 + pg + 1) == 'd');
+    DEVSHELL_CMD_ASSERT(!fm_read_byte(m2 + 1));
+
+    if ((damaged = kernel_zeros_damaged()))
+        kernel_zeros_restore();
+
+    DEVSHELL_CMD_ASSERT(!damaged);
+
+    close(ready_pipe[0]);
+    close(go_pipe[1]);
+    munmap(m3, 2 * pg);
+    munmap(m2, 2 * pg);
+    munmap(m1, 2 * pg);
+    fm_remove(fd2, fm_file2);
     fm_remove(fd, fm_file);
     return 0;
 }

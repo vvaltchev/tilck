@@ -361,3 +361,54 @@ int cmd_iobuf5(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/*
+ * A read() into a page of a writable file mapping that shows a hole: the page
+ * stays read-only until its first write, and the walk of the buffer lets the
+ * file put a block there before the transfer starts.
+ */
+int cmd_iobuf6(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    const size_t len = sizeof(iobuf_data) - 1;
+    int map_fd, src_fd, rc, rc2;
+    bool damaged;
+    char buf[64];
+    char *map;
+
+    map_fd = open(iobuf_file, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(map_fd > 0);
+    rc = ftruncate(map_fd, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    map = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, map_fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    printf("Read the hole through the mapping: it shows zeros\n");
+    DEVSHELL_CMD_ASSERT(*(volatile char *)map == 0);
+
+    printf("read() into the same page\n");
+    src_fd = iobuf_create(iobuf_src, iobuf_data, len);
+    rc = read(src_fd, map + 100, len);
+    rc2 = pread(map_fd, buf, len, 100);
+
+    if ((damaged = kernel_zeros_damaged()))
+        kernel_zeros_restore();
+
+    DEVSHELL_CMD_ASSERT(!damaged);
+    DEVSHELL_CMD_ASSERT(rc == (int)len);
+    DEVSHELL_CMD_ASSERT(!memcmp(map + 100, iobuf_data, len));
+
+    /* The bytes are in the mapped file */
+    DEVSHELL_CMD_ASSERT(rc2 == (int)len);
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, iobuf_data, len));
+
+    munmap(map, pg);
+    close(src_fd);
+    close(map_fd);
+    rc = unlink(iobuf_src);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = unlink(iobuf_file);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
