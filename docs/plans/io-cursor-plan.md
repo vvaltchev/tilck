@@ -1,7 +1,8 @@
 # The I/O cursor: one copy between a caller and a filesystem
 
-Status on 2026-12-21: the design is agreed, the terminal rework that must
-come first (step 0 below) included. No code is written. This file is the working plan; the reasoning and the wider context
+Status on 2026-12-21: the design is agreed. Step 0, the terminal rework, is
+implemented and reviewed on `exp-work` (`a4a9f0355`..`f8d474fe3`); D-27 and
+D-28 are fixed. Steps 1 to 6, the cursor itself, are not started. This file is the working plan; the reasoning and the wider context
 are in `storage-stack-review.html` (proposal P1, defects D-11, D-27, D-28,
 question Q8).
 
@@ -143,7 +144,89 @@ calls, the two VFS vectored loops and ramfs's two. The allocation in
 `process.c` shrinks to `args_copybuf`. `KRN_BIG_IO_BUF` loses its purpose:
 remove it, or turn it into the option that sets the cap.
 
-## The terminal: fixed first (design agreed on 2026-12-21)
+## The terminal: done (step 0)
+
+### What was implemented, and what implementing it added
+
+Ten commits by an Opus agent, each reviewed by the architect session.
+
+Stage A, `printk()` leaves the escape parser:
+
+- `a4a9f0355` `tty_printk()`, in `printk.c`; `printk_get_tty()` is the one
+  place that chooses the tty for kernel messages.
+- `fba8a2e74` the hello, build-type and `timer_hz` lines use it. The logo
+  is a plain tty write with no trace event, as it had none before.
+- `0cebabc5d` the refcount debug messages are plain text.
+- `5e2312bdc` the terminals get `write_raw()`; `ae3eb6ef6` `printk()` draws
+  through it.
+
+Stage B, draw units:
+
+- `ca38f2ae7` `tty_send_reply()`: the parser's replies go into the input
+  ring without blocking and without echo, and are dropped whole if the
+  ring is full (confirmed by the owner). It also fixes a panic that any
+  user could trigger: `printf 'X\033[6nY'` from a shell with echo on made
+  the echo take the terminal's mutex a second time.
+- `baa82de22` `printk_begin_drawing()` / `printk_end_drawing()` export the
+  drawing bit.
+- `17871383f` units replace the action queue in both terminals:
+  `term_unit_begin()` / `term_unit_end()` in `term_aux.h`,
+  `term_write_in_units()` in `term_aux.c`, the unit sizes in each terminal
+  (`VTERM_UNIT_MAX` 80, `STERM_UNIT_MAX` 64). `write_raw()` is the bare
+  entry for `printk()`.
+- `6899b94f4` `__in_printk` removed.
+- `f8d474fe3` the regression selftests `term_unit_writes` and
+  `term_unit_nesting` (10 passes out of 10 on the fixed tree, 0 out of 10
+  on the tree before the units).
+
+Added by the implementation, not in the design as written:
+
+- A scheduling point between two units of a write. With
+  `KRN_RESCHED_ENABLE_PREEMPT` off (the default), a timer tick that lands
+  inside a unit only sets the reschedule flag, so a writer that spends
+  most of its time drawing kept the CPU: during `seq 1 60000` the
+  heartbeat, the echo and a `sleep 2` waited for the end of the output.
+  The loop now does `if (need_reschedule()) schedule();` after each unit,
+  which is what `enable_preemption()` does when that option is on.
+- A nested terminal operation that is not `printk()` fails a `VERIFY()`,
+  so it panics in release builds too.
+- Only the last unit of a write updates the visible cursor, and only if
+  the cursor is enabled. Before, every write turned the cursor on, so a
+  cursor a program had hidden came back with its next write.
+- The colour that a write's escape sequences set is carried from one unit
+  to the next.
+- Echo from the serial input's bottom half, which runs with preemption
+  enabled, takes the write mutex and so waits for a program's write in
+  progress. Echo from the PS/2 bottom half lands between units.
+
+Measured (TCG, i386 debug, before and after the units): `seq 1 20000` in
+text mode 2.07 s and 2.08 s; on the framebuffer 19.6 s and 19.8 s; the boot
+stamp of the `timer_hz` line unchanged at 0.160 s and 0.212 s.
+
+Verified by the agent on the final tree: unit tests (319), selftests (25),
+shell-command tests, the interactive suite (6 of 6), i386 release with
+UBSAN, riscv64 with UBSAN, and live checks on the framebuffer console, in
+text mode and on serial. Re-run by the architect session: the build, the
+unit tests, all selftests, the shell-command tests, the style check.
+
+Noticed and left alone (all present before this work):
+
+- With `KERNEL_SAT` and `KRN_HANG_DETECTION` in text mode, shell input
+  stops (worker threads runnable but starved).
+- `head` over serial reports "standard output: I/O error".
+- In ash, `while read l; do ...; done < file` prints nothing.
+- `fb_blink_thread` moves the cursor with preemption enabled, so a unit
+  can preempt it in the middle of updating the under-cursor buffer; a
+  stale character stays on the framebuffer's bottom row after a kernel
+  line.
+- `Ctrl+S` / `Ctrl+Q` are not implemented in the tty.
+- Style-check findings in `term_actions.c.h` on lines this work did not
+  touch.
+
+The rest of this section is the design as it was agreed before the
+implementation, kept for the reasoning.
+
+## The terminal: the design (agreed on 2026-12-21)
 
 ### How the tty uses buffers today
 
@@ -397,17 +480,7 @@ the bounce buffer, so this step lands first, on its own.
 
 ## Order of work
 
-0. The terminal, before anything else.
-   - Reproducers: done, `tests/self/se_term_actions.c`, uncommitted. Both
-     fail on today's kernel, 10 runs out of 10.
-   - `printk.c` exports its nesting bit; `printk()` draws raw.
-   - `tty_printk()`; the decorated boot messages move to it; the refcount
-     messages become plain text.
-   - The term layer runs units; `tty_write()` loops over units under the
-     write mutex; echo and scroll become units. Video and serial terminal.
-   - The action queue and what served it are deleted.
-   - The reproducers pass and stay as regression tests; live verification
-     as the testing rules above say.
+0. The terminal: done, see "The terminal: done (step 0)" above.
 1. Introduce `struct io_cursor` and its functions, with unit tests for the
    segment stepping, the short copy and the kernel kind. No user yet.
 2. The upfront walk, with system tests: a bad address reported before the
@@ -428,6 +501,7 @@ build, as `CLAUDE.md` asks.
 
 ## Open points
 
-- The three points listed under "To settle while implementing".
 - Whether the cap is a build option, and what becomes of `KRN_BIG_IO_BUF`.
-- The stack chunk in `tty_write()` is one unit (80 bytes at most).
+- How `tty_write()` keeps one write mutex over a whole write once it
+  copies from the cursor unit by unit: today `term_write_in_units()` takes
+  the mutex and the whole linear buffer in one call.

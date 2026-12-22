@@ -131,7 +131,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 6 for discussion &middot; 2026-12-21 &middot; findings were written
+Draft 7 for discussion &middot; 2026-12-21 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -263,15 +263,13 @@ the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
 <h3>Defects</h3>
 <p>
 The review and the fixes that followed it turned up twenty-eight defects.
-Eighteen could be fixed where they stood and are fixed. The ten that are
+Twenty are fixed. The eight that are
 open are listed in <a href="#defects">section 8</a>: three wait for the
 structural work (<span class="id">D-1</span>, <span class="id">D-8</span>,
 <span class="id">D-11</span>), two need a decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>;
-<span class="id">Q13</span>, <span class="id">Q14</span>), three are small
-and local (<span class="id">D-24</span> to <span class="id">D-26</span>), and
-two are in the terminal and block <span class="id">P1</span>
-(<span class="id">D-27</span>, <span class="id">D-28</span>).
+<span class="id">Q13</span>, <span class="id">Q14</span>), and three are small
+and local (<span class="id">D-24</span> to <span class="id">D-26</span>).
 </p>
 
 <!-- ====================================================================== -->
@@ -764,11 +762,14 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-The review, and the two rounds of fixes that followed it, and the discussion of <span class="id">P1</span>, turned up twenty-eight
-defects. Eighteen are fixed on <code>exp-work</code>
-(<code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
-regression test wherever user space can trigger the defect) and are no longer
-listed: the commit messages name them by ID. The ten below are open. The
+The review, the two rounds of fixes that followed it, and the discussion of
+<span class="id">P1</span> turned up twenty-eight defects. Twenty are fixed on
+<code>exp-work</code> and are no longer listed: eighteen in
+<code>a28424bbc</code>..<code>d8dd77915</code>, one fix per commit, with a
+regression test wherever user space can trigger the defect, and the two of
+the terminal (<span class="id">D-27</span>, <span class="id">D-28</span>) in
+<code>a4a9f0355</code>..<code>f8d474fe3</code>. The commit messages name them
+by ID. The eight below are open. The
 numbering keeps its gaps, so an ID means what it meant before.
 </p>
 <p>
@@ -847,30 +848,6 @@ did not confirm it myself.
     <td><code>vfs_rename_or_link()</code></td>
     <td><span class="pill muted">reported</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-27</td>
-    <td>A terminal write queued behind another returns to its caller while
-        the queued action still points at the caller's buffer. For a tty
-        write that is the task's bounce buffer, which the task's next
-        <code>read()</code> or <code>write()</code> overwrites and its exit
-        frees; for <code>printk()</code> and the keyboard echo it is their
-        own stack. The action then draws other bytes.</td>
-    <td><code>term_execute_or_enqueue_action_template()</code>,
-        <code>term_aux.h</code></td>
-    <td><span class="pill bad">ran</span> by a selftest: written
-        <code>first</code>, drawn <code>secon</code></td>
-    <td>the terminal rework (<span class="id">P1</span>, last
-        subsection)</td></tr>
-<tr><td class="id">D-28</td>
-    <td>A caller with preemption disabled (<code>printk()</code>) that finds
-        the action queue empty runs its action at once, without the lock,
-        while the preemptible task that holds the lock may be in the middle
-        of its own: two writes run nested on one terminal. Consistent with
-        the heartbeat line that split the shell's prompt in CI run
-        50889098322.</td>
-    <td>the same function</td>
-    <td><span class="pill bad">ran</span> by a selftest: drawn
-        <code>CCCCPPPPCCCC</code></td>
-    <td>the same</td></tr>
 </table></div>
 <p>
 Three more things came up that are outside the storage stack: the image does
@@ -1092,13 +1069,16 @@ history and the testing rules, is in the plan file.
 The tty's read side needs nothing: its per-descriptor read buffer (4&nbsp;KB;
 it carries a completed line from the input ring to the caller and keeps the
 leftover) is copied out with <code>io_copy_to()</code>. The write side has no
-buffer of its own: it hands the bounce buffer's pointer to the terminal, which
-runs the write as an <em>action</em> or queues it, pointer included
-(<code>term_execute_or_enqueue_action_template()</code>). Reading that code
-showed two defects (<span class="id">D-27</span>, <span class="id">D-28</span>
-in <a href="#defects">section 8</a>). The bounce buffer is what keeps the first
-one mostly harmless for tty writes, so the terminal is reworked before
-<code>io_cursor</code> is introduced.
+buffer of its own: it hands the bounce buffer's pointer to the terminal. Until
+this rework the terminal ran the write as an <em>action</em> or queued it,
+pointer included. Reading that code showed two defects,
+<span class="id">D-27</span> (a queued action outlived the bytes it pointed
+at) and <span class="id">D-28</span> (two actions ran nested on one terminal),
+both then reproduced by selftests. The bounce buffer kept the first one mostly
+harmless for tty writes, so the terminal was reworked before
+<code>io_cursor</code> is introduced. It is done, in
+<code>a4a9f0355</code>..<code>f8d474fe3</code>; the plan file lists the
+commits and what implementing it added to the design below.
 </p>
 <p>
 The rework is shaped by what <code>printk()</code> must guarantee: it is the
@@ -1893,12 +1873,13 @@ independent of each other.
         before its fix.</td>
     <td><span class="id">Q13</span>, <span class="id">Q14</span></td></tr>
 <tr><td class="id">0b</td>
-    <td>The terminal: reproduce <span class="id">D-27</span> and
-        <span class="id">D-28</span>; draw units; raw <code>printk()</code>
-        and <code>tty_printk()</code>; the action queue deleted. Before
-        Phase 1.</td>
-    <td>Several writers to one tty with a check of what comes out; the same
-        with a <code>printk()</code> source.</td>
+    <td><b>Done</b> (<code>a4a9f0355</code>..<code>f8d474fe3</code>): the
+        terminal runs draw units, <code>printk()</code> draws raw,
+        <code>tty_printk()</code> exists, the action queue is deleted;
+        <span class="id">D-27</span> and <span class="id">D-28</span> are
+        fixed.</td>
+    <td>Two selftests, failing on the tree before the units; unit tests for
+        the raw write and the unit boundaries.</td>
     <td>&mdash;</td></tr>
 <tr><td class="id">1</td>
     <td><span class="id">P1</span>: <code>io_cursor</code>, the upfront walk,
