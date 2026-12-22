@@ -14,6 +14,7 @@
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/fs/devfs.h>
 #include <tilck/kernel/fs/vfs.h>
+#include <tilck/kernel/io_cursor.h>
 
 #include <tilck/mods/fb_console.h>
 
@@ -29,32 +30,31 @@ extern u32 fb_size;
 static ssize_t total_fb_pages_mapped;
 static struct list mappings_list = STATIC_LIST_INIT(mappings_list);
 
-static ssize_t fb_read(fs_handle h, char *user_buf, size_t size, offt *pos)
+/* The bytes of the framebuffer from `pos` that a transfer can move */
+static size_t fb_avail(offt pos, struct io_cursor *c)
 {
-    ssize_t actual_size = MIN((ssize_t)fb_size - (ssize_t)*pos, (ssize_t)size);
-    void *src = (char *)fb_vaddr + *pos;
-    int rc;
+    if (pos >= (offt)fb_size)
+        return 0;
 
-    *pos += actual_size;
-
-    rc = copy_to_user(user_buf, src, (size_t)actual_size);
-    if (rc)
-        return rc;
-
-    return actual_size;
+    return MIN((size_t)((offt)fb_size - pos), c->left);
 }
 
-static ssize_t fb_write(fs_handle h, char *user_buf, size_t size, offt *pos)
+static ssize_t fb_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
-    ssize_t actual_size = MIN((ssize_t)fb_size - (ssize_t)*pos, (ssize_t)size);
+    void *src = (char *)fb_vaddr + *pos;
+    size_t n = io_copy_to(c, src, fb_avail(*pos, c));
+
+    *pos += (offt)n;
+    return (ssize_t)n;
+}
+
+static ssize_t fb_write(fs_handle h, struct io_cursor *c, offt *pos)
+{
     void *dest = (char *)fb_vaddr + *pos;
+    size_t n = io_copy_from(c, dest, fb_avail(*pos, c));
 
-    *pos += actual_size;
-
-    if (copy_from_user(dest, user_buf, (size_t)actual_size))
-        return -EFAULT;
-
-    return actual_size;
+    *pos += (offt)n;
+    return (ssize_t)n;
 }
 
 static offt fb_seek(fs_handle h, offt off, int whence)
@@ -190,8 +190,8 @@ create_fb_device(int minor,
                  struct devfs_file_info *nfo)
 {
     static const struct file_ops static_ops_fb = {
-        .read = fb_read,
-        .write = fb_write,
+        .read_io = fb_read,
+        .write_io = fb_write,
         .seek = fb_seek,
         .ioctl = fb_ioctl,
         .mmap = fbdev_mmap,
@@ -200,7 +200,7 @@ create_fb_device(int minor,
 
     *type = VFS_CHAR_DEV;
     nfo->fops = &static_ops_fb;
-    nfo->spec_flags = VFS_SPFL_NO_USER_COPY | VFS_SPFL_MMAP_SUPPORTED;
+    nfo->spec_flags = VFS_SPFL_MMAP_SUPPORTED;
     return 0;
 }
 
