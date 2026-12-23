@@ -623,6 +623,9 @@ vfs_chown_impl(struct mnt_fs *fs,
                int group,
                bool reslink)
 {
+    if (!p->fs_path.inode)
+        return -ENOENT;
+
     return (owner == 0 && group == 0) ? 0 : -EPERM;
 }
 
