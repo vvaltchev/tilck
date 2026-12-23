@@ -12,7 +12,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
   by the owner's decision. `exp-work` is the owner's name for the unstable
   branch: the work goes on there, and is merged again when he says so.
-- `docs/plans/storage-stack-review.html` (draft 22): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 23): the owner's document.
   Findings, proposals P1 to P11, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -103,17 +103,24 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   with option A: one commit that creates the init worker first and makes
   the self-enqueue check of `wth_enqueue_on()` only when the enqueue fails.
   Tested by its selftests only: see `docs/plans/TODO.md`.
-- 90 defects found, 56 fixed, 34 open.
+- 91 defects found, 56 fixed, 35 open.
 
 ## What is waiting for the owner
 
-1. What to do with the 34 open defects (the owner's order of work, said on
+1. D-91: the riscv64 job `gcc_12_4 (gcc_nocow)` of CI panicked once, at
+   `ba422298f`, after all its tests had passed: a page of the RAM disk
+   reached a ref-count of 0. Most likely a lost update of the count (plain
+   `++`/`--`, and `execve()` maps a program's pages with preemption
+   enabled); not reproduced, older than this work. Not fixed and not
+   re-run: the owner decides. The log and the agent's analysis are
+   summarized in the plan's log.
+2. What to do with the 35 open defects (the owner's order of work, said on
    2026-12-22: defects before any new architecture). The ones that matter
    most now: D-86 (removing a running program stops the kernel), D-70 and
    D-71 (a fork that fails later than D-69 covers; both reproduced).
-2. The decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of
+3. The decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of
    D-48), Q15 (D-78: when a wake-up preempts a running worker thread).
-3. The design discussion, next topic P2 (the shared open-file object), then
+4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 
 ## Known gaps

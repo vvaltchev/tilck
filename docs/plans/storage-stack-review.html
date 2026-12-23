@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 22 for discussion &middot; 2026-12-23 &middot; branch
+Draft 23 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -366,7 +366,7 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>Fifty-six of the ninety <a href="#defects">defects</a>
+    <li>Fifty-six of the ninety-one <a href="#defects">defects</a>
         found, the handling of trailing slashes in paths among them, which
         now matches Linux in every case measured. The last round, by four
         agents in parallel, fixed thirteen of the fourteen local ones and
@@ -375,13 +375,15 @@ of 500&nbsp;Hz that they were meant to have:
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty-four <a href="#defects">open defects</a>. Most were met
+    <li>Thirty-five <a href="#defects">open defects</a>. Most were met
         by the agents while they fixed others
         (<span class="id">D-60</span> to <span class="id">D-90</span>), and
         nearly all are local. Two stand out: removing a program that is
         running stops the kernel (<span class="id">D-86</span>), and so does
         truncating a mapped file after a <code>fork()</code> that failed
-        (<span class="id">D-70</span>).</li>
+        (<span class="id">D-70</span>). The newest came from CI: a kernel
+        panic on riscv64, seen once, that looks like a lost update of a
+        page's ref-count (<span class="id">D-91</span>).</li>
     <li>Three decisions that defects wait for:
         <span class="id">Q13</span> (<span class="id">D-19</span>,
         <span class="id">D-66</span>),
@@ -513,8 +515,8 @@ stopped after its first step (<a href="#p10">P10</a>).
 
 <h3>Defects</h3>
 <p>
-The review and the work that followed it turned up ninety defects.
-Fifty-six are fixed. The thirty-four that are open are listed in
+The review and the work that followed it turned up ninety-one defects.
+Fifty-six are fixed. The thirty-five that are open are listed in
 <a href="#defects">section 8</a>: three wait for the structural work
 (<span class="id">D-1</span>, <span class="id">D-8</span>,
 <span class="id">D-87</span>), five need a decision from you
@@ -525,9 +527,9 @@ Fifty-six are fixed. The thirty-four that are open are listed in
 handler of a mapped ramfs file, which panics when memory runs out
 (<span class="id">D-33</span>), three wait for the inode as the backing
 object of a mapping (<span class="id">D-41</span>,
-<span class="id">D-83</span>, <span class="id">D-86</span>), and twenty-two
-are local: found while fixing the others, about half of them only read in
-the code, none fixed yet.
+<span class="id">D-83</span>, <span class="id">D-86</span>), and twenty-three
+are local: found while fixing the others or in a CI run, about half of them
+only read in the code, none fixed yet.
 </p>
 
 <!-- ====================================================================== -->
@@ -1111,8 +1113,8 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Ninety defects were found; fifty-six are fixed. Of the thirty-four
-open ones, twenty-two are local and need no decision, and twelve wait for
+Ninety-one defects were found; fifty-six are fixed. Of the thirty-five
+open ones, twenty-three are local and need no decision, and twelve wait for
 a proposal or for you.
 </p>
 <ul>
@@ -1133,7 +1135,9 @@ a proposal or for you.
         inode and its pages while they are in use, and the kernel panics
         (<span class="id">D-86</span>); after a <code>fork()</code> that
         fails while duplicating the mappings, truncating the mapped file
-        panics (<span class="id">D-70</span>);
+        panics (<span class="id">D-70</span>); a page of the RAM disk lost a
+        reference in one CI run on riscv64, most likely to a race on its
+        count (<span class="id">D-91</span>);
         <span class="id">D-33</span> is a kernel panic when memory runs out
         in the fault of a mapped ramfs file (<a href="#p11">P11</a>).</li>
     <li><b>Waiting for you:</b> <span class="id">D-19</span> and
@@ -1144,7 +1148,7 @@ a proposal or for you.
 </ul>
 
 <details class="sec">
-<summary>The thirty-four open defects, and the list of fixed ones</summary>
+<summary>The thirty-five open defects, and the list of fixed ones</summary>
 <details class="done">
 <summary>The fifty-six that are fixed, and where</summary>
 <ul>
@@ -1573,6 +1577,11 @@ did not confirm it myself.
     <td><code>AcpiOsWaitEventsComplete()</code> waits on the debugger's worker, which does not exist without the ACPI debugger: a null pointer if it is ever called. Nothing calls it today.</td>
     <td><code>modules/acpi/osl_tasks.c</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-91</td>
+    <td>A page of the RAM disk lost a reference: when the last process that mapped it exited, its count reached 0 and the kernel tried to free it (<code>kfree: Heap not found for block</code>). Seen once, in CI on riscv64 (<code>gcc_nocow</code>, gcc 12.4), after all the tests had passed. The likely cause is a lost update: the count of a page is changed with a plain <code>++</code> or <code>--</code>, three instructions or more on riscv64, and <code>execve()</code> maps the pages of a program with preemption enabled, so another task that maps or unmaps the same page in between has its change overwritten. The code is older than this work. Whether i386 is exposed is not known.</td>
+    <td><code>pf_ref_count_inc()</code>, <code>pf_ref_count_dec()</code>, <code>fat_mmap()</code></td>
+    <td><span class="pill muted">reported</span>, seen once in CI; the cause is inferred</td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -3263,7 +3272,7 @@ defects of phase 0.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work: the local ones
-        of <span class="id">D-60</span> to <span class="id">D-90</span>,
+        of <span class="id">D-60</span> to <span class="id">D-91</span>,
         and the five that wait for <span class="id">Q13</span> to
         <span class="id">Q15</span>.
         (<span class="id">D-43</span> to <span class="id">D-57</span> are

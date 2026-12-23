@@ -673,6 +673,27 @@ run time; fbdoom itself.
     No ACPI event was raised: that end-to-end test is the first entry of
     the new `docs/plans/TODO.md`, with the recipe that the agent used by
     hand on the first form of the fix.
+  - CI at `ba422298f` (D-77 and the documents): i386 9 of 9 (run
+    51432984721; `interactive` and `coverage` with no retry), x86_64 1 of 1
+    (51432993291), riscv64 14 of 15 (51432989293). The job that failed is
+    `gcc_12_4 (gcc_nocow)`: all the tests passed (155 of 155 shell
+    commands), then the kernel panicked when the shell exited, `kfree: Heap
+    not found for block: 0x0000002002423000`, from `pdir_destroy()` in
+    `terminate_process()`. Recorded as D-91. What the agent that read the
+    log verified, and the architect checked in the code: the block is a
+    page of the RAM disk, which never goes back to the allocator as its
+    count starts at 1 (`fat_ramdisk_prepare_for_mmap()`); the count is
+    changed with a plain `++` or `--`, several instructions on riscv64; and
+    `execve()` reaches `map_page_int()` through `fat_mmap()` with
+    preemption enabled. What is inferred: a task preempted between the load
+    and the store of the count overwrote the change of another task, and
+    one reference was lost. Not reproduced. That code is the same on the
+    master of before this work, so D-77's commit is at most a change of
+    timing: the same job passed at the four heads before it, as did the
+    gcc 13.3 one here. The job was not re-run, as a green run would show
+    nothing.
+  - CI on `master` at `0661de8c0`, started by the push of the merge: green,
+    25 of 25 jobs (runs 51431500684, 51431500577, 51431500501).
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while
