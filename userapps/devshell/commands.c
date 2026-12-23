@@ -39,9 +39,34 @@ static int get_cmds_count(void)
     return value;
 }
 
+/*
+ * Takes the next test name from the arguments, or returns NULL. An argument is
+ * a name or a list of names separated by commas: the test runner passes all of
+ * its names in one, as the arguments of a program are a few dozens at most on
+ * Tilck (USERAPP_MAX_ARGS_COUNT).
+ */
+static const char *next_test_name(int *argc, char ***argv)
+{
+    const char *name;
+
+    if (!*argc)
+        return NULL;
+
+    name = strsep(*argv, ",");
+
+    if (!**argv) {
+        /* It was the last name in this argument */
+        (*argc)--;
+        (*argv)++;
+    }
+
+    return name;
+}
+
 int cmd_selftest(int argc, char **argv)
 {
-    const char *failed_names[32];
+    const char *failed_names[128];
+    const char *name;
     int failed_count = 0;
     int rc;
     bool any_failure = false;
@@ -51,7 +76,7 @@ int cmd_selftest(int argc, char **argv)
         return 1;
     }
 
-    if (argc == 1) {
+    if (argc == 1 && !strchr(argv[0], ',')) {
 
         /*
          * Single-name case (incl. "runall"): defer to the kernel.
@@ -80,26 +105,26 @@ int cmd_selftest(int argc, char **argv)
      * them here so the runner's output stays regular regardless of
      * which path produced the test list.
      */
-    for (int i = 0; i < argc; i++) {
+    while ((name = next_test_name(&argc, &argv))) {
 
         printf(COLOR_YELLOW "[selftest]" RESET_ATTRS " "
-               STR_RUN "%s\n", argv[i]);
+               STR_RUN "%s\n", name);
         fflush(stdout);
 
         rc = sysenter_call3(TILCK_CMD_SYSCALL,
                             TILCK_CMD_RUN_SELFTEST,
-                            argv[i],
+                            name,
                             NULL);
 
         if (rc != 0) {
             printf(COLOR_YELLOW "[selftest]" RESET_ATTRS " "
-                   COLOR_RED STR_FAIL RESET_ATTRS "%s\n", argv[i]);
+                   COLOR_RED STR_FAIL RESET_ATTRS "%s\n", name);
             any_failure = true;
             if (failed_count < ARRAY_SIZE(failed_names))
-                failed_names[failed_count++] = argv[i];
+                failed_names[failed_count++] = name;
         } else {
             printf(COLOR_YELLOW "[selftest]" RESET_ATTRS " "
-                   COLOR_GREEN STR_PASS RESET_ATTRS "%s\n", argv[i]);
+                   COLOR_GREEN STR_PASS RESET_ATTRS "%s\n", name);
         }
 
         fflush(stdout);
@@ -272,6 +297,7 @@ int cmd_runall(int argc, char **argv)
     bool any_failure = false;
     int to_run = 0, passed = 0;
     const char *failed_names[128];
+    const char *name;
     int failed_count = 0;
 
     start_ms = get_monotonic_time_ms();
@@ -286,20 +312,20 @@ int cmd_runall(int argc, char **argv)
          * deliberately. Tests don't expect to see this list as their
          * own argv, so the run_child fork gets (0, NULL).
          */
-        for (int a = 0; a < argc; a++) {
+        while ((name = next_test_name(&argc, &argv))) {
 
             int i;
 
             for (i = 1; i < get_cmds_count(); i++)
-                if (!strcmp(cmds_table[i].name, argv[a]))
+                if (!strcmp(cmds_table[i].name, name))
                     break;
 
             if (i == get_cmds_count()) {
                 fprintf(stderr, COLOR_YELLOW PFX RESET_ATTRS
-                        "Unknown test '%s'\n", argv[a]);
+                        "Unknown test '%s'\n", name);
                 any_failure = true;
                 if (failed_count < ARRAY_SIZE(failed_names))
-                    failed_names[failed_count++] = argv[a];
+                    failed_names[failed_count++] = name;
                 continue;
             }
 

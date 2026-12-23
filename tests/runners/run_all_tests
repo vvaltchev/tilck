@@ -755,17 +755,19 @@ def compact_pack_tests(args):
     With -f, the inner runners would otherwise ignore the filter (they
     have no per-test loop of their own), so we resolve the regex here
     and hand the inner runner a packed list of test names instead. The
-    shellcmd inner runner becomes `runall N1 N2 ...` (cmd_runall picks
+    shellcmd inner runner becomes `runall N1,N2,...` (cmd_runall picks
     only the listed names) and the selftest inner runner becomes
-    `N1 N2 ...` (cmd_selftest loops through them, one sysenter each).
-    The unit inner runner likewise becomes `N1 N2 ...` and runs them
-    all in a single gtests process (one combined --gtest_filter).
+    `N1,N2,...` (cmd_selftest loops through them, one sysenter each).
+    The list is a single argument because a program on Tilck can have
+    only 32 of them (USERAPP_MAX_ARGS_COUNT). The unit inner runner
+    likewise becomes `N1 N2 ...` and runs them all in a single gtests
+    process (one combined --gtest_filter).
 
-    Capped at COMPACT_FILTER_MAX matches per type to keep argv inside
-    the in-VM runners' modest buffer sizes; if you actually need to
-    blast through more than that, drop -f and run the full compact
-    pass instead. The unit runner is exempt from the cap (a single
-    host process handles any number of names).
+    Capped at COMPACT_FILTER_MAX matches per type to keep the command
+    typed in the VM well inside the longest line that its shell takes
+    (1 KB); if you actually need to blast through more than that, drop
+    -f and run the full compact pass instead. The unit runner is exempt
+    from the cap (a single host process handles any number of names).
     """
 
     has_filter = args.filter != '.*'
@@ -820,7 +822,7 @@ def compact_pack_tests(args):
             continue
 
         # The unit runner consumes all packed names in a single gtests
-        # process, so the argv-buffer cap that protects the in-VM runners
+        # process, so the cap that keeps the command typed in the VM short
         # does not apply to it.
         if tt != 'unit' and len(matches) > COMPACT_FILTER_MAX:
             raw_print(
@@ -830,7 +832,8 @@ def compact_pack_tests(args):
             )
             sys.exit(Fail.no_tests_matching.value)
 
-        names_str = ' '.join(m[0] for m in matches)
+        names_sep = ' ' if tt == 'unit' else ','
+        names_str = names_sep.join(m[0] for m in matches)
         # Sum of per-test timeouts + a generous boot/teardown margin.
         packed_timeout = sum(m[1] for m in matches) + 30
 
