@@ -72,25 +72,28 @@ struct slash1_cell {
     const char *after;
 };
 
-/* Cells of the table where Tilck does not give Linux's result yet */
+/*
+ * Cells where Tilck does not give Linux's result, for reasons other than the
+ * slashes: they are checked only on Linux.
+ */
 static const struct slash1_cell slash1_not_on_tilck[] =
 {
-    { T_OPEN_C,    "x",  "//"  },
+    /* O_CREAT through a dangling symlink adds a second entry named "sx" */
     { T_OPEN_C,    "sx", ""    },
-    { T_OPEN_C,    "sx", "//"  },
-    { T_OPEN_CX,   "x",  "//"  },
     { T_OPEN_CX,   "sx", ""    },
-    { T_OPEN_CX,   "sx", "//"  },
-    { T_LINK_NEW,  "f",  "/"   },
-    { T_LINK_NEW,  "f",  "//"  },
-    { T_LINK_NEW,  "sf", "/"   },
-    { T_LINK_NEW,  "sf", "//"  },
-    { T_SYMLINK,   "f",  "/"   },
-    { T_SYMLINK,   "f",  "//"  },
-    { T_SYMLINK,   "sf", "/"   },
-    { T_SYMLINK,   "sf", "//"  },
-    { T_REN_NEW_F, "x",  "//"  },
-    { T_REN_NEW_F, "sx", "//"  },
+
+    /* Tilck makes no hard link to a symlink: EPERM */
+    { T_LINK_OLD,  "sf", ""    },
+    { T_LINK_OLD,  "sd", ""    },
+    { T_LINK_OLD,  "sx", ""    },
+
+    /*
+     * After locking, link() looks up the old path's last name again, which
+     * finds the symlink, not the directory the slash had it lead to: ENOENT,
+     * where Linux fails with EPERM, as for any directory.
+     */
+    { T_LINK_OLD,  "sd", "/"   },
+    { T_LINK_OLD,  "sd", "//"  },
 };
 
 static const struct slash1_case slash1_cases[] =
@@ -109,49 +112,71 @@ static const struct slash1_case slash1_cases[] =
     { T_OPEN_W,    "sd",  { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
     { T_OPEN_W,    "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_OPEN_C,    "x",   { 0,       EISDIR,  EISDIR,  ENOENT  } },
+    { T_OPEN_C,    "f",   { 0,       EISDIR,  EISDIR,  ENOTDIR } },
     { T_OPEN_C,    "d",   { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
+    { T_OPEN_C,    "sf",  { 0,       EISDIR,  EISDIR,  ENOTDIR } },
     { T_OPEN_C,    "sd",  { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
     { T_OPEN_C,    "sx",  { 0,       EISDIR,  EISDIR,  ENOENT  } },
     { T_OPEN_CX,   "x",   { 0,       EISDIR,  EISDIR,  ENOENT  } },
+    { T_OPEN_CX,   "f",   { EEXIST,  EISDIR,  EISDIR,  ENOTDIR } },
     { T_OPEN_CX,   "d",   { EEXIST,  EISDIR,  EISDIR,  EEXIST  } },
+    { T_OPEN_CX,   "sf",  { EEXIST,  EISDIR,  EISDIR,  ENOTDIR } },
     { T_OPEN_CX,   "sd",  { EEXIST,  EISDIR,  EISDIR,  EEXIST  } },
     { T_OPEN_CX,   "sx",  { EEXIST,  EISDIR,  EISDIR,  ENOENT  } },
+    { T_MKDIR,     "x",   { 0,       0,       0,       ENOENT  } },
+    { T_MKDIR,     "f",   { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_MKDIR,     "d",   { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
+    { T_MKDIR,     "sf",  { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_MKDIR,     "sd",  { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
+    { T_MKDIR,     "sx",  { EEXIST,  EEXIST,  EEXIST,  ENOENT  } },
     { T_RMDIR,     "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_RMDIR,     "f",   { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_RMDIR,     "d",   { 0,       0,       0,       EINVAL  } },
     { T_RMDIR,     "sf",  { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_RMDIR,     "sd",  { ENOTDIR, ENOTDIR, ENOTDIR, EINVAL  } },
+    { T_RMDIR,     "sx",  { ENOTDIR, ENOTDIR, ENOTDIR, ENOENT  } },
     { T_UNLINK,    "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_UNLINK,    "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_UNLINK,    "d",   { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
     { T_UNLINK,    "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_UNLINK,    "sd",  { 0,       ENOTDIR, ENOTDIR, EISDIR  } },
+    { T_UNLINK,    "sx",  { 0,       ENOTDIR, ENOTDIR, ENOENT  } },
     { T_LINK_OLD,  "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_LINK_OLD,  "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_LINK_OLD,  "d",   { EPERM,   EPERM,   EPERM,   EPERM   } },
+    { T_LINK_OLD,  "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_LINK_OLD,  "sd",  { 0,       EPERM,   EPERM,   EPERM   } },
+    { T_LINK_OLD,  "sx",  { 0,       ENOENT,  ENOENT,  ENOENT  } },
     { T_LINK_NEW,  "x",   { 0,       ENOENT,  ENOENT,  ENOENT  } },
     { T_LINK_NEW,  "f",   { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_LINK_NEW,  "d",   { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
     { T_LINK_NEW,  "sf",  { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_LINK_NEW,  "sd",  { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
+    { T_LINK_NEW,  "sx",  { EEXIST,  EEXIST,  EEXIST,  ENOENT  } },
     { T_SYMLINK,   "x",   { 0,       ENOENT,  ENOENT,  ENOENT  } },
     { T_SYMLINK,   "f",   { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_SYMLINK,   "d",   { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
     { T_SYMLINK,   "sf",  { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_SYMLINK,   "sd",  { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
+    { T_SYMLINK,   "sx",  { EEXIST,  EEXIST,  EEXIST,  ENOENT  } },
     { T_REN_OLD,   "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_REN_OLD,   "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_REN_OLD,   "d",   { 0,       0,       0,       EBUSY   } },
     { T_REN_OLD,   "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_REN_OLD,   "sd",  { 0,       ENOTDIR, ENOTDIR, EBUSY   } },
+    { T_REN_OLD,   "sx",  { 0,       ENOTDIR, ENOTDIR, ENOENT  } },
     { T_REN_NEW_F, "x",   { 0,       ENOTDIR, ENOTDIR, ENOENT  } },
     { T_REN_NEW_F, "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_REN_NEW_F, "d",   { EISDIR,  ENOTDIR, ENOTDIR, EBUSY   } },
     { T_REN_NEW_F, "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_REN_NEW_F, "sd",  { 0,       ENOTDIR, ENOTDIR, EBUSY   } },
     { T_REN_NEW_F, "sx",  { 0,       ENOTDIR, ENOTDIR, ENOENT  } },
+    { T_REN_NEW_D, "x",   { 0,       0,       0,       ENOENT  } },
     { T_REN_NEW_D, "f",   { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_REN_NEW_D, "d",   { 0,       0,       0,       EBUSY   } },
     { T_REN_NEW_D, "sf",  { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_REN_NEW_D, "sd",  { ENOTDIR, ENOTDIR, ENOTDIR, EBUSY   } },
+    { T_REN_NEW_D, "sx",  { ENOTDIR, ENOTDIR, ENOTDIR, ENOENT  } },
     { T_STAT,      "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_STAT,      "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_STAT,      "d",   { 0,       0,       0,       0       } },

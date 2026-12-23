@@ -107,7 +107,7 @@ int sys_chdir(const char *user_path)
 
     kmutex_lock(&pi->fslock);
     {
-        if ((rc = vfs_resolve(orig_path, &p, false, true)))
+        if ((rc = vfs_resolve(orig_path, &p, false, VFS_RES_FOLLOW)))
             goto out;
 
         if (!p.fs_path.inode) {

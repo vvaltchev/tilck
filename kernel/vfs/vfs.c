@@ -319,7 +319,7 @@ typedef int (*vfs_func_impl)(struct mnt_fs *,
 static ALWAYS_INLINE int
 __vfs_path_funcs_wrapper(const char *path,
                          bool exlock,
-                         bool res_last_sl,
+                         int res_flags,
                          vfs_func_impl func,
                          ulong a1, ulong a2, ulong a3)
 {
@@ -328,7 +328,7 @@ __vfs_path_funcs_wrapper(const char *path,
 
     NO_TEST_ASSERT(is_preemption_enabled());
 
-    if ((rc = vfs_resolve(path, &p, exlock, res_last_sl)) < 0)
+    if ((rc = vfs_resolve(path, &p, exlock, res_flags)) < 0)
         return rc;
 
     ASSERT(p.fs != NULL);
@@ -339,10 +339,10 @@ __vfs_path_funcs_wrapper(const char *path,
     return rc;
 }
 
-#define vfs_path_funcs_wrapper(path, exlock, rsl, func, a1, a2, a3)   \
+#define vfs_path_funcs_wrapper(path, exlock, res, func, a1, a2, a3)   \
     __vfs_path_funcs_wrapper(path,                                    \
                              exlock,                                  \
-                             rsl,                                     \
+                             res,                                     \
                              (vfs_func_impl)(void *)func,             \
                              (ulong)a1, (ulong)a2, (ulong)a3)
 
@@ -389,10 +389,13 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
 
 int vfs_open(const char *path, fs_handle *out, int flags, mode_t mode)
 {
+    /* With O_CREAT, open() works on the entry with the name, as mkdir() does */
+    const int res = VFS_RES_FOLLOW | (flags & O_CREAT ? VFS_RES_ENTRY : 0);
+
     return vfs_path_funcs_wrapper(
         path,
         true,             /* exlock */
-        true,             /* res_last_sl */
+        res,
         &vfs_open_impl,
         out,
         flags,
@@ -418,7 +421,7 @@ int vfs_stat64(const char *path, struct k_stat64 *statbuf, bool res_last_sl)
     return vfs_path_funcs_wrapper(
         path,
         false,               /* exlock */
-        res_last_sl,         /* res_last_sl */
+        res_last_sl ? VFS_RES_FOLLOW : 0,
         &vfs_stat64_impl,
         statbuf,
         res_last_sl,
@@ -449,7 +452,7 @@ int vfs_mkdir(const char *path, mode_t mode)
     return vfs_path_funcs_wrapper(
         path,
         true,             /* exlock */
-        false,            /* res_last_sl */
+        VFS_RES_ENTRY,
         vfs_mkdir_impl,
         mode,
         0,
@@ -479,7 +482,7 @@ int vfs_rmdir(const char *path)
     return vfs_path_funcs_wrapper(
         path,
         true,             /* exlock */
-        false,            /* res_last_sl */
+        VFS_RES_ENTRY,
         vfs_rmdir_impl,
         0, 0, 0
     );
@@ -511,7 +514,7 @@ int vfs_unlink(const char *path)
     return vfs_path_funcs_wrapper(
         path,
         true,             /* exlock */
-        false,            /* res_last_sl */
+        VFS_RES_ENTRY,
         vfs_unlink_impl,
         0, 0, 0
     );
@@ -555,7 +558,7 @@ int vfs_truncate(const char *path, offt len)
     return vfs_path_funcs_wrapper(
         path,
         false,               /* exlock */
-        true,                /* res_last_sl */
+        VFS_RES_FOLLOW,
         vfs_truncate_impl,
         len,
         0, 0
@@ -587,7 +590,7 @@ int vfs_symlink(const char *target, const char *linkpath)
     return vfs_path_funcs_wrapper(
         linkpath,
         true,             /* exlock */
-        false,            /* res_last_sl */
+        VFS_RES_ENTRY,
         vfs_symlink_impl,
         target,
         0, 0
@@ -621,7 +624,7 @@ int vfs_readlink(const char *path, char *buf)
     return vfs_path_funcs_wrapper(
         path,
         false,               /* exlock */
-        false,               /* res_last_sl */
+        0,                   /* the symlink itself */
         vfs_readlink_impl,
         buf,
         0, 0
@@ -646,7 +649,7 @@ int vfs_chown(const char *path, int owner, int group, bool reslink)
     return vfs_path_funcs_wrapper(
         path,
         false,            /* exlock */
-        reslink,          /* res_last_sl */
+        reslink ? VFS_RES_FOLLOW : 0,
         vfs_chown_impl,
         owner,
         group,
@@ -674,7 +677,7 @@ int vfs_chmod(const char *path, mode_t mode)
     return vfs_path_funcs_wrapper(
         path,
         false,            /* exlock */
-        true,             /* res_last_sl */
+        VFS_RES_FOLLOW,
         vfs_chmod_impl,
         mode,
         0, 0
@@ -700,7 +703,7 @@ int vfs_utimens(const char *path, const struct k_timespec64 times[2])
     return vfs_path_funcs_wrapper(
         path,
         true,            /* exlock */
-        true,            /* res_last_sl */
+        VFS_RES_FOLLOW,
         vfs_utimens_impl,
         times,
         0, 0
@@ -750,6 +753,7 @@ typedef int (*vfs_func_xdev_err)(struct vfs_path *, struct vfs_path *);
 static int
 vfs_rename_or_link(const char *oldpath,
                    const char *newpath,
+                   int old_res,
                    func_2paths func,
                    vfs_func_xdev_err xdev_err)
 {
@@ -761,7 +765,7 @@ vfs_rename_or_link(const char *oldpath,
     NO_TEST_ASSERT(is_preemption_enabled());
 
     /* First, just resolve the old path using a shared lock */
-    if ((rc = vfs_resolve(oldpath, &oldp, false, false)) < 0)
+    if ((rc = vfs_resolve(oldpath, &oldp, false, old_res)) < 0)
         return rc;
 
     ASSERT(oldp.fs != NULL);
@@ -786,7 +790,7 @@ vfs_rename_or_link(const char *oldpath,
     vfs_smart_fs_unlock(fs, false);
 
     /* Now, resolve the new path grabbing an exclusive lock */
-    if ((rc = vfs_resolve(newpath, &newp, true, false)) < 0) {
+    if ((rc = vfs_resolve(newpath, &newp, true, VFS_RES_ENTRY)) < 0) {
 
         /*
          * Oops, something when wrong: release the oldpath's inodes and fs.
@@ -1014,6 +1018,7 @@ int vfs_rename(const char *oldpath, const char *newpath)
 {
     return vfs_rename_or_link(oldpath,
                               newpath,
+                              VFS_RES_ENTRY,
                               &vfs_rename_impl,
                               &vfs_rename_xdev_err);
 }
@@ -1022,6 +1027,7 @@ int vfs_link(const char *oldpath, const char *newpath)
 {
     return vfs_rename_or_link(oldpath,
                               newpath,
+                              0,              /* a symlink, not its target */
                               &vfs_link_impl,
                               NULL);
 }

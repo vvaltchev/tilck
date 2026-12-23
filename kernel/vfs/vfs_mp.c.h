@@ -79,7 +79,7 @@ int mp_add(struct mnt_fs *target_fs, const char *target_path)
      * host_fs's inode.
      */
 
-    if ((rc = vfs_resolve(target_path, &p, false, true)))
+    if ((rc = vfs_resolve(target_path, &p, false, VFS_RES_FOLLOW)))
         return rc;
 
     if (p.fs_path.type != VFS_DIR) {

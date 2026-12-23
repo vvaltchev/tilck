@@ -99,7 +99,7 @@ static void get_locked_retained_root(struct vfs_path *rp, bool exlock)
 }
 
 /* See the code below */
-static int __vfs_resolve(struct vfs_resolve_int_ctx *ctx, bool res_last_sl);
+static int __vfs_resolve(struct vfs_resolve_int_ctx *ctx, int res_flags);
 
 static int
 vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
@@ -132,7 +132,7 @@ vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
     if ((rc = vfs_resolve_stack_push(ctx, symlink, rp)) < 0)
         return rc;
 
-    rc = __vfs_resolve(ctx, true);
+    rc = __vfs_resolve(ctx, VFS_RES_FOLLOW);
 
     /* At the end, resolve() must use exactly 1 stack frame */
     ASSERT(ctx->ss == saved_ss + 1);
@@ -276,39 +276,65 @@ vfs_resolve_get_entry(struct vfs_resolve_int_ctx *ctx,
     return 0;
 }
 
+/* A component followed by more of the path must be an existing directory */
 static inline bool
-vfs_resolve_have_to_stop(const char *path, struct vfs_path *rp, int *rc)
+vfs_resolve_have_to_stop(struct vfs_path *rp, int *rc)
 {
     if (!rp->fs_path.inode) {
-
-        *rc = path[1]
-            ? -ENOENT /* the path does NOT end here: no such entity */
-            : 0;      /* the path just ends with a trailing slash */
-
+        *rc = -ENOENT;
         return true;
     }
-
-    /* We've found an entity for this path component (pc) */
 
     if (rp->fs_path.type != VFS_DIR) {
-
-        /* A slash after it, at the end of the path or not: not a directory */
         *rc = -ENOTDIR;
-        return true;
-    }
-
-    if (!path[1]) {
-
-        /* The path ends here, with a trailing slash */
-        *rc = 0;
         return true;
     }
 
     return false;
 }
 
+/* Tells whether `s` is made only of slashes, as the end of "a/b//" is */
+static inline bool
+vfs_only_slashes(const char *s)
+{
+    while (*s == '/')
+        s++;
+
+    return !*s;
+}
+
+/*
+ * Resolves the last component of the path, which ends at `path`: at its end,
+ * or at the slashes after it. See VFS_RES_FOLLOW and VFS_RES_ENTRY.
+ */
 static int
-__vfs_resolve(struct vfs_resolve_int_ctx *ctx, bool res_last_sl)
+vfs_resolve_last(struct vfs_resolve_int_ctx *ctx,
+                 const char *path,
+                 struct vfs_path *np,
+                 int res_flags)
+{
+    const bool slash = *path == '/';
+    int rc;
+
+    if (slash && !(res_flags & VFS_RES_ENTRY)) {
+
+        /* A directory, as any other component followed by a slash */
+        rc = vfs_resolve_get_entry(ctx, path, np, true);
+
+        if (!rc && np->fs_path.inode && np->fs_path.type != VFS_DIR)
+            rc = -ENOTDIR;
+
+        return rc;
+    }
+
+    return vfs_resolve_get_entry(ctx,
+                                 path,
+                                 np,
+                                 !slash && (res_flags & VFS_RES_FOLLOW));
+}
+
+static int
+__vfs_resolve(struct vfs_resolve_int_ctx *ctx, int res_flags)
 {
     int rc = 0;
     const char *path = ctx->orig_paths[ctx->ss - 1];
@@ -327,19 +353,21 @@ __vfs_resolve(struct vfs_resolve_int_ctx *ctx, bool res_last_sl)
         if (*path != '/')
             continue;
 
+        /* Only slashes from here on: they follow the last component */
+        if (vfs_only_slashes(path))
+            break;
+
         if ((rc = vfs_resolve_get_entry(ctx, path, &np, true)))
             return rc;
 
-        if (vfs_resolve_have_to_stop(path, &np, &rc))
+        if (vfs_resolve_have_to_stop(&np, &rc))
             break;
 
         vfs_resolve_stack_replace_top(ctx, path + 1, &np);
     }
 
-    if (*path == 0) {
-        /* path ended without '/': we have to resolve the last component now */
-        rc = vfs_resolve_get_entry(ctx, path, &np, res_last_sl);
-    }
+    if (!rc)
+        rc = vfs_resolve_last(ctx, path, &np, res_flags);
 
     vfs_resolve_stack_replace_top(ctx, np.last_comp, &np);
     return rc;
@@ -364,8 +392,8 @@ get_locked_retained_cwd(struct vfs_path *rp, bool exlock)
 
 /*
  * Resolves the path, locking the last struct mnt_fs with an exclusive or a
- * shared lock depending on `exlock`. The last component of the path, if a
- * symlink, is resolved only with `res_last_sl` is true.
+ * shared lock depending on `exlock`. See VFS_RES_FOLLOW and VFS_RES_ENTRY for
+ * `res_flags`, which tell how the last component of the path is resolved.
  *
  * NOTE: when the function succeedes (-> return 0), the struct mnt_fs is
  * returned as `rp->fs` RETAINED and LOCKED. The caller is supposed to first
@@ -376,7 +404,7 @@ int
 vfs_resolve(const char *path,
             struct vfs_path *rp,
             bool exlock,
-            bool res_last_sl)
+            int res_flags)
 {
     int rc;
 
@@ -406,7 +434,7 @@ vfs_resolve(const char *path,
     rc = vfs_resolve_stack_push(ctx, path, rp);
     ASSERT(rc == 0);
 
-    rc = __vfs_resolve(ctx, res_last_sl);
+    rc = __vfs_resolve(ctx, res_flags);
 
     /* At the end, resolve() must use exactly 1 stack frame */
     ASSERT(ctx->ss == 1);
@@ -417,28 +445,7 @@ vfs_resolve(const char *path,
     if (rp->fs_path.inode)
         vfs_release_inode_at(rp);
 
-    if (rc == 0) {
-
-        /*
-         * Resolve succeeded. Handle corner cases like 'a/b/cd//'.
-         * The last_comp must be 'cd//' instead of '/', as returned by
-         * __vfs_resolve(): go back over the trailing slashes, then over the
-         * name itself.
-         */
-        if (*rp->last_comp == '/') {
-
-            const char *lc = rp->last_comp;
-
-            while (lc > path && lc[-1] == '/')
-                lc--;
-
-            while (lc > path && lc[-1] != '/')
-                lc--;
-
-            rp->last_comp = lc;
-        }
-
-    } else {
+    if (rc) {
 
         /* resolve failed: release the lock and the fs */
         vfs_smart_fs_unlock(rp->fs, exlock);

@@ -333,6 +333,18 @@ void vfs_sync(void);
 /* ------------ Current mount point interface ------------- */
 
 /*
+ * How vfs_resolve() treats the last component of a path. A symlink there is
+ * followed with VFS_RES_FOLLOW. Slashes after it, as in "a/b/", mean that it
+ * names a directory: it is then followed, and must be one, as any other
+ * component followed by a slash. With VFS_RES_ENTRY, for an operation that
+ * creates, removes or renames the entry with that name, the slashes do not
+ * change which entry that is: the operation gives them their meaning itself
+ * (see vfs_last_comp_has_slash()).
+ */
+#define VFS_RES_FOLLOW                                (1 << 0)
+#define VFS_RES_ENTRY                                 (1 << 1)
+
+/*
  * Resolves `path` and returns in `rp` the corresponding VFS path with the
  * struct mnt_fs retained and locked, in case of success (return 0).
  *
@@ -343,7 +355,7 @@ int
 vfs_resolve(const char *path,
             struct vfs_path *rp,
             bool exlock,
-            bool res_last_sl);
+            int res_flags);
 
 int mp_init(struct mnt_fs *root_fs);
 int mp_add(struct mnt_fs *fs, const char *target_path);
