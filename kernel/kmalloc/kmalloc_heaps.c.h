@@ -472,3 +472,27 @@ debug_kmalloc_get_stats(struct debug_kmalloc_stats *stats)
             KRN_KMALLOC_HEAVY_STATS ? alloc_arr_used : 0,
     };
 }
+
+size_t
+debug_kmalloc_get_used_mem(void)
+{
+    struct small_heap_node *pos;
+    size_t used = 0;
+
+    disable_preemption();
+    {
+        for (int i = 0; i < used_heaps; i++)
+            used += heaps[i]->mem_allocated;
+
+        list_for_each_ro(pos, &small_heaps_list, node) {
+
+            /* What the small heap takes from the main ones */
+            used -= SMALL_HEAP_SIZE + SMALL_HEAP_NODE_ALLOC_SZ;
+
+            /* What it has given to its users */
+            used += pos->heap.mem_allocated - SMALL_HEAP_MD_SIZE;
+        }
+    }
+    enable_preemption();
+    return used;
+}

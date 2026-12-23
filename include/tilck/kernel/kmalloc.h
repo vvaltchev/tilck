@@ -101,10 +101,12 @@ kmalloc_destroy_accelerator(struct kmalloc_acc *a);
 
 /*
  * Test hooks (selftests): arm the next page-sized kmalloc to fail once, or the
- * one that comes after `count` of them.
+ * one that comes after `count` of them. The last one does it for the kmallocs
+ * of at least `min_size` bytes.
  */
 void debug_kmalloc_inject_fail_next(void);
 void debug_kmalloc_inject_fail_after(u32 count);
+void debug_kmalloc_inject_fail(u32 count, size_t min_size);
 
 static inline void *
 kmalloc(size_t size)

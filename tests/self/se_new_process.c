@@ -1,0 +1,167 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+
+#include <tilck/common/basic_defs.h>
+#include <tilck/common/printk.h>
+#include <tilck/common/atomics.h>
+
+#include <tilck/kernel/debug_utils.h>
+#include <tilck/kernel/self_tests.h>
+#include <tilck/kernel/hal.h>
+#include <tilck/kernel/sched.h>
+#include <tilck/kernel/process.h>
+#include <tilck/kernel/process_int.h>
+#include <tilck/kernel/process_mm.h>
+#include <tilck/kernel/kmalloc.h>
+#include <tilck/kernel/kmalloc_debug.h>
+#include <tilck/kernel/fs/flock.h>
+
+/* What the parent has: a new process that fails to be created leaves it */
+struct parent_state {
+
+    struct mappings_info *mi;
+    u32 mappings;
+    int cwd_fs_refs;
+    size_t used_mem;
+};
+
+static void get_parent_state(struct process *pi, struct parent_state *s)
+{
+    struct user_mapping *um;
+
+    *s = (struct parent_state) {
+        .mi = pi->mi,
+        .cwd_fs_refs = get_ref_count(pi->cwd.fs),
+        .used_mem = debug_kmalloc_get_used_mem(),
+    };
+
+    VERIFY(pi->mi != NULL);
+
+    list_for_each_ro(um, &pi->mi->mappings, pi_node) {
+        VERIFY(um->pi == pi);
+        s->mappings++;
+    }
+}
+
+static void
+check_parent_state(struct process *pi, const struct parent_state *expected)
+{
+    struct parent_state s;
+
+    get_parent_state(pi, &s);
+    VERIFY(s.mi == expected->mi);
+    VERIFY(s.mappings == expected->mappings);
+    VERIFY(s.cwd_fs_refs == expected->cwd_fs_refs);
+    VERIFY(s.used_mem == expected->used_mem);
+}
+
+/* Destroys a process that never ran, leaving its page directory */
+static void destroy_new_process(struct task *ti)
+{
+    struct process *const pi = ti->pi;
+
+    if (pi->vforked)
+        vforked_child_transfer_dispose_mi(pi);
+    else if (pi->elf)
+        release_subsys_flock(pi->elf);
+
+    atomic_store(&ti->state, TASK_STATE_ZOMBIE);
+    free_common_task_allocs(ti);
+    free_task(ti);
+}
+
+/*
+ * Makes each allocation of allocate_new_process() fail in turn, until it
+ * succeeds. Returns the number of times it failed.
+ */
+static u32 new_process_fail_each_alloc(struct task *parent, pdir_t *pdir)
+{
+    struct process *const parent_pi = parent->pi;
+    struct parent_state state;
+    struct task *ti;
+    u32 count = 0;
+
+    get_parent_state(parent_pi, &state);
+
+    while (true) {
+
+        debug_kmalloc_inject_fail(count, 0 /* min_size */);
+
+        if ((ti = allocate_new_process(parent, create_new_pid(), pdir)))
+            break;
+
+        check_parent_state(parent_pi, &state);
+        count++;
+    }
+
+    /* The failure is still armed, for the first allocation from now on */
+    VERIFY(kmalloc(1) == NULL);
+
+    destroy_new_process(ti);
+    check_parent_state(parent_pi, &state);
+    return count;
+}
+
+/*
+ * The parent holds the lock on its executable, and so does each process that it
+ * fork()s. The count of its holders is not visible here, so the parent gets,
+ * for the time of the test, a lock on an inode that nobody else locks: if a
+ * process kept it, releasing it once at the end does not free its memory.
+ */
+static void run_with_own_elf_lock(struct task *parent, u32 *fork, u32 *vfork)
+{
+    struct process *const pi = parent->pi;
+    struct locked_file *const saved_elf = pi->elf;
+    const size_t used_mem = debug_kmalloc_get_used_mem();
+    int rc;
+
+    rc = acquire_subsys_flock(pi->cwd.fs,
+                              pi->cwd.fs_path.inode,
+                              SUBSYS_PROCMGNT,
+                              &pi->elf);
+    VERIFY(rc == 0);
+
+    /* Any page directory but the parent's: nothing looks into it */
+    *fork = new_process_fail_each_alloc(parent, get_kernel_pdir());
+
+    /* The parent's one: this is how a vfork()-ed process is told */
+    *vfork = new_process_fail_each_alloc(parent, pi->pdir);
+
+    release_subsys_flock(pi->elf);
+    pi->elf = saved_elf;
+    VERIFY(debug_kmalloc_get_used_mem() == used_mem);
+}
+
+/*
+ * A fork() or a vfork() that runs out of memory while it creates the process
+ * object, at any point, leaves the parent as it was and no memory allocated.
+ * The parent is the process that runs this test, which has to go on after it.
+ *
+ * With the interrupts disabled, as nothing else must allocate memory: neither
+ * take the failure meant for the new process, nor change the amount in use.
+ */
+void selftest_new_process_oom(void)
+{
+    struct task *const parent = se_get_user_task();
+    u32 fork, vfork;
+    ulong var;
+
+    if (!DEBUG_CHECKS) {
+        printk("new_process_oom: needs DEBUG_CHECKS=1 for kmalloc failures\n");
+        se_regular_end();
+        return;
+    }
+
+    disable_preemption();
+    disable_interrupts(&var);
+    {
+        run_with_own_elf_lock(parent, &fork, &vfork);
+    }
+    enable_interrupts(&var);
+    enable_preemption();
+
+    printk("fork(): %u failures\n", fork);
+    printk("vfork(): %u failures\n", vfork);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(new_process_oom, se_short, &selftest_new_process_oom)

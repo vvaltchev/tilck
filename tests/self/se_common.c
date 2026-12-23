@@ -52,6 +52,13 @@ bool se_is_stop_requested(void)
     return se_stop_requested;
 }
 
+/* The user task that runs the current self test, and waits for its end */
+struct task *se_get_user_task(void)
+{
+    ASSERT(se_user_task != NULL);
+    return se_user_task;
+}
+
 struct self_test *se_find(const char *name)
 {
     struct self_test *pos;

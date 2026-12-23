@@ -42,15 +42,24 @@ static const struct block_node s_new_node; // Just zeros.
  */
 static bool kmalloc_inject_fail_next;
 
-/* Page-sized allocations to let through before the one that fails */
+/* The allocations that count: the smaller ones never fail */
+static size_t kmalloc_inject_min_size;
+
+/* How many of them to let through before the one that fails */
 static u32 kmalloc_inject_skip_count;
 
-void debug_kmalloc_inject_fail_after(u32 count)
+void debug_kmalloc_inject_fail(u32 count, size_t min_size)
 {
     if (DEBUG_CHECKS) {
         kmalloc_inject_fail_next = true;
+        kmalloc_inject_min_size = min_size;
         kmalloc_inject_skip_count = count;
     }
+}
+
+void debug_kmalloc_inject_fail_after(u32 count)
+{
+    debug_kmalloc_inject_fail(count, PAGE_SIZE);
 }
 
 void debug_kmalloc_inject_fail_next(void)

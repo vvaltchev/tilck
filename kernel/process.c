@@ -225,6 +225,16 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     memcpy(ti, parent, sizeof(struct task));
     memcpy(pi, parent_pi, sizeof(struct process));
 
+    /*
+     * The pointers just copied are to objects of the parent. The ones that the
+     * error path below follows start over: from now on, each of them is either
+     * NULL or it points to something that belongs to the new process.
+     */
+    ti->pi = pi;
+    pi->mi = NULL;
+    pi->elf = NULL;
+    pi->cwd.fs = NULL;
+
     if (MOD_debugpanel) {
 
         if (UNLIKELY(!(pi->debug_cmdline = kzmalloc(PROCESS_CMDLINE_BUF_SIZE))))
@@ -243,7 +253,6 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     pi->pid = pid;
     pi->did_call_execve = false;
     pi->automatic_reaping = false;
-    pi->cwd.fs = NULL;
     pi->vforked = false;
 
     if (new_pdir != parent_pi->pdir) {
@@ -253,14 +262,15 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
                 goto oom_case;
         }
 
-        if (pi->elf)
-            retain_subsys_flock(pi->elf);
+        if (parent_pi->elf) {
+            retain_subsys_flock(parent_pi->elf);
+            pi->elf = parent_pi->elf;
+        }
 
     } else {
         pi->vforked = true;
     }
 
-    ti->pi = pi;
     ti->tid = pid;
     ti->is_main_thread = true;
     ti->timer_ready = false;
@@ -292,6 +302,17 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     init_process_lists(pi);
     list_add_tail(&parent_pi->children, &ti->siblings_node);
 
+    if (pi->vforked) {
+
+        /*
+         * Until it calls execve() or exits, a vforked process uses these two
+         * objects of its parent, without owning them: we can point to them only
+         * now that we cannot fail anymore.
+         */
+        pi->mi = parent_pi->mi;
+        pi->elf = parent_pi->elf;
+    }
+
     pi->proc_tty = parent_pi->proc_tty;
     fork_vruntime_handoff(ti);
     return ti;
@@ -311,7 +332,10 @@ oom_case:
             release_obj(pi->cwd.fs);
         }
 
-        process_free_mappings_info(ti->pi);
+        process_free_mappings_info(pi);
+
+        if (pi->elf)
+            release_subsys_flock(pi->elf);
 
         if (MOD_debugpanel && pi->debug_cmdline)
             kfree2(pi->debug_cmdline, PROCESS_CMDLINE_BUF_SIZE);

@@ -110,8 +110,10 @@ void *general_kmalloc(size_t *size, u32 flags)
     ASSERT(size != NULL);
     ASSERT(*size);
 
-    if (DEBUG_CHECKS && kmalloc_inject_fail_next && *size >= PAGE_SIZE) {
-
+    if (DEBUG_CHECKS                     &&
+        kmalloc_inject_fail_next         &&
+        *size >= kmalloc_inject_min_size)
+    {
         if (!kmalloc_inject_skip_count) {
             kmalloc_inject_fail_next = false;   /* one-shot test hook */
             return NULL;

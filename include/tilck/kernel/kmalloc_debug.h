@@ -44,6 +44,13 @@ debug_kmalloc_get_heap_info_by_ptr(struct kmalloc_heap *h,
 void
 debug_kmalloc_get_stats(struct debug_kmalloc_stats *stats);
 
+/*
+ * The memory that the callers of kmalloc() have, with each allocation rounded
+ * up to the size of its block. The creation of a small heap doesn't change it.
+ */
+size_t
+debug_kmalloc_get_used_mem(void);
+
 void
 debug_kmalloc_chunks_stats_start_read(struct debug_kmalloc_chunks_ctx *ctx);
 
