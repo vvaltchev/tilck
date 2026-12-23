@@ -99,8 +99,12 @@ kmalloc_accelerator_get_elem(struct kmalloc_acc *a);
 void
 kmalloc_destroy_accelerator(struct kmalloc_acc *a);
 
-/* Test hook (selftests): arm the next page-sized kmalloc to fail once. */
+/*
+ * Test hooks (selftests): arm the next page-sized kmalloc to fail once, or the
+ * one that comes after `count` of them.
+ */
 void debug_kmalloc_inject_fail_next(void);
+void debug_kmalloc_inject_fail_after(u32 count);
 
 static inline void *
 kmalloc(size_t size)

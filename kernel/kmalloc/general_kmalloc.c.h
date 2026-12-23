@@ -111,8 +111,13 @@ void *general_kmalloc(size_t *size, u32 flags)
     ASSERT(*size);
 
     if (DEBUG_CHECKS && kmalloc_inject_fail_next && *size >= PAGE_SIZE) {
-        kmalloc_inject_fail_next = false;   /* one-shot test hook */
-        return NULL;
+
+        if (!kmalloc_inject_skip_count) {
+            kmalloc_inject_fail_next = false;   /* one-shot test hook */
+            return NULL;
+        }
+
+        kmalloc_inject_skip_count--;
     }
 
     disable_preemption();

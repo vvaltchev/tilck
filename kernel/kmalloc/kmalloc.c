@@ -38,14 +38,24 @@ static const struct block_node s_new_node; // Just zeros.
  * out-of-memory recovery paths (e.g. a CoW fault that cannot allocate). The
  * storage, the setter's body and the check in general_kmalloc() are all gated
  * on the DEBUG_CHECKS 0/1 macro, so they dead-code-eliminate in release builds.
- * See selftest_cow_oom().
+ * See selftest_cow_oom() and selftest_pdir_clone_oom().
  */
 static bool kmalloc_inject_fail_next;
 
+/* Page-sized allocations to let through before the one that fails */
+static u32 kmalloc_inject_skip_count;
+
+void debug_kmalloc_inject_fail_after(u32 count)
+{
+    if (DEBUG_CHECKS) {
+        kmalloc_inject_fail_next = true;
+        kmalloc_inject_skip_count = count;
+    }
+}
+
 void debug_kmalloc_inject_fail_next(void)
 {
-    if (DEBUG_CHECKS)
-        kmalloc_inject_fail_next = true;
+    debug_kmalloc_inject_fail_after(0);
 }
 
 #define HALF(x) ((x) >> 1)

@@ -667,7 +667,7 @@ pdir_t *pdir_clone(pdir_t *pdir)
 
             for (; i > 0; i--) {
                 if (pdir->entries[i - 1].present)
-                    kfree_obj(pdir_get_page_table(pdir, i - 1), page_table_t);
+                    kfree_obj(pdir_get_page_table(new_pdir,i-1), page_table_t);
             }
 
             kfree_obj(new_pdir, pdir_t);
@@ -740,9 +740,14 @@ pdir_deep_clone(pdir_t *pdir)
 
     ASSERT(IS_PAGE_ALIGNED(new_pdir));
 
-    for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
+    /*
+     * Each user entry of the new pdir and of its page tables is empty until it
+     * points at something that belongs to the new pdir. This way, if we run out
+     * of memory, pdir_destroy() frees what we allocated and nothing else.
+     */
+    bzero(new_pdir, sizeof(pdir_t));
 
-        new_pdir->entries[i].raw = pdir->entries[i].raw;
+    for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
 
         /* User-space cannot use 4-MB pages */
         ASSERT(!pdir->entries[i].psize);
@@ -757,10 +762,13 @@ pdir_deep_clone(pdir_t *pdir)
             goto oom_exit;
 
         ASSERT(IS_PAGE_ALIGNED(new_pt));
+        bzero(new_pt, sizeof(page_table_t));
+
+        new_pdir->entries[i].raw = pdir->entries[i].raw;
+        new_pdir->entries[i].ptaddr =
+            SHR_BITS(LIN_VA_TO_PA(new_pt), PAGE_SHIFT, u32);
 
         for (u32 j = 0; j < 1024; j++) {
-
-            new_pt->pages[j].raw = orig_pt->pages[j].raw;
 
             if (!orig_pt->pages[j].present)
                 continue;
@@ -770,6 +778,7 @@ pdir_deep_clone(pdir_t *pdir)
 
             if (orig_pt->pages[j].avail & PAGE_SHARED) {
                 /* A shared page, as of a file mapping: the child maps it too */
+                new_pt->pages[j].raw = orig_pt->pages[j].raw;
                 pf_ref_count_inc(orig_page_paddr);
                 continue;
             }
@@ -788,12 +797,10 @@ pdir_deep_clone(pdir_t *pdir)
             pf_ref_count_inc(new_page_paddr);
 
             memcpy32(new_page, orig_page, PAGE_SIZE / 4);
+            new_pt->pages[j].raw = orig_pt->pages[j].raw;
             new_pt->pages[j].pageAddr =
                 SHR_BITS(new_page_paddr, PAGE_SHIFT, u32);
         }
-
-        new_pdir->entries[i].ptaddr =
-            SHR_BITS(LIN_VA_TO_PA(new_pt), PAGE_SHIFT, u32);
     }
 
     for (u32 i = BASE_VADDR_PD_IDX; i < 1024; i++) {

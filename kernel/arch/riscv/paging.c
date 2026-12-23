@@ -675,6 +675,12 @@ map_pages(pdir_t *pdir,
                       hw_pg_flags);
 }
 
+/*
+ * Each user entry of the new pdir and of its page tables, at every level, is
+ * empty until it points at something that belongs to the new pdir. This way,
+ * if we run out of memory, pdir_destroy() frees what we allocated and nothing
+ * else.
+ */
 static int
 pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
                u32 pd_idx, u32 level, bool deep)
@@ -711,6 +717,7 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
             } else if (e->raw & PAGE_SHARED) {
 
                 /* A shared page, as of a file mapping: the child maps it too */
+                new_pdir->entries[j].raw = e->raw;
                 pf_ref_count_inc(orig_paddr);
 
             } else {
@@ -732,6 +739,7 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
                 pf_ref_count_inc(new_page_paddr);
 
                 memcpy(new_page, orig_page, PAGE_SIZE);
+                new_pdir->entries[j].raw = e->raw;
                 new_pdir->entries[j].pfn = PFN(new_page_paddr);
             }
         }
@@ -760,8 +768,8 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
 
         ASSERT(IS_L0_PAGE_ALIGNED(new_pt));
 
+        new_pdir->entries[i].raw = old_pdir->entries[i].raw;
         new_pdir->entries[i].pfn = PFN(LIN_VA_TO_PA(new_pt));
-        memcpy(new_pt, old_pt, sizeof(page_table_t));
 
         level--;
         rc = pdir_clone_int(old_pt, new_pt, PTRS_PER_PT, level, deep);
@@ -782,7 +790,10 @@ pdir_t *pdir_clone(pdir_t *pdir)
         return NULL;
 
     ASSERT(IS_L0_PAGE_ALIGNED(new_pdir));
-    memcpy32(new_pdir, pdir, sizeof(pdir_t) / 4);
+
+    /* The kernel's entries: pdir_clone_int() sets the user ones */
+    for (u32 i = BASE_VADDR_PD_IDX; i < PTRS_PER_PT; i++)
+        new_pdir->entries[i].raw = pdir->entries[i].raw;
 
     if (pdir_clone_int(pdir, new_pdir, BASE_VADDR_PD_IDX,
                        RV_PAGE_LEVEL, false))
@@ -855,7 +866,10 @@ pdir_deep_clone(pdir_t *pdir)
         return NULL;
 
     ASSERT(IS_L0_PAGE_ALIGNED(new_pdir));
-    memcpy32(new_pdir, pdir, sizeof(pdir_t) / 4);
+
+    /* The kernel's entries: pdir_clone_int() sets the user ones */
+    for (u32 i = BASE_VADDR_PD_IDX; i < PTRS_PER_PT; i++)
+        new_pdir->entries[i].raw = pdir->entries[i].raw;
 
     if (pdir_clone_int(pdir, new_pdir, BASE_VADDR_PD_IDX,
                        RV_PAGE_LEVEL, true))
