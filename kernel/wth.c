@@ -99,29 +99,28 @@ wth_enqueue_on(struct worker_thread *t, void (*func)(void *), void *arg)
 
     disable_preemption();
 
-#if DEBUG_CHECKS
-
-    /*
-     * Trying to enqueue a job from the same job thread can cause a deadlock
-     * when the ringbuf is full if the caller waits in a loop for the enqueue to
-     * succeed: the runner function won't get the control back until it gets the
-     * control to execute a job and, clearly, this is a contradiction, leading
-     * to an endless loop. Exception: if we're running in IRQ that interrupted
-     * the current task, which might be the job runner we'd like to enqueue in,
-     * we have to allow the enqueue to happen. Simple example: a key press
-     * generates an IRQ #1 which interrupts the worker thread #1 and wants to
-     * enqueue a job there. We MUST allow that to happen.
-     */
-
-    if (get_curr_task() == t->task)
-        check_in_irq_handler();
-
-#endif
-
     success = safe_ringbuf_write_elem(&t->rb, &new_job, &was_empty);
 
     if (success && was_empty && t->waiting_for_jobs) {
         wth_wakeup(t);
+    }
+
+    if (DEBUG_CHECKS && !success) {
+
+        /*
+         * The queue is full. A job can enqueue another one on the worker that
+         * is running it: ACPICA does so, as the job running the method of a
+         * GPE enqueues the one that re-enables the GPE. But, when there's no
+         * room, a caller waiting in a loop for the enqueue to succeed would
+         * wait forever, because the worker continues to empty its queue only
+         * after the current job returns. Therefore, such an enqueue must not
+         * fail. Exception: if we're in an IRQ handler that interrupted the
+         * worker, we have to allow the failure. Simple example: a key press
+         * generates an IRQ #1 which interrupts the worker thread #1 and wants
+         * to enqueue a job there. That handler doesn't wait for the room.
+         */
+        if (get_curr_task() == t->task)
+            check_in_irq_handler();
     }
 
     enable_preemption();
@@ -329,13 +328,15 @@ wth_create_thread(const char *name, int priority, u16 queue_size)
     ASSERT(priority >= WTH_PRIO_HIGHEST && priority <= WTH_PRIO_LOWEST);
 
     /*
-     * Only the singleton init-time worker (the first to call this) may
-     * occupy WTH_PRIO_HIGHEST. Every later caller must pass a strictly
-     * lower priority (= numerically higher), so worker_threads[0] stays
-     * the init worker — the fast paths of wth_enqueue_anywhere() and
-     * wth_find_worker() rely on this.
+     * The first worker created must be the singleton init-time one, and
+     * only that one may occupy WTH_PRIO_HIGHEST. Every later caller must
+     * pass a strictly lower priority (= numerically higher), so
+     * worker_threads[0] is always the init worker — the fast paths of
+     * wth_enqueue_anywhere() and wth_find_worker() rely on this. If there
+     * are no workers yet and the priority is a lower one, the caller runs
+     * too early: before init_worker_threads(), see kmain().
      */
-    ASSERT(worker_threads_cnt == 0 || priority > WTH_PRIO_HIGHEST);
+    ASSERT((worker_threads_cnt == 0) == (priority == WTH_PRIO_HIGHEST));
 
     if (worker_threads_cnt >= ARRAY_SIZE(worker_threads))
         return NULL; /* too many worker threads */
@@ -395,6 +396,5 @@ init_wth_create_worker_or_die(int prio, u16 queue_size)
 
 void init_worker_threads(void)
 {
-    worker_threads_cnt = 0;
     init_wth_create_worker_or_die(WTH_PRIO_HIGHEST, WTH_MAX_PRIO_QUEUE_SIZE);
 }

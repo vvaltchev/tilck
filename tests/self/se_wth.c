@@ -255,3 +255,101 @@ void selftest_wth_perf(void)
 }
 
 REGISTER_SELF_TEST(wth_perf, se_short, &selftest_wth_perf)
+
+struct se_wth_all_ctx {
+    struct task *workers[WTH_MAX_THREADS];
+    int count;
+};
+
+static int get_worker_tasks_cb(void *obj, void *arg)
+{
+    struct task *ti = obj;
+    struct se_wth_all_ctx *ctx = arg;
+
+    if (is_worker_thread(ti)) {
+        VERIFY(ctx->count < ARRAY_SIZE(ctx->workers));
+        ctx->workers[ctx->count++] = ti;
+    }
+
+    return 0;
+}
+
+/* Wait up to 1 second for the jobs to bring `g_counter` to `value` */
+static bool wait_for_counter(u32 value)
+{
+    for (int i = 0; i < KRN_TIMER_HZ && atomic_load(&g_counter) != value; i++)
+        kernel_sleep(1);
+
+    return atomic_load(&g_counter) == value;
+}
+
+static void test_wth_all_func(void *arg)
+{
+    VERIFY(get_curr_task() == arg);
+    atomic_fetch_add(&g_counter, 1);
+}
+
+/*
+ * Check that each worker thread in the system, no matter who created it and
+ * when, runs the jobs enqueued on it. The workers are found among the tasks,
+ * and not in the array that the scheduler looks at: a worker missing there
+ * would never run.
+ */
+void selftest_wth_all(void)
+{
+    static struct se_wth_all_ctx ctx;
+
+    ctx.count = 0;
+    disable_preemption();
+    {
+        iterate_over_tasks(&get_worker_tasks_cb, &ctx);
+    }
+    enable_preemption();
+    VERIFY(ctx.count > 0);
+
+    for (int i = 0; i < ctx.count; i++) {
+
+        struct task *const ti = ctx.workers[i];
+        struct worker_thread *const wth = ti->worker_thread;
+        const char *const name = wth_get_name(wth);
+
+        printk("[se_wth] worker '%s', prio: %d, tid: %d\n",
+               name ? name : "generic", wth_get_priority(wth), ti->tid);
+
+        atomic_store(&g_counter, 0);
+        VERIFY(wth_enqueue_on(wth, &test_wth_all_func, ti));
+
+        if (!wait_for_counter(1))
+            panic("[se_wth] the worker didn't run its job in 1 second");
+    }
+
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(wth_all, se_short, &selftest_wth_all)
+
+static void test_wth_self_func(void *arg)
+{
+    struct worker_thread *wth = arg;
+
+    VERIFY(get_curr_task() == wth_get_task(wth));
+    VERIFY(wth_enqueue_on(wth, &test_wth_func, NULL));
+    atomic_fetch_add(&g_counter, 1);
+}
+
+/* Check that a job can enqueue another job on the worker that is running it */
+void selftest_wth_self(void)
+{
+    struct worker_thread *wth = wth_find_worker(WTH_PRIO_LOWEST);
+
+    atomic_store(&g_counter, 0);
+    VERIFY(wth_enqueue_on(wth, &test_wth_self_func, wth));
+
+    if (!wait_for_counter(2))
+        panic("[se_wth] jobs run: %u, expected: 2", atomic_load(&g_counter));
+
+    printk("[se_wth] both jobs run\n");
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(wth_self, se_short, &selftest_wth_self)

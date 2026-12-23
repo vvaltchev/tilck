@@ -380,6 +380,9 @@ kmain(u32 multiboot_magic, u32 mbi_addr)
     init_kmalloc();
     init_paging();
 
+    /* Before every function creating a worker, like acpi_mod_init_tables() */
+    init_worker_threads();
+
     setup_uefi_runtime_services();
     acpi_mod_init_tables();
 
@@ -388,7 +391,6 @@ kmain(u32 multiboot_magic, u32 mbi_addr)
     init_irq_handling();
     init_sched();
     init_syscall_interfaces();
-    init_worker_threads();
     init_timer();
     init_system_time();
     init_kernelfs();
