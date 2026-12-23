@@ -33,9 +33,19 @@ static ALWAYS_INLINE u32 __pf_ref_count_dec(u32 paddr)
     return --pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
 }
 
+/*
+ * Only the memory in the linear mapping, where kmalloc() works, has ref-counts.
+ * The memory of a device, like a framebuffer, has none: it is never allocated
+ * nor freed, and a user page of it is always a shared one.
+ */
+static ALWAYS_INLINE bool pf_has_ref_count(u32 paddr)
+{
+    return (paddr - MEM_LOW) < phys_mem_lim;
+}
+
 static ALWAYS_INLINE u32 pf_ref_count_inc(u32 paddr)
 {
-    if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
+    if (UNLIKELY(!pf_has_ref_count(paddr)))
         return 0;
 
     return __pf_ref_count_inc(paddr);
@@ -43,7 +53,7 @@ static ALWAYS_INLINE u32 pf_ref_count_inc(u32 paddr)
 
 static ALWAYS_INLINE u32 pf_ref_count_dec(u32 paddr)
 {
-    if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
+    if (UNLIKELY(!pf_has_ref_count(paddr)))
         return 0;
 
     return __pf_ref_count_dec(paddr);
@@ -51,7 +61,7 @@ static ALWAYS_INLINE u32 pf_ref_count_dec(u32 paddr)
 
 static ALWAYS_INLINE u32 pf_ref_count_get(u32 paddr)
 {
-    if (UNLIKELY((paddr - MEM_LOW) >= phys_mem_lim))
+    if (UNLIKELY(!pf_has_ref_count(paddr)))
         return 0;
 
     return pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];

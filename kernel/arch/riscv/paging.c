@@ -701,10 +701,13 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
 
             if (!deep) {
 
-                /* Sanity-check: a mapped page MUST have ref-count > 0 */
-                ASSERT(pf_ref_count_get(orig_paddr) > 0);
+                /* Sanity-check: if a mapped page has a ref-count, it's > 0 */
+                ASSERT(!pf_has_ref_count(orig_paddr) ||
+                       pf_ref_count_get(orig_paddr) > 0);
 
                 if (!(e->raw & PAGE_SHARED)) {
+
+                    ASSERT(pf_has_ref_count(orig_paddr));
 
                     if (e->wr)
                         e->raw |= PAGE_COW_ORIG_RW;
@@ -732,6 +735,7 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
                 const ulong orig_page_paddr =
                     (ulong)old_pdir->entries[j].pfn << PAGE_SHIFT;
 
+                ASSERT(pf_has_ref_count(orig_page_paddr));
                 void *const orig_page = PA_TO_LIN_VA(orig_page_paddr);
 
                 const u32 new_page_paddr = LIN_VA_TO_PA(new_page);
@@ -816,7 +820,8 @@ pdir_destroy_int(pdir_t *pdir, u32 pd_idx, u32 level)
 
             const ulong paddr = (ulong)pdir->entries[j].pfn << PAGE_SHIFT;
 
-            if (pf_ref_count_dec(paddr) == 0)
+            /* A page without a ref-count is memory of a device: not ours */
+            if (pf_has_ref_count(paddr) && pf_ref_count_dec(paddr) == 0)
                 kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
         }
 

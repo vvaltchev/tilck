@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/config_global.h>
+
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/utils.h>
@@ -179,5 +181,50 @@ void selftest_pdir_clone_oom(void)
 }
 
 REGISTER_SELF_TEST(pdir_clone_oom, se_short, &selftest_pdir_clone_oom)
+
+/*
+ * The memory of a device, like a framebuffer, has no ref-counts: the clone of a
+ * page directory maps its pages too, shared and writable, and the destruction
+ * of a page directory does not free them.
+ */
+void selftest_pdir_clone_dev(void)
+{
+    static const pdir_clone_func funcs[] = { &pdir_clone, &pdir_deep_clone };
+
+    /*
+     * The memory with ref-counts is the one of the linear mapping: this address
+     * is far past it, whatever is there. The test does not access it.
+     */
+    const ulong paddr = LIN_VA_TO_PA(LINEAR_MAPPING_END) + LINEAR_MAPPING_SIZE;
+    void *const va = TO_PTR(clone_test_areas[0].vaddr);
+    const u32 fl = PAGING_FL_RWUS | PAGING_FL_SHARED;
+    pdir_t *pdir, *new_pdir;
+    ulong pa;
+
+    pdir = pdir_clone(get_kernel_pdir());
+    VERIFY(pdir != NULL);
+    VERIFY(map_page(pdir, va, paddr, fl) == 0);
+
+    for (u32 i = 0; i < ARRAY_SIZE(funcs); i++) {
+
+        disable_preemption();
+        {
+            new_pdir = funcs[i](pdir);
+        }
+        enable_preemption();
+
+        VERIFY(new_pdir != NULL);
+        VERIFY(get_page_state(pdir, va) == PAGE_STATE_RW);
+        VERIFY(get_page_state(new_pdir, va) == PAGE_STATE_RW);
+        VERIFY(get_mapping2(new_pdir, va, &pa) == 0);
+        VERIFY(pa == paddr);
+        pdir_destroy(new_pdir);
+    }
+
+    pdir_destroy(pdir);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(pdir_clone_dev, se_short, &selftest_pdir_clone_dev)
 
 #endif /* defined(__i386__) || defined(__riscv) */
