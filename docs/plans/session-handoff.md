@@ -86,17 +86,11 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 
 ## What is waiting for the owner
 
-1. The `interactive` CI job is flaky, for two reasons on master, both
-   diagnosed and reproduced (details in the plan, under the CI run at
-   `21c9fa24d`). Three fixes were proposed and not made:
-   - `tui_term_setup()` (`userapps/common/tui_layout.c`) saves the terminal
-     settings only the first time it is called (a tested 9-line patch; dp
-     calls it again after the tracer returns and saves its own raw mode);
-   - the `dp` and `tracing` interactive tests wait for the shell prompt
-     after their final `q` (they type the next command while dp exits, and
-     dp's `tcsetattr(TCSAFLUSH)` discards it);
-   - `tests/runners/run_interactive_test` prints the last four screens when
-     a test fails (a 20-line patch).
+1. Nothing about the `interactive` CI job any more: its two causes of
+   flakiness are fixed (`27c7d3ca9`, `57e34dd51`, `6958c9dfd`; see the
+   plan). The owner's order of work, said on 2026-12-22: the fourteen local
+   defects next, then the design discussion; no new architecture while
+   known defects are pending.
 2. Fourteen local defects that need no decision: D-43 to D-57 without
    D-50. D-46 leaves two directory entries with one name; D-56 can leave a
    task stopped after `SIGCONT`.

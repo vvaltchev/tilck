@@ -554,7 +554,21 @@ run time; fbdoom itself.
     `tracing` tests type the next command while dp is exiting, whose
     `tcsetattr(TCSAFLUSH)` discards it (the same rate, 6 of 30 runs under
     KVM, before and after the path commits). The retry used to hide the
-    first. Fixes proposed to the owner, not made.
+    first.
+  - The `interactive` job fixed, at the owner's request (2026-12-22), in
+    three commits: `27c7d3ca9` the runner prints the last four screens on
+    a failure; `57e34dd51` `tui_term_setup()` saves the terminal's settings
+    only when none are saved (the helper owns them, so every caller is
+    covered); `6958c9dfd` the tests wait for the shell prompt, or for the
+    next program's screen, after a key that makes a program start or exit
+    (`wait_for_shell_prompt()`, `wait_for_text()` in the runner; eight
+    places in dp, tracing, fbtest and the vim tests). Under CI's conditions
+    and CI's test order: 0 of 30 runs passed on the first attempt before,
+    60 of 60 after, none needing the retry; under KVM, 40 of 40 in each of
+    three orders. Left alone: the runner takes the test order from the
+    directory listing, so it differs between machines (a sorted order is
+    the agent's recommendation); `Cannot start vim` is not retried in CI;
+    the retry allows two retries where its message says one.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while
