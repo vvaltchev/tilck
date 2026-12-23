@@ -78,11 +78,6 @@ struct slash1_cell {
  */
 static const struct slash1_cell slash1_not_on_tilck[] =
 {
-    /* Tilck makes no hard link to a symlink: EPERM */
-    { T_LINK_OLD,  "sf", ""    },
-    { T_LINK_OLD,  "sd", ""    },
-    { T_LINK_OLD,  "sx", ""    },
-
     /*
      * After locking, link() looks up the old path's last name again, which
      * finds the symlink, not the directory the slash had it lead to: ENOENT,

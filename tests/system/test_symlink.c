@@ -268,3 +268,111 @@ int cmd_symlink2(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+#define SL3_DIR "/tmp/symlink3"
+
+/* Checks that SL3_DIR/name is the symlink with that inode, target and nlink */
+static void
+symlink3_check(const char *name, ino_t ino, const char *target, int nlink)
+{
+    char path[64], buf[64];
+    struct stat st;
+    ssize_t len;
+    int rc;
+
+    snprintf(path, sizeof(path), SL3_DIR "/%s", name);
+    rc = lstat(path, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(S_ISLNK(st.st_mode));
+    DEVSHELL_CMD_ASSERT(st.st_ino == ino);
+    DEVSHELL_CMD_ASSERT(st.st_nlink == nlink);
+
+    len = readlink(path, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(len == strlen(target));
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, target, len));
+}
+
+static void
+symlink3_test(const char *target)
+{
+    struct stat st;
+    int rc;
+
+    printf("link() of a symlink to \"%s\"\n", target);
+    rc = symlink(target, SL3_DIR "/s1");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = lstat(SL3_DIR "/s1", &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = link(SL3_DIR "/s1", SL3_DIR "/s2");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = link(SL3_DIR "/s2", SL3_DIR "/d/s3");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    symlink3_check("s1", st.st_ino, target, 3);
+    symlink3_check("s2", st.st_ino, target, 3);
+    symlink3_check("d/s3", st.st_ino, target, 3);
+
+    /* The names are all the same: the first one can go before the others */
+    rc = unlink(SL3_DIR "/s1");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    symlink3_check("s2", st.st_ino, target, 2);
+    symlink3_check("d/s3", st.st_ino, target, 2);
+
+    /* Two names of one file: rename() does nothing */
+    rc = rename(SL3_DIR "/s2", SL3_DIR "/d/s3");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    symlink3_check("s2", st.st_ino, target, 2);
+
+    /* One of them replaced by another file */
+    rc = rename(SL3_DIR "/f2", SL3_DIR "/s2");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    symlink3_check("d/s3", st.st_ino, target, 1);
+
+    rc = rename(SL3_DIR "/s2", SL3_DIR "/f2");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = unlink(SL3_DIR "/d/s3");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * link() of a symlink makes another name for the symlink itself, whether its
+ * target is a file, a directory or nothing. It passes on Linux too.
+ */
+int cmd_symlink3(int argc, char **argv)
+{
+    int fd, rc;
+
+    rc = mkdir(SL3_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir(SL3_DIR "/d", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    fd = open(SL3_DIR "/f", O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    close(fd);
+
+    fd = open(SL3_DIR "/f2", O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    close(fd);
+
+    symlink3_test("f");
+    symlink3_test("d");
+    symlink3_test("nowhere");
+
+    rc = unlink(SL3_DIR "/f");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = unlink(SL3_DIR "/f2");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir(SL3_DIR "/d");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir(SL3_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}

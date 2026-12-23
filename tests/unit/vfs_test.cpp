@@ -9,6 +9,11 @@
 
 #include "vfs_test.h"
 
+extern "C" {
+    #include <tilck/kernel/kmalloc.h>
+    #include <tilck/kernel/kmalloc_debug.h>
+}
+
 using namespace std;
 using namespace testing;
 
@@ -268,6 +273,40 @@ TEST_F(vfs_ramfs, create_through_symlink_on_other_fs)
     ASSERT_EQ(vfs_stat64("/mnt/s", &st, false), -ENOENT);
     ASSERT_EQ(vfs_unlink("/mnt/new"), 0);
     ASSERT_EQ(vfs_unlink("/s"), 0);
+}
+
+static size_t kernel_heaps_used_mem()
+{
+    struct debug_kmalloc_heap_info hi;
+    size_t tot = 0;
+
+    for (int i = 0; i < KMALLOC_HEAPS_COUNT; i++) {
+        if (debug_kmalloc_get_heap_info(i, &hi))
+            tot += hi.mem_allocated;
+    }
+
+    return tot;
+}
+
+/* The inode of a symlink with more names, and its target, go with the last */
+TEST_F(vfs_ramfs, hard_links_to_symlink_leak_nothing)
+{
+    const string target(200, 'x');
+    size_t used_mem = 0;
+
+    for (int i = 0; i < 1000; i++) {
+
+        ASSERT_EQ(vfs_symlink(target.c_str(), "/s1"), 0);
+        ASSERT_EQ(vfs_link("/s1", "/s2"), 0);
+        ASSERT_EQ(vfs_unlink(i % 2 ? "/s1" : "/s2"), 0);
+        ASSERT_EQ(vfs_unlink(i % 2 ? "/s2" : "/s1"), 0);
+
+        if (!i)
+            used_mem = kernel_heaps_used_mem();
+    }
+
+    ASSERT_GT(used_mem, 0u);
+    ASSERT_EQ(kernel_heaps_used_mem(), used_mem);
 }
 
 void vfs_ramfs::test_pread_pwrite_seek(bool fseek)

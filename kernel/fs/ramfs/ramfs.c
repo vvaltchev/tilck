@@ -298,7 +298,8 @@ ramfs_link(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
     struct ramfs_path *oldp = (void *)&voldp->fs_path;
     struct ramfs_path *newp = (void *)&vnewp->fs_path;
 
-    if (oldp->type != VFS_FILE)
+    /* Only a directory cannot have more names: a symlink can, as a file */
+    if (oldp->type == VFS_DIR)
         return -EPERM;
 
     if (newp->inode != NULL)
