@@ -643,6 +643,11 @@ run time; fbdoom itself.
     its two steps (`run_all_tests -c` with Interactive 6 of 6;
     `run_interactive_test -a` three times, no test needing a retry). All
     passed.
+  - CI at `04692c9d4` (with those three and the vim screens): green, 25
+    of 25 jobs (runs 51401906392, 51401915900, 51401925129); `interactive`
+    and `coverage` passed with no retry. The shell-command suite took 46.7
+    and 45.4 s in those two jobs, against 37.0 and 39.9 s before the
+    rounds: the runners' speed varies by more than the new tests add.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while
