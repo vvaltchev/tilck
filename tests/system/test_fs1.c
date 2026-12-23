@@ -1133,6 +1133,104 @@ int cmd_rename8(int argc, char **argv)
     return 0;
 }
 
+/*
+ * rename() and link() where a path is a mount point, or is in a file system
+ * other than the root one: as measured on Linux, with a tmpfs on "/", one on
+ * "/dev" and a read-only one on "/initrd", in a mount namespace.
+ */
+static const struct {
+
+    const char *oldpath;
+    const char *newpath;
+    int rename_res;         /* 0 or the errno */
+    int link_res;           /* 0 or the errno */
+
+} rename9_cases[] = {
+
+    { "/dev",        "/dev",            0,       EEXIST  },
+    { "/dev",        "/dev/",           0,       EEXIST  },
+    { "/dev/",       "/dev",            0,       EEXIST  },
+    { "/dev",        "/dev/.",          EXDEV,   EEXIST  },
+    { "/dev",        "/dev/rn9_x",      EXDEV,   EPERM   },
+    { "/dev",        "/dev/rn9_x/",     EXDEV,   ENOENT  },
+    { "/dev",        "/dev/null",       EXDEV,   EEXIST  },
+    { "/dev",        "/",               EBUSY,   EEXIST  },
+    { "/dev",        "/initrd",         EBUSY,   EEXIST  },
+    { "/dev",        "/initrd/rn9_x",   EXDEV,   EROFS   },
+    { "/dev",        "/tmp/rn9_x",      EBUSY,   EXDEV   },
+    { "/dev",        "/tmp/rn9_d",      EBUSY,   EEXIST  },
+    { "/dev/.",      "/dev",            EXDEV,   EEXIST  },
+    { "/dev/.",      "/dev/rn9_x",      EBUSY,   EPERM   },
+    { "/dev/null",   "/dev",            EXDEV,   EEXIST  },
+    { "/dev/null",   "/tmp/rn9_x",      EXDEV,   EXDEV   },
+    { "/",           "/dev",            EBUSY,   EEXIST  },
+    { "/initrd",     "/initrd",         0,       EEXIST  },
+    { "/initrd",     "/initrd/rn9_x",   EXDEV,   EROFS   },
+    { "/tmp/rn9_f",  "/dev",            EISDIR,  EEXIST  },
+    { "/tmp/rn9_f",  "/dev/",           ENOTDIR, EEXIST  },
+    { "/tmp/rn9_f",  "/dev/.",          EXDEV,   EEXIST  },
+    { "/tmp/rn9_f",  "/dev/rn9_x",      EXDEV,   EXDEV   },
+    { "/tmp/rn9_f",  "/dev/rn9_x/",     EXDEV,   ENOENT  },
+    { "/tmp/rn9_f",  "/dev/null",       EXDEV,   EEXIST  },
+    { "/tmp/rn9_f",  "/initrd/rn9_x",   EXDEV,   EROFS   },
+    { "/tmp/rn9_d",  "/dev",            EBUSY,   EEXIST  },
+    { "/tmp/rn9_d",  "/dev/rn9_x",      EXDEV,   EXDEV   },
+    { "/tmp/rn9_d",  "/tmp/rn9_f",      ENOTDIR, EEXIST  },
+};
+
+static int
+rename9_check(const char *op, int i, int rc, int exp_res)
+{
+    const int res = rc < 0 ? errno : 0;
+
+    if (res == exp_res)
+        return 0;
+
+    printf("%s(\"%s\", \"%s\"): %d (%s), expected %d (%s)\n",
+           op, rename9_cases[i].oldpath, rename9_cases[i].newpath,
+           res, strerror(res), exp_res, strerror(exp_res));
+
+    return 1;
+}
+
+/*
+ * rename() compares the file systems of the two entries: that of a mount point
+ * is its host. For link(), a new path that exists is an error before that.
+ */
+int cmd_rename9(int argc, char **argv)
+{
+    int fd, rc, failures = 0;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    rc = mkdir("/tmp/rn9_d", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    fd = open("/tmp/rn9_f", O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    close(fd);
+
+    for (int i = 0; i < ARRAY_SIZE(rename9_cases); i++) {
+
+        rc = rename(rename9_cases[i].oldpath, rename9_cases[i].newpath);
+        failures += rename9_check("rename", i, rc, rename9_cases[i].rename_res);
+
+        rc = link(rename9_cases[i].oldpath, rename9_cases[i].newpath);
+        failures += rename9_check("link", i, rc, rename9_cases[i].link_res);
+    }
+
+    rc = unlink("/tmp/rn9_f");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir("/tmp/rn9_d");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}
+
 #define OD1_DIR "/tmp/opendir1"
 
 static const int opendir1_flags[4] = {

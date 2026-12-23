@@ -833,12 +833,12 @@ vfs_rename_or_link(const char *oldpath,
 
         /*
          * They do *not* belong to the same fs. It's impossible to continue:
-         * the operation tells with which error, if not just -EXDEV. Then, we
-         * have to release: the exlock and the retain count of the new fs plus
-         * the retain count of old's inodes and its struct mnt_fs.
+         * the operation tells with which error. Then, we have to release: the
+         * exlock and the retain count of the new fs plus the retain count of
+         * old's inodes and its struct mnt_fs.
          */
 
-        rc = xdev_err ? xdev_err(&oldp, &newp) : -EXDEV;
+        rc = xdev_err(&oldp, &newp);
 
         vfs_smart_fs_unlock(newp.fs, true);
         release_obj(newp.fs);
@@ -905,6 +905,29 @@ vfs_is_dot_or_dotdot(const struct vfs_path *p)
 }
 
 /*
+ * The file system holding the entry named by the last component of `p`: that
+ * of `p`, unless `p` names a mount point, like "/dev", from the file system it
+ * is mounted on. Then, vfs_resolve() goes into the file system mounted there,
+ * whose root has no entry: the entry with that name is in the host one.
+ */
+static struct mnt_fs *
+vfs_get_entry_fs(struct vfs_path *p)
+{
+    struct mountpoint *mp;
+    struct mnt_fs *host_fs;
+
+    if (p->fs == mp_get_root() || !vfs_is_fs_root(p) || vfs_is_dot_or_dotdot(p))
+        return p->fs;
+
+    mp = mp_get_retained_mp_of(p->fs);
+    ASSERT(mp != NULL);
+
+    host_fs = mp->host_fs;
+    release_obj(mp);
+    return host_fs;
+}
+
+/*
  * A path ending with a slash names a directory, and an existing new path must
  * be a directory if and only if the old one is.
  */
@@ -936,17 +959,26 @@ vfs_rename_impl(struct mnt_fs *fs,
                 struct vfs_path *oldp,
                 struct vfs_path *newp)
 {
+    const struct mnt_fs *const entry_fs = vfs_get_entry_fs(oldp);
     int rc;
+
+    /* Both paths lead to `fs`, but its mount point is an entry of the host */
+    if (vfs_get_entry_fs(newp) != entry_fs)
+        return -EXDEV;
+
+    /* As on Linux, neither path can end with "." or ".." */
+    if (vfs_is_dot_or_dotdot(oldp) || vfs_is_dot_or_dotdot(newp))
+        return -EBUSY;
+
+    /* Two names of the mount point of `fs`: the same entry, nothing to do */
+    if (entry_fs != fs)
+        return 0;
 
     if (!fs->fsops->rename)
         return -EPERM;
 
     if (!(fs->flags & VFS_FS_RW))
         return -EROFS;
-
-    /* As on Linux, neither path can end with "." or ".." */
-    if (vfs_is_dot_or_dotdot(oldp) || vfs_is_dot_or_dotdot(newp))
-        return -EBUSY;
 
     /* Nor be the root of the file system, which has no entry to rename */
     if (vfs_is_fs_root(oldp) || vfs_is_fs_root(newp))
@@ -974,29 +1006,6 @@ vfs_rename_impl(struct mnt_fs *fs,
 }
 
 /*
- * The file system holding the entry named by the last component of `p`: that
- * of `p`, unless `p` names a mount point, like "/dev", from the file system it
- * is mounted on. Then, vfs_resolve() goes into the file system mounted there,
- * whose root has no entry: the entry with that name is in the host one.
- */
-static struct mnt_fs *
-vfs_get_entry_fs(struct vfs_path *p)
-{
-    struct mountpoint *mp;
-    struct mnt_fs *host_fs;
-
-    if (p->fs == mp_get_root() || !vfs_is_fs_root(p) || vfs_is_dot_or_dotdot(p))
-        return p->fs;
-
-    mp = mp_get_retained_mp_of(p->fs);
-    ASSERT(mp != NULL);
-
-    host_fs = mp->host_fs;
-    release_obj(mp);
-    return host_fs;
-}
-
-/*
  * A rename() whose paths resolved to different file systems might still have
  * both entries in one, when a path names a mount point from its host: then, as
  * on Linux, the mount point is in use, and can be neither moved nor replaced.
@@ -1015,22 +1024,47 @@ vfs_rename_xdev_err(struct vfs_path *oldp, struct vfs_path *newp)
     return -EBUSY;
 }
 
+/*
+ * The errors of link() that depend only on the new path: as on Linux, they come
+ * before any other, also when the old path is on another file system.
+ */
+static int
+vfs_link_check_new(struct vfs_path *newp)
+{
+    if (newp->fs_path.inode)
+        return -EEXIST;
+
+    /* A path ending with a slash names a directory: not a link to make */
+    if (vfs_last_comp_has_slash(newp))
+        return -ENOENT;
+
+    if (!(newp->fs->flags & VFS_FS_RW))
+        return -EROFS;
+
+    return 0;
+}
+
 static int
 vfs_link_impl(struct mnt_fs *fs,
               struct vfs_path *oldp,
               struct vfs_path *newp)
 {
+    int rc;
+
+    if ((rc = vfs_link_check_new(newp)))
+        return rc;
+
     if (!fs->fsops->link)
         return -EPERM;
 
-    if (!(fs->flags & VFS_FS_RW))
-        return -EROFS;
-
-    /* A path ending with a slash names a directory: not a link to make */
-    if (!newp->fs_path.inode && vfs_last_comp_has_slash(newp))
-        return -ENOENT;
-
     return fs->fsops->link(fs, oldp, newp);
+}
+
+static int
+vfs_link_xdev_err(struct vfs_path *oldp, struct vfs_path *newp)
+{
+    const int rc = vfs_link_check_new(newp);
+    return rc ? rc : -EXDEV;
 }
 
 int vfs_rename(const char *oldpath, const char *newpath)
@@ -1048,7 +1082,7 @@ int vfs_link(const char *oldpath, const char *newpath)
                               newpath,
                               0,              /* a symlink, not its target */
                               &vfs_link_impl,
-                              NULL);
+                              &vfs_link_xdev_err);
 }
 
 int vfs_fchmod(fs_handle h, mode_t mode)
