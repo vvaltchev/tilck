@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sched.h>
+#include <time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
@@ -1137,6 +1139,128 @@ int cmd_sig13(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(WTERMSIG(wstatus) == 0);
     DEVSHELL_CMD_ASSERT(sig_chld_count == 3);
     return 0;
+}
+
+/*
+ * A child that takes short naps, one after the other, and counts them in a
+ * page that it shares with the parent: the mapping of a file.
+ */
+struct napper {
+    int pid;
+    int fd;
+    volatile unsigned *naps;
+};
+
+static const char napper_file[] = "/tmp/sig_napper";
+
+static void napper_start(struct napper *n)
+{
+    int rc;
+
+    n->fd = open(napper_file, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(n->fd >= 0);
+
+    rc = ftruncate(n->fd, getpagesize());
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    n->naps = mmap(NULL,
+                   getpagesize(),
+                   PROT_READ | PROT_WRITE,
+                   MAP_SHARED,
+                   n->fd,
+                   0);
+
+    DEVSHELL_CMD_ASSERT(n->naps != MAP_FAILED);
+
+    n->pid = fork();
+    DEVSHELL_CMD_ASSERT(n->pid >= 0);
+
+    if (!n->pid) {
+        while (true) {
+            usleep(1);
+            (*n->naps)++;
+        }
+    }
+}
+
+static void napper_kill(struct napper *n)
+{
+    int rc;
+
+    kill(n->pid, SIGKILL);
+    rc = waitpid(n->pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == n->pid);
+
+    close(n->fd);
+    unlink(napper_file);
+}
+
+static u64 monotonic_time_ns(void)
+{
+    struct timespec tp;
+    int rc = clock_gettime(CLOCK_MONOTONIC, &tp);
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return (u64)tp.tv_sec * 1000000000 + (u64)tp.tv_nsec;
+}
+
+/*
+ * Wait for the child to take two more naps, for one second at most, and tell
+ * if it did. Don't sleep: this way we go on right after the child fell asleep.
+ */
+static bool napper_goes_on(struct napper *n)
+{
+    const unsigned start = *n->naps;
+    const u64 deadline = monotonic_time_ns() + 1000000000;
+
+    while (*n->naps - start < 2) {
+
+        if (monotonic_time_ns() > deadline)
+            return false;
+
+        sched_yield();
+    }
+
+    return true;
+}
+
+/*
+ * Test that a stop signal sent while the task's sleep is ending stops it once:
+ * the task must not stop again, on its own, after SIGCONT.
+ *
+ * The timer interrupt that wakes the child up has to land in the middle of the
+ * kernel's work for SIGSTOP. Therefore, keep sending SIGSTOP until the child's
+ * nap is over: that is when the clock, moved by the same interrupt, changes.
+ */
+int cmd_sig14(int argc, char **argv)
+{
+    const int rounds = 300;
+    struct napper n;
+    int i;
+
+    napper_start(&n);
+
+    for (i = 0; i < rounds && napper_goes_on(&n); i++) {
+
+        const u64 now = monotonic_time_ns();
+
+        do {
+
+            for (int j = 0; j < 8; j++)
+                kill(n.pid, SIGSTOP);
+
+        } while (monotonic_time_ns() == now);
+
+        kill(n.pid, SIGCONT);
+    }
+
+    const bool success = i == rounds && napper_goes_on(&n);
+
+    if (!success)
+        printf("FAIL: child stopped after SIGCONT, at round %d\n", i);
+
+    napper_kill(&n);
+    return !success;
 }
 
 /* Test that we can handle SIGSEGV, triggered by GPF */

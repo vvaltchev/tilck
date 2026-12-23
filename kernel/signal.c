@@ -339,32 +339,7 @@ static void action_stop(struct task *ti, int signum, int fl)
     trace_signal_delivered(ti->tid, signum);
     ti->wstatus = STOPCODE(signum);
     wake_up_tasks_waiting_on(ti, task_stopped);
-
-    /*
-     * Branch on current state:
-     *
-     *  - RUNNING or RUNNABLE: transition into TASK_STATE_STOPPED.
-     *    The task is yanked out of the runnable tree and the
-     *    scheduler won't see it until SIGCONT brings it back via
-     *    action_continue().
-     *
-     *  - SLEEPING: don't disturb the wait. Just set the stopped
-     *    flag; when the wait_obj eventually fires, wake_up() (or
-     *    tick_all_timers()) sees the flag and routes the wake to
-     *    STOPPED instead of RUNNABLE. This is the "stop-on-wake"
-     *    pattern that keeps the flag's role narrow.
-     *
-     *  - STOPPED: already stopped, nothing to do.
-     *  - ZOMBIE: dying, nothing to do.
-     */
-    const enum task_state s =
-        (enum task_state) atomic_load(&ti->state);
-
-    if (s == TASK_STATE_SLEEPING) {
-        ti->stop_pending = true;
-    } else if (s == TASK_STATE_RUNNING || s == TASK_STATE_RUNNABLE) {
-        task_change_state(ti, TASK_STATE_STOPPED);
-    }
+    task_stop(ti);
 
     if (ti == get_curr_task())
         schedule_preempt_disabled();

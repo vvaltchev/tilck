@@ -312,8 +312,8 @@ Without the vruntime handoff, a fresh task starts at 0 and dominates
 the CPU until it catches up to the rest.
 
 `wake_vruntime_handoff(ti)`: called when a SLEEPING task transitions
-to RUNNABLE (`wake_up()` in `kernel/wobj.c`, `tick_all_timers()` in
-`kernel/timer.c`). Raises vruntime to
+to RUNNABLE (`task_end_sleep()`, called by `wake_up()` in
+`kernel/wobj.c` and by the timer in `kernel/timer.c`). Raises vruntime to
 `max(vruntime, min_vruntime - WAKEUP_VRUNTIME_BONUS)`, with an
 underflow guard at 0, then refreshes slice/deadline.
 `WAKEUP_VRUNTIME_BONUS = 10 × VRUNTIME_SCALE` (ten ticks' worth of
@@ -337,8 +337,8 @@ out:
 ```
 
 A double-wake (e.g. a kcond signaler racing the timer-driven wake on
-the same wobj+timer waiter) reaches this function with state already
-RUNNABLE and is silently turned into a no-op.
+the same wobj+timer waiter) finds the state already RUNNABLE:
+`task_end_sleep()` does nothing then, and neither would this function.
 
 ### Deadline refresh on preemption
 

@@ -91,8 +91,8 @@ sb16_handle_irq(void *ctx)
     }
 
     if (producer_is_sleeping) {
-        if (owner && atomic_load(&owner->state) == TASK_STATE_SLEEPING)
-            task_change_state(owner, TASK_STATE_RUNNABLE);
+        if (owner)
+            task_end_sleep(owner);
     }
 
     return IRQ_HANDLED;

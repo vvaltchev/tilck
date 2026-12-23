@@ -279,25 +279,7 @@ stop_all_user_tasks(void *task, void *unused)
         return 0;
 
     printk("Stopping TID %d\n", ti->tid);
-
-    /*
-     * Apply the freeze per state so the scheduler honors it:
-     *
-     *   - RUNNABLE: transition straight to STOPPED.
-     *   - SLEEPING: arm stop_pending so the next wake routes to
-     *     STOPPED (see kernel/wobj.c).
-     *
-     * Preemption is off in the caller but interrupts may be on, so
-     * use the safe wrapper.
-     */
-    const enum task_state s =
-        (enum task_state) atomic_load(&ti->state);
-
-    if (s == TASK_STATE_RUNNABLE)
-        task_change_state(ti, TASK_STATE_STOPPED);
-    else if (s == TASK_STATE_SLEEPING)
-        ti->stop_pending = true;
-
+    task_stop(ti);
     return 0;
 }
 

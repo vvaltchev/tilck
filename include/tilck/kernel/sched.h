@@ -28,10 +28,10 @@ enum task_state {
      * runnable tree and won't be picked until SIGCONT brings it
      * back to RUNNABLE. See action_stop()/action_continue() in
      * kernel/signal.c. A SIGSTOP delivered while the task is SLEEPING
-     * doesn't change state immediately — it sets ti->stop_pending and
-     * the wake-up path (wake_up() in kernel/wobj.c, tick_all_timers()
-     * in kernel/timer.c) redirects the eventual SLEEPING -> RUNNABLE
-     * transition into SLEEPING -> STOPPED.
+     * doesn't change state immediately — task_stop() sets
+     * ti->stop_pending and the wake-up, in task_end_sleep(), redirects
+     * the eventual SLEEPING -> RUNNABLE transition into SLEEPING ->
+     * STOPPED.
      */
     TASK_STATE_STOPPED   = 5,
 };
@@ -113,13 +113,16 @@ struct task {
 
     /*
      * "SIGSTOP pending on a sleeping task" — narrow stop-on-wake
-     * marker. action_stop() sets it only when state == SLEEPING; the
-     * wake paths (wake_up in kernel/wobj.c, tick_all_timers in
-     * kernel/timer.c) read it to route the SLEEPING -> RUNNABLE
-     * transition to SLEEPING -> STOPPED instead, and clear it.
-     * Invariant: stop_pending => state == SLEEPING. For
-     * RUNNING/RUNNABLE tasks the stop is applied directly via
-     * task_change_state(ti, TASK_STATE_STOPPED).
+     * marker. task_stop() sets it only when state == SLEEPING;
+     * task_end_sleep(), called by every wake-up, reads it to route the
+     * SLEEPING -> RUNNABLE transition to SLEEPING -> STOPPED instead,
+     * and clears it. For RUNNING/RUNNABLE tasks the stop is applied
+     * directly, by changing their state to STOPPED.
+     *
+     * Invariant: stop_pending => state == SLEEPING, asserted at every
+     * change of the state. An interrupt can wake up the task, which
+     * changes both: code that tests one of the two and then uses or
+     * changes the other does it with interrupts disabled.
      */
     bool stop_pending;
 
@@ -220,24 +223,6 @@ extern struct task *idle_task;
 extern struct task *runnable_tree_root;
 extern const char *const task_state_str[6];
 
-/*
- * "Is this task semantically stopped from the user POV?"
- *
- * Returns true for either an explicitly STOPPED task or a task
- * still SLEEPING with a SIGSTOP pending (the actual SLEEPING ->
- * STOPPED transition happens at the next wake — see
- * kernel/wobj.c and kernel/timer.c). Used by waitpid() and the
- * debugpanel task dump where the user-facing notion of "stopped"
- * should include both flavors.
- */
-static ALWAYS_INLINE bool is_task_stopped(struct task *ti)
-{
-    const enum task_state s = (enum task_state) atomic_load(&ti->state);
-
-    return s == TASK_STATE_STOPPED ||
-           (s == TASK_STATE_SLEEPING && ti->stop_pending);
-}
-
 #define KTH_ALLOC_BUFS                       (1 << 0)
 #define KTH_WORKER_THREAD                    (1 << 1)
 
@@ -252,6 +237,9 @@ struct process *get_process(int pid);
 void task_change_state(struct task *ti, enum task_state new_state);
 void task_change_state_unsafe(struct task *ti, enum task_state new_state);
 void task_change_state_idempotent(struct task *ti, enum task_state new_state);
+void task_stop(struct task *ti);
+bool task_end_sleep(struct task *ti);
+bool is_task_stopped(struct task *ti);
 void wake_vruntime_handoff(struct task *ti);
 void fork_vruntime_handoff(struct task *ti);
 void sched_start_quantum(struct task *ti);

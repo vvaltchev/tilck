@@ -128,26 +128,7 @@ void *wake_up(struct task *ti)
              * RUNNABLE. Until then, checking that ti != current is enough.
              */
 
-            /*
-             * Stop-on-wake: if a SIGSTOP-class signal arrived while
-             * the task was SLEEPING, action_stop() set ti->stop_pending
-             * but left the state SLEEPING (the wait_obj was untouched
-             * on purpose). Honor that pending stop now by routing the
-             * transition to STOPPED instead of RUNNABLE — the task
-             * stays out of the runnable tree until SIGCONT. The
-             * flag has done its job; consume it so the invariant
-             * "stopped flag set => state == SLEEPING" is preserved.
-             */
-            enum task_state next = TASK_STATE_RUNNABLE;
-
-            if (UNLIKELY(ti->stop_pending)) {
-                next = TASK_STATE_STOPPED;
-                ti->stop_pending = false;
-            }
-
-            if (next == TASK_STATE_RUNNABLE) {
-
-                wake_vruntime_handoff(ti);
+            if (task_end_sleep(ti)) {
 
                 /*
                  * Wake-time reschedule trigger.
@@ -187,8 +168,6 @@ void *wake_up(struct task *ti)
                 if (curr != idle_task && !is_worker_thread(curr))
                     sched_set_need_resched();
             }
-
-            task_change_state_idempotent(ti, next);
         }
     }
     enable_preemption();

@@ -810,6 +810,7 @@ void task_change_state_unsafe(struct task *ti, enum task_state new_state)
     ASSERT(!are_interrupts_enabled());
     ASSERT(atomic_load(&ti->state) != (int) new_state);
     ASSERT(atomic_load(&ti->state) != TASK_STATE_ZOMBIE);
+    ASSERT(!ti->stop_pending); /* it implies SLEEPING: see task_end_sleep() */
 
     task_remove_from_state_list(ti);
     atomic_store(&ti->state, (int) new_state);
@@ -835,6 +836,102 @@ void task_change_state_idempotent(struct task *ti, enum task_state new_state)
             task_change_state_unsafe(ti, new_state);
     }
     enable_interrupts(&var);
+}
+
+/*
+ * Stop `ti`, for a SIGSTOP-class signal or at shutdown.
+ *
+ *  - RUNNING or RUNNABLE: transition into TASK_STATE_STOPPED. The task is
+ *    yanked out of the runnable tree and the scheduler won't see it until
+ *    SIGCONT brings it back.
+ *
+ *  - SLEEPING: don't disturb the wait. Just set ti->stop_pending: when the
+ *    wait ends, task_end_sleep() sees it and makes the task STOPPED instead
+ *    of RUNNABLE. This is the "stop-on-wake" pattern that keeps the flag's
+ *    role narrow.
+ *
+ *  - STOPPED: already stopped, nothing to do.
+ *  - ZOMBIE: dying, nothing to do.
+ *
+ * Interrupts are disabled because the timer IRQ wakes up tasks: a task found
+ * SLEEPING could be RUNNABLE, or even STOPPED, by the time the flag is set.
+ * The flag would then stop it at the end of some later sleep, or never.
+ */
+void task_stop(struct task *ti)
+{
+    ulong var;
+    disable_interrupts(&var);
+    {
+        const int state = atomic_load(&ti->state);
+
+        if (state == TASK_STATE_SLEEPING)
+            ti->stop_pending = true;
+        else if (state == TASK_STATE_RUNNING || state == TASK_STATE_RUNNABLE)
+            task_change_state_unsafe(ti, TASK_STATE_STOPPED);
+    }
+    enable_interrupts(&var);
+}
+
+/*
+ * End the sleep of `ti`: make it RUNNABLE or, if a SIGSTOP-class signal came
+ * while it was SLEEPING, STOPPED (see task_stop()). In that case the task
+ * stays out of the runnable tree until SIGCONT, and the flag has done its job:
+ * consume it, before the task leaves the SLEEPING state.
+ *
+ * Do nothing if `ti` is not SLEEPING. For a caller in task context that means
+ * that the timer woke it up first: it might be STOPPED now, and only SIGCONT
+ * or a killing signal can make it RUNNABLE.
+ *
+ * Returns true if this call made `ti` RUNNABLE.
+ */
+bool task_end_sleep(struct task *ti)
+{
+    bool runnable = false;
+    ulong var;
+
+    disable_interrupts(&var);
+    {
+        if (atomic_load(&ti->state) == TASK_STATE_SLEEPING) {
+
+            if (UNLIKELY(ti->stop_pending)) {
+                ti->stop_pending = false;
+                task_change_state_unsafe(ti, TASK_STATE_STOPPED);
+            } else {
+                wake_vruntime_handoff(ti);
+                task_change_state_unsafe(ti, TASK_STATE_RUNNABLE);
+                runnable = true;
+            }
+        }
+    }
+    enable_interrupts(&var);
+    return runnable;
+}
+
+/*
+ * "Is this task semantically stopped from the user POV?"
+ *
+ * Returns true for either an explicitly STOPPED task or a task still SLEEPING
+ * with a SIGSTOP pending (the actual SLEEPING -> STOPPED transition happens at
+ * the next wake — see task_end_sleep()). Used by waitpid() and the debugpanel
+ * task dump where the user-facing notion of "stopped" should include both
+ * flavors.
+ *
+ * Interrupts are disabled because the timer IRQ could make that transition
+ * between the two reads: the task would look like it's not stopped at all, and
+ * its parent would go to sleep in waitpid() with nobody left to wake it up.
+ */
+bool is_task_stopped(struct task *ti)
+{
+    bool stopped;
+    ulong var;
+
+    disable_interrupts(&var);
+    {
+        stopped = ti->stop_pending ||
+                  atomic_load(&ti->state) == TASK_STATE_STOPPED;
+    }
+    enable_interrupts(&var);
+    return stopped;
 }
 
 void add_task(struct task *ti)
@@ -988,9 +1085,8 @@ void sched_start_quantum(struct task *ti)
 /*
  * Roadmap step 2: wakeup vruntime handoff. Raise `ti`'s vruntime to
  * `max(vruntime, min_vruntime - WAKEUP_VRUNTIME_BONUS)` with underflow
- * guard at 0. Called from wake_up() (wobj.c) and tick_all_timers()
- * (timer.c) on the SLEEPING -> RUNNABLE transition. Monotonic raise:
- * never decreases the task's vruntime.
+ * guard at 0. Called from task_end_sleep() on the SLEEPING -> RUNNABLE
+ * transition. Monotonic raise: never decreases the task's vruntime.
  *
  * No-op if the task's vruntime is already above the floor (woken
  * before min_vruntime had a chance to outrun it).
@@ -1004,10 +1100,10 @@ void wake_vruntime_handoff(struct task *ti)
      * the runnable tree, so we must NOT mutate it while ti is in the
      * tree (state == RUNNABLE). Restrict the raise to "ti is still
      * SLEEPING", under IRQ-disabled so the state can't flip between
-     * the check and the store. A double-wake (wake_up() called on an
-     * already-RUNNABLE task because a peer wake won the wait_obj
-     * reset first) reaches this function with state == RUNNABLE and
-     * is correctly turned into a no-op.
+     * the check and the store. In case of a double-wake (wake_up()
+     * called on an already-RUNNABLE task because a peer wake won the
+     * wait_obj reset first), task_end_sleep() does not even call this
+     * function; if it did, that would correctly be a no-op.
      */
     disable_interrupts(&var);
     {
@@ -1025,7 +1121,7 @@ void wake_vruntime_handoff(struct task *ti)
         /*
          * Recompute slice + deadline now that vruntime is finalized.
          * The task is still SLEEPING (won't enter the runnable tree
-         * until task_change_state_idempotent below), so this happens
+         * until task_end_sleep() changes its state), so this happens
          * before any selector can read the deadline.
          */
         sched_refresh_slice_deadline(ti);
