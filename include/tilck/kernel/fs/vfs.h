@@ -189,6 +189,7 @@ struct file_ops {
 };
 
 int vfs_stat64(const char *path, struct k_stat64 *statbuf, bool res_last_sl);
+int vfs_access(const char *path, mode_t mode);
 int vfs_open(const char *path, fs_handle *out, int flags, mode_t mode);
 int vfs_unlink(const char *path);
 int vfs_mkdir(const char *path, mode_t mode);

@@ -610,14 +610,32 @@ int sys_getdents64(int fd, struct linux_dirent64 *u_dirp, u32 buf_size)
 
 int sys_access(const char *u_path, mode_t mode)
 {
-    // TODO: check mode and file r/w flags.
-    return 0;
+    int rc;
+    struct task *curr = get_curr_task();
+    char *path = curr->args_copybuf;
+
+    if (mode & ~(mode_t)(R_OK | W_OK | X_OK))
+        return -EINVAL;
+
+    rc = copy_str_from_user(path, u_path, MAX_PATH, NULL);
+
+    if (rc < 0)
+        return -EFAULT;
+
+    if (rc > 0)
+        return -ENAMETOOLONG;
+
+    return vfs_access(path, mode);
 }
 
 long sys_faccessat(int dfd, const char *u_path, int mode)
 {
-    // TODO: check mode and file r/w flags.
-    return 0;
+    //TODO: Add support for fully faccessat() features
+
+    if (dfd == AT_FDCWD)
+        return sys_access(u_path, (mode_t)mode);
+
+    return -ENOSYS;
 }
 
 /*

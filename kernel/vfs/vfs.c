@@ -448,6 +448,44 @@ int vfs_stat64(const char *path, struct k_stat64 *statbuf, bool res_last_sl)
     );
 }
 
+/*
+ * Every process runs as root, which can read and write any file and enter any
+ * directory, whatever their permission bits are. What it cannot do is to write
+ * on a read-only file system and to execute a file with no execute bit at all.
+ */
+static ALWAYS_INLINE int
+vfs_access_impl(struct mnt_fs *fs, struct vfs_path *p, mode_t mode)
+{
+    struct k_stat64 statbuf;
+    int rc;
+
+    if (!p->fs_path.inode)
+        return -ENOENT;
+
+    if ((mode & W_OK) && !(fs->flags & VFS_FS_RW))
+        return -EROFS;
+
+    if (!(mode & X_OK) || p->fs_path.type == VFS_DIR)
+        return 0;
+
+    if ((rc = fs->fsops->stat(fs, p->fs_path.inode, &statbuf)))
+        return rc;
+
+    return statbuf.st_mode & 0111 ? 0 : -EACCES;
+}
+
+int vfs_access(const char *path, mode_t mode)
+{
+    return vfs_path_funcs_wrapper(
+        path,
+        false,            /* exlock */
+        VFS_RES_FOLLOW,
+        vfs_access_impl,
+        mode,
+        0, 0
+    );
+}
+
 static ALWAYS_INLINE int
 vfs_mkdir_impl(struct mnt_fs *fs,
                struct vfs_path *p,

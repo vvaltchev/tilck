@@ -47,6 +47,7 @@ enum slash1_op {
     T_READLINK,         /* readlink(path)                        */
     T_CHDIR,            /* chdir(path)                           */
     T_UTIMES,           /* utimes(path)                          */
+    T_ACCESS,           /* access(path, F_OK)                    */
 };
 
 static const char *const slash1_op_names[] =
@@ -55,7 +56,7 @@ static const char *const slash1_op_names[] =
     "mkdir", "rmdir", "unlink", "link(path, n)", "link(f2, path)", "symlink",
     "rename(path, n)", "rename(f2, path)", "rename(d2, path)", "stat",
     "lstat", "chmod", "chown", "lchown", "truncate", "readlink", "chdir",
-    "utimes",
+    "utimes", "access",
 };
 
 struct slash1_case {
@@ -222,6 +223,12 @@ static const struct slash1_case slash1_cases[] =
     { T_UTIMES,    "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_UTIMES,    "sd",  { 0,       0,       0,       0       } },
     { T_UTIMES,    "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_ACCESS,    "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_ACCESS,    "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_ACCESS,    "d",   { 0,       0,       0,       0       } },
+    { T_ACCESS,    "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_ACCESS,    "sd",  { 0,       0,       0,       0       } },
+    { T_ACCESS,    "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
 };
 
 static bool
@@ -446,6 +453,10 @@ slash1_call(enum slash1_op op, const char *path)
 
         case T_UTIMES:
             rc = utimes(path, NULL);
+            break;
+
+        case T_ACCESS:
+            rc = access(path, F_OK);
             break;
     }
 
