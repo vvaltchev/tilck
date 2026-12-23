@@ -44,6 +44,13 @@ QMP_TIMEOUT = 60
 KEY_HOLD_TIME_MS = 20
 KEY_BURST_MAX = 64
 
+# How long a test waits for the screen to show what it expects.
+SCREEN_WAIT_TIMEOUT = 10
+
+# The shell's prompt, as the PS1 of the kernel's default environment
+# writes it: the user, the host and the working directory.
+SHELL_PROMPT = re.compile(r"root@tilck:\S*#")
+
 CMAKE_CONFIG = {
     "EXTRA_VIM": ("@EXTRA_VIM@", True),
     "KRN_FB_CONSOLE_BANNER": ("@KRN_FB_CONSOLE_BANNER@", False),
@@ -331,9 +338,63 @@ def send_to_vm_and_find_text(cmd, dump, patterns):
         raw_print("")
         raw_print(t)
 
+# Take stable screenshots until the text of one passes `check`, for at most
+# SCREEN_WAIT_TIMEOUT seconds; `what` names what the test waits for.
+#
+# A test waits so after a key that makes a program start or exit, before it
+# types the keys meant for the program that comes next. Until then they can
+# be lost: dp and the tracer discard the input they have not read when they
+# take the terminal and when they give it back (tcsetattr(TCSAFLUSH)), and
+# a program that exits drops what it has read and not used.
+def wait_for_screen(what, check):
+
+    deadline = time.time() + SCREEN_WAIT_TIMEOUT
+
+    while True:
+
+        t = screenshot_to_text(vm_take_stable_screenshot())
+
+        if t.find("KERNEL PANIC") != -1:
+            raise KernelPanicFailure(t)
+
+        if check(t):
+            return
+
+        if time.time() >= deadline:
+            raise IntTestScreenTextCheckFailure(t, what)
+
+# The last row of a screen with text on it, out of the frame that pnm2text
+# draws around the screen.
+def screen_last_line(t):
+
+    for row in reversed(t.splitlines()[1:-1]):
+
+        line = row[1:-1].rstrip()
+
+        if line:
+            return line
+
+    return ""
+
 # NOTE: utility function used by the interactive tests
 #
-# What does: runs vim and quits from it.
+# What does: waits until the screen shows `text`.
+#
+def wait_for_text(text):
+    wait_for_screen(text, lambda t: t.find(text) != -1)
+
+# NOTE: utility function used by the interactive tests
+#
+# What does: waits until the shell is at its prompt, with nothing typed after
+# it: the prompt is the last line on the screen.
+#
+def wait_for_shell_prompt():
+    wait_for_screen("the shell prompt",
+                    lambda t: SHELL_PROMPT.fullmatch(screen_last_line(t)))
+
+# NOTE: utility function used by the interactive tests
+#
+# What does: runs vim and quits from it, back to the shell's prompt.
 #
 # Reason: vim and its runtime is compressed (tgz) in Tilck's ramdisk.
 # The first time it's run, the `vim` wrapper script unpacks vim and its
@@ -361,6 +422,7 @@ def just_run_vim_and_exit():
         attempts += 1
 
     send_string_to_vm(r"{esc}:q{ret}")
+    wait_for_shell_prompt()
 
 def run_handle_boot():
 

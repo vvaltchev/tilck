@@ -7,6 +7,7 @@
 send_string_to_vm(r"fbtest{ret}")
 s = vm_take_stable_screenshot()
 send_string_to_vm(r"{ret}")
+wait_for_shell_prompt()
 
 actual = img_convert(s, "png")
 expected = os.path.join(INTERACTIVE_EXP, "fbtest.png")

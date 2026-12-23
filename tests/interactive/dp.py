@@ -40,3 +40,4 @@ send_to_vm_and_find_text(r"6", True, [
 
 send_to_vm_and_find_text(r"7", True, [])
 send_string_to_vm(r"q")
+wait_for_shell_prompt()

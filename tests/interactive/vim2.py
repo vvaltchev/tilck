@@ -13,6 +13,8 @@ do_interactive_actions(
         r"{esc}:open python.py{ret}",
         r"{esc}:open ruby.rb{ret}",
         r"{esc}:open shell.sh{ret}",
-        r"{esc}:q{ret}cd /{ret}",
+        r"{esc}:q{ret}",
     ]
 )
+
+send_string_to_vm(r"cd /{ret}")

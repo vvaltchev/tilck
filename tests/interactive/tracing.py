@@ -8,7 +8,8 @@
 send_to_vm_and_find_text(r"{alt-f2}", True, [])
 
 # Start the shell
-send_to_vm_and_find_text(r"{ret}", True, [])
+send_string_to_vm(r"{ret}")
+wait_for_shell_prompt()
 
 # Enter in the debug panel
 send_to_vm_and_find_text(r"dp{ret}", True, [
@@ -36,7 +37,8 @@ send_to_vm_and_find_text(r"{down}", True, [])
 send_to_vm_and_find_text(r"{t}", True, [])
 
 # Enter in tracing mode
-send_to_vm_and_find_text(r"{ctrl-t}", True, [])
+send_string_to_vm(r"{ctrl-t}")
+wait_for_text("Tilck syscall tracing")
 
 # Start the actual tracing
 send_to_vm_and_find_text(r"{ret}", True, [])
@@ -59,8 +61,10 @@ send_to_vm_and_find_text(r"{alt-f2}", True, [
 # Stop the actual tracing
 send_to_vm_and_find_text(r"{ret}", True, [])
 
-# Exit from tracing mode
-send_to_vm_and_find_text(r"q", True, [])
+# Exit from tracing mode, back to the debug panel
+send_string_to_vm(r"q")
+wait_for_text("TilckDebugPanel")
 
 # Exit from the debug panel
 send_string_to_vm(r"q")
+wait_for_shell_prompt()
