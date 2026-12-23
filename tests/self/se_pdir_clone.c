@@ -182,20 +182,11 @@ void selftest_pdir_clone_oom(void)
 
 REGISTER_SELF_TEST(pdir_clone_oom, se_short, &selftest_pdir_clone_oom)
 
-/*
- * The memory of a device, like a framebuffer, has no ref-counts: the clone of a
- * page directory maps its pages too, shared and writable, and the destruction
- * of a page directory does not free them.
- */
-void selftest_pdir_clone_dev(void)
+/* Clones a page directory that maps the page of a device at `paddr` */
+static void clone_test_dev_page(ulong paddr)
 {
     static const pdir_clone_func funcs[] = { &pdir_clone, &pdir_deep_clone };
 
-    /*
-     * The memory with ref-counts is the one of the linear mapping: this address
-     * is far past it, whatever is there. The test does not access it.
-     */
-    const ulong paddr = LIN_VA_TO_PA(LINEAR_MAPPING_END) + LINEAR_MAPPING_SIZE;
     void *const va = TO_PTR(clone_test_areas[0].vaddr);
     const u32 fl = PAGING_FL_RWUS | PAGING_FL_SHARED;
     pdir_t *pdir, *new_pdir;
@@ -222,6 +213,28 @@ void selftest_pdir_clone_dev(void)
     }
 
     pdir_destroy(pdir);
+}
+
+/*
+ * The memory of a device, like a framebuffer, has no ref-counts: the clone of a
+ * page directory maps its pages too, shared and writable, and the destruction
+ * of a page directory does not free them.
+ *
+ * The memory with ref-counts is the one of the linear mapping: the addresses
+ * here are far past it, whatever is there. The test does not access them.
+ */
+void selftest_pdir_clone_dev(void)
+{
+    clone_test_dev_page(LIN_VA_TO_PA(LINEAR_MAPPING_END) + LINEAR_MAPPING_SIZE);
+
+    if (NBITS == 64) {
+
+        /* 4 GB above a page with a ref-count: the same lower 32 bits */
+        const ulong ram_paddr = LIN_VA_TO_PA(get_kernel_pdir());
+
+        clone_test_dev_page(ram_paddr + (ulong)(4096ull * MB));
+    }
+
     se_regular_end();
 }
 

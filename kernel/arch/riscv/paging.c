@@ -738,7 +738,7 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
                 ASSERT(pf_has_ref_count(orig_page_paddr));
                 void *const orig_page = PA_TO_LIN_VA(orig_page_paddr);
 
-                const u32 new_page_paddr = LIN_VA_TO_PA(new_page);
+                const ulong new_page_paddr = LIN_VA_TO_PA(new_page);
                 ASSERT(pf_ref_count_get(new_page_paddr) == 0);
                 pf_ref_count_inc(new_page_paddr);
 

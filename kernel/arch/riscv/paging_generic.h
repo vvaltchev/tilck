@@ -13,7 +13,7 @@
 #include <tilck/kernel/paging_hw.h>
 
 /* ---------------------------------------------- */
-#define MEM_LOW (__mem_lower_kb << 10)
+#define MEM_LOW ((ulong)__mem_lower_kb << 10)
 
 extern char zero_page[PAGE_SIZE] ALIGNED_AT(PAGE_SIZE);
 extern u32 __mem_lower_kb;
@@ -22,12 +22,12 @@ extern u32 *pageframes_refcount;
 extern ulong phys_mem_lim;
 extern struct kmalloc_heap *hi_vmem_heap;
 
-static ALWAYS_INLINE u32 __pf_ref_count_inc(u32 paddr)
+static ALWAYS_INLINE u32 __pf_ref_count_inc(ulong paddr)
 {
     return ++pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
 }
 
-static ALWAYS_INLINE u32 __pf_ref_count_dec(u32 paddr)
+static ALWAYS_INLINE u32 __pf_ref_count_dec(ulong paddr)
 {
     ASSERT(pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT] > 0);
     return --pageframes_refcount[(paddr - MEM_LOW) >> PAGE_SHIFT];
@@ -38,12 +38,12 @@ static ALWAYS_INLINE u32 __pf_ref_count_dec(u32 paddr)
  * The memory of a device, like a framebuffer, has none: it is never allocated
  * nor freed, and a user page of it is always a shared one.
  */
-static ALWAYS_INLINE bool pf_has_ref_count(u32 paddr)
+static ALWAYS_INLINE bool pf_has_ref_count(ulong paddr)
 {
     return (paddr - MEM_LOW) < phys_mem_lim;
 }
 
-static ALWAYS_INLINE u32 pf_ref_count_inc(u32 paddr)
+static ALWAYS_INLINE u32 pf_ref_count_inc(ulong paddr)
 {
     if (UNLIKELY(!pf_has_ref_count(paddr)))
         return 0;
@@ -51,7 +51,7 @@ static ALWAYS_INLINE u32 pf_ref_count_inc(u32 paddr)
     return __pf_ref_count_inc(paddr);
 }
 
-static ALWAYS_INLINE u32 pf_ref_count_dec(u32 paddr)
+static ALWAYS_INLINE u32 pf_ref_count_dec(ulong paddr)
 {
     if (UNLIKELY(!pf_has_ref_count(paddr)))
         return 0;
@@ -59,7 +59,7 @@ static ALWAYS_INLINE u32 pf_ref_count_dec(u32 paddr)
     return __pf_ref_count_dec(paddr);
 }
 
-static ALWAYS_INLINE u32 pf_ref_count_get(u32 paddr)
+static ALWAYS_INLINE u32 pf_ref_count_get(ulong paddr)
 {
     if (UNLIKELY(!pf_has_ref_count(paddr)))
         return 0;
