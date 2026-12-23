@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 21 for discussion &middot; 2026-12-23 &middot; branch
+Draft 22 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -366,7 +366,7 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>Fifty-five of the ninety <a href="#defects">defects</a>
+    <li>Fifty-six of the ninety <a href="#defects">defects</a>
         found, the handling of trailing slashes in paths among them, which
         now matches Linux in every case measured. The last round, by four
         agents in parallel, fixed thirteen of the fourteen local ones and
@@ -375,23 +375,23 @@ of 500&nbsp;Hz that they were meant to have:
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty-five <a href="#defects">open defects</a>. Most were met
+    <li>Thirty-four <a href="#defects">open defects</a>. Most were met
         by the agents while they fixed others
         (<span class="id">D-60</span> to <span class="id">D-90</span>), and
         nearly all are local. Two stand out: removing a program that is
         running stops the kernel (<span class="id">D-86</span>), and so does
         truncating a mapped file after a <code>fork()</code> that failed
         (<span class="id">D-70</span>).</li>
-    <li>Four decisions that defects wait for:
+    <li>Three decisions that defects wait for:
         <span class="id">Q13</span> (<span class="id">D-19</span>,
         <span class="id">D-66</span>),
         <span class="id">Q14</span> (<span class="id">D-21</span>,
-        <span class="id">D-48</span>),
+        <span class="id">D-48</span>) and
         <span class="id">Q15</span> (<span class="id">D-78</span>): when a
-        wake-up preempts a running worker thread, and
-        <span class="id">Q16</span> (<span class="id">D-77</span>): whether
-        a worker may enqueue a job on itself. The fix of
-        <span class="id">D-77</span> is written and waits for it.</li>
+        wake-up preempts a running worker thread.</li>
+    <li>An end-to-end test of ACPI events, put off when
+        <span class="id">D-77</span> was fixed: the first entry of
+        <code>docs/plans/TODO.md</code>.</li>
     <li><a href="#p2"><span class="id">P2</span></a>, the shared open-file
         object, and the part of <a href="#p10"><span class="id">P10</span></a>
         (the address-space map) that needs nothing else: both independent of
@@ -514,14 +514,14 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up ninety defects.
-Fifty-five are fixed. The thirty-five that are open are listed in
+Fifty-six are fixed. The thirty-four that are open are listed in
 <a href="#defects">section 8</a>: three wait for the structural work
 (<span class="id">D-1</span>, <span class="id">D-8</span>,
-<span class="id">D-87</span>), six need a decision from you
+<span class="id">D-87</span>), five need a decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>,
 <span class="id">D-48</span>, <span class="id">D-66</span>,
-<span class="id">D-77</span>, <span class="id">D-78</span>;
-<span class="id">Q13</span> to <span class="id">Q16</span>), one is the fault
+<span class="id">D-78</span>;
+<span class="id">Q13</span> to <span class="id">Q15</span>), one is the fault
 handler of a mapped ramfs file, which panics when memory runs out
 (<span class="id">D-33</span>), three wait for the inode as the backing
 object of a mapping (<span class="id">D-41</span>,
@@ -1111,8 +1111,8 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Ninety defects were found; fifty-five are fixed. Of the thirty-five
-open ones, twenty-two are local and need no decision, and thirteen wait for
+Ninety defects were found; fifty-six are fixed. Of the thirty-four
+open ones, twenty-two are local and need no decision, and twelve wait for
 a proposal or for you.
 </p>
 <ul>
@@ -1122,7 +1122,9 @@ a proposal or for you.
         on the way (<span class="id">D-58</span>,
         <span class="id">D-59</span>), and then the three that mattered most
         among the new ones (<span class="id">D-63</span>,
-        <span class="id">D-69</span>, <span class="id">D-76</span>). Reading
+        <span class="id">D-69</span>, <span class="id">D-76</span>), and
+        <span class="id">D-77</span> once you answered
+        <span class="id">Q16</span>. Reading
         that much code turned up thirty-one new defects,
         <span class="id">D-60</span> to <span class="id">D-90</span>: about
         half were seen in a run, the rest were read in the code and are not
@@ -1131,22 +1133,20 @@ a proposal or for you.
         inode and its pages while they are in use, and the kernel panics
         (<span class="id">D-86</span>); after a <code>fork()</code> that
         fails while duplicating the mappings, truncating the mapped file
-        panics (<span class="id">D-70</span>); the ACPI worker threads never
-        run (<span class="id">D-77</span>, fix written);
+        panics (<span class="id">D-70</span>);
         <span class="id">D-33</span> is a kernel panic when memory runs out
         in the fault of a mapped ramfs file (<a href="#p11">P11</a>).</li>
     <li><b>Waiting for you:</b> <span class="id">D-19</span> and
         <span class="id">D-66</span> (<span class="id">Q13</span>),
         <span class="id">D-21</span> and <span class="id">D-48</span>
         (<span class="id">Q14</span>), <span class="id">D-78</span>
-        (<span class="id">Q15</span>), <span class="id">D-77</span>
-        (<span class="id">Q16</span>).</li>
+        (<span class="id">Q15</span>).</li>
 </ul>
 
 <details class="sec">
-<summary>The thirty-five open defects, and the list of fixed ones</summary>
+<summary>The thirty-four open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The fifty-five that are fixed, and where</summary>
+<summary>The fifty-six that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1343,6 +1343,25 @@ a proposal or for you.
             at that address was &ldquo;busy&rdquo; too. Test
             <code>execve1</code>, which passes on Linux.</li>
         </ul></li>
+    <li>One more on 2026-12-23, after the answer to
+        <span class="id">Q16</span>:
+        <ul>
+        <li><span class="id">D-77</span> (<code>de653259d</code>): the two worker
+            threads of the ACPI module never ran. They were created before
+            <code>init_worker_threads()</code>, which reset the count of
+            workers, so the scheduler did not know them. An ACPI event with
+            a method was handled once and then lost, and no notification
+            reached a device. <code>kmain()</code> now creates the init
+            worker first, and an assertion keeps that order. With the
+            workers running, ACPICA's job for an event queues its follow-up
+            on its own worker, which <code>wth_enqueue_on()</code> refused
+            on a debug kernel: the check is now made only when the enqueue
+            fails because the queue is full (option A), in the same commit.
+            About 1000 more instructions at boot. On master since 2020.
+            Selftests <code>wth_all</code> and <code>wth_self</code>. The
+            path of a real ACPI event was not run with the final commit: it
+            is the first entry of <code>docs/plans/TODO.md</code>.</li>
+        </ul></li>
 </ul>
 </details>
 
@@ -1490,11 +1509,6 @@ did not confirm it myself.
     <td><code>kernel/arch/riscv/</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-77</td>
-    <td>The ACPI worker threads never run: they are created before the worker threads are initialized, which resets their count. Each ACPI event with a method was handled once and then lost, and no notification reached a device. On master since 2020. <b>The fix is written</b> (move the initialization, assert the order; a selftest; +1069 instructions at boot) and is not picked: with the workers running, ACPICA's event job queues its follow-up on its own worker, which the check in <code>wth_enqueue_on()</code> refuses, so the first such event stops a default debug kernel.</td>
-    <td><code>kmain()</code>, <code>wth_enqueue_on()</code></td>
-    <td><span class="pill muted">reported</span> as reproduced</td>
-    <td>a decision: <span class="id">Q16</span></td></tr>
 <tr><td class="id">D-78</td>
     <td>Two cases where a worker thread waits although the comments say it runs first. A task woken by its timer displaces a running worker until that task sleeps or ends its slice (a 10&nbsp;ms job took up to 46&nbsp;ms). And a wake-up made by a worker never requests a reschedule, even for a worker of higher priority.</td>
     <td><code>task_primary_timer_fire()</code>, <code>wake_up()</code>, <code>do_schedule()</code></td>
@@ -3250,14 +3264,14 @@ defects of phase 0.
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work: the local ones
         of <span class="id">D-60</span> to <span class="id">D-90</span>,
-        and the six that wait for <span class="id">Q13</span> to
-        <span class="id">Q16</span>.
+        and the five that wait for <span class="id">Q13</span> to
+        <span class="id">Q15</span>.
         (<span class="id">D-43</span> to <span class="id">D-57</span> are
         done.)</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td><span class="id">Q13</span> to
-        <span class="id">Q16</span></td></tr>
+        <span class="id">Q15</span></td></tr>
 <tr><td class="id">2</td>
     <td><span class="id">P2</span>: shared handles, the fd table split.</td>
     <td>Offset and flags shared across <code>fork</code>/<code>dup</code>.</td><td>&mdash;</td></tr>
@@ -3319,13 +3333,23 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided and implemented: Q8, and five decisions taken on the way</summary>
+<summary>Decided and implemented: Q8, Q16, and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
 <dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
 did. It bounds how long an inode lock is held and how many pages the upfront
 walk of <span class="id">P1</span> visits. <code>/dev/fb0</code> is exempt
 (<code>VFS_SPFL_RAW_MEMORY</code>).</dd>
+
+<dt><span class="id">Q16</span> May a worker thread enqueue a job on itself? (<span class="id">D-77</span>)</dt>
+<dd>Yes, as long as there is room (decided on 2026-12-23). ACPICA does it:
+the job that runs an event's method queues the job that re-enables the event.
+<code>wth_enqueue_on()</code> never waits and returns a result that the
+caller must check, so the hazard is only a caller that loops on a full
+queue which it alone can empty. A debug kernel now stops in that case only:
+when the enqueue fails, on the worker's own queue, outside an interrupt
+handler. The other option was a second ACPI worker, with the check kept as
+it was.</dd>
 
 <dt>A bad buffer address fails before the file changes, where Linux writes what it can first.</dt>
 <dd>Accepted: stricter than Linux, and a call fails upfront or not at
@@ -3454,22 +3478,6 @@ per expired timer); or count the running worker in the scheduler's lookup
 longer yield to ordinary tasks). Recommended: the predicate. It puts the rule
 in one place, and its cost is on the wake-up, not in the scheduler.</dd>
 
-<dt><span class="id">Q16</span> May a worker thread enqueue a job on itself? (<span class="id">D-77</span>)</dt>
-<dd><code>wth_enqueue_on()</code> refuses it on a debug kernel, outside an
-interrupt: a caller that waits in a loop for a full queue to take its job
-would wait forever, as it is the one that empties the queue. ACPICA does
-enqueue on its own worker: the job that runs an event's method queues the
-job that re-enables the event. Nobody saw it because the ACPI workers never
-ran. Options: (A) make the check only when the enqueue fails because the
-queue is full, which is the case its comment describes; a few lines, nothing
-on the successful path, but a self-enqueue that would loop is then caught
-only under load, not upfront. (B) Keep the check and put event methods and
-notifications on two ACPI workers; it holds as long as no notification
-handler runs code that notifies again, and today's handlers only print.
-(C) Leave <span class="id">D-77</span> unfixed. Recommended: A. The enqueue
-never blocks and returns a result that the caller must check, and
-<code>AcpiOsExecute()</code> stops the kernel on a failure rather than
-looping, so the hazard is exactly the case A still catches.</dd>
 
 </dl>
 

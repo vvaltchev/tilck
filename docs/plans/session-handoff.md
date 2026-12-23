@@ -1,4 +1,4 @@
-# Handoff: the storage-stack session, as of 2026-12-22
+# Handoff: the storage-stack session, as of 2026-12-23
 
 For a new session that has to pick this work up without the conversation.
 Read it first, then the two documents it points to. Written by the architect
@@ -9,7 +9,10 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - Branch `exp-work`, pushed and clean. The last entries of the plan's log
   say which head the three kernel CI workflows last ran on, and how they
   ended.
-- `docs/plans/storage-stack-review.html` (draft 21): the owner's document.
+- `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
+  by the owner's decision. `exp-work` is the owner's name for the unstable
+  branch: the work goes on there, and is merged again when he says so.
+- `docs/plans/storage-stack-review.html` (draft 22): the owner's document.
   Findings, proposals P1 to P11, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -18,6 +21,9 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   record.
 - `docs/plans/memory-management-todo.md`: the owner's informal notes on the
   allocator and on memory commitment.
+- `docs/plans/TODO.md`: work that the owner decided to do later, each entry
+  with what it takes to pick it up. One entry so far: an end-to-end test of
+  ACPI events.
 - `scripts/dev/claude/doc_hashes check|remap <files>`: keeps the commit
   hashes those documents cite in step with a rewritten history.
 - Four extra worktrees next to this checkout, for agents working in
@@ -45,7 +51,9 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   and diagnose failures.
 - A fix goes into the commit that introduced the problem, by a
   non-interactive rebase, and the branch is force-pushed: allowed on
-  `exp-work` until it is merged. A defect older than the branch gets its own
+  `exp-work` until it is merged. Since the merge of 2026-12-23 that means
+  the commits after `0661de8c0` only (the architect's reading: what is on
+  `master` is not rewritten). A defect older than the branch gets its own
   commit. After a rewrite: `doc_hashes remap`.
 - Each defect is reproduced first by a test that fails without its fix; one
   commit per defect, with its test.
@@ -91,22 +99,21 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - Three of the defects found in that round, picked by the owner: D-76 (a
   task that stops itself), D-69 (a failed fork and its parent), D-63 (a
   script's file left locked).
-- 90 defects found, 55 fixed, 35 open.
+- D-77 (the ACPI worker threads never ran), after the owner answered Q16
+  with option A: one commit that creates the init worker first and makes
+  the self-enqueue check of `wth_enqueue_on()` only when the enqueue fails.
+  Tested by its selftests only: see `docs/plans/TODO.md`.
+- 90 defects found, 56 fixed, 34 open.
 
 ## What is waiting for the owner
 
-1. Q16, for D-77: may a worker thread enqueue a job on itself? The fix of
-   D-77 (the ACPI worker threads never run) is written and reviewed, on
-   the local branch `exp-wt2` (`4da166c61`, in the worktree `../tilck2`;
-   do not reset that branch before it is picked or dropped). It cannot go
-   in alone: see Q16 in the review.
-2. What to do with the 35 open defects (the owner's order of work, said on
+1. What to do with the 34 open defects (the owner's order of work, said on
    2026-12-22: defects before any new architecture). The ones that matter
    most now: D-86 (removing a running program stops the kernel), D-70 and
    D-71 (a fork that fails later than D-69 covers; both reproduced).
-3. The other decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of
+2. The decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of
    D-48), Q15 (D-78: when a wake-up preempts a running worker thread).
-4. The design discussion, next topic P2 (the shared open-file object), then
+3. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 
 ## Known gaps
@@ -122,6 +129,9 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - The test `fmmap18` (a fork with `/dev/fb0` mapped) skips itself under the
   runner and in CI, whose QEMU has no video card; it was run by hand.
 - Nothing automated boots riscv64 with more than 4 GB (D-59's fix).
+- The path of a real ACPI event (interrupt, method, event enabled again)
+  was not run with D-77's commit, and no test raises one:
+  `docs/plans/TODO.md`.
 - Tilck's `execve()` takes 32 arguments (`USERAPP_MAX_ARGS_COUNT`): a
   documented limit, and a difference from Linux that a long command line
   can hit.

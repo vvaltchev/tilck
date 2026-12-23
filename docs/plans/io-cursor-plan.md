@@ -633,11 +633,11 @@ run time; fbdoom itself.
     parent followed by the error path of `allocate_new_process()`),
     `63a885f89` D-63 (two exits of the loader kept the lock on the file).
     D-70 and D-71 were reproduced on the way and are not fixed.
-  - D-77 (the ACPI workers never run): the fix is commit `4da166c61` on
-    the local branch `exp-wt2`, not picked. With the workers running,
-    ACPICA's event job enqueues on its own worker, which the check in
-    `wth_enqueue_on()` refuses: the first ACPI event with a method stops a
-    default debug kernel. Waits for the owner: Q16.
+  - D-77 (the ACPI workers never run): its first fix was not picked. With
+    the workers running, ACPICA's event job enqueues on its own worker,
+    which the check in `wth_enqueue_on()` refused: the first ACPI event
+    with a method stopped a default debug kernel. It waited for the owner's
+    answer to Q16; see below.
   - The architect's checks before the push of these: the seven
     configurations as before, and the build of CI's `interactive` job with
     its two steps (`run_all_tests -c` with Interactive 6 of 6;
@@ -648,6 +648,31 @@ run time; fbdoom itself.
     and `coverage` passed with no retry. The shell-command suite took 46.7
     and 45.4 s in those two jobs, against 37.0 and 39.9 s before the
     rounds: the runners' speed varies by more than the new tests add.
+  - `master` was fast-forwarded to `exp-work` and pushed on 2026-12-23, at
+    `0661de8c0`, by the owner's decision: 158 commits. Before it, the
+    architect scanned the branch for a commit that rewrites lines of an
+    earlier commit of the branch, to find a fix that should have been
+    folded: 66 pairs, all steps of a series or fixes of defects older than
+    the branch. One pair was put to the owner as his call and left as it
+    is: `4be48a1ef` (atomic pipe writes) and `b14d09b75` (the readiness
+    rule that goes with them), about twenty commits apart. The owner on
+    testing every commit: CI on the tips of pushes is "good enough", with
+    fixes in place for a stable history. `exp-work` is his name for the
+    unstable branch, and the work goes on there.
+  - D-77, after the merge: the owner answered Q16 with option A and asked
+    for one commit, so that no commit introduces the panic. `de653259d`:
+    `kmain()` creates the init worker before anything that can create a
+    worker; `wth_create_thread()` asserts that order; `wth_enqueue_on()`
+    makes its self-enqueue check only when the enqueue fails. Selftests
+    `wth_all` and `wth_self` (the second panics a debug kernel with the old
+    check). By the owner's decision the round of tests was a quick one, for
+    the change itself: the agent ran the three `wth` selftests on a default
+    build, on `gcc_fast_rel` and on riscv64 with CI's flags, and
+    `run_all_tests -c` on the default build; the architect ran the two
+    steps of CI's `interactive` job once (Interactive 6 of 6, no retry).
+    No ACPI event was raised: that end-to-end test is the first entry of
+    the new `docs/plans/TODO.md`, with the recipe that the agent used by
+    hand on the first form of the fix.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while
