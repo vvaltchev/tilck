@@ -8,6 +8,7 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/utils.h>
+#include <tilck/common/atomics.h>
 
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
@@ -30,19 +31,37 @@
 
 extern char zero_page[PAGE_SIZE] ALIGNED_AT(PAGE_SIZE);
 
-extern u32 *pageframes_refcount;
+extern atomic_u32_t *pageframes_refcount;
 extern ulong phys_mem_lim;
 extern struct kmalloc_heap *hi_vmem_heap;
 
-static ALWAYS_INLINE u32 __pf_ref_count_inc(u32 paddr)
+/*
+ * The ref-counts of the pageframes.
+ *
+ * execve() and mmap() map pages with preemption enabled, and the tasks that run
+ * meanwhile can change the count of the same page, when it is a shared one: a
+ * page of a file or the zero page. Therefore, each change of a count must be a
+ * single, indivisible, step: with a load and a separate store, a preemption
+ * between the two would lose the changes of the others. What to do after a
+ * change depends only on the value that it returns.
+ */
+static ALWAYS_INLINE atomic_u32_t *__pf_ref_count_of(u32 paddr)
 {
-    return ++pageframes_refcount[paddr >> PAGE_SHIFT];
+    return &pageframes_refcount[paddr >> PAGE_SHIFT];
 }
 
+/* Return the new value */
+static ALWAYS_INLINE u32 __pf_ref_count_inc(u32 paddr)
+{
+    return atomic_fetch_add(__pf_ref_count_of(paddr), 1) + 1;
+}
+
+/* Return the new value */
 static ALWAYS_INLINE u32 __pf_ref_count_dec(u32 paddr)
 {
-    ASSERT(pageframes_refcount[paddr >> PAGE_SHIFT] > 0);
-    return --pageframes_refcount[paddr >> PAGE_SHIFT];
+    const u32 old = atomic_fetch_sub(__pf_ref_count_of(paddr), 1);
+    ASSERT(old > 0);
+    return old - 1;
 }
 
 /*
@@ -76,7 +95,7 @@ static ALWAYS_INLINE u32 pf_ref_count_get(u32 paddr)
     if (UNLIKELY(!pf_has_ref_count(paddr)))
         return 0;
 
-    return pageframes_refcount[paddr >> PAGE_SHIFT];
+    return atomic_load(__pf_ref_count_of(paddr));
 }
 
 void init_hi_vmem_heap(void);

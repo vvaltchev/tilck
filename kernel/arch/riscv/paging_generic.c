@@ -22,7 +22,7 @@
 extern u32 __mem_lower_kb;
 extern u32 __mem_upper_kb;
 
-u32 *pageframes_refcount;
+atomic_u32_t *pageframes_refcount;
 ulong phys_mem_lim;
 struct kmalloc_heap *hi_vmem_heap;
 

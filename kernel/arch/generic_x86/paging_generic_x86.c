@@ -17,7 +17,7 @@
 
 #include "paging_generic_x86.h"
 
-u32 *pageframes_refcount;
+atomic_u32_t *pageframes_refcount;
 ulong phys_mem_lim;
 struct kmalloc_heap *hi_vmem_heap;
 
