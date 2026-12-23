@@ -12,7 +12,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
   by the owner's decision. `exp-work` is the owner's name for the unstable
   branch: the work goes on there, and is merged again when he says so.
-- `docs/plans/storage-stack-review.html` (draft 25): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 26): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -103,18 +103,21 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   with option A: one commit that creates the init worker first and makes
   the self-enqueue check of `wth_enqueue_on()` only when the enqueue fails.
   Tested by its selftests only: see `docs/plans/TODO.md`.
-- 91 defects found, 56 fixed, 35 open.
+- D-91, found by CI on 2026-12-23 and fixed the same day: a page's
+  ref-count was changed with a plain `++` while `execve()` and `mmap()` map
+  pages with preemption enabled, so updates were lost and a page of the RAM
+  disk was freed while in use. The counts are atomics now. The way it was
+  proven (a stress of shell loops, an audit of the counts) is in the commit
+  message and can be reused for the next race of this kind.
+- 95 defects found, 57 fixed, 38 open.
 
 ## What is waiting for the owner
 
-1. D-91: the riscv64 job `gcc_12_4 (gcc_nocow)` of CI panicked once, at
-   `ba422298f`, after all its tests had passed: a page of the RAM disk
-   reached a ref-count of 0. Most likely a lost update of the count (plain
-   `++`/`--`, and `execve()` maps a program's pages with preemption
-   enabled); not reproduced, older than this work. Not fixed and not
-   re-run: the owner decides. The log and the agent's analysis are
-   summarized in the plan's log.
-2. What to do with the 35 open defects (the owner's order of work, said on
+1. Q18: the `lock` prefix of the kernel's atomics on a one-CPU x86
+   kernel. The fix of D-91 added it to `fork()` (+6.0% on fork + exit +
+   wait, i386 release); an assembler flag would remove all 438 of them.
+   Asked to the owner on 2026-12-23, not answered yet.
+2. What to do with the 38 open defects (the owner's order of work, said on
    2026-12-22: defects before any new architecture). The ones that matter
    most now: D-86 (removing a running program stops the kernel), D-70 and
    D-71 (a fork that fails later than D-69 covers; both reproduced).

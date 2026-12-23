@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 25 for discussion &middot; 2026-12-23 &middot; branch
+Draft 26 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -367,7 +367,7 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>Fifty-six of the ninety-one <a href="#defects">defects</a>
+    <li>Fifty-seven of the ninety-five <a href="#defects">defects</a>
         found, the handling of trailing slashes in paths among them, which
         now matches Linux in every case measured. The last round, by four
         agents in parallel, fixed thirteen of the fourteen local ones and
@@ -376,15 +376,13 @@ of 500&nbsp;Hz that they were meant to have:
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty-five <a href="#defects">open defects</a>. Most were met
+    <li>Thirty-eight <a href="#defects">open defects</a>. Most were met
         by the agents while they fixed others
-        (<span class="id">D-60</span> to <span class="id">D-90</span>), and
+        (<span class="id">D-60</span> to <span class="id">D-95</span>), and
         nearly all are local. Two stand out: removing a program that is
         running stops the kernel (<span class="id">D-86</span>), and so does
         truncating a mapped file after a <code>fork()</code> that failed
-        (<span class="id">D-70</span>). The newest came from CI: a kernel
-        panic on riscv64, seen once, that looks like a lost update of a
-        page's ref-count (<span class="id">D-91</span>).</li>
+        (<span class="id">D-70</span>).</li>
     <li>Three decisions that defects wait for:
         <span class="id">Q13</span> (<span class="id">D-19</span>,
         <span class="id">D-66</span>),
@@ -520,8 +518,8 @@ stopped after its first step (<a href="#p10">P10</a>).
 
 <h3>Defects</h3>
 <p>
-The review and the work that followed it turned up ninety-one defects.
-Fifty-six are fixed. The thirty-five that are open are listed in
+The review and the work that followed it turned up ninety-five defects.
+Fifty-seven are fixed. The thirty-eight that are open are listed in
 <a href="#defects">section 8</a>: three wait for the structural work
 (<span class="id">D-1</span>, <span class="id">D-8</span>,
 <span class="id">D-87</span>), five need a decision from you
@@ -532,7 +530,7 @@ Fifty-six are fixed. The thirty-five that are open are listed in
 handler of a mapped ramfs file, which panics when memory runs out
 (<span class="id">D-33</span>), three wait for the inode as the backing
 object of a mapping (<span class="id">D-41</span>,
-<span class="id">D-83</span>, <span class="id">D-86</span>), and twenty-three
+<span class="id">D-83</span>, <span class="id">D-86</span>), and twenty-six
 are local: found while fixing the others or in a CI run, about half of them
 only read in the code, none fixed yet.
 </p>
@@ -1132,8 +1130,8 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Ninety-one defects were found; fifty-six are fixed. Of the thirty-five
-open ones, twenty-three are local and need no decision, and twelve wait for
+Ninety-five defects were found; fifty-seven are fixed. Of the thirty-eight
+open ones, twenty-six are local and need no decision, and twelve wait for
 a proposal or for you.
 </p>
 <ul>
@@ -1154,9 +1152,7 @@ a proposal or for you.
         inode and its pages while they are in use, and the kernel panics
         (<span class="id">D-86</span>); after a <code>fork()</code> that
         fails while duplicating the mappings, truncating the mapped file
-        panics (<span class="id">D-70</span>); a page of the RAM disk lost a
-        reference in one CI run on riscv64, most likely to a race on its
-        count (<span class="id">D-91</span>);
+        panics (<span class="id">D-70</span>);
         <span class="id">D-33</span> is a kernel panic when memory runs out
         in the fault of a mapped ramfs file (<a href="#p11">P11</a>).</li>
     <li><b>Waiting for you:</b> <span class="id">D-19</span> and
@@ -1167,9 +1163,9 @@ a proposal or for you.
 </ul>
 
 <details class="sec">
-<summary>The thirty-five open defects, and the list of fixed ones</summary>
+<summary>The thirty-eight open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The fifty-six that are fixed, and where</summary>
+<summary>The fifty-seven that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1385,6 +1381,25 @@ a proposal or for you.
             path of a real ACPI event was not run with the final commit: it
             is the first entry of <code>docs/plans/TODO.md</code>.</li>
         </ul></li>
+    <li>One found by CI on 2026-12-23 and fixed the same day:
+        <ul>
+        <li><span class="id">D-91</span> (<code>98b3e333b</code>): a page of the
+            RAM disk lost a reference and was freed while in use. The count
+            of a page was changed with a plain <code>++</code> or
+            <code>--</code>, and <code>execve()</code> and
+            <code>mmap()</code> map the pages of a file with preemption
+            enabled: a task preempted between the load and the store wrote
+            back a stale value, and the changes made meanwhile by the others
+            were lost. Proven by a stress that panics an unmodified riscv64
+            kernel in 14 seconds, and by an audit that explained every wrong
+            count by the updates lost on that page. i386 has the window too,
+            in the builds where the increment is several instructions. The
+            counts are now atomics, changed only by their helpers. Cost: the
+            <code>lock</code> prefix on x86, +6.0% on fork + exit + wait on
+            i386 (<span class="id">Q18</span>); nothing at boot. On master
+            since the counts exist. Selftest <code>page_ref_count</code>,
+            which fails without the fix on CI's configurations only.</li>
+        </ul></li>
 </ul>
 </details>
 
@@ -1597,10 +1612,25 @@ did not confirm it myself.
     <td><code>modules/acpi/osl_tasks.c</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-91</td>
-    <td>A page of the RAM disk lost a reference: when the last process that mapped it exited, its count reached 0 and the kernel tried to free it (<code>kfree: Heap not found for block</code>). Seen once, in CI on riscv64 (<code>gcc_nocow</code>, gcc 12.4), after all the tests had passed. The likely cause is a lost update: the count of a page is changed with a plain <code>++</code> or <code>--</code>, three instructions or more on riscv64, and <code>execve()</code> maps the pages of a program with preemption enabled, so another task that maps or unmaps the same page in between has its change overwritten. The code is older than this work. Whether i386 is exposed is not known.</td>
-    <td><code>pf_ref_count_inc()</code>, <code>pf_ref_count_dec()</code>, <code>fat_mmap()</code></td>
-    <td><span class="pill muted">reported</span>, seen once in CI; the cause is inferred</td>
+<tr><td class="id">D-92</td>
+    <td><code>fbdev_mmap()</code> adds the mapping to the device's list with preemption enabled; ramfs disables it for the same step. A task preempted in the middle leaves the list half linked for the others. On master since 2019. Since the fix of <span class="id">D-52</span>, <code>fbdev_munmap()</code> walks that list.</td>
+    <td><code>modules/fb/fbdev.c</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-93</td>
+    <td>When <code>fat_mmap()</code> fails halfway for lack of memory, the pages of the last chunk it mapped stay mapped: the clean-up counts only the chunks that were complete.</td>
+    <td><code>fat_mmap()</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-94</td>
+    <td><code>fat_mmap()</code> of a region that starts in the middle of a cluster maps from the start of the cluster: the adjustment of the data pointer is computed after the offset is changed, so it adds zero. Only with clusters larger than a page.</td>
+    <td><code>fat_mmap()</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-95</td>
+    <td>riscv64: <code>iounmap()</code> gives the virtual range back before it removes the mappings. Nothing calls it today.</td>
+    <td><code>kernel/arch/riscv/</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -3279,7 +3309,7 @@ of it left no trace in the documents; this is a fresh look.
     <li>What a frame is used for is known only to the code that uses it.
         A page of the RAM disk is told from a page of the heap by its
         count never reaching zero; when one did
-        (<span class="id">D-91</span>), the kernel found out in
+        (<span class="id">D-91</span>, fixed), the kernel found out in
         <code>kfree()</code>, far from the cause.</li>
     <li>Every page of a ramfs file has a second object, allocated apart:
         <code>struct ramfs_block</code> (a tree node, the offset, the page's
@@ -3545,7 +3575,7 @@ defects of phase 0.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work: the local ones
-        of <span class="id">D-60</span> to <span class="id">D-91</span>,
+        of <span class="id">D-60</span> to <span class="id">D-95</span>,
         and the five that wait for <span class="id">Q13</span> to
         <span class="id">Q15</span>.
         (<span class="id">D-43</span> to <span class="id">D-57</span> are
@@ -3778,6 +3808,21 @@ links until <span class="id">P5</span> shows a need. And when: the first step
 follow the open defects, or the whole can wait for <span class="id">P5</span>.
 Recommended: yes; 16 bytes, a field only with its first user; the first step
 early, after its cost at boot is measured.</dd>
+
+<dt><span class="id">Q18</span> The <code>lock</code> prefix of the kernel's atomics on a one-CPU x86 kernel</dt>
+<dd>Tilck runs on one CPU, where a single instruction is indivisible without
+the prefix; the compiler emits it for every atomic operation, 438 times in
+the kernel. The fix of <span class="id">D-91</span> made the page ref-counts
+atomics and so added it to <code>fork()</code>: +6.0% on fork + exit + wait,
++2.8% on fork + exec + exit (i386 <code>gcc_fast_rel</code>, KVM). Options:
+leave it; pass <code>-Wa,-momit-lock-prefix=yes</code> to the assembler for
+the x86 kernel, which removes them all (measured: fork 1.6% faster than
+before the fix, a <code>getuid()</code> 469 to 456 cycles), is right only
+while there is one CPU, and is not accepted by clang; or an unlocked
+instruction written by hand for the page counts alone, which puts inline
+assembly and a second way of doing atomics in the paging code. No
+recommendation yet beyond not taking the third: the second is a build
+option to decide on its own merits, before a second CPU makes it wrong.</dd>
 
 
 </dl>

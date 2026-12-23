@@ -694,6 +694,36 @@ run time; fbdoom itself.
     nothing.
   - CI on `master` at `0661de8c0`, started by the push of the merge: green,
     25 of 25 jobs (runs 51431500684, 51431500577, 51431500501).
+  - D-91 fixed the same day, by the agent of the fork and paging defects:
+    `98b3e333b`. The cause was proven, not only inferred: 8 shell loops of
+    `/bin/true` panic an unmodified riscv64 `gcc_nocow` kernel with CI's
+    flags in 14 s (3 runs of 3; 5 of 5 on `ca2e1dee2`, so it is older than
+    this work); temporary code that recorded each update lost between the
+    load and the store of a count, with an audit of the counts of the RAM
+    disk's pages against their real mappings, explained every wrong count;
+    all were increments under `execve()`. i386 has the window in the builds
+    where the increment is several instructions (the default one, and with
+    UBSAN), not in `gcc_fast_rel`. The suite itself almost never hits it:
+    no panic in 24 runs without the fix. The fix: the counts are
+    `atomic_u32_t`, changed only by their helpers (the architect's choice
+    among three forms; the agent stopped to ask, as told). Its cost is the
+    `lock` prefix on x86: +6.0% on fork + exit + wait and +2.8% on fork +
+    exec + exit on i386 `gcc_fast_rel` under KVM; nothing at boot. The two
+    other forms (an unlocked instruction by hand in the paging header; an
+    assembler flag that drops every `lock` prefix of the kernel) are Q18,
+    put to the owner. Selftest `page_ref_count`: fails without the fix on
+    CI's configurations (5 or 6 runs of 6), not on a default i386 build.
+    Checks: by the agent, the stress with the audit 32 times with no wrong
+    count, `run_all_tests -c` 10 of 10 on riscv64 `gcc_nocow` and once on
+    four other configurations, the interactive job's two steps; by the
+    architect, the interactive job's two steps once more on the picked
+    commit (Interactive 6 of 6, no retry) and the new selftest there.
+  - Read by that agent on the way, recorded as D-92 to D-95, not fixed:
+    `fbdev_mmap()` changes its list of mappings with preemption enabled
+    (since 2019; the fix of D-52 added a reader of that list); two slips in
+    `fat_mmap()` (a failure halfway leaves the last chunk mapped; a region
+    that starts inside a cluster larger than a page); riscv64's
+    `iounmap()`, which nothing calls.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
