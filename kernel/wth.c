@@ -255,7 +255,7 @@ void wth_run(void *arg)
 
         if (t->waiting_for_jobs) {
             schedule();
-        } else if (atomic_load(&t->task->state) == TASK_STATE_RUNNABLE) {
+        } else {
             /*
              * Race wakeup: an IRQ-driven wth_wakeup() between the
              * IRQ-disabled region above and here cleared
@@ -266,6 +266,16 @@ void wth_run(void *arg)
              * need_resched on every timer tick until the next
              * do_schedule() fixed it via the selected==curr branch.
              *
+             * That fix by the scheduler is why the state is tested here,
+             * with interrupts disabled, and not before: a tick between
+             * such a test and this region preempts us (we are not
+             * RUNNING), do_schedule() picks us again and makes us
+             * RUNNING itself, and we would then ask for RUNNING ->
+             * RUNNING. With interrupts disabled nothing else changes our
+             * state, and it is RUNNABLE only if that wakeup came and no
+             * scheduler has run since: RUNNING otherwise, never SLEEPING,
+             * as waiting_for_jobs is false.
+             *
              * Note: doing the SLEEPING -> RUNNING transition in
              * wth_wakeup() instead — i.e. CASing to RUNNING when the
              * wakeup catches the worker as curr — would race with
@@ -275,7 +285,15 @@ void wth_run(void *arg)
              * Handling it here, in the worker, sidesteps that.
              */
             disable_interrupts_forced();
-            task_change_state_unsafe(t->task, TASK_STATE_RUNNING);
+            {
+                const int state = atomic_load(&t->task->state);
+
+                ASSERT(state == TASK_STATE_RUNNABLE ||
+                       state == TASK_STATE_RUNNING);
+
+                if (state == TASK_STATE_RUNNABLE)
+                    task_change_state_unsafe(t->task, TASK_STATE_RUNNING);
+            }
             enable_interrupts_forced();
         }
     }
