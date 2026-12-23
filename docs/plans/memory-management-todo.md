@@ -77,6 +77,37 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
   the from-scratch allocator clearly worse where it matters (third-party
   dlmalloc was the fallback named in the discussion).
 
+## A structure per page frame
+
+- The owner, on 2026-12-23: a proper, minimal data structure for each
+  physical page frame, more than a reference count, with the concept of
+  ownership and the bookkeeping fields that the storage model needs. Linux
+  2.6 had a 40-byte structure per page; Tilck's should be similar in
+  purpose, smaller and simpler. It may be needed for the page cache.
+- Written up as proposal P12 in `storage-stack-review.html`: 16 bytes on
+  i386 (the count, the kind of owner, flags, and a union that belongs to
+  the owner), no list or tree links, a field added only with its first
+  user. Open: Q17 there.
+- Checked: today the only per-frame state is `u32 *pageframes_refcount`,
+  allocated in `init_paging()`, with its helpers duplicated in the x86 and
+  riscv directories.
+
+## No swap; the page cache is for regular processes only
+
+The owner's statements of 2026-12-23, recorded with their consequences in
+P12 and in the constraints of the review:
+
+- Tilck will never support swap.
+- There are two kinds of processes, regular ones and hard real-time ones;
+  no soft real time. A hard real-time process is very limited: its ELF
+  binary must live in ramfs, it can never take a page fault that does I/O,
+  and it declares upfront its share of the CPU, allocated by hard
+  partitioning. Perhaps even its regular I/O may not block without a bound
+  (not decided).
+- Even a page cache brings indeterminism and complexity. It is accepted
+  because it is useful to the regular processes, so that third-party
+  software can run without real-time expectations.
+
 ## Arbitrary-sized allocations, in particular of user virtual memory
 
 - kmalloc allocates only powers of two, and getting an allocation that ends

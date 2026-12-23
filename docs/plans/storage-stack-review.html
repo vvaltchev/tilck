@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 23 for discussion &middot; 2026-12-23 &middot; branch
+Draft 24 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -338,6 +338,7 @@ them while iterating. Fixed defects are no longer listed one by one.
     <li><a href="#p9">P9 &ndash; File locks and network filesystems</a></li>
     <li><a href="#p10">P10 &ndash; The process address-space map</a></li>
     <li><a href="#p11">P11 &ndash; Memory commitment: no fault can fail</a></li>
+    <li><a href="#p12">P12 &ndash; A descriptor per page frame</a></li>
     <li><a href="#roadmap">Roadmap</a></li>
     <li><a href="#questions">Open questions</a></li>
     <li><a href="#coverage">What this review did not cover</a></li>
@@ -407,6 +408,10 @@ of 500&nbsp;Hz that they were meant to have:
         layer, FAT32 on a block device, mounting, file locks.</li>
     <li><a href="#p11"><span class="id">P11</span></a>, memory commitment:
         proposed, to be discussed after the I/O and filesystem work.</li>
+    <li><a href="#p12"><span class="id">P12</span></a>, a descriptor per page
+        frame: proposed on 2026-12-23, to settle before
+        <span class="id">P5</span>, which it makes simpler
+        (<span class="id">Q17</span>).</li>
 </ul>
 
 <h3>The verdict of the review</h3>
@@ -543,6 +548,9 @@ only read in the code, none fixed yet.
         section.</li>
     <li><b>Storage is non-RT work.</b> It owes the RT class short IRQ
         handlers and nothing more.</li>
+    <li><b>Two kinds of processes; no swap, ever.</b> Regular ones, and hard
+        real-time ones whose program is in ramfs and which never fault on
+        I/O.</li>
     <li><b>Simplicity over generality.</b> One mechanism per problem.</li>
     <li><b>In-memory filesystems must not get slower.</b></li>
     <li><b>Original code and names.</b></li>
@@ -571,6 +579,17 @@ and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
         worker threads; what the storage stack owes the RT class is short
         IRQ handlers and no long preemption-off regions, not priority
         inheritance on every file lock.</li>
+    <li><b>Two kinds of processes; no swap, ever.</b> Stated by the owner on
+        2026-12-23. There are regular processes and hard real-time ones, and
+        no soft real time. A hard real-time process is very limited: its
+        program lives in ramfs, it never takes a page fault that does I/O,
+        and it declares its share of the CPU upfront
+        (<code>realtime-roadmap.md</code> has the scheduling side). Swap is
+        not planned at all, and even a page cache is accepted only for what
+        it lets the regular processes run. So whatever waits for a device or
+        gives memory back under pressure must be something that a process
+        with its files in ramfs cannot reach
+        (<span class="id">P12</span>).</li>
     <li><b>Simplicity over generality.</b> A few filesystems (FAT32, maybe
         ext2), a few block devices, FUSE &ldquo;to be considered&rdquo;. One
         mechanism per problem; no layer that only one future consumer might
@@ -2512,6 +2531,7 @@ then.
     <li>ramfs already contains a page cache: a tree of page-sized blocks per inode. Lift it into the VFS and let ramfs be its simplest client, a cache with no backing store.</li>
     <li>Generic read, write, truncate, <code>mmap</code> and fault are written once; a disk filesystem supplies <code>read_page</code> and <code>write_page</code>.</li>
     <li>Bounded by a hard cap, so the cache never eats memory an RT task pre-allocated. Writeback by a worker thread; its policy is <span class="id">Q4</span>.</li>
+    <li>Two things below are superseded by <span class="id">P12</span>: the per-page object becomes the frame's own descriptor, and eviction is no longer assumed.</li>
 </ul>
 </div>
 
@@ -2525,6 +2545,18 @@ top (<code>rw_ops.c.h</code>, <code>mmap.c.h</code>, <code>blocks.c.h</code>,
 its simplest client: a cache whose pages have no backing store, are never
 dirty and never evicted.
 </p>
+
+<div class="note">
+<p><b>To be revised with <span class="id">P12</span> (2026-12-23).</b> The
+structure below is allocated for every cached page, apart from the page: a
+second failure point in each <code>write()</code> and fault.
+<span class="id">P12</span> proposes that the descriptor of the page frame
+plays that role. Its list node assumes an order of eviction; the owner does
+not plan swap and doubts eviction itself, so the least-recently-used rule
+below is one of three options, and not the first
+(<a href="#p12">P12</a>, &ldquo;Eviction, swap, and the two kinds of
+processes&rdquo;). The flag names are placeholders to be replaced.</p>
+</div>
 
 <pre><code>struct vfs_page {
 
@@ -3211,8 +3243,249 @@ to be discussed after the I/O and filesystem work.
 
 </details>
 
+<h2 id="p12">21. <span class="id">P12</span> A descriptor per page frame</h2>
+
+<div class="short">
+<b>In short</b>
+<ul>
+    <li>Today the kernel keeps one number per page frame: a 32-bit count of references. Nothing says what a frame is used for, or whose it is.</li>
+    <li>Proposal: a small structure per frame, 16 bytes on i386: the count, the kind of owner, and a few bytes that belong to that owner. For a page of a file: the inode and the page's index in it.</li>
+    <li>It replaces the per-page object of <span class="id">P5</span>: caching a page then takes one allocation, not two, so one failure point less in a <code>write()</code> and in a fault.</li>
+    <li>No swap, ever (the owner's decision), so no reverse map and no lists in it. Eviction, if there is any, touches only clean pages of files on a disk that nobody maps: a hard real-time process, whose files are in ramfs, never meets it.</li>
+    <li>Proposed on 2026-12-23, not designed in detail. To settle before <span class="id">P5</span>: <span class="id">Q17</span>.</li>
+</ul>
+</div>
+
+<details class="sec">
+<summary>The full proposal</summary>
+<p>
+<span class="pill muted">proposed</span> on 2026-12-23, at the owner's
+request: a proper, minimal data structure per physical page frame, with the
+concept of ownership and the bookkeeping that the storage model needs,
+smaller and simpler than the 40-byte one of Linux 2.6. An earlier discussion
+of it left no trace in the documents; this is a fresh look.
+</p>
+
+<h3>What exists today</h3>
+<ul>
+    <li><code>u32 *pageframes_refcount</code>: one counter per frame of the RAM
+        in the linear mapping, allocated in <code>init_paging()</code>. It
+        serves copy-on-write and the sharing of file pages. It was 16 bits
+        wide until the zero page could wrap it on a machine above
+        256&nbsp;MB.</li>
+    <li>The array and its helpers exist twice, once for x86 and once for
+        riscv, in the architecture directories. Nothing in them depends on
+        the architecture.</li>
+    <li>What a frame is used for is known only to the code that uses it.
+        A page of the RAM disk is told from a page of the heap by its
+        count never reaching zero; when one did
+        (<span class="id">D-91</span>), the kernel found out in
+        <code>kfree()</code>, far from the cause.</li>
+    <li>Every page of a ramfs file has a second object, allocated apart:
+        <code>struct ramfs_block</code> (a tree node, the offset, the page's
+        address). <span class="id">P5</span> as written keeps that shape for
+        every cached page (<code>struct vfs_page</code>).</li>
+</ul>
+
+<h3>The structure</h3>
+<pre><code>struct pageframe {
+
+    u32 ref_count;
+    u8 kind;                /* who owns the frame: see below */
+    u8 flags;               /* meaning set by the kind */
+    u16 aux;                /* small data of the owner */
+
+    union {
+
+        struct {            /* PF_FILE: a page of a file */
+            struct vfs_inode *inode;
+            u32 index;      /* the page's number in the file */
+        } file;
+
+        struct {            /* PF_SLAB: a page of small objects */
+            void *slab;
+            u32 free_count;
+        } slab;
+
+        struct {            /* PF_PTABLE: a page table */
+            u32 used_entries;
+        } ptable;
+    };
+};</code></pre>
+<ul>
+    <li><b>16 bytes on i386, 24 on riscv64.</b> The array is indexed by
+        frame number, as today, so going from a page to its descriptor and
+        back is arithmetic.</li>
+    <li><b>Ownership is the <code>kind</code>.</b> It names the subsystem
+        that owns the frame, and the union is that owner's to use. A kind
+        costs nothing until some code reads it: a field or a kind is added
+        with its first user, not before.</li>
+    <li><b>The heap is the default owner.</b> Kind 0 is a frame that the
+        allocator hands out or holds free. Only the code that turns a frame
+        into something else (a user page, a file page, a page table, the RAM
+        disk at boot) sets a kind, and clears it when it gives the frame
+        back. <code>kmalloc()</code> and <code>kfree()</code> do not touch
+        the array on their normal path.</li>
+    <li>The names are placeholders in Tilck's vocabulary
+        (<code>pf_</code> is already the prefix of the count's helpers).</li>
+</ul>
+
+<h3>Who would use it</h3>
+<div class="tbl"><table>
+<tr><th>User</th><th>What it gets</th></tr>
+<tr><td>The page cache (<span class="id">P5</span>)</td>
+    <td>The descriptor is the cache's page object. One allocation per cached
+        page; no stored address; a frame knows its file and its place in
+        it.</td></tr>
+<tr><td>The slab allocator that replaces the small heaps
+        (<code>memory-management-todo.md</code>)</td>
+    <td>A free finds the slab of an object from its address, with no header
+        in the object.</td></tr>
+<tr><td><span class="id">D-41</span>, <span class="id">D-83</span>,
+        <span class="id">D-86</span>: &ldquo;the inode as the backing object
+        of a mapping&rdquo; (<span class="id">P10</span>)</td>
+    <td>The link from a mapped page to its inode, which those defects
+        lack.</td></tr>
+<tr><td>Checks</td>
+    <td>Freeing a frame that the heap does not own fails where it happens
+        (the symptom of <span class="id">D-91</span> was a
+        <code>kfree()</code> of a RAM disk page, noticed late).</td></tr>
+<tr><td>Accounting (<span class="id">P11</span>, the debug panel)</td>
+    <td>Memory by owner: anonymous, files, page tables, small objects.</td></tr>
+<tr><td>Page tables</td>
+    <td>A count of used entries, so that an empty table can be freed at
+        <code>munmap()</code> instead of at exit.</td></tr>
+</table></div>
+
+<h3>What is left out, and why</h3>
+<ul>
+    <li><b>A reverse map</b> (which processes map this frame). A kernel needs
+        one to take a page away from everybody who maps it, which is what
+        swap and migration do. Tilck has neither, and reaches the mappers of
+        a file through the inode's list of mappings.</li>
+    <li><b>List links</b> for an order of eviction. See the next part.</li>
+    <li><b>Tree links</b> to find a page of a file by its offset. They are
+        most of what made the structure of Linux 2.6 large. Whether they are
+        needed depends on how an inode indexes its pages, which
+        <span class="id">P5</span> decides. One option to weigh there: a table
+        of frame numbers per inode, in the manner of the indirect blocks of
+        early UNIX. It needs no links here, and the fault handler would read
+        one word of it, where today it walks a tree that a writer may be
+        rebalancing (<span class="id">D-8</span>).</li>
+    <li><b>A wait queue per page.</b> One flag for &ldquo;being read or
+        written&rdquo; and one shared condition are enough at Tilck's
+        scale.</li>
+</ul>
+
+<h3>Eviction, swap, and the two kinds of processes</h3>
+<p>The owner's statements of 2026-12-23:</p>
+<ul>
+    <li><b>No swap, ever.</b></li>
+    <li><b>Two kinds of processes, and no soft real time.</b> Regular
+        processes, which run third-party software with no timing
+        expectations; and hard real-time ones, which are very limited: their
+        program must live in ramfs, they can never take a page fault that
+        does I/O, and they declare upfront the share of the CPU they get, by
+        hard partitioning (<code>docs/plans/realtime-roadmap.md</code>).
+        Perhaps even their regular I/O may not block without a bound; that
+        is not decided.</li>
+    <li><b>The page cache</b> is already at the edge of too much
+        indeterminism and complexity. It is accepted for the regular
+        processes only, for what it lets them run.</li>
+</ul>
+<p>What follows from them for this structure:</p>
+<ul>
+    <li><b>An anonymous page is never taken from its process.</b> So the
+        descriptor has no swap slot and no reverse map, and the only frames
+        that can ever be reclaimed are pages of files that have a copy on a
+        device.</li>
+    <li><b>The isolation is a property of the file, not of the process.</b>
+        A page of a ramfs file has no backing store: it is never read from a
+        device and can never be evicted. A process whose program and files
+        are in ramfs, and whose memory is all present
+        (the eager mode of <span class="id">P11</span>), cannot meet a wait
+        of the cache, whatever the regular processes do. The cache needs no
+        test for &ldquo;is this a real-time process&rdquo;; the admission of
+        a real-time process checks its mappings once.</li>
+    <li><b>What the two kinds still share</b> is memory, time and locks.
+        Memory: the cache has a hard cap (<span class="id">P5</span>) and
+        cannot take what <span class="id">P11</span> reserved. Time:
+        reclaiming and writing back run in a regular process or in a worker
+        thread, inside the share of the non-real-time class. Locks: the
+        note on real time in <span class="id">P4</span> stands.</li>
+    <li><b>Eviction, if any, is small.</b> Its only candidates are clean
+        pages of disk files that no process maps (the count holds the
+        cache's own reference and nothing else). Three sizes, smallest
+        first:
+        <ol>
+        <li>None. The pages of a disk file live as long as its inode is in
+            use, and are freed, after being written back, when its last
+            user goes. At the cap, a read is served straight from the
+            device and an <code>mmap()</code> fails upfront. Nothing in the
+            descriptor.</li>
+        <li>A scan of the array that skips the frames used since the last
+            scan: one flag bit, a bounded loop, no links.</li>
+        <li>An order kept in two links per frame, as
+            <span class="id">P5</span> sketched: 8 to 16 more bytes for
+            every frame of the machine.</li>
+        </ol>
+        The choice belongs to <span class="id">P5</span> and
+        <span class="id">Q6</span>. Recommended here: design the descriptor
+        for the first two, and take the third only if a measurement asks
+        for it.</li>
+</ul>
+
+<h3>What it costs</h3>
+<div class="tbl"><table>
+<tr><th>RAM</th><th>Today (4 bytes per frame)</th><th>16 bytes per frame</th></tr>
+<tr><td>3&nbsp;MB (the smallest machine Tilck boots on)</td><td>3&nbsp;KB</td><td>12&nbsp;KB</td></tr>
+<tr><td>128&nbsp;MB</td><td>128&nbsp;KB</td><td>512&nbsp;KB</td></tr>
+<tr><td>1&nbsp;GB</td><td>1&nbsp;MB</td><td>4&nbsp;MB</td></tr>
+</table></div>
+<ul>
+    <li><b>Memory:</b> 0.4% of the RAM, where it is 0.1% today (0.6% on
+        riscv64). Against it: 20 bytes and one allocation less for every page
+        of a ramfs file, once the block object is gone.</li>
+    <li><b>Boot:</b> the array is cleared in <code>init_paging()</code>, so
+        four times the bytes are written there. Not measured yet; it has to
+        be, against the boot budget, before the first step is taken.</li>
+    <li><b>Hot paths:</b> a change of a count touches the same word at
+        another address. A kind is written when a frame changes owner, in
+        the word next to its count: one store per page allocated for a
+        process, none when a page is only mapped or shared.</li>
+</ul>
+
+<h3>What it changes in the other proposals</h3>
+<ul>
+    <li><span class="id">P5</span>: <code>struct vfs_page</code> goes; the
+        inode's index holds frames; no list node by default.</li>
+    <li><span class="id">P10</span>: the backing object of a file mapping can
+        be reached from the page as well as from the mapping.</li>
+    <li><span class="id">P11</span>: the count of pages by owner is read from
+        the kinds, for the report; the reservation itself stays in the
+        allocator.</li>
+    <li>The allocator notes: the slab allocator has a place for its per-page
+        data.</li>
+</ul>
+
+<h3>How it could be built</h3>
+<ol>
+    <li>The array and its helpers move to the generic memory-management
+        code, as an array of structures that holds the count and the kind.
+        The kinds set at first are the ones a check can use at once: the
+        RAM disk and the zero page (never freed), page tables, user pages.
+        No behaviour changes. The boot time is measured before and
+        after. It needs nothing else and can come before
+        <span class="id">P5</span>.</li>
+    <li>Each other field arrives with its user: the file fields with
+        <span class="id">P5</span>, the slab fields with the new allocator,
+        the entry count with the freeing of empty page tables.</li>
+</ol>
+
+</details>
+
 <!-- ====================================================================== -->
-<h2 id="roadmap">21. Roadmap</h2>
+<h2 id="roadmap">22. Roadmap</h2>
 
 <p>
 Each phase is a series of self-contained, bisectable commits, leaves every
@@ -3292,6 +3565,14 @@ defects of phase 0.
         path.</td>
     <td>Unmap across and inside mappings; write to a read-only mapping;
         the listing compared with what the test mapped.</td><td>&mdash;</td></tr>
+<tr><td class="id">2c</td>
+    <td><span class="id">P12</span>, its first step: the per-frame array
+        moves to generic code, as structures with the count and the kind of
+        owner. The other fields come with their users (phase 4, the new
+        allocator).</td>
+    <td>Unit tests of the helpers; a check that fails on a free of a frame
+        the heap does not own; the boot time before and after.</td>
+    <td><span class="id">Q17</span></td></tr>
 <tr><td class="id">3</td>
     <td><span class="id">P3</span> + <span class="id">P4</span>:
         <code>struct vfs_inode</code>, the new <code>fs_ops</code>,
@@ -3305,7 +3586,7 @@ defects of phase 0.
         segments included (the rest of <span class="id">P10</span>);
         optionally <code>MAP_PRIVATE</code>.</td>
     <td>Truncate against mapped pages; mmap/write races; mapping survives
-        <code>close</code>.</td><td>2b, 3</td></tr>
+        <code>close</code>.</td><td>2b, 2c, 3</td></tr>
 <tr><td class="id">5</td>
     <td><span class="id">P6</span>: block layer, memdisk, block nodes in
         devfs, direct access, the metadata accessors.</td>
@@ -3336,7 +3617,7 @@ inode object and the deny-write counters can land before the locking change.
 </p>
 
 <!-- ====================================================================== -->
-<h2 id="questions">22. Open questions</h2>
+<h2 id="questions">23. Open questions</h2>
 
 <p>These are the decisions I could not take for you. My recommendation is given
 where I have one.</p>
@@ -3487,11 +3768,22 @@ per expired timer); or count the running worker in the scheduler's lookup
 longer yield to ordinary tasks). Recommended: the predicate. It puts the rule
 in one place, and its cost is on the wake-up, not in the scheduler.</dd>
 
+<dt><span class="id">Q17</span> A descriptor per page frame: accepted, and how large? (<span class="id">P12</span>)</dt>
+<dd>Three things to settle. Whether the direction is right: one structure per
+frame that is also the page cache's page object, with the kind of owner and a
+union that belongs to it. Its size: 16 bytes on i386 (the count, the kind,
+flags, and for a file page the inode and the index), with no list or tree
+links until <span class="id">P5</span> shows a need. And when: the first step
+(the array in generic code, with count and kind) needs nothing else and could
+follow the open defects, or the whole can wait for <span class="id">P5</span>.
+Recommended: yes; 16 bytes, a field only with its first user; the first step
+early, after its cost at boot is measured.</dd>
+
 
 </dl>
 
 <!-- ====================================================================== -->
-<h2 id="coverage">23. What this review did not cover</h2>
+<h2 id="coverage">24. What this review did not cover</h2>
 
 <div class="short">
 <b>In short</b>

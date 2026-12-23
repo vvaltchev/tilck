@@ -694,6 +694,13 @@ run time; fbdoom itself.
     nothing.
   - CI on `master` at `0661de8c0`, started by the push of the merge: green,
     25 of 25 jobs (runs 51431500684, 51431500577, 51431500501).
+- P12, a descriptor per page frame, was written into the review on
+  2026-12-23 at the owner's request, with his statements of that day: no
+  swap ever; two kinds of processes (regular and hard real-time, whose
+  program is in ramfs and which never fault on I/O); the page cache accepted
+  only for the regular ones. They are also in the review's constraints and
+  in `memory-management-todo.md`. P5 carries a note that P12 changes its
+  page object and its eviction rule. Open: Q17.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while
