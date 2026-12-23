@@ -32,6 +32,10 @@ extern "C" {
     #include <tilck/kernel/sched.h>
     #include <tilck/kernel/process_int.h>
     #include <tilck/kernel/test/sched.h>
+    #include "kernel/wth_int.h" // private header
+
+    /* wth_wakeup() is wrapped by a stub: call the real one */
+    void __real_wth_wakeup(struct worker_thread *);
 }
 
 using namespace std;
@@ -138,6 +142,20 @@ protected:
         task_change_state(ti, TASK_STATE_SLEEPING);
         atomic_store(&ti->ticks.vruntime, base_min + offset);
         task_change_state(ti, TASK_STATE_RUNNABLE);
+
+        tasks.push_back(ti);
+        return ti;
+    }
+
+    /*
+     * Create the RUNNABLE task of the worker thread `t`. Workers are never
+     * in the runnable tree, so their vruntime does not matter.
+     */
+    struct task *make_worker_task(struct worker_thread *t) {
+        int tid = kthread_create(&dummy_kthread, KTH_WORKER_THREAD, t);
+        EXPECT_GT(tid, 0);
+        struct task *ti = get_task(tid);
+        EXPECT_NE(ti, nullptr);
 
         tasks.push_back(ti);
         return ti;
@@ -327,6 +345,44 @@ TEST_F(scheduler_test, non_running_curr_resched_fires_immediately)
     sched_clear_need_resched();
 
     sched_account_ticks();
+    EXPECT_TRUE(need_reschedule());
+}
+
+TEST_F(scheduler_test, worker_wakeup_requests_resched)
+{
+    /*
+     * The wakeup of a worker needs no request while a worker with the
+     * same or a higher priority is running: it calls the scheduler as
+     * soon as it has no more jobs. But once that worker went to sleep,
+     * it might be already in do_schedule(), after the lookup of the
+     * runnable workers: without a request, the woken worker would wait
+     * for the whole time slice of the task picked there.
+     */
+    struct worker_thread hi = {}, lo = {};
+
+    hi.priority = 1;
+    lo.priority = 2;
+    hi.task = make_worker_task(&hi);
+    lo.task = make_worker_task(&lo);
+
+    /* `hi` is running: no request for `lo` */
+    switch_curr_to(hi.task);
+    task_change_state(lo.task, TASK_STATE_SLEEPING);
+    __real_wth_wakeup(&lo);
+    EXPECT_EQ(atomic_load(&lo.task->state), TASK_STATE_RUNNABLE);
+    EXPECT_FALSE(need_reschedule());
+
+    /* `hi` went to sleep and is still the current task: `lo` wakes up */
+    task_change_state(hi.task, TASK_STATE_SLEEPING);
+    task_change_state(lo.task, TASK_STATE_SLEEPING);
+    __real_wth_wakeup(&lo);
+    EXPECT_EQ(atomic_load(&lo.task->state), TASK_STATE_RUNNABLE);
+    EXPECT_TRUE(need_reschedule());
+
+    /* The same, but it is `hi` itself that wakes up */
+    sched_clear_need_resched();
+    __real_wth_wakeup(&hi);
+    EXPECT_EQ(atomic_load(&hi.task->state), TASK_STATE_RUNNABLE);
     EXPECT_TRUE(need_reschedule());
 }
 

@@ -41,8 +41,21 @@ void wth_wakeup(struct worker_thread *t)
 
     curr_tt = curr->worker_thread;
 
-    if (!curr_tt || t->priority < curr_tt->priority)
+    /*
+     * A running worker with the same or a higher priority goes on, and calls
+     * the scheduler as soon as it has no more jobs: `t` gets picked there.
+     * That's true only while it's RUNNING: we could be in an IRQ that landed
+     * after it went to sleep, inside do_schedule(), after the lookup of the
+     * runnable workers. Then, `t` (which can be that same worker) has missed
+     * the lookup, and without a request it would wait until the end of the
+     * time slice of the task that do_schedule() is about to switch to.
+     */
+    if (!curr_tt                                    ||
+        t->priority < curr_tt->priority             ||
+        get_curr_task_state() != TASK_STATE_RUNNING)
+    {
         sched_set_need_resched();
+    }
 }
 
 void wth_wakeup_top(void)
