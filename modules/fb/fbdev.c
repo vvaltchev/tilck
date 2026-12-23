@@ -27,7 +27,6 @@
 extern ulong fb_vaddr;
 extern u32 fb_size;
 
-static ssize_t total_fb_pages_mapped;
 static struct list mappings_list = STATIC_LIST_INIT(mappings_list);
 
 /* The bytes of the framebuffer from `pos` that a transfer can move */
@@ -132,8 +131,6 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     if ((rc = fb_user_mmap(pdir, um->vaddrp, um->len)) < 0)
         return rc;
 
-    total_fb_pages_mapped += um->len >> PAGE_SHIFT;
-
 register_mapping:
     if (!(flags & VFS_MM_DONT_REGISTER)) {
         list_add_tail(&mappings_list, &um->inode_node);
@@ -142,9 +139,21 @@ register_mapping:
     return 0;
 }
 
+/* Is `um` the only mapping of the framebuffer in the whole system? */
+static bool fbdev_is_last_mapping(struct user_mapping *um)
+{
+    struct user_mapping *pos;
+
+    list_for_each_ro(pos, &mappings_list, inode_node) {
+        if (pos != um)
+            return false;
+    }
+
+    return true;
+}
+
 static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
 {
-    size_t unmapped_count;
     bool dying_task = false;
     struct fs_handle_base *hb = um->h;
 
@@ -154,15 +163,7 @@ static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
     if (atomic_load(&get_process_task(hb->pi)->state) == TASK_STATE_ZOMBIE)
         dying_task = true;
 
-    unmapped_count = unmap_pages_permissive(
-        hb->pi->pdir,
-        vaddr,
-        len >> PAGE_SHIFT,
-        false
-    );
-
-    total_fb_pages_mapped -= (size_t)unmapped_count;
-    ASSERT(total_fb_pages_mapped >= 0);
+    unmap_pages_permissive(hb->pi->pdir, vaddr, len >> PAGE_SHIFT, false);
 
     /*
      * [BE_NICE] In case we're in a dying task() [we've been called indirectly
@@ -177,7 +178,7 @@ static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
      * with ALT+F1, ALT+F2, etc. works. It's required to use Magic SysRq
      * shortcuts to reboot the machine or connect to it remotely to do that.
      */
-    if (total_fb_pages_mapped == 0 && dying_task) {
+    if (dying_task && fbdev_is_last_mapping(um)) {
         tty_restore_kd_text_mode(hb->pi->proc_tty);
     }
 

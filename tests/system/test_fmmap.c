@@ -19,6 +19,8 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <linux/kd.h>
 
 #include "devshell.h"
 #include "test_common.h"
@@ -637,10 +639,11 @@ int cmd_fmmap15(int argc, char **argv)
 }
 
 /*
- * The child of fmmap16: through the mapping inherited from its parent, it
- * waits for the writes of the parent, checks them, and writes its own.
+ * The child of fm_check_shared_across_fork(): through the mapping inherited
+ * from its parent, it waits for the writes of the parent, checks them, and
+ * writes its own.
  */
-static int fmmap16_child(char *map, int ready_fd, int go_fd)
+static int fm_shared_child(char *map, int ready_fd, int go_fd)
 {
     const size_t pg = getpagesize();
     char c, got[2];
@@ -663,22 +666,17 @@ static int fmmap16_child(char *map, int ready_fd, int go_fd)
 }
 
 /*
- * A shared mapping of a file stays shared in the child of fork(): the child
- * sees what the parent writes after the fork(), and the parent and the file
- * see what the child writes, in a page with a block and in a hole.
+ * Checks that the mapping `map` of the first two pages of `fd`, with an 'A' and
+ * a zero as their first bytes, stays shared in the child of fork(): the child
+ * sees what the parent writes after the fork(), and the parent and the file see
+ * what the child writes.
  */
-int cmd_fmmap16(int argc, char **argv)
+static void fm_check_shared_across_fork(char *map, int fd)
 {
     const size_t pg = getpagesize();
-    int fd, rc, wstatus, child;
+    int rc, wstatus, child;
     int ready_pipe[2], go_pipe[2];
     char c, got[2], buf[4];
-    char *map;
-
-    fd = fm_create(fm_file, "A\0", 2);
-    map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
-    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'A' && !fm_read_byte(map + pg));
 
     rc = pipe(ready_pipe);
     DEVSHELL_CMD_ASSERT(rc == 0);
@@ -689,7 +687,7 @@ int cmd_fmmap16(int argc, char **argv)
     if (!(child = fork())) {
         close(ready_pipe[0]);
         close(go_pipe[1]);
-        exit(fmmap16_child(map, ready_pipe[1], go_pipe[0]));
+        exit(fm_shared_child(map, ready_pipe[1], go_pipe[0]));
     }
 
     DEVSHELL_CMD_ASSERT(child > 0);
@@ -698,7 +696,7 @@ int cmd_fmmap16(int argc, char **argv)
     rc = read(ready_pipe[0], &c, 1);
     DEVSHELL_CMD_ASSERT(rc == 1);
 
-    printf("The parent writes the page of a block and a hole\n");
+    printf("The parent writes the two pages\n");
     fm_write_byte(map + 1, 'p');
     fm_write_byte(map + pg + 1, 'q');
 
@@ -722,6 +720,22 @@ int cmd_fmmap16(int argc, char **argv)
 
     close(ready_pipe[0]);
     close(go_pipe[1]);
+}
+
+/* A shared mapping of a file, a page with a block and a hole, across fork() */
+int cmd_fmmap16(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char *map;
+    int fd;
+
+    fd = fm_create(fm_file, "A\0", 2);
+    map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'A' && !fm_read_byte(map + pg));
+
+    fm_check_shared_across_fork(map, fd);
+
     munmap(map, 2 * pg);
     fm_remove(fd, fm_file);
     return 0;
@@ -785,4 +799,49 @@ int cmd_fmmap17(int argc, char **argv)
     munmap(map, 2 * pg);
     fm_remove(fd, fm_file);
     return rc;
+}
+
+/*
+ * A mapping of /dev/fb0 across fork(): its pages are memory of the device,
+ * which the kernel does not allocate and does not count the uses of. The
+ * console on the screen is paused meanwhile. Skipped without a framebuffer, as
+ * in text mode or under the test runner's QEMU, which has no display.
+ */
+int cmd_fmmap18(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char saved[2][3];
+    char *map;
+    int fd, ttyfd;
+
+    if ((fd = open("/dev/fb0", O_RDWR)) < 0) {
+        printf("No /dev/fb0: skipping the test\n");
+        return 0;
+    }
+
+    ttyfd = open("/dev/tty0", O_RDWR);     /* the console on the screen */
+
+    if (ttyfd >= 0)
+        ioctl(ttyfd, KDSETMODE, KD_GRAPHICS);
+
+    map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    memcpy(saved[0], map, 3);
+    memcpy(saved[1], map + pg, 3);
+    fm_write_byte(map, 'A');
+    fm_write_byte(map + pg, 0);
+
+    fm_check_shared_across_fork(map, fd);
+
+    memcpy(map, saved[0], 3);
+    memcpy(map + pg, saved[1], 3);
+    munmap(map, 2 * pg);
+
+    if (ttyfd >= 0) {
+        ioctl(ttyfd, KDSETMODE, KD_TEXT);
+        close(ttyfd);
+    }
+
+    close(fd);
+    return 0;
 }
