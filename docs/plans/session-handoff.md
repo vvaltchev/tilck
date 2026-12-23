@@ -6,10 +6,10 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 
 ## Where everything is
 
-- Branch `exp-work`, pushed, clean, at `f65446da7`. The three kernel CI
-  workflows are green on that head (runs 51231687724, 51231691355,
-  51231695033).
-- `docs/plans/storage-stack-review.html` (draft 19): the owner's document.
+- Branch `exp-work`, pushed and clean. The last entries of the plan's log
+  say which head the three kernel CI workflows last ran on, and how they
+  ended.
+- `docs/plans/storage-stack-review.html` (draft 20): the owner's document.
   Findings, proposals P1 to P11, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -20,11 +20,11 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   allocator and on memory commitment.
 - `scripts/dev/claude/doc_hashes check|remap <files>`: keeps the commit
   hashes those documents cite in step with a rewritten history.
-- Two extra worktrees next to this checkout, for agents working in
-  parallel: `../tilck2` (branch `exp-wt2`) and `../tilck3` (`exp-wt3`), each
-  with a symlink to this checkout's toolchain. Both are clean; reset their
-  branch to `exp-work` before giving one to an agent. Their branches are
-  local only: never push them.
+- Four extra worktrees next to this checkout, for agents working in
+  parallel: `../tilck2` to `../tilck5` (branches `exp-wt2` to `exp-wt5`),
+  each with a symlink to this checkout's toolchain; five worktrees in all
+  is the owner's limit. Reset a branch to `exp-work` before giving its
+  worktree to an agent. The branches are local only: never push them.
 
 ## How the work is run (the owner's rules)
 
@@ -79,24 +79,29 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - Mapped ramfs files (D-29 to D-32); ten local defects (D-24 to D-26, D-35
   to D-40, D-42), D-25 having become "trailing slashes as on Linux in every
   operation"; the race in `wth_run()` (D-50).
+- The round of fourteen local defects (D-43 to D-57 without D-50), by four
+  agents in parallel: thirteen fixed, D-48 in its first half only, and two
+  met on the way (D-58, D-59). The common rules given to those agents are
+  in the plan's log; the form worked and can be reused.
 - Build and CI: the workflows pass `KRN_TIMER_HZ=500` (they ran at 250 Hz
   since July under a misnamed flag); stale config templates removed;
   `cmake_run -DRELEASE=1` works as documented.
-- 57 defects found, 37 fixed, 20 open.
+- 83 defects found, 52 fixed, 31 open.
 
 ## What is waiting for the owner
 
-1. Nothing about the `interactive` CI job any more: its two causes of
-   flakiness are fixed (`27c7d3ca9`, `57e34dd51`, `6958c9dfd`; see the
-   plan). The owner's order of work, said on 2026-12-22: the fourteen local
-   defects next, then the design discussion; no new architecture while
-   known defects are pending.
-2. Fourteen local defects that need no decision: D-43 to D-57 without
-   D-50. D-46 leaves two directory entries with one name; D-56 can leave a
-   task stopped after `SIGCONT`.
+1. What to do with the 31 open defects. Twenty-four are new (D-60 to
+   D-83): the agents met them while fixing the others, about half seen in
+   a run and half only read. The owner's order of work, said on
+   2026-12-22: defects before any new architecture. The ones that matter
+   most: D-76 (any program stops a debug kernel with a `SIGSTOP` to
+   itself and a `SIGCONT`), D-69 (a fork that fails early frees its
+   parent's mappings), D-63 (running a script leaves its file locked),
+   D-77 (the ACPI worker threads never run).
+2. Three decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of D-48),
+   Q15 (D-78: when a wake-up preempts a running worker thread).
 3. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
-   Open questions Q13 (D-19) and Q14 (D-21).
 
 ## Known gaps
 
@@ -108,3 +113,9 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - The scheduler unit tests depend on test order (they fail when shuffled or
   repeated in one process); older than this work.
 - The two coverage jobs of CI still run at 250 Hz.
+- The test `fmmap18` (a fork with `/dev/fb0` mapped) skips itself under the
+  runner and in CI, whose QEMU has no video card; it was run by hand.
+- Nothing automated boots riscv64 with more than 4 GB (D-59's fix).
+- Tilck's `execve()` takes 32 arguments (`USERAPP_MAX_ARGS_COUNT`): a
+  documented limit, and a difference from Linux that a long command line
+  can hit.

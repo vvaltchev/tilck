@@ -569,6 +569,47 @@ run time; fbdoom itself.
     directory listing, so it differs between machines (a sorted order is
     the agent's recommendation); `Cannot start vim` is not retried in CI;
     the retry allows two retries where its message says one.
+  - CI at `e0b48007d` (with the three commits above): green, 25 of 25
+    jobs; `interactive` passed all six tests on the first attempt.
+  - The fourteen local defects (D-43 to D-57 without D-50), at the owner's
+    request (2026-12-22), by four Opus 5.6 agents in parallel, one per
+    worktree (`tilck2` to `tilck5`; the owner allowed five worktrees in
+    all). The split, by the code the fixes touch: VFS paths (D-45, D-46,
+    D-48, D-49); the syscall layer and the runner (D-43, D-44, D-47,
+    D-54); fork and paging (D-51 to D-53); the races (D-55 to D-57).
+    Seventeen commits, reviewed and picked by the architect:
+    - `2875c8297` D-58 (new: the resolver unlocked a filesystem reached
+      through a symlink once too often; needed by D-46), `ccb079345` D-46,
+      `875d508c2` D-49, `2790d8b39` D-45, `6d961804c` D-48's first half.
+      D-48's second half stays open: the fix the agent proposed is a
+      special case in the generic rename/link driver, and its cause is the
+      second lookup that Q14 will rework.
+    - `b3a7973ea` D-43, `34a6799c8` D-44, `9f881d61d` D-47, `c3663f6b2`
+      D-54.
+    - `d958a2a67` D-51 (wider than recorded: the default copy-on-write
+      clone on i386 freed the parent's page tables too), `b1aebf2c7` and
+      `cd5fa1188` D-52 (two causes, two owners), `96a17a362` D-53,
+      `79a1abcd1` D-59 (new: riscv64's memory limit computed in 32 bits;
+      a machine with 4200 MB panicked at its first fork).
+    - `895cb8778` D-55, `161ad0b40` D-56, `5a17df2c7` D-57. The stop
+      protocol is now three functions in the scheduler (`task_stop()`,
+      `task_continue()`, `task_end_sleep()`); `task_change_state_unsafe()`
+      asserts "stop_pending implies SLEEPING" at every change of state.
+      D-57 was real only when the running worker is already asleep inside
+      the scheduler; the fix is in `wth_wakeup()`, nothing in
+      `do_schedule()`.
+    - Behaviour changed beyond the rows, each measured on Linux first:
+      `O_NOFOLLOW` is honoured; `O_CREAT|O_DIRECTORY` is `EINVAL` on every
+      path; `link()` of a directory onto an existing name is `EEXIST`.
+    - Found on the way and not fixed: D-60 to D-83, in the review. One
+      needs the owner: Q15, when a wake-up preempts a running worker
+      (D-78).
+    - The architect's checks on the seventeen together, before the push:
+      the default build (unit tests ten times as separate processes, 379
+      tests; `run_all_tests -c`); `gcc_fast_rel` and `minimal` with CI's
+      flags (unit tests, `run_all_tests -c`); `gcc_nocow` with CI's flags
+      on i386 and on riscv64, and riscv64 `gcc` with CI's flags
+      (`run_all_tests -c`); x86_64 builds. All passed.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while
