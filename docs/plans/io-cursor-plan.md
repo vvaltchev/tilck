@@ -700,7 +700,10 @@ run time; fbdoom itself.
   program is in ramfs and which never fault on I/O); the page cache accepted
   only for the regular ones. They are also in the review's constraints and
   in `memory-management-todo.md`. P5 carries a note that P12 changes its
-  page object and its eviction rule. Open: Q17.
+  page object. On eviction the owner corrected the first write-up the same
+  day: the cache has a limited memory of its own, so it does evict, and it
+  holds both blocks and pages so that a mapped file is not duplicated;
+  neither is to be designed now. Open: Q17.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while

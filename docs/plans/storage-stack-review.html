@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 24 for discussion &middot; 2026-12-23 &middot; branch
+Draft 25 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -2531,7 +2531,7 @@ then.
     <li>ramfs already contains a page cache: a tree of page-sized blocks per inode. Lift it into the VFS and let ramfs be its simplest client, a cache with no backing store.</li>
     <li>Generic read, write, truncate, <code>mmap</code> and fault are written once; a disk filesystem supplies <code>read_page</code> and <code>write_page</code>.</li>
     <li>Bounded by a hard cap, so the cache never eats memory an RT task pre-allocated. Writeback by a worker thread; its policy is <span class="id">Q4</span>.</li>
-    <li>Two things below are superseded by <span class="id">P12</span>: the per-page object becomes the frame's own descriptor, and eviction is no longer assumed.</li>
+    <li>To be revised with <span class="id">P12</span>: the per-page object becomes the frame's own descriptor. The cache keeps a fixed budget and evicts; how is not designed yet.</li>
 </ul>
 </div>
 
@@ -2551,9 +2551,9 @@ dirty and never evicted.
 structure below is allocated for every cached page, apart from the page: a
 second failure point in each <code>write()</code> and fault.
 <span class="id">P12</span> proposes that the descriptor of the page frame
-plays that role. Its list node assumes an order of eviction; the owner does
-not plan swap and doubts eviction itself, so the least-recently-used rule
-below is one of three options, and not the first
+plays that role. The cache will evict, as the memory dedicated to it is
+limited (the owner, 2026-12-23), but how is not designed yet: the list node
+and the least-recently-used rule below are one way, not a decision
 (<a href="#p12">P12</a>, &ldquo;Eviction, swap, and the two kinds of
 processes&rdquo;). The flag names are placeholders to be replaced.</p>
 </div>
@@ -3251,7 +3251,7 @@ to be discussed after the I/O and filesystem work.
     <li>Today the kernel keeps one number per page frame: a 32-bit count of references. Nothing says what a frame is used for, or whose it is.</li>
     <li>Proposal: a small structure per frame, 16 bytes on i386: the count, the kind of owner, and a few bytes that belong to that owner. For a page of a file: the inode and the page's index in it.</li>
     <li>It replaces the per-page object of <span class="id">P5</span>: caching a page then takes one allocation, not two, so one failure point less in a <code>write()</code> and in a fault.</li>
-    <li>No swap, ever (the owner's decision), so no reverse map and no lists in it. Eviction, if there is any, touches only clean pages of files on a disk that nobody maps: a hard real-time process, whose files are in ramfs, never meets it.</li>
+    <li>No swap, ever (the owner's decision), so no reverse map in it. The page cache will evict, as its memory is limited, but only pages of files on a disk: a hard real-time process, whose files are in ramfs, never meets it. How it evicts is not designed now.</li>
     <li>Proposed on 2026-12-23, not designed in detail. To settle before <span class="id">P5</span>: <span class="id">Q17</span>.</li>
 </ul>
 </div>
@@ -3363,7 +3363,9 @@ of it left no trace in the documents; this is a fresh look.
         one to take a page away from everybody who maps it, which is what
         swap and migration do. Tilck has neither, and reaches the mappers of
         a file through the inode's list of mappings.</li>
-    <li><b>List links</b> for an order of eviction. See the next part.</li>
+    <li><b>List links</b> for an order of eviction, for now. Eviction
+        is not designed yet (see the next part); if its design needs links,
+        they are added with it.</li>
     <li><b>Tree links</b> to find a page of a file by its offset. They are
         most of what made the structure of Linux 2.6 large. Whether they are
         needed depends on how an inode indexes its pages, which
@@ -3387,11 +3389,17 @@ of it left no trace in the documents; this is a fresh look.
         program must live in ramfs, they can never take a page fault that
         does I/O, and they declare upfront the share of the CPU they get, by
         hard partitioning (<code>docs/plans/realtime-roadmap.md</code>).
-        Perhaps even their regular I/O may not block without a bound; that
-        is not decided.</li>
+        A bound on how long their regular I/O may block is an idea he is
+        not sure about; if it is ever added, it limits the real-time
+        processes only.</li>
     <li><b>The page cache</b> is already at the edge of too much
         indeterminism and complexity. It is accepted for the regular
         processes only, for what it lets them run.</li>
+    <li><b>The cache has a limited memory dedicated to it, so it evicts:</b>
+        every time a new page or block is to be cached and there is no room.
+        It has to cache both the blocks and the pages, so that a file can be
+        mapped in memory with no second copy of its data; he expects that to
+        be the complex part. Neither is to be designed now.</li>
 </ul>
 <p>What follows from them for this structure:</p>
 <ul>
@@ -3413,26 +3421,17 @@ of it left no trace in the documents; this is a fresh look.
         reclaiming and writing back run in a regular process or in a worker
         thread, inside the share of the non-real-time class. Locks: the
         note on real time in <span class="id">P4</span> stands.</li>
-    <li><b>Eviction, if any, is small.</b> Its only candidates are clean
-        pages of disk files that no process maps (the count holds the
-        cache's own reference and nothing else). Three sizes, smallest
-        first:
-        <ol>
-        <li>None. The pages of a disk file live as long as its inode is in
-            use, and are freed, after being written back, when its last
-            user goes. At the cap, a read is served straight from the
-            device and an <code>mmap()</code> fails upfront. Nothing in the
-            descriptor.</li>
-        <li>A scan of the array that skips the frames used since the last
-            scan: one flag bit, a bounded loop, no links.</li>
-        <li>An order kept in two links per frame, as
-            <span class="id">P5</span> sketched: 8 to 16 more bytes for
-            every frame of the machine.</li>
-        </ol>
-        The choice belongs to <span class="id">P5</span> and
-        <span class="id">Q6</span>. Recommended here: design the descriptor
-        for the first two, and take the third only if a measurement asks
-        for it.</li>
+    <li><b>Eviction is part of the cache, and its design is put off.</b>
+        What can be said now is only what bounds it: its candidates are
+        pages that have a copy on a device, never anonymous memory and never
+        a page of ramfs. Two things for the day it is designed, with
+        <span class="id">P5</span> and <span class="id">P6</span>: the
+        descriptor can serve it with one flag bit and a scan of the array,
+        or with two links per frame (8 to 16 more bytes for every frame of
+        the machine); and &ldquo;blocks and pages in one cache&rdquo; is
+        the rule that <span class="id">P6</span> already states (metadata
+        through the device's own cached pages, file data under the file's
+        inode, nothing cached twice).</li>
 </ul>
 
 <h3>What it costs</h3>
@@ -3458,7 +3457,8 @@ of it left no trace in the documents; this is a fresh look.
 <h3>What it changes in the other proposals</h3>
 <ul>
     <li><span class="id">P5</span>: <code>struct vfs_page</code> goes; the
-        inode's index holds frames; no list node by default.</li>
+        inode's index holds frames; whether a frame carries links for
+        eviction is decided there.</li>
     <li><span class="id">P10</span>: the backing object of a file mapping can
         be reached from the page as well as from the mapping.</li>
     <li><span class="id">P11</span>: the count of pages by owner is read from

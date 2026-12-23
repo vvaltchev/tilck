@@ -102,11 +102,16 @@ P12 and in the constraints of the review:
   no soft real time. A hard real-time process is very limited: its ELF
   binary must live in ramfs, it can never take a page fault that does I/O,
   and it declares upfront its share of the CPU, allocated by hard
-  partitioning. Perhaps even its regular I/O may not block without a bound
-  (not decided).
+  partitioning. A bound on how long its regular I/O may block is an idea
+  he is not sure about; if added, it limits the real-time processes only.
 - Even a page cache brings indeterminism and complexity. It is accepted
   because it is useful to the regular processes, so that third-party
   software can run without real-time expectations.
+- The page cache will have a limited memory dedicated to it, so eviction is
+  necessary every time a new page or block is to be cached and there is no
+  room for it. The cache must hold both the blocks and the pages, which
+  allows memory-mapping without duplication; that will be the complex part.
+  Not to be designed now.
 
 ## Arbitrary-sized allocations, in particular of user virtual memory
 
