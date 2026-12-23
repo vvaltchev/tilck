@@ -15,6 +15,7 @@ import threading
 import filecmp
 import traceback
 import argparse
+from collections import deque
 
 # Constants coming from CMake (this file gets pre-processed by CMake)
 RUNNERS_DIR = "@CMAKE_SOURCE_DIR@/tests/runners"
@@ -77,6 +78,10 @@ g_qemu_died = False
 g_matching_list = None
 g_passed_list = []
 g_just_list = False
+
+# The text of the last screens taken in this VM, oldest first: a failure
+# prints them, to show what led to it.
+g_last_screens = deque(maxlen=4)
 
 # ImageMagick CLI tool name. Picked once by detect_imagemagick() at
 # startup: `magick` on IMv7+, `convert` on v6. IMv7 deprecated the
@@ -177,7 +182,9 @@ def screenshot_to_text(img):
     if res.returncode != 0:
         raise Pnm2TextFailure(res.returncode)
 
-    return res.stdout.decode('utf-8')
+    text = res.stdout.decode('utf-8')
+    g_last_screens.append(text)
+    return text
 
 def vm_take_screenshot():
 
@@ -397,6 +404,23 @@ def dump_qemu_debug_files():
 def dump_qemu_stdio_log():
     dump_log_file("QEMU stdout/stderr", QEMU_STDIO_FILE)
 
+# Print the last screens taken, oldest first, but `actual`: the screen a
+# failure is about, which its handler prints on its own.
+def dump_last_screens(actual=None):
+
+    screens = list(g_last_screens)
+
+    if screens and screens[-1] == actual:
+        screens.pop()
+
+    if not screens:
+        return
+
+    raw_stdout_write("The last screens taken, oldest first:\n")
+
+    for s in screens:
+        raw_stdout_write(s)
+
 def run_main_body():
 
     try:
@@ -409,6 +433,7 @@ def run_main_body():
 
     except (StableScreenshotFailure, QmpTimeout) as e:
         msg_print("Exception: " + str(e))
+        dump_last_screens()
         set_once_fail_reason(Fail.timeout)
 
     except (NoTilckHelloMessage,
@@ -417,6 +442,7 @@ def run_main_body():
             IntTestScreenshotNoMatchFailure) as e:
 
         msg_print("Exception: " + str(e))
+        dump_last_screens(e.screen_text)
 
         if e.screen_text:
             raw_stdout_write("Actual screenshot:\n")
@@ -464,6 +490,7 @@ def run_main_body():
             raise
 
         msg_print(f"Exception: {str(e)}\n{traceback.format_exc()}")
+        dump_last_screens()
         set_once_fail_reason(Fail.other)
 
     except:
@@ -977,6 +1004,7 @@ def main():
         # Reset global variables
         g_process = None
         g_qemu_died = False
+        g_last_screens.clear()
 
         # Create our runner thread
         thread = threading.Thread(target=run)
