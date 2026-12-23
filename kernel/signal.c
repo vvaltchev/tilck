@@ -341,8 +341,16 @@ static void action_stop(struct task *ti, int signum, int fl)
     wake_up_tasks_waiting_on(ti, task_stopped);
     task_stop(ti);
 
-    if (ti == get_curr_task())
+    if (ti == get_curr_task()) {
+
+        /*
+         * We stopped ourselves: give up the CPU until something makes us
+         * RUNNABLE again. As in sys_pause(), the scheduler returns with the
+         * preemption enabled, but our caller keeps it disabled around us.
+         */
         schedule_preempt_disabled();
+        disable_preemption();
+    }
 }
 
 static void action_continue(struct task *ti, int signum, int fl)

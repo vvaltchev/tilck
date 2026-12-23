@@ -1298,6 +1298,112 @@ int cmd_sig15(int argc, char **argv)
     return !success;
 }
 
+static int self_stop_kill(void)
+{
+    return kill(getpid(), SIGSTOP);
+}
+
+static int self_stop_tkill(void)
+{
+    return syscall(SYS_tkill, getpid(), SIGSTOP);
+}
+
+static int self_stop_tgkill(void)
+{
+    return syscall(SYS_tgkill, getpid(), getpid(), SIGSTOP);
+}
+
+static int self_stop_raise(void)
+{
+    return raise(SIGSTOP);
+}
+
+static int self_stop_own_group(void)
+{
+    return kill(0, SIGSTOP);
+}
+
+static int self_stop_group(void)
+{
+    return kill(-getpid(), SIGSTOP);
+}
+
+static const struct {
+
+    const char *name;
+    int (*func)(void);
+
+} self_stop_ways[] = {
+
+    { "kill(getpid())",  &self_stop_kill      },
+    { "tkill()",         &self_stop_tkill     },
+    { "tgkill()",        &self_stop_tgkill    },
+    { "raise()",         &self_stop_raise     },
+    { "kill(0)",         &self_stop_own_group },
+    { "kill(-getpid())", &self_stop_group     },
+};
+
+/* A child stops itself, the parent continues it, and the child exits */
+static void test_self_stop(int (*stop_func)(void))
+{
+    int pid, rc, wstatus;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        setpgid(0, 0); /* a group of its own, for the signals to the group */
+        _exit(stop_func() == 0 ? 42 : 1);
+    }
+
+    rc = waitpid(pid, &wstatus, WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFSTOPPED(wstatus));
+    DEVSHELL_CMD_ASSERT(WSTOPSIG(wstatus) == SIGSTOP);
+
+    rc = kill(pid, SIGCONT);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+    DEVSHELL_CMD_ASSERT(WEXITSTATUS(wstatus) == 42);
+}
+
+/*
+ * Test that a process can stop itself and go on after SIGCONT, and that the
+ * kernel is still able to preempt a process after that.
+ */
+int cmd_sig16(int argc, char **argv)
+{
+    const int rounds = 20;
+    struct napper n;
+    unsigned start;
+
+    for (int i = 0; i < ARRAY_SIZE(self_stop_ways); i++) {
+
+        printf("Stop with %s\n", self_stop_ways[i].name);
+
+        for (int j = 0; j < rounds; j++)
+            test_self_stop(self_stop_ways[i].func);
+    }
+
+    napper_start(&n);
+    DEVSHELL_CMD_ASSERT(napper_goes_on(&n));
+    start = *n.naps;
+
+    /* No system calls here: the child can run only if we get preempted */
+    for (int i = 0; i < 100*1000*1000 && *n.naps - start < 2; i++) { }
+
+    const bool success = *n.naps - start >= 2;
+
+    if (!success)
+        printf("FAIL: the kernel does not preempt processes any more\n");
+
+    napper_kill(&n);
+    return !success;
+}
+
 /* Test that we can handle SIGSEGV, triggered by GPF */
 int cmd_sigsegv4(int argc, char **argv)
 {

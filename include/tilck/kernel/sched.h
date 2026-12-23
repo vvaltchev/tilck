@@ -363,7 +363,9 @@ static ALWAYS_INLINE bool schedule(void)
 
 /*
  * Just save the state and call the scheduler, without forcing a yield.
- * Expects the preemption to be already disabled.
+ * Expects the preemption to be already disabled, just *ONCE*, and returns with
+ * the preemption enabled: see kernel_yield_preempt_disabled(). A caller that
+ * needs it disabled after that, has to disable it again.
  */
 static ALWAYS_INLINE bool schedule_preempt_disabled(void)
 {
