@@ -62,9 +62,16 @@ void tui_term_setup(void)
 {
     struct termios t;
 
-    if (tcgetattr(STDIN_FILENO, &saved_termios) == 0) {
-
+    /*
+     * Save the terminal's settings only if they are not saved already: a
+     * program that re-takes the terminal, as dp does when the tracer it ran
+     * returns, calls this again with the terminal in its own raw mode, and
+     * saving that would leave the terminal raw after tui_term_restore().
+     */
+    if (!termios_saved && tcgetattr(STDIN_FILENO, &saved_termios) == 0)
         termios_saved = true;
+
+    if (termios_saved) {
         t = saved_termios;
 
         /* Raw mode: no canonical input, no echo, no signal generation,

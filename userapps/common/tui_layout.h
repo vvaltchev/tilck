@@ -34,7 +34,9 @@ extern int tui_screen_rows;      /* height of the content area */
 /* Measure the terminal (TIOCGWINSZ) and populate the globals above. */
 void tui_init_layout(void);
 
-/* Enter raw mode + alt buffer + hide cursor. */
+/* Enter raw mode + alt buffer + hide cursor. Called again before
+ * tui_term_restore(), it re-takes the terminal and keeps the settings
+ * saved by the first call, the ones tui_term_restore() puts back. */
 void tui_term_setup(void);
 
 /* Inverse of tui_term_setup: restore termios, switch back to default
