@@ -107,7 +107,9 @@ static int __vfs_resolve(struct vfs_resolve_int_ctx *ctx, int res_flags);
  * as the symlink might lead there.
  */
 static int
-vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
+vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx,
+                    struct vfs_path *np,
+                    int res_flags)
 {
     int rc;
     const char *lc = np->last_comp;
@@ -141,7 +143,7 @@ vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
     rc = vfs_resolve_stack_push(ctx, symlink, rp);
     ASSERT(rc == 0);
 
-    rc = __vfs_resolve(ctx, VFS_RES_FOLLOW);
+    rc = __vfs_resolve(ctx, res_flags);
 
     /* At the end, resolve() must use exactly 1 stack frame */
     ASSERT(ctx->ss == saved_ss + 1);
@@ -154,10 +156,14 @@ vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
      *
      *    resolve('/a/b'), where 'b' is a symlink to /x/y/z.
      *
-     * We expect the last_comp to be 'b', not 'z'.
+     * We expect the last_comp to be 'b', not 'z'. But with VFS_RES_ENTRY, the
+     * caller works on the entry, which it might have to create: that is 'z',
+     * in the directory '/x/y'.
      */
     *np = *vfs_resolve_stack_top(ctx);
-    np->last_comp = lc;
+
+    if (!(res_flags & VFS_RES_ENTRY))
+        np->last_comp = lc;
 
     /*
      * __vfs_resolve() always retains the resolved inode. It might seem unsafe
@@ -253,7 +259,7 @@ static int
 vfs_resolve_get_entry(struct vfs_resolve_int_ctx *ctx,
                       const char *path,
                       struct vfs_path *np,
-                      bool res_symlinks)
+                      int res_flags)
 {
     struct vfs_path *rp = vfs_resolve_stack_top(ctx);
     const char *const lc = rp->last_comp;
@@ -276,8 +282,8 @@ vfs_resolve_get_entry(struct vfs_resolve_int_ctx *ctx,
                             np,
                             ctx->exlock);
 
-    if (np->fs_path.type == VFS_SYMLINK && res_symlinks)
-        return vfs_resolve_symlink(ctx, np);
+    if (np->fs_path.type == VFS_SYMLINK && (res_flags & VFS_RES_FOLLOW))
+        return vfs_resolve_symlink(ctx, np, res_flags);
 
     return 0;
 }
@@ -325,7 +331,7 @@ vfs_resolve_last(struct vfs_resolve_int_ctx *ctx,
     if (slash && !(res_flags & VFS_RES_ENTRY)) {
 
         /* A directory, as any other component followed by a slash */
-        rc = vfs_resolve_get_entry(ctx, path, np, true);
+        rc = vfs_resolve_get_entry(ctx, path, np, VFS_RES_FOLLOW);
 
         if (!rc && np->fs_path.inode && np->fs_path.type != VFS_DIR)
             rc = -ENOTDIR;
@@ -333,10 +339,10 @@ vfs_resolve_last(struct vfs_resolve_int_ctx *ctx,
         return rc;
     }
 
-    return vfs_resolve_get_entry(ctx,
-                                 path,
-                                 np,
-                                 !slash && (res_flags & VFS_RES_FOLLOW));
+    if (slash)
+        res_flags &= ~VFS_RES_FOLLOW;
+
+    return vfs_resolve_get_entry(ctx, path, np, res_flags);
 }
 
 static int
@@ -363,7 +369,7 @@ __vfs_resolve(struct vfs_resolve_int_ctx *ctx, int res_flags)
         if (vfs_only_slashes(path))
             break;
 
-        if ((rc = vfs_resolve_get_entry(ctx, path, &np, true)))
+        if ((rc = vfs_resolve_get_entry(ctx, path, &np, VFS_RES_FOLLOW)))
             break;
 
         if (vfs_resolve_have_to_stop(&np, &rc))
@@ -406,6 +412,10 @@ get_locked_retained_cwd(struct vfs_path *rp, bool exlock)
  * returned as `rp->fs` RETAINED and LOCKED. The caller is supposed to first
  * release the right lock with vfs_shunlock() or with vfs_exunlock() and then
  * to release the FS with release_obj().
+ *
+ * NOTE[2]: with both the flags, `rp->last_comp` might point into the target of
+ * a symlink, kept in the resolve_ctx of the task: it is valid only until the
+ * next call of vfs_resolve() by the same task.
  */
 int
 vfs_resolve(const char *path,
@@ -423,9 +433,9 @@ vfs_resolve(const char *path,
 
 #else
 
-    /* For the unit tests, just allocate the ctx on the stack */
-    struct vfs_resolve_int_ctx __stack_allocated_ctx;
-    struct vfs_resolve_int_ctx *ctx = &__stack_allocated_ctx;
+    /* For the unit tests, just use a static ctx: there is only one task */
+    static struct vfs_resolve_int_ctx __static_ctx;
+    struct vfs_resolve_int_ctx *ctx = &__static_ctx;
 
 #endif
 

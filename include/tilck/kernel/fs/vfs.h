@@ -339,7 +339,10 @@ void vfs_sync(void);
  * component followed by a slash. With VFS_RES_ENTRY, for an operation that
  * creates, removes or renames the entry with that name, the slashes do not
  * change which entry that is: the operation gives them their meaning itself
- * (see vfs_last_comp_has_slash()).
+ * (see vfs_last_comp_has_slash()). With both, the entry is the one a symlink
+ * leads to, existing or to be made: `last_comp` is then its name, the last
+ * component of the symlink's target, while in all the other cases it is the
+ * last component of the path given.
  */
 #define VFS_RES_FOLLOW                                (1 << 0)
 #define VFS_RES_ENTRY                                 (1 << 1)

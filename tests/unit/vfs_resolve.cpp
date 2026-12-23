@@ -18,6 +18,10 @@ static tfs_entry *root1 =
                 "b",
                 N_SYM("p3", "c/p4"),
                 N_SYM("link_to_nowhere", "/a/b/x/y/z/blabla"),
+                N_SYM("n1", "c/new"),
+                N_SYM("n2", "/a/b/n1"),
+                N_SYM("n3", "c2/x/new//"),
+                N_SYM("n4", "n1/"),
                 N_DIR(
                     "c",
                     N_SYM("p4", "./f1"),
@@ -763,5 +767,46 @@ TEST_F(vfs_resolve_symlinks, cross_fs_symlinks_errors)
         ASSERT_EQ(resolve(c.path, &p, true), c.rc) << c.path;
         ASSERT_TRUE(p.fs == nullptr) << c.path;
         ASSERT_NO_FATAL_FAILURE({ check_all_fs_refcounts(); }) << c.path;
+    }
+}
+
+/*
+ * With VFS_RES_ENTRY too, the result is the entry the symlink leads to, which
+ * might not exist: its directory and its name there, with its slashes.
+ */
+TEST_F(vfs_resolve_symlinks, entry_after_symlinks)
+{
+    tfs_entry *const b = path(root1, {"a", "b"});
+    tfs_entry *const c = path(b, {"c"});
+
+    const struct {
+        const char *path;
+        struct mnt_fs *fs;
+        tfs_entry *dir;
+        tfs_entry *inode;
+        const char *last_comp;
+    } cases[] = {
+        { "/a/b/n1",  &fs1, c,                  nullptr,         "new"   },
+        { "/a/b/n2",  &fs1, c,                  nullptr,         "new"   },
+        { "/a/b/n3",  &fs2, path(root2, {"x"}), nullptr,         "new//" },
+        { "/a/b/n4",  &fs1, b,                  path(b, {"n1"}), "n1/"   },
+        { "/a/b/n1/", &fs1, b,                  path(b, {"n1"}), "n1/"   },
+        { "/a/b/p3",  &fs1, c,                  path(c, {"f1"}), "f1"    },
+    };
+
+    const int flags = VFS_RES_FOLLOW | VFS_RES_ENTRY;
+    struct vfs_path p;
+
+    for (const auto &e : cases) {
+
+        ASSERT_EQ(vfs_resolve(e.path, &p, true, flags), 0) << e.path;
+        vfs_fs_exunlock(p.fs);
+        release_obj(p.fs);
+
+        ASSERT_TRUE(p.fs == e.fs) << e.path;
+        ASSERT_TRUE(p.fs_path.dir_inode == e.dir) << e.path;
+        ASSERT_TRUE(p.fs_path.inode == e.inode) << e.path;
+        ASSERT_STREQ(p.last_comp, e.last_comp) << e.path;
+        ASSERT_NO_FATAL_FAILURE({ check_all_fs_refcounts(); }) << e.path;
     }
 }

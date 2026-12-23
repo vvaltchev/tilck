@@ -78,10 +78,6 @@ struct slash1_cell {
  */
 static const struct slash1_cell slash1_not_on_tilck[] =
 {
-    /* O_CREAT through a dangling symlink adds a second entry named "sx" */
-    { T_OPEN_C,    "sx", ""    },
-    { T_OPEN_CX,   "sx", ""    },
-
     /* Tilck makes no hard link to a symlink: EPERM */
     { T_LINK_OLD,  "sf", ""    },
     { T_LINK_OLD,  "sd", ""    },

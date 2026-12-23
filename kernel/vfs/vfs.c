@@ -362,6 +362,10 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
             return -ENOTDIR;
     }
 
+    /* A symlink that vfs_open() did not follow: see there */
+    if (type == VFS_SYMLINK)
+        return (flags & O_CREAT) && (flags & O_EXCL) ? -EEXIST : -ELOOP;
+
     if ((rc = fs->fsops->open(p, out, flags, mode)))
         return rc;
 
@@ -390,7 +394,14 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
 int vfs_open(const char *path, fs_handle *out, int flags, mode_t mode)
 {
     /* With O_CREAT, open() works on the entry with the name, as mkdir() does */
-    const int res = VFS_RES_FOLLOW | (flags & O_CREAT ? VFS_RES_ENTRY : 0);
+    int res = flags & O_CREAT ? VFS_RES_ENTRY : 0;
+
+    /*
+     * A symlink there is followed, and might lead to a file to create, unless
+     * O_NOFOLLOW forbids it, or O_EXCL wants that very entry to be a new one.
+     */
+    if (!(flags & O_NOFOLLOW) && !((flags & O_CREAT) && (flags & O_EXCL)))
+        res |= VFS_RES_FOLLOW;
 
     return vfs_path_funcs_wrapper(
         path,

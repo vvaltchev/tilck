@@ -242,6 +242,34 @@ TEST_F(vfs_ramfs, create_and_unlink_file)
     ASSERT_EQ(rc, -ENOENT);
 }
 
+/* open(O_CREAT) through a symlink to a name missing on another file system */
+TEST_F(vfs_ramfs, create_through_symlink_on_other_fs)
+{
+    struct mnt_fs *other_fs = ramfs_create();
+    struct k_stat64 st;
+    fs_handle h;
+
+    ASSERT_TRUE(other_fs != nullptr);
+    ASSERT_EQ(vfs_mkdir("/mnt", 0755), 0);
+    ASSERT_EQ(mp_add(other_fs, "/mnt"), 0);
+    ASSERT_EQ(vfs_symlink("/mnt/new", "/s"), 0);
+
+    ASSERT_EQ(vfs_open("/s", &h, O_CREAT | O_EXCL | O_RDWR, 0644), -EEXIST);
+    ASSERT_EQ(vfs_open("/s", &h, O_CREAT | O_RDWR, 0644), 0);
+    ASSERT_TRUE(get_fs(h) == other_fs);
+    vfs_close(h);
+
+    ASSERT_EQ(vfs_stat64("/s", &st, false), 0);
+    ASSERT_TRUE(S_ISLNK(st.st_mode));
+
+    ASSERT_EQ(vfs_stat64("/mnt/new", &st, false), 0);
+    ASSERT_TRUE(S_ISREG(st.st_mode));
+
+    ASSERT_EQ(vfs_stat64("/mnt/s", &st, false), -ENOENT);
+    ASSERT_EQ(vfs_unlink("/mnt/new"), 0);
+    ASSERT_EQ(vfs_unlink("/s"), 0);
+}
+
 void vfs_ramfs::test_pread_pwrite_seek(bool fseek)
 {
     const off_t data_size = 2 * MB;

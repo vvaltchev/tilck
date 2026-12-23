@@ -46,12 +46,15 @@ ramfs_dir_add_entry(struct ramfs_inode *idir,
     e->name[iname_len] = 0;
     e->name_len = (u8) enl;
 
-    bintree_insert(&idir->entries_tree_root,
-                   e,
-                   ramfs_insert_remove_entry_cmp,
-                   struct ramfs_entry,
-                   node);
+    DEBUG_ONLY_UNSAFE(bool success =)
+        bintree_insert(&idir->entries_tree_root,
+                       e,
+                       ramfs_insert_remove_entry_cmp,
+                       struct ramfs_entry,
+                       node);
 
+    /* The name is free: the VFS looked it up, and still holds the exlock */
+    ASSERT(success);
     list_add_tail(&idir->entries_list, &e->lnode);
 
     ie->nlink++;
