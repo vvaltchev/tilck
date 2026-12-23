@@ -125,7 +125,7 @@ void init_paging(void)
     int rc;
 
     /* get_phys_mem_size() assumes that the physical address starts from zero */
-    phys_mem_lim = (ulong)MIN((__mem_upper_kb << 10) - (__mem_lower_kb << 10),
+    phys_mem_lim = (ulong)MIN((u64)(__mem_upper_kb - __mem_lower_kb) << 10,
                               (u64)LINEAR_MAPPING_SIZE);
 
     /*
