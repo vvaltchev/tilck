@@ -9,7 +9,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - Branch `exp-work`, pushed and clean. The last entries of the plan's log
   say which head the three kernel CI workflows last ran on, and how they
   ended.
-- `docs/plans/storage-stack-review.html` (draft 20): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 21): the owner's document.
   Findings, proposals P1 to P11, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -37,7 +37,9 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   commits one by one; picks them onto `exp-work`; runs CI's own
   configurations locally (at least `gcc_fast_rel` and `minimal` with CI's
   flags from `.github/workflows/ci-i386.yml`, and the unit tests several
-  times as separate processes); pushes; has an agent dispatch the three
+  times as separate processes), and always the interactive tests, on the
+  build of CI's `interactive` job (the owner's rule since 2026-12-23,
+  after a push went red on `vim1` and `vim2`); pushes; has an agent dispatch the three
   kernel workflows (`ci-i386.yml`, `ci-riscv64.yml`, `ci-x86_64.yml`, never
   the toolchain ones; they must be dispatched by hand on `exp-*` branches)
   and diagnose failures.
@@ -86,21 +88,25 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - Build and CI: the workflows pass `KRN_TIMER_HZ=500` (they ran at 250 Hz
   since July under a misnamed flag); stale config templates removed;
   `cmake_run -DRELEASE=1` works as documented.
-- 83 defects found, 52 fixed, 31 open.
+- Three of the defects found in that round, picked by the owner: D-76 (a
+  task that stops itself), D-69 (a failed fork and its parent), D-63 (a
+  script's file left locked).
+- 90 defects found, 55 fixed, 35 open.
 
 ## What is waiting for the owner
 
-1. What to do with the 31 open defects. Twenty-four are new (D-60 to
-   D-83): the agents met them while fixing the others, about half seen in
-   a run and half only read. The owner's order of work, said on
-   2026-12-22: defects before any new architecture. The ones that matter
-   most: D-76 (any program stops a debug kernel with a `SIGSTOP` to
-   itself and a `SIGCONT`), D-69 (a fork that fails early frees its
-   parent's mappings), D-63 (running a script leaves its file locked),
-   D-77 (the ACPI worker threads never run).
-2. Three decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of D-48),
-   Q15 (D-78: when a wake-up preempts a running worker thread).
-3. The design discussion, next topic P2 (the shared open-file object), then
+1. Q16, for D-77: may a worker thread enqueue a job on itself? The fix of
+   D-77 (the ACPI worker threads never run) is written and reviewed, on
+   the local branch `exp-wt2` (`4da166c61`, in the worktree `../tilck2`;
+   do not reset that branch before it is picked or dropped). It cannot go
+   in alone: see Q16 in the review.
+2. What to do with the 35 open defects (the owner's order of work, said on
+   2026-12-22: defects before any new architecture). The ones that matter
+   most now: D-86 (removing a running program stops the kernel), D-70 and
+   D-71 (a fork that fails later than D-69 covers; both reproduced).
+3. The other decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of
+   D-48), Q15 (D-78: when a wake-up preempts a running worker thread).
+4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 
 ## Known gaps

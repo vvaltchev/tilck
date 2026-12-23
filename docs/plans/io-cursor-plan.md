@@ -584,14 +584,14 @@ run time; fbdoom itself.
       D-48's second half stays open: the fix the agent proposed is a
       special case in the generic rename/link driver, and its cause is the
       second lookup that Q14 will rework.
-    - `b3a7973ea` D-43, `34a6799c8` D-44, `9f881d61d` D-47, `c3663f6b2`
+    - `b3a7973ea` D-43, `34a6799c8` D-44, `b1be7f017` D-47, `db102914c`
       D-54.
-    - `d958a2a67` D-51 (wider than recorded: the default copy-on-write
-      clone on i386 freed the parent's page tables too), `b1aebf2c7` and
-      `cd5fa1188` D-52 (two causes, two owners), `96a17a362` D-53,
-      `79a1abcd1` D-59 (new: riscv64's memory limit computed in 32 bits;
+    - `4609e5736` D-51 (wider than recorded: the default copy-on-write
+      clone on i386 freed the parent's page tables too), `ede2d576b` and
+      `03f74478e` D-52 (two causes, two owners), `02843fcfd` D-53,
+      `1bba959f1` D-59 (new: riscv64's memory limit computed in 32 bits;
       a machine with 4200 MB panicked at its first fork).
-    - `895cb8778` D-55, `161ad0b40` D-56, `5a17df2c7` D-57. The stop
+    - `1705527bb` D-55, `d586721cd` D-56, `894c5ac6c` D-57. The stop
       protocol is now three functions in the scheduler (`task_stop()`,
       `task_continue()`, `task_end_sleep()`); `task_change_state_unsafe()`
       asserts "stop_pending implies SLEEPING" at every change of state.
@@ -610,6 +610,39 @@ run time; fbdoom itself.
       flags (unit tests, `run_all_tests -c`); `gcc_nocow` with CI's flags
       on i386 and on riscv64, and riscv64 `gcc` with CI's flags
       (`run_all_tests -c`); x86_64 builds. All passed.
+  - CI at `03415a0a5` (that push): riscv64 15 of 15, x86_64 1 of 1, i386
+    7 of 9. `interactive` and `coverage` failed on `vim1` and `vim2`, on
+    every attempt: with D-47, `access(W_OK)` gives `EROFS` on the
+    read-only FAT partition, and vim marks its files `[readonly]`, as the
+    same vim binary does on Linux for a tmpfs mounted read-only. Nobody
+    had run the interactive tests before the push. Five expected screens
+    corrected, folded into the D-47 commit (`b1be7f017` after the rewrite
+    of the branch). They were made from the old screens with that one line
+    replaced: `GEN_TEST_DATA=1` alone saved two half-drawn screens of
+    `vim2`, as vim draws the status line a quarter of a second before the
+    file. The owner's rule since then (2026-12-23): the interactive tests
+    always run before a push.
+  - The shell-command suite in CI took 57 s where it took 37 s. Measured
+    on both heads with a CI-flags build, locally: 29.9 s before, 32.9 s
+    after; the 3 s are the new tests (`sig14` and `sig15` take 1 s each)
+    and no older test is slower. Why CI shows more is not known.
+  - Three of the new defects, picked by the owner (2026-12-23), by the
+    agents that had found them: `966f9c867` D-76 (a task that stops itself
+    left the preemption count wrong: a panic on a debug kernel, a count of
+    -1 for good on a release one), `283c7f1e8` D-69 (four pointers of the
+    parent followed by the error path of `allocate_new_process()`),
+    `63a885f89` D-63 (two exits of the loader kept the lock on the file).
+    D-70 and D-71 were reproduced on the way and are not fixed.
+  - D-77 (the ACPI workers never run): the fix is commit `4da166c61` on
+    the local branch `exp-wt2`, not picked. With the workers running,
+    ACPICA's event job enqueues on its own worker, which the check in
+    `wth_enqueue_on()` refuses: the first ACPI event with a method stops a
+    default debug kernel. Waits for the owner: Q16.
+  - The architect's checks before the push of these: the seven
+    configurations as before, and the build of CI's `interactive` job with
+    its two steps (`run_all_tests -c` with Interactive 6 of 6;
+    `run_interactive_test -a` three times, no test needing a retry). All
+    passed.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while

@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 20 for discussion &middot; 2026-12-22 &middot; branch
+Draft 21 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -366,7 +366,7 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>Fifty-two of the eighty-three <a href="#defects">defects</a>
+    <li>Fifty-five of the ninety <a href="#defects">defects</a>
         found, the handling of trailing slashes in paths among them, which
         now matches Linux in every case measured. The last round, by four
         agents in parallel, fixed thirteen of the fourteen local ones and
@@ -375,21 +375,23 @@ of 500&nbsp;Hz that they were meant to have:
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty-one <a href="#defects">open defects</a>. Twenty-four are
-        new: the agents met them while fixing the last fourteen
-        (<span class="id">D-60</span> to <span class="id">D-83</span>), and
-        nearly all are local. Three stand out: any program stops a debug
-        kernel by sending itself <code>SIGSTOP</code>
-        (<span class="id">D-76</span>), a <code>fork()</code> that fails
-        early breaks its parent (<span class="id">D-69</span>), and running
-        a script leaves its file locked (<span class="id">D-63</span>).</li>
-    <li>Three decisions that defects wait for:
+    <li>Thirty-five <a href="#defects">open defects</a>. Most were met
+        by the agents while they fixed others
+        (<span class="id">D-60</span> to <span class="id">D-90</span>), and
+        nearly all are local. Two stand out: removing a program that is
+        running stops the kernel (<span class="id">D-86</span>), and so does
+        truncating a mapped file after a <code>fork()</code> that failed
+        (<span class="id">D-70</span>).</li>
+    <li>Four decisions that defects wait for:
         <span class="id">Q13</span> (<span class="id">D-19</span>,
         <span class="id">D-66</span>),
         <span class="id">Q14</span> (<span class="id">D-21</span>,
-        <span class="id">D-48</span>) and the new
+        <span class="id">D-48</span>),
         <span class="id">Q15</span> (<span class="id">D-78</span>): when a
-        wake-up preempts a running worker thread.</li>
+        wake-up preempts a running worker thread, and
+        <span class="id">Q16</span> (<span class="id">D-77</span>): whether
+        a worker may enqueue a job on itself. The fix of
+        <span class="id">D-77</span> is written and waits for it.</li>
     <li><a href="#p2"><span class="id">P2</span></a>, the shared open-file
         object, and the part of <a href="#p10"><span class="id">P10</span></a>
         (the address-space map) that needs nothing else: both independent of
@@ -511,21 +513,21 @@ stopped after its first step (<a href="#p10">P10</a>).
 
 <h3>Defects</h3>
 <p>
-The review and the work that followed it turned up eighty-three defects.
-Fifty-two are fixed. The thirty-one that are open are listed in
-<a href="#defects">section 8</a>: two wait for the structural work
-(<span class="id">D-1</span>, <span class="id">D-8</span>), five need a
-decision from you
+The review and the work that followed it turned up ninety defects.
+Fifty-five are fixed. The thirty-five that are open are listed in
+<a href="#defects">section 8</a>: three wait for the structural work
+(<span class="id">D-1</span>, <span class="id">D-8</span>,
+<span class="id">D-87</span>), six need a decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>,
 <span class="id">D-48</span>, <span class="id">D-66</span>,
-<span class="id">D-78</span>;
-<span class="id">Q13</span>, <span class="id">Q14</span>,
-<span class="id">Q15</span>), one is the fault
+<span class="id">D-77</span>, <span class="id">D-78</span>;
+<span class="id">Q13</span> to <span class="id">Q16</span>), one is the fault
 handler of a mapped ramfs file, which panics when memory runs out
-(<span class="id">D-33</span>), two wait for the address-space map
-(<span class="id">D-41</span>, <span class="id">D-83</span>), and twenty-one
-are local: found in the last round, most of them read in the code or seen
-once, none fixed yet.
+(<span class="id">D-33</span>), three wait for the inode as the backing
+object of a mapping (<span class="id">D-41</span>,
+<span class="id">D-83</span>, <span class="id">D-86</span>), and twenty-two
+are local: found while fixing the others, about half of them only read in
+the code, none fixed yet.
 </p>
 
 <!-- ====================================================================== -->
@@ -1109,39 +1111,42 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Eighty-three defects were found; fifty-two are fixed. Of the thirty-one
-open ones, twenty-one are local and need no decision, and ten wait for a
-proposal or for you.
+Ninety defects were found; fifty-five are fixed. Of the thirty-five
+open ones, twenty-two are local and need no decision, and thirteen wait for
+a proposal or for you.
 </p>
 <ul>
-    <li><b>The last round</b> fixed thirteen of the fourteen local defects
-        (<span class="id">D-43</span> to <span class="id">D-57</span>;
-        <span class="id">D-48</span> only in its first half) and two more
-        that it met (<span class="id">D-58</span>,
-        <span class="id">D-59</span>). Reading that much code turned up
-        twenty-four new ones, <span class="id">D-60</span> to
-        <span class="id">D-83</span>: about half were seen in a run, the
-        rest were read in the code and are not confirmed.</li>
-    <li><b>Worth knowing:</b> any program stops a debug kernel with
-        <code>kill(getpid(), SIGSTOP)</code> and a <code>SIGCONT</code>
-        (<span class="id">D-76</span>); a <code>fork()</code> that fails
-        early frees its parent's mappings (<span class="id">D-69</span>);
-        running a script leaves its file locked
-        (<span class="id">D-63</span>); the ACPI worker threads never run
-        (<span class="id">D-77</span>); <span class="id">D-33</span> is a
-        kernel panic when memory runs out in the fault of a mapped ramfs
-        file (<a href="#p11">P11</a>).</li>
+    <li><b>The last two rounds</b> fixed thirteen of the fourteen local
+        defects (<span class="id">D-43</span> to <span class="id">D-57</span>;
+        <span class="id">D-48</span> only in its first half), two more met
+        on the way (<span class="id">D-58</span>,
+        <span class="id">D-59</span>), and then the three that mattered most
+        among the new ones (<span class="id">D-63</span>,
+        <span class="id">D-69</span>, <span class="id">D-76</span>). Reading
+        that much code turned up thirty-one new defects,
+        <span class="id">D-60</span> to <span class="id">D-90</span>: about
+        half were seen in a run, the rest were read in the code and are not
+        confirmed.</li>
+    <li><b>Worth knowing:</b> removing a program that is running frees its
+        inode and its pages while they are in use, and the kernel panics
+        (<span class="id">D-86</span>); after a <code>fork()</code> that
+        fails while duplicating the mappings, truncating the mapped file
+        panics (<span class="id">D-70</span>); the ACPI worker threads never
+        run (<span class="id">D-77</span>, fix written);
+        <span class="id">D-33</span> is a kernel panic when memory runs out
+        in the fault of a mapped ramfs file (<a href="#p11">P11</a>).</li>
     <li><b>Waiting for you:</b> <span class="id">D-19</span> and
         <span class="id">D-66</span> (<span class="id">Q13</span>),
         <span class="id">D-21</span> and <span class="id">D-48</span>
         (<span class="id">Q14</span>), <span class="id">D-78</span>
-        (<span class="id">Q15</span>).</li>
+        (<span class="id">Q15</span>), <span class="id">D-77</span>
+        (<span class="id">Q16</span>).</li>
 </ul>
 
 <details class="sec">
-<summary>The thirty-one open defects, and the list of fixed ones</summary>
+<summary>The thirty-five open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The fifty-two that are fixed, and where</summary>
+<summary>The fifty-five that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1255,40 +1260,40 @@ proposal or for you.
         <li><span class="id">D-44</span> (<code>34a6799c8</code>): an
             unknown <code>fcntl()</code> command gives <code>EINVAL</code>.
             No program in the image reaches that arm.</li>
-        <li><span class="id">D-47</span> (<code>9f881d61d</code>):
+        <li><span class="id">D-47</span> (<code>b1be7f017</code>):
             <code>access()</code> and <code>faccessat()</code> resolve the
             path and answer what Linux answers to root. Visible:
             <code>which</code> no longer lists a non-executable file, and
             vim marks the files of <code>/initrd</code> read-only.</li>
-        <li><span class="id">D-54</span> (<code>c3663f6b2</code>): the test
+        <li><span class="id">D-54</span> (<code>db102914c</code>): the test
             runner passes the selected names as one comma-separated
             argument. The limit it hit is Tilck's <code>execve()</code>,
             which takes 32 arguments; that limit is unchanged.</li>
-        <li><span class="id">D-51</span> (<code>d958a2a67</code>): a clone of
+        <li><span class="id">D-51</span> (<code>4609e5736</code>): a clone of
             a page directory that runs out of memory frees only what it
             allocated. Three places freed the parent's: the deep clone on
             i386, both clones on riscv64, and the default copy-on-write
             clone on i386, which freed the parent's page tables through one
             wrong variable. A selftest fails every allocation of both
             clones in turn.</li>
-        <li><span class="id">D-52</span> (<code>b1aebf2c7</code>,
-            <code>cd5fa1188</code>): a fork with <code>/dev/fb0</code>
+        <li><span class="id">D-52</span> (<code>ede2d576b</code>,
+            <code>03f74478e</code>): a fork with <code>/dev/fb0</code>
             mapped. The paging code took the zero count of device memory
             for a reference count, and the framebuffer driver kept a count
             of mapped pages that fork never updated. The test of the second
             commit needs a video card, which the runner's QEMU and CI do
             not have: it was run by hand.</li>
-        <li><span class="id">D-53</span> (<code>96a17a362</code>): riscv64's
+        <li><span class="id">D-53</span> (<code>02843fcfd</code>): riscv64's
             clone and destroy code keeps physical addresses in full width.
             Nothing could fail today, as the linear mapping ends below
             4&nbsp;GB.</li>
-        <li><span class="id">D-59</span> (<code>79a1abcd1</code>), new:
+        <li><span class="id">D-59</span> (<code>1bba959f1</code>), new:
             riscv64 with a little more than a multiple of 4&nbsp;GB of RAM
             (<code>-m 4200</code>) panicked at its first fork: the memory
             limit was computed in 32 bits. No automated test: the runner's
             VMs have 128&nbsp;MB.</li>
-        <li><span class="id">D-55</span> (<code>895cb8778</code>) and
-            <span class="id">D-56</span> (<code>161ad0b40</code>): the stop
+        <li><span class="id">D-55</span> (<code>1705527bb</code>) and
+            <span class="id">D-56</span> (<code>d586721cd</code>): the stop
             signals and <code>SIGCONT</code> read the task's state and then
             changed the pending-stop flag, with interrupts enabled. Three
             functions in the scheduler now hold that protocol
@@ -1300,13 +1305,43 @@ proposal or for you.
             them. The tests <code>sig14</code> and <code>sig15</code>
             failed in 4 to 80 runs of 100 before, depending on the build,
             and in none of 200 after.</li>
-        <li><span class="id">D-57</span> (<code>5a17df2c7</code>): real in
+        <li><span class="id">D-57</span> (<code>894c5ac6c</code>): real in
             one case only. A device interrupt that wakes a worker while the
             running worker is already asleep inside the scheduler made no
             request, and the woken worker waited up to a whole time slice
             (80&nbsp;ms measured). <code>wth_wakeup()</code> now skips the
             request only when the current worker is running. Nothing was
             added to the scheduler.</li>
+        </ul></li>
+    <li>Three on 2026-12-23, picked by the owner among the new ones:
+        <ul>
+        <li><span class="id">D-76</span> (<code>966f9c867</code>): a task that
+            stops itself. The stop action called the scheduler, which
+            returns with preemption enabled, inside a section of its caller
+            that enables it once more. Every way of stopping oneself
+            reached it (<code>kill()</code>, <code>tkill()</code>,
+            <code>raise()</code>, one's own process group). A debug kernel
+            stopped; a release kernel was left with the preemption count at
+            -1 for good: one self-stop, and a process in a busy loop then
+            kept the CPU forever. The action now disables preemption again,
+            as <code>sys_pause()</code> does. On master since 2021. Test
+            <code>sig16</code>.</li>
+        <li><span class="id">D-69</span> (<code>283c7f1e8</code>):
+            <code>allocate_new_process()</code> starts from a copy of the
+            parent's objects, and its error path followed four copied
+            pointers before they were replaced: the mappings (fork and
+            vfork), the current directory, and, the other way round, a
+            reference to the executable's lock that was never released.
+            Each pointer is now empty or owned by the new process from the
+            start. A selftest fails every allocation of the function in
+            turn. On master since 2020.</li>
+        <li><span class="id">D-63</span> (<code>63a885f89</code>): the loader took
+            a lock on the file and two of its exits did not release it:
+            the one every script takes (a file that is not an ELF), and a
+            failure while setting up the process. The lock is found by the
+            inode's address, so after the file was removed the next inode
+            at that address was &ldquo;busy&rdquo; too. Test
+            <code>execve1</code>, which passes on Linux.</li>
         </ul></li>
 </ul>
 </details>
@@ -1400,11 +1435,6 @@ did not confirm it myself.
     <td>ramfs, devfs, <code>kernel/vfs/</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-63</td>
-    <td>Running a script leaks a lock on its file: when the file is not an ELF, the loader closes the handle without releasing the lock it took. Writing to the script afterwards gives <code>ETXTBSY</code>; after it is removed, creating other files in the same directory can fail the same way.</td>
-    <td><code>load_elf_program()</code>, <code>kernel/elf.c</code></td>
-    <td><span class="pill muted">reported</span> as reproduced</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-64</td>
     <td><code>fcntl(F_DUPFD_CLOEXEC)</code> sets the close-on-exec flag only when the new descriptor is 0: it tests the result of <code>sys_dup2()</code> for zero, and that is the new descriptor. musl hides it by setting the flag itself.</td>
     <td><code>sys_fcntl64()</code></td>
@@ -1430,20 +1460,15 @@ did not confirm it myself.
     <td><code>tests/runners/</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-69</td>
-    <td>A <code>fork()</code> that fails early, before the new task has its own process object, frees the mappings information of the parent, which then panics at exit. Forced by a throwaway failure. With <span class="id">D-51</span> fixed, this is what is left of &ldquo;a failed fork leaves the parent intact&rdquo;.</td>
-    <td><code>allocate_new_process()</code></td>
+<tr><td class="id">D-70</td>
+    <td>After a <code>fork()</code> that fails while duplicating the mappings, the freed copies are still linked in their inode's list: a <code>ftruncate()</code> of the mapped file by the parent then panics the kernel (an assertion, a page fault or a null pointer, on the three builds tried).</td>
+    <td><code>duplicate_mappings_info()</code></td>
     <td><span class="pill muted">reported</span> as reproduced</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-70</td>
-    <td>The out-of-memory path of <code>duplicate_mappings_info()</code> frees mappings that are still linked in their inode's list.</td>
-    <td><code>kernel/fork.c</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-71</td>
-    <td>When duplicating the handles fails in <code>do_fork()</code>, the child's page directory is never destroyed.</td>
+    <td>When duplicating the handles fails in <code>do_fork()</code>: the child's page directory is never destroyed (12 to 120&nbsp;KB per failed fork); the clean-up closes empty slots too, and panics if the descriptor table has a gap; with <code>vfork()</code> it frees the parent's mappings information; and the reference to the executable's lock is not released.</td>
     <td><code>do_fork()</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
+    <td><span class="pill muted">reported</span> as reproduced</td>
     <td>nothing</td></tr>
 <tr><td class="id">D-72</td>
     <td>The framebuffer driver never puts the terminal back in text mode when the last process with a mapping dies: the handles are closed before the task is marked as dying.</td>
@@ -1465,16 +1490,11 @@ did not confirm it myself.
     <td><code>kernel/arch/riscv/</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-76</td>
-    <td><code>kill(getpid(), SIGSTOP)</code> followed by <code>SIGCONT</code> stops a debug kernel, from any program: the stop action calls the scheduler in a way that returns with preemption already enabled, and the sender then enables it again.</td>
-    <td><code>action_stop()</code>, <code>send_signal2()</code></td>
-    <td><span class="pill muted">reported</span> as reproduced</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-77</td>
-    <td>The ACPI worker threads never run: they are created before the worker threads are initialized, which resets their count, so the scheduler never looks at them.</td>
-    <td><code>acpi_mod_init_tables()</code>, <code>init_worker_threads()</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
+    <td>The ACPI worker threads never run: they are created before the worker threads are initialized, which resets their count. Each ACPI event with a method was handled once and then lost, and no notification reached a device. On master since 2020. <b>The fix is written</b> (move the initialization, assert the order; a selftest; +1069 instructions at boot) and is not picked: with the workers running, ACPICA's event job queues its follow-up on its own worker, which the check in <code>wth_enqueue_on()</code> refuses, so the first such event stops a default debug kernel.</td>
+    <td><code>kmain()</code>, <code>wth_enqueue_on()</code></td>
+    <td><span class="pill muted">reported</span> as reproduced</td>
+    <td>a decision: <span class="id">Q16</span></td></tr>
 <tr><td class="id">D-78</td>
     <td>Two cases where a worker thread waits although the comments say it runs first. A task woken by its timer displaces a running worker until that task sleeps or ends its slice (a 10&nbsp;ms job took up to 46&nbsp;ms). And a wake-up made by a worker never requests a reschedule, even for a worker of higher priority.</td>
     <td><code>task_primary_timer_fire()</code>, <code>wake_up()</code>, <code>do_schedule()</code></td>
@@ -1505,6 +1525,41 @@ did not confirm it myself.
     <td><code>kernel/mm/</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
     <td>the inode as the backing object (<span class="id">P10</span>)</td></tr>
+<tr><td class="id">D-84</td>
+    <td>A second stop is not reported to a parent that waits with <code>WUNTRACED</code> only: after stop, <code>SIGCONT</code>, stop, Linux reports both stops and Tilck the first. The flag that a stop was reported is cleared only when a continue is reported.</td>
+    <td><code>kernel/waitpid.c</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-85</td>
+    <td>The out-of-memory path of <code>allocate_new_thread()</code> frees the kernel stack twice, or a null one. It is the path of <code>kthread_create()</code>.</td>
+    <td><code>kernel/process.c</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-86</td>
+    <td>Removing a program that is running frees its inode and its pages while they are in use: a running program holds a lock on its file, found by the inode's address, but no reference to the inode. <code>cp /initrd/bin/busybox /tmp; /tmp/busybox sleep 100 &amp; rm /tmp/busybox</code>, then new files are &ldquo;busy&rdquo; or the kernel panics in the copy-on-write handler. Close to <span class="id">D-41</span>.</td>
+    <td><code>kernel/elf.c</code>, ramfs</td>
+    <td><span class="pill muted">reported</span> as reproduced</td>
+    <td>the inode as the backing object (<span class="id">P10</span>), <span class="id">Q14</span></td></tr>
+<tr><td class="id">D-87</td>
+    <td><code>fork()</code> drops the close-on-exec flag in the child: the handles are duplicated with the function of <code>dup()</code>, which clears the descriptor flags. Such descriptors then survive fork and exec.</td>
+    <td><code>fork_dup_all_handles()</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>the shared open-file object (<span class="id">P2</span>)</td></tr>
+<tr><td class="id">D-88</td>
+    <td>Starting a script as the first process looks broken: the nested call returns 0 and the outer one goes on with an empty program description.</td>
+    <td><code>first_execve()</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-89</td>
+    <td>Two tasks running the same file for the first time can each create a lock object for it: the allocation is between the search and the insertion, with preemption enabled, and a failed insertion is ignored.</td>
+    <td><code>acquire_subsys_flock()</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-90</td>
+    <td><code>AcpiOsWaitEventsComplete()</code> waits on the debugger's worker, which does not exist without the ACPI debugger: a null pointer if it is ever called. Nothing calls it today.</td>
+    <td><code>modules/acpi/osl_tasks.c</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
 </table></div>
 <p>
 Three more things came up that are outside the storage stack: the image does
@@ -3194,15 +3249,15 @@ defects of phase 0.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work: the local ones
-        of <span class="id">D-60</span> to <span class="id">D-83</span>,
-        and the five that wait for <span class="id">Q13</span>,
-        <span class="id">Q14</span> and <span class="id">Q15</span>.
+        of <span class="id">D-60</span> to <span class="id">D-90</span>,
+        and the six that wait for <span class="id">Q13</span> to
+        <span class="id">Q16</span>.
         (<span class="id">D-43</span> to <span class="id">D-57</span> are
         done.)</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
-    <td><span class="id">Q13</span>, <span class="id">Q14</span>,
-        <span class="id">Q15</span></td></tr>
+    <td><span class="id">Q13</span> to
+        <span class="id">Q16</span></td></tr>
 <tr><td class="id">2</td>
     <td><span class="id">P2</span>: shared handles, the fd table split.</td>
     <td>Offset and flags shared across <code>fork</code>/<code>dup</code>.</td><td>&mdash;</td></tr>
@@ -3398,6 +3453,23 @@ per expired timer); or count the running worker in the scheduler's lookup
 (a compare per worker in every reschedule, and a job that yields would no
 longer yield to ordinary tasks). Recommended: the predicate. It puts the rule
 in one place, and its cost is on the wake-up, not in the scheduler.</dd>
+
+<dt><span class="id">Q16</span> May a worker thread enqueue a job on itself? (<span class="id">D-77</span>)</dt>
+<dd><code>wth_enqueue_on()</code> refuses it on a debug kernel, outside an
+interrupt: a caller that waits in a loop for a full queue to take its job
+would wait forever, as it is the one that empties the queue. ACPICA does
+enqueue on its own worker: the job that runs an event's method queues the
+job that re-enables the event. Nobody saw it because the ACPI workers never
+ran. Options: (A) make the check only when the enqueue fails because the
+queue is full, which is the case its comment describes; a few lines, nothing
+on the successful path, but a self-enqueue that would loop is then caught
+only under load, not upfront. (B) Keep the check and put event methods and
+notifications on two ACPI workers; it holds as long as no notification
+handler runs code that notifies again, and today's handlers only print.
+(C) Leave <span class="id">D-77</span> unfixed. Recommended: A. The enqueue
+never blocks and returns a result that the caller must check, and
+<code>AcpiOsExecute()</code> stops the kernel on a failure rather than
+looping, so the hazard is exactly the case A still catches.</dd>
 
 </dl>
 
