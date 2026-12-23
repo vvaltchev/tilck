@@ -358,6 +358,10 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
         return -EISDIR;
 
     if (flags & O_DIRECTORY) {
+
+        if (!p->fs_path.inode)
+            return -ENOENT;
+
         if (type != VFS_DIR)
             return -ENOTDIR;
     }
@@ -395,6 +399,10 @@ int vfs_open(const char *path, fs_handle *out, int flags, mode_t mode)
 {
     /* With O_CREAT, open() works on the entry with the name, as mkdir() does */
     int res = flags & O_CREAT ? VFS_RES_ENTRY : 0;
+
+    /* As on Linux, whatever the path is: open() does not create directories */
+    if ((flags & O_CREAT) && (flags & O_DIRECTORY))
+        return -EINVAL;
 
     /*
      * A symlink there is followed, and might lead to a file to create, unless

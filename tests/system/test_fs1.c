@@ -1132,3 +1132,113 @@ int cmd_rename8(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+#define OD1_DIR "/tmp/opendir1"
+
+static const int opendir1_flags[4] = {
+    O_RDONLY | O_DIRECTORY,
+    O_WRONLY | O_DIRECTORY,
+    O_RDONLY | O_DIRECTORY | O_NOFOLLOW,
+    O_RDONLY | O_DIRECTORY | O_CREAT,
+};
+
+/*
+ * open() with O_DIRECTORY and the flags above, on a path in OD1_DIR: "f" is a
+ * file, "d" a directory, "sf" and "sd" are symlinks to them, "sx" a dangling
+ * one and "x" does not exist. The results are those of Linux, 0 or the errno.
+ */
+static const struct {
+
+    const char *name;
+    int res[4];
+
+} opendir1_cases[] = {
+
+    /*              RDONLY   WRONLY   NOFOLLOW  CREAT  */
+    { "x",        { ENOENT,  ENOENT,  ENOENT,   EINVAL } },
+    { "x/",       { ENOENT,  ENOENT,  ENOENT,   EINVAL } },
+    { "x/y",      { ENOENT,  ENOENT,  ENOENT,   EINVAL } },
+    { "f",        { ENOTDIR, ENOTDIR, ENOTDIR,  EINVAL } },
+    { "f/",       { ENOTDIR, ENOTDIR, ENOTDIR,  EINVAL } },
+    { "f/y",      { ENOTDIR, ENOTDIR, ENOTDIR,  EINVAL } },
+    { "d",        { 0,       EISDIR,  0,        EINVAL } },
+    { "d/",       { 0,       EISDIR,  0,        EINVAL } },
+    { "d/y",      { ENOENT,  ENOENT,  ENOENT,   EINVAL } },
+    { "sf",       { ENOTDIR, ENOTDIR, ENOTDIR,  EINVAL } },
+    { "sd",       { 0,       EISDIR,  ENOTDIR,  EINVAL } },
+    { "sd/",      { 0,       EISDIR,  0,        EINVAL } },
+    { "sx",       { ENOENT,  ENOENT,  ENOTDIR,  EINVAL } },
+    { "sx/",      { ENOENT,  ENOENT,  ENOENT,   EINVAL } },
+};
+
+/* open() with O_DIRECTORY, on what exists and on what does not */
+int cmd_opendir1(int argc, char **argv)
+{
+    int fd, rc, res, failures = 0;
+    char path[64];
+
+    rc = mkdir(OD1_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = mkdir(OD1_DIR "/d", 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    fd = open(OD1_DIR "/f", O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    close(fd);
+
+    rc = symlink("f", OD1_DIR "/sf");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = symlink("d", OD1_DIR "/sd");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = symlink("x", OD1_DIR "/sx");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(opendir1_cases); i++) {
+
+        snprintf(path, sizeof(path), OD1_DIR "/%s", opendir1_cases[i].name);
+
+        for (int j = 0; j < ARRAY_SIZE(opendir1_flags); j++) {
+
+            const int exp_res = opendir1_cases[i].res[j];
+
+            fd = open(path, opendir1_flags[j], 0755);
+            res = fd < 0 ? errno : 0;
+
+            if (fd >= 0)
+                close(fd);
+
+            if (res == exp_res)
+                continue;
+
+            printf("open(\"%s\", %#x): %d (%s), expected %d (%s)\n",
+                   path, opendir1_flags[j], res, strerror(res),
+                   exp_res, strerror(exp_res));
+
+            failures++;
+        }
+    }
+
+    rc = unlink(OD1_DIR "/sx");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = unlink(OD1_DIR "/sd");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = unlink(OD1_DIR "/sf");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = unlink(OD1_DIR "/f");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = rmdir(OD1_DIR "/d");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    /* Nothing else is there: no call created anything */
+    rc = rmdir(OD1_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}
