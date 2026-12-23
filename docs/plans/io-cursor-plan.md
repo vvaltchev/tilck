@@ -541,8 +541,20 @@ run time; fbdoom itself.
   - CI at `fd8d218c5` (the first nine): green, 25 of 25 jobs.
   - Twelve defects found by the agents on the way are recorded as D-43 to
     D-54. D-50 is a race in `wth_run()`, older than this branch, that can
-    stop a debug kernel; the owner asked for its fix, which is in progress
-    in `../tilck3`.
+    stop a debug kernel; the owner asked for its fix: `48a5a1a73`, the
+    state tested inside the interrupts-disabled section. Reproduced on
+    purpose (riscv64, a flood on the serial console): 2 panics in 40 runs
+    before, none in 400 after; no test, as a selftest cannot raise the
+    device interrupt the race needs. Three more found while reading for
+    it: D-55 to D-57.
+  - CI at `21c9fa24d` (with D-25): 24 of 25 jobs; `interactive` failed in
+    its second step, for two reasons that are on master and unrelated to
+    the kernel commits: dp leaves the terminal raw after running the
+    tracer (it saves the terminal's settings twice), and the `dp` and
+    `tracing` tests type the next command while dp is exiting, whose
+    `tcsetattr(TCSAFLUSH)` discards it (the same rate, 6 of 30 runs under
+    KVM, before and after the path commits). The retry used to hide the
+    first. Fixes proposed to the owner, not made.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while

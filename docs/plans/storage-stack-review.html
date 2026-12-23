@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 18 for discussion &middot; 2026-12-22 &middot; branch
+Draft 19 for discussion &middot; 2026-12-22 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -366,19 +366,20 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>Thirty-six of the fifty-four <a href="#defects">defects</a> found,
+    <li>Thirty-seven of the fifty-seven <a href="#defects">defects</a> found,
         the handling of trailing slashes in paths among them, which now
         matches Linux in every case measured.</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Eighteen <a href="#defects">open defects</a>. Twelve need no
+    <li>Twenty <a href="#defects">open defects</a>. Fourteen need no
         structural work and no decision: <span class="id">D-43</span> to
-        <span class="id">D-54</span>, found by the agents while they fixed
-        the previous ten. <span class="id">D-46</span> corrupts a directory,
-        and <span class="id">D-50</span> is a race in the worker threads
-        that can stop a debug kernel; its fix is in progress.</li>
+        <span class="id">D-57</span> without <span class="id">D-50</span>,
+        found by the agents while they fixed the others.
+        <span class="id">D-46</span> corrupts a directory, and
+        <span class="id">D-56</span> can leave a task stopped after
+        <code>SIGCONT</code>.</li>
     <li>Two decisions that two more defects wait for:
         <span class="id">Q13</span> (<span class="id">D-19</span>) and
         <span class="id">Q14</span> (<span class="id">D-21</span>).</li>
@@ -503,8 +504,8 @@ stopped after its first step (<a href="#p10">P10</a>).
 
 <h3>Defects</h3>
 <p>
-The review and the work that followed it turned up fifty-four defects.
-Thirty-six are fixed. The eighteen that are open are listed in
+The review and the work that followed it turned up fifty-seven defects.
+Thirty-seven are fixed. The twenty that are open are listed in
 <a href="#defects">section 8</a>: two wait for the structural work
 (<span class="id">D-1</span>, <span class="id">D-8</span>), two need a
 decision from you
@@ -512,8 +513,9 @@ decision from you
 <span class="id">Q13</span>, <span class="id">Q14</span>), one is the fault
 handler of a mapped ramfs file, which panics when memory runs out
 (<span class="id">D-33</span>), one waits for the address-space map
-(<span class="id">D-41</span>), and twelve are local
-(<span class="id">D-43</span> to <span class="id">D-54</span>).
+(<span class="id">D-41</span>), and fourteen are local
+(<span class="id">D-43</span> to <span class="id">D-57</span>, without
+<span class="id">D-50</span>, which is fixed).
 </p>
 
 <!-- ====================================================================== -->
@@ -1097,14 +1099,15 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Fifty-four defects were found; thirty-six are fixed. Of the eighteen open ones, twelve are local and need
-no decision, and six wait for a proposal or for you.
+Fifty-seven defects were found; thirty-seven are fixed. Of the twenty
+open ones, fourteen are local and need no decision, and six wait for a
+proposal or for you.
 </p>
 <ul>
     <li><b>Worth knowing:</b> <span class="id">D-46</span> leaves two
-        entries with one name in a directory; <span class="id">D-50</span>
-        is a race in the worker threads that can stop a debug kernel (its
-        fix is in progress); <span class="id">D-33</span> is a kernel panic
+        entries with one name in a directory; <span class="id">D-56</span>
+        can leave a task stopped after <code>SIGCONT</code>;
+        <span class="id">D-33</span> is a kernel panic
         when memory runs out in the fault of a mapped ramfs file
         (<a href="#p11">P11</a>).</li>
     <li><b>Waiting for you:</b> <span class="id">D-19</span>
@@ -1113,9 +1116,9 @@ no decision, and six wait for a proposal or for you.
 </ul>
 
 <details class="sec">
-<summary>The eighteen open defects, and the list of fixed ones</summary>
+<summary>The twenty open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The thirty-six that are fixed, and where</summary>
+<summary>The thirty-seven that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1181,6 +1184,17 @@ no decision, and six wait for a proposal or for you.
             system test <code>slash1</code> carries the matrix and passes on
             Linux as well.</li>
         </ul></li>
+    <li><span class="id">D-50</span> (<code>48a5a1a73</code>): a worker
+        thread read its own state with interrupts enabled and then set it
+        to running; a timer tick in between made the scheduler do the same
+        first, and the worker's assertion stopped a debug kernel. The test
+        is now inside the interrupts-disabled section. On master since May
+        (<code>f2db45299</code>). Reproduced on purpose by flooding the
+        serial console of riscv64 VMs: 2 panics in 40 one-minute runs
+        before the fix, none in 400 after; with the window widened by two
+        ticks, 270 of 270 before and none of 20 after. No test is
+        committed: a selftest cannot raise the device interrupt the race
+        needs.</li>
 </ul>
 </details>
 
@@ -1308,16 +1322,6 @@ did not confirm it myself.
     <td><code>vfs_open_impl()</code></td>
     <td><span class="pill muted">reported</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-50</td>
-    <td>A worker thread reads its own state with interrupts enabled and
-        then sets it to running. A timer tick in between makes the
-        scheduler do the same first, and the worker's assertion
-        fires: seen once, at boot, in a riscv64 stress run. Any
-        debug build can hit it; the code is on master since
-        <code>f2db45299</code> (May). A fix is in progress.</td>
-    <td><code>wth_run()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-51</td>
     <td>With <code>FORK_NO_COW</code>, when <code>fork()</code> runs out of
         memory halfway, the half-built page directory is destroyed
@@ -1351,6 +1355,30 @@ did not confirm it myself.
         long&rdquo;.</td>
     <td><code>tests/runners/</code>, devshell</td>
     <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-55</td>
+    <td>A stop signal reads the task's state as sleeping and then marks
+        the stop as pending. A timer or wake-up interrupt in between makes
+        the task runnable first, so the stop is applied at some later
+        wake-up, or never.</td>
+    <td><code>action_stop()</code>, <code>kernel/signal.c</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-56</td>
+    <td><code>SIGCONT</code> reads a sleeping task with a pending stop and
+        then clears the pending flag. A wake-up interrupt in between
+        consumes the flag and stops the task, which then stays stopped
+        despite the <code>SIGCONT</code>.</td>
+    <td><code>action_continue()</code>, <code>kernel/signal.c</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-57</td>
+    <td>A wake-up of a worker thread that lands inside the scheduler, after
+        it looked for a runnable worker and before it switches, leaves the
+        worker runnable with no reschedule requested: it waits for the next
+        one, up to the time slice of the task that was picked.</td>
+    <td><code>wth_run()</code>, <code>do_schedule()</code></td>
+    <td><span class="pill muted">reported</span></td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -3041,7 +3069,7 @@ defects of phase 0.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work:
-        <span class="id">D-43</span> to <span class="id">D-54</span>, and
+        <span class="id">D-43</span> to <span class="id">D-57</span>, and
         <span class="id">D-19</span> and <span class="id">D-21</span> once
         <span class="id">Q13</span> and <span class="id">Q14</span> are
         decided.</td>
