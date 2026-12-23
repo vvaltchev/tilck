@@ -290,13 +290,17 @@ vfs_resolve_have_to_stop(const char *path, struct vfs_path *rp, int *rc)
 
     /* We've found an entity for this path component (pc) */
 
+    if (rp->fs_path.type != VFS_DIR) {
+
+        /* A slash after it, at the end of the path or not: not a directory */
+        *rc = -ENOTDIR;
+        return true;
+    }
+
     if (!path[1]) {
 
         /* The path ends here, with a trailing slash */
-        *rc = rp->fs_path.type != VFS_DIR
-            ? -ENOTDIR /* if the entry is not a dir, that's a problem */
-            : 0;
-
+        *rc = 0;
         return true;
     }
 

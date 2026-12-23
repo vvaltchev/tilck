@@ -66,15 +66,38 @@ struct slash1_case {
 
 static const char *const slash1_after[4] = { "", "/", "//", "/." };
 
+struct slash1_cell {
+    enum slash1_op op;
+    const char *name;
+    const char *after;
+};
+
+/* Cells of the table where Tilck does not give Linux's result yet */
+static const struct slash1_cell slash1_not_on_tilck[] =
+{
+    { T_LINK_NEW,  "f",  "/"   },
+    { T_LINK_NEW,  "f",  "//"  },
+    { T_LINK_NEW,  "sf", "/"   },
+    { T_LINK_NEW,  "sf", "//"  },
+    { T_SYMLINK,   "f",  "/"   },
+    { T_SYMLINK,   "f",  "//"  },
+    { T_SYMLINK,   "sf", "/"   },
+    { T_SYMLINK,   "sf", "//"  },
+};
+
 static const struct slash1_case slash1_cases[] =
 {
     /* op          name    ""        "/"       "//"      "/."   */
     { T_OPEN_R,    "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_OPEN_R,    "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_OPEN_R,    "d",   { 0,       0,       0,       0       } },
+    { T_OPEN_R,    "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_OPEN_R,    "sd",  { 0,       0,       0,       0       } },
     { T_OPEN_R,    "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_OPEN_W,    "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_OPEN_W,    "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_OPEN_W,    "d",   { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
+    { T_OPEN_W,    "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_OPEN_W,    "sd",  { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
     { T_OPEN_W,    "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_OPEN_C,    "d",   { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
@@ -82,55 +105,111 @@ static const struct slash1_case slash1_cases[] =
     { T_MKDIR,     "d",   { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
     { T_MKDIR,     "sd",  { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
     { T_RMDIR,     "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_RMDIR,     "f",   { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_RMDIR,     "d",   { 0,       0,       0,       EINVAL  } },
+    { T_RMDIR,     "sf",  { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_UNLINK,    "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_UNLINK,    "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_UNLINK,    "d",   { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
+    { T_UNLINK,    "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_LINK_OLD,  "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_LINK_OLD,  "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_LINK_OLD,  "d",   { EPERM,   EPERM,   EPERM,   EPERM   } },
+    { T_LINK_NEW,  "f",   { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_LINK_NEW,  "d",   { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
+    { T_LINK_NEW,  "sf",  { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_LINK_NEW,  "sd",  { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
+    { T_SYMLINK,   "f",   { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_SYMLINK,   "d",   { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
+    { T_SYMLINK,   "sf",  { EEXIST,  EEXIST,  EEXIST,  ENOTDIR } },
     { T_SYMLINK,   "sd",  { EEXIST,  EEXIST,  EEXIST,  EEXIST  } },
     { T_REN_OLD,   "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_REN_OLD,   "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_REN_OLD,   "d",   { 0,       0,       0,       EBUSY   } },
+    { T_REN_OLD,   "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_REN_NEW_F, "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_REN_NEW_F, "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
+    { T_REN_NEW_D, "f",   { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_REN_NEW_D, "d",   { 0,       0,       0,       EBUSY   } },
+    { T_REN_NEW_D, "sf",  { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_STAT,      "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_STAT,      "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_STAT,      "d",   { 0,       0,       0,       0       } },
+    { T_STAT,      "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_STAT,      "sd",  { 0,       0,       0,       0       } },
     { T_STAT,      "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_LSTAT,     "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_LSTAT,     "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_LSTAT,     "d",   { 0,       0,       0,       0       } },
+    { T_LSTAT,     "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_LSTAT,     "sd",  { 0,       0,       0,       0       } },
     { T_LSTAT,     "sx",  { 0,       ENOENT,  ENOENT,  ENOENT  } },
     { T_CHMOD,     "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_CHMOD,     "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_CHMOD,     "d",   { 0,       0,       0,       0       } },
+    { T_CHMOD,     "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_CHMOD,     "sd",  { 0,       0,       0,       0       } },
     { T_CHMOD,     "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_CHOWN,     "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_CHOWN,     "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_CHOWN,     "d",   { 0,       0,       0,       0       } },
+    { T_CHOWN,     "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_CHOWN,     "sd",  { 0,       0,       0,       0       } },
     { T_CHOWN,     "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_LCHOWN,    "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_LCHOWN,    "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_LCHOWN,    "d",   { 0,       0,       0,       0       } },
+    { T_LCHOWN,    "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_LCHOWN,    "sd",  { 0,       0,       0,       0       } },
     { T_LCHOWN,    "sx",  { 0,       ENOENT,  ENOENT,  ENOENT  } },
     { T_TRUNCATE,  "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_TRUNCATE,  "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_TRUNCATE,  "d",   { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
+    { T_TRUNCATE,  "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_TRUNCATE,  "sd",  { EISDIR,  EISDIR,  EISDIR,  EISDIR  } },
     { T_TRUNCATE,  "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_READLINK,  "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_READLINK,  "f",   { EINVAL,  ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_READLINK,  "d",   { EINVAL,  EINVAL,  EINVAL,  EINVAL  } },
+    { T_READLINK,  "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_READLINK,  "sd",  { 0,       EINVAL,  EINVAL,  EINVAL  } },
     { T_READLINK,  "sx",  { 0,       ENOENT,  ENOENT,  ENOENT  } },
     { T_CHDIR,     "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_CHDIR,     "f",   { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_CHDIR,     "d",   { 0,       0,       0,       0       } },
+    { T_CHDIR,     "sf",  { ENOTDIR, ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_CHDIR,     "sd",  { 0,       0,       0,       0       } },
     { T_CHDIR,     "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
     { T_UTIMES,    "x",   { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
+    { T_UTIMES,    "f",   { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_UTIMES,    "d",   { 0,       0,       0,       0       } },
+    { T_UTIMES,    "sf",  { 0,       ENOTDIR, ENOTDIR, ENOTDIR } },
     { T_UTIMES,    "sd",  { 0,       0,       0,       0       } },
     { T_UTIMES,    "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
 };
+
+static bool
+slash1_not_checked(const struct slash1_case *c, const char *after)
+{
+    const struct slash1_cell *nc;
+
+    if (!running_on_tilck())
+        return false;
+
+    for (int i = 0; i < ARRAY_SIZE(slash1_not_on_tilck); i++) {
+
+        nc = &slash1_not_on_tilck[i];
+
+        if (nc->op == c->op            &&
+            !strcmp(nc->name, c->name) &&
+            !strcmp(nc->after, after))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 /* The entries in SL_DIR before each call, and the type of each one */
 static const char *const slash1_names[] =
@@ -353,6 +432,9 @@ int cmd_slash1(int argc, char **argv)
         const struct slash1_case *c = &slash1_cases[i];
 
         for (int j = 0; j < 4; j++) {
+
+            if (slash1_not_checked(c, slash1_after[j]))
+                continue;
 
             snprintf(path, sizeof(path),
                      SL_DIR "/%s%s", c->name, slash1_after[j]);
