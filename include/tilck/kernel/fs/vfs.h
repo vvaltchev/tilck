@@ -292,6 +292,16 @@ vfs_last_comp_len(const struct vfs_path *p)
     return len;
 }
 
+/*
+ * Tells whether the last component of `p` is followed by a slash, as in "a/b/":
+ * then, the path names a directory, existing or to be made.
+ */
+static inline bool
+vfs_last_comp_has_slash(const struct vfs_path *p)
+{
+    return p->last_comp[vfs_last_comp_len(p)] == '/';
+}
+
 /* Whole-struct mnt_fs locks */
 void vfs_fs_exlock(struct mnt_fs *fs);
 void vfs_fs_exunlock(struct mnt_fs *fs);

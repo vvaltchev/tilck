@@ -353,6 +353,10 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
     const enum vfs_entry_type type = p->fs_path.type;
     int rc;
 
+    /* A path ending with a slash names a directory: not a file to create */
+    if ((flags & O_CREAT) && vfs_last_comp_has_slash(p))
+        return -EISDIR;
+
     if (flags & O_DIRECTORY) {
         if (type != VFS_DIR)
             return -ENOTDIR;
@@ -495,6 +499,10 @@ vfs_unlink_impl(struct mnt_fs *fs,
     if (!p->fs_path.inode)
         return -ENOENT;
 
+    /* A path ending with a slash names a directory: unlink() fails on both */
+    if (p->fs_path.type != VFS_DIR && vfs_last_comp_has_slash(p))
+        return -ENOTDIR;
+
     return fs->fsops->unlink(p);
 }
 
@@ -566,6 +574,10 @@ vfs_symlink_impl(struct mnt_fs *fs,
 
     if (p->fs_path.inode)
         return -EEXIST; /* the linkpath already exists! */
+
+    /* A path ending with a slash names a directory: not a symlink to make */
+    if (vfs_last_comp_has_slash(p))
+        return -ENOENT;
 
     return fs->fsops->symlink(target, p);
 }
@@ -869,12 +881,20 @@ vfs_is_dot_or_dotdot(const struct vfs_path *p)
     return is_dot_or_dotdot(p->last_comp, (int)vfs_last_comp_len(p));
 }
 
-/* An existing new path must be a directory if and only if the old one is */
+/*
+ * A path ending with a slash names a directory, and an existing new path must
+ * be a directory if and only if the old one is.
+ */
 static int
 vfs_rename_check_types(struct vfs_path *oldp, struct vfs_path *newp)
 {
     const bool old_is_dir = oldp->fs_path.type == VFS_DIR;
     const bool new_is_dir = newp->fs_path.type == VFS_DIR;
+
+    if (!old_is_dir) {
+        if (vfs_last_comp_has_slash(oldp) || vfs_last_comp_has_slash(newp))
+            return -ENOTDIR;
+    }
 
     if (!newp->fs_path.inode)
         return 0;
@@ -909,13 +929,6 @@ vfs_rename_impl(struct mnt_fs *fs,
     if (vfs_is_fs_root(oldp) || vfs_is_fs_root(newp))
         return -EBUSY;
 
-    /*
-     * The two paths name the same file (the same entry, or two hard links to
-     * it): POSIX requires rename() to do nothing and succeed.
-     */
-    if (oldp->fs_path.inode == newp->fs_path.inode)
-        return 0;
-
     /* A directory cannot be moved inside itself or one of its descendants */
     if (oldp->fs_path.type == VFS_DIR) {
         const vfs_inode_ptr_t dir = oldp->fs_path.inode;
@@ -926,6 +939,13 @@ vfs_rename_impl(struct mnt_fs *fs,
 
     if ((rc = vfs_rename_check_types(oldp, newp)))
         return rc;
+
+    /*
+     * The two paths name the same file (the same entry, or two hard links to
+     * it): POSIX requires rename() to do nothing and succeed.
+     */
+    if (oldp->fs_path.inode == newp->fs_path.inode)
+        return 0;
 
     return fs->fsops->rename(fs, oldp, newp);
 }
@@ -982,6 +1002,10 @@ vfs_link_impl(struct mnt_fs *fs,
 
     if (!(fs->flags & VFS_FS_RW))
         return -EROFS;
+
+    /* A path ending with a slash names a directory: not a link to make */
+    if (!newp->fs_path.inode && vfs_last_comp_has_slash(newp))
+        return -ENOENT;
 
     return fs->fsops->link(fs, oldp, newp);
 }
