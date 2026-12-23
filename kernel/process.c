@@ -887,6 +887,9 @@ err:
         set_curr_pdir(old_pdir);
         pdir_destroy(pinfo->pdir);
         free_mappings_info(pinfo->mi);
+
+        if (pinfo->lf)
+            release_subsys_flock(pinfo->lf);
     }
 
     return rc;

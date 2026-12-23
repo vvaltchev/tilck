@@ -434,10 +434,9 @@ load_elf_program(const char *filepath,
         return rc == -EBADF ? -ENOEXEC : rc;
     }
 
-    if ((rc = load_elf_headers(elf_h, header_buf, &eh, &pinfo->wrong_arch))) {
-        vfs_close(elf_h);
-        return rc;
-    }
+    /* Fails for every script too: execve() tries first to load it as an ELF */
+    if ((rc = load_elf_headers(elf_h, header_buf, &eh, &pinfo->wrong_arch)))
+        goto no_headers;
 
     if (is_dyn_exec(&eh)) {
         pinfo->dyn_exec = true;
@@ -566,8 +565,10 @@ load_elf_program(const char *filepath,
     pinfo->brk = (void *) brk;
 
 out:
-    vfs_close(elf_h);
     free_elf_headers(&eh);
+
+no_headers:
+    vfs_close(elf_h);
 
     if (UNLIKELY(rc != 0)) {
 
