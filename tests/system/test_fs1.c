@@ -862,6 +862,51 @@ int cmd_dupfd1(int argc, char **argv)
 }
 
 static void
+fcntl1_expect_failure(int fd, int cmd, int err)
+{
+    int rc;
+
+    errno = 0;
+    rc = fcntl(fd, cmd, 0);
+    printf("fcntl(%d, %d, 0): %d, errno: %d, expected: -1, %d\n",
+           fd, cmd, rc, errno, err);
+
+    DEVSHELL_CMD_ASSERT(rc == -1);
+    DEVSHELL_CMD_ASSERT(errno == err);
+}
+
+/*
+ * A command that fcntl() does not know fails with EINVAL. On Tilck, that is
+ * also the case of the commands of Linux that it does not implement: the
+ * callers must not take them for done.
+ */
+int cmd_fcntl1(int argc, char **argv)
+{
+    static const int not_on_tilck[] = {
+        F_SETOWN, F_GETOWN_EX, F_SETSIG, F_GETSIG, F_SETLEASE, F_GETLEASE,
+        F_NOTIFY, F_SETPIPE_SZ, F_GETPIPE_SZ, F_ADD_SEALS, F_GET_SEALS,
+    };
+
+    int rc, pipefd[2];
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    fcntl1_expect_failure(pipefd[0], 9999, EINVAL);
+    fcntl1_expect_failure(pipefd[0], -1, EINVAL);
+
+    if (running_on_tilck()) {
+        for (int i = 0; i < ARRAY_SIZE(not_on_tilck); i++)
+            fcntl1_expect_failure(pipefd[0], not_on_tilck[i], EINVAL);
+    }
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+    fcntl1_expect_failure(pipefd[0], 9999, EBADF);
+    return 0;
+}
+
+static void
 rename1_check_file(const char *path)
 {
     char buf[8];

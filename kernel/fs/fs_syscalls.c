@@ -862,7 +862,8 @@ int sys_fcntl64(int fd, int cmd, int arg)
             return -ENOLCK;
 
         default:
-            printk("fcntl64: Ignored unknown cmd %d\n", cmd);
+            printk("WARNING: unknown fcntl() command: %d\n", cmd);
+            return -EINVAL;
     }
 
     return rc;
