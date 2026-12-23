@@ -724,6 +724,11 @@ run time; fbdoom itself.
     `fat_mmap()` (a failure halfway leaves the last chunk mapped; a region
     that starts inside a cluster larger than a page); riscv64's
     `iounmap()`, which nothing calls.
+  - CI at `323fb6581` (D-91's fix and the documents): green, 25 of 25 jobs
+    (runs 51453534863, 51453538555, 51453542676), the two riscv64
+    `gcc_nocow` jobs included; `interactive` and `coverage` with no retry.
+    One green run says little about a panic that the suite hit once in
+    dozens of runs: the evidence for the fix is the stress, above.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
