@@ -15,6 +15,7 @@
 #include <sys/mman.h>
 #include <sys/time.h>
 #include <sys/uio.h>
+#include <sys/resource.h>
 #include <dirent.h>
 
 #include "devshell.h"
@@ -777,6 +778,86 @@ int cmd_fs14(int argc, char **argv)
     close(fd);
     rc = unlink(path);
     DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
+/* `exp` is the handle that fcntl() returns, or the error it fails with: -err */
+static void
+dupfd1_check(int arg, int exp)
+{
+    static const int cmds[2] = { F_DUPFD, F_DUPFD_CLOEXEC };
+    int rc, res;
+
+    for (int i = 0; i < ARRAY_SIZE(cmds); i++) {
+
+        rc = fcntl(0, cmds[i], arg);
+        res = rc < 0 ? -errno : rc;
+
+        printf("    fcntl(0, %s, %d): %d, expected: %d\n",
+               i ? "F_DUPFD_CLOEXEC" : "F_DUPFD", arg, res, exp);
+
+        DEVSHELL_CMD_ASSERT(res == exp);
+
+        if (rc >= 0)
+            close(rc);
+    }
+}
+
+static void
+dupfd1_check_invalid_args(int last)
+{
+    dupfd1_check(last + 1, -EINVAL);
+    dupfd1_check(INT_MAX, -EINVAL);
+    dupfd1_check(-1, -EINVAL);
+    dupfd1_check(-(1 << 28), -EINVAL);
+    dupfd1_check(INT_MIN, -EINVAL);
+}
+
+/*
+ * The argument of fcntl(F_DUPFD) and F_DUPFD_CLOEXEC is the lowest number that
+ * the new handle can have. When no handle can have that number, they fail with
+ * EINVAL; when all the handles from that number on are in use, with EMFILE.
+ */
+int cmd_dupfd1(int argc, char **argv)
+{
+    const struct rlimit rlim = { .rlim_cur = 16, .rlim_max = 16 };
+    int fd, rc, first, last;
+
+    if (!running_on_tilck()) {
+        /* Tilck has no such limit: its table of handles is always that small */
+        rc = setrlimit(RLIMIT_NOFILE, &rlim);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+
+    first = dup(0);
+    DEVSHELL_CMD_ASSERT(first > 0);
+
+    for (last = first; (fd = dup(0)) >= 0; last = fd) { }
+
+    DEVSHELL_CMD_ASSERT(errno == EMFILE);
+    DEVSHELL_CMD_ASSERT(last > first);
+
+    printf("All the handles are in use, up to %d\n", last);
+    dupfd1_check(0, -EMFILE);
+    dupfd1_check(last, -EMFILE);
+    dupfd1_check_invalid_args(last);
+
+    close(first);
+    printf("The handle %d is free\n", first);
+    dupfd1_check(0, first);
+    dupfd1_check(first + 1, -EMFILE);
+    dupfd1_check_invalid_args(last);
+
+    close(last);
+    printf("The handle %d is free too\n", last);
+    dupfd1_check(0, first);
+    dupfd1_check(first + 1, last);
+    dupfd1_check(last, last);
+    dupfd1_check_invalid_args(last);
+
+    for (fd = first + 1; fd < last; fd++)
+        close(fd);
+
     return 0;
 }
 

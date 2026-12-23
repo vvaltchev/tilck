@@ -21,6 +21,7 @@ static inline bool is_fd_in_valid_range(int fd)
 static int get_free_handle_num_ge(struct process *pi, int ge)
 {
     ASSERT(kmutex_is_curr_task_holding_lock(&pi->fslock));
+    ASSERT(is_fd_in_valid_range(ge));
 
     for (int free_fd = ge; free_fd < KRN_MAX_HANDLES; free_fd++)
         if (!pi->handles[free_fd])
@@ -784,19 +785,28 @@ int sys_fcntl64(int fd, int cmd, int arg)
     switch (cmd) {
 
         case F_DUPFD:
+
+            if (!is_fd_in_valid_range(arg))
+                return -EINVAL;
+
             {
                 kmutex_lock(&curr->pi->fslock);
                 const int new_fd = get_free_handle_num_ge(curr->pi, arg);
-                rc = sys_dup2(fd, new_fd);
+                rc = new_fd < 0 ? -EMFILE : sys_dup2(fd, new_fd);
                 kmutex_unlock(&curr->pi->fslock);
                 return rc;
             }
 
         case F_DUPFD_CLOEXEC:
+
+            if (!is_fd_in_valid_range(arg))
+                return -EINVAL;
+
             {
                 kmutex_lock(&curr->pi->fslock);
                 const int new_fd = get_free_handle_num_ge(curr->pi, arg);
-                if (!(rc = sys_dup2(fd, new_fd))) {
+                rc = new_fd < 0 ? -EMFILE : sys_dup2(fd, new_fd);
+                if (!rc) {
                     /* dup2 succeeded */
                     struct fs_handle_base *h2 = get_fs_handle(new_fd);
                     ASSERT(h2 != NULL);
