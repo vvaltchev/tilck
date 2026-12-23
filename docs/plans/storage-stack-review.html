@@ -147,7 +147,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 16 for discussion &middot; 2026-12-22 &middot; findings were written
+Draft 17 for discussion &middot; 2026-12-22 &middot; findings were written
 against <code>ca2e1dee2</code> (branch <code>exp-work</code>), which is where
 their line numbers point, and brought up to date for the fixes made since, up
 to <code>d8dd77915</code>. The defects fixed since the first draft are no
@@ -212,17 +212,19 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>Twenty-six of the forty-two <a href="#defects">defects</a> found.</li>
+    <li>Thirty-six of the fifty-four <a href="#defects">defects</a> found,
+        the handling of trailing slashes in paths among them, which now
+        matches Linux in every case measured.</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Sixteen <a href="#defects">open defects</a>. Ten need no structural
-        work and no decision: <span class="id">D-24</span> to
-        <span class="id">D-26</span>, <span class="id">D-35</span> to
-        <span class="id">D-40</span> and <span class="id">D-42</span>;
-        <span class="id">D-38</span> is a panic that any program can
-        cause.</li>
+    <li>Eighteen <a href="#defects">open defects</a>. Twelve need no
+        structural work and no decision: <span class="id">D-43</span> to
+        <span class="id">D-54</span>, found by the agents while they fixed
+        the previous ten. <span class="id">D-46</span> corrupts a directory,
+        and <span class="id">D-50</span> is a race in the worker threads
+        that can stop a debug kernel; its fix is in progress.</li>
     <li>Two decisions that two more defects wait for:
         <span class="id">Q13</span> (<span class="id">D-19</span>) and
         <span class="id">Q14</span> (<span class="id">D-21</span>).</li>
@@ -335,20 +337,17 @@ the work; its missing &ldquo;backing object&rdquo; is the inode of P3.
 
 <h3>Defects</h3>
 <p>
-The review and the work that followed it turned up forty-two defects.
-Twenty-six are fixed. The sixteen that are open are listed in
+The review and the work that followed it turned up fifty-four defects.
+Thirty-six are fixed. The eighteen that are open are listed in
 <a href="#defects">section 8</a>: two wait for the structural work
 (<span class="id">D-1</span>, <span class="id">D-8</span>), two need a
 decision from you
 (<span class="id">D-19</span>, <span class="id">D-21</span>;
-<span class="id">Q13</span>, <span class="id">Q14</span>), three are small
-and local (<span class="id">D-24</span> to <span class="id">D-26</span>),
-one is the fault handler of a mapped ramfs file, which panics when memory
-runs out (<span class="id">D-33</span>), three are small
-(<span class="id">D-35</span> to <span class="id">D-37</span>), and five were
-found while fixing the ramfs <code>mmap</code> code
-(<span class="id">D-38</span> to <span class="id">D-42</span>), one of them a
-panic that any program can cause.
+<span class="id">Q13</span>, <span class="id">Q14</span>), one is the fault
+handler of a mapped ramfs file, which panics when memory runs out
+(<span class="id">D-33</span>), one waits for the address-space map
+(<span class="id">D-41</span>), and twelve are local
+(<span class="id">D-43</span> to <span class="id">D-54</span>).
 </p>
 
 <!-- ====================================================================== -->
@@ -855,14 +854,14 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-The review and the work that followed it turned up forty-two defects.
-<span class="pill done">implemented</span> Twenty-six are fixed on
-<code>exp-work</code> and are no longer listed. The sixteen below are open.
+The review and the work that followed it turned up fifty-four defects.
+<span class="pill done">implemented</span> Thirty-six are fixed on
+<code>exp-work</code> and are no longer listed. The eighteen below are open.
 The numbering keeps its gaps, so an ID means what it meant before.
 </p>
 
 <details class="done">
-<summary>The twenty-six that are fixed, and where</summary>
+<summary>The thirty-six that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -883,6 +882,51 @@ The numbering keeps its gaps, so an ID means what it meant before.
         ramfs's <code>mmap</code> code
         (<code>40d0414ff</code>..<code>4d71bdb48</code>;
         <a href="#p1-mmap">mapped ramfs files</a>).</li>
+    <li>Ten on 2026-12-22, each reproduced first by a test that fails
+        without its fix:
+        <ul>
+        <li><span class="id">D-38</span> (<code>2f408f624</code>): the
+            allocator's multi-step free. <code>munmap()</code> of a mapping
+            as large as the whole per-process area, or of a part that does
+            not start at the alignment of its size, stopped a debug kernel;
+            a release build corrupted the process's address-space
+            bookkeeping in silence. Freeing a heap's root block also wrote
+            the byte before the heap's metadata.</li>
+        <li><span class="id">D-39</span> (<code>dcde233dc</code>):
+            <code>mmap()</code> of a file needs the descriptor open for
+            reading.</li>
+        <li><span class="id">D-40</span> (<code>6462fc417</code>): with
+            <code>FORK_NO_COW</code>, shared pages stay shared in the child;
+            ten forks with a 4&nbsp;MB shared mapping leaked 40&nbsp;MB.</li>
+        <li><span class="id">D-42</span> (<code>6aecbf749</code>): riscv64,
+            an instruction fetch reaches the file's fault handler.</li>
+        <li><span class="id">D-24</span> (<code>8979857aa</code>):
+            <code>st_blocks</code> after a truncate.</li>
+        <li><span class="id">D-36</span> (<code>81053fdc0</code>): the
+            <code>-selftest</code> option's buffer.</li>
+        <li><span class="id">D-37</span> (<code>571858eb1</code>): the sysfs
+            number and boolean stores.</li>
+        <li><span class="id">D-35</span> (<code>45fe203d2</code>):
+            <code>fcntl(F_SETFL)</code> returns <code>EINVAL</code> for
+            <code>O_ASYNC</code>, and for <code>O_DIRECT</code> on a pipe,
+            as <code>open()</code> and <code>pipe2()</code> do.</li>
+        <li><span class="id">D-26</span> (<code>fd8d218c5</code>):
+            <code>rename()</code> of a mount point gives <code>EBUSY</code>,
+            <code>ENOTDIR</code> or <code>EISDIR</code> as on Linux.</li>
+        <li><span class="id">D-25</span>
+            (<code>1995407a5</code>..<code>30ad3cd34</code>): trailing
+            slashes. <code>mkdir("x//")</code> was the visible part; a
+            matrix of 23 operations on six kinds of last component, with
+            no slash, one, two, or <code>/.</code> after it (552 cells),
+            measured on Linux and on Tilck, showed 117 cells that differed.
+            All of them now match, by your decision. Among them:
+            <code>link("a", "file/.")</code> stopped the kernel,
+            <code>rmdir("symlink_to_dir/")</code> removed the directory,
+            <code>open("x/", O_CREAT)</code> created a file, and
+            <code>chown()</code> of a missing path returned 0. The
+            system test <code>slash1</code> carries the matrix and passes on
+            Linux as well.</li>
+        </ul></li>
 </ul>
 </details>
 
@@ -936,25 +980,6 @@ did not confirm it myself.
     <td><code>vfs_rename_or_link()</code>, ramfs inode release</td>
     <td><span class="pill muted">reported</span></td>
     <td>a decision: <span class="id">Q14</span></td></tr>
-<tr><td class="id">D-24</td>
-    <td>After any truncate, the inode's block count holds a byte count
-        (the new length rounded up to a page), so <code>st_blocks</code> is
-        wrong.</td>
-    <td><code>ramfs_inode_truncate()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-25</td>
-    <td><code>mkdir("x//")</code> fails with <code>ENOENT</code> in the
-        resolver; Linux accepts it.</td>
-    <td><code>vfs_resolve()</code></td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-26</td>
-    <td>Renaming a mount point, named from its parent filesystem, fails with
-        <code>EXDEV</code>; Linux gives <code>EBUSY</code>.</td>
-    <td><code>vfs_rename_or_link()</code></td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-33</td>
     <td>The fault of a mapped ramfs file panics the kernel when memory runs
         out: when a write needs a block for a page that has none, and when
@@ -966,54 +991,6 @@ did not confirm it myself.
     <td><code>ramfs_handle_fault_int()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>reserved memory (<span class="id">P11</span>)</td></tr>
-<tr><td class="id">D-35</td>
-    <td><code>fcntl(fd, F_SETFL, O_DIRECT)</code> (or <code>O_ASYNC</code>)
-        hits <code>NOT_IMPLEMENTED()</code>, on purpose according to its
-        comment: any program can stop the kernel with it.</td>
-    <td><code>sys_fcntl64()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-36</td>
-    <td>The handler of the <code>-selftest</code> kernel option concatenates
-        the option's value (up to 255 characters) to a prefix in a 256-byte
-        buffer on the stack: a value longer than 246 overflows it.</td>
-    <td><code>handle_selftest_kopt()</code></td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-37</td>
-    <td>The sysfs <code>store()</code> of the number types bounds its copy
-        with <code>MAX</code> where <code>MIN</code> is meant (a stack overflow
-        for a write of more than 31 bytes; no writable number property is
-        registered today), and the one of the boolean type tests the wrong
-        character.</td>
-    <td><code>sysfs_ulong_store()</code>, <code>sysfs_long_store()</code>,
-        <code>sysfs_bool_store()</code></td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-38</td>
-    <td><code>munmap()</code> of a 16&nbsp;MB shared mapping of a file trips an
-        assertion in the allocator (<code>tot == size</code> in
-        <code>per_heap_kfree()</code>, reached from
-        <code>munmap_mapping_part()</code>): any program can stop a debug
-        kernel with it.</td>
-    <td><code>kmalloc.c</code>, <code>process_mm.c</code></td>
-    <td><span class="pill muted">reported</span> as seen, also on the tree
-        before the <code>mmap</code> fixes</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-39</td>
-    <td><code>mmap()</code> accepts a descriptor opened write-only, and a
-        readable mapping of a descriptor not open for reading. Linux refuses
-        both with <code>EACCES</code>.</td>
-    <td><code>sys_mmap()</code></td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-40</td>
-    <td>With <code>FORK_NO_COW</code>, <code>fork()</code> copies the pages of
-        a shared file mapping too, so the child's mapping is private; and when
-        such a copy is later replaced it is unmapped without being freed.</td>
-    <td><code>pdir_deep_clone()</code></td>
-    <td><span class="pill muted">reported</span></td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-41</td>
     <td>The mappings the ELF loader makes of an executable on ramfs are not
         registered with the file, and nothing refuses a truncate of a running
@@ -1022,12 +999,104 @@ did not confirm it myself.
     <td><code>kernel/elf.c</code>, ramfs truncate</td>
     <td><span class="pill muted">reported</span></td>
     <td>the inode as the backing object (<span class="id">P10</span>)</td></tr>
-<tr><td class="id">D-42</td>
-    <td>riscv64: an instruction-fetch fault on an absent page of a
-        non-writable file mapping never reaches the file's fault
-        handler.</td>
-    <td><code>kernel/arch/riscv/paging.c</code></td>
+<tr><td class="id">D-43</td>
+    <td><code>fcntl(F_DUPFD)</code> and <code>F_DUPFD_CLOEXEC</code> with a
+        negative argument read the table of handles out of bounds;
+        Linux fails with <code>EINVAL</code>.</td>
+    <td><code>get_free_handle_num_ge()</code></td>
     <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-44</td>
+    <td><code>fcntl()</code> with an unknown command returns 0; Linux
+        fails with <code>EINVAL</code>.</td>
+    <td><code>sys_fcntl64()</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-45</td>
+    <td>Three error codes around mount points:
+        <code>link("/tmp/f", "/dev")</code> gives <code>EXDEV</code>
+        (Linux: <code>EEXIST</code>); <code>rename("/dev",
+        "/dev")</code> gives <code>EBUSY</code> (Linux: 0);
+        <code>rename("/dev", "/dev/x")</code> gives
+        <code>EBUSY</code> (Linux: <code>EXDEV</code>).</td>
+    <td><code>vfs_rename_or_link()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-46</td>
+    <td><code>open(O_CREAT)</code> through a dangling symlink adds a second
+        directory entry with the symlink's name; Linux creates the
+        symlink's target, or fails with <code>EEXIST</code> under
+        <code>O_EXCL</code>. The directory then holds two entries
+        with one name.</td>
+    <td><code>vfs_open_impl()</code>, ramfs</td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-47</td>
+    <td><code>access()</code> and <code>faccessat()</code> return 0 for any
+        path, without resolving it.</td>
+    <td><code>sys_access()</code>, <code>sys_faccessat()</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-48</td>
+    <td>ramfs refuses a hard link to a symlink with <code>EPERM</code>;
+        Linux makes it. And <code>link("symlink_to_dir/", n)</code>
+        gives <code>ENOENT</code> where Linux gives
+        <code>EPERM</code>, because the old name is looked up again
+        after locking and finds the symlink (the code of
+        <span class="id">D-21</span>).</td>
+    <td><code>ramfs_link()</code>, <code>vfs_lookup_again()</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing; its second half, <span class="id">Q14</span></td></tr>
+<tr><td class="id">D-49</td>
+    <td><code>open()</code> with <code>O_DIRECTORY</code> on a missing path
+        gives <code>ENOTDIR</code>; Linux gives
+        <code>ENOENT</code>.</td>
+    <td><code>vfs_open_impl()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-50</td>
+    <td>A worker thread reads its own state with interrupts enabled and
+        then sets it to running. A timer tick in between makes the
+        scheduler do the same first, and the worker's assertion
+        fires: seen once, at boot, in a riscv64 stress run. Any
+        debug build can hit it; the code is on master since
+        <code>f2db45299</code> (May). A fix is in progress.</td>
+    <td><code>wth_run()</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-51</td>
+    <td>With <code>FORK_NO_COW</code>, when <code>fork()</code> runs out of
+        memory halfway, the half-built page directory is destroyed
+        through entries that still point at the parent's page
+        tables: a likely double free. A loop of 3000 forks on the
+        kernel that leaked (<span class="id">D-40</span>) ended in
+        such a panic.</td>
+    <td><code>pdir_deep_clone()</code>, i386 and riscv64</td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-52</td>
+    <td><code>fork()</code> asserts that every present page has a
+        reference count above zero, but the pages of the framebuffer
+        lie above the tracked memory and count zero: a fork after
+        mapping <code>/dev/fb0</code> would stop a debug kernel.
+        Not run.</td>
+    <td><code>pdir_clone()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-53</td>
+    <td>riscv64: the deep clone of a page directory keeps a physical
+        address in a 32-bit variable, which truncates above
+        4&nbsp;GB.</td>
+    <td><code>pdir_clone_int()</code></td>
+    <td><span class="pill muted">reported</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-54</td>
+    <td>The test runner passes the names of the selected tests on one
+        command line: <code>run_all_tests -c -f</code> with about
+        thirty names fails with &ldquo;Argument list too
+        long&rdquo;.</td>
+    <td><code>tests/runners/</code>, devshell</td>
+    <td><span class="pill muted">reported</span> as measured</td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -1462,8 +1531,10 @@ fresh anonymous memory) returned bytes that a program had written.
         <code>iobuf6</code>. A fault costs the same as before;
         <code>mmap()</code> of a dense file costs about 80 cycles more per
         page; boot time unchanged.</li>
-    <li>Found while fixing it and still open: <span class="id">D-38</span>
-        to <span class="id">D-42</span>.</li>
+    <li>Found while fixing it: <span class="id">D-38</span> to
+        <span class="id">D-42</span>. All are fixed since, except
+        <span class="id">D-41</span>, which waits for
+        <span class="id">P10</span>.</li>
 </ul>
 </details>
 
@@ -2343,7 +2414,8 @@ independent of each other.
 
 <p>
 <span class="pill done">implemented</span> Phases 0b (the terminal) and 1
-(<span class="id">P1</span>), and the defects found on the way.
+(<span class="id">P1</span>), the defects found on the way, and ten of the
+defects of phase 0.
 </p>
 
 <details class="done">
@@ -2376,6 +2448,15 @@ independent of each other.
     <td><code>pipe8</code>..<code>18</code>,
         <code>fmmap8</code>..<code>14</code>, <code>iobuf6</code>, the
         selftest <code>mobj_waiter_mutex</code>.</td></tr>
+<tr><td class="id">0</td>
+    <td>Part of phase 0: ten local defects
+        (<code>2f408f624</code>..<code>30ad3cd34</code>):
+        <span class="id">D-24</span> to <span class="id">D-26</span>,
+        <span class="id">D-35</span> to <span class="id">D-40</span>,
+        <span class="id">D-42</span>.</td>
+    <td><code>mmap5</code>, <code>fmmap15</code>..<code>17</code>,
+        <code>fs13</code>, <code>fs14</code>, <code>rename8</code>,
+        <code>slash1</code>, five unit tests.</td></tr>
 </table></div>
 </details>
 
@@ -2383,9 +2464,7 @@ independent of each other.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work:
-        <span class="id">D-24</span> to <span class="id">D-26</span>,
-        <span class="id">D-35</span> to <span class="id">D-40</span> and
-        <span class="id">D-42</span>, and
+        <span class="id">D-43</span> to <span class="id">D-54</span>, and
         <span class="id">D-19</span> and <span class="id">D-21</span> once
         <span class="id">Q13</span> and <span class="id">Q14</span> are
         decided.</td>
@@ -2453,7 +2532,7 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided and implemented: Q8, and four decisions taken on the way</summary>
+<summary>Decided and implemented: Q8, and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
 <dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
@@ -2476,6 +2555,12 @@ bug.</dd>
 what a program may rely on, the deterministic choice wins, even over one with
 a higher throughput in the general case. Non-blocking writers skip the line
 for now; to revisit when tuning for real time.</dd>
+
+<dt>Trailing slashes in a path behave as on Linux, in every operation.</dt>
+<dd>For compatibility: the resolver has one rule (a name followed by a slash
+is a directory, existing or to be made) and each operation that creates,
+removes or renames a name states its own consequence, with Linux's error
+code.</dd>
 
 <dt>A tracing event lost in the copy to its reader is acceptable.</dt>
 <dd>As long as <code>printk()</code> logs it, with a readable rendering of

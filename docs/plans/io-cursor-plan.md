@@ -524,6 +524,25 @@ run time; fbdoom itself.
   - Tests `fmmap8`..`fmmap14` and `iobuf6`.
   - Measured (KVM, i386 debug): a fault costs the same as before; `mmap()`
     of a dense file costs about 80 cycles more per page; boot unchanged.
+- Ten local defects, done on 2026-12-22 by two agents (Opus 5.5, effort
+  xhigh) working in parallel in `../tilck2` and `../tilck3`, each defect
+  reproduced first by a test that fails without its fix, reviewed commit by
+  commit by the architect session and picked onto `exp-work`:
+  - D-38, D-39, D-40, D-42 (`2f408f624`, `dcde233dc`, `6462fc417`,
+    `6aecbf749`). D-38 was the allocator's multi-step free, not the design
+    of the mmap heap: a local fix, and Q11 is not needed for it.
+  - D-24, D-36, D-37, D-35, D-26 (`8979857aa`, `81053fdc0`, `571858eb1`,
+    `45fe203d2`, `fd8d218c5`).
+  - D-25 (`1995407a5`..`30ad3cd34`). The agent stopped on it: the one-line
+    fix made two slashes behave as one, and one slash was already wrong in
+    several operations. The owner decided: Linux's behaviour in all cases.
+    One rule in the resolver, one line per operation for its error code;
+    the test `slash1` carries the matrix measured on Linux.
+  - CI at `fd8d218c5` (the first nine): green, 25 of 25 jobs.
+  - Twelve defects found by the agents on the way are recorded as D-43 to
+    D-54. D-50 is a race in `wth_run()`, older than this branch, that can
+    stop a debug kernel; the owner asked for its fix, which is in progress
+    in `../tilck3`.
 - Recorded in the review for later: P11 (memory commitment, with the
   "reserved" mode to become the default), and the open defects: D-33 (the
   fault handler's panics), D-35 to D-37 (small), D-38 to D-42 (found while
