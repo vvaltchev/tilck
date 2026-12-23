@@ -116,8 +116,9 @@ struct task {
      * marker. task_stop() sets it only when state == SLEEPING;
      * task_end_sleep(), called by every wake-up, reads it to route the
      * SLEEPING -> RUNNABLE transition to SLEEPING -> STOPPED instead,
-     * and clears it. For RUNNING/RUNNABLE tasks the stop is applied
-     * directly, by changing their state to STOPPED.
+     * and clears it; task_continue() and the killing signals cancel
+     * it. For RUNNING/RUNNABLE tasks the stop is applied directly, by
+     * changing their state to STOPPED.
      *
      * Invariant: stop_pending => state == SLEEPING, asserted at every
      * change of the state. An interrupt can wake up the task, which
@@ -238,6 +239,7 @@ void task_change_state(struct task *ti, enum task_state new_state);
 void task_change_state_unsafe(struct task *ti, enum task_state new_state);
 void task_change_state_idempotent(struct task *ti, enum task_state new_state);
 void task_stop(struct task *ti);
+void task_continue(struct task *ti);
 bool task_end_sleep(struct task *ti);
 bool is_task_stopped(struct task *ti);
 void wake_vruntime_handoff(struct task *ti);

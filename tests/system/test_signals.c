@@ -1263,6 +1263,41 @@ int cmd_sig14(int argc, char **argv)
     return !success;
 }
 
+/*
+ * Test that SIGCONT, sent while the task's sleep is ending, always cancels the
+ * stop signal that came during the sleep: the task must not be stopped after.
+ *
+ * As above, the timer interrupt has to land in the middle of the kernel's work
+ * for the signal. Therefore, send the two signals all the time.
+ */
+int cmd_sig15(int argc, char **argv)
+{
+    const unsigned naps = 500;
+    struct napper n;
+    int wstatus, rc = 0;
+
+    napper_start(&n);
+
+    while (!rc && *n.naps < naps) {
+
+        for (int i = 0; i < 16 && !rc; i++) {
+            kill(n.pid, SIGSTOP);
+            kill(n.pid, SIGCONT);
+            rc = waitpid(n.pid, &wstatus, WUNTRACED | WNOHANG);
+        }
+
+        sched_yield(); /* let the child run, if its nap is over */
+    }
+
+    const bool success = !rc && napper_goes_on(&n);
+
+    if (!success)
+        printf("FAIL: child stopped after SIGCONT, at nap %u\n", *n.naps);
+
+    napper_kill(&n);
+    return !success;
+}
+
 /* Test that we can handle SIGSEGV, triggered by GPF */
 int cmd_sigsegv4(int argc, char **argv)
 {

@@ -357,25 +357,10 @@ static void action_continue(struct task *ti, int signum, int fl)
     wake_up_tasks_waiting_on(ti, task_continued);
 
     /*
-     * Inverse of action_stop's state branching:
-     *
-     *  - STOPPED: bring the task back into the runnable tree.
-     *  - SLEEPING with the stopped flag set: a SIGSTOP was pending
-     *    on this sleeping task. Cancel it by clearing the flag;
-     *    when the wait fires, the wake-up routes to RUNNABLE.
-     *
-     * Other states get no state change (SIGCONT to a non-stopped
-     * task is a no-op state-wise; the wstatus + waitpid wakeup
-     * above is the visible side-effect).
+     * SIGCONT to a task that is not stopped is a no-op state-wise; the
+     * wstatus + waitpid wakeup above is the visible side-effect.
      */
-    const enum task_state s =
-        (enum task_state) atomic_load(&ti->state);
-
-    if (s == TASK_STATE_STOPPED) {
-        task_change_state(ti, TASK_STATE_RUNNABLE);
-    } else if (s == TASK_STATE_SLEEPING && ti->stop_pending) {
-        ti->stop_pending = false;
-    }
+    task_continue(ti);
 }
 
 static const action_type signal_default_actions[_NSIG] =

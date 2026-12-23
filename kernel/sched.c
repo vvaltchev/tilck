@@ -873,6 +873,35 @@ void task_stop(struct task *ti)
 }
 
 /*
+ * Undo task_stop(), because of SIGCONT.
+ *
+ *  - STOPPED: bring the task back into the runnable tree.
+ *
+ *  - SLEEPING: the wait goes on. If a stop was pending, cancel it by clearing
+ *    the flag: when the wait ends, the task will be RUNNABLE.
+ *
+ * In any other state the task is not stopped, and there's nothing to do.
+ *
+ * Interrupts are disabled for the same reason as in task_stop(): the timer IRQ
+ * could consume the flag and make the task STOPPED after we found it SLEEPING,
+ * and it would stay so, despite the SIGCONT.
+ */
+void task_continue(struct task *ti)
+{
+    ulong var;
+    disable_interrupts(&var);
+    {
+        const int state = atomic_load(&ti->state);
+
+        if (state == TASK_STATE_SLEEPING)
+            ti->stop_pending = false;
+        else if (state == TASK_STATE_STOPPED)
+            task_change_state_unsafe(ti, TASK_STATE_RUNNABLE);
+    }
+    enable_interrupts(&var);
+}
+
+/*
  * End the sleep of `ti`: make it RUNNABLE or, if a SIGSTOP-class signal came
  * while it was SLEEPING, STOPPED (see task_stop()). In that case the task
  * stays out of the runnable tree until SIGCONT, and the flag has done its job:
