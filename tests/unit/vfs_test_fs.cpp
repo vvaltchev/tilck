@@ -2,7 +2,11 @@
 
 #include "vfs_test_fs.h"
 
+#define TEST_FS_EXLOCK     1
+#define TEST_FS_SHLOCK     2
+
 static map<tfs_entry *, tfs_entry *> test_mps;
+static map<struct mnt_fs *, int> test_locks;   /* 0: not locked */
 
 void test_fs_register_mp(tfs_entry *where, tfs_entry *target)
 {
@@ -36,6 +40,11 @@ void test_fs_check_refcounts(tfs_entry *node)
 
         test_fs_check_refcounts(e);
     }
+}
+
+void test_fs_check_not_locked(struct mnt_fs *fs)
+{
+    ASSERT_EQ(test_locks[fs], 0) << "[Info] fs: " << fs->fs_type_name;
 }
 
 static void
@@ -82,24 +91,40 @@ testfs_get_entry(struct mnt_fs *fs,
     fs_path->dir_inode = e;
 }
 
+static void vfs_test_fs_lock(struct mnt_fs *fs, int lock)
+{
+    int &curr = test_locks[fs];
+
+    EXPECT_EQ(curr, 0) << "[Info] already locked: " << fs->fs_type_name;
+    curr = lock;
+}
+
+static void vfs_test_fs_unlock(struct mnt_fs *fs, int lock)
+{
+    int &curr = test_locks[fs];
+
+    EXPECT_EQ(curr, lock) << "[Info] not locked so: " << fs->fs_type_name;
+    curr = 0;
+}
+
 static void vfs_test_fs_exlock(struct mnt_fs *fs)
 {
-    //printf("EXLOCK: %s\n", fs->fs_type_name);
+    vfs_test_fs_lock(fs, TEST_FS_EXLOCK);
 }
 
 static void vfs_test_fs_exunlock(struct mnt_fs *fs)
 {
-    //printf("EXUNLOCK: %s\n", fs->fs_type_name);
+    vfs_test_fs_unlock(fs, TEST_FS_EXLOCK);
 }
 
 static void vfs_test_fs_shlock(struct mnt_fs *fs)
 {
-    //printf("SHLOCK: %s\n", fs->fs_type_name);
+    vfs_test_fs_lock(fs, TEST_FS_SHLOCK);
 }
 
 static void vfs_test_fs_shunlock(struct mnt_fs *fs)
 {
-    //printf("SHUNLOCK: %s\n", fs->fs_type_name);
+    vfs_test_fs_unlock(fs, TEST_FS_SHLOCK);
 }
 
 static int vfs_test_retain_inode(struct mnt_fs *fs, vfs_inode_ptr_t i)

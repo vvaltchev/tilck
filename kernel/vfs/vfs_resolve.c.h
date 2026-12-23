@@ -101,6 +101,11 @@ static void get_locked_retained_root(struct vfs_path *rp, bool exlock)
 /* See the code below */
 static int __vfs_resolve(struct vfs_resolve_int_ctx *ctx, int res_flags);
 
+/*
+ * Replaces `np`, a symlink, with what it leads to. On failure as on success,
+ * the fs of `np` is the only one locked and retained: it might be another fs,
+ * as the symlink might lead there.
+ */
 static int
 vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
 {
@@ -112,6 +117,10 @@ vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
     DEBUG_ONLY_UNSAFE(int saved_ss = ctx->ss);
 
     ASSERT(np->fs_path.type == VFS_SYMLINK);
+
+    /* Before changing fs: the push below must not fail */
+    if (ctx->ss == ARRAY_SIZE(ctx->paths))
+        return -ELOOP;
 
     if ((rc = rp->fs->fsops->readlink(np, symlink)) < 0)
         return rc;
@@ -129,8 +138,8 @@ vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
     }
 
     /* Push the current vfs path on the stack and call __vfs_resolve() */
-    if ((rc = vfs_resolve_stack_push(ctx, symlink, rp)) < 0)
-        return rc;
+    rc = vfs_resolve_stack_push(ctx, symlink, rp);
+    ASSERT(rc == 0);
 
     rc = __vfs_resolve(ctx, VFS_RES_FOLLOW);
 
@@ -160,9 +169,6 @@ vfs_resolve_symlink(struct vfs_resolve_int_ctx *ctx, struct vfs_path *np)
 
     if (np->fs_path.inode)
         vfs_release_inode_at(np);
-
-    if (np->fs && np->fs != rp->fs)
-        vfs_smart_fs_unlock(np->fs, ctx->exlock);
 
     vfs_resolve_stack_pop(ctx);
     return rc;
@@ -358,7 +364,7 @@ __vfs_resolve(struct vfs_resolve_int_ctx *ctx, int res_flags)
             break;
 
         if ((rc = vfs_resolve_get_entry(ctx, path, &np, true)))
-            return rc;
+            break;
 
         if (vfs_resolve_have_to_stop(&np, &rc))
             break;
@@ -369,6 +375,7 @@ __vfs_resolve(struct vfs_resolve_int_ctx *ctx, int res_flags)
     if (!rc)
         rc = vfs_resolve_last(ctx, path, &np, res_flags);
 
+    /* Also on failure: the fs of `np` is the one to unlock and release */
     vfs_resolve_stack_replace_top(ctx, np.last_comp, &np);
     return rc;
 }

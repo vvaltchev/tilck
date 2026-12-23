@@ -10,6 +10,9 @@ static tfs_entry *root1 =
             "a",
             N_SYM("linkToOtherFs1", "./b/c2/fs2_1"),
             N_SYM("linkToOtherFs2", "./b/c2/x/l1"),
+            N_SYM("linkToOtherFs3", "/dev/xd/nowhere/x"),
+            N_SYM("linkToOtherFs4", "b/c2/fs2_1/x"),
+            N_SYM("linkToOtherFs5", "b/c2/x/l2"),
             N_SYM("p2", "b/p3"),
             N_DIR(
                 "b",
@@ -41,6 +44,9 @@ static tfs_entry *root2 =
         N_DIR(
             "x",
             N_SYM("l1", "/a"),
+            N_SYM("l2", "l3"),
+            N_SYM("l3", "l4"),
+            N_SYM("l4", "/a/b"),
             N_DIR(
                 "y",
                 N_DIR("z")
@@ -87,6 +93,10 @@ static void check_all_fs_refcounts()
     ASSERT_EQ(atomic_load(&fs1.ref_count), 5);
     ASSERT_EQ(atomic_load(&fs2.ref_count), 2);
     ASSERT_EQ(atomic_load(&fs3.ref_count), 2);
+
+    test_fs_check_not_locked(&fs1);
+    test_fs_check_not_locked(&fs2);
+    test_fs_check_not_locked(&fs3);
 }
 
 static int resolve(const char *path, struct vfs_path *p, bool res_last_sl)
@@ -727,4 +737,31 @@ TEST_F(vfs_resolve_symlinks, cross_fs_symlinks)
     ASSERT_TRUE(p.fs_path.inode == path(root1, {"a", "b"}));
     ASSERT_STREQ(p.last_comp, "b");
     ASSERT_NO_FATAL_FAILURE({ check_all_fs_refcounts(); });
+}
+
+/* The errors met after a symlink led to another file system */
+TEST_F(vfs_resolve_symlinks, cross_fs_symlinks_errors)
+{
+    static const struct {
+        const char *path;
+        int rc;
+    } cases[] = {
+        { "/a/linkToOtherFs3",       -ENOENT  },
+        { "/a/linkToOtherFs3/y",     -ENOENT  },
+        { "/a/linkToOtherFs4",       -ENOTDIR },
+        { "/a/linkToOtherFs4/y",     -ENOTDIR },
+        { "/a/linkToOtherFs1/y",     -ENOTDIR },
+        { "/a/linkToOtherFs2/x/y",   -ENOENT  },
+        { "/a/linkToOtherFs5",       -ELOOP   },
+        { "/a/linkToOtherFs5/y",     -ELOOP   },
+    };
+
+    struct vfs_path p;
+
+    for (const auto &c : cases) {
+
+        ASSERT_EQ(resolve(c.path, &p, true), c.rc) << c.path;
+        ASSERT_TRUE(p.fs == nullptr) << c.path;
+        ASSERT_NO_FATAL_FAILURE({ check_all_fs_refcounts(); }) << c.path;
+    }
 }

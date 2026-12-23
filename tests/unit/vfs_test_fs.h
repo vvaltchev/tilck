@@ -48,6 +48,7 @@ void test_fs_register_mp(tfs_entry *where, tfs_entry *target);
 void test_fs_clear_mps();
 bool test_fs_is_mountpoint(tfs_entry *e);
 void test_fs_check_refcounts(tfs_entry *node);
+void test_fs_check_not_locked(struct mnt_fs *fs);
 
 inline struct mnt_fs create_test_fs(const char *name, tfs_entry *root)
 {
