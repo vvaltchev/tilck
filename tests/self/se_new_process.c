@@ -20,9 +20,17 @@ struct parent_state {
 
     struct mappings_info *mi;
     u32 mappings;
+    u32 file_mappings;
     int cwd_fs_refs;
     size_t used_mem;
 };
+
+/*
+ * The mappings of a file, in the list that its inode would keep: two of the
+ * parent, for the time of the test, and those of the child that a fork() is
+ * creating, which leave the list if it fails.
+ */
+static struct list file_mappings = STATIC_LIST_INIT(file_mappings);
 
 static void get_parent_state(struct process *pi, struct parent_state *s)
 {
@@ -40,6 +48,11 @@ static void get_parent_state(struct process *pi, struct parent_state *s)
         VERIFY(um->pi == pi);
         s->mappings++;
     }
+
+    list_for_each_ro(um, &file_mappings, inode_node) {
+        VERIFY(um->pi == pi);
+        s->file_mappings++;
+    }
 }
 
 static void
@@ -50,6 +63,7 @@ check_parent_state(struct process *pi, const struct parent_state *expected)
     get_parent_state(pi, &s);
     VERIFY(s.mi == expected->mi);
     VERIFY(s.mappings == expected->mappings);
+    VERIFY(s.file_mappings == expected->file_mappings);
     VERIFY(s.cwd_fs_refs == expected->cwd_fs_refs);
     VERIFY(s.used_mem == expected->used_mem);
 }
@@ -131,6 +145,26 @@ static void run_with_own_elf_lock(struct task *parent, u32 *fork, u32 *vfork)
     VERIFY(debug_kmalloc_get_used_mem() == used_mem);
 }
 
+static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
+{
+    struct process *const pi = parent->pi;
+    struct user_mapping *um[2];
+
+    for (u32 i = 0; i < ARRAY_SIZE(um); i++) {
+
+        /* Nothing looks at what it maps, nor where: only at the two lists */
+        um[i] = new_user_mapping(&pi->mi->mappings, USER_MAPPING_MMAP,
+                                 pi, NULL, NULL, PAGE_SIZE, 0, 0);
+        VERIFY(um[i] != NULL);
+        list_add_tail(&file_mappings, &um[i]->inode_node);
+    }
+
+    run_with_own_elf_lock(parent, fork, vfork);
+
+    for (u32 i = 0; i < ARRAY_SIZE(um); i++)
+        process_remove_user_mapping(um[i]);
+}
+
 /*
  * A fork() or a vfork() that runs out of memory while it creates the process
  * object, at any point, leaves the parent as it was and no memory allocated.
@@ -154,7 +188,7 @@ void selftest_new_process_oom(void)
     disable_preemption();
     disable_interrupts(&var);
     {
-        run_with_own_elf_lock(parent, &fork, &vfork);
+        run_with_file_mappings(parent, &fork, &vfork);
     }
     enable_interrupts(&var);
     enable_preemption();

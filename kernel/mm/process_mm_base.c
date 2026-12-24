@@ -329,20 +329,8 @@ duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi)
 
 oom_case:
 
-    if (new_mi) {
-
-        if (new_mi->mmap_heap) {
-            kmalloc_destroy_heap(new_mi->mmap_heap);
-            kfree2(new_mi->mmap_heap, kmalloc_get_heap_struct_size());
-        }
-
-        list_for_each(um, um2, &new_mi->mappings, pi_node) {
-            list_remove(&um->pi_node);
-            kfree_obj(um, struct user_mapping);
-        }
-
-        kfree_obj(new_mi, struct mappings_info);
-    }
+    if (new_mi)
+        free_mappings_info(new_mi);
 
     return NULL;
 }
