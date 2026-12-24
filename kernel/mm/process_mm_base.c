@@ -158,6 +158,18 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
     return 0;
 }
 
+/*
+ * Forgets every mapping that has no file, the anonymous mmap()s and the base
+ * regions (program segments, stack, heap), of an address space that is going
+ * away as a whole. The mappings of files are gone already: they are removed
+ * when their handle is closed (remove_all_mappings_of_handle) or all together
+ * (remove_all_file_mappings).
+ *
+ * Only the mappings go away here. Their pages are freed by pdir_destroy(), and
+ * the addresses that the anonymous ones have in the mmap heap go away with the
+ * heap: see free_mappings_info(). Giving them back one by one, as munmap()
+ * does, would be work for nobody.
+ */
 void remove_all_user_mappings(struct process *pi)
 {
     struct user_mapping *um, *tmp;
@@ -166,25 +178,9 @@ void remove_all_user_mappings(struct process *pi)
     ASSERT(!is_preemption_enabled());
     ASSERT(mi);
 
-    /*
-     * Remove every non file-backed mapping: the anonymous mmap()s and the base
-     * regions (program segments, stack, heap). File-backed mappings are removed
-     * separately when their handle is closed (remove_all_mappings_of_handle /
-     * remove_all_file_mappings), so by the time we get here none remain --
-     * hence the final list_is_empty() assertion.
-     */
-
     list_for_each(um, tmp, &mi->mappings, pi_node) {
-
-        if (um->h)
-            continue;
-
-        if (um->type == USER_MAPPING_MMAP)
-            full_remove_user_mapping(pi,um); /* anon mmap: lives in mmap_heap */
-        else
-            process_remove_user_mapping(um); /* base region: free the struct;
-                                              * pages freed by
-                                              * pdir_destroy() */
+        if (!um->h)
+            process_remove_user_mapping(um);
     }
 
     ASSERT(list_is_empty(&mi->mappings));
