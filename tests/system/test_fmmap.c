@@ -877,10 +877,32 @@ static void fmmap19_child(int fd, int ttyfd, size_t off, bool has_tty)
 }
 
 /*
+ * Maps the first three pages of /dev/fb0, and un-maps the first two in two
+ * steps, from the one in the middle: the last page remains, in a mapping that
+ * the kernel made of the part after the hole. Returns its address.
+ */
+static char *fmmap19_map_part(int fd)
+{
+    const size_t pg = getpagesize();
+    char *map;
+    int rc;
+
+    map = mmap(NULL, 3 * pg, PROT_READ, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    rc = munmap(map + pg, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = munmap(map, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return map + 2 * pg;
+}
+
+/*
  * When a process dies with the last mapping of /dev/fb0, the kernel puts its
  * controlling terminal back in text mode, and the console draws the screen
  * again, over what the process left there. It does not while another process
- * has the framebuffer mapped, nor if the process has no controlling terminal.
+ * has the framebuffer mapped, even if just a part that is left of a mapping,
+ * nor if the process has no controlling terminal.
  * Only on Tilck: see fbdev_munmap(). Skipped without a framebuffer, or without
  * a console on it, as under the test runner's QEMU, which has no display.
  */
@@ -889,11 +911,13 @@ int cmd_fmmap19(int argc, char **argv)
     static const struct {
         bool has_tty;     /* the child has a controlling terminal */
         bool mapped;      /* the parent has the framebuffer mapped too */
+        bool part;        /* ...but only the last part of a mapping */
         bool redrawn;     /* the console draws the screen again */
     } cases[] = {
-        { true,  false, true  },
-        { true,  true,  false },
-        { false, false, false },
+        { true,  false, false, true  },
+        { true,  true,  false, false },
+        { true,  true,  true,  false },
+        { false, false, false, false },
     };
 
     const size_t pg = getpagesize();
@@ -924,7 +948,9 @@ int cmd_fmmap19(int argc, char **argv)
 
     for (int i = 0; i < ARRAY_SIZE(cases); i++) {
 
-        if (cases[i].mapped) {
+        if (cases[i].part) {
+            map = fmmap19_map_part(fd);
+        } else if (cases[i].mapped) {
             map = mmap(NULL, pg, PROT_READ, MAP_SHARED, fd, 0);
             DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
         }
@@ -948,9 +974,9 @@ int cmd_fmmap19(int argc, char **argv)
         DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
         DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
 
-        printf("    terminal: %d, mapped by another: %d, redrawn: %d, "
+        printf("    terminal: %d, mapped by another: %d%s, redrawn: %d, "
                "expected: %d\n", cases[i].has_tty, cases[i].mapped,
-               redrawn, cases[i].redrawn);
+               cases[i].part ? " (a part)" : "", redrawn, cases[i].redrawn);
 
         failed = failed || redrawn != cases[i].redrawn;
     }

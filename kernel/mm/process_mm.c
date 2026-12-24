@@ -430,8 +430,11 @@ munmap_mapping_part(struct process *pi,
         ASSERT(rc != -ENODEV);
         (void) rc; /* prevent the "unused variable" Werror in release */
 
-        if (um2)
-            vfs_mmap(um2, pi->pdir, VFS_MM_DONT_MMAP);
+        if (um2) {
+            /* Just registers it with its file, if the file wants it */
+            rc = vfs_mmap(um2, pi->pdir, VFS_MM_DONT_MMAP);
+            ASSERT(rc == 0);
+        }
     }
 
     /* Remove the whole chunk only now: `um` must not be used afterwards */

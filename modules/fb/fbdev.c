@@ -136,14 +136,14 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     int rc;
     ASSERT(IS_PAGE_ALIGNED(um->len));
 
+    if (flags & VFS_MM_DONT_MMAP)
+        goto register_mapping; /* a part of a mapping, at any offset */
+
     if (um->off != 0)
         return -EINVAL; /* not supported, at least for the moment */
 
     if (um->len > pow2_round_up_at(fb_size, PAGE_SIZE))
         return -EINVAL; /* past its end, the memory is not the framebuffer's */
-
-    if (flags & VFS_MM_DONT_MMAP)
-        goto register_mapping;
 
     if ((rc = fb_user_mmap(pdir, um->vaddrp, um->len)) < 0)
         return rc;
