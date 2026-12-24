@@ -338,6 +338,70 @@ serial tty for the second session.
 starting with `-`); `tmux send-keys "<key>"` sends keys (`Enter`,
 `BSpace`, `M-F2`, `C-c`).
 
+### One command per boot: give it on the kernel command line
+
+**To run one test, probe or program in a fresh VM, do not type it into
+the shell.** The kernel takes the command to run from its command
+line (`-cmd` or `--`, `kernel/cmdline.c`), and QEMU passes that line
+with `-append`. The VM boots, runs the command, and QEMU exits by
+itself: about 0.3 s per run with KVM on the default build, against
+several seconds, and timing guesses, for a script that waits for the
+prompt and writes to QEMU's stdin.
+
+```bash
+# i386, any build directory; no special configuration
+K="-sercon -noacpi -pr"                      # kernel's own options
+I="/initrd/bin/init -nr -e"                  # init: no respawn, exit
+D="/initrd/usr/bin/devshell"
+Q="-nographic -no-reboot -enable-kvm -cpu host
+   -device isa-debug-exit,iobase=0xf4,iosize=0x04"
+
+# a system test (shellcmd), with arguments if it takes any
+bash build/run_multiboot_qemu $Q -append "$K -cmd $I -- $D -c fsio8" \
+    < /dev/null
+
+# a kernel selftest: init also gets -ns (do not run the start script)
+bash build/run_multiboot_qemu $Q \
+    -append "$K -cmd /initrd/bin/init -ns -nr -e -- $D -c selftest kcond" \
+    < /dev/null
+
+# any program of the image
+bash build/run_multiboot_qemu $Q \
+    -append "$K -cmd $I -- /initrd/bin/busybox ls /initrd/usr/bin" \
+    < /dev/null
+```
+
+What to know:
+
+- **The result is a line of init, not QEMU's exit code**:
+  `[init] the shell with pid 32 exited with status: 0`. QEMU's own
+  exit code is 1 in every case, a kernel panic included: it only says
+  that the kernel turned the machine off through `isa-debug-exit`.
+  Without that device on QEMU's command line the machine stays on.
+- **A kernel panic** prints its dump (`-pr` adds the registers) and
+  the machine turns off at once, so a loop over cases that may panic
+  needs no kill and no sleep; still wrap each run in `timeout`.
+- **The serial output has escape sequences** and `\r`: filter with
+  `tr -d '\r' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\x1b(.//g'`.
+- **`GDB_PORT=<n>`** in the environment, a different one per run in
+  parallel: the script opens a gdb server on it (1234 by default), and
+  a second QEMU on the same port does not start (`Failed to find an
+  available port`), with exit code 1 too. So judge a run by init's
+  line, never by the exit code.
+- **The line is split on spaces**, with no quoting: a shell one-liner
+  with spaces in it cannot be passed; put it in a script in the image,
+  or add a command to the devshell.
+- **Only i386 boots this way.** riscv64 goes through U-Boot, with no
+  `-kernel`/`-append`, and QEMU's `-kernel` refuses the x86_64 image
+  (`Cannot load x86-64 image`). There, write to the shell's stdin as
+  `tests/runners/single_test_run` does. That runner used this command
+  line too until 40d96ec05 (2024), which moved every architecture to
+  stdin for that reason; the kernel side stayed.
+
+For a probe that has to try many cases, each of which may stop the
+kernel, add one temporary devshell command taking the case's number
+and loop over the numbers with the line above, one boot per case.
+
 ## Architecture
 
 ```
