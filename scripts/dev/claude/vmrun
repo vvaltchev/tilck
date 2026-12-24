@@ -30,6 +30,7 @@
 import argparse
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -100,6 +101,15 @@ def kernel_cmdline(args):
     return f"{KERNEL_OPTS} -cmd {INIT_PATH} {init_opts} -- {command}"
 
 
+# End the script that runs QEMU, and QEMU with it
+def kill_group(proc):
+
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 # One run: returns (the VM's output as text, the seconds it took)
 def run_vm(args, script, cmdline, port):
 
@@ -116,16 +126,23 @@ def run_vm(args, script, cmdline, port):
     env = dict(os.environ, GDB_PORT=str(port))
     start = time.monotonic()
 
+    # QEMU is a child of the script, not ours: the script runs in a process
+    # group of its own, so that a run out of time ends with the whole group.
+    proc = subprocess.Popen(qemu_args,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            start_new_session=True,
+                            env=env)
     try:
-        res = subprocess.run(qemu_args,
-                             stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT,
-                             timeout=args.timeout,
-                             env=env)
-        raw = res.stdout
-    except subprocess.TimeoutExpired as e:
-        raw = (e.stdout or b'') + b'\n[vmrun] TIMEOUT\n'
+        raw, _ = proc.communicate(timeout=args.timeout)
+    except subprocess.TimeoutExpired:
+        kill_group(proc)
+        raw, _ = proc.communicate()
+        raw += b'\n[vmrun] TIMEOUT\n'
+    except BaseException:
+        kill_group(proc)                # Ctrl-C, or our own end
+        raise
 
     elapsed = time.monotonic() - start
     text = raw.decode('latin-1').replace('\r', '')
