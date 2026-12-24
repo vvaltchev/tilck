@@ -8,6 +8,7 @@
 #include <tilck/kernel/worker_thread.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/timer.h>
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/self_tests.h>
 
@@ -464,3 +465,59 @@ void selftest_wth_order(void)
 }
 
 REGISTER_SELF_TEST(wth_order, se_short, &selftest_wth_order)
+
+static bool mutex_released;
+
+static void test_wth_mutex_job(void *arg)
+{
+    struct se_wth_ctx *ctx = arg;
+
+    kmutex_lock(&ctx->m);
+    VERIFY(mutex_released);
+    kmutex_unlock(&ctx->m);
+}
+
+static void test_wth_deferred_timer(struct ktimer *t, void *unused)
+{
+    atomic_fetch_add(&g_counter, 1);
+}
+
+/*
+ * A deferred timer expires while the worker that has to run its callback is
+ * sleeping inside a job: it must not end that sleep. The callback runs after
+ * the job.
+ */
+void selftest_wth_deferred(void)
+{
+    static struct ktimer timer;
+    struct se_wth_ctx ctx;
+
+    ctx.wth = wth_find_worker(WTH_PRIO_HIGHEST);
+    kmutex_init(&ctx.m, 0);
+    atomic_store(&g_counter, 0);
+    mutex_released = false;
+
+    ktimer_init(&timer,
+                &test_wth_deferred_timer,
+                NULL,
+                KTIMER_MODE_DEFERRED);
+
+    kmutex_lock(&ctx.m);
+    {
+        VERIFY(wth_enqueue_on(ctx.wth, &test_wth_mutex_job, &ctx));
+        kernel_sleep(1); /* let the job wait for the mutex */
+        ktimer_arm(&timer, 2);
+        kernel_sleep(5);
+        VERIFY(atomic_load(&g_counter) == 0);
+        mutex_released = true;
+    }
+    kmutex_unlock(&ctx.m);
+
+    if (!wait_for_counter(1))
+        panic("[se_wth] the timer's callback didn't run in 1 second");
+
+    kmutex_destroy(&ctx.m);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(wth_deferred, se_short, &selftest_wth_deferred)

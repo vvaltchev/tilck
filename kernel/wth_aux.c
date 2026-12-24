@@ -47,5 +47,13 @@ void wth_wakeup(struct worker_thread *t)
 
 void wth_wakeup_top(void)
 {
-    wth_wakeup(worker_threads[0]);
+    struct worker_thread *const t = worker_threads[0];
+
+    /*
+     * If the worker is sleeping, but not because it waits for jobs, it's
+     * running a job that waits for something else, like a mutex: the end of
+     * that sleep is not our business. No wake-up is lost: see wth_run().
+     */
+    if (t->waiting_for_jobs)
+        wth_wakeup(t);
 }
