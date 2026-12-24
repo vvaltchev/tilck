@@ -655,7 +655,7 @@ int sys_dup2(int oldfd, int newfd)
         return -EBADF;
 
     if (newfd == oldfd)
-        return -EINVAL;
+        return get_fs_handle(oldfd) ? newfd : -EBADF; /* nothing to do */
 
     kmutex_lock(&curr->pi->fslock);
 
@@ -712,6 +712,9 @@ out:
 long sys_dup3(int oldfd, int newfd, int flags)
 {
     //TODO: Add support for fully dup3() features
+
+    if (oldfd == newfd)
+        return -EINVAL; /* unlike dup2(), and whether it is open or not */
 
     if (!flags)
         return sys_dup2(oldfd, newfd);

@@ -917,6 +917,47 @@ int cmd_dupfd2(int argc, char **argv)
 }
 
 static void
+dup1_check(const char *what, int fd, int rc, int exp)
+{
+    const int res = rc < 0 ? -errno : rc;
+
+    printf("%s, fd %d: %d, expected: %d\n", what, fd, res, exp);
+    DEVSHELL_CMD_ASSERT(res == exp);
+}
+
+/*
+ * dup2() of a handle onto itself does nothing and returns it, if it is open.
+ * dup3() fails with EINVAL instead: with the raw system call, as the dup3() of
+ * libc might not make it at all.
+ */
+int cmd_dup1(int argc, char **argv)
+{
+    int fd;
+
+    fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    printf("An open handle\n");
+    dup1_check("dup2()", fd, dup2(fd, fd), fd);
+    dup1_check("dup3()", fd, syscall(SYS_dup3, fd, fd, 0), -EINVAL);
+
+    /* It is still there, with its flags */
+    DEVSHELL_CMD_ASSERT(raw_fcntl(fd, F_GETFD, 0) == FD_CLOEXEC);
+    close(fd);
+
+    /* The one that dup() would return, too */
+    printf("A closed handle\n");
+    dup1_check("dup()",  fd, dup(fd), -EBADF);
+    dup1_check("dup2()", fd, dup2(fd, fd), -EBADF);
+    dup1_check("dup3()", fd, syscall(SYS_dup3, fd, fd, 0), -EINVAL);
+
+    printf("Not a handle\n");
+    dup1_check("dup2()", -1, dup2(-1, -1), -EBADF);
+    dup1_check("dup3()", -1, syscall(SYS_dup3, -1, -1, 0), -EINVAL);
+    return 0;
+}
+
+static void
 fcntl1_expect_failure(int fd, int cmd, int err)
 {
     int rc;
