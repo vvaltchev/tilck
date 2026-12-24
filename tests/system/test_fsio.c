@@ -422,9 +422,38 @@ int cmd_fsio6(int argc, char **argv)
 }
 
 /*
- * lseek() with SEEK_END on /dev/fb0: the size of a device file is zero, as
- * stat() says, so the offset counts from there, wherever the position is. The
- * results are those of Linux. Skipped without a framebuffer.
+ * One lseek() on /dev/fb0 to `off` bytes from its end, and a read() and a
+ * write() of 16 bytes there. The write() puts back what the read() got.
+ */
+static bool
+fsio7_check_pos(int fd, off_t end, int off, int exp_read, int exp_werr)
+{
+    const off_t exp_pos = end + off;
+    int rc_r, rc_w, werr;
+    char buf[16] = {0};
+    off_t pos;
+
+    pos = lseek(fd, exp_pos, SEEK_SET);
+    rc_r = read(fd, buf, sizeof(buf));
+
+    lseek(fd, exp_pos, SEEK_SET);
+    rc_w = write(fd, buf, sizeof(buf));
+    werr = rc_w < 0 ? errno : 0;
+
+    printf("    lseek(end%+d): %s, read(): %d, write(): %d (%s)\n",
+           off, pos == exp_pos ? "ok" : "wrong", rc_r, rc_w,
+           werr ? strerror(werr) : "ok");
+
+    return pos == exp_pos && rc_r == exp_read && werr == exp_werr &&
+           rc_w == (exp_werr ? -1 : exp_read);
+}
+
+/*
+ * lseek() on /dev/fb0, with the results of Linux. With SEEK_END, the offset
+ * counts from zero, wherever the position is: the size of a device file is
+ * zero, as stat() says. A position past the end of the framebuffer is fine, but
+ * there's nothing to read there, and no room to write: ENOSPC at the end, EFBIG
+ * past it. Skipped without a framebuffer.
  */
 int cmd_fsio7(int argc, char **argv)
 {
@@ -437,6 +466,7 @@ int cmd_fsio7(int argc, char **argv)
         { -100,  -1 },
     };
 
+    struct fb_fix_screeninfo fix;
     bool failed = false;
     struct stat st;
     off_t pos;
@@ -466,6 +496,14 @@ int cmd_fsio7(int argc, char **argv)
         failed = failed || pos != cases[i].res;
         failed = failed || (pos < 0 && errno != EINVAL);
     }
+
+    rc = ioctl(fd, FBIOGET_FSCREENINFO, &fix);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    failed = !fsio7_check_pos(fd, fix.smem_len,   -4, 4, 0)      || failed;
+    failed = !fsio7_check_pos(fd, fix.smem_len,    0, 0, ENOSPC) || failed;
+    failed = !fsio7_check_pos(fd, fix.smem_len,    1, 0, EFBIG)  || failed;
+    failed = !fsio7_check_pos(fd, fix.smem_len, 1000, 0, EFBIG)  || failed;
 
     close(fd);
     return failed;

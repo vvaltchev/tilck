@@ -56,8 +56,16 @@ static ssize_t fb_read(fs_handle h, struct io_cursor *c, offt *pos)
 static ssize_t fb_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     void *dest = (char *)fb_vaddr + *pos;
-    size_t n = io_copy_from(c, dest, fb_avail(*pos, c));
+    const size_t avail = fb_avail(*pos, c);
+    size_t n;
 
+    if (*pos > (offt)fb_size)
+        return -EFBIG;
+
+    if (!avail && c->left)
+        return -ENOSPC; /* at the end */
+
+    n = io_copy_from(c, dest, avail);
     *pos += (offt)n;
     return (ssize_t)n;
 }
@@ -82,7 +90,7 @@ static offt fb_seek(fs_handle h, offt off, int whence)
             break;
     }
 
-    if (new_pos < 0 || (size_t)new_pos > fb_size)
+    if (new_pos < 0)
         return -EINVAL;
 
     dh->h_fpos = new_pos;
