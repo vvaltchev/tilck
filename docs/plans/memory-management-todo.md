@@ -99,6 +99,42 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
   array is cleared, +0.1 ms with 128 MB and up to +0.45 ms with 1 GB under
   TCG; with 16 bytes it would be as much again.
 
+## A fork() that does not copy the page tables
+
+- The owner, on 2026-12-24: the linear mapping uses 4 MB pages because, at
+  boot, there is no mapped memory to allocate page tables from, and he
+  wanted no allocation of page tables while mapping memory. He would like a
+  "super fast fork() that doesn't even copy the page tables", and saw the
+  4 MB pages as the obstacle: "the page tables are allocated inside 4-MB
+  mappings and I cannot make them CoW easily". His idea: a two-step boot,
+  4 MB pages first, then, once all the memory is mapped, allocate the page
+  tables one by one, fill them, and replace the 4 MB entries.
+- The architect's reading (2026-12-24, to be decided by the owner):
+  - The two-step conversion is feasible, but it would not make a page table
+    copy-on-write. The kernel writes a page table through its linear
+    address, and a linear address cannot be pointed at another frame: after
+    the copy, the same instruction would write the old table again. So the
+    code that changes an entry has to ask for a private table before
+    writing, with or without 4 KB pages; and once it asks, the write
+    protection of the table's page adds nothing.
+  - What sharing needs is already there or small: a count of users per
+    table (the count of `struct pageframe`, unused for a `PF_PTABLE` frame
+    today); on x86, the write bit of the directory entry, which makes the
+    whole 4 MB range read-only for user mode, and for the kernel too
+    (`CR0.WP` is set); one function in the paging code through which every
+    writer of a user entry gets a private table. riscv64 has no permission
+    bits in the entries that point at a table: there, the entry is made
+    invalid and the first access protects the leaves or takes the copy.
+  - Cost of the conversion that would be avoided: at 896 MB, 223 page
+    tables (892 KB) in place of 223 entries of 4 MB, about 228000 entries
+    to fill at boot, and the kernel's own accesses going through 4 KB TLB
+    entries.
+  - The gain is not measured. A shell of busybox has 3 page tables and 129
+    mapped pages (i386), so today's fork copies 12 KB and changes 129
+    counts; the gain grows with the size of the process.
+- Not designed. If the owner wants it, it becomes a proposal of its own
+  (after P10's first part, which touches the same code).
+
 ## No swap; the page cache is for regular processes only
 
 The owner's statements of 2026-12-23, recorded with their consequences in

@@ -3499,7 +3499,11 @@ commits, reviewed by the architect.
         layout makes. The debug build pays 3.1%, checks included.</li>
     <li><b>Boot:</b> the array is twice as large and is cleared: 0.1&nbsp;ms
         more with 128&nbsp;MB, 0.3 to 0.45&nbsp;ms more with 1&nbsp;GB, under
-        TCG. It grows with the memory. Accepted by the architect: the array
+        TCG. It grows with the memory only up to the size of the linear
+        mapping, which is 896&nbsp;MB on i386 and on riscv64 today: the
+        figures for 1&nbsp;GB are the largest there. (On x86_64 the linear
+        mapping is 4&nbsp;GB; that port does not boot yet.) Accepted by the
+        architect: the array
         has to be clear before the first frame is used, and the two other
         ways cost more than they save (clearing by parts on first use puts a
         test in every helper of the fork path; packing the kind in the top
@@ -3507,6 +3511,15 @@ commits, reviewed by the architect.
     <li><b>To know:</b> <code>kmalloc()</code> rounds the array up to a
         power of two, so with 1&nbsp;GB it takes 2&nbsp;MB for 1.75. It did
         the same before (1&nbsp;MB for 896&nbsp;KB).</li>
+    <li><b>Is there mapped memory for it at that point of the boot?</b> Yes
+        (the owner's question, tested on 2026-12-24).
+        <code>init_paging()</code> runs after <code>init_kmalloc()</code>,
+        which has already mapped every region of the linear mapping and made
+        its heaps; the array is one allocation from a regular heap, never
+        from the small static one of the early boot. i386 boots with 5&nbsp;MB
+        to 3.5&nbsp;GB and riscv64 with 128&nbsp;MB to 16&nbsp;GB; from
+        896&nbsp;MB up the array is always 1.75&nbsp;MB, taken from a
+        4&nbsp;MB or 8&nbsp;MB heap.</li>
 </ul>
 </details>
 <details>

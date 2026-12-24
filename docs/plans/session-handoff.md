@@ -159,6 +159,15 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    frame back. The other fields come with their first users (P5 first).
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
+5. A question of the owner of 2026-12-24, open: a fork() that does not
+   copy the page tables. His idea (convert the linear mapping from 4 MB to
+   4 KB pages after boot) and the architect's reading (not needed for it;
+   a count per table and one function for the writers are) are in
+   `memory-management-todo.md`. He decides whether it becomes a proposal.
+6. The boot-protocol study (Linux boot protocol on all architectures, so
+   that `-kernel` and `-append` work everywhere): a Fable agent is on it;
+   its report, the comparison page and the questions for the owner come
+   first, the plan file after his answers.
 
 ## Known gaps
 

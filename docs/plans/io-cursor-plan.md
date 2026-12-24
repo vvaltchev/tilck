@@ -965,6 +965,21 @@ run time; fbdoom itself.
 - `vmrun` left a QEMU running when a run timed out (one, with the kernel
   from before D-81's fix, sat on `sig20` for two hours): fixed, the
   script and QEMU now end together.
+- CI on `dc437d769` (the two P12 commits, the `vmrun` fix, draft 35): all
+  25 jobs passed (runs 51678659603 for i386, 9 of 9; 51678662853 for
+  riscv64, 15 of 15; 51678666382 for x86_64, 1 of 1), no retry in the
+  `interactive` and `coverage` jobs. `master` was not moved.
+- The owner asked (2026-12-24) whether the per-frame array can be
+  allocated at that point of the boot with much RAM. Tested: i386 default
+  build with 5 MB to 3.5 GB (4 MB: boots, and the start script's fork runs
+  out of memory, the same before the P12 commits), riscv64 with 128 MB to
+  16 GB. `init_paging()` runs after `init_kmalloc()` has mapped every
+  region and made the heaps, so the array comes from a regular heap; the
+  linear mapping is 896 MB on both, so the array stops at 1.75 MB. A
+  correction: the growth of the boot time "with the memory" stops there
+  too; the agent's extrapolation to 4 GB on riscv64 was wrong. His second
+  point, page tables that fork() does not copy, is recorded in
+  `memory-management-todo.md` with the architect's reading; not decided.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
