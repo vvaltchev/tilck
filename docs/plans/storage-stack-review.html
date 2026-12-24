@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 33 for discussion &middot; 2026-12-23 &middot; branch
+Draft 34 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -367,22 +367,21 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>One hundred and eight of the one hundred and thirty-eight
+    <li>One hundred and eleven of the one hundred and forty-three
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
-        measured. The last round, by four agents in parallel on 2026-12-23,
-        fixed fifty-one: nearly all the local ones, and six kernel panics
-        that a program could cause.</li>
+        measured. The round of 2026-12-23, by four agents in parallel,
+        fixed fifty-one; the day after, the stop of a task was redone as in
+        the classic UNIX kernels (<span class="id">D-81</span>).</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Twenty-eight <a href="#defects">open defects</a>: seventeen local
-        ones that the last round found and did not fix, eight that wait for
-        a proposal, three that wait for you. Four stand out: three kernel
-        panics that a program can cause (<span class="id">D-86</span>, <span class="id">D-136</span>, <span class="id">D-137</span>), and a stopped process that can hold a kernel lock
-        that everybody needs (<span class="id">D-81</span>).</li>
-    <li>Two decisions that defects wait for: <span class="id">Q19</span> (<span class="id">D-81</span>) and <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>).</li>
+    <li>Thirty <a href="#defects">open defects</a>: twenty local ones that
+        the last rounds found and did not fix, eight that wait for a
+        proposal, two that wait for you. One stands out: removing a program
+        that is running stops the kernel (<span class="id">D-86</span>).</li>
+    <li>One decision that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>).</li>
     <li>Two entries of <code>docs/plans/TODO.md</code>: an end-to-end test
         of ACPI events, put off when <span class="id">D-77</span> was fixed;
         and atomics without the <code>lock</code> prefix for the state of one
@@ -515,16 +514,14 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up one hundred and
-thirty-eight defects. One hundred and eight are fixed and two were not
-defects. The twenty-eight that are open are listed in
+forty-three defects. One hundred and eleven are fixed and two were not
+defects. The thirty that are open are listed in
 <a href="#defects">section 8</a>: two wait for the shared open-file object
 (<span class="id">D-1</span>, <span class="id">D-87</span>), four for the inode as the backing object of
 a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-83</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
 fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
-three need a decision from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-81</span>; <span class="id">Q14</span>, <span class="id">Q19</span>), and seventeen are local: found in
-the last round and not fixed, two of them kernel panics
-(<span class="id">D-136</span>, <span class="id">D-137</span>).
+two need a decision from you (<span class="id">D-21</span>, <span class="id">D-48</span>; <span class="id">Q14</span>), and twenty are local: found in the last rounds and not fixed.
 </p>
 
 <!-- ====================================================================== -->
@@ -1186,38 +1183,39 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-One hundred and thirty-eight defects were found; one hundred and eight are
-fixed, and two turned out not to be defects. Of the twenty-eight open ones,
-seventeen are local and need no decision, eight wait for a proposal, and
-three wait for you.
+One hundred and forty-three defects were found; one hundred and eleven are
+fixed, and two turned out not to be defects. Of the thirty open ones, twenty
+are local and need no decision, eight wait for a proposal, and two wait for
+you.
 </p>
 <ul>
     <li><b>The round of 2026-12-23,</b> by four agents in parallel, fixed
         fifty-one defects in 54 commits: twenty-five of the twenty-six local
-        ones, <span class="id">D-19</span> and <span class="id">D-78</span> once you
-        answered <span class="id">Q13</span> and <span class="id">Q15</span>, and twenty-four of the
-        forty-three that the agents met on the way (<span class="id">D-96</span> to <span class="id">D-138</span>). Six of the fifty-one were kernel panics that a program could
-        cause.</li>
+        ones, <span class="id">D-19</span> and <span class="id">D-78</span> once you answered <span class="id">Q13</span> and <span class="id">Q15</span>, and twenty-four of the forty-three that the
+        agents met on the way (<span class="id">D-96</span> to <span class="id">D-138</span>). Six of
+        the fifty-one were kernel panics that a program could cause.</li>
+    <li><b>On 2026-12-24,</b> three more: <span class="id">D-81</span>, a stopped task
+        that could hold a kernel lock that everybody needs (<span class="id">Q19</span>:
+        the stop of the classic UNIX kernels, implemented by the architect),
+        and the two panics with a process that has no controlling terminal
+        (<span class="id">D-136</span>, <span class="id">D-137</span>, by two agents).</li>
     <li><b>Not defects:</b> <span class="id">D-66</span> (root is subject to the
         permission bits on purpose, <span class="id">Q13</span>) and <span class="id">D-107</span>
         (nothing in Tilck can set the wall clock, so the monotonic clock has
         nothing to follow).</li>
-    <li><b>Worth knowing:</b> three open defects are kernel panics that a
+    <li><b>Worth knowing:</b> one open defect is a kernel panic that a
         program can cause: removing a program that is running, which frees
-        its inode and its pages while they are in use (<span class="id">D-86</span>),
-        and two with a process that has no controlling terminal
-        (<span class="id">D-136</span>, <span class="id">D-137</span>, found at the very end of the
-        round). A process that is stopped can hold a kernel lock that
-        everybody needs (<span class="id">D-81</span>);
-        <span class="id">D-33</span> is a kernel panic when memory runs out
-        in the fault of a mapped ramfs file (<a href="#p11">P11</a>).</li>
-    <li><b>Waiting for you:</b> <span class="id">D-81</span> (<span class="id">Q19</span>), <span class="id">D-21</span> and <span class="id">D-48</span> (<span class="id">Q14</span>).</li>
+        its inode and its pages while they are in use (<span class="id">D-86</span>).
+        <span class="id">D-33</span> is a kernel panic when memory runs out in the fault
+        of a mapped ramfs file (<a href="#p11">P11</a>).</li>
+    <li><b>Waiting for you:</b> <span class="id">D-21</span> and <span class="id">D-48</span> (<span class="id">Q14</span>), which I recommend to decide with the inode and the locking
+        proposals.</li>
 </ul>
 
 <details class="sec">
-<summary>The twenty-eight open defects, and the list of fixed ones</summary>
+<summary>The thirty open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The one hundred and eight that are fixed, and where</summary>
+<summary>The one hundred and eleven that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1501,6 +1499,39 @@ three wait for you.
         mapped at boot (about 600000 cycles under emulation, in that
         configuration only). The framebuffer tests skip without a video card,
         under CI too: they were run by hand on machines with one.</li>
+    <li>Three on 2026-12-24:
+        <ul>
+        <li><span class="id">D-81</span> (<code>1ca835f2b</code>): a stop signal made
+            STOPPED a task wherever it was in the kernel, with the locks it
+            owned, and at the end of a wait for a mutex, as its new owner. A
+            task now stops in two kinds of places only, where it owns no
+            lock: just before it returns to user space, and in the waits
+            that a signal can end and that give the task something others
+            could take (the read and the write of a pipe, the read of a
+            terminal), before it takes anything and after it passes on the
+            wake-up it got. Anywhere else the stop stays pending and the
+            task goes on, or sleeps on. No system call is interrupted or
+            restarted. The read/write locks of the kernel wait on condition
+            variables, so the stop points are in those three waits, not in
+            the wait primitive. Tests <code>sig18</code> (locks: blocked 12,
+            8 and 4 times of 12 before), <code>sig19</code> (two readers of
+            a pipe) and <code>sig20</code> (two writers of a full pipe). The
+            terminal has no test, as nothing can type on it from a system
+            test: by hand, with two readers and the first one stopped, a
+            typed line went to the other one 30 times of 30. Cost: one test
+            of a byte at the end of each system call.</li>
+        <li><span class="id">D-136</span> (<code>37956e07e</code>): the list of the tasks
+            gives 0 as the terminal of a process that has none, as its
+            interface already said; a function with the same hole and no
+            caller is removed. Every reader of a process's terminal was
+            checked: no other hole but <span class="id">D-137</span>.</li>
+        <li><span class="id">D-137</span> (<code>ba9241999</code>): a process remembers
+            the terminal that it put in raw mode, and that one is put back
+            in order when a signal kills it; a child does not inherit the
+            mark. A null check alone avoided the panic and left the keyboard
+            unusable (measured). Linux never resets the mode: it stays a
+            feature of Tilck.</li>
+        </ul></li>
 </ul>
 </details>
 
@@ -1566,11 +1597,6 @@ did not confirm it myself.
     <td><code>vfs_lookup_again()</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
     <td><span class="id">Q14</span></td></tr>
-<tr><td class="id">D-81</td>
-    <td>A task can be stopped in the middle of its work in the kernel, while it owns a lock or is the next one to get it: a <code>kill -STOP</code> of a process that prints blocks the terminal for every other process until <code>SIGCONT</code> (40 rounds of 40), and so it is for the lock of an inode and for the one of the root filesystem (21 to 30 of 40). A stopped reader of a pipe also takes the only wake-up: a second reader stays blocked although there is data. The other half of this defect, the parent parked by <code>vfork()</code>, is fixed.</td>
-    <td><code>kernel/signal.c</code>, <code>kernel/sched.c</code></td>
-    <td><span class="pill muted">reported</span> as reproduced</td>
-    <td>a decision: <span class="id">Q19</span></td></tr>
 <tr><td class="id">D-83</td>
     <td><code>close(fd)</code> removes a shared mapping of that file; on Linux the mapping outlives the descriptor. A comment suggests it is deliberate.</td>
     <td><code>kernel/mm/</code></td>
@@ -1661,20 +1687,35 @@ did not confirm it myself.
     <td><code>kernel/mm/</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-136</td>
-    <td>Listing the tasks with the system call that <code>dp</code> uses, while any process has no controlling terminal, panics the kernel: <code>dp_fill_task_info()</code> calls <code>tty_get_num()</code> with a null tty. One daemon that called <code>setsid()</code> is enough. <code>get_curr_proc_tty_term_type()</code> has the same hole, and no caller.</td>
-    <td>the debug panel's system call, <code>kernel/tty/ttyaux.c</code></td>
-    <td><span class="pill muted">reported</span> as reproduced</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-137</td>
-    <td>A process that sets the keyboard to <code>K_MEDIUMRAW</code>, calls <code>setsid()</code> and is then killed by a signal panics the kernel: <code>terminate_process()</code> resets the terminal settings of a null tty.</td>
-    <td><code>terminate_process()</code>, <code>tty_reset_termios()</code></td>
-    <td><span class="pill muted">reported</span> as reproduced</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-138</td>
     <td>A process can read a video terminal only if it is its controlling one: after <code>setsid()</code>, a <code>read()</code> on a handle it already had gives <code>EIO</code>. Linux allows it.</td>
     <td><code>kernel/tty/tty_input.c</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-139</td>
+    <td>When the last process that maps the framebuffer dies, the console is put back in text mode on the terminal that the process has at its death, not on the one that it put in graphics mode: after <code>TIOCNOTTY</code> or <code>setsid()</code> the console is not restored. The same mistake as <span class="id">D-137</span>, without its panic.</td>
+    <td><code>fbdev_munmap()</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-140</td>
+    <td><code>tty_reset_termios()</code> does not refresh the handlers of the control characters: if the killed process had changed <code>VINTR</code>, Ctrl+C may stay wrong until the next <code>TCSETS</code>.</td>
+    <td><code>kernel/tty/</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-141</td>
+    <td><code>run_all_tests</code> without <code>-c</code> never runs the tests that a <code>MOD_*</code> flag enables (<code>fork2</code>, the four <code>dev_*</code> ones, <code>tty_dp_tasks</code>): it matches only a literal <code>true</code> or <code>false</code>. With <code>-c</code>, as CI runs it, they do run.</td>
+    <td><code>tests/runners/run_all_tests</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-142</td>
+    <td><code>run_interactive_test</code> builds a <code>KernelPanicFailure</code> and does not raise it: a kernel panic seen by that runner is not reported as one.</td>
+    <td><code>tests/runners/run_interactive_test</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-143</td>
+    <td>For a kernel thread the kernel reports the terminal 64, or 1, in the list of the tasks, while <code>dp_abi.h</code> says 0; <code>dp</code> and <code>ps</code> hide it by forcing 0.</td>
+    <td>the debug panel's system call</td>
+    <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -3689,12 +3730,11 @@ defects of phase 0.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work. Done on
-        2026-12-23 for all but the seventeen that the last round found
-        (<span class="id">D-99</span> to <span class="id">D-103</span>, <span class="id">D-121</span>, <span class="id">D-122</span>, <span class="id">D-126</span> to <span class="id">D-131</span>, <span class="id">D-135</span> to <span class="id">D-138</span>), and <span class="id">D-81</span>,
-        which waits for <span class="id">Q19</span>.</td>
+        2026-12-23 and 24 for all but the twenty that those rounds found
+        (<span class="id">D-99</span> to <span class="id">D-103</span>, <span class="id">D-121</span>, <span class="id">D-122</span>, <span class="id">D-126</span> to <span class="id">D-131</span>, <span class="id">D-135</span>, <span class="id">D-138</span> to <span class="id">D-143</span>).</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
-    <td><span class="id">Q19</span> for <span class="id">D-81</span></td></tr>
+    <td>&mdash;</td></tr>
 <tr><td class="id">2</td>
     <td><span class="id">P2</span>: shared handles, the fd table split.</td>
     <td>Offset and flags shared across <code>fork</code>/<code>dup</code>.</td><td>&mdash;</td></tr>
@@ -3764,7 +3804,7 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided: Q8, Q13, Q15 and Q16 (implemented), Q17 (accepted, ready to start), Q18 (kept as it is), and five decisions taken on the way</summary>
+<summary>Decided: Q8, Q13, Q15, Q16 and Q19 (implemented), Q17 (accepted, ready to start), Q18 (kept as it is), and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
 <dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
@@ -3805,6 +3845,33 @@ that it was simple). It was: <code>task_runs_before_curr()</code>, with no
 new state and no change to the scheduler; 5 instructions per wake-up with an
 ordinary current task, where the timer's callback ran 4. One case is left,
 <span class="id">D-130</span>.</dd>
+
+<dt><span class="id">Q19</span> Where does a stop signal take effect? (<span class="id">D-81</span>)</dt>
+<dd>Where the classic UNIX kernels put it (decided on 2026-12-24, and
+implemented by the architect at the owner's request): just before the task
+returns to user space, and in place inside the waits that a signal can end
+and that give the task something others could take. Never while the task
+runs in the kernel, nor at the end of a wait for a lock. No system call is
+interrupted, so there is no <code>EINTR</code> and nothing to restart, which
+was the owner's objection to the option recommended first, the Linux way:
+the classic systems have stop signals and no restart. Measured with two
+readers, the first one stopped, before and after:
+<div class="tbl"><table>
+<tr><th>Case</th><th>Linux</th><th>Before</th><th>Now</th></tr>
+<tr><td>a pipe (20 rounds)</td><td>the other reader, 20</td>
+    <td>nobody: the byte stays, the other reader stays blocked</td>
+    <td>the other reader, 20</td></tr>
+<tr><td>a terminal (30 lines typed)</td><td>the other reader</td>
+    <td>the other reader</td><td>the other reader, 30</td></tr>
+<tr><td>the lock of the terminal, of an inode, of a filesystem, held by the
+    stopped one (12 rounds each)</td><td>&mdash;</td>
+    <td>blocked 12, 8 and 4 times</td><td>never blocked</td></tr>
+</table></div>
+A draft that stopped a task only on its way back to user space, without the
+stop in the waits, freed the locks and let the stopped reader take the typed
+line (19 times of 30 with the same probe): the second half is what makes it
+right. What a program can see: a system call other than those reads and
+writes, in progress when the stop comes, is completed first.</dd>
 
 <dt><span class="id">Q17</span> A descriptor per page frame: accepted, and when? (<span class="id">P12</span>)</dt>
 <dd>Accepted, and the owner left the timing to the architect (2026-12-23).
@@ -3928,58 +3995,6 @@ tree exists and the two can be measured against each other.</dd>
 (<span class="id">P1</span>); <code>vfs_inode</code>, <code>vfs_page</code>,
 <code>blkdev</code>, <code>blk_req</code>, <code>fat_vol</code> are
 placeholders.</dd>
-
-<dt><span class="id">Q19</span> Where does a stop signal take effect? (<span class="id">D-81</span>)</dt>
-<dd>Today a task becomes stopped wherever it is in the kernel: where it was
-preempted, or at the end of a sleep, a hand-off of a mutex included. So a
-stopped process can own a lock that everybody needs. A draft that makes the
-stop take effect only on the way back to user space exists (73 lines added,
-99 removed, two instructions per system-call exit) and removes every blocked
-lock. But the system call in progress then completes first, and a process
-stopped inside a <code>read()</code> takes input that arrives later. Measured
-with two readers, the first one stopped, 20 rounds each:
-<div class="tbl"><table>
-<tr><th>Case</th><th>Linux</th><th>Tilck today</th><th>The draft</th></tr>
-<tr><td>a terminal</td><td>the other reader, 20 of 20</td>
-    <td>the other reader, 20 of 20</td>
-    <td>the stopped reader takes 12 to 14 of 20</td></tr>
-<tr><td>a pipe</td><td>the other reader, 20 of 20</td>
-    <td>nobody: the byte stays, the other reader stays blocked</td>
-    <td>the stopped reader, 20 of 20</td></tr>
-</table></div>
-Options:
-<ol>
-    <li><b>The draft as it is.</b> The locks are free, and the terminal gets
-        worse where two processes read it (Tilck's shell has no job control
-        and Ctrl-Z is not supported, so that takes two readers today).</li>
-    <li><b>What Linux does:</b> the stop ends an interruptible wait, the
-        call unwinds, the task stops at the boundary, and the call is
-        restarted after <code>SIGCONT</code>. It needs a restart mechanism
-        that Tilck does not have, for each architecture.</li>
-    <li><b>A count of the locks held per task,</b> with the stop put off
-        until it is zero: new state, and work in every lock primitive.</li>
-    <li><b>What the classic UNIX kernels do</b> (raised by the owner on
-        2026-12-24; described here from the design of 4.4BSD, not re-read):
-        a task stops in two places only, on its way back to user space and
-        in place while it sleeps in an <em>interruptible</em> wait. It never
-        stops while it runs in the kernel, nor at the end of a wait for a
-        lock. No call is interrupted, so there is no <code>EINTR</code> and
-        nothing to restart: after <code>SIGCONT</code> the task is asleep
-        again where it was. That is Tilck's model of today with three
-        corrections: a task that is runnable in the kernel stops at the
-        boundary instead of at once (the draft's part); the end of a wait
-        for a mutex or a semaphore does not stop it either; and a wake-up
-        that picks a waiter with a stop pending goes on to the next one,
-        instead of being lost on it.</li>
-</ol>
-Recommended, since 2026-12-24: the fourth. It has no new mechanism, it
-changes nothing that a program can see, and it gives the Linux column of
-the table above in both rows, as the stopped reader does not run and the
-wake-up goes to the other one. To check before it is written: which locks,
-if any, are held across an interruptible wait, as a task stopped there
-keeps them; and every place that wakes one waiter. The recommendation of
-the day before, the second option, was made without this one on the
-table.</dd>
 
 <dt><span class="id">Q14</span> Who destroys an inode whose last reference goes away? (<span class="id">D-21</span>)</dt>
 <dd>Today only the last <code>close()</code> does, after an unlocked check of

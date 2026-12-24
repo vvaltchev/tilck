@@ -17,7 +17,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
   by the owner's decision. `exp-work` is the owner's name for the unstable
   branch: the work goes on there, and is merged again when he says so.
-- `docs/plans/storage-stack-review.html` (draft 33): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 34): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -124,7 +124,12 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - A way to run one command per boot, given on the kernel's command line
   (i386): `scripts/dev/claude/vmrun`, and a section of `CLAUDE.md`. Use it
   for probes and for repeating a test; about 0.3 s per run.
-- 138 defects found, 108 fixed, 2 not defects (D-66, D-107), 28 open.
+- On 2026-12-24: D-81 (`1ca835f2b`), the stop of a task redone as in the
+  classic UNIX kernels, by the architect at the owner's request ("you
+  yourself implement [it] as it's tricky"); D-136 (`37956e07e`) and D-137
+  (`ba9241999`), the two panics with a process that has no controlling
+  terminal, by two agents.
+- 143 defects found, 111 fixed, 2 not defects (D-66, D-107), 30 open.
 
 ## What is waiting for the owner
 
@@ -139,29 +144,15 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    per-mount model, wants the cost of fine-grained locking evaluated, and
    expects a smarter proposal; on one CPU a bounded section with
    preemption off is a correct and cheaper lock for what never sleeps.
-2. Q19: where a stop signal takes effect (D-81). A stopped task can hold
-   a kernel lock that everybody needs. A draft that stops a task only on
-   its way back to user space exists, uncommitted
-   (`d81a-draft.patch` in the scratchpad's `tilck3/`), and frees the locks,
-   but a process stopped inside `read()` then takes input meant for
-   another reader (measured). Recommended since 2026-12-24, after the
-   owner asked why a restart mechanism was needed: the classic UNIX way,
-   which needs none. A task stops only at the boundary to user space or
-   in place inside an interruptible wait; never while runnable in the
-   kernel nor at the end of a wait for a lock; and a wake-up that picks a
-   waiter with a stop pending goes on to the next. Not decided yet.
-3. The 28 open defects. Seventeen are local and need no decision (D-99
-   to D-103, D-121, D-122, D-126 to D-131, D-135 to D-138): two of them
-   are kernel panics that a program can cause, found at the very end of
-   the round and not fixed (D-136: listing the tasks while a process has
-   no controlling terminal; D-137: `K_MEDIUMRAW`, `setsid()`, then a
-   killing signal). Eight wait for a proposal (D-1, D-87: P2; D-8, D-41,
-   D-83, D-86: P10; D-33: P11; D-125: P5). Three wait for the owner
-   (D-81: Q19; D-21, D-48: Q14, to decide with P3 and P4).
-   P12's first step (Q17: the per-frame array in generic code, 8 bytes
-   per frame, the boot time measured) waited for D-70, D-71, D-93 and
-   D-94, which are fixed: it can start, and is independent of the VFS
-   work.
+2. The 30 open defects. Twenty are local and need no decision (D-99 to
+   D-103, D-121, D-122, D-126 to D-131, D-135, D-138 to D-143): small
+   differences from Linux, slips in the test runners, one more reader of
+   a process's terminal (D-139). Eight wait for a proposal (D-1, D-87:
+   P2; D-8, D-41, D-83, D-86: P10; D-33: P11; D-125: P5). Two wait for
+   the owner (D-21, D-48: Q14, to decide with P3 and P4).
+3. P12's first step (Q17: the per-frame array in generic code, 8 bytes
+   per frame, the boot time measured) can start: the defects it waited
+   for are fixed. It is independent of the VFS work.
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 

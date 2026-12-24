@@ -887,6 +887,40 @@ run time; fbdoom itself.
   and wrong for busybox, whose reads retry on `EINTR`; the real objection
   is that POSIX has `EINTR` only for a signal that is caught, so every
   program would have to expect it where none does.
+- D-81 fixed on 2026-12-24 by the architect, as the owner asked ("you
+  yourself implement classic UNIX stop design as it's tricky"); review
+  draft 34, commit `1ca835f2b`. What the reading found, beyond Q19's text:
+  - The kernel's read/write locks wait on condition variables, so "a wait
+    that a signal can end" cannot be told from the kind of the wait
+    object: a task that waits its turn for an rwlock would have been
+    stopped in place, with the readers blocked behind it. So the stop
+    points are in the three waits that take something from others (the
+    read and the write of a pipe, the read of a terminal), each of which
+    knows what it holds, and not in the wait primitive.
+  - The stop in those waits is made by the task itself, when it is woken
+    up: it passes the wake-up on, releases what it holds and stops. So
+    nothing changes in the wake-up paths, and a sleeper with a stop
+    pending is neither woken by the stop nor skipped by a wake-up.
+  - The earlier draft (the stop on the way back to user space) is the
+    first half of the change, with its test. Added to it: the two flag
+    and state changes of stop_curr_task() are made with interrupts
+    disabled; a child does not inherit a pending stop (it would have
+    stopped the wrong task at its first run); the panic path's freeze of
+    a sleeping task no longer relies on the wake-up.
+  - Checked on the commit: every CI configuration (default, i386
+    `gcc_fast_rel`, `minimal`, `gcc_nocow`, riscv64 `gcc` and
+    `gcc_nocow`, with their suites; x86_64 built), the interactive job
+    three times with no retry; each new test and the old ones on signals
+    and wait 20 times; the terminal by hand with a probe that types on
+    the serial console, on three kernels (before, the first half alone,
+    the whole change).
+- D-136 and D-137 fixed the same day by two Opus agents (`37956e07e`,
+  `ba9241999`). D-137 stopped for a decision: a null check avoided the
+  panic and left the keyboard unusable, so the process now remembers the
+  terminal it put in raw mode. Recorded on the way: D-139 to D-143.
+  `vmrun` got a fix too: without `-b` it used the `build` of the current
+  directory, which sent an agent's worktree run to the main checkout's
+  kernel.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
