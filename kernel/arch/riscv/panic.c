@@ -91,8 +91,10 @@ stop_all_other_tasks(void *task, void *unused)
      *
      *   - RUNNABLE: transition straight to STOPPED (out of the
      *     runnable tree).
-     *   - SLEEPING: arm stop_pending so the eventual wake routes
-     *     to STOPPED instead of RUNNABLE (see kernel/wobj.c).
+     *   - SLEEPING: the same. A wake-up finds a task that does not
+     *     sleep any more, and does nothing: see task_end_sleep(). But
+     *     for a worker thread, whose wake-up is not that one: it is
+     *     left as it is, as it always was here.
      *
      * Interrupts are forced off in the caller, so we can use the
      * unsafe variant.
@@ -102,8 +104,8 @@ stop_all_other_tasks(void *task, void *unused)
 
     if (s == TASK_STATE_RUNNABLE)
         task_change_state_unsafe(ti, TASK_STATE_STOPPED);
-    else if (s == TASK_STATE_SLEEPING)
-        ti->stop_pending = true;
+    else if (s == TASK_STATE_SLEEPING && !is_worker_thread(ti))
+        task_change_state_unsafe(ti, TASK_STATE_STOPPED);
 
     return 0;
 }

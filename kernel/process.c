@@ -275,6 +275,7 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     ti->is_main_thread = true;
     ti->timer_ready = false;
     ti->wstatus = 0;
+    ti->stop_pending = false; /* a stop sent to the parent is the parent's */
 
     /*
      * From fork(2):

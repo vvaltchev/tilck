@@ -200,6 +200,18 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
     ASSERT(!is_preemption_enabled());
     ASSERT(ti == get_curr_task() || sig_state == sig_in_usermode);
 
+    /*
+     * The way back to user space: a task with a stop pending stops here, before
+     * any other signal is looked at. The other signals wait for SIGCONT, but
+     * SIGKILL, which ends the stop. A task switched to in user mode, which may
+     * not be the current one yet, has none pending: a stop made it STOPPED at
+     * once, as it was not in the kernel. See task_stop().
+     */
+    ASSERT(!ti->stop_pending || ti == get_curr_task());
+
+    if (UNLIKELY(ti->stop_pending))
+        stop_curr_task();
+
     /* Unmask the pending signals caused by HW faults */
     for (u32 i = 0; i < K_SIGACTION_MASK_WORDS; i++) {
         ti->sa_mask[i] &= ~ti->sa_fault_pending[i];
@@ -292,8 +304,9 @@ static void signal_wakeup_task(struct task *ti, int signum)
          * We must NOT wake up tasks waiting on a mutex or on a semaphore:
          * supporting spurious wake-ups there, is just a waste of resources.
          * On the contrary, if a task is waiting on a condition or sleeping
-         * in kernel_sleep(), we HAVE to wake it up. If a stop is pending, that
-         * makes the task STOPPED: it finds the signal after SIGCONT.
+         * in kernel_sleep(), we HAVE to wake it up. If a stop is pending, the
+         * task stops in its wait or on its way back to user space, whichever
+         * comes first: it handles the signal after SIGCONT.
          */
 
         if (ti->wobj.type != WOBJ_KMUTEX && ti->wobj.type != WOBJ_SEM)
@@ -335,17 +348,6 @@ static void action_stop(struct task *ti, int signum, int fl)
     ti->wstatus = STOPCODE(signum);
     wake_up_tasks_waiting_on(ti, task_stopped);
     task_stop(ti);
-
-    if (ti == get_curr_task()) {
-
-        /*
-         * We stopped ourselves: give up the CPU until something makes us
-         * RUNNABLE again. As in sys_pause(), the scheduler returns with the
-         * preemption enabled, but our caller keeps it disabled around us.
-         */
-        schedule_preempt_disabled();
-        disable_preemption();
-    }
 }
 
 static void action_continue(struct task *ti, int signum, int fl)

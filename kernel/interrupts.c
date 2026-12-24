@@ -279,8 +279,12 @@ void fault_entry(regs_t *r)
     if (!in_syscall(get_curr_task()))
         process_signals(get_curr_task(), sig_in_fault, r);
 
-    enable_preemption();
+    /*
+     * As in syscall_entry(), nobody can preempt us between the check above and
+     * the return to user space: a stop signal sent there would be missed.
+     */
     disable_interrupts_forced();
+    enable_preemption_nosched();
     get_curr_task()->running_in_kernel--;
 }
 

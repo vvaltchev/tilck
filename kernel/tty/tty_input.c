@@ -642,7 +642,24 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
          * below drain a half-typed canonical line into read_buf before ENTER,
          * breaking VERASE/backspace line editing.
          */
-        while (!tty_read_ready_int(t, h)) {
+        while (true) {
+
+            if (UNLIKELY(get_curr_task()->stop_pending)) {
+
+                /*
+                 * A stopped task takes no input. If it was woken up for some,
+                 * that wake-up goes to the next reader. No lock is held here:
+                 * see stop_curr_task_in_wait().
+                 */
+                if (tty_read_ready_int(t, h))
+                    kcond_signal_one(&t->input_cond);
+
+                stop_curr_task_in_wait();
+                continue;
+            }
+
+            if (tty_read_ready_int(t, h))
+                break;
 
             /*
              * Use a finite timeout instead of KCOND_WAIT_FOREVER: this loop

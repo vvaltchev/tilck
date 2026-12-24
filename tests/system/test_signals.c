@@ -1557,6 +1557,137 @@ int cmd_sig17(int argc, char **argv)
     return 0;
 }
 
+static const char sig18_file[] = "/tmp/sig18_file";
+static const char sig18_file2[] = "/tmp/sig18_file2";
+static char sig18_buf[8192];
+
+static void sig18_write_file(size_t len)
+{
+    const int fd = open(sig18_file, O_CREAT | O_RDWR, 0644);
+
+    pwrite(fd, sig18_buf, len, 0);
+    close(fd);
+}
+
+static void sig18_keep_terminal_lock(void)
+{
+    write(1, sig18_buf, sizeof(sig18_buf));
+}
+
+static void sig18_use_terminal(void)
+{
+    write(1, "\r", 1);
+}
+
+static void sig18_keep_inode_lock(void)
+{
+    for (int i = 0; i < 100; i++)
+        sig18_write_file(sizeof(sig18_buf));
+}
+
+static void sig18_use_inode(void)
+{
+    sig18_write_file(1);
+}
+
+static void sig18_keep_fs_lock(void)
+{
+    close(open(sig18_file2, O_CREAT | O_RDWR, 0644));
+    unlink(sig18_file2);
+}
+
+static void sig18_use_fs(void)
+{
+    struct stat st;
+    stat(sig18_file, &st);
+}
+
+static const struct {
+
+    const char *name;
+    void (*keep_lock)(void);
+    void (*use_lock)(void);
+
+} sig18_locks[] = {
+
+    { "terminal",    &sig18_keep_terminal_lock, &sig18_use_terminal },
+    { "inode",       &sig18_keep_inode_lock,    &sig18_use_inode    },
+    { "file system", &sig18_keep_fs_lock,       &sig18_use_fs       },
+};
+
+static int sig18_start(void (*func)(void), bool loop)
+{
+    const int pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        do {
+            func();
+        } while (loop);
+
+        _exit(0);
+    }
+
+    return pid;
+}
+
+/* Wait up to one second for the process to exit */
+static bool sig18_exits(int pid)
+{
+    for (int i = 0; i < 100; i++) {
+
+        if (waitpid(pid, NULL, WNOHANG) == pid)
+            return true;
+
+        usleep(10 * 1000);
+    }
+
+    return false;
+}
+
+/*
+ * Test that a process stopped while it was in the kernel does not keep there a
+ * lock that the other processes need.
+ */
+int cmd_sig18(int argc, char **argv)
+{
+    const int rounds = 12;
+    int stopped, other;
+    int failed = 0;
+
+    memset(sig18_buf, '\r', sizeof(sig18_buf));
+
+    for (int i = 0; i < ARRAY_SIZE(sig18_locks); i++) {
+
+        int blocked = 0;
+
+        for (int j = 0; j < rounds; j++) {
+
+            stopped = sig18_start(sig18_locks[i].keep_lock, true);
+            usleep((10 + j) * 1000);
+            kill(stopped, SIGSTOP);
+
+            other = sig18_start(sig18_locks[i].use_lock, false);
+            blocked += !sig18_exits(other);
+
+            kill(stopped, SIGKILL);
+            kill(other, SIGKILL);
+            waitpid(stopped, NULL, 0);
+            waitpid(other, NULL, 0);
+        }
+
+        printf("Lock of the %s: blocked %d times of %d\n",
+               sig18_locks[i].name, blocked, rounds);
+
+        failed += blocked > 0;
+    }
+
+    unlink(sig18_file);
+    unlink(sig18_file2);
+    return failed > 0;
+}
+
 /* Test that we can handle SIGSEGV, triggered by GPF */
 int cmd_sigsegv4(int argc, char **argv)
 {
@@ -1676,4 +1807,241 @@ int cmd_test_hang(int argc, char **argv)
     printf("test_hang: parent SURVIVED kill!\n");
     fflush(stdout);
     return 0;
+}
+
+static int sig19_pipe[2];
+
+/* A process that reads one byte from the pipe, and exits with its value */
+static int sig19_start_reader(void)
+{
+    const int pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        char c = 0;
+
+        if (read(sig19_pipe[0], &c, 1) != 1)
+            _exit(0);
+
+        _exit(c);
+    }
+
+    return pid;
+}
+
+/* A process that writes `len` bytes of value `c` in the pipe, at once */
+static int sig19_start_writer(char c, size_t len)
+{
+    const int pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        char buf[1024];
+
+        memset(buf, c, sizeof(buf));
+        _exit(write(sig19_pipe[1], buf, len) != (ssize_t)len);
+    }
+
+    return pid;
+}
+
+/* Stops the process and waits until its parent, us, is told so */
+static void sig19_stop(int pid)
+{
+    int wstatus = 0;
+    int rc;
+
+    usleep(50 * 1000); /* let it get to its read() or write() */
+    kill(pid, SIGSTOP);
+
+    rc = waitpid(pid, &wstatus, WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == pid && WIFSTOPPED(wstatus));
+}
+
+/* Waits up to one second for the process to exit: -1 if it does not */
+static int sig19_exit_code(int pid)
+{
+    int wstatus;
+
+    for (int i = 0; i < 100; i++) {
+
+        if (waitpid(pid, &wstatus, WNOHANG) == pid)
+            return WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -2;
+
+        usleep(10 * 1000);
+    }
+
+    return -1;
+}
+
+/* True if the pipe has something to read within `timeout_ms` */
+static bool sig19_pipe_has_data(int timeout_ms)
+{
+    struct pollfd fds = { .fd = sig19_pipe[0], .events = POLLIN };
+    return poll(&fds, 1, timeout_ms) == 1 && (fds.revents & POLLIN);
+}
+
+static int sig19_check(const char *what, int got, int expected)
+{
+    if (got == expected)
+        return 0;
+
+    printf("%s: %d, expected: %d\n", what, got, expected);
+    return 1;
+}
+
+/*
+ * A process stopped while it waits in read() on a pipe takes nothing from it:
+ * what is written then goes to another reader, if there is one, and stays in
+ * the pipe otherwise, for when the process is continued.
+ */
+int cmd_sig19(int argc, char **argv)
+{
+    int failed = 0;
+    int stopped, other;
+    int rc;
+
+    rc = pipe(sig19_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int round = 0; round < 10; round++) {
+
+        /* Two readers, the first one stopped: the byte is for the other */
+        stopped = sig19_start_reader();
+        sig19_stop(stopped);
+        other = sig19_start_reader();
+        usleep(50 * 1000);
+
+        write(sig19_pipe[1], "a", 1);
+        failed += sig19_check("other reader", sig19_exit_code(other), 'a');
+        failed += sig19_check("stopped reader",
+                              waitpid(stopped, NULL, WNOHANG), 0);
+
+        /* The stopped one alone: the byte stays in the pipe until SIGCONT */
+        write(sig19_pipe[1], "b", 1);
+        failed += sig19_check("byte left in the pipe",
+                              sig19_pipe_has_data(100), true);
+        failed += sig19_check("stopped reader, alone",
+                              waitpid(stopped, NULL, WNOHANG), 0);
+
+        kill(stopped, SIGCONT);
+        failed += sig19_check("continued reader",
+                              sig19_exit_code(stopped), 'b');
+
+        kill(other, SIGKILL);
+        kill(stopped, SIGKILL);
+        waitpid(other, NULL, 0);
+        waitpid(stopped, NULL, 0);
+
+        if (failed)
+            break;
+    }
+
+    close(sig19_pipe[0]);
+    close(sig19_pipe[1]);
+    return failed > 0;
+}
+
+/* Reads `len` bytes from the pipe: returns how many of them are `c` */
+static int sig20_read_count(size_t len, char c)
+{
+    char buf[1024];
+    int count = 0;
+    ssize_t rc;
+
+    DEVSHELL_CMD_ASSERT(len <= sizeof(buf));
+    rc = read(sig19_pipe[0], buf, len);
+    DEVSHELL_CMD_ASSERT(rc == (ssize_t)len);
+
+    for (size_t i = 0; i < len; i++)
+        count += buf[i] == c;
+
+    return count;
+}
+
+/*
+ * A process stopped while it waits in write() on a full pipe writes nothing,
+ * and does not keep the writers after it waiting: when there is room, the
+ * next one writes.
+ */
+int cmd_sig20(int argc, char **argv)
+{
+    const size_t len = 1024;
+    char fill[256];
+    int failed = 0;
+    int stopped, other;
+    size_t filled;
+    ssize_t n;
+    int rc;
+
+    rc = pipe(sig19_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int round = 0; round < 5; round++) {
+
+        /* Fill the pipe */
+        memset(fill, 'f', sizeof(fill));
+        rc = fcntl(sig19_pipe[1], F_SETFL, O_NONBLOCK);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        for (filled = 0; (n = write(sig19_pipe[1], fill, sizeof(fill))) > 0; )
+            filled += (size_t)n;
+
+        rc = fcntl(sig19_pipe[1], F_SETFL, 0);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        DEVSHELL_CMD_ASSERT(filled >= 2 * len);
+
+        /* Two writers wait for room, the first one stopped */
+        stopped = sig19_start_writer('s', len);
+        sig19_stop(stopped);
+        other = sig19_start_writer('o', len);
+        usleep(50 * 1000);
+
+        /* Room for one of them: the one that is not stopped writes */
+        failed += sig19_check("bytes of the fill, first read",
+                              sig20_read_count(len, 'f'), (int)len);
+        failed += sig19_check("other writer", sig19_exit_code(other), 0);
+        failed += sig19_check("stopped writer",
+                              waitpid(stopped, NULL, WNOHANG), 0);
+
+        if (failed) {
+
+            /* The reads below would wait for bytes that nobody writes */
+            kill(other, SIGKILL);
+            kill(stopped, SIGKILL);
+            waitpid(other, NULL, 0);
+            waitpid(stopped, NULL, 0);
+            break;
+        }
+
+        /* Empty the pipe: the bytes of the other writer are there, alone */
+        for (size_t left = filled - len; left > 0; left -= len)
+            failed += sig19_check("bytes of the fill",
+                                  sig20_read_count(len, 'f'), (int)len);
+
+        failed += sig19_check("bytes of the other writer",
+                              sig20_read_count(len, 'o'), (int)len);
+        failed += sig19_check("pipe empty, with the writer stopped",
+                              sig19_pipe_has_data(100), false);
+
+        /* The stopped writer goes on when it is continued */
+        kill(stopped, SIGCONT);
+        failed += sig19_check("continued writer", sig19_exit_code(stopped), 0);
+        failed += sig19_check("bytes of the continued writer",
+                              sig20_read_count(len, 's'), (int)len);
+
+        kill(other, SIGKILL);
+        kill(stopped, SIGKILL);
+        waitpid(other, NULL, 0);
+        waitpid(stopped, NULL, 0);
+
+        if (failed)
+            break;
+    }
+
+    close(sig19_pipe[0]);
+    close(sig19_pipe[1]);
+    return failed > 0;
 }

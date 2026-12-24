@@ -269,6 +269,18 @@ pipe_writer_leave(struct pipe *p, struct pipe_writer *w)
     pipe_wake_first_writer(p);
 }
 
+/*
+ * A task with a stop pending leaves the pipe here, unlocked, until SIGCONT:
+ * see stop_curr_task_in_wait(). Its caller starts over then, as everything
+ * could have changed.
+ */
+static void pipe_stop_curr_task(struct pipe *p)
+{
+    kmutex_unlock(&p->mutex);
+    stop_curr_task_in_wait();
+    kmutex_lock(&p->mutex);
+}
+
 static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct kfs_handle *kh = h;
@@ -284,6 +296,19 @@ static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
     kmutex_lock(&p->mutex);
 
     while (true) {
+
+        if (UNLIKELY(get_curr_task()->stop_pending)) {
+
+            /*
+             * A stopped task takes no data. If it was woken up for some, that
+             * wake-up goes to the next reader.
+             */
+            if (!ringbuf_is_empty(&p->rb))
+                kcond_signal_one(&p->not_empty_cond);
+
+            pipe_stop_curr_task(p);
+            continue;
+        }
 
         if (!ringbuf_is_empty(&p->rb)) {
             rc = (ssize_t)pipe_copy_to(p, c);
@@ -381,6 +406,17 @@ static ssize_t pipe_write(fs_handle h, struct io_cursor *c, offt *pos)
     kmutex_lock(&p->mutex);
 
     while (true) {
+
+        if (UNLIKELY(get_curr_task()->stop_pending)) {
+
+            /*
+             * A stopped task writes nothing, and gives up its place in the
+             * line: the next writer goes on.
+             */
+            pipe_writer_leave(p, &w);
+            pipe_stop_curr_task(p);
+            continue;
+        }
 
         if (atomic_load(&p->read_handles) == 0) {
 

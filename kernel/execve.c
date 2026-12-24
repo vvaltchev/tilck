@@ -370,6 +370,9 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
     close_cloexec_handles(ti->pi);
     disable_preemption();
     {
+        if (UNLIKELY(ti->stop_pending))
+            stop_curr_task(); /* we don't return through process_signals() */
+
         execve_final_steps(ti, pinfo.brk, argv, &user_regs);
         execve_do_task_switch(ctx, ti); /* this might NOT return */
     }

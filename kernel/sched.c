@@ -810,7 +810,6 @@ void task_change_state_unsafe(struct task *ti, enum task_state new_state)
     ASSERT(!are_interrupts_enabled());
     ASSERT(atomic_load(&ti->state) != (int) new_state);
     ASSERT(atomic_load(&ti->state) != TASK_STATE_ZOMBIE);
-    ASSERT(!ti->stop_pending); /* it implies SLEEPING: see task_end_sleep() */
 
     task_remove_from_state_list(ti);
     atomic_store(&ti->state, (int) new_state);
@@ -841,21 +840,19 @@ void task_change_state_idempotent(struct task *ti, enum task_state new_state)
 /*
  * Stop `ti`, for a SIGSTOP-class signal or at shutdown.
  *
- *  - RUNNING or RUNNABLE: transition into TASK_STATE_STOPPED. The task is
- *    yanked out of the runnable tree and the scheduler won't see it until
- *    SIGCONT brings it back.
+ *  - RUNNABLE, preempted in user space: transition into TASK_STATE_STOPPED.
+ *    The task is yanked out of the runnable tree and the scheduler won't see
+ *    it until SIGCONT brings it back.
  *
- *  - SLEEPING: don't disturb the wait. Just set ti->stop_pending: when the
- *    wait ends, task_end_sleep() sees it and makes the task STOPPED instead
- *    of RUNNABLE. This is the "stop-on-wake" pattern that keeps the flag's
- *    role narrow.
+ *  - In the kernel, no matter if it's running, preempted there or sleeping:
+ *    just set ti->stop_pending. The task stops itself where it owns no lock:
+ *    see the comment of that field. Nothing is done to its sleep, if it has
+ *    one: it ends when it would have ended, and the time of a timeout runs.
  *
  *  - STOPPED: already stopped, nothing to do.
  *  - ZOMBIE: dying, nothing to do.
  *
- * Interrupts are disabled because the timer IRQ wakes up tasks: a task found
- * SLEEPING could be RUNNABLE, or even STOPPED, by the time the flag is set.
- * The flag would then stop it at the end of some later sleep, or never.
+ * Interrupts are disabled because the timer IRQ wakes up tasks.
  */
 void task_stop(struct task *ti)
 {
@@ -864,38 +861,79 @@ void task_stop(struct task *ti)
     {
         const int state = atomic_load(&ti->state);
 
-        if (state == TASK_STATE_SLEEPING)
-            ti->stop_pending = true;
-        else if (state == TASK_STATE_RUNNING || state == TASK_STATE_RUNNABLE)
-            task_change_state_unsafe(ti, TASK_STATE_STOPPED);
+        if (state != TASK_STATE_STOPPED && state != TASK_STATE_ZOMBIE) {
+
+            if (running_in_kernel(ti))
+                ti->stop_pending = true;
+            else
+                task_change_state_unsafe(ti, TASK_STATE_STOPPED);
+        }
     }
     enable_interrupts(&var);
 }
 
 /*
- * Undo task_stop(), because of SIGCONT or SIGKILL.
+ * Stop the current task, if ti->stop_pending. Called on the way back to user
+ * space, with the preemption disabled just once, and returns when SIGCONT or
+ * SIGKILL comes, with the preemption disabled as well.
  *
- *  - STOPPED: bring the task back into the runnable tree.
- *
- *  - SLEEPING: the wait goes on. If a stop was pending, cancel it by clearing
- *    the flag: when the wait ends, the task will be RUNNABLE.
- *
- * In any other state the task is not stopped, and there's nothing to do.
- *
- * Interrupts are disabled for the same reason as in task_stop(): the timer IRQ
- * could consume the flag and make the task STOPPED after we found it SLEEPING,
- * and it would stay so, despite the SIGCONT.
+ * The flag and the state change together, with interrupts disabled: a signal
+ * sent by an interrupt handler in between would find a task that is neither
+ * about to stop nor stopped, and stop it a second time.
+ */
+void stop_curr_task(void)
+{
+    struct task *const curr = get_curr_task();
+    ulong var;
+
+    ASSERT(get_preempt_disable_count() == 1);
+    ASSERT(!is_kernel_thread(curr));
+
+    while (curr->stop_pending) {
+
+        disable_interrupts(&var);
+        {
+            curr->stop_pending = false;
+            task_change_state_unsafe(curr, TASK_STATE_STOPPED);
+        }
+        enable_interrupts(&var);
+
+        schedule_preempt_disabled();
+        disable_preemption();
+    }
+}
+
+/*
+ * As stop_curr_task(), for a task in the middle of a system call: called with
+ * the preemption enabled by a wait that a signal can end, before the task
+ * takes what it waited for. The caller must own no lock: it releases the ones
+ * that it has, and what it was given by a wake-up goes to the next waiter.
+ * When this returns, the caller checks again what it was waiting for.
+ */
+void stop_curr_task_in_wait(void)
+{
+    ASSERT(is_preemption_enabled());
+
+    disable_preemption();
+    {
+        stop_curr_task();
+    }
+    enable_preemption();
+}
+
+/*
+ * Undo task_stop(), because of SIGCONT or SIGKILL: cancel the stop, if it's
+ * still pending, or bring the task back into the runnable tree, if it's
+ * STOPPED. If the task is not stopped, there's nothing to do.
  */
 void task_continue(struct task *ti)
 {
     ulong var;
     disable_interrupts(&var);
     {
-        const int state = atomic_load(&ti->state);
+        ti->stop_pending = false;
 
-        if (state == TASK_STATE_SLEEPING)
-            ti->stop_pending = false;
-        else if (state == TASK_STATE_STOPPED)
+        if (atomic_load(&ti->state) == TASK_STATE_STOPPED)
             task_change_state_unsafe(ti, TASK_STATE_RUNNABLE);
     }
     enable_interrupts(&var);
@@ -934,16 +972,9 @@ bool task_runs_before_curr(struct task *ti)
 }
 
 /*
- * End the sleep of `ti`: make it RUNNABLE or, if a SIGSTOP-class signal came
- * while it was SLEEPING, STOPPED (see task_stop()). In that case the task
- * stays out of the runnable tree until SIGCONT, and the flag has done its job:
- * consume it, before the task leaves the SLEEPING state.
- *
- * Do nothing if `ti` is not SLEEPING. For a caller in task context that means
- * that the timer woke it up first: it might be STOPPED now, and only SIGCONT
- * or SIGKILL can make it RUNNABLE.
- *
- * If `ti` becomes RUNNABLE and has to run now, request a reschedule.
+ * End the sleep of `ti`: make it RUNNABLE. If it has to run now, request a
+ * reschedule. Do nothing if `ti` is not SLEEPING: for a caller in task context
+ * that means that the timer woke it up first.
  */
 void task_end_sleep(struct task *ti)
 {
@@ -953,15 +984,9 @@ void task_end_sleep(struct task *ti)
     disable_interrupts(&var);
     {
         if (atomic_load(&ti->state) == TASK_STATE_SLEEPING) {
-
-            if (UNLIKELY(ti->stop_pending)) {
-                ti->stop_pending = false;
-                task_change_state_unsafe(ti, TASK_STATE_STOPPED);
-            } else {
-                wake_vruntime_handoff(ti);
-                task_change_state_unsafe(ti, TASK_STATE_RUNNABLE);
-                runnable = true;
-            }
+            wake_vruntime_handoff(ti);
+            task_change_state_unsafe(ti, TASK_STATE_RUNNABLE);
+            runnable = true;
         }
     }
     enable_interrupts(&var);
@@ -973,28 +998,15 @@ void task_end_sleep(struct task *ti)
 /*
  * "Is this task semantically stopped from the user POV?"
  *
- * Returns true for either an explicitly STOPPED task or a task still SLEEPING
- * with a SIGSTOP pending (the actual SLEEPING -> STOPPED transition happens at
- * the next wake — see task_end_sleep()). Used by waitpid() and the debugpanel
- * task dump where the user-facing notion of "stopped" should include both
- * flavors.
- *
- * Interrupts are disabled because the timer IRQ could make that transition
- * between the two reads: the task would look like it's not stopped at all, and
- * its parent would go to sleep in waitpid() with nobody left to wake it up.
+ * Returns true for either an explicitly STOPPED task or a task that is going to
+ * stop as soon as it can, in the kernel or on its way out of it: see
+ * ti->stop_pending. Used by waitpid() and the debugpanel task dump where the
+ * user-facing notion of "stopped" should include both flavors. Only the task
+ * itself goes from one to the other, with interrupts disabled.
  */
 bool is_task_stopped(struct task *ti)
 {
-    bool stopped;
-    ulong var;
-
-    disable_interrupts(&var);
-    {
-        stopped = ti->stop_pending ||
-                  atomic_load(&ti->state) == TASK_STATE_STOPPED;
-    }
-    enable_interrupts(&var);
-    return stopped;
+    return ti->stop_pending || atomic_load(&ti->state) == TASK_STATE_STOPPED;
 }
 
 void add_task(struct task *ti)

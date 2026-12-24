@@ -27,11 +27,8 @@ enum task_state {
      * STOPPED is a real scheduler state: the task is not in the
      * runnable tree and won't be picked until SIGCONT brings it
      * back to RUNNABLE. See action_stop()/action_continue() in
-     * kernel/signal.c. A SIGSTOP delivered while the task is SLEEPING
-     * doesn't change state immediately — task_stop() sets
-     * ti->stop_pending and the wake-up, in task_end_sleep(), redirects
-     * the eventual SLEEPING -> RUNNABLE transition into SLEEPING ->
-     * STOPPED.
+     * kernel/signal.c. A task becomes STOPPED only where it owns no
+     * lock of the kernel: see `stop_pending` below.
      */
     TASK_STATE_STOPPED   = 5,
 };
@@ -112,18 +109,24 @@ struct task {
     bool is_main_thread;                      /* value of `tid == pi->pid` */
 
     /*
-     * "SIGSTOP pending on a sleeping task" — narrow stop-on-wake
-     * marker. task_stop() sets it only when state == SLEEPING;
-     * task_end_sleep(), called by every wake-up, reads it to route the
-     * SLEEPING -> RUNNABLE transition to SLEEPING -> STOPPED instead,
-     * and clears it; task_continue() cancels it. For RUNNING/RUNNABLE
-     * tasks the stop is applied directly, by changing their state to
-     * STOPPED.
+     * A stop signal came while the task was in the kernel: running, preempted
+     * or sleeping there. The task does not become STOPPED where it is, as it
+     * could own a lock, or be the next one to get it, and all the tasks that
+     * need that lock would wait for SIGCONT. It stops itself, in one of the
+     * two kinds of places where it owns none:
      *
-     * Invariant: stop_pending => state == SLEEPING, asserted at every
-     * change of the state. An interrupt can wake up the task, which
-     * changes both: code that tests one of the two and then uses or
-     * changes the other does it with interrupts disabled.
+     *  - just before it returns to user space: stop_curr_task();
+     *
+     *  - in a wait that a signal can end and that gives the task something
+     *    that others could take, like the data of a pipe or the input of a
+     *    terminal: stop_curr_task_in_wait(). A stopped task takes none of it.
+     *
+     * Until then the task goes on in the kernel, or sleeps there, and counts
+     * as stopped for everybody else: see is_task_stopped(). That is how the
+     * classic UNIX kernels do it: no system call is interrupted or restarted.
+     *
+     * Invariant: stop_pending => the task is in the kernel. Therefore, every
+     * way back to user space has to check it.
      */
     bool stop_pending;
 
@@ -240,6 +243,8 @@ void task_change_state(struct task *ti, enum task_state new_state);
 void task_change_state_unsafe(struct task *ti, enum task_state new_state);
 void task_change_state_idempotent(struct task *ti, enum task_state new_state);
 void task_stop(struct task *ti);
+void stop_curr_task(void);
+void stop_curr_task_in_wait(void);
 void task_continue(struct task *ti);
 bool task_runs_before_curr(struct task *ti);
 void task_end_sleep(struct task *ti);
