@@ -13,6 +13,7 @@
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/kmalloc_debug.h>
+#include <tilck/kernel/errno.h>
 #include <tilck/kernel/fs/flock.h>
 
 /* What the parent has: a new process that fails to be created leaves it */
@@ -233,6 +234,21 @@ static u32 new_thread_fail_each_alloc(void)
     return count;
 }
 
+static void new_thread_never_runs(void *unused)
+{
+    NOT_REACHED();
+}
+
+/* A kthread_create() that fails leaves the preemption as it was */
+static void new_thread_check_preemption(void)
+{
+    const int count = get_preempt_disable_count();
+
+    debug_kmalloc_inject_fail(0, 0 /* min_size */);
+    VERIFY(kthread_create(&new_thread_never_runs, 0, NULL) == -ENOMEM);
+    VERIFY(get_preempt_disable_count() == count);
+}
+
 /* The same for a kernel thread that is created with its I/O buffers */
 void selftest_new_thread_oom(void)
 {
@@ -249,6 +265,7 @@ void selftest_new_thread_oom(void)
     disable_interrupts(&var);
     {
         count = new_thread_fail_each_alloc();
+        new_thread_check_preemption();
     }
     enable_interrupts(&var);
     enable_preemption();

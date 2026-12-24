@@ -978,8 +978,8 @@ kthread_create2(kthread_func_ptr func, const char *name, int fl, void *arg)
      */
 
     add_task(ti);
-    enable_preemption();
 
 end:
+    enable_preemption();
     return ret; /* tid or error */
 }
