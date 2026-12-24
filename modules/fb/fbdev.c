@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/utils.h>
 
 #include <tilck/kernel/modules.h>
 #include <tilck/kernel/kmalloc.h>
@@ -129,6 +130,9 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 
     if (um->off != 0)
         return -EINVAL; /* not supported, at least for the moment */
+
+    if (um->len > pow2_round_up_at(fb_size, PAGE_SIZE))
+        return -EINVAL; /* past its end, the memory is not the framebuffer's */
 
     if (flags & VFS_MM_DONT_MMAP)
         goto register_mapping;

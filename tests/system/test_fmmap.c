@@ -959,3 +959,63 @@ int cmd_fmmap19(int argc, char **argv)
     close(fd);
     return failed;
 }
+
+/*
+ * A mapping of /dev/fb0 does not reach past the end of the framebuffer, where
+ * the memory is not of the device. EINVAL, as on Linux with a framebuffer that
+ * the driver maps as it is, like the one of vesafb. (There, a mapping at an
+ * offset that ends in the framebuffer works too: Tilck supports no offset.)
+ * Skipped without a framebuffer.
+ */
+int cmd_fmmap20(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    struct fb_fix_screeninfo fix;
+    bool failed = false;
+    int fd, rc, err;
+    size_t whole;
+    char *map;
+
+    if ((fd = open("/dev/fb0", O_RDWR)) < 0) {
+        printf("No /dev/fb0: skipping the test\n");
+        return 0;
+    }
+
+    rc = ioctl(fd, FBIOGET_FSCREENINFO, &fix);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    whole = (fix.smem_len + pg - 1) / pg * pg;
+    printf("Framebuffer: %u bytes\n", fix.smem_len);
+
+    const struct {
+        size_t len;
+        size_t off;
+        int err;
+    } cases[] = {
+        { whole,      0,          0      },
+        { whole + 1,  0,          EINVAL },
+        { whole + pg, 0,          EINVAL },
+        { 2 * whole,  0,          EINVAL },
+        { whole,      pg,         EINVAL },
+        { 2 * pg,     whole - pg, EINVAL },
+        { pg,         whole,      EINVAL },
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        map = mmap(NULL, cases[i].len, PROT_READ, MAP_SHARED, fd, cases[i].off);
+        err = map == MAP_FAILED ? errno : 0;
+
+        printf("    %8zu bytes at %8zu: %s, expected: %s\n",
+               cases[i].len, cases[i].off,
+               err ? strerror(err) : "mapped",
+               cases[i].err ? strerror(cases[i].err) : "mapped");
+
+        failed = failed || err != cases[i].err;
+
+        if (!err)
+            munmap(map, cases[i].len);
+    }
+
+    close(fd);
+    return failed;
+}
