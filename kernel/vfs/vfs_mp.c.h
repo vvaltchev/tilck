@@ -103,6 +103,7 @@ int mp_add(struct mnt_fs *target_fs, const char *target_path)
 
     if (mp_get_at_nolock(p.fs, p.fs_path.inode)) {
         vfs_release_inode_at(&p);
+        release_obj(p.fs);
         kmutex_unlock(&mp_mutex);
         return -EBUSY; /* the target path is already a mount-point */
     }
@@ -110,6 +111,7 @@ int mp_add(struct mnt_fs *target_fs, const char *target_path)
     for (i = 0; i < ARRAY_SIZE(mps2); i++) {
         if (mps2[i].target_fs == target_fs) {
             vfs_release_inode_at(&p);
+            release_obj(p.fs);
             kmutex_unlock(&mp_mutex);
             return -EPERM; /* mounting multiple times a FS is NOT permitted */
         }

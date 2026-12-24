@@ -275,6 +275,43 @@ TEST_F(vfs_ramfs, create_through_symlink_on_other_fs)
     ASSERT_EQ(vfs_unlink("/s"), 0);
 }
 
+/* A mount that fails, for any reason, does not keep the host fs retained */
+TEST_F(vfs_ramfs, failed_mount_releases_host_fs)
+{
+    struct mnt_fs *const fs1 = ramfs_create();
+    struct mnt_fs *const fs2 = ramfs_create();
+    struct mnt_fs *const fs3 = ramfs_create();
+    int root_refs, fs1_refs;
+    fs_handle h;
+
+    ASSERT_TRUE(fs1 && fs2 && fs3);
+    ASSERT_EQ(vfs_mkdir("/a", 0755), 0);
+    ASSERT_EQ(vfs_mkdir("/b", 0755), 0);
+    ASSERT_EQ(vfs_open("/f", &h, O_CREAT | O_RDWR, 0644), 0);
+    vfs_close(h);
+
+    ASSERT_EQ(mp_add(fs1, "/a"), 0);
+    root_refs = get_ref_count(mnt_fs);
+
+    ASSERT_EQ(mp_add(fs2, "/missing"), -ENOTDIR);
+    EXPECT_EQ(get_ref_count(mnt_fs), root_refs);
+
+    ASSERT_EQ(mp_add(fs2, "/f"), -ENOTDIR);
+    EXPECT_EQ(get_ref_count(mnt_fs), root_refs);
+
+    /* fs1 is mounted already */
+    ASSERT_EQ(mp_add(fs1, "/b"), -EPERM);
+    EXPECT_EQ(get_ref_count(mnt_fs), root_refs);
+
+    /* "/a" leads to the root of fs1: the first mount there makes it busy */
+    ASSERT_EQ(mp_add(fs2, "/a"), 0);
+    fs1_refs = get_ref_count(fs1);
+
+    ASSERT_EQ(mp_add(fs3, "/a"), -EBUSY);
+    EXPECT_EQ(get_ref_count(fs1), fs1_refs);
+    EXPECT_EQ(get_ref_count(mnt_fs), root_refs);
+}
+
 static size_t kernel_heaps_used_mem()
 {
     struct debug_kmalloc_heap_info hi;
