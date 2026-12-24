@@ -1495,3 +1495,88 @@ int cmd_opendir1(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
+
+#define OD2_DIR "/tmp/opendir2"
+
+/* open() of a directory that exists: the results are those of Linux */
+static const struct {
+
+    int flags;
+    int res;                /* 0 or the errno */
+
+} opendir2_cases[] = {
+
+    { O_RDONLY,                       0      },
+    { O_RDONLY | O_NOFOLLOW,          0      },
+    { O_RDONLY | O_TRUNC,             EISDIR },
+    { O_WRONLY,                       EISDIR },
+    { O_WRONLY | O_TRUNC,             EISDIR },
+    { O_RDWR,                         EISDIR },
+    { O_RDONLY | O_CREAT,             EISDIR },
+    { O_RDONLY | O_CREAT | O_TRUNC,   EISDIR },
+    { O_WRONLY | O_CREAT,             EISDIR },
+    { O_WRONLY | O_CREAT | O_TRUNC,   EISDIR },
+    { O_RDWR   | O_CREAT,             EISDIR },
+    { O_RDONLY | O_CREAT | O_EXCL,    EEXIST },
+    { O_WRONLY | O_CREAT | O_EXCL,    EEXIST },
+};
+
+/* Returns the number of the wrong results */
+static int
+opendir2_check(const char *path)
+{
+    int fd, res, failures = 0;
+
+    for (int i = 0; i < ARRAY_SIZE(opendir2_cases); i++) {
+
+        fd = open(path, opendir2_cases[i].flags, 0644);
+        res = fd < 0 ? errno : 0;
+
+        if (fd >= 0)
+            close(fd);
+
+        if (res == opendir2_cases[i].res)
+            continue;
+
+        printf("open(\"%s\", %#x): %d (%s), expected %d (%s)\n",
+               path, opendir2_cases[i].flags, res, strerror(res),
+               opendir2_cases[i].res, strerror(opendir2_cases[i].res));
+
+        failures++;
+    }
+
+    return failures;
+}
+
+/*
+ * A directory can be opened only for reading, and not with O_CREAT: on any file
+ * system, also a read-only one, and whatever its permission bits are.
+ */
+int cmd_opendir2(int argc, char **argv)
+{
+    int rc, failures = 0;
+
+    rc = mkdir(OD2_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    failures += opendir2_check(OD2_DIR);
+    failures += opendir2_check(OD2_DIR "/.");
+
+    rc = chmod(OD2_DIR, 0555);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    failures += opendir2_check(OD2_DIR);
+    failures += opendir2_check("/dev");
+    failures += opendir2_check("/dev/.");
+
+    if (running_on_tilck()) {
+        /* The FAT partition, which is read-only */
+        failures += opendir2_check("/initrd");
+        failures += opendir2_check("/initrd/etc");
+    }
+
+    rc = rmdir(OD2_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}

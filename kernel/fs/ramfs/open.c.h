@@ -73,9 +73,6 @@ static int ramfs_open_existing_checks(int fl, struct ramfs_inode *i)
     if ((fl & O_CREAT) && (fl & O_EXCL))
         return -EEXIST;
 
-    if ((fl & (O_WRONLY | O_RDWR)) && i->type == VFS_DIR)
-        return -EISDIR;
-
     /*
      * On some systems O_TRUNC | O_RDONLY has undefined behavior and on some
      * the file might actually be truncated. On Tilck, that is simply NOT

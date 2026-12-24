@@ -366,6 +366,16 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
             return -ENOTDIR;
     }
 
+    if (type == VFS_DIR) {
+
+        /* Whatever its fs is, open() does not create, write or truncate it */
+        if ((flags & O_CREAT) && (flags & O_EXCL))
+            return -EEXIST;
+
+        if (flags & (O_CREAT | O_WRONLY | O_RDWR | O_TRUNC))
+            return -EISDIR;
+    }
+
     /* A symlink that vfs_open() did not follow: see there */
     if (type == VFS_SYMLINK)
         return (flags & O_CREAT) && (flags & O_EXCL) ? -EEXIST : -ELOOP;
