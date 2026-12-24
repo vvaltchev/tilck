@@ -591,10 +591,37 @@ def generate_coverage_html():
 
     raw_print(f"[coverage] HTML report: {COVERAGE_HTML_DIR}/index.html")
 
+def find_tests_by_name(reg: str):
+
+    return [
+        x for tt in TEST_TYPES for x in tests_by_type[tt] if re.match(reg, x[0])
+    ]
+
+def exit_no_tests_matching(reg: str,
+                           max_timeout: int,
+                           found: List[Tuple[str, int]]):
+
+    if not found:
+        raw_print(f"ERROR: No tests matching the '{reg}' regex.")
+    else:
+        raw_print(
+            "ERROR: No tests matching "
+            f"the '{reg}' regex having timeout <= {max_timeout}"
+        )
+        raw_print(
+            f"Tests matching the regex with timeout > {max_timeout}:"
+        )
+        for x in found:
+            if x[1] != MANUAL_TEST_TIMEOUT:
+                raw_print(f"  {x[0].ljust(20)} [timeout: {x[1]}s]")
+            else:
+                raw_print(f"  {x[0].ljust(20)} [manual test]")
+
+    sys.exit(Fail.no_tests_matching.value)
+
 def run_all_tests(max_timeout: int,
                   show_output: bool,
                   reg: str,
-                  fail_on_zero: bool,
                   test_type: str,
                   allow_manual: bool):
 
@@ -609,33 +636,6 @@ def run_all_tests(max_timeout: int,
 
         if g_capture_unit_cov and tt == 'unit' and tests_to_run['unit'] > 0:
             capture_unit_coverage()
-
-    if fail_on_zero:
-        if sum(tests_to_run.values()) == 0:
-
-            found = []
-            for tt in TEST_TYPES:
-                for x in tests_by_type[tt]:
-                    if re.match(reg, x[0]):
-                        found.append(x)
-
-            if not found:
-                raw_print(f"ERROR: No tests matching the '{reg}' regex.")
-            else:
-                raw_print(
-                    "ERROR: No tests matching "
-                    f"the '{reg}' regex having timeout <= {max_timeout}"
-                )
-                raw_print(
-                    f"Tests matching the regex with timeout > {max_timeout}:"
-                )
-                for x in found:
-                    if x[1] != MANUAL_TEST_TIMEOUT:
-                        raw_print(f"  {x[0].ljust(20)} [timeout: {x[1]}s]")
-                    else:
-                        raw_print(f"  {x[0].ljust(20)} [manual test]")
-
-            sys.exit(Fail.no_tests_matching.value)
 
 def dump_test_stats():
 
@@ -858,6 +858,10 @@ def main():
     load_all_tests()
     args = parse_args()
 
+    # Before -c replaces the tests with packs of them, and the filter with '.*'
+    reg = args.filter
+    found = find_tests_by_name(reg)
+
     if args.compact_run:
         compact_pack_tests(args)
 
@@ -896,13 +900,15 @@ def main():
         run_all_tests(args.max_timeout,
                       args.show_output,
                       args.filter,
-                      not args.compact_run,
                       args.test_type,
                       args.allow_manual)
 
     except KeyboardInterrupt:
         msg_print("KeyboardInterrupt")
         sys.exit(Fail.user_interruption.value)
+
+    if get_sum(tests_to_run) == 0:
+        exit_no_tests_matching(reg, args.max_timeout, found)
 
     dump_test_stats()
 
