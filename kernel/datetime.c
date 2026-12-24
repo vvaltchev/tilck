@@ -513,7 +513,7 @@ int sys_clock_getres(clockid_t clk_id, struct k_timespec64 *user_res)
     if (!user_res)
         return -EINVAL;
 
-    if ((rc = do_clock_gettime(clk_id, &tp)))
+    if ((rc = do_clock_getres(clk_id, &tp)))
         return rc;
 
     if ((rc = copy_to_user(user_res, &tp, sizeof(tp))) < 0)

@@ -523,3 +523,58 @@ int cmd_getrusage(int argc, char **argv)
     printf("OK\n");
     return 0;
 }
+
+/*
+ * clock_getres() with 64-bit times. On a 32-bit system, the C library might
+ * use for its own clock_getres() the older system call, with 32-bit ones.
+ */
+static int clock_getres64(clockid_t clk, struct timespec *res)
+{
+#ifdef SYS_clock_getres_time64
+    return syscall(SYS_clock_getres_time64, clk, res);
+#else
+    return syscall(SYS_clock_getres, clk, res);
+#endif
+}
+
+/*
+ * The resolution of a clock: more than zero and less than a second, and the
+ * same with the two system calls. On Linux, it's 1 ns, or a tick of the timer
+ * for the coarse clocks.
+ */
+int cmd_clock_getres(int argc, char **argv)
+{
+    static const struct {
+        const char *name;
+        clockid_t clk;
+    } clocks[] = {
+        { "realtime",         CLOCK_REALTIME           },
+        { "realtime_coarse",  CLOCK_REALTIME_COARSE    },
+        { "monotonic",        CLOCK_MONOTONIC          },
+        { "monotonic_coarse", CLOCK_MONOTONIC_COARSE   },
+        { "monotonic_raw",    CLOCK_MONOTONIC_RAW      },
+        { "process_cputime",  CLOCK_PROCESS_CPUTIME_ID },
+        { "thread_cputime",   CLOCK_THREAD_CPUTIME_ID  },
+    };
+
+    struct timespec r1, r2;
+    bool failed = false;
+    int rc;
+
+    for (int i = 0; i < ARRAY_SIZE(clocks); i++) {
+
+        rc = clock_getres(clocks[i].clk, &r1);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        rc = clock_getres64(clocks[i].clk, &r2);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        printf("    %-16s: %lld.%09ld, %lld.%09ld\n", clocks[i].name,
+               (long long)r1.tv_sec, (long)r1.tv_nsec,
+               (long long)r2.tv_sec, (long)r2.tv_nsec);
+
+        if (r1.tv_sec || r2.tv_sec || !r1.tv_nsec || r1.tv_nsec != r2.tv_nsec)
+            failed = true;
+    }
+
+    return failed;
+}
