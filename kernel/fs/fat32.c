@@ -250,9 +250,6 @@ fat_seek(fs_handle handle, offt off, int whence)
 
         case SEEK_END:
 
-            if (off >= 0)
-                break;
-
             off = (offt) fh->e->DIR_FileSize + off;
 
             if (off < 0)

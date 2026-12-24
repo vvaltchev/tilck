@@ -470,3 +470,129 @@ int cmd_fsio7(int argc, char **argv)
     close(fd);
     return failed;
 }
+
+/* A regular file and what is in it, for the tests of lseek() */
+struct fsio_seek_file {
+    int fd;
+    off_t size;
+    char *data;
+};
+
+static void fsio_seek_file_init(struct fsio_seek_file *f, int fd)
+{
+    struct stat st;
+    off_t tot = 0;
+    int rc;
+
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    f->fd = fd;
+    f->size = st.st_size;
+    f->data = malloc(st.st_size);
+    DEVSHELL_CMD_ASSERT(f->data != NULL);
+
+    while (tot < f->size) {
+        rc = read(fd, f->data + tot, f->size - tot);
+        DEVSHELL_CMD_ASSERT(rc > 0);
+        tot += rc;
+    }
+}
+
+/*
+ * One lseek() from the position `start`. To a negative position, it fails with
+ * EINVAL and the position does not change; any other is fine, also past the end
+ * of the file. The next read() starts from the position. All as on Linux.
+ */
+static bool
+fsio_check_seek(struct fsio_seek_file *f, off_t start, off_t off, int whence)
+{
+    static const char *const names[] = {
+        [SEEK_SET] = "SEEK_SET",
+        [SEEK_CUR] = "SEEK_CUR",
+        [SEEK_END] = "SEEK_END",
+    };
+
+    const off_t bases[] = {
+        [SEEK_SET] = 0,
+        [SEEK_CUR] = start,
+        [SEEK_END] = f->size,
+    };
+
+    const off_t base = bases[whence];
+    const bool fails = base + off < 0;
+    const off_t exp_res = fails ? -1 : base + off;
+    const off_t exp_pos = fails ? start : base + off;
+    const int exp_err = fails ? EINVAL : 0;
+    const int exp_rc = exp_pos < f->size ? MIN(16, f->size - exp_pos) : 0;
+    char buf[16];
+    off_t res, pos;
+    int rc, err;
+
+    pos = lseek(f->fd, start, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(pos == start);
+
+    res = lseek(f->fd, off, whence);
+    err = res < 0 ? errno : 0;
+    pos = lseek(f->fd, 0, SEEK_CUR);
+    rc = read(f->fd, buf, sizeof(buf));
+
+    if (res == exp_res && err == exp_err && pos == exp_pos && rc == exp_rc)
+        if (!rc || !memcmp(buf, f->data + pos, rc))
+            return true;
+
+    printf("    from %lld, lseek(%lld, %s): %lld (%s), then position: %lld, "
+           "read(): %d\n", (long long)start, (long long)off, names[whence],
+           (long long)res, err ? strerror(err) : "ok", (long long)pos, rc);
+
+    printf("        expected: %lld (%s), then position: %lld, read(): %d\n",
+           (long long)exp_res, exp_err ? strerror(exp_err) : "ok",
+           (long long)exp_pos, exp_rc);
+
+    return false;
+}
+
+/* lseek() on the regular file `fd`, from several positions to several others */
+static bool fsio_check_seeks(int fd)
+{
+    static const int whences[] = { SEEK_SET, SEEK_CUR, SEEK_END };
+    struct fsio_seek_file f;
+    int n = 0, wrong = 0;
+
+    fsio_seek_file_init(&f, fd);
+
+    const off_t starts[] = { 0, 10, f.size - 10, f.size, f.size + 100 };
+    const off_t offs[] = {
+        -f.size - 101, -f.size, -10, -1, 0, 1, 10, f.size, f.size + 10
+    };
+
+    for (int w = 0; w < ARRAY_SIZE(whences); w++) {
+        for (int s = 0; s < ARRAY_SIZE(starts); s++) {
+            for (int o = 0; o < ARRAY_SIZE(offs); o++, n++) {
+                if (!fsio_check_seek(&f, starts[s], offs[o], whences[w]))
+                    wrong++;
+            }
+        }
+    }
+
+    printf("File of %lld bytes: %d seeks, %d wrong\n",
+           (long long)f.size, n, wrong);
+
+    free(f.data);
+    return !wrong;
+}
+
+/* lseek() on a file of a FAT file system. On Linux, on the program itself */
+int cmd_fsio8(int argc, char **argv)
+{
+    const char *const path =
+        running_on_tilck() ? DEVSHELL_PATH : "/proc/self/exe";
+
+    int fd = open(path, O_RDONLY);
+    bool ok;
+
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    ok = fsio_check_seeks(fd);
+    close(fd);
+    return !ok;
+}
