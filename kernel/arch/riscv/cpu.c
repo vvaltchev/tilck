@@ -36,11 +36,9 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
         !riscv_cpu_features.isa_exts.q)
         goto normal_illegal_fault;
 
-    arch_task_members_t *const arch_fields = get_task_arch_fields(curr);
-
 #if FORK_NO_COW
 
-    ASSERT(arch_fields->fpu_regs != NULL);
+    ASSERT(get_task_arch_fields(curr)->fpu_regs != NULL);
 
     /*
      * With the current implementation, even when the fpu_regs are
@@ -57,6 +55,8 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
      */
 
 #else
+
+    arch_task_members_t *const arch_fields = get_task_arch_fields(curr);
 
     /*
      * We can hit this fault at MOST once in the lifetime of a task. These
