@@ -57,6 +57,11 @@ AcpiOsExecute(
     return_ACPI_STATUS(AE_OK);
 }
 
+/*
+ * Waits for all the jobs that AcpiOsExecute() has enqueued for the events. The
+ * worker of the debugger has none of them: it exists only if the debugger does,
+ * and it runs the loop of its commands, which ends only with the debugger.
+ */
 void
 AcpiOsWaitEventsComplete(void)
 {
@@ -64,7 +69,6 @@ AcpiOsWaitEventsComplete(void)
 
     wth_wait_for_completion(wth_events);
     wth_wait_for_completion(wth_main);
-    wth_wait_for_completion(wth_debug);
 }
 
 static struct worker_thread *
