@@ -355,12 +355,13 @@ struct task *allocate_new_thread(struct process *pi, int tid, bool alloc_bufs)
     ASSERT(pi != NULL);
     process_task = get_process_task(pi);
 
-    ti = kzalloc_obj(struct task);
-    if (!ti || !(ti->pi = pi) || !do_common_task_allocs(ti, alloc_bufs)) {
+    if (!(ti = kzalloc_obj(struct task)))
+        return NULL;
 
-        if (ti) /* do_common_task_allocs() failed */
-            free_common_task_allocs(ti);
+    ti->pi = pi;
 
+    if (!do_common_task_allocs(ti, alloc_bufs)) {
+        /* It has already freed what it allocated */
         kfree_obj(ti, struct task);
         return NULL;
     }

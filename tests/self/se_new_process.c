@@ -199,3 +199,62 @@ void selftest_new_process_oom(void)
 }
 
 REGISTER_SELF_TEST(new_process_oom, se_short, &selftest_new_process_oom)
+
+/*
+ * Makes each allocation of allocate_new_thread() fail in turn, until it
+ * succeeds. Returns the number of times it failed.
+ */
+static u32 new_thread_fail_each_alloc(void)
+{
+    const size_t used_mem = debug_kmalloc_get_used_mem();
+    struct process *const pi = kernel_process->pi;
+    struct task *ti;
+    u32 count = 0;
+
+    while (true) {
+
+        debug_kmalloc_inject_fail(count, 0 /* min_size */);
+
+        if ((ti = allocate_new_thread(pi, create_new_kernel_tid(), true)))
+            break;
+
+        VERIFY(debug_kmalloc_get_used_mem() == used_mem);
+        count++;
+    }
+
+    /* The failure is still armed, for the first allocation from now on */
+    VERIFY(kmalloc(1) == NULL);
+
+    /* It never ran */
+    atomic_store(&ti->state, TASK_STATE_ZOMBIE);
+    free_common_task_allocs(ti);
+    free_task(ti);
+    VERIFY(debug_kmalloc_get_used_mem() == used_mem);
+    return count;
+}
+
+/* The same for a kernel thread that is created with its I/O buffers */
+void selftest_new_thread_oom(void)
+{
+    ulong var;
+    u32 count;
+
+    if (!DEBUG_CHECKS) {
+        printk("new_thread_oom: needs DEBUG_CHECKS=1 for kmalloc failures\n");
+        se_regular_end();
+        return;
+    }
+
+    disable_preemption();
+    disable_interrupts(&var);
+    {
+        count = new_thread_fail_each_alloc();
+    }
+    enable_interrupts(&var);
+    enable_preemption();
+
+    printk("allocate_new_thread(): %u failures\n", count);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(new_thread_oom, se_short, &selftest_new_thread_oom)
