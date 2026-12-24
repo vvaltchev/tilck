@@ -3,7 +3,8 @@
 #pragma once
 #include <tilck/common/basic_defs.h>
 
-/* The size pointer returns the actual allocated size */
 void *ioremap(ulong paddr, size_t size);
-void iounmap(void *vaddr);
+
+/* Undoes ioremap(): takes the address that it returned and the same size */
+void iounmap(void *vaddr, size_t size);
 

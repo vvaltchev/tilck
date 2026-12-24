@@ -62,19 +62,16 @@ void *ioremap(ulong paddr, size_t size)
     return vaddr + offset;
 }
 
-void iounmap(void *vaddr)
+void iounmap(void *vaddr, size_t size)
 {
-    size_t size = 0;
+    const ulong offset = (ulong)vaddr & OFFSET_IN_PAGE_MASK;
 
-    ASSERT(IS_PAGE_ALIGNED(vaddr));
-    disable_preemption();
-    {
-        per_heap_kfree(hi_vmem_heap, vaddr, &size, 0);
-    }
-    enable_preemption();
-    ASSERT(IS_PAGE_ALIGNED(size));
+    vaddr -= offset;
+    size = pow2_round_up_at(size + offset, PAGE_SIZE);
 
+    /* Once released, the range can be reserved and mapped by another task */
     unmap_kernel_pages(vaddr, size / PAGE_SIZE, false);
+    hi_vmem_release(vaddr, size);
 }
 
 void retain_pageframes_mapped_at(pdir_t *pdir, void *vaddrp, size_t len)
