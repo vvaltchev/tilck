@@ -875,6 +875,18 @@ run time; fbdoom itself.
     green (run 51534894567, 15 of 15 jobs). The i386 workflow was not run
     again: it passed on the same code (run 51531980020, 9 of 9), and the
     commit added since changes a value that only 64-bit builds use.
+- Q19 corrected on 2026-12-24 (review draft 33). The owner asked why the
+  stop could not be fixed without restarting system calls, as the classic
+  UNIX systems have stop signals and no restart. He is right, and the
+  architect's three options had missed that design: a task stops only on
+  its way back to user space or in place while it sleeps in an
+  interruptible wait, never while it runs in the kernel nor at the end
+  of a wait for a lock; no call is interrupted. It is Tilck's model with
+  three corrections, and it is the recommendation now. The architect had
+  also said that a stop returning `EINTR` would break `cat`: unchecked,
+  and wrong for busybox, whose reads retry on `EINTR`; the real objection
+  is that POSIX has `EINTR` only for a signal that is caught, so every
+  program would have to expect it where none does.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose

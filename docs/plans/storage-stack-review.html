@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 32 for discussion &middot; 2026-12-23 &middot; branch
+Draft 33 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -3947,15 +3947,39 @@ with two readers, the first one stopped, 20 rounds each:
     <td>nobody: the byte stays, the other reader stays blocked</td>
     <td>the stopped reader, 20 of 20</td></tr>
 </table></div>
-Options: the draft as it is (the locks are free, the terminal gets worse
-where two processes read it; Tilck's shell has no job control and Ctrl-Z is
-not supported, so that takes two readers today); the draft plus what Linux
-does, a stop that ends an interruptible wait and a system call that is
-restarted after <code>SIGCONT</code>, which needs a restart mechanism that
-Tilck does not have; or a count of the locks held per task, with the stop
-put off until it is zero (new state, and work in every lock primitive).
-Recommended: the second, designed as its own item, and until then the defect
-stays open; the first only if the blocked locks have to go now.</dd>
+Options:
+<ol>
+    <li><b>The draft as it is.</b> The locks are free, and the terminal gets
+        worse where two processes read it (Tilck's shell has no job control
+        and Ctrl-Z is not supported, so that takes two readers today).</li>
+    <li><b>What Linux does:</b> the stop ends an interruptible wait, the
+        call unwinds, the task stops at the boundary, and the call is
+        restarted after <code>SIGCONT</code>. It needs a restart mechanism
+        that Tilck does not have, for each architecture.</li>
+    <li><b>A count of the locks held per task,</b> with the stop put off
+        until it is zero: new state, and work in every lock primitive.</li>
+    <li><b>What the classic UNIX kernels do</b> (raised by the owner on
+        2026-12-24; described here from the design of 4.4BSD, not re-read):
+        a task stops in two places only, on its way back to user space and
+        in place while it sleeps in an <em>interruptible</em> wait. It never
+        stops while it runs in the kernel, nor at the end of a wait for a
+        lock. No call is interrupted, so there is no <code>EINTR</code> and
+        nothing to restart: after <code>SIGCONT</code> the task is asleep
+        again where it was. That is Tilck's model of today with three
+        corrections: a task that is runnable in the kernel stops at the
+        boundary instead of at once (the draft's part); the end of a wait
+        for a mutex or a semaphore does not stop it either; and a wake-up
+        that picks a waiter with a stop pending goes on to the next one,
+        instead of being lost on it.</li>
+</ol>
+Recommended, since 2026-12-24: the fourth. It has no new mechanism, it
+changes nothing that a program can see, and it gives the Linux column of
+the table above in both rows, as the stopped reader does not run and the
+wake-up goes to the other one. To check before it is written: which locks,
+if any, are held across an interruptible wait, as a task stopped there
+keeps them; and every place that wakes one waiter. The recommendation of
+the day before, the second option, was made without this one on the
+table.</dd>
 
 <dt><span class="id">Q14</span> Who destroys an inode whose last reference goes away? (<span class="id">D-21</span>)</dt>
 <dd>Today only the last <code>close()</code> does, after an unlocked check of
