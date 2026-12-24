@@ -280,13 +280,13 @@ static int tty_ioctl_TIOCSCTTY(struct tty *t, void *argp)
 /* get foreground process group */
 static int tty_ioctl_TIOCGPGRP(struct tty *t, int *user_pgrp)
 {
-    int rc;
+    int pgid;
     disable_preemption();
     {
-        rc = t->fg_pgid;
+        pgid = t->fg_pgid;
     }
     enable_preemption();
-    return rc;
+    return copy_to_user(user_pgrp, &pgid, sizeof(int));
 }
 
 /* set foregroup process group */
