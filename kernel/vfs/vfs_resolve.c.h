@@ -206,8 +206,11 @@ vfs_handle_cross_fs_dotdot(struct vfs_resolve_int_ctx *ctx,
     if (root_fsp.inode != np->fs_path.inode)
         return false; /* we can go further up: no need for special handling */
 
-    if (np->fs == mp_get_root())
-        return true; /* there's nowhere to go further */
+    if (np->fs == mp_get_root()) {
+        /* there's nowhere to go further: the ".." of the root is the root */
+        np->fs_path = root_fsp;
+        return true;
+    }
 
     /*
      * Here we've at the root of a FS mounted somewhere other than the absolute

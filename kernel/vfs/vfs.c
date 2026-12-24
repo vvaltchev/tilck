@@ -807,12 +807,19 @@ vfs_lookup_again(struct vfs_path *p)
 /* The error of an operation on two paths that resolved to different fs */
 typedef int (*vfs_func_xdev_err)(struct vfs_path *, struct vfs_path *);
 
+/*
+ * The error of an operation on two paths when the old one, resolved, names
+ * nothing. The new one is not resolved yet: it is given as it is.
+ */
+typedef int (*vfs_func_missing_err)(struct vfs_path *, const char *);
+
 static int
 vfs_rename_or_link(const char *oldpath,
                    const char *newpath,
                    int old_res,
                    func_2paths func,
-                   vfs_func_xdev_err xdev_err)
+                   vfs_func_xdev_err xdev_err,
+                   vfs_func_missing_err missing_err)
 {
     struct mnt_fs *fs;
     struct vfs_path oldp, newp;
@@ -830,10 +837,11 @@ vfs_rename_or_link(const char *oldpath,
 
     if (!oldp.fs_path.inode) {
 
-        /* The old path does not exist */
+        /* The old path does not exist: the operation tells with which error */
         vfs_smart_fs_unlock(fs, false);
+        rc = missing_err(&oldp, newpath);
         release_obj(fs);
-        return -ENOENT;
+        return rc;
     }
 
     /*
@@ -944,17 +952,29 @@ vfs_is_dot_or_dotdot(const struct vfs_path *p)
 
 /*
  * The file system holding the entry named by the last component of `p`: that
- * of `p`, unless `p` names a mount point, like "/dev", from the file system it
- * is mounted on. Then, vfs_resolve() goes into the file system mounted there,
- * whose root has no entry: the entry with that name is in the host one.
+ * of `p`, except in two cases. When `p` names a mount point, like "/dev", from
+ * the file system it is mounted on, vfs_resolve() goes into the file system
+ * mounted there, whose root has no entry: the entry with that name is in the
+ * host one. When `p` leaves a mounted file system, like "/dev/..", the ".." is
+ * that of its root, while vfs_resolve() goes on in the host, from the directory
+ * it is mounted on.
  */
 static struct mnt_fs *
 vfs_get_entry_fs(struct vfs_path *p)
 {
     struct mountpoint *mp;
-    struct mnt_fs *host_fs;
+    struct mnt_fs *host_fs, *mounted_fs;
 
-    if (p->fs == mp_get_root() || !vfs_is_fs_root(p) || vfs_is_dot_or_dotdot(p))
+    if (vfs_is_dot_or_dotdot(p)) {
+
+        if (!(mounted_fs = mp_get_retained_at(p->fs, p->fs_path.dir_inode)))
+            return p->fs;
+
+        release_obj(mounted_fs);
+        return mounted_fs;
+    }
+
+    if (p->fs == mp_get_root() || !vfs_is_fs_root(p))
         return p->fs;
 
     mp = mp_get_retained_mp_of(p->fs);
@@ -992,24 +1012,36 @@ vfs_rename_check_types(struct vfs_path *oldp, struct vfs_path *newp)
     return 0;
 }
 
+/* The first errors of rename(), in the order that Linux checks for them */
+static int
+vfs_rename_check_entries(struct vfs_path *oldp, struct vfs_path *newp)
+{
+    /* The fs of the entries: not always the ones that the two paths lead to */
+    if (vfs_get_entry_fs(oldp) != vfs_get_entry_fs(newp))
+        return -EXDEV;
+
+    /* Neither path can end with "." or ".." */
+    if (vfs_is_dot_or_dotdot(oldp) || vfs_is_dot_or_dotdot(newp))
+        return -EBUSY;
+
+    if (!oldp->fs_path.inode)
+        return -ENOENT;
+
+    return 0;
+}
+
 static int
 vfs_rename_impl(struct mnt_fs *fs,
                 struct vfs_path *oldp,
                 struct vfs_path *newp)
 {
-    const struct mnt_fs *const entry_fs = vfs_get_entry_fs(oldp);
     int rc;
 
-    /* Both paths lead to `fs`, but its mount point is an entry of the host */
-    if (vfs_get_entry_fs(newp) != entry_fs)
-        return -EXDEV;
-
-    /* As on Linux, neither path can end with "." or ".." */
-    if (vfs_is_dot_or_dotdot(oldp) || vfs_is_dot_or_dotdot(newp))
-        return -EBUSY;
+    if ((rc = vfs_rename_check_entries(oldp, newp)))
+        return rc;
 
     /* Two names of the mount point of `fs`: the same entry, nothing to do */
-    if (entry_fs != fs)
+    if (vfs_get_entry_fs(oldp) != fs)
         return 0;
 
     if (!fs->fsops->rename)
@@ -1053,13 +1085,34 @@ vfs_rename_xdev_err(struct vfs_path *oldp, struct vfs_path *newp)
 {
     int rc;
 
-    if (vfs_get_entry_fs(oldp) != vfs_get_entry_fs(newp))
-        return -EXDEV;
+    if ((rc = vfs_rename_check_entries(oldp, newp)))
+        return rc;
 
     if ((rc = vfs_rename_check_types(oldp, newp)))
         return rc;
 
     return -EBUSY;
+}
+
+/*
+ * As on Linux, a rename() with no old path fails with -ENOENT only if the new
+ * path can be resolved and the file systems of the two entries are the same.
+ */
+static int
+vfs_rename_missing_err(struct vfs_path *oldp, const char *newpath)
+{
+    struct vfs_path newp;
+    int rc;
+
+    if ((rc = vfs_resolve(newpath, &newp, false, VFS_RES_ENTRY)) < 0)
+        return rc;
+
+    rc = vfs_rename_check_entries(oldp, &newp);
+    ASSERT(rc != 0);
+
+    vfs_smart_fs_unlock(newp.fs, false);
+    release_obj(newp.fs);
+    return rc;
 }
 
 /*
@@ -1105,13 +1158,21 @@ vfs_link_xdev_err(struct vfs_path *oldp, struct vfs_path *newp)
     return rc ? rc : -EXDEV;
 }
 
+/* As on Linux, link() looks at the new path only once it has the old one */
+static int
+vfs_link_missing_err(struct vfs_path *oldp, const char *newpath)
+{
+    return -ENOENT;
+}
+
 int vfs_rename(const char *oldpath, const char *newpath)
 {
     return vfs_rename_or_link(oldpath,
                               newpath,
                               VFS_RES_ENTRY,
                               &vfs_rename_impl,
-                              &vfs_rename_xdev_err);
+                              &vfs_rename_xdev_err,
+                              &vfs_rename_missing_err);
 }
 
 int vfs_link(const char *oldpath, const char *newpath)
@@ -1120,7 +1181,8 @@ int vfs_link(const char *oldpath, const char *newpath)
                               newpath,
                               0,              /* a symlink, not its target */
                               &vfs_link_impl,
-                              &vfs_link_xdev_err);
+                              &vfs_link_xdev_err,
+                              &vfs_link_missing_err);
 }
 
 int vfs_fchmod(fs_handle h, mode_t mode)

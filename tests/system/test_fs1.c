@@ -1302,6 +1302,35 @@ static const struct {
     { "/tmp/rn9_d",  "/dev",            EBUSY,   EEXIST  },
     { "/tmp/rn9_d",  "/dev/rn9_x",      EXDEV,   EXDEV   },
     { "/tmp/rn9_d",  "/tmp/rn9_f",      ENOTDIR, EEXIST  },
+
+    /* The ".." of the root of a mounted fs is in that fs, not in the host */
+    { "/dev/..",     "/tmp/rn9_x",      EXDEV,   EPERM   },
+    { "/dev/../",    "/tmp/rn9_x",      EXDEV,   EPERM   },
+    { "/dev/..",     "/dev",            EXDEV,   EEXIST  },
+    { "/dev/..",     "/initrd/..",      EXDEV,   EEXIST  },
+    { "/dev/..",     "/dev/rn9_x",      EBUSY,   EXDEV   },
+    { "/dev/..",     "/dev/null",       EBUSY,   EEXIST  },
+    { "/dev/..",     "/dev/..",         EBUSY,   EEXIST  },
+    { "/dev/../..",  "/tmp/rn9_x",      EBUSY,   EPERM   },
+    { "/dev/../..",  "/dev/rn9_x",      EXDEV,   EXDEV   },
+    { "/dev/null",   "/dev/..",         EBUSY,   EEXIST  },
+    { "/tmp/rn9_f",  "/dev/..",         EXDEV,   EEXIST  },
+    { "/tmp/rn9_f",  "/dev/../..",      EBUSY,   EEXIST  },
+
+    /* No old path: for rename(), the errors of the new path come first */
+    { "/tmp/rn9_x",  "/tmp/rn9_y",      ENOENT,  ENOENT  },
+    { "/tmp/rn9_x",  "/tmp/rn9_f",      ENOENT,  ENOENT  },
+    { "/tmp/rn9_x",  "/tmp/rn9_f/y",    ENOTDIR, ENOENT  },
+    { "/tmp/rn9_x",  "/tmp/.",          EBUSY,   ENOENT  },
+    { "/tmp/rn9_x",  "/dev",            ENOENT,  ENOENT  },
+    { "/tmp/rn9_x",  "/dev/..",         EXDEV,   ENOENT  },
+    { "/tmp/rn9_x",  "/dev/rn9_x",      EXDEV,   ENOENT  },
+    { "/tmp/rn9_x",  "/dev/null",       EXDEV,   ENOENT  },
+    { "/tmp/rn9_x",  "/initrd/rn9_x",   EXDEV,   ENOENT  },
+    { "/dev/rn9_x",  "/dev/rn9_x",      ENOENT,  ENOENT  },
+    { "/dev/rn9_x",  "/dev/..",         EBUSY,   ENOENT  },
+    { "/dev/rn9_x",  "/dev",            EXDEV,   ENOENT  },
+    { "/dev/rn9_x",  "/tmp/rn9_x",      EXDEV,   ENOENT  },
 };
 
 static int
