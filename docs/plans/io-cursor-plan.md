@@ -870,6 +870,11 @@ run time; fbdoom itself.
     not after: the gap that let it through. Known and not changed: an
     x86_64 coverage build, which CI does not make, does not fit in its
     256 KB either.
+  - CI on the branch as pushed again (`cb8232f90`): x86_64 green (run
+    51534890635, its one job; the step that failed completes) and riscv64
+    green (run 51534894567, 15 of 15 jobs). The i386 workflow was not run
+    again: it passed on the same code (run 51531980020, 9 of 9), and the
+    commit added since changes a value that only 64-bit builds use.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
