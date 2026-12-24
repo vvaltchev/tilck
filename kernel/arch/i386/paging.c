@@ -48,6 +48,22 @@ static ALWAYS_INLINE void free_ptable(void *pt)
     pf_free(LIN_VA_TO_PA(pt), PF_PTABLE);
 }
 
+/*
+ * The ref-count of a page table of the user space is the number of the page
+ * directories that point at it. The ones of the kernel have no count: every
+ * page directory points at them, and they are never freed.
+ */
+static ALWAYS_INLINE void retain_user_ptable(page_table_t *pt)
+{
+    pf_ref_count_inc(LIN_VA_TO_PA(pt));
+}
+
+/* Returns the number of the page directories that still point at `pt` */
+static ALWAYS_INLINE u32 release_user_ptable(page_table_t *pt)
+{
+    return pf_ref_count_dec(LIN_VA_TO_PA(pt));
+}
+
 enum cow_result handle_potential_cow(void *context)
 {
     regs_t *r = context;
@@ -474,6 +490,9 @@ map_page_int(pdir_t *pdir, void *vaddrp, ulong paddr, ulong hw_flags)
         ASSERT(IS_PAGE_ALIGNED(pt));
         pf_set_kind(LIN_VA_TO_PA(pt), PF_PTABLE);
 
+        if (pd_index < BASE_VADDR_PD_IDX)
+            retain_user_ptable(pt);
+
         pdir->entries[pd_index].raw =
             PG_PRESENT_BIT          |
             PG_RW_BIT               |
@@ -731,6 +750,7 @@ pdir_t *pdir_clone(pdir_t *pdir)
 
         // copy the page table
         memcpy(new_pt, orig_pt, sizeof(page_table_t));
+        retain_user_ptable(new_pt);
     }
 
     return new_pdir;
@@ -783,6 +803,7 @@ pdir_deep_clone(pdir_t *pdir)
 
         ASSERT(IS_PAGE_ALIGNED(new_pt));
         pf_set_kind(LIN_VA_TO_PA(new_pt), PF_PTABLE);
+        retain_user_ptable(new_pt);
         bzero(new_pt, sizeof(page_table_t));
 
         new_pdir->entries[i].raw = pdir->entries[i].raw;
@@ -868,6 +889,10 @@ void pdir_destroy(pdir_t *pdir)
         }
 
         // We freed all the pages, now free the whole page-table.
+        DEBUG_ONLY_UNSAFE(const u32 users =)
+            release_user_ptable(pt);
+
+        ASSERT(users == 0);
         free_ptable(pt);
     }
 
