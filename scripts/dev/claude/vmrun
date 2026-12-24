@@ -16,6 +16,9 @@
 #   vmrun -n 20 cmd fsio8              20 runs: a flaky test, a race
 #   vmrun -b other_builds/x cmd fsio8  another build directory
 #
+# Without -b, the build directory is `build` in this script's own checkout,
+# wherever it is run from: a worktree's vmrun runs that worktree's kernel.
+#
 # Prints one line per run and exits with 0 only if every run ended with
 # status 0. The output of the VM is shown for a run that fails (-o: always).
 #
@@ -175,8 +178,9 @@ def parse_args():
                     "the kernel's command line."
     )
 
-    parser.add_argument('-b', '--build-dir', default='build',
-                        help="the build directory (default: build)")
+    parser.add_argument('-b', '--build-dir',
+                        help="the build directory (default: `build` in the "
+                             "checkout that this script is part of)")
     parser.add_argument('-n', '--count', type=int, default=1,
                         help="how many times to run it (default: 1)")
     parser.add_argument('-t', '--timeout', type=float, default=30,
@@ -204,10 +208,10 @@ def parse_args():
 def main():
 
     args = parse_args()
-    build_dir = args.build_dir
 
-    if not os.path.isabs(build_dir) and not os.path.isdir(build_dir):
-        build_dir = os.path.join(MAIN_DIR, build_dir)
+    # The default is never the current directory's `build`: from another
+    # checkout, that would be the kernel of another tree.
+    build_dir = args.build_dir or os.path.join(MAIN_DIR, 'build')
 
     script = os.path.join(build_dir, 'run_multiboot_qemu')
     arch = cmake_var(build_dir, 'ARCH')
