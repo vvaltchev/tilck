@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/modules_config.h>
+
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -220,6 +222,22 @@ execve1_running_elf(void)
     execve1_check_not_busy(path);
 }
 
+/* The program does a fork() and a vfork() that fail (see fork2), and exits */
+static void
+execve1_failed_forks(void)
+{
+    static const char path[] = EX_DIR "/elf_fork";
+    char *argv[] = { "devshell", "-c", "fork2", "fail", NULL };
+    int pid;
+
+    printf("A program that fails to create a process\n");
+    execve1_make_elf(path);
+    pid = execve1_run(path, argv, 0);
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    execve1_wait(pid, 0);
+    execve1_check_not_busy(path);
+}
+
 int cmd_execve1(int argc, char **argv)
 {
     char c;
@@ -234,8 +252,13 @@ int cmd_execve1(int argc, char **argv)
     execve1_script();
     execve1_text();
 
-    if (running_on_tilck())
+    if (running_on_tilck()) {
+
         execve1_too_many_args();
+
+        if (MOD_systests)
+            execve1_failed_forks();
+    }
 
     execve1_running_elf();
 

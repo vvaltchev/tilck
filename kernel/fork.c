@@ -9,6 +9,7 @@
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/process_mm.h>
+#include <tilck/kernel/fs/flock.h>
 #include <tilck/kernel/test/fork.h>
 
 STATIC int fork_dup_all_handles(struct process *pi)
@@ -31,8 +32,10 @@ STATIC int fork_dup_all_handles(struct process *pi)
 
             enable_preemption();
             {
-                for (u32 j = 0; j < i; j++)
-                    vfs_close(pi->handles[j]);
+                for (u32 j = 0; j < i; j++) {
+                    if (pi->handles[j])
+                        vfs_close(pi->handles[j]);
+                }
             }
             disable_preemption();
             return -ENOMEM;
@@ -96,9 +99,6 @@ int do_fork(regs_t *user_regs, bool vfork)
 
         if (!(child = allocate_new_process(curr, pid, new_pdir)))
             goto oom_case;
-
-        /* Set new_pdir in order to avoid its double-destruction */
-        new_pdir = NULL;
     }
 
     /* Child's kernel stack must be set */
@@ -178,14 +178,26 @@ oom_case:
 
     rc = -ENOMEM;
 
-    if (new_pdir)
-        pdir_destroy(new_pdir);
-
     if (child) {
+
+        /*
+         * The new process never ran: undo what allocate_new_process() did. A
+         * vforked process only borrows the mappings info and the lock on the
+         * executable of its parent.
+         */
+        if (vfork)
+            vforked_child_transfer_dispose_mi(child->pi);
+        else if (child->pi->elf)
+            release_subsys_flock(child->pi->elf);
+
         atomic_store(&child->state, TASK_STATE_ZOMBIE);
         free_common_task_allocs(child);
         free_task(child);
     }
+
+    /* NULL for a vfork(): freeing the process does not destroy its pdir */
+    if (new_pdir)
+        pdir_destroy(new_pdir);
 
 out:
     enable_preemption();

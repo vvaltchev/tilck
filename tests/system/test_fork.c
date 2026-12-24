@@ -16,6 +16,9 @@
 
 #include "devshell.h"
 #include "sysenter.h"
+#include "test_common.h"
+
+static const char fork2_file[] = "/tmp/fork2_file";
 
 static int sysenter_fork(void)
 {
@@ -246,6 +249,157 @@ int cmd_fork1(int argc, char **argv)
         perror("munmap failed in the parent");
 
     printf(STR_PARENT "clean exit\n");
+    return 0;
+}
+
+/* A fork() or a vfork() by a process with a handle that cannot be duplicated */
+static void fork2_fail(bool use_vfork)
+{
+    int pid;
+
+    if (!(pid = use_vfork ? vfork() : fork()))
+        _exit(1);
+
+    DEVSHELL_CMD_ASSERT(pid == -1 && errno == ENOMEM);
+}
+
+static int fork2_open(const char *path)
+{
+    const int fd = open(path, O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    return fd;
+}
+
+static void fork2_write_byte(char *map, int fd, off_t off, char c)
+{
+    char got;
+    int rc;
+
+    *(volatile char *)(map + off) = c;
+    rc = pread(fd, &got, 1, off);
+    DEVSHELL_CMD_ASSERT(rc == 1 && got == c);
+}
+
+/*
+ * The parent of a process that failed to be created still has its mapping of
+ * a file of two holes, and a fork() still works, once it can.
+ */
+static void fork2_child(void *use_vfork)
+{
+    const size_t pg = getpagesize();
+    int fd, gap_fd, nodup_fd, rc, pid, wstatus;
+    char *map;
+
+    fd = fork2_open(fork2_file);
+    map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    /* An empty slot between the handles that will be duplicated */
+    gap_fd = dup(fd);
+    nodup_fd = fork2_open("/dev/test_nodup");
+    close(gap_fd);
+    DEVSHELL_CMD_ASSERT(fd < gap_fd && gap_fd < nodup_fd);
+
+    fork2_fail(use_vfork != NULL);
+    fork2_write_byte(map, fd, 0, 'p');
+
+    close(nodup_fd);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        fork2_write_byte(map, fd, pg, 'q');
+        exit(0);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+
+    /* Exit with the mapping in place: that must find its handle too */
+}
+
+static bool fork2_get_used_mem(long *val)
+{
+    sysenter_call2(TILCK_CMD_SYSCALL,
+                   TILCK_CMD_CALL_FUNC_0,
+                   "update_test_kmalloc_used_mem");
+
+    return !sysenter_call3(TILCK_CMD_SYSCALL,
+                           TILCK_CMD_GET_VAR_LONG,
+                           "test_kmalloc_used_mem",
+                           val);
+}
+
+/*
+ * What a failed fork() allocated is freed. The kernel can allocate something
+ * else meanwhile: less than a page for each failure is not the page directory
+ * of a process, nor its kernel stack.
+ */
+static void fork2_check_mem(bool use_vfork)
+{
+    const int iters = 20;
+    long before, after;
+    int nodup_fd;
+
+    nodup_fd = fork2_open("/dev/test_nodup");
+    fork2_fail(use_vfork);
+
+    if (fork2_get_used_mem(&before)) {
+
+        for (int i = 0; i < iters; i++)
+            fork2_fail(use_vfork);
+
+        fork2_get_used_mem(&after);
+        printf("Memory used by %d failures: %ld\n", iters, after - before);
+        DEVSHELL_CMD_ASSERT(after - before < iters * getpagesize());
+
+    } else {
+
+        printf("No kernel symbols: the memory in use is not checked\n");
+    }
+
+    close(nodup_fd);
+}
+
+/*
+ * A fork() or a vfork() that fails while it duplicates the handles, when the
+ * new process already exists, leaves the parent as it was, and no memory in
+ * use. With the argument "fail", just does it (see execve1).
+ */
+int cmd_fork2(int argc, char **argv)
+{
+    int fd, rc;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    if (argc > 0 && !strcmp(argv[0], "fail")) {
+        fork2_open("/dev/test_nodup");
+        fork2_fail(false);
+        fork2_fail(true);
+        return 0;
+    }
+
+    for (int use_vfork = 0; use_vfork < 2; use_vfork++) {
+
+        printf("%s\n", use_vfork ? "vfork()" : "fork()");
+        fd = open(fork2_file, O_CREAT | O_EXCL | O_RDWR, 0644);
+        DEVSHELL_CMD_ASSERT(fd > 0);
+        rc = ftruncate(fd, 2 * getpagesize());
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        rc = test_sig(fork2_child, use_vfork ? &fd : NULL, 0, 0, 0);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        fork2_check_mem(use_vfork);
+
+        close(fd);
+        rc = unlink(fork2_file);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+
     return 0;
 }
 

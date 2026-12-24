@@ -20,6 +20,7 @@ CMD_ENTRY(test_hang,    TT_SHORT, false)
 
 CMD_ENTRY(fork0,        TT_MED,    true)
 CMD_ENTRY(fork1,        TT_SHORT,  true)
+CMD_ENTRY(fork2,        TT_SHORT,  MOD_systests)
 CMD_ENTRY(sysenter,     TT_SHORT,  true)
 CMD_ENTRY(fork_se,      TT_MED,    true)
 CMD_ENTRY(bad_read,     TT_SHORT,  true)
