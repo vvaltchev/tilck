@@ -19,6 +19,8 @@
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/tty.h>
 
+#include <tilck/mods/fb_console.h>
+
 char zero_page[PAGE_SIZE] ALIGNED_AT(PAGE_SIZE);
 
 #if KRN_SYMBOLS
@@ -95,9 +97,7 @@ show_system_info(void)
 static void
 fb_show_no_keyboard_banner(void)
 {
-    extern ulong fb_vaddr;
-
-    if (!fb_vaddr)
+    if (!is_console_on_framebuffer())
         return;
 
     char *banner[] =

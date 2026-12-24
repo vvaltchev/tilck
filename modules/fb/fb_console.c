@@ -566,6 +566,11 @@ static void fb_create_cursor_blinking_thread(void)
     enable_preemption();
 }
 
+bool is_console_on_framebuffer(void)
+{
+    return fb_term_rows > 0; /* set by init_fb_console() */
+}
+
 void init_fb_console(void)
 {
     ASSERT(use_framebuffer());

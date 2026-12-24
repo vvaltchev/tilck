@@ -220,6 +220,13 @@ static void init_fbdev(void)
     if (!use_framebuffer())
         return;
 
+    /*
+     * fb_read() and fb_write() need the framebuffer in the kernel space. The
+     * console has mapped it there already, unless it's not on the framebuffer.
+     */
+    if (!fb_vaddr)
+        fb_map_in_kernel_space();
+
     di = kalloc_obj(struct driver_info);
 
     if (!di)
