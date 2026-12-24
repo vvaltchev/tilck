@@ -596,3 +596,22 @@ int cmd_fsio8(int argc, char **argv)
     close(fd);
     return !ok;
 }
+
+/* The same on a file of ramfs, of two pages */
+int cmd_fsio9(int argc, char **argv)
+{
+    char buf[5000];
+    int fd, rc;
+    bool ok;
+
+    fsio_fill(buf, sizeof(buf), 'a');
+    fd = fsio_open();
+    rc = write(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+
+    rc = lseek(fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    ok = fsio_check_seeks(fd);
+    fsio_close(fd);
+    return !ok;
+}

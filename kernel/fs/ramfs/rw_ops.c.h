@@ -31,6 +31,7 @@ static offt
 ramfs_seek_nolock(struct ramfs_handle *rh, offt off, int whence)
 {
     struct ramfs_inode *i = rh->inode;
+    offt new_pos;
 
     if (i->type == VFS_DIR) {
 
@@ -50,27 +51,26 @@ ramfs_seek_nolock(struct ramfs_handle *rh, offt off, int whence)
     switch (whence) {
 
         case SEEK_SET:
-            rh->h_fpos = off;
+            new_pos = off;
             break;
 
         case SEEK_CUR:
-            rh->h_fpos += off;
+            new_pos = rh->h_fpos + off;
             break;
 
         case SEEK_END:
-            rh->h_fpos = (offt)i->fsize + off;
+            new_pos = (offt)i->fsize + off;
             break;
 
         default:
             return -EINVAL;
     }
 
-    if (rh->h_fpos < 0) {
-        rh->h_fpos = 0;
+    if (new_pos < 0)
         return -EINVAL;
-    }
 
-    return rh->h_fpos;
+    rh->h_fpos = new_pos;
+    return new_pos;
 }
 
 static offt ramfs_seek(fs_handle h, offt off, int whence)
