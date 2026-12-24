@@ -152,13 +152,17 @@ static int ramfs_symlink(const char *target, struct vfs_path *lp)
 {
     struct ramfs_inode *n;
     struct ramfs_data *d = lp->fs->device_data;
+    int rc;
 
     n = ramfs_create_inode_symlink(d, lp->fs_path.dir_inode, target);
 
     if (!n)
         return -ENOSPC;
 
-    return ramfs_dir_add_entry_at(lp, n);
+    if ((rc = ramfs_dir_add_entry_at(lp, n)))
+        ramfs_destroy_inode(d, n);
+
+    return rc;
 }
 
 /* NOTE: `buf` is guaranteed to have room for at least MAX_PATH chars */

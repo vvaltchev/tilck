@@ -309,6 +309,43 @@ TEST_F(vfs_ramfs, hard_links_to_symlink_leak_nothing)
     ASSERT_EQ(kernel_heaps_used_mem(), used_mem);
 }
 
+/* A symlink() that fails, for any reason, leaves nothing allocated */
+TEST_F(vfs_ramfs, failed_symlink_leaks_nothing)
+{
+    const string target(200, 'x');
+    const string too_long_name = "/" + string(250, 'n');
+    const size_t used_mem = debug_kmalloc_get_used_mem();
+    int rc, failures = 0;
+
+    rc = vfs_symlink(target.c_str(), too_long_name.c_str());
+    EXPECT_EQ(rc, -ENAMETOOLONG);
+    EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+
+    if (!DEBUG_CHECKS)
+        return; /* the allocations cannot be made to fail */
+
+    /* Each allocation of symlink() fails in turn, until it succeeds */
+    while (true) {
+
+        debug_kmalloc_inject_fail(failures, 0 /* min_size */);
+
+        if (!(rc = vfs_symlink(target.c_str(), "/s")))
+            break;
+
+        EXPECT_EQ(rc, -ENOSPC);
+        EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+        failures++;
+    }
+
+    /* The failure is still armed, for the first allocation from now on */
+    ASSERT_TRUE(kmalloc(1) == nullptr);
+
+    /* The inode, its target and the entry */
+    ASSERT_EQ(failures, 3);
+    ASSERT_EQ(vfs_unlink("/s"), 0);
+    ASSERT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+}
+
 void vfs_ramfs::test_pread_pwrite_seek(bool fseek)
 {
     const off_t data_size = 2 * MB;
