@@ -91,12 +91,34 @@ Decisions that every area below is designed under.
 
 ### Architectures
 
-- Today: i386 (the primary one), riscv64, x86_64.
-- Direction: aarch64 as a first-class target (`CLAUDE.md`, "Portability");
-  the ARM family, and possibly CPUs without an MMU (`README.md`). A
+- Today: i386 (the best supported one), riscv64, x86_64 (builds; it does
+  not run user programs yet).
+- The tiers, as the owner set them on 2026-12-24. First tier: aarch64
+  (first of all, though the port does not exist yet) and x86_64. Second
+  tier, for now: riscv64 and i386. i386 came first for the owner's personal
+  reasons, and is the best supported today; the order above is where the
+  project is going, as Tilck is for embedded systems, where ARM is the most
+  widespread. 32-bit ARM comes after aarch64.
+- What it means for a design: it has to fit aarch64 and x86_64 first. An
+  optimization may be done on x86 only and left as a TODO for riscv64 (the
+  fork() that shares the page tables is the first case).
+- Direction beyond that: possibly CPUs without an MMU (`README.md`). A
   milestone named there: networking and storage on one specific board, such
   as a Raspberry Pi 3 or 4, after the port to ARM64.
 - Details: no plan file yet.
+
+### Booting
+
+- Today: Tilck's own BIOS and UEFI loaders on x86, U-Boot on riscv64; the
+  kernel is entered by multiboot 1 on x86 and by the Linux `Image`
+  convention on riscv64, and its internal boot-info format is the multiboot
+  info. QEMU's `-kernel` works on i386 only.
+- Direction: `-kernel` and `-append` on every architecture, and test runners
+  with two boot modes (decided on 2026-12-24, not started). Not decided: a
+  boot-info structure owned by the kernel, the Linux x86 protocol, Tilck as
+  an EFI application.
+- Details: `direct-boot.md` (the plan), `boot-protocols-study.md` and
+  `boot-protocols.html` (the study behind it).
 
 ### Networking
 

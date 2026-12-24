@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boot protocols for Tilck</title>
+<style>
+:root {
+    --bg: #fbfaf7; --fg: #1d1f21; --muted: #5f6368; --rule: #dcd8cf;
+    --panel: #f2efe8; --code-bg: #efece4; --accent: #a5491f;
+    --link: #1f5fa5; --ok: #2e6b3a; --warn: #9a6a00; --bad: #a12b2b;
+    --ok-bg: #dff1e2; --warn-bg: #f7ecc9; --bad-bg: #fae3e1;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #17181a; --fg: #e3e1dc; --muted: #9a9ca0; --rule: #34363a;
+        --panel: #202225; --code-bg: #23262a; --accent: #e08a5b;
+        --link: #7fb2ea; --ok: #7fc48d; --warn: #d9b35a; --bad: #e58080;
+        --ok-bg: #1c3523; --warn-bg: #3a3112; --bad-bg: #43201f;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+       font: 16px/1.6 var(--sans); }
+main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem 6rem; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; letter-spacing: -.01em; }
+h2 { font-size: 1.45rem; margin: 3.5rem 0 1rem; padding-top: 1rem;
+     border-top: 2px solid var(--rule); }
+h3 { font-size: 1.12rem; margin: 2.2rem 0 .6rem; }
+h4 { font-size: 1rem; margin: 1.5rem 0 .4rem; }
+p, ul, ol, dl, table, pre, .note, .short, .decided, .tbl, svg.dia { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.4rem; }
+li { margin-bottom: .3rem; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre { font-family: var(--mono); font-size: .86em;
+            font-variant-ligatures: none; }
+code { background: var(--code-bg); padding: .08em .32em; border-radius: 3px; }
+pre { background: var(--code-bg); padding: .85rem 1rem; border-radius: 5px;
+      overflow-x: auto; line-height: 1.45; }
+pre code { background: none; padding: 0; font-size: 1em; }
+.lede { font-size: 1.08rem; color: var(--muted); margin-bottom: 1.5rem; }
+.meta { color: var(--muted); font-size: .9rem; margin-bottom: 2rem; }
+.note { background: var(--panel); border-left: 3px solid var(--accent);
+        padding: .8rem 1rem; border-radius: 0 5px 5px 0; }
+.note > :last-child, .short > :last-child { margin-bottom: 0; }
+.short { background: var(--panel); border-radius: 6px; padding: .8rem 1rem; }
+.short p { margin-bottom: .6rem; }
+.tbl { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 0; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .65rem;
+         border-bottom: 1px solid var(--rule); }
+th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+     color: var(--muted); border-bottom: 2px solid var(--rule); }
+.pill { display: inline-block; font-size: .72rem; font-weight: 600;
+        letter-spacing: .03em; padding: .05rem .45rem; border-radius: 999px;
+        border: 1px solid currentColor; white-space: nowrap;
+        vertical-align: middle; }
+.pill.today { color: var(--muted); }
+.pill.prop { color: var(--warn); }
+.pill.later { color: var(--link); }
+.pill.run { color: var(--ok); }
+.pill.dec { color: var(--bg); background: var(--ok); border-color: var(--ok); }
+.decided { border-left: 3px solid var(--ok); background: var(--panel);
+           padding: .8rem 1rem; border-radius: 0 5px 5px 0; }
+.decided > :last-child { margin-bottom: 0; }
+.decided p { margin-bottom: .6rem; }
+dl.terms dt { font-weight: 600; margin-top: .7rem; }
+dl.terms dd { margin: .2rem 0 0 0; }
+details.more { border-left: 3px solid var(--rule); padding: 0 0 0 1rem;
+               margin: 0 0 1rem; }
+details.more > summary { cursor: pointer; color: var(--link);
+                         font-size: .9rem; padding: .15rem 0; }
+details.more[open] > summary { margin-bottom: .7rem; }
+details.more > :last-child { margin-bottom: 0; }
+nav.toc { font-size: .93rem; column-count: 2; column-gap: 2rem;
+          margin-bottom: 1.5rem; }
+nav.toc a { display: block; padding: .1rem 0; }
+/* matrix */
+table.mx { font-size: .8rem; }
+table.mx th { text-transform: none; letter-spacing: 0; font-size: .74rem;
+              vertical-align: bottom; white-space: normal; }
+table.mx td, table.mx th { padding: .35rem .4rem; }
+table.mx td.c { text-align: center; font-weight: 600; cursor: default;
+                white-space: nowrap; }
+td.y { background: var(--ok-bg); color: var(--ok); }
+td.n { color: var(--muted); }
+td.p { background: var(--warn-bg); color: var(--warn); }
+td.na { color: var(--rule); }
+table.mx td.y, table.mx td.p { border-left: 2px solid var(--bg);
+                               border-right: 2px solid var(--bg); }
+td.p[title], td.y[title] { cursor: help; }
+sup { font-size: .7em; }
+ol.fn { font-size: .88rem; color: var(--muted); }
+ol.fn li { margin-bottom: .2rem; }
+/* diagrams */
+svg.dia { display: block; width: 100%; height: auto; max-width: 880px; }
+svg.dia text { font-family: var(--sans); fill: var(--fg); }
+svg.dia .hd { font-size: 11px; fill: var(--muted); font-weight: 600;
+              letter-spacing: .04em; text-transform: uppercase; }
+svg.dia .lb { font-size: 12.5px; }
+svg.dia .lb.sm { font-size: 10.5px; }
+svg.dia .sb { font-size: 10.5px; fill: var(--muted); }
+svg.dia .bx { fill: var(--panel); stroke: var(--rule); stroke-width: 1.2; }
+svg.dia .bx.k { stroke: var(--accent); }
+svg.dia .bx.new { stroke: var(--ok); stroke-width: 2; fill: var(--ok-bg); }
+svg.dia .bx.bad { stroke: var(--bad); stroke-dasharray: 5 3;
+                  fill: var(--bad-bg); }
+svg.dia .ar { stroke: var(--muted); stroke-width: 1.3; fill: none; }
+svg.dia .ar.new { stroke: var(--ok); }
+svg.dia .ar.k { stroke: var(--accent); }
+svg.dia .ah { fill: var(--muted); }
+svg.dia .ah.new { fill: var(--ok); }
+svg.dia .ah.k { fill: var(--accent); }
+svg.dia .dot { fill: var(--accent); }
+svg.dia .bg { fill: var(--bg); }
+.legend { font-size: .85rem; color: var(--muted); }
+.legend span { display: inline-block; margin-right: 1.2rem; }
+.sw { display: inline-block; width: .9em; height: .9em; border-radius: 2px;
+      vertical-align: -1px; margin-right: .3em; border: 1px solid var(--rule); }
+.sw.y { background: var(--ok-bg); border-color: var(--ok); }
+.sw.p { background: var(--warn-bg); border-color: var(--warn); }
+.sw.b { background: var(--bad-bg); border-color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Boot protocols for Tilck</h1>
+<p class="lede">What Tilck speaks today, what QEMU, GRUB, Limine, U-Boot and
+UEFI firmware can load, and the smallest design that gives
+<code>-kernel</code> and <code>-append</code> on i386, x86_64 and
+riscv64.</p>
+<p class="meta">Study of 2026-12-24, branch <code>exp-work</code>. The full
+record, with sources and file:line references, is
+<a href="boot-protocols-study.md"><code>boot-protocols-study.md</code></a>;
+the plan is <a href="direct-boot.md"><code>direct-boot.md</code></a>. Tags:
+<span class="pill today">today</span> what the tree does now,
+<span class="pill dec">decided 2026-12-24</span> settled by the owner,
+<span class="pill later">later</span> not decided, a separate stage,
+<span class="pill run">run</span> checked by an experiment on this machine.</p>
+
+<nav class="toc">
+<a href="#short">1. The short version</a>
+<a href="#today">2. How Tilck boots today</a>
+<a href="#protocols">3. The protocols, one by one</a>
+<a href="#matrix">4. Who can load what</a>
+<a href="#gives">5. What each protocol hands to the kernel</a>
+<a href="#fb">6. The framebuffer</a>
+<a href="#options">7. The options, and the one chosen</a>
+<a href="#questions">8. What was decided, and what is still open</a>
+<a href="#checked">9. What was checked, and how</a>
+</nav>
+
+<h2 id="short">1. The short version</h2>
+
+<div class="decided">
+<p><span class="pill dec">decided 2026-12-24</span> <b>The goal is
+<code>-kernel</code> and <code>-append</code> on i386, x86_64 and
+riscv64</b>, with the protocols Tilck already speaks: Option A of
+<a href="#options">section 7</a>. Multiboot 1 stays on x86. No
+Linux-protocol image on x86, and no framebuffer in direct boot there: VGA
+text mode on i386, the serial console elsewhere.</p>
+<p>The plan is <a href="direct-boot.md"><code>direct-boot.md</code></a>. It
+is not started.</p>
+</div>
+
+<div class="short">
+<p><b>The goal needs no new boot protocol on x86.</b> Booting with
+<code>-kernel</code> and passing options with <code>-append</code> works on
+all three architectures with what the kernel already speaks.</p>
+<p><b>riscv64 already implements the Linux boot protocol</b> at its entry
+point. Only the file is the wrong shape: QEMU wants a flat image that begins
+with the header. With such a file, made from the existing ELF by a script,
+today's kernel boots, runs a command and powers off in 0.37 s under emulation.
+Through U-Boot the same boot takes 2.4 s.
+<span class="pill run">run</span></p>
+<p><b>x86_64 is refused by QEMU for a narrow reason</b>: its multiboot loader
+does not take an ELF64 by its ELF headers. With the address fields of the
+multiboot header filled in, QEMU loads the same file and the kernel reaches
+long mode. <span class="pill run">run</span></p>
+<p><b>The Linux protocol on x86 would add one thing</b>: a framebuffer when
+booting with <code>-kernel</code> on a BIOS machine. It costs a second image
+format, real-mode code inside the image, and about ten times the work. It is
+a separate decision.</p>
+</div>
+
+<p>Two things in the original idea turn out differently:</p>
+<ul>
+<li><b>"Multiboot 1 doesn't work for x86-64."</b> It does, for a kernel that
+is entered in 32-bit mode, and Tilck's x86_64 kernel is such a kernel. GRUB
+and Limine load it; QEMU does once the header has the address fields.</li>
+<li><b>"Everyone supports the Linux boot protocol."</b> True on x86. But
+"the Linux boot protocol" is three unrelated contracts: the setup header and
+"zero page" on x86, a flat image with a device tree on riscv64 and arm64, and
+a PE application under UEFI. GRUB on riscv64 accepts only the third.</li>
+</ul>
+<p>Multiboot 2 does not help: QEMU cannot load it, and it exists on x86
+only.</p>
+
+<h3 id="terms">Two terms, in plain words</h3>
+<dl class="terms">
+<dt>"QEMU refuses the ELF64 only on its ELF path"</dt>
+<dd>A multiboot 1 kernel can be loaded in two ways. <b>Without flag bit 16</b>
+in the multiboot header, the loader reads the file's ELF headers; QEMU does
+that only for a 32-bit ELF, and stops with "Cannot load x86-64 image, give a
+32bit one." <b>With flag bit 16</b>, the header carries five addresses (its
+own, the load address, the end of the data, the end of the bss, the entry)
+and the loader never reads the ELF headers: it copies the file to the load
+address as one piece. The file is the same ELF64. Nothing is converted to a
+flat binary.</dd>
+<dt>"Flat <code>Image</code>"</dt>
+<dd>The format of Linux's <code>arch/riscv/boot/Image</code>: a raw file,
+with no ELF header and no sections, whose first 64 bytes are a small header
+and whose first byte is where the loader jumps. For Tilck it is a second
+build product beside the ELF, <code>tilck.bin</code>, made from it. Its
+header is drawn <a href="#image">below</a>.</dd>
+</dl>
+
+<h2 id="today">2. How Tilck boots today <span class="pill today">today</span></h2>
+
+<div class="short">
+<p>On every architecture the kernel's <code>kmain()</code> receives a
+<b>multiboot 1 info structure</b>. It is the kernel's internal boot-info
+format, riscv64 included: there the start code translates the device tree
+into one.</p>
+<p>i386 and x86_64 share one entry contract: multiboot 1, 32-bit protected
+mode. riscv64 uses the Linux one: a0 = hart id, a1 = device tree.</p>
+</div>
+
+<h3>i386</h3>
+<svg class="dia" viewBox="0 0 880 262" role="img" aria-label="i386 boot paths today">
+<text class="hd" x="2" y="14">Started by</text>
+<text class="hd" x="178" y="14">Loader</text>
+<text class="hd" x="426" y="14">Entry into the kernel</text>
+<text class="hd" x="666" y="14">What the kernel gets</text>
+<rect class="bx " x="0" y="26" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="54" text-anchor="middle">BIOS</text>
+<rect class="bx " x="176" y="26" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="45" text-anchor="middle">Tilck legacy loader</text>
+<text class="sb" x="287.0" y="61" text-anchor="middle">E820, VBE, menu</text>
+<path class="ar " d="M153 49.0 H167"/>
+<path class="ah " d="M167 45.0 L174 49.0 L167 53.0 Z"/>
+<rect class="bx k" x="424" y="26" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="45" text-anchor="middle">multiboot 1 entry</text>
+<text class="sb" x="531.0" y="61" text-anchor="middle">32-bit protected mode, eax/ebx</text>
+<path class="ar " d="M401 49.0 H415"/>
+<path class="ah " d="M415 45.0 L422 49.0 L415 53.0 Z"/>
+<rect class="bx " x="664" y="26" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="45" text-anchor="middle">framebuffer, or VGA text</text>
+<text class="sb" x="772.0" y="61" text-anchor="middle">ACPI found by scanning</text>
+<path class="ar " d="M641 49.0 H655"/>
+<path class="ah " d="M655 45.0 L662 49.0 L655 53.0 Z"/>
+<rect class="bx " x="0" y="84" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="112" text-anchor="middle">UEFI</text>
+<rect class="bx " x="176" y="84" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="103" text-anchor="middle">Tilck UEFI loader</text>
+<text class="sb" x="287.0" y="119" text-anchor="middle">GOP, ExitBootServices</text>
+<path class="ar " d="M153 107.0 H167"/>
+<path class="ah " d="M167 103.0 L174 107.0 L167 111.0 Z"/>
+<rect class="bx k" x="424" y="84" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="103" text-anchor="middle">multiboot 1 entry</text>
+<text class="sb" x="531.0" y="119" text-anchor="middle">32-bit protected mode, eax/ebx</text>
+<path class="ar " d="M401 107.0 H415"/>
+<path class="ah " d="M415 103.0 L422 107.0 L415 111.0 Z"/>
+<rect class="bx " x="664" y="84" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="103" text-anchor="middle">framebuffer</text>
+<text class="sb" x="772.0" y="119" text-anchor="middle">RSDP, EFI runtime: private fields</text>
+<path class="ar " d="M641 107.0 H655"/>
+<path class="ah " d="M655 103.0 L662 107.0 L655 111.0 Z"/>
+<rect class="bx " x="0" y="142" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="161" text-anchor="middle">QEMU -kernel</text>
+<text class="sb" x="75.0" y="177" text-anchor="middle">SeaBIOS</text>
+<rect class="bx " x="176" y="142" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="161" text-anchor="middle">QEMU multiboot loader</text>
+<text class="sb" x="287.0" y="177" text-anchor="middle">-append, -initrd</text>
+<path class="ar " d="M153 165.0 H167"/>
+<path class="ah " d="M167 161.0 L174 165.0 L167 169.0 Z"/>
+<rect class="bx k" x="424" y="142" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="161" text-anchor="middle">multiboot 1 entry</text>
+<text class="sb" x="531.0" y="177" text-anchor="middle">32-bit protected mode, eax/ebx</text>
+<path class="ar " d="M401 165.0 H415"/>
+<path class="ah " d="M415 161.0 L422 165.0 L415 169.0 Z"/>
+<rect class="bx " x="664" y="142" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="161" text-anchor="middle">no framebuffer</text>
+<text class="sb" x="772.0" y="177" text-anchor="middle">VGA text or serial</text>
+<path class="ar " d="M641 165.0 H655"/>
+<path class="ah " d="M655 161.0 L662 165.0 L655 169.0 Z"/>
+<rect class="bx " x="0" y="200" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="228" text-anchor="middle">BIOS or UEFI</text>
+<rect class="bx " x="176" y="200" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="219" text-anchor="middle">GRUB or Limine</text>
+<text class="sb" x="287.0" y="235" text-anchor="middle">multiboot</text>
+<path class="ar " d="M153 223.0 H167"/>
+<path class="ah " d="M167 219.0 L174 223.0 L167 227.0 Z"/>
+<rect class="bx k" x="424" y="200" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="219" text-anchor="middle">multiboot 1 entry</text>
+<text class="sb" x="531.0" y="235" text-anchor="middle">32-bit protected mode, eax/ebx</text>
+<path class="ar " d="M401 223.0 H415"/>
+<path class="ah " d="M415 219.0 L422 223.0 L415 227.0 Z"/>
+<rect class="bx " x="664" y="200" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="219" text-anchor="middle">framebuffer the image asks for</text>
+<text class="sb" x="772.0" y="235" text-anchor="middle">on UEFI: no ACPI</text>
+<path class="ar " d="M641 223.0 H655"/>
+<path class="ah " d="M655 219.0 L662 223.0 L655 227.0 Z"/>
+</svg>
+<h3>x86_64</h3>
+<svg class="dia" viewBox="0 0 880 204" role="img" aria-label="x86_64 boot paths today">
+<text class="hd" x="2" y="14">Started by</text>
+<text class="hd" x="178" y="14">Loader</text>
+<text class="hd" x="426" y="14">Entry into the kernel</text>
+<text class="hd" x="666" y="14">What the kernel gets</text>
+<rect class="bx " x="0" y="26" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="54" text-anchor="middle">BIOS</text>
+<rect class="bx " x="176" y="26" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="45" text-anchor="middle">Tilck legacy loader</text>
+<text class="sb" x="287.0" y="61" text-anchor="middle">loads the ELF64</text>
+<path class="ar " d="M153 49.0 H167"/>
+<path class="ah " d="M167 45.0 L174 49.0 L167 53.0 Z"/>
+<rect class="bx k" x="424" y="26" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="45" text-anchor="middle">multiboot 1 entry</text>
+<text class="sb" x="531.0" y="61" text-anchor="middle">ELF64, but entered in 32-bit mode</text>
+<path class="ar " d="M401 49.0 H415"/>
+<path class="ah " d="M415 45.0 L422 49.0 L415 53.0 Z"/>
+<rect class="bx " x="664" y="26" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="45" text-anchor="middle">VGA text</text>
+<text class="sb" x="772.0" y="61" text-anchor="middle">the port prints nothing yet</text>
+<path class="ar " d="M641 49.0 H655"/>
+<path class="ah " d="M655 45.0 L662 49.0 L655 53.0 Z"/>
+<rect class="bx " x="0" y="84" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="112" text-anchor="middle">UEFI</text>
+<rect class="bx " x="176" y="84" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="103" text-anchor="middle">Tilck UEFI loader</text>
+<text class="sb" x="287.0" y="119" text-anchor="middle">leaves long mode first</text>
+<path class="ar " d="M153 107.0 H167"/>
+<path class="ah " d="M167 103.0 L174 107.0 L167 111.0 Z"/>
+<rect class="bx k" x="424" y="84" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="103" text-anchor="middle">multiboot 1 entry</text>
+<text class="sb" x="531.0" y="119" text-anchor="middle">ELF64, but entered in 32-bit mode</text>
+<path class="ar " d="M401 107.0 H415"/>
+<path class="ah " d="M415 103.0 L422 107.0 L415 111.0 Z"/>
+<rect class="bx " x="664" y="84" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="103" text-anchor="middle">serial only</text>
+<text class="sb" x="772.0" y="119" text-anchor="middle">no text mode on UEFI</text>
+<path class="ar " d="M641 107.0 H655"/>
+<path class="ah " d="M655 103.0 L662 107.0 L655 111.0 Z"/>
+<rect class="bx " x="0" y="142" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="161" text-anchor="middle">QEMU -kernel</text>
+<text class="sb" x="75.0" y="177" text-anchor="middle">SeaBIOS</text>
+<rect class="bx bad" x="176" y="142" width="222" height="46" rx="5"/>
+<text class="lb bad" x="287.0" y="161" text-anchor="middle">QEMU multiboot loader</text>
+<text class="sb" x="287.0" y="177" text-anchor="middle">refuses an ELF64</text>
+<path class="ar bad" d="M153 165.0 H167"/>
+<path class="ah bad" d="M167 161.0 L174 165.0 L167 169.0 Z"/>
+</svg>
+<p>The x86_64 port is a build target only: 37 functions are
+<code>NOT_IMPLEMENTED()</code> and the kernel prints nothing, in any boot
+path. <span class="pill run">run</span></p>
+<h3>riscv64</h3>
+<svg class="dia" viewBox="0 0 880 146" role="img" aria-label="riscv64 boot paths today">
+<text class="hd" x="2" y="14">Started by</text>
+<text class="hd" x="178" y="14">Loader</text>
+<text class="hd" x="426" y="14">Entry into the kernel</text>
+<text class="hd" x="666" y="14">What the kernel gets</text>
+<rect class="bx " x="0" y="26" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="45" text-anchor="middle">OpenSBI</text>
+<text class="sb" x="75.0" y="61" text-anchor="middle">QEMU virt, or the board</text>
+<rect class="bx " x="176" y="26" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="45" text-anchor="middle">U-Boot + boot script</text>
+<text class="sb" x="287.0" y="61" text-anchor="middle">FIT image, bootelf, edits the tree</text>
+<path class="ar " d="M153 49.0 H167"/>
+<path class="ah " d="M167 45.0 L174 49.0 L167 53.0 Z"/>
+<rect class="bx k" x="424" y="26" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="45" text-anchor="middle">Linux Image entry</text>
+<text class="sb" x="531.0" y="61" text-anchor="middle">a0 = hart id, a1 = device tree</text>
+<path class="ar " d="M401 49.0 H415"/>
+<path class="ah " d="M415 45.0 L422 49.0 L415 53.0 Z"/>
+<rect class="bx " x="664" y="26" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="45" text-anchor="middle">serial, or ramfb by the kernel</text>
+<text class="sb" x="772.0" y="61" text-anchor="middle">device tree -&gt; multiboot info</text>
+<path class="ar " d="M641 49.0 H655"/>
+<path class="ah " d="M655 45.0 L662 49.0 L655 53.0 Z"/>
+<rect class="bx " x="0" y="84" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="103" text-anchor="middle">QEMU -kernel</text>
+<text class="sb" x="75.0" y="119" text-anchor="middle">OpenSBI</text>
+<rect class="bx bad" x="176" y="84" width="222" height="46" rx="5"/>
+<text class="lb bad" x="287.0" y="103" text-anchor="middle">QEMU loads the ELF</text>
+<text class="sb" x="287.0" y="119" text-anchor="middle">jumps to the ELF header</text>
+<path class="ar bad" d="M153 107.0 H167"/>
+<path class="ah bad" d="M167 103.0 L174 107.0 L167 111.0 Z"/>
+</svg>
+<p class="legend"><span><i class="sw b"></i>a path that fails
+today</span></p>
+
+<details class="more"><summary>Details: where each piece of boot information
+comes from</summary>
+<div class="tbl"><table>
+<thead><tr><th>What</th><th>i386, x86_64</th><th>riscv64</th></tr></thead>
+<tbody>
+<tr><td>Command line</td><td>multiboot <code>cmdline</code>; the first word
+is skipped, because loaders put the kernel's name there</td>
+<td><code>/chosen/bootargs</code>, copied into the multiboot info</td></tr>
+<tr><td>Memory map</td><td>multiboot map, from E820 or the EFI map</td>
+<td><code>/memory</code> and <code>/reserved-memory</code></td></tr>
+<tr><td>RAM disk</td><td>multiboot module 0</td>
+<td><code>/chosen/linux,initrd-start</code> and <code>-end</code>; refused
+if it ends above 4 GB, because the multiboot fields are 32 bits</td></tr>
+<tr><td>Framebuffer</td><td>multiboot framebuffer fields: VBE from the BIOS
+loader, GOP from the UEFI loader</td><td>a <code>simple-framebuffer</code>
+node that the U-Boot script makes up; the kernel's <code>ramfb</code> module
+then points QEMU's display at it</td></tr>
+<tr><td>ACPI RSDP, EFI runtime</td><td>not in multiboot 1: Tilck's UEFI
+loader passes them through the unused <code>apm_table</code> field</td>
+<td>none; the device tree</td></tr>
+</tbody></table></div>
+<p>Code: <code>kernel/main.c:189-262</code>,
+<code>kernel/arch/riscv/early_fdt.c:417</code>,
+<code>boot/efi/multiboot.c</code>, <code>boot/legacy/stage3/multiboot.c</code>,
+<code>modules/ramfb/riscv/ramfb.c:153</code>.</p>
+</details>
+
+<details class="more"><summary>Details: the test runners</summary>
+<p>Since commit 40d96ec05 (2024) <code>single_test_run</code> boots the whole
+disk image through the boot loader, waits for the shell prompt on the serial
+port and writes the test command to QEMU's standard input. Before, it ran
+<code>-kernel</code> with the command in <code>-append</code>; the change was
+made because riscv64 had no such path. <code>vmrun</code> still does it the
+old way, on i386 only. The interactive tests are i386 only and sleep 4
+seconds per boot.</p>
+<div class="tbl"><table>
+<thead><tr><th>Measured here, emulation without KVM</th><th>Through the
+loader</th><th>With <code>-kernel</code></th></tr></thead>
+<tbody>
+<tr><td>i386, time to the shell prompt</td><td>0.47 s</td><td>0.31 s</td></tr>
+<tr><td>riscv64, time to the shell prompt</td><td>2.44 s</td>
+<td>0.37 s for the whole run of one command</td></tr>
+</tbody></table></div>
+</details>
+
+<h2 id="protocols">3. The protocols, one by one</h2>
+
+<h3>Multiboot 1</h3>
+<div class="short">
+<p>x86 only. The kernel is entered in 32-bit protected mode with a pointer
+to an info structure. The image carries a small header; an ELF is loaded by
+its own headers, or the multiboot header gives the load addresses itself.</p>
+<p><b>The image asks for its video mode</b> in that header, and the loader
+reports the framebuffer it set. Nothing else here has that property except
+multiboot 2.</p>
+<p>What it lacks: any field for the ACPI RSDP or the EFI tables.</p>
+</div>
+<details class="more"><summary>Details</summary>
+<ul>
+<li>QEMU loads it with <code>-kernel</code> on a BIOS machine: an ELF32, or
+any file with the address fields. It prints "multiboot knows VBE. we don't"
+and gives no framebuffer. The command line is the kernel's file name, a
+space, and the <code>-append</code> text.</li>
+<li>GRUB (<code>multiboot</code>) and Limine (<code>protocol:
+multiboot1</code>) load it on BIOS and on UEFI, an ELF64 too, and set the
+mode the header asks for. Checked with Limine 12.11.3 and today's i386
+kernel: an 800x600 framebuffer on both. <span class="pill run">run</span></li>
+<li>On UEFI under those loaders the kernel has no way to find ACPI: Tilck
+prints "PCI: no ACPI".</li>
+<li>Not deprecated anywhere: GRUB's manual calls it "the native format
+supported by GRUB", and Limine fixed bugs in it in 2026.</li>
+</ul>
+</details>
+
+<h3>Multiboot 2</h3>
+<div class="short">
+<p>The same idea with a list of tags instead of a fixed structure. It adds
+what multiboot 1 lacks: the ACPI RSDP, the EFI system table and memory map.
+The image still asks for its video mode.</p>
+<p>Supported by GRUB and Limine on x86, and by nothing else: <b>not by
+QEMU</b>, not on riscv64 or aarch64.</p>
+</div>
+<details class="more"><summary>Details</summary>
+<ul>
+<li>The header's architecture field has two values: i386 and 32-bit MIPS.
+The only 64-bit entry is on x86_64 UEFI with boot services still running,
+and Limine does not implement it.</li>
+<li>QEMU: no multiboot 2 code in 11.1.0; the request to add it has been open
+since June 2021.</li>
+<li>Where it would fit Tilck: as the fix for "no ACPI under GRUB or Limine on
+UEFI". It does nothing for direct boot.</li>
+</ul>
+</details>
+
+<h3>Linux on x86</h3>
+<div class="short">
+<p>One image, four ways in. The file starts with a part of at most 32 KB
+that holds 16-bit setup code and a <b>setup header</b>; the rest is the
+kernel proper, loaded at 1 MB.</p>
+<p>A loader either runs the image's own setup code in real mode, or builds a
+structure called the <b>zero page</b> and enters the kernel part directly in
+32-bit or 64-bit mode.</p>
+<p><b>The image cannot ask for a video mode.</b> With the 16-bit entry the
+user passes <code>vga=</code> and the image's setup code sets it through the
+BIOS. With the others the loader's configuration decides, and the kernel is
+only told the result.</p>
+</div>
+<svg class="dia" viewBox="0 0 880 346" role="img" aria-label="Layout of a Linux x86 image">
+<text class="hd" x="2" y="14">The file</text>
+<rect class="bx " x="0" y="24" width="120" height="50" rx="3"/>
+<text class="lb" x="60.0" y="46" text-anchor="middle">first sector</text>
+<rect class="bx k" x="120" y="24" width="150" height="50" rx="3"/>
+<text class="lb" x="195.0" y="46" text-anchor="middle">setup header</text>
+<rect class="bx " x="270" y="24" width="170" height="50" rx="3"/>
+<text class="lb" x="355.0" y="46" text-anchor="middle">16-bit setup code</text>
+<rect class="bx " x="440" y="24" width="440" height="50" rx="3"/>
+<text class="lb" x="660.0" y="46" text-anchor="middle">protected-mode kernel</text>
+<text class="sb" x="60" y="62" text-anchor="middle">512 bytes</text>
+<text class="sb" x="195" y="62" text-anchor="middle">0x1f1 .. 0x268</text>
+<text class="sb" x="355" y="62" text-anchor="middle">real mode, BIOS calls</text>
+<text class="sb" x="660" y="62" text-anchor="middle">32-bit or 64-bit code</text>
+<text class="hd" x="560" y="132">The four ways in</text>
+<text class="sb" x="2" y="324">First part (first sector, setup header, setup code): (setup_sects + 1) x 512 bytes, at most 32 KB; copied to low memory.</text>
+<text class="sb" x="2" y="338">Kernel part: the rest of the file; loaded at 1 MB, or at the preferred address the header gives.</text>
+<path class="ar k" d="M552 154 H470 V80"/>
+<path class="ah k" d="M466 81 L470 75 L474 81 Z"/>
+<circle class="dot" cx="552" cy="154" r="3"/>
+<text class="lb" x="560" y="152">64-bit entry: kernel part + 0x200</text>
+<text class="sb" x="560" y="166">GRUB 2.12+ on x86_64 EFI</text>
+<text class="sb" x="560" y="178">rsi = zero page; long mode, identity paging</text>
+<path class="ar k" d="M552 198 H448 V80"/>
+<path class="ah k" d="M444 81 L448 75 L452 81 Z"/>
+<circle class="dot" cx="552" cy="198" r="3"/>
+<text class="lb" x="560" y="196">32-bit entry: start of the kernel part</text>
+<text class="sb" x="560" y="210">GRUB linux, Limine linux, OVMF fallback</text>
+<text class="sb" x="560" y="222">esi = zero page, built by the loader</text>
+<path class="ar k" d="M552 242 H150 V80"/>
+<path class="ah k" d="M146 81 L150 75 L154 81 Z"/>
+<circle class="dot" cx="552" cy="242" r="3"/>
+<text class="lb" x="560" y="240">16-bit entry: file offset 0x200</text>
+<text class="sb" x="560" y="254">QEMU -kernel with SeaBIOS; GRUB linux16</text>
+<text class="sb" x="560" y="266">the image's setup code asks the BIOS itself</text>
+<path class="ar k" d="M552 286 H40 V80"/>
+<path class="ah k" d="M36 81 L40 75 L44 81 Z"/>
+<circle class="dot" cx="552" cy="286" r="3"/>
+<text class="lb" x="560" y="284">EFI application entry (PE header)</text>
+<text class="sb" x="560" y="298">UEFI firmware, OVMF -kernel, systemd-boot</text>
+<text class="sb" x="560" y="310">the image asks the firmware: GOP, memory map, initrd</text>
+</svg>
+<details class="more"><summary>Details: who uses which entry</summary>
+<ul>
+<li><b>QEMU <code>-kernel</code> on a BIOS machine: always the 16-bit
+entry.</b> QEMU looks for the signature <code>HdrS</code> before it tries
+multiboot or PVH, copies the first part to 0x10000 and the rest to 1 MB,
+turns <code>vga=</code> from the <code>-append</code> text into the header's
+<code>vid_mode</code>, and its option ROM jumps into the setup code. The
+BIOS is alive there, so the setup code can call VBE.</li>
+<li>GRUB on BIOS: <code>linux</code> is the 32-bit entry, <code>linux16</code>
+the 16-bit one.</li>
+<li>GRUB on x86 EFI: 2.06 uses the 32-bit entry after leaving boot services.
+2.12 and later start the file as an EFI application if it is a PE image of
+version 1 or more, and otherwise fall back to the 64-bit or 32-bit
+entry.</li>
+<li>Limine: the 32-bit entry on BIOS and on UEFI; never the setup code and
+never the EFI path.</li>
+<li>OVMF with <code>-kernel</code> and a file that is not PE: an old fallback
+to the 32-bit entry, for relocatable kernels only, announced for removal.</li>
+</ul>
+</details>
+<details class="more"><summary>Details: what a user has to write to get a
+framebuffer</summary>
+<div class="tbl"><table>
+<thead><tr><th>Loader</th><th>To get a framebuffer</th><th>If the user
+writes nothing</th></tr></thead>
+<tbody>
+<tr><td>GRUB, BIOS, <code>linux</code></td>
+<td><code>set gfxpayload=1024x768x32</code> (or <code>keep</code>) before
+<code>linux</code></td><td><b>VGA text mode</b>, even if GRUB's own menu was
+graphical</td></tr>
+<tr><td>GRUB, EFI, <code>linux</code></td><td><code>insmod all_video</code>;
+the default <code>gfxpayload</code> is <code>auto</code></td><td>no console
+at all if no video module is loaded ("Booting in blind mode")</td></tr>
+<tr><td>Limine, <code>protocol: linux</code></td><td>nothing;
+<code>resolution: 1024x768x32</code> to choose</td><td><b>a framebuffer</b>
+at the monitor's preferred mode</td></tr>
+<tr><td>QEMU <code>-kernel</code>, GRUB <code>linux16</code></td>
+<td><code>vga=&lt;mode&gt;</code> on the command line; the image's setup
+code sets it</td><td>text mode</td></tr>
+</tbody></table></div>
+<p>A complete Limine entry:</p>
+<pre><code>/My kernel
+    protocol: linux
+    path: boot():/boot/kernel
+    cmdline: opt1 opt2
+    module_path: boot():/boot/initrd
+    resolution: 1024x768x32</code></pre>
+</details>
+
+<h3>The EFI stub model</h3>
+<div class="short">
+<p>Under UEFI, Linux is not loaded by a protocol: <b>the kernel image is
+itself an EFI application</b>, a PE file. Whoever starts it calls the
+firmware's <code>LoadImage</code> and <code>StartImage</code>. The image's
+own EFI code then does the boot loader's job.</p>
+<p>It reads the command line from its load options, fetches the initrd
+through a firmware protocol, asks GOP for the framebuffer, takes the memory
+map and the ACPI pointer from the system table, and leaves boot services.</p>
+<p>This is the same on x86, riscv64 and arm64, and it is the only thing
+systemd-boot, GRUB on riscv64 and arm64, and bare firmware accept.</p>
+</div>
+<details class="more"><summary>Details</summary>
+<ul>
+<li>QEMU's <code>-kernel</code> under OVMF, and under EDK2 for riscv64,
+works this way: the firmware offers the file, the <code>-initrd</code> file
+and the <code>-append</code> text, and starts the file as an application.</li>
+<li><b>The application does not have to be Linux.</b> OVMF started Tilck's
+own <code>BOOTX64.EFI</code> given as <code>-kernel</code>.
+<span class="pill run">run</span></li>
+<li>One catch on x86: QEMU itself refuses <code>-initrd</code> unless the
+file has a Linux setup header ("linux kernel too old to load a ram disk").
+<span class="pill run">run</span></li>
+<li>The older "EFI handover protocol", in which a loader jumps into the
+image with a zero page, is marked deprecated in Linux's documentation.
+Fedora's GRUB still requires it.</li>
+<li>EDK2 removed the 32-bit OVMF in September 2025: an i386 kernel has no
+UEFI firmware in current EDK2 that can start it as an application.</li>
+</ul>
+</details>
+
+<h3>Xen PVH</h3>
+<div class="short">
+<p>An ELF, 32 or 64 bit, with one extra note that names a 32-bit entry
+address. Entered in 32-bit protected mode with a small structure: command
+line, initrd, ACPI RSDP, memory map. <b>No framebuffer, no EFI.</b></p>
+<p>QEMU loads it with <code>-kernel</code> since version 4.0, and so do Xen,
+Cloud Hypervisor and Firecracker. No boot loader does.</p>
+</div>
+<details class="more"><summary>Details</summary>
+<p>With such a note added to the built x86_64 kernel, QEMU loaded the ELF64
+and the kernel reached long mode. <span class="pill run">run</span> The
+header that defines the structure is MIT-licensed. Under OVMF it does not
+work: the loading is done by a BIOS option ROM.</p>
+</details>
+
+<h3 id="image">Linux on riscv64 and arm64: the flat <code>Image</code></h3>
+<div class="short">
+<p>A flat binary that begins with a 64-byte header. The loader places it at
+a fixed offset from the start of RAM and jumps to its first byte with the
+address of a device tree in a register. <b>Everything else is in the device
+tree</b>: command line, initrd, memory, hardware.</p>
+<p>QEMU's <code>-kernel</code>, <code>-initrd</code> and <code>-append</code>
+do all of it with the built-in OpenSBI, and U-Boot's <code>booti</code> does
+the same. <b>Tilck's riscv64 start code already implements this
+contract.</b></p>
+</div>
+<svg class="dia" viewBox="0 0 880 150" role="img" aria-label="The 64-byte header of a Linux riscv64 Image">
+<text class="hd" x="2" y="14">The first 64 bytes of the flat image</text>
+<rect class="bx k" x="0.0" y="24" width="55.0" height="44" rx="2"/>
+<text class="lb sm" x="27.5" y="43" text-anchor="middle">code0</text>
+<text class="sb" x="27.5" y="58" text-anchor="middle">jump</text>
+<text class="sb" x="2.0" y="82">0x00</text>
+<rect class="bx " x="55.0" y="24" width="55.0" height="44" rx="2"/>
+<text class="lb sm" x="82.5" y="43" text-anchor="middle">code1</text>
+<text class="sb" x="57.0" y="82">0x04</text>
+<rect class="bx k" x="110.0" y="24" width="110.0" height="44" rx="2"/>
+<text class="lb sm" x="165.0" y="43" text-anchor="middle">load offset</text>
+<text class="sb" x="165.0" y="58" text-anchor="middle">2 MB</text>
+<text class="sb" x="112.0" y="82">0x08</text>
+<rect class="bx k" x="220.0" y="24" width="110.0" height="44" rx="2"/>
+<text class="lb sm" x="275.0" y="43" text-anchor="middle">image size</text>
+<text class="sb" x="275.0" y="58" text-anchor="middle">with bss</text>
+<text class="sb" x="222.0" y="82">0x10</text>
+<rect class="bx " x="330.0" y="24" width="110.0" height="44" rx="2"/>
+<text class="lb sm" x="385.0" y="43" text-anchor="middle">flags</text>
+<text class="sb" x="332.0" y="82">0x18</text>
+<rect class="bx " x="440.0" y="24" width="55.0" height="44" rx="2"/>
+<text class="lb sm" x="467.5" y="43" text-anchor="middle">version</text>
+<text class="sb" x="467.5" y="58" text-anchor="middle">0.2</text>
+<text class="sb" x="442.0" y="82">0x20</text>
+<rect class="bx " x="495.0" y="24" width="55.0" height="44" rx="2"/>
+<text class="sb" x="497.0" y="82">0x24</text>
+<rect class="bx " x="550.0" y="24" width="110.0" height="44" rx="2"/>
+<text class="lb sm" x="605.0" y="43" text-anchor="middle">reserved</text>
+<text class="sb" x="552.0" y="82">0x28</text>
+<rect class="bx " x="660.0" y="24" width="110.0" height="44" rx="2"/>
+<text class="lb sm" x="715.0" y="43" text-anchor="middle">magic</text>
+<text class="sb" x="715.0" y="58" text-anchor="middle">&quot;RISCV&quot;</text>
+<text class="sb" x="662.0" y="82">0x30</text>
+<rect class="bx k" x="770.0" y="24" width="55.0" height="44" rx="2"/>
+<text class="lb sm" x="797.5" y="43" text-anchor="middle">magic 2</text>
+<text class="sb" x="797.5" y="58" text-anchor="middle">&quot;RSC\x05&quot;</text>
+<text class="sb" x="772.0" y="82">0x38</text>
+<rect class="bx " x="825.0" y="24" width="55.0" height="44" rx="2"/>
+<text class="lb sm" x="852.5" y="43" text-anchor="middle">PE offset</text>
+<text class="sb" x="852.5" y="58" text-anchor="middle">0</text>
+<text class="sb" x="827.0" y="82">0x3c</text>
+<text class="hd" x="2" y="108">Entry</text>
+<text class="lb" x="2" y="126">The loader puts the file at the start of RAM + load offset and jumps to its first byte, in supervisor mode, paging off:</text>
+<text class="lb" x="2" y="144">a0 = hart id, a1 = address of the device tree. Command line, initrd and memory are in the tree.</text>
+</svg>
+<details class="more"><summary>Details</summary>
+<ul>
+<li>arm64 uses the same header with another magic number, and x0 for the
+device tree.</li>
+<li>QEMU with an <b>ELF</b> instead: it is entered at its lowest load
+address (QEMU 7.2 and later) or at its ELF entry point (6.2). Tilck's ELF
+fits neither, and hangs. The flat file behaves the same in every version.
+<span class="pill run">run</span></li>
+<li>A framebuffer exists only if an earlier stage set up a display and wrote
+a <code>simple-framebuffer</code> node. QEMU and OpenSBI do not. U-Boot for
+QEMU can drive only the Bochs display and writes no such node by itself.</li>
+<li>Limine's <code>linux</code> protocol on riscv64 takes the flat file but
+hands over what Linux's EFI stub would (no <code>/memory</code> nodes; the
+EFI memory map instead). GRUB on riscv64 takes only a PE image.</li>
+</ul>
+</details>
+
+<h3>The Limine protocol, for comparison</h3>
+<div class="short">
+<p>Limine's own protocol: an ELF64 placed in the upper half of the address
+space and entered in 64-bit mode with paging on. The kernel lists what it
+wants in "request" structures inside the image; the loader fills the
+answers.</p>
+<p>64-bit kernels only, so no i386. Only Limine implements it. The kernel
+cannot ask for a video mode.</p>
+</div>
+
+<h2 id="matrix">4. Who can load what</h2>
+<p>Rows are protocols, columns are the things that start a kernel. A
+"partial" cell has a note: hover it, or read the list below.</p>
+<div class="tbl"><table class="mx"><thead><tr><th>Protocol</th>
+<th>QEMU<br>&#8209;kernel<br>SeaBIOS</th>
+<th>QEMU<br>&#8209;kernel<br>OVMF</th>
+<th>QEMU<br>&#8209;kernel<br>riscv64</th>
+<th>GRUB<br>BIOS</th>
+<th>GRUB<br>x86 EFI</th>
+<th>GRUB<br>riscv64, arm64</th>
+<th>Limine<br>BIOS</th>
+<th>Limine<br>x86 UEFI</th>
+<th>Limine<br>riscv64, aarch64</th>
+<th>U-Boot</th>
+<th>systemd-boot,<br>bare UEFI</th>
+<th>Tilck's<br>loaders</th>
+</tr></thead><tbody>
+<tr><td>Multiboot 1</td><td class="c p" title="ELF32, or any file whose multiboot header has the address fields. No framebuffer and no ACPI pointer are passed. Run here.">partial<sup>1</sup></td><td class="c n">no</td><td class="c n">no</td><td class="c y">yes</td><td class="c p" title="Works, with the framebuffer the image asks for, but multiboot 1 has no field for the ACPI RSDP or the EFI tables: Tilck booted by Limine on UEFI says &quot;PCI: no ACPI&quot;. Run here.">partial<sup>2</sup></td><td class="c n">no</td><td class="c y">yes</td><td class="c p" title="Works, with the framebuffer the image asks for, but multiboot 1 has no field for the ACPI RSDP or the EFI tables: Tilck booted by Limine on UEFI says &quot;PCI: no ACPI&quot;. Run here.">partial<sup>2</sup></td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td><td class="c y">yes</td></tr>
+<tr><td>Multiboot 2</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td><td class="c y">yes</td><td class="c y">yes</td><td class="c n">no</td><td class="c y">yes</td><td class="c p" title="Limine always leaves boot services and enters in 32-bit mode; the boot-services header tag is not implemented.">partial<sup>3</sup></td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td></tr>
+<tr><td>Linux x86, 16-bit entry</td><td class="c y">yes</td><td class="c n">no</td><td class="c na">&middot;</td><td class="c y">yes</td><td class="c n">no</td><td class="c na">&middot;</td><td class="c n">no</td><td class="c n">no</td><td class="c na">&middot;</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td></tr>
+<tr><td>Linux x86, 32-bit entry</td><td class="c n" title="QEMU only ever uses the 16-bit entry of a Linux image.">no<sup>4</sup></td><td class="c p" title="OVMF's fallback for an image that is not PE: relocatable kernels only, and announced for removal (EDK2, 2025-12).">partial<sup>5</sup></td><td class="c na">&middot;</td><td class="c y">yes</td><td class="c y" title="GRUB 2.06 always; 2.12 and later when the file is not a PE image of version 1 or more. Fedora's fork wants the EFI handover entry instead.">yes<sup>6</sup></td><td class="c na">&middot;</td><td class="c y">yes</td><td class="c y">yes</td><td class="c na">&middot;</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td></tr>
+<tr><td>Linux x86, 64-bit entry</td><td class="c n">no</td><td class="c n">no</td><td class="c na">&middot;</td><td class="c n">no</td><td class="c p" title="GRUB 2.12 and later on x86_64 EFI, for an image that declares the 64-bit entry.">partial<sup>7</sup></td><td class="c na">&middot;</td><td class="c n">no</td><td class="c p" title="Only when the image declares the 64-bit entry and was loaded above 4 GB.">partial<sup>8</sup></td><td class="c na">&middot;</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td></tr>
+<tr><td>EFI application<br>(the EFI stub model)</td><td class="c na">&middot;</td><td class="c p" title="Any PE application of the firmware's architecture (run here with Tilck's own BOOTX64.EFI). With -initrd, QEMU also wants a Linux setup header in the file. No 32-bit OVMF any more.">partial<sup>9</sup></td><td class="c p" title="Only with EDK2 as the firmware (two pflash drives), and only a PE application: the flat image was not started. Run here.">partial<sup>10</sup></td><td class="c na">&middot;</td><td class="c y" title="GRUB 2.12 and later through &quot;linux&quot;; any GRUB EFI build through &quot;chainloader&quot;. GRUB 2.06 on riscv64 says &quot;Linux not supported yet&quot;.">yes<sup>11</sup></td><td class="c y" title="GRUB 2.12 and later through &quot;linux&quot;; any GRUB EFI build through &quot;chainloader&quot;. GRUB 2.06 on riscv64 says &quot;Linux not supported yet&quot;.">yes<sup>11</sup></td><td class="c na">&middot;</td><td class="c y">yes</td><td class="c y">yes</td><td class="c y">yes</td><td class="c y">yes</td><td class="c n">no</td></tr>
+<tr><td>Xen PVH</td><td class="c y" title="Since QEMU 4.0 (2019), on pc, q35 and microvm. Run here with an ELF64.">yes<sup>12</sup></td><td class="c n">no</td><td class="c na">&middot;</td><td class="c n">no</td><td class="c n">no</td><td class="c na">&middot;</td><td class="c n">no</td><td class="c n">no</td><td class="c na">&middot;</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td></tr>
+<tr><td>Linux riscv64 / arm64 <code>Image</code></td><td class="c na">&middot;</td><td class="c na">&middot;</td><td class="c y">yes</td><td class="c na">&middot;</td><td class="c na">&middot;</td><td class="c n">no</td><td class="c na">&middot;</td><td class="c na">&middot;</td><td class="c p" title="Limine accepts the flat Image but hands over what Linux's EFI stub would: no /memory nodes in the tree, memory from the EFI memory map, framebuffer in an EFI configuration table.">partial<sup>13</sup></td><td class="c y">yes</td><td class="c n">no</td><td class="c n" title="Tilck has no loader of its own on riscv64: it uses U-Boot, with bootm and bootelf rather than booti.">no<sup>15</sup></td></tr>
+<tr><td>Limine protocol</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td><td class="c p" title="x86_64 kernels only: the Limine protocol has no 32-bit form.">partial<sup>14</sup></td><td class="c p" title="x86_64 kernels only: the Limine protocol has no 32-bit form.">partial<sup>14</sup></td><td class="c y">yes</td><td class="c n">no</td><td class="c n">no</td><td class="c n">no</td></tr>
+</tbody></table></div>
+<p class="legend"><span><i class="sw y"></i>yes</span><span><i class="sw p"></i>partial: hover the cell, or read the note</span><span>&middot; does not apply</span></p>
+<ol class="fn">
+<li>ELF32, or any file whose multiboot header has the address fields. No framebuffer and no ACPI pointer are passed. Run here.</li>
+<li>Works, with the framebuffer the image asks for, but multiboot 1 has no field for the ACPI RSDP or the EFI tables: Tilck booted by Limine on UEFI says &quot;PCI: no ACPI&quot;. Run here.</li>
+<li>Limine always leaves boot services and enters in 32-bit mode; the boot-services header tag is not implemented.</li>
+<li>QEMU only ever uses the 16-bit entry of a Linux image.</li>
+<li>OVMF's fallback for an image that is not PE: relocatable kernels only, and announced for removal (EDK2, 2025-12).</li>
+<li>GRUB 2.06 always; 2.12 and later when the file is not a PE image of version 1 or more. Fedora's fork wants the EFI handover entry instead.</li>
+<li>GRUB 2.12 and later on x86_64 EFI, for an image that declares the 64-bit entry.</li>
+<li>Only when the image declares the 64-bit entry and was loaded above 4 GB.</li>
+<li>Any PE application of the firmware's architecture (run here with Tilck's own BOOTX64.EFI). With -initrd, QEMU also wants a Linux setup header in the file. No 32-bit OVMF any more.</li>
+<li>Only with EDK2 as the firmware (two pflash drives), and only a PE application: the flat image was not started. Run here.</li>
+<li>GRUB 2.12 and later through &quot;linux&quot;; any GRUB EFI build through &quot;chainloader&quot;. GRUB 2.06 on riscv64 says &quot;Linux not supported yet&quot;.</li>
+<li>Since QEMU 4.0 (2019), on pc, q35 and microvm. Run here with an ELF64.</li>
+<li>Limine accepts the flat Image but hands over what Linux's EFI stub would: no /memory nodes in the tree, memory from the EFI memory map, framebuffer in an EFI configuration table.</li>
+<li>x86_64 kernels only: the Limine protocol has no 32-bit form.</li>
+<li>Tilck has no loader of its own on riscv64: it uses U-Boot, with bootm and bootelf rather than booti.</li>
+</ol>
+
+<h2 id="gives">5. What each protocol hands to the kernel</h2>
+<div class="tbl"><table>
+<thead><tr><th>Protocol</th><th>Command line</th><th>Memory map</th>
+<th>Initrd</th><th>Framebuffer</th><th>Who picks the mode</th>
+<th>ACPI RSDP</th><th>EFI</th><th>Device tree</th></tr></thead>
+<tbody>
+<tr><td>Multiboot 1</td><td>yes</td><td>yes</td><td>modules</td><td>yes</td>
+<td><b>the image asks</b></td><td>no</td><td>no</td><td>no</td></tr>
+<tr><td>Multiboot 2</td><td>yes</td><td>yes</td><td>modules</td><td>yes</td>
+<td><b>the image asks</b></td><td>yes</td><td>yes</td><td>no</td></tr>
+<tr><td>Linux x86, 16-bit</td><td>pointer in the header</td><td>the image
+asks the BIOS</td><td>header fields</td><td>the image's setup code sets
+it</td><td>the user (<code>vga=</code>)</td><td>the kernel searches</td>
+<td>no</td><td>no</td></tr>
+<tr><td>Linux x86, 32/64-bit</td><td>pointer</td><td>table in the zero
+page</td><td>header fields</td><td>described in the zero page</td><td>the
+loader's configuration</td><td>optional; Limine fills it, GRUB does not</td>
+<td>on UEFI</td><td>optional</td></tr>
+<tr><td>EFI application</td><td>load options</td><td>from the firmware</td>
+<td>firmware protocol</td><td>the image asks GOP</td><td>the image</td>
+<td>system table</td><td>all</td><td>on such machines</td></tr>
+<tr><td>Xen PVH</td><td>yes</td><td>yes</td><td>module</td><td><b>no</b></td>
+<td>-</td><td>yes</td><td>no</td><td>no</td></tr>
+<tr><td>riscv64 / arm64 <code>Image</code></td><td>in the tree</td><td>in
+the tree</td><td>in the tree</td><td>a node, if a stage before made
+one</td><td>that stage</td><td>no</td><td>no</td><td><b>it is the
+interface</b></td></tr>
+<tr><td>Limine protocol</td><td>yes</td><td>yes</td><td>modules</td>
+<td>yes</td><td>the user's configuration</td><td>yes</td><td>yes</td>
+<td>yes</td></tr>
+</tbody></table></div>
+
+<h2 id="fb">6. The framebuffer</h2>
+<div class="short">
+<p>Tilck has no video driver, so somebody else has to set a mode. <b>Who can
+do that depends on the path, not on the protocol.</b></p>
+<p>Where a real boot loader runs (Tilck's own, GRUB, Limine), it sets the
+mode. Under multiboot the kernel image says which mode it wants; under the
+Linux x86 protocol the user's loader configuration does.</p>
+<p><b>QEMU's <code>-kernel</code> is not a boot loader that sets video
+modes.</b> On a BIOS machine the only way to a framebuffer is code inside
+the image that calls the BIOS: the 16-bit entry of the Linux protocol. Under
+OVMF it is an EFI application asking GOP.</p>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>Path</th><th>Framebuffer?</th><th>How</th></tr></thead>
+<tbody>
+<tr><td>Tilck's BIOS loader</td><td>yes</td><td>VBE; the menu chooses the
+mode</td></tr>
+<tr><td>Tilck's UEFI loader</td><td>yes</td><td>GOP</td></tr>
+<tr><td>GRUB or Limine, multiboot 1 or 2</td><td>yes</td><td>the mode the
+kernel's header asks for</td></tr>
+<tr><td>GRUB, Linux protocol</td><td>if the user configures it</td>
+<td><code>gfxpayload</code>; text mode otherwise on BIOS</td></tr>
+<tr><td>Limine, Linux protocol</td><td>yes, by default</td><td>Limine
+picks; <code>resolution:</code> overrides</td></tr>
+<tr><td>QEMU <code>-kernel</code>, multiboot or PVH</td><td><b>no</b></td>
+<td>VGA text mode on x86, or the serial console</td></tr>
+<tr><td>QEMU <code>-kernel</code>, Linux image, SeaBIOS</td><td>possible</td>
+<td>only if the image's 16-bit setup code calls VBE</td></tr>
+<tr><td>QEMU <code>-kernel</code>, EFI application, OVMF</td><td>yes</td>
+<td>the application asks GOP</td></tr>
+<tr><td>QEMU <code>-kernel</code>, riscv64</td><td>no</td><td>serial; or
+<code>-device ramfb</code>, which Tilck's kernel already knows how to
+program</td></tr>
+<tr><td>U-Boot, riscv64</td><td>as today</td><td>the script makes up the
+node; the kernel programs <code>ramfb</code></td></tr>
+</tbody></table></div>
+<details class="more"><summary>Details: could Tilck's legacy VBE code be
+shared with a Linux-style setup stub?</summary>
+<p>Yes in principle. The legacy loader's third stage already gets the E820
+map and sets VBE modes by calling the BIOS from protected mode
+(<code>boot/legacy/stage3/mm.c</code>, <code>vbe.c</code>,
+<code>realmode_call.c</code>, <code>rm_calls.S</code>). A setup stub would be
+that stage without the disk, FAT and menu parts, inside the 32 KB the
+protocol allows for the first part of the image.</p>
+</details>
+
+<h2 id="options">7. The options, and the one chosen</h2>
+
+<div class="decided">
+<p><span class="pill dec">decided 2026-12-24</span> <b>Option A.</b> Direct
+boot with the protocols Tilck already speaks: a flat <code>Image</code> on
+riscv64, the address fields in the multiboot header on i386 and x86_64, one
+direct-boot run script for all architectures, and the test runners with both
+modes.</p>
+<p><b>Multiboot 1 stays on x86.</b> It is the only x86 protocol in which the
+image asks for its video mode, which is what a kernel without a video driver
+wants, and GRUB, Limine and QEMU all load it.</p>
+<p>The steps are in <a href="direct-boot.md"><code>direct-boot.md</code></a>.</p>
+</div>
+
+<h3>What the plan adds <span class="pill dec">decided 2026-12-24</span></h3>
+<svg class="dia" viewBox="0 0 880 204" role="img" aria-label="Direct boot, proposed">
+<text class="hd" x="2" y="14">Started by</text>
+<text class="hd" x="178" y="14">Loader</text>
+<text class="hd" x="426" y="14">Entry into the kernel</text>
+<text class="hd" x="666" y="14">What the kernel gets</text>
+<rect class="bx new" x="0" y="26" width="150" height="46" rx="5"/>
+<text class="lb new" x="75.0" y="45" text-anchor="middle">x86_64: QEMU -kernel</text>
+<text class="sb" x="75.0" y="61" text-anchor="middle">SeaBIOS</text>
+<rect class="bx new" x="176" y="26" width="222" height="46" rx="5"/>
+<text class="lb new" x="287.0" y="45" text-anchor="middle">QEMU multiboot loader</text>
+<text class="sb" x="287.0" y="61" text-anchor="middle">address fields in the header</text>
+<path class="ar new" d="M153 49.0 H167"/>
+<path class="ah new" d="M167 45.0 L174 49.0 L167 53.0 Z"/>
+<rect class="bx new" x="424" y="26" width="214" height="46" rx="5"/>
+<text class="lb new" x="531.0" y="45" text-anchor="middle">multiboot 1 entry</text>
+<text class="sb" x="531.0" y="61" text-anchor="middle">unchanged start code</text>
+<path class="ar new" d="M401 49.0 H415"/>
+<path class="ah new" d="M415 45.0 L422 49.0 L415 53.0 Z"/>
+<rect class="bx new" x="664" y="26" width="216" height="46" rx="5"/>
+<text class="lb new" x="772.0" y="45" text-anchor="middle">text mode or serial</text>
+<text class="sb" x="772.0" y="61" text-anchor="middle">-append, -initrd</text>
+<path class="ar new" d="M641 49.0 H655"/>
+<path class="ah new" d="M655 45.0 L662 49.0 L655 53.0 Z"/>
+<rect class="bx new" x="0" y="84" width="150" height="46" rx="5"/>
+<text class="lb new" x="75.0" y="103" text-anchor="middle">riscv64: QEMU -kernel</text>
+<text class="sb" x="75.0" y="119" text-anchor="middle">OpenSBI</text>
+<rect class="bx new" x="176" y="84" width="222" height="46" rx="5"/>
+<text class="lb new" x="287.0" y="103" text-anchor="middle">QEMU loads the flat Image</text>
+<text class="sb" x="287.0" y="119" text-anchor="middle">writes bootargs, initrd in the tree</text>
+<path class="ar new" d="M153 107.0 H167"/>
+<path class="ah new" d="M167 103.0 L174 107.0 L167 111.0 Z"/>
+<rect class="bx new" x="424" y="84" width="214" height="46" rx="5"/>
+<text class="lb new" x="531.0" y="103" text-anchor="middle">Linux Image entry</text>
+<text class="sb" x="531.0" y="119" text-anchor="middle">unchanged start code</text>
+<path class="ar new" d="M401 107.0 H415"/>
+<path class="ah new" d="M415 103.0 L422 107.0 L415 111.0 Z"/>
+<rect class="bx new" x="664" y="84" width="216" height="46" rx="5"/>
+<text class="lb new" x="772.0" y="103" text-anchor="middle">serial</text>
+<text class="sb" x="772.0" y="119" text-anchor="middle">0.37 s for a one-command run</text>
+<path class="ar new" d="M641 107.0 H655"/>
+<path class="ah new" d="M655 103.0 L662 107.0 L655 111.0 Z"/>
+<rect class="bx " x="0" y="142" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="161" text-anchor="middle">i386: QEMU -kernel</text>
+<text class="sb" x="75.0" y="177" text-anchor="middle">SeaBIOS</text>
+<rect class="bx " x="176" y="142" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="161" text-anchor="middle">QEMU multiboot loader</text>
+<text class="sb" x="287.0" y="177" text-anchor="middle">address fields here too</text>
+<path class="ar " d="M153 165.0 H167"/>
+<path class="ah " d="M167 161.0 L174 165.0 L167 169.0 Z"/>
+<rect class="bx k" x="424" y="142" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="161" text-anchor="middle">multiboot 1 entry</text>
+<text class="sb" x="531.0" y="177" text-anchor="middle">32-bit protected mode</text>
+<path class="ar " d="M401 165.0 H415"/>
+<path class="ah " d="M415 161.0 L422 165.0 L415 169.0 Z"/>
+<rect class="bx " x="664" y="142" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="161" text-anchor="middle">VGA text or serial</text>
+<text class="sb" x="772.0" y="177" text-anchor="middle">works today</text>
+<path class="ar " d="M641 165.0 H655"/>
+<path class="ah " d="M655 161.0 L662 165.0 L655 169.0 Z"/>
+</svg>
+<p class="legend"><span><i class="sw y"></i>new</span></p>
+<p>Tilck's loaders, the kernel's entry code and the internal format do not
+change.</p>
+
+<details class="more"><summary>Details: the steps of the plan</summary>
+<div class="tbl"><table>
+<thead><tr><th>Step</th><th>What</th><th>Who</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>the numbers before: boot time, suite time, room in the
+symbol table</td><td>-</td></tr>
+<tr><td>K1</td><td>the symbol tables before the data, so the bss is last;
+a build check that the x86 kernel file is flat</td><td rowspan="4">kernel
+agent, in this order (K3 and K4 in either order)</td></tr>
+<tr><td>K2</td><td>the kernel reads no ELF structure of its own image:
+linker symbols instead</td></tr>
+<tr><td>K3</td><td>x86: the address fields in the multiboot header</td></tr>
+<tr><td>K4</td><td>riscv64: the image starts with its boot header, rewritten
+from the specification; the product <code>tilck.bin</code></td></tr>
+<tr><td>S1</td><td><code>run_direct_qemu</code> on every architecture, in
+place of <code>run_multiboot_qemu</code></td><td rowspan="3">runner agent,
+in parallel with the kernel agent, developed on i386; lands after K4</td></tr>
+<tr><td>S2</td><td>the runners: <code>--boot direct|loader</code></td></tr>
+<tr><td>S3</td><td><code>vmrun</code> on every architecture</td></tr>
+<tr><td>C1</td><td>CI: direct by default; the <code>interactive</code> and
+<code>coverage</code> jobs stay on the loader path</td><td rowspan="2">one
+agent, at the end</td></tr>
+<tr><td>D1</td><td>the documents</td></tr>
+</tbody></table></div>
+</details>
+
+<details class="more"><summary>Details: the one design point of the
+plan</summary>
+<svg class="dia" viewBox="0 0 880 132" role="img" aria-label="The loaded Tilck image today">
+<text class="hd" x="2" y="14">Tilck's kernel in memory today (riscv64; the x86 kernels have the same shape at 1 MB)</text>
+<rect class="bx bad" x="0" y="24" width="150" height="50" rx="3"/>
+<text class="lb" x="75.0" y="45" text-anchor="middle">ELF header page</text>
+<text class="sb" x="75.0" y="62" text-anchor="middle">read at run time</text>
+<rect class="bx k" x="150" y="24" width="290" height="50" rx="3"/>
+<text class="lb" x="295.0" y="45" text-anchor="middle">text, read-only data</text>
+<text class="sb" x="295.0" y="62" text-anchor="middle">_start and the Image header are here</text>
+<rect class="bx " x="440" y="24" width="130" height="50" rx="3"/>
+<text class="lb" x="505.0" y="54" text-anchor="middle">data</text>
+<rect class="bx " x="570" y="24" width="150" height="50" rx="3"/>
+<text class="lb" x="645.0" y="45" text-anchor="middle">bss</text>
+<text class="sb" x="645.0" y="62" text-anchor="middle">not in the file</text>
+<rect class="bx bad" x="720" y="24" width="160" height="50" rx="3"/>
+<text class="lb" x="800.0" y="45" text-anchor="middle">symbol tables</text>
+<text class="sb" x="800.0" y="62" text-anchor="middle">after the bss</text>
+<text class="sb" x="0" y="90">0x80200000</text>
+<text class="sb" x="150" y="90">+0x1000</text>
+<text class="lb" x="2" y="112">A flat image must begin with the header and a jump, and must be one piece: the two red parts are what changes.</text>
+<text class="sb" x="2" y="127">riscv64: the ELF header page is no longer loaded. Every architecture: the symbol tables move before the data, so the bss is last.</text>
+</svg>
+<p>The kernel reads its own ELF header from the image base at run time, in
+four places (<code>kernel/elf.c:600</code>, <code>:730</code>,
+<code>:764</code>, <code>kernel/mm/system_mmap.c:428</code>). The linker can
+load that header only at the start of the first segment, so on riscv64,
+where the boot header has to be there, it cannot be in memory at all.</p>
+<p>The plan therefore makes the kernel read <b>no ELF structure of its own
+image</b>: the constructors and the image's extent come from symbols of the
+linker script, and the symbol table from the two arrays that the build
+already fills after the link. On x86 the ELF header page stays at the image
+base, unread: it is what keeps the file a flat picture of memory from its
+first byte.</p>
+<p>Putting the bss last serves both: it is what lets QEMU's flat multiboot
+loading and the <code>Image</code>'s "image size" field describe the whole
+kernel.</p>
+</details>
+
+<h3>The four options side by side</h3>
+<div class="tbl"><table>
+<thead><tr><th></th><th>A. What Tilck already speaks
+<span class="pill dec">chosen</span></th><th>B. Linux
+everywhere, multiboot dropped</th><th>C. Linux x86 beside multiboot</th>
+<th>D. PVH on x86</th></tr></thead>
+<tbody>
+<tr><td>x86 image</td><td>the ELF, with the address fields</td><td>a
+bzImage-style file: setup stub + flat kernel</td><td>the ELF, and that file
+as a second product</td><td>the ELF, with a note</td></tr>
+<tr><td>riscv64 image</td><td colspan="4">the flat <code>Image</code>, in
+every option</td></tr>
+<tr><td>New code, roughly</td><td>200 to 300 lines</td><td>1,000 to 1,500
+lines; loaders converted</td><td>about 1,000 lines</td><td>about 150 lines
+more than A</td></tr>
+<tr><td>Tilck's loaders</td><td>unchanged</td><td>rewritten to fill a zero
+page</td><td>unchanged</td><td>unchanged</td></tr>
+<tr><td>Framebuffer in QEMU direct boot</td><td>no: text or serial</td>
+<td>yes on BIOS, through the stub</td><td>yes on BIOS, through the
+stub</td><td>no</td></tr>
+<tr><td>Framebuffer under GRUB</td><td>the one the image asks for</td>
+<td>only if the user sets <code>gfxpayload</code></td><td>both ways
+exist</td><td>the one the image asks for (multiboot)</td></tr>
+<tr><td>Third-party loaders</td><td>GRUB, Limine (multiboot); U-Boot
+<code>booti</code></td><td>GRUB, Limine (<code>linux</code>)</td><td>all of
+A and B</td><td>as A</td></tr>
+<tr><td>Direct boot under UEFI</td><td colspan="4">no, in every option: it
+needs the EFI application stage</td></tr>
+<tr><td>Risk</td><td>small</td><td>large: new format, real-mode code in the
+image, loader differences, the originality question</td><td>medium</td>
+<td>small; QEMU only</td></tr>
+</tbody></table></div>
+
+<details class="more"><summary>Details: why not "Linux everywhere"</summary>
+<ul>
+<li>It gives up the one protocol in which the image states the mode it
+needs. Under GRUB on BIOS a default entry would land in text mode, and under
+GRUB on EFI without a video module in nothing.</li>
+<li>It is not one protocol but three front ends (x86, device tree, EFI).</li>
+<li>It still does not give direct boot under UEFI: OVMF's path for images
+that are not PE needs a relocatable kernel and is being removed.</li>
+<li>Part of the x86 interface (the framebuffer description, the E820 entry)
+is written down only in GPL headers, not in the documentation.</li>
+</ul>
+</details>
+
+<h3>Later stages <span class="pill later">later</span></h3>
+<svg class="dia" viewBox="0 0 880 146" role="img" aria-label="Later stages, each decided separately">
+<text class="hd" x="2" y="14">Started by</text>
+<text class="hd" x="178" y="14">Loader</text>
+<text class="hd" x="426" y="14">Entry</text>
+<text class="hd" x="666" y="14">What it adds</text>
+<rect class="bx " x="0" y="26" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="45" text-anchor="middle">QEMU -kernel</text>
+<text class="sb" x="75.0" y="61" text-anchor="middle">SeaBIOS</text>
+<rect class="bx " x="176" y="26" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="45" text-anchor="middle">QEMU Linux loader</text>
+<text class="sb" x="287.0" y="61" text-anchor="middle">enters the 16-bit setup stub</text>
+<path class="ar " d="M153 49.0 H167"/>
+<path class="ah " d="M167 45.0 L174 49.0 L167 53.0 Z"/>
+<rect class="bx k" x="424" y="26" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="45" text-anchor="middle">Linux x86 entry</text>
+<text class="sb" x="531.0" y="61" text-anchor="middle">stub: E820, VBE; then 32-bit</text>
+<path class="ar " d="M401 49.0 H415"/>
+<path class="ah " d="M415 45.0 L422 49.0 L415 53.0 Z"/>
+<rect class="bx " x="664" y="26" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="45" text-anchor="middle">framebuffer in direct boot</text>
+<text class="sb" x="772.0" y="61" text-anchor="middle">second image file</text>
+<path class="ar " d="M641 49.0 H655"/>
+<path class="ah " d="M655 45.0 L662 49.0 L655 53.0 Z"/>
+<rect class="bx " x="0" y="84" width="150" height="46" rx="5"/>
+<text class="lb " x="75.0" y="103" text-anchor="middle">QEMU -kernel</text>
+<text class="sb" x="75.0" y="119" text-anchor="middle">OVMF or EDK2</text>
+<rect class="bx " x="176" y="84" width="222" height="46" rx="5"/>
+<text class="lb " x="287.0" y="103" text-anchor="middle">the firmware itself</text>
+<text class="sb" x="287.0" y="119" text-anchor="middle">LoadImage, StartImage</text>
+<path class="ar " d="M153 107.0 H167"/>
+<path class="ah " d="M167 103.0 L174 107.0 L167 111.0 Z"/>
+<rect class="bx k" x="424" y="84" width="214" height="46" rx="5"/>
+<text class="lb k" x="531.0" y="103" text-anchor="middle">EFI application</text>
+<text class="sb" x="531.0" y="119" text-anchor="middle">UEFI loader with the kernel inside</text>
+<path class="ar " d="M401 107.0 H415"/>
+<path class="ah " d="M415 103.0 L422 107.0 L415 111.0 Z"/>
+<rect class="bx " x="664" y="84" width="216" height="46" rx="5"/>
+<text class="lb " x="772.0" y="103" text-anchor="middle">GOP framebuffer, all EFI tables</text>
+<text class="sb" x="772.0" y="119" text-anchor="middle">same on every architecture</text>
+<path class="ar " d="M641 107.0 H655"/>
+<path class="ah " d="M655 103.0 L662 107.0 L655 111.0 Z"/>
+</svg>
+<details class="more"><summary>Details: Tilck as an EFI application</summary>
+<p>Tilck's UEFI loader with three changes: the kernel ELF carried inside it
+instead of read from its volume; the command line taken from the load
+options when there are any, with no menu then; the RAM disk taken from the
+firmware's <code>LoadFile2</code> protocol when it is offered. On x86 the
+file also needs a Linux setup header for QEMU to accept
+<code>-initrd</code>. Estimated at 300 to 400 lines for x86; riscv64 needs
+the UEFI loader ported first.</p>
+</details>
+<details class="more"><summary>Details: a boot-info structure owned by the
+kernel</summary>
+<p>Today the kernel's internal format is the multiboot info. That already
+costs two things: the RSDP and the EFI runtime pointer travel in an unrelated
+field, and on riscv64 an initrd above 4 GB is refused. Before a second
+protocol is added on x86 the kernel should get its own structure, filled by
+one small front end per protocol.</p>
+<p>The same structure is what the multi-kernel's soft reboot will hand to a
+restarted instance, and its device-tree front end serves aarch64 as it
+is.</p>
+</details>
+
+<h2 id="questions">8. What was decided, and what is still open</h2>
+
+<div class="short">
+<p><b>Still open</b> are only the three later stages. None is planned, and
+nothing in the chosen plan prepares or blocks them.</p>
+</div>
+
+<div class="tbl"><table>
+<thead><tr><th>Later stage <span class="pill later">later</span></th>
+<th>What it would give</th><th>What it costs</th></tr></thead>
+<tbody>
+<tr><td>A boot-info structure owned by the kernel</td><td>one small front
+end per protocol; no more RSDP in an unrelated multiboot field; no 4 GB
+limit for the initrd on riscv64; the contract for the multi-kernel's soft
+reboot</td><td>the memory code uses the multiboot region types in seven
+files</td></tr>
+<tr><td>The Linux x86 protocol</td><td>a framebuffer in QEMU direct boot on
+a BIOS machine; the <code>linux</code> command of GRUB and Limine</td>
+<td>a second image file, a 16-bit setup stub, about 1,000 lines; part of the
+interface is written down only in GPL headers</td></tr>
+<tr><td>Tilck as an EFI application</td><td>direct boot under UEFI firmware,
+the same on every architecture</td><td>300 to 400 lines in the UEFI loader
+for x86; the loader ported first for riscv64</td></tr>
+</tbody></table></div>
+
+<details class="more"><summary>The questions that were asked, and their
+answers <span class="pill dec">decided 2026-12-24</span></summary>
+<p>The first was answered in words: "agreed that -kernel and -append is the
+goal". The others stand as recommended: the plan was started with them
+unchanged.</p>
+<ol>
+<li><b>"<code>-kernel</code> and <code>-append</code> on all architectures",
+or "a Linux-protocol image on x86 too"?</b> The first. No framebuffer in
+direct boot on x86.</li>
+<li><b>Keep multiboot 1 on x86?</b> Yes.</li>
+<li><b>The kernel's internal boot-info format?</b> Its own structure, as a
+separate later step: not in this plan.</li>
+<li><b>Runners and CI?</b> Direct boot by default, <code>--boot
+loader</code> for the other; at least one CI job per architecture stays on
+the loader path.</li>
+<li><b>The originality rule against an interface?</b> Tilck declares a
+layout that a boot interface fixes itself, from the public specification,
+with its own names. The <code>Image</code> header block in
+<code>kernel/arch/riscv/start.S</code>, which follows Linux's
+<code>head.S</code> closely, is rewritten that way in this work. So is
+<code>include/tilck/common/arch/riscv/image.h</code>, which follows a struct
+of U-Boot (found while planning).</li>
+<li><b>Should the U-Boot path on riscv64 change too?</b> No.</li>
+</ol>
+<p>Accepted with them: bss last on all architectures; the kernel finds what
+it needs about its own image through the linker script's symbols; one
+direct-boot script with an architecture-neutral name and no alias for the
+old one; the address fields on both x86 architectures.</p>
+</details>
+
+<h2 id="checked">9. What was checked, and how</h2>
+<details class="more"><summary>The experiments run on this machine</summary>
+<div class="tbl"><table>
+<thead><tr><th>Experiment</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>riscv64, <code>-kernel</code> with Tilck's ELF</td><td>hangs: QEMU
+enters the ELF header</td></tr>
+<tr><td>riscv64, <code>-kernel</code> with a flat image made from the ELF,
+plus <code>-initrd</code> and <code>-append</code></td><td>boots, runs the
+command, powers off in 0.37 s</td></tr>
+<tr><td>x86_64, <code>-kernel</code> with Tilck's ELF64</td><td>"Cannot load
+x86-64 image, give a 32bit one."</td></tr>
+<tr><td>the same file with the multiboot address fields patched in</td>
+<td>loaded; the kernel reaches long mode</td></tr>
+<tr><td>the same file with a PVH note patched in</td><td>loaded; the kernel
+reaches long mode</td></tr>
+<tr><td>OVMF, <code>-kernel BOOTX64.EFI</code> (Tilck's UEFI loader)</td>
+<td>the loader runs, then cannot find the kernel on "its" volume</td></tr>
+<tr><td>the same with <code>-initrd</code></td><td>QEMU exits: "linux kernel
+too old to load a ram disk"</td></tr>
+<tr><td>OVMF, <code>-kernel</code> with the multiboot ELF</td><td>nothing to
+boot</td></tr>
+<tr><td>EDK2 for riscv64, <code>-kernel</code> with the flat image</td>
+<td>not started</td></tr>
+<tr><td>Limine 12.11.3 on UEFI and on BIOS, multiboot 1, today's i386
+kernel</td><td>shell with an 800x600 framebuffer on both; no ACPI on
+UEFI</td></tr>
+</tbody></table></div>
+</details>
+<details class="more"><summary>What is not verified</summary>
+<ul>
+<li>GRUB was not run (it is not installed here). Its behaviour is read from
+the sources of 2.06, 2.12 and 2.14 by a research agent.</li>
+<li>Limine's Linux protocol and EDK2's internals: read in source by research
+agents, not run.</li>
+<li>The x86_64 kernel prints nothing in any path, so "it is loaded and
+reaches long mode" is all that could be shown for it.</li>
+<li>A VBE call from a Linux-style setup stub, and U-Boot's
+<code>booti</code> with a Tilck image: not tried.</li>
+<li>Nothing was run on macOS or FreeBSD.</li>
+<li>The x86_64 probe with the address fields loaded the kernel without
+its symbol tables, which sit after the bss today. It shows that QEMU takes
+the file and that the start code runs, not a whole image loaded that way:
+that needs the plan's layout change.</li>
+<li>The line counts are estimates.</li>
+</ul>
+</details>
+
+</main>
+</body>
+</html>
