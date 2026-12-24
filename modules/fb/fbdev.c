@@ -78,7 +78,7 @@ static offt fb_seek(fs_handle h, offt off, int whence)
             break;
 
         case SEEK_END:
-            new_pos = dh->h_fpos - off;
+            new_pos = off; /* the size of a device file is 0: devfs_stat() */
             break;
     }
 

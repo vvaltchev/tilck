@@ -420,3 +420,53 @@ int cmd_fsio6(int argc, char **argv)
     free(saved);
     return 0;
 }
+
+/*
+ * lseek() with SEEK_END on /dev/fb0: the size of a device file is zero, as
+ * stat() says, so the offset counts from there, wherever the position is. The
+ * results are those of Linux. Skipped without a framebuffer.
+ */
+int cmd_fsio7(int argc, char **argv)
+{
+    static const struct {
+        off_t off;
+        off_t res;
+    } cases[] = {
+        {    0,   0 },
+        {  100, 100 },
+        { -100,  -1 },
+    };
+
+    bool failed = false;
+    struct stat st;
+    off_t pos;
+    int fd, rc;
+
+    if ((fd = open("/dev/fb0", O_RDWR)) < 0) {
+        printf("No /dev/fb0: skipping the test\n");
+        return 0;
+    }
+
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(st.st_size == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        pos = lseek(fd, 1000, SEEK_SET);
+        DEVSHELL_CMD_ASSERT(pos == 1000);
+
+        errno = 0;
+        pos = lseek(fd, cases[i].off, SEEK_END);
+
+        printf("    lseek(%4ld, SEEK_END): %4ld (%s), expected: %4ld\n",
+               (long)cases[i].off, (long)pos, strerror(errno),
+               (long)cases[i].res);
+
+        failed = failed || pos != cases[i].res;
+        failed = failed || (pos < 0 && errno != EINVAL);
+    }
+
+    close(fd);
+    return failed;
+}
