@@ -64,6 +64,46 @@ static ALWAYS_INLINE u32 release_user_ptable(page_table_t *pt)
     return pf_ref_count_dec(LIN_VA_TO_PA(pt));
 }
 
+/*
+ * Makes `new_pt`, just allocated, a copy of the user page table `orig_pt`, for
+ * another page directory. Both map the same pages from now on, and each of
+ * them copies a private page before writing to it.
+ */
+static void
+clone_user_ptable(page_table_t *new_pt, page_table_t *orig_pt)
+{
+    /* Mark all the non-shared pages in that page-table as COW. */
+    for (u32 i = 0; i < 1024; i++) {
+
+        page_t *const p = &orig_pt->pages[i];
+
+        if (!p->present)
+            continue;
+
+        const ulong orig_paddr = (ulong)p->pageAddr << PAGE_SHIFT;
+
+        /* Sanity-check: if a mapped page has a ref-count, it's > 0 */
+        ASSERT(!pf_has_ref_count(orig_paddr) ||
+               pf_ref_count_get(orig_paddr) > 0);
+
+        if (!(p->avail & PAGE_SHARED)) {
+
+            ASSERT(pf_has_ref_count(orig_paddr));
+
+            if (p->rw)
+                p->avail |= PAGE_COW_ORIG_RW;
+
+            p->rw = false;
+        }
+
+        pf_ref_count_inc(orig_paddr);
+    }
+
+    // copy the page table
+    memcpy(new_pt, orig_pt, sizeof(page_table_t));
+    retain_user_ptable(new_pt);
+}
+
 enum cow_result handle_potential_cow(void *context)
 {
     regs_t *r = context;
@@ -718,39 +758,8 @@ pdir_t *pdir_clone(pdir_t *pdir)
         if (!pdir->entries[i].present)
             continue;
 
-        page_table_t *const orig_pt = pdir_get_page_table(pdir, i);
-        page_table_t *const new_pt = pdir_get_page_table(new_pdir, i);
-
-        /* Mark all the non-shared pages in that page-table as COW. */
-        for (u32 j = 0; j < 1024; j++) {
-
-            page_t *const p = &orig_pt->pages[j];
-
-            if (!p->present)
-                continue;
-
-            const ulong orig_paddr = (ulong)p->pageAddr << PAGE_SHIFT;
-
-            /* Sanity-check: if a mapped page has a ref-count, it's > 0 */
-            ASSERT(!pf_has_ref_count(orig_paddr) ||
-                   pf_ref_count_get(orig_paddr) > 0);
-
-            if (!(p->avail & PAGE_SHARED)) {
-
-                ASSERT(pf_has_ref_count(orig_paddr));
-
-                if (p->rw)
-                    p->avail |= PAGE_COW_ORIG_RW;
-
-                p->rw = false;
-            }
-
-            pf_ref_count_inc(orig_paddr);
-        }
-
-        // copy the page table
-        memcpy(new_pt, orig_pt, sizeof(page_table_t));
-        retain_user_ptable(new_pt);
+        clone_user_ptable(pdir_get_page_table(new_pdir, i),
+                          pdir_get_page_table(pdir, i));
     }
 
     return new_pdir;
