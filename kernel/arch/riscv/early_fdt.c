@@ -36,6 +36,10 @@ void *fdt_blob;   //save virtual address of fdt
 static ulong initrd_paddr;
 static ulong initrd_size;
 
+/* The initrd that fdt_parse_chosen() refused, if any: [start, end) */
+static u64 refused_initrd_start;
+static u64 refused_initrd_end;
+
 static multiboot_info_t *mbi;
 static multiboot_module_t *mod;
 static multiboot_memory_map_t *mmmap;
@@ -112,11 +116,13 @@ void setup_multiboot_info(ulong ramdisk_paddr, ulong ramdisk_size)
         mbi->cmdline = (ulong)cmdline_buf;
     }
 
-    mbi->flags |= MULTIBOOT_INFO_MODS;
-    mbi->mods_addr = (ulong)mod;
-    mbi->mods_count = 1;
-    mod->mod_start = ramdisk_paddr;
-    mod->mod_end = mod->mod_start + ramdisk_size;
+    if (ramdisk_size) {
+        mbi->flags |= MULTIBOOT_INFO_MODS;
+        mbi->mods_addr = (ulong)mod;
+        mbi->mods_count = 1;
+        mod->mod_start = ramdisk_paddr;
+        mod->mod_end = mod->mod_start + ramdisk_size;
+    }
 
     mbi->flags |= MULTIBOOT_INFO_MEM_MAP;
     mbi->mmap_addr = (ulong)mmmap;
@@ -245,9 +251,21 @@ static int fdt_parse_chosen(void *fdt)
     if (start > end)
         goto parse_cmd;
 
-    /* It is assumed that initrd is located at low 32-bit address here */
-    initrd_paddr = (u32)start;
-    initrd_size = (u32)end - initrd_paddr;
+    if (end > UINT32_MAX) {
+
+        /*
+         * The multiboot info has 32 bits for each end of the initrd: a part of
+         * the address would be lost, and the kernel would take for the initrd
+         * something else. It's too early to print anything here: see
+         * fdt_report_refused_initrd().
+         */
+        refused_initrd_start = start;
+        refused_initrd_end = end;
+        goto parse_cmd;
+    }
+
+    initrd_paddr = start;
+    initrd_size = end - start;
 
 parse_cmd:
     /* Try find kernel command line */
@@ -377,6 +395,19 @@ static int fdt_parse_framebuffer(void *fdt)
     mbi->framebuffer_type = MULTIBOOT_FRAMEBUFFER_TYPE_RGB;
     mbi->flags |= MULTIBOOT_INFO_FRAMEBUFFER_INFO;
     return 0;
+}
+
+/* Tells why there is no initrd, if parse_fdt() had to refuse it */
+void fdt_report_refused_initrd(void)
+{
+    if (!refused_initrd_end)
+        return;
+
+    printk("ERROR: ignored the initrd at [%#" PRIx64 ", %#" PRIx64 "): it "
+           "doesn't end below 4 GB\n",
+           refused_initrd_start, refused_initrd_end);
+
+    printk("ERROR: and the multiboot info has only 32 bits for its address\n");
 }
 
 /*

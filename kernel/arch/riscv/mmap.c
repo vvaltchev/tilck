@@ -2,11 +2,15 @@
 
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/system_mmap_int.h>
+#include <tilck/kernel/hal.h>
 
 #include "paging_int.h"
 
 void arch_add_initial_mem_regions(void)
 {
+    /* The region of the initrd is added by our caller: is it missing? */
+    fdt_report_refused_initrd();
+
     /*
      * Reserve 1MB below kernel's head, where
      * the flattened device tree is located.

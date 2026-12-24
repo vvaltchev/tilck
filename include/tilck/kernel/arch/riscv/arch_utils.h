@@ -163,3 +163,5 @@ static ALWAYS_INLINE void *fdt_get_address(void)
     return fdt_blob;
 }
 
+void fdt_report_refused_initrd(void);
+
