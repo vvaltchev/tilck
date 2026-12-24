@@ -307,3 +307,103 @@ int cmd_tty_dp_tasks(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(child.tty == 0);
     return 0;
 }
+
+/* What a program that wants to read the keys themselves does */
+static void tty_rawkill_set_raw(int fd)
+{
+    struct termios tio;
+    int rc;
+
+    rc = ioctl(fd, KDSKBMODE, K_MEDIUMRAW);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = tcgetattr(fd, &tio);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    tio.c_lflag &= ~(ICANON | ECHO | ISIG);
+    rc = tcsetattr(fd, TCSANOW, &tio);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * When a signal kills a process that has put its terminal in medium raw mode,
+ * the kernel puts the terminal back in order, or nobody could use its keyboard
+ * any more. That's the terminal where the process set the mode, even if the
+ * process has no controlling terminal when it dies; and it's only the doing of
+ * that process, not of its children. Only on Tilck: on Linux, the terminal
+ * stays in medium raw mode in all the cases.
+ */
+int cmd_tty_rawkill(int argc, char **argv)
+{
+    static const struct {
+        bool by_child;       /* the child sets the mode, and not its parent */
+        bool new_session;    /* the child calls setsid() before it dies */
+        bool raw;            /* the terminal is in raw mode after that */
+    } cases[] = {
+        { true,  false, false },
+        { true,  true,  false },
+        { false, false, true  },
+        { false, true,  true  },
+    };
+
+    struct termios saved, tio;
+    int fd, pid, rc, wstatus, mode;
+    bool raw, cooked, failed = false;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    fd = open("/dev/tty", O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = tcgetattr(fd, &saved);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        printf("    set by the child: %d, new session: %d, raw: ",
+               cases[i].by_child, cases[i].new_session);
+        fflush(stdout);
+
+        if (!cases[i].by_child)
+            tty_rawkill_set_raw(fd);
+
+        if (!(pid = fork())) {
+
+            if (cases[i].by_child)
+                tty_rawkill_set_raw(fd);
+
+            if (cases[i].new_session && setsid() < 0)
+                exit(1);
+
+            raise(SIGKILL);
+        }
+
+        DEVSHELL_CMD_ASSERT(pid > 0);
+        rc = waitpid(pid, &wstatus, 0);
+        DEVSHELL_CMD_ASSERT(rc == pid);
+
+        rc = ioctl(fd, KDGKBMODE, &mode);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        rc = tcgetattr(fd, &tio);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        /* Leave the terminal as it was, before any check that can fail */
+        rc = ioctl(fd, KDSKBMODE, K_XLATE);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        rc = tcsetattr(fd, TCSANOW, &saved);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        raw = mode == K_MEDIUMRAW && !(tio.c_lflag & (ICANON | ECHO | ISIG));
+        cooked = mode == K_XLATE && (tio.c_lflag & ICANON);
+        printf("%d, expected: %d\n", raw, cases[i].raw);
+
+        DEVSHELL_CMD_ASSERT(WIFSIGNALED(wstatus));
+        DEVSHELL_CMD_ASSERT(WTERMSIG(wstatus) == SIGKILL);
+        failed = failed || !(cases[i].raw ? raw : cooked);
+    }
+
+    close(fd);
+    return failed;
+}

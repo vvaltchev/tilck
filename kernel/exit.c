@@ -309,8 +309,8 @@ void terminate_process(int exit_code, int term_sig)
          * healty state.
          */
 
-        if (pi->did_set_tty_medium_raw)
-            tty_set_medium_raw_mode(pi->proc_tty, false);
+        if (pi->mediumraw_tty)
+            tty_set_medium_raw_mode(pi->mediumraw_tty, false);
     }
 
     if (vforked) {

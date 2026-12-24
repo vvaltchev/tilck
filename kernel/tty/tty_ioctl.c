@@ -202,12 +202,15 @@ static int tty_ioctl_KDSKBMODE(struct tty *t, void *argp)
 
         case K_XLATE:
             t->mediumraw_mode = false;
-            pi->did_set_tty_medium_raw = false;
+
+            if (pi->mediumraw_tty == t)
+                pi->mediumraw_tty = NULL;
+
             break;
 
         case K_MEDIUMRAW:
             t->mediumraw_mode = true;
-            pi->did_set_tty_medium_raw = true;
+            pi->mediumraw_tty = t;
             break;
 
         default:

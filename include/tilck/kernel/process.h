@@ -45,10 +45,21 @@ struct process {
     struct list children;
 
     void *proc_tty;
+
+    /*
+     * The terminal that this process has put in medium raw mode, or NULL. If a
+     * signal kills the process, the terminal is put back in order: it's not
+     * always proc_tty, which the process can lose or change after that. It's
+     * not inherited by the children.
+     *
+     * NOTE: it's only the last one, for a process that changes its controlling
+     * terminal and sets the mode on both: the first one stays in raw mode.
+     */
+    void *mediumraw_tty;
+
     bool did_call_execve;
     bool automatic_reaping;       /* the parent explicitly ignored SIGCHLD */
     bool vforked;                 /* after vfork(), before execve() */
-    bool did_set_tty_medium_raw;
 
     int *set_child_tid;                    /* NOTE: this is an user pointer */
 

@@ -252,6 +252,7 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     atomic_store(&pi->ref_count, 1);
     pi->pid = pid;
     pi->did_call_execve = false;
+    pi->mediumraw_tty = NULL;     /* that's the parent's doing, not ours */
     pi->automatic_reaping = false;
     pi->vforked = false;
 
