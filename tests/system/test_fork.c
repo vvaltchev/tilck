@@ -305,3 +305,120 @@ int cmd_vfork0(int argc, char **argv)
     print_waitpid_change(pid, wstatus);
     return failed;
 }
+
+/* The pipes used by the processes of vfork1, one byte per event */
+static struct {
+    int blocked[2];      /* child -> test: the parent is blocked in vfork() */
+    int exit_now[2];     /* test -> child */
+    int unblocked[2];    /* parent -> test: vfork() returned */
+} v1;
+
+/*
+ * Create a process blocked in vfork(). It goes on, and exits with 7, when its
+ * child gets a byte from the `exit_now` pipe.
+ */
+static int vfork1_create_blocked_parent(void)
+{
+    char c = 0;
+    int pid, child;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        child = vfork();
+
+        if (!child) {
+            write(v1.blocked[1], &c, 1);
+            read(v1.exit_now[0], &c, 1);
+            _exit(0);
+        }
+
+        write(v1.unblocked[1], &c, 1);
+        waitpid(child, NULL, 0);
+        _exit(7);
+    }
+
+    DEVSHELL_CMD_ASSERT(read(v1.blocked[0], &c, 1) == 1);
+    return pid;
+}
+
+static void vfork1_unblock_parent(void)
+{
+    char c = 0;
+    DEVSHELL_CMD_ASSERT(write(v1.exit_now[1], &c, 1) == 1);
+}
+
+static bool vfork1_did_parent_go_on(void)
+{
+    char c;
+    return read(v1.unblocked[0], &c, 1) == 1; /* non-blocking */
+}
+
+static void vfork1_wait_exit(int pid)
+{
+    int rc, wstatus;
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 7);
+    DEVSHELL_CMD_ASSERT(vfork1_did_parent_go_on());
+}
+
+/*
+ * A process blocked in vfork() is not a stopped one, for waitpid(). A stop
+ * signal sent to it stops it: it does not go on after its child exits.
+ */
+int cmd_vfork1(int argc, char **argv)
+{
+    int rc, pid, wstatus;
+
+    DEVSHELL_CMD_ASSERT(pipe(v1.blocked) == 0);
+    DEVSHELL_CMD_ASSERT(pipe(v1.exit_now) == 0);
+    DEVSHELL_CMD_ASSERT(pipe(v1.unblocked) == 0);
+    DEVSHELL_CMD_ASSERT(fcntl(v1.unblocked[0], F_SETFL, O_NONBLOCK) == 0);
+
+    printf(STR_PARENT "waitpid() on a process blocked in vfork()\n");
+    pid = vfork1_create_blocked_parent();
+    rc = waitpid(pid, &wstatus, WUNTRACED | WCONTINUED | WNOHANG);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    vfork1_unblock_parent();
+    vfork1_wait_exit(pid);
+
+    printf(STR_PARENT "Stop it, and then continue it\n");
+    pid = vfork1_create_blocked_parent();
+    DEVSHELL_CMD_ASSERT(kill(pid, SIGSTOP) == 0);
+    vfork1_unblock_parent();
+    rc = waitpid(pid, &wstatus, WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFSTOPPED(wstatus) && WSTOPSIG(wstatus) == SIGSTOP);
+    usleep(50 * 1000);
+    DEVSHELL_CMD_ASSERT(!vfork1_did_parent_go_on());
+    DEVSHELL_CMD_ASSERT(kill(pid, SIGCONT) == 0);
+    vfork1_wait_exit(pid);
+
+    printf(STR_PARENT "Stop it and continue it while it's blocked\n");
+    pid = vfork1_create_blocked_parent();
+    DEVSHELL_CMD_ASSERT(kill(pid, SIGSTOP) == 0);
+    DEVSHELL_CMD_ASSERT(kill(pid, SIGCONT) == 0);
+    vfork1_unblock_parent();
+    vfork1_wait_exit(pid);
+
+    printf(STR_PARENT "Stop it, and then kill it\n");
+    pid = vfork1_create_blocked_parent();
+    DEVSHELL_CMD_ASSERT(kill(pid, SIGSTOP) == 0);
+    DEVSHELL_CMD_ASSERT(kill(pid, SIGKILL) == 0);
+    vfork1_unblock_parent();
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFSIGNALED(wstatus) && WTERMSIG(wstatus) == SIGKILL);
+
+    for (int i = 0; i < 2; i++) {
+        close(v1.blocked[i]);
+        close(v1.exit_now[i]);
+        close(v1.unblocked[i]);
+    }
+
+    return 0;
+}

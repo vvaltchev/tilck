@@ -264,6 +264,14 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
 
 static void signal_wakeup_task(struct task *ti)
 {
+    /*
+     * A killing signal overrides any stop-pending state: clear the
+     * flag (set by action_stop on a SLEEPING task) so the end of the
+     * sleep makes the task RUNNABLE — not STOPPED — and the task
+     * actually runs and dies.
+     */
+    ti->stop_pending = false;
+
     if (ti->vfork_stopped) {
 
         /*
@@ -277,14 +285,6 @@ static void signal_wakeup_task(struct task *ti)
          */
         return;
     }
-
-    /*
-     * A killing signal overrides any stop-pending state: clear the
-     * flag (set by action_stop on a SLEEPING task) so the wake path
-     * below transitions to RUNNABLE — not STOPPED — and the task
-     * actually runs and dies.
-     */
-    ti->stop_pending = false;
 
     if (atomic_load(&ti->state) == TASK_STATE_SLEEPING) {
 
@@ -356,9 +356,6 @@ static void action_stop(struct task *ti, int signum, int fl)
 static void action_continue(struct task *ti, int signum, int fl)
 {
     ASSERT(!is_kernel_thread(ti));
-
-    if (ti->vfork_stopped)
-        return;
 
     trace_signal_delivered(ti->tid, signum);
     ti->wstatus = CONTINUED;

@@ -183,7 +183,7 @@ struct task {
     /* Temp kernel allocations for user requests */
     struct kernel_alloc *kallocs_tree_root;
 
-    /* This task is stopped because of its vfork-ed child */
+    /* This task is sleeping because of its vfork-ed child: see do_fork() */
     bool vfork_stopped;
 
     /* Trace the syscalls of this task (requires debugpanel) */

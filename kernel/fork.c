@@ -122,14 +122,14 @@ int do_fork(regs_t *user_regs, bool vfork)
     if (vfork) {
 
         /*
-         * Park the parent in TASK_STATE_STOPPED until the child execs
-         * or dies. vfork_stopped distinguishes "stopped because of
-         * vfork" from a SIGSTOP, which matters for
-         * signal_wakeup_task() (which won't wake a vfork-stopped
-         * task for a killing signal — see signal.c).
+         * Put the parent to sleep until the child execs or dies: see
+         * unblock_parent_of_vforked_child(). vfork_stopped tells this
+         * sleep from the others: no signal ends it, not even a killing
+         * one — see signal_wakeup_task(). A stop signal is handled as
+         * during any other sleep: see task_stop().
          */
         curr->vfork_stopped = true;
-        task_change_state(curr, TASK_STATE_STOPPED);
+        task_change_state(curr, TASK_STATE_SLEEPING);
 
     } else {
 
@@ -155,8 +155,7 @@ int do_fork(regs_t *user_regs, bool vfork)
 
         /*
          * If we're past schedule() then the vfork-completion code in
-         * process.c transitioned us back to RUNNABLE (and the
-         * scheduler now to RUNNING) and cleared vfork_stopped.
+         * process.c cleared vfork_stopped and ended our sleep.
          */
         ASSERT(!curr->vfork_stopped);
 

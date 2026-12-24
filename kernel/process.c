@@ -578,11 +578,11 @@ unblock_parent_of_vforked_child(struct process *pi)
     parent = get_task(pi->parent_pid);
 
     ASSERT(parent != NULL);
-    ASSERT(atomic_load(&parent->state) == TASK_STATE_STOPPED);
+    ASSERT(atomic_load(&parent->state) == TASK_STATE_SLEEPING);
     ASSERT(parent->vfork_stopped);
 
     parent->vfork_stopped = false;
-    task_change_state(parent, TASK_STATE_RUNNABLE);
+    task_end_sleep(parent);
 }
 
 void
