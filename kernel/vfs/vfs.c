@@ -459,13 +459,15 @@ int vfs_stat64(const char *path, struct k_stat64 *statbuf, bool res_last_sl)
 }
 
 /*
- * Every process runs as root, which can read and write any file and enter any
- * directory, whatever their permission bits are. What it cannot do is to write
- * on a read-only file system and to execute a file with no execute bit at all.
+ * Every process runs as root, which owns every file, and the permission bits
+ * apply to it as to any owner: the answer is the one that open() gives. On a
+ * read-only file system, nothing can be written, whatever the bits are.
  */
 static ALWAYS_INLINE int
 vfs_access_impl(struct mnt_fs *fs, struct vfs_path *p, mode_t mode)
 {
+    /* R_OK, W_OK and X_OK are the permission bits of a class of users */
+    const mode_t needed = mode << 6;
     struct k_stat64 statbuf;
     int rc;
 
@@ -475,13 +477,10 @@ vfs_access_impl(struct mnt_fs *fs, struct vfs_path *p, mode_t mode)
     if ((mode & W_OK) && !(fs->flags & VFS_FS_RW))
         return -EROFS;
 
-    if (!(mode & X_OK) || p->fs_path.type == VFS_DIR)
-        return 0;
-
     if ((rc = fs->fsops->stat(fs, p->fs_path.inode, &statbuf)))
         return rc;
 
-    return statbuf.st_mode & 0111 ? 0 : -EACCES;
+    return (statbuf.st_mode & needed) == needed ? 0 : -EACCES;
 }
 
 int vfs_access(const char *path, mode_t mode)
