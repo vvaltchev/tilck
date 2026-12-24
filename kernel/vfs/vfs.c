@@ -40,8 +40,7 @@ void vfs_close(fs_handle h)
     lf = hb->lf;
     fsops = fs->fsops;
 
-    if (!pi->vforked)
-        remove_all_mappings_of_handle(pi, h);
+    remove_all_mappings_of_handle(pi, h);
 
     if (fsops->on_close)
         fsops->on_close(h);

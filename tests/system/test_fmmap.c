@@ -1046,14 +1046,22 @@ int cmd_fmmap20(int argc, char **argv)
     return failed;
 }
 
-/* Waits for a process created with vfork(), which exits or calls execve() */
-static void fm_vfork_and_wait(bool exec)
+/*
+ * Creates a process with vfork(), which calls `func`, if any, and then exits or
+ * calls execve(), and waits for its end. What it writes to `*map` stays, as it
+ * uses the memory of its parent.
+ */
+static void
+fm_vfork_and_wait(void (*func)(char **), char **map, bool exec)
 {
     int rc, pid, wstatus;
 
     fflush(stdout);
 
     if (!(pid = vfork())) {
+
+        if (func)
+            func(map);
 
         if (exec)
             execl(get_devshell_path(), "devshell", "-h", NULL);
@@ -1080,11 +1088,11 @@ static void fmmap21_child(void *unused)
     DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
 
     printf("vfork() a process that exits, then write to a hole\n");
-    fm_vfork_and_wait(false);
+    fm_vfork_and_wait(NULL, NULL, false);
     fm_write_byte(map, 'p');
 
     printf("vfork() a process that calls execve(), then write to a hole\n");
-    fm_vfork_and_wait(true);
+    fm_vfork_and_wait(NULL, NULL, true);
     fm_write_byte(map + pg, 'q');
 }
 
@@ -1111,4 +1119,101 @@ int cmd_fmmap21(int argc, char **argv)
     fm_remove(fd, fm_file);
 
     return got[0] != 'p' || got[1] != 'q';
+}
+
+/* In a vforked process: maps two pages of the file and writes to the first */
+static void fmmap22_map(char **map)
+{
+    int fd;
+
+    fd = open(fm_file, O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    *map = mmap(NULL,
+                2 * getpagesize(),
+                PROT_READ | PROT_WRITE,
+                MAP_SHARED,
+                fd,
+                0);
+    DEVSHELL_CMD_ASSERT(*map != MAP_FAILED);
+    fm_write_byte(*map, 'v');
+}
+
+/* In a vforked process: un-maps the page in the middle of a mapping of three */
+static void fmmap22_unmap_middle(char **map)
+{
+    int rc;
+
+    rc = munmap(*map + getpagesize(), getpagesize());
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+static void fmmap22_check_byte(int fd, off_t off, char expected)
+{
+    char got;
+    int rc;
+
+    rc = pread(fd, &got, 1, off);
+    DEVSHELL_CMD_ASSERT(rc == 1 && got == expected);
+}
+
+/* The child of fmmap22, which is the parent of the vforked processes */
+static void fmmap22_child(void *exec)
+{
+    const size_t pg = getpagesize();
+    char *map = NULL;
+    int fd, rc;
+
+    fd = open(fm_file, O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    /*
+     * On Linux, the parent has the mapping now. On Tilck, a mapping ends when
+     * the descriptor it was made with is closed: here, it was the child's.
+     */
+    printf("The vforked process maps the file\n");
+    fm_vfork_and_wait(fmmap22_map, &map, exec != NULL);
+    fmmap22_check_byte(fd, 0, 'v');
+    rc = test_sig(fm_read_child, map, running_on_tilck() ? SIGSEGV : 0, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = ftruncate(fd, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = ftruncate(fd, 3 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("The vforked process un-maps a part of a mapping of its parent\n");
+    map = mmap(NULL, 3 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    fm_vfork_and_wait(fmmap22_unmap_middle, &map, exec != NULL);
+
+    rc = test_sig(fm_read_child, map + pg, SIGSEGV, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fm_write_byte(map + 2 * pg, 'w');
+    fmmap22_check_byte(fd, 2 * pg, 'w');
+
+    rc = ftruncate(fd, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = test_sig(fm_read_child, map + 2 * pg, SIGBUS, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * The mappings that a vforked process makes, or changes, are in the address
+ * space of its parent, which goes on using it, and ends, after the process
+ * that made them is gone.
+ */
+int cmd_fmmap22(int argc, char **argv)
+{
+    int fd, rc;
+
+    for (int exec = 0; exec < 2; exec++) {
+
+        printf("- vfork(), then %s\n", exec ? "execve()" : "_exit()");
+        fd = fm_sparse(fm_file, 3);
+        rc = test_sig(fmmap22_child, exec ? &fd : NULL, 0, 0, 0);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        fm_remove(fd, fm_file);
+    }
+
+    return 0;
 }

@@ -590,7 +590,12 @@ unblock_parent_of_vforked_child(struct process *pi)
 void
 vforked_child_transfer_dispose_mi(struct process *pi)
 {
+    struct task *const parent = get_task(pi->parent_pid);
+    struct user_mapping *um;
+
     ASSERT(pi->vforked);
+    ASSERT(parent != NULL);
+    ASSERT(parent->pi->mi == pi->mi);
 
     /*
      * A vforked child shares its parent's address space (the same pdir) and the
@@ -599,11 +604,19 @@ vforked_child_transfer_dispose_mi(struct process *pi)
      * unconditionally, the parent always owns one, so there is nothing to hand
      * back: we just detach our (shared) reference and leave the object owned by
      * the parent. This makes process_free_mappings_info() a no-op for us.
+     *
+     * The mappings that we created stay in that address space, so from now on
+     * they are of our parent. None of them uses a handle of ours, as those end
+     * with the handle: see vfs_close().
      */
 
-    DEBUG_ONLY(struct task *parent = get_task(pi->parent_pid));
-    ASSERT(parent != NULL);
-    ASSERT(parent->pi->mi == pi->mi);
+    list_for_each_ro(um, &pi->mi->mappings, pi_node) {
+
+        ASSERT(!um->h || ((struct fs_handle_base *)um->h)->pi != pi);
+
+        if (um->pi == pi)
+            um->pi = parent->pi;
+    }
 
     pi->mi = NULL;
 }
@@ -838,10 +851,11 @@ int setup_process(struct elf_program_info *pinfo,
         if (pi->vforked) {
 
             /*
-             * In case of vforked processes, we cannot remove any mappings and
-             * we need some special management for the mappings info
-             * object (pi->mi).
+             * In case of vforked processes, we cannot remove any mappings but
+             * the ones that use a handle of ours, and we need some special
+             * management for the mappings info object (pi->mi).
              */
+            remove_all_file_mappings(pi);
             vforked_child_transfer_dispose_mi(pi);
 
         } else {
