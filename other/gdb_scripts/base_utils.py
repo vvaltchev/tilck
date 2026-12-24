@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 import gdb # pylint: disable=import-error
+import gdb.printing # pylint: disable=import-error
 from collections import namedtuple
 from . import tilck_types as tt
 

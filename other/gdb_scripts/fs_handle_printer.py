@@ -3,6 +3,13 @@
 import gdb # pylint: disable=import-error
 from . import base_utils as bu
 
+# The VFS_SPFL_* flags in vfs_base.h
+SPEC_FLAGS = [
+    (1 << 1, "MMAP"),
+    (1 << 2, "NO_LF"),
+    (1 << 3, "RAW_MEMORY"),
+]
+
 class printer_fs_handle_base:
 
     def __init__(self, val):
@@ -15,19 +22,8 @@ class printer_fs_handle_base:
 
         h = self.val
         spec_flags = h['spec_flags']
-        spf_str = ""
-
-        if spec_flags == 0:
-
-            spf_str = "(none)"
-
-        else:
-
-            if spec_flags & (1 << 0):
-                spf_str += "NO_USER_COPY "
-
-            if spec_flags & (1 << 1):
-                spf_str += "MMAP"
+        names = [ name for flag, name in SPEC_FLAGS if spec_flags & flag ]
+        spf_str = " ".join(names) if spec_flags else "(none)"
 
         return [
             ("pi        ", h['pi']['pid']),
