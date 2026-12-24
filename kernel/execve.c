@@ -37,11 +37,6 @@ struct execve_ctx {
 };
 
 static int
-do_execve_int(struct execve_ctx *ctx,
-              const char *path,
-              const char *const *argv);
-
-static int
 execve_get_path(const char *user_path, char **path_ref)
 {
     int rc = 0;
@@ -160,12 +155,17 @@ execve_final_steps(struct task *ti,
     }
 }
 
+/*
+ * Replaces the path and the arguments of a script with the ones of its
+ * interpreter, which get the path of the script and its arguments at the end.
+ */
 static inline int
 execve_handle_script(struct execve_ctx *ctx,
-                     const char *path,
-                     const char *const *argv)
+                     const char **path_ref,
+                     const char *const **argv_ref)
 {
     int i;
+    const char *const *argv = *argv_ref;
     const char **new_argv = ctx->argv_stack[ctx->reclvl];
     char *hdr = ctx->hdr_stack[ctx->reclvl];
     const char **na = new_argv;
@@ -204,8 +204,10 @@ execve_handle_script(struct execve_ctx *ctx,
 
             na[i] = NULL;
             ctx->reclvl++;
-            new_argv[l ? 2 : 1] = path;
-            return do_execve_int(ctx, new_argv[0], new_argv);
+            new_argv[l ? 2 : 1] = *path_ref;
+            *path_ref = new_argv[0];
+            *argv_ref = new_argv;
+            return 0;
         }
     }
 
@@ -244,29 +246,34 @@ execve_do_task_switch(struct execve_ctx *ctx, struct task *ti)
     }
 }
 
+/*
+ * Loads the program at `*path_ref`. If that's a script, loads its interpreter
+ * instead, which can be a script too, and updates the path and the arguments.
+ */
 static int
 execve_load_elf(struct execve_ctx *ctx,
-                const char *path,
-                const char *const *argv,
+                const char **path_ref,
+                const char *const **argv_ref,
                 struct elf_program_info *pinfo)
 {
+    char *hdr;
     int rc;
-    char *hdr = ctx->hdr_stack[ctx->reclvl];
 
-    bzero(hdr, ELF_RAW_HEADER_SIZE);
+    while (true) {
 
-    if ((rc = load_elf_program(path, hdr, pinfo))) {
-        if (rc == -ENOEXEC && hdr[0] == '#' && hdr[1] == '!') {
+        hdr = ctx->hdr_stack[ctx->reclvl];
+        bzero(hdr, ELF_RAW_HEADER_SIZE);
+        rc = load_elf_program(*path_ref, hdr, pinfo);
 
-            if (ctx->reclvl == MAX_SCRIPT_REC)
-                return -ELOOP;
+        if (rc != -ENOEXEC || hdr[0] != '#' || hdr[1] != '!')
+            return rc;
 
-            rc = execve_handle_script(ctx, path, argv);
-        }
-        return rc;
+        if (ctx->reclvl == MAX_SCRIPT_REC)
+            return -ELOOP;
+
+        if ((rc = execve_handle_script(ctx, path_ref, argv_ref)))
+            return rc;
     }
-
-    return 0;
 }
 
 static void
@@ -335,7 +342,7 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
 
     ASSERT(is_preemption_enabled());
 
-    if ((rc = execve_load_elf(ctx, path, argv, &pinfo))) {
+    if ((rc = execve_load_elf(ctx, &path, &argv, &pinfo))) {
 
         /* load failed */
 

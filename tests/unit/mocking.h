@@ -21,7 +21,9 @@
     ret __real_##name(t1, t2, t3, t4);                                \
     ret __wrap_##name(t1, t2, t3, t4);
 
-
+#define DECL_FUNCS_6(name, ret, t1, t2, t3, t4, t5, t6)               \
+    ret __real_##name(t1, t2, t3, t4, t5, t6);                        \
+    ret __wrap_##name(t1, t2, t3, t4, t5, t6);
 
 extern "C" {
 
@@ -30,12 +32,16 @@ extern "C" {
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/fs/vfs_base.h>
+#include <tilck/kernel/elf_loader.h>
+#include <tilck/kernel/hal.h>
 
 #define DEF_0(x, n, ret) DECL_FUNCS_0(n, ret)
 #define DEF_1(x, n, ret, t1) DECL_FUNCS_1(n, ret, t1)
 #define DEF_2(x, n, ret, t1, t2) DECL_FUNCS_2(n, ret, t1, t2)
 #define DEF_3(x, n, ret, t1, t2, t3) DECL_FUNCS_3(n, ret, t1, t2, t3)
 #define DEF_4(x, n, ret, t1, t2, t3, t4) DECL_FUNCS_4(n, ret, t1, t2, t3, t4)
+#define DEF_6(x, n, ret, t1, t2, t3, t4, t5, t6)                      \
+    DECL_FUNCS_6(n, ret, t1, t2, t3, t4, t5, t6)
 
 #include "mocked_funcs.h"
 
@@ -44,6 +50,7 @@ extern "C" {
 #undef DEF_2
 #undef DEF_3
 #undef DEF_4
+#undef DEF_6
 }
 
 #define DEF_0(what, name, ret)                                        \
@@ -69,6 +76,11 @@ extern "C" {
 #define DEF_4(what, name, ret, t1, t2, t3, t4)                        \
     virtual ret name(t1 a1, t2 a2, t3 a3, t4 a4) {                    \
         return __##what##_##name(a1, a2, a3, a4);                     \
+    }
+
+#define DEF_6(what, name, ret, t1, t2, t3, t4, t5, t6)                \
+    virtual ret name(t1 a1, t2 a2, t3 a3, t4 a4, t5 a5, t6 a6) {      \
+        return __##what##_##name(a1, a2, a3, a4, a5, a6);             \
     }
 
 
@@ -99,9 +111,11 @@ protected:
 #undef DECL_FUNCS_2
 #undef DECL_FUNCS_3
 #undef DECL_FUNCS_4
+#undef DECL_FUNCS_6
 
 #undef DEF_0
 #undef DEF_1
 #undef DEF_2
 #undef DEF_3
 #undef DEF_4
+#undef DEF_6

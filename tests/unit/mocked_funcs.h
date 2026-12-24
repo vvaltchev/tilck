@@ -28,3 +28,8 @@ DEF_4(real, copy_str_from_user, int, void *, const void *, size_t, size_t *);
 DEF_3(real, copy_from_user, int, void *, const void *, size_t);
 DEF_3(real, user_prepare_range, int, void *, size_t, bool);
 DEF_1(real, find_addr_of_symbol, ulong, const char *);
+DEF_3(real, load_elf_program, int,
+      const char *, char *, struct elf_program_info *);
+DEF_6(real, setup_process, int,
+      struct elf_program_info *, struct task *, const char *const *,
+      const char *const *, struct task **, regs_t *);

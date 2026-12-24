@@ -27,6 +27,8 @@ set(
     copy_str_from_user
     copy_from_user
     user_prepare_range
+    load_elf_program
+    setup_process
 
     experiment_bar
     experiment_foo
