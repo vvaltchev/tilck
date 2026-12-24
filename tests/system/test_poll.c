@@ -9,6 +9,8 @@
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/select.h>
+#include <sys/stat.h>
 #include <poll.h>
 
 #include "devshell.h"
@@ -630,4 +632,56 @@ int cmd_poll4(int argc, char **argv)
 
     printf(STR_PARENT "poll() correctly woke on the 2nd write\n");
     return 0;
+}
+
+/* Returns the number of the wrong results */
+static int poll5_check(const char *path, int flags)
+{
+    struct pollfd fds[1];
+    struct timeval tv = {0};
+    fd_set readfds;
+    int fd, poll_rc, select_rc;
+
+    fd = open(path, flags);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    fds[0] = (struct pollfd) {
+        .fd = fd,
+        .events = POLLIN,
+    };
+
+    FD_ZERO(&readfds);
+    FD_SET(fd, &readfds);
+
+    poll_rc = poll(fds, 1, 0);
+    select_rc = select(fd + 1, &readfds, NULL, NULL, &tv);
+    close(fd);
+
+    printf("%s, flags %d: poll(): %d, revents: %#x; select(): %d\n",
+           path, flags, poll_rc, fds[0].revents, select_rc);
+
+    return poll_rc != 1 || fds[0].revents != POLLIN || select_rc != 1;
+}
+
+/*
+ * A file on which read() never waits is always readable, for poll() and for
+ * select(): also when it is opened read-only.
+ */
+int cmd_poll5(int argc, char **argv)
+{
+    const char *const path = "/tmp/poll5";
+    int fd, rc, failures = 0;
+
+    fd = open(path, O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    close(fd);
+
+    failures += poll5_check(path, O_RDONLY);
+    failures += poll5_check(path, O_RDWR);
+    failures += poll5_check("/dev/null", O_RDONLY);
+    failures += poll5_check("/tmp", O_RDONLY);
+
+    rc = unlink(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return failures != 0;
 }

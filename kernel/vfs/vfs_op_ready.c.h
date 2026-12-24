@@ -7,7 +7,7 @@ int vfs_read_ready(fs_handle h)
     struct fs_handle_base *hb = (struct fs_handle_base *) h;
 
     if (!hb->fops->read_ready)
-        return !!(hb->fl_flags & (O_RDWR | O_RDONLY));
+        return (hb->fl_flags & O_ACCMODE) != O_WRONLY;
 
     return hb->fops->read_ready(h);
 }
