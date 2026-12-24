@@ -488,11 +488,11 @@ int sys_clock_getres_time32(clockid_t clk_id, struct k_timespec32 *user_res)
     struct k_timespec32 tp32;
     int rc;
 
-    if (!user_res)
-        return -EINVAL;
-
     if ((rc = do_clock_getres(clk_id, &tp64)))
         return rc;
+
+    if (!user_res)
+        return 0; /* The caller only asks if the clock exists */
 
     tp32 = (struct k_timespec32) {
         .tv_sec = (s32) tp64.tv_sec,
@@ -510,11 +510,11 @@ int sys_clock_getres(clockid_t clk_id, struct k_timespec64 *user_res)
     struct k_timespec64 tp;
     int rc;
 
-    if (!user_res)
-        return -EINVAL;
-
     if ((rc = do_clock_getres(clk_id, &tp)))
         return rc;
+
+    if (!user_res)
+        return 0; /* The caller only asks if the clock exists */
 
     if ((rc = copy_to_user(user_res, &tp, sizeof(tp))) < 0)
         return rc;

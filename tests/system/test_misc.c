@@ -538,9 +538,26 @@ static int clock_getres64(clockid_t clk, struct timespec *res)
 }
 
 /*
+ * clock_getres() with no place for the result, with both the system calls: it
+ * just tells if the clock exists. Returns 0 or the error.
+ */
+static int clock_getres_null(clockid_t clk)
+{
+    int err = clock_getres64(clk, NULL) ? errno : 0;
+
+#ifdef SYS_clock_getres_time32
+    const int err32 = syscall(SYS_clock_getres_time32, clk, NULL) ? errno : 0;
+
+    DEVSHELL_CMD_ASSERT(err32 == err);
+#endif
+
+    return err;
+}
+
+/*
  * The resolution of a clock: more than zero and less than a second, and the
  * same with the two system calls. On Linux, it's 1 ns, or a tick of the timer
- * for the coarse clocks.
+ * for the coarse clocks. A NULL result pointer is fine, if the clock exists.
  */
 int cmd_clock_getres(int argc, char **argv)
 {
@@ -559,7 +576,7 @@ int cmd_clock_getres(int argc, char **argv)
 
     struct timespec r1, r2;
     bool failed = false;
-    int rc;
+    int rc, err;
 
     for (int i = 0; i < ARRAY_SIZE(clocks); i++) {
 
@@ -568,13 +585,21 @@ int cmd_clock_getres(int argc, char **argv)
         rc = clock_getres64(clocks[i].clk, &r2);
         DEVSHELL_CMD_ASSERT(rc == 0);
 
-        printf("    %-16s: %lld.%09ld, %lld.%09ld\n", clocks[i].name,
+        err = clock_getres_null(clocks[i].clk);
+
+        printf("    %-16s: %lld.%09ld, %lld.%09ld, NULL: %d\n", clocks[i].name,
                (long long)r1.tv_sec, (long)r1.tv_nsec,
-               (long long)r2.tv_sec, (long)r2.tv_nsec);
+               (long long)r2.tv_sec, (long)r2.tv_nsec, err);
 
         if (r1.tv_sec || r2.tv_sec || !r1.tv_nsec || r1.tv_nsec != r2.tv_nsec)
             failed = true;
+
+        if (err)
+            failed = true;
     }
 
-    return failed;
+    err = clock_getres_null(100);
+    printf("    %-16s: NULL: %d, expected: %d\n", "no such clock", err, EINVAL);
+
+    return failed || err != EINVAL;
 }
