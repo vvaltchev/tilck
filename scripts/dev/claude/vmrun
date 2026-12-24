@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# scripts/dev/claude/vmrun -- run one command in a fresh Tilck VM, by giving
+# it on the kernel's command line, and say how it ended.
+#
+# The kernel takes the command to run from its command line (-cmd) and QEMU
+# passes that line with -append: the VM boots, runs the command, and turns
+# itself off, after a kernel panic too. See CLAUDE.md, "One command per boot:
+# give it on the kernel command line". It takes about 0.3 s per run.
+#
+#   vmrun cmd fsio8                    a system test (a devshell command)
+#   vmrun cmd myprobe 3                the same, with arguments
+#   vmrun selftest kcond               a kernel selftest
+#   vmrun run /initrd/bin/busybox ls   any program of the image
+#   vmrun -n 20 cmd fsio8              20 runs: a flaky test, a race
+#   vmrun -b other_builds/x cmd fsio8  another build directory
+#
+# Prints one line per run and exits with 0 only if every run ended with
+# status 0. The output of the VM is shown for a run that fails (-o: always).
+#
+# i386 only: riscv64 boots through U-Boot and QEMU's -kernel refuses the
+# x86_64 image. There, use the test runner (tests/runners/single_test_run).
+#
+# Dev-only: never called from the build system.
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+
+MAIN_DIR = os.path.realpath(
+    os.path.join(os.path.dirname(os.path.realpath(__file__)), '../../..')
+)
+
+KERNEL_OPTS = '-sercon -noacpi -pr'
+INIT_PATH   = '/initrd/bin/init'
+DEVSHELL    = '/initrd/usr/bin/devshell'
+
+HELLO_MSG   = 'Hello from Tilck'
+PANIC_MSG   = 'KERNEL PANIC'
+
+# The escape sequences that the kernel's terminal writes on the serial port
+ESCAPES_RE  = re.compile(r'\x1b\[[0-9;?]*[a-zA-Z]|\x1b\(.')
+
+# The line that init prints when the command it ran has ended
+STATUS_RE   = re.compile(r'\[init\] the shell with pid \d+ exited with status: '
+                         r'(\d+)')
+
+# A line of the logo: only the letters that draw boxes in the DEC charset
+LOGO_RE     = re.compile(r'^[ aqxlkmj]*$')
+
+
+def fatal(msg):
+
+    sys.exit(f"vmrun: {msg}")
+
+
+# The value of a variable in the CMake cache of a build directory
+def cmake_var(build_dir, name):
+
+    try:
+        with open(os.path.join(build_dir, 'CMakeCache.txt')) as f:
+            for line in f:
+                if line.startswith(name + ':'):
+                    return line.split('=', 1)[1].strip()
+    except OSError:
+        pass
+
+    return None
+
+
+# The line for -append: the kernel's options, init's and the command
+def kernel_cmdline(args):
+
+    # No respawn of the shell, and exit at the end
+    init_opts = '-nr -e'
+
+    if args.what == 'selftest':
+        init_opts += ' -ns' # do not run the start script
+        command = f"{DEVSHELL} -c selftest {args.name}"
+    elif args.what == 'cmd':
+        command = f"{DEVSHELL} -c {args.name}"
+    else:
+        command = args.name
+
+    for a in args.args:
+
+        if ' ' in a:
+            fatal(f"'{a}': the kernel's command line has no quoting, "
+                  "an argument cannot hold a space")
+
+        command += ' ' + a
+
+    return f"{KERNEL_OPTS} -cmd {INIT_PATH} {init_opts} -- {command}"
+
+
+# One run: returns (the VM's output as text, the seconds it took)
+def run_vm(args, script, cmdline, port):
+
+    qemu_args = [
+        'bash', script,
+        '-nographic', '-no-reboot',
+        '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
+    ]
+
+    if not args.no_kvm and os.access('/dev/kvm', os.R_OK | os.W_OK):
+        qemu_args += ['-enable-kvm', '-cpu', 'host']
+
+    qemu_args += ['-append', cmdline]
+    env = dict(os.environ, GDB_PORT=str(port))
+    start = time.monotonic()
+
+    try:
+        res = subprocess.run(qemu_args,
+                             stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT,
+                             timeout=args.timeout,
+                             env=env)
+        raw = res.stdout
+    except subprocess.TimeoutExpired as e:
+        raw = (e.stdout or b'') + b'\n[vmrun] TIMEOUT\n'
+
+    elapsed = time.monotonic() - start
+    text = raw.decode('latin-1').replace('\r', '')
+    return ESCAPES_RE.sub('', text), elapsed
+
+
+# How a run ended: a short word, and whether that's a success
+def outcome_of(text):
+
+    if PANIC_MSG in text:
+        return 'KERNEL PANIC', False
+
+    if '[vmrun] TIMEOUT' in text:
+        return 'TIMEOUT', False
+
+    m = None
+    for m in STATUS_RE.finditer(text):
+        pass # the last one
+
+    if not m:
+        why = 'the kernel did not boot' if HELLO_MSG not in text else (
+            'no result line from init'
+        )
+        return f"NO RESULT ({why})", False
+
+    status = int(m.group(1))
+    return f"status {status}", status == 0
+
+
+# Print the output of the VM from the kernel's hello line on
+def show_output(text):
+
+    lines = text.split('\n')
+
+    for i, line in enumerate(lines):
+        if HELLO_MSG in line:
+            lines = lines[i:]
+            break
+
+    for line in lines:
+        if line.strip() and not LOGO_RE.match(line):
+            print('    ' + line)
+
+
+def parse_args():
+
+    parser = argparse.ArgumentParser(
+        prog='vmrun',
+        description='Run one command in a fresh Tilck VM (i386), given on '
+                    "the kernel's command line."
+    )
+
+    parser.add_argument('-b', '--build-dir', default='build',
+                        help="the build directory (default: build)")
+    parser.add_argument('-n', '--count', type=int, default=1,
+                        help="how many times to run it (default: 1)")
+    parser.add_argument('-t', '--timeout', type=float, default=30,
+                        help="seconds for each run (default: 30)")
+    parser.add_argument('-p', '--gdb-port', type=int, default=0,
+                        help="the port of QEMU's gdb server (default: one "
+                             "derived from the pid of this process)")
+    parser.add_argument('-o', '--show-output', action='store_true',
+                        help="show the VM's output of the runs that succeed "
+                             "too")
+    parser.add_argument('--no-kvm', action='store_true',
+                        help="do not use KVM, even if it is there")
+
+    parser.add_argument('what', choices=['cmd', 'selftest', 'run'],
+                        help="cmd: a devshell command (a system test); "
+                             "selftest: a kernel selftest; "
+                             "run: a program, by its path in the image")
+    parser.add_argument('name', help="its name, or the program's path")
+    parser.add_argument('args', nargs=argparse.REMAINDER,
+                        help="its arguments, if any")
+
+    return parser.parse_args()
+
+
+def main():
+
+    args = parse_args()
+    build_dir = args.build_dir
+
+    if not os.path.isabs(build_dir) and not os.path.isdir(build_dir):
+        build_dir = os.path.join(MAIN_DIR, build_dir)
+
+    script = os.path.join(build_dir, 'run_multiboot_qemu')
+    arch = cmake_var(build_dir, 'ARCH')
+
+    if arch and arch != 'i386':
+        fatal(f"'{build_dir}' is a build for {arch}: only i386 boots with "
+              "-kernel and -append. Use the test runner there.")
+
+    if not os.path.isfile(script):
+        fatal(f"no run_multiboot_qemu in '{build_dir}': is it a build "
+              "directory, and built?")
+
+    cmdline = kernel_cmdline(args)
+    port = args.gdb_port or 20000 + os.getpid() % 10000
+    failed = 0
+
+    for i in range(1, args.count + 1):
+
+        text, elapsed = run_vm(args, script, cmdline, port)
+        outcome, ok = outcome_of(text)
+        print(f"[{i}/{args.count}] {outcome} ({elapsed:.2f} s)")
+
+        if not ok:
+            failed += 1
+
+        if args.show_output or not ok:
+            show_output(text)
+
+    if args.count > 1:
+        print(f"{args.count - failed} of {args.count} runs ended with "
+              "status 0")
+
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == '__main__':
+    main()

@@ -348,6 +348,21 @@ itself: about 0.3 s per run with KVM on the default build, against
 several seconds, and timing guesses, for a script that waits for the
 prompt and writes to QEMU's stdin.
 
+**`scripts/dev/claude/vmrun` does it in one line** and reads the
+result: one line per run, the VM's output for a run that fails, exit
+code 0 only if every run ended with status 0.
+
+```bash
+scripts/dev/claude/vmrun cmd fsio8           # a system test
+scripts/dev/claude/vmrun cmd myprobe 3       # ...with arguments
+scripts/dev/claude/vmrun selftest kcond      # a kernel selftest
+scripts/dev/claude/vmrun run /initrd/bin/busybox ls /
+scripts/dev/claude/vmrun -n 20 cmd fsio8     # 20 runs: flaky? a race?
+scripts/dev/claude/vmrun -b <build dir> -o cmd fsio8   # -o: show output
+```
+
+What it runs, to do the same by hand or with other QEMU options:
+
 ```bash
 # i386, any build directory; no special configuration
 K="-sercon -noacpi -pr"                      # kernel's own options
