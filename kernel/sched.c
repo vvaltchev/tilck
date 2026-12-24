@@ -902,6 +902,38 @@ void task_continue(struct task *ti)
 }
 
 /*
+ * Tell if `ti`, that has just become RUNNABLE, has to run now, in place of the
+ * current task. Every wake-up requests a reschedule if, and only if, that's
+ * the case. The rule is:
+ *
+ *  - A worker thread runs before any ordinary task and before the workers with
+ *    a lower priority: see wth.c.
+ *
+ *  - An ordinary task that wakes up always displaces another one. Without a
+ *    request, it would wait until the end of the time slice of the current
+ *    task, tens of ms, as nothing else calls the scheduler. Comparing the two
+ *    vruntimes here would not work: at a fresh fork + immediate IPC handoff,
+ *    they are equal.
+ *
+ *  - A current task that is not RUNNING has nothing to defend. We could be in
+ *    an IRQ that landed after it went to sleep, inside do_schedule(), after
+ *    the lookup of the runnable tasks: `ti` (which can be that same task) has
+ *    missed it, and without a request it would wait until the end of the time
+ *    slice of the task that do_schedule() is about to switch to.
+ */
+bool task_runs_before_curr(struct task *ti)
+{
+    struct task *const curr = get_curr_task();
+
+    if (!is_worker_thread(curr) || get_curr_task_state() != TASK_STATE_RUNNING)
+        return true;
+
+    return is_worker_thread(ti) &&
+           wth_get_priority(ti->worker_thread) <
+           wth_get_priority(curr->worker_thread);
+}
+
+/*
  * End the sleep of `ti`: make it RUNNABLE or, if a SIGSTOP-class signal came
  * while it was SLEEPING, STOPPED (see task_stop()). In that case the task
  * stays out of the runnable tree until SIGCONT, and the flag has done its job:
@@ -911,9 +943,9 @@ void task_continue(struct task *ti)
  * that the timer woke it up first: it might be STOPPED now, and only SIGCONT
  * or SIGKILL can make it RUNNABLE.
  *
- * Returns true if this call made `ti` RUNNABLE.
+ * If `ti` becomes RUNNABLE and has to run now, request a reschedule.
  */
-bool task_end_sleep(struct task *ti)
+void task_end_sleep(struct task *ti)
 {
     bool runnable = false;
     ulong var;
@@ -933,7 +965,9 @@ bool task_end_sleep(struct task *ti)
         }
     }
     enable_interrupts(&var);
-    return runnable;
+
+    if (runnable && task_runs_before_curr(ti))
+        sched_set_need_resched();
 }
 
 /*

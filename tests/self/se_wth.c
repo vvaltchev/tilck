@@ -353,3 +353,114 @@ void selftest_wth_self(void)
 }
 
 REGISTER_SELF_TEST(wth_self, se_short, &selftest_wth_self)
+
+struct se_wth_order_ctx {
+
+    struct worker_thread *high;
+    struct worker_thread *low;
+    struct ksem sem;
+    bool signal_sem;           /* the long job has to signal `sem` */
+    atomic_int_t job_running;  /* the long job is not over yet */
+    atomic_int_t in_time;      /* the woken task found it as expected */
+};
+
+/* A job that keeps the CPU for 20 ticks */
+static void test_wth_long_job(void *arg)
+{
+    struct se_wth_order_ctx *ctx = arg;
+    const u64 end = get_ticks() + 20;
+
+    if (ctx->signal_sem)
+        ksem_signal(&ctx->sem, 1);
+
+    while (get_ticks() < end) { }
+
+    atomic_store(&ctx->job_running, 0);
+}
+
+static void test_wth_run_long_job(struct se_wth_order_ctx *ctx)
+{
+    atomic_store(&ctx->job_running, 1);
+    VERIFY(wth_enqueue_on(ctx->low, &test_wth_long_job, ctx));
+    wth_wait_for_completion(ctx->low);
+}
+
+/* An ordinary task whose sleep ends in the middle of the long job */
+static void test_wth_sleeper(void *arg)
+{
+    struct se_wth_order_ctx *ctx = arg;
+
+    kernel_sleep(10);
+    atomic_store(&ctx->in_time, !atomic_load(&ctx->job_running));
+}
+
+/* A job that waits for the long job, run by another worker, to signal `sem` */
+static void test_wth_sem_job(void *arg)
+{
+    struct se_wth_order_ctx *ctx = arg;
+
+    VERIFY(ksem_wait(&ctx->sem, 1, KSEM_WAIT_FOREVER) == 0);
+    atomic_store(&ctx->in_time, atomic_load(&ctx->job_running));
+}
+
+/*
+ * Check which wake-ups displace a running worker thread: not the one of an
+ * ordinary task, but the one of a worker with a higher priority, also when it
+ * waits inside a job, and when it is the running worker that wakes it up.
+ */
+void selftest_wth_order(void)
+{
+    static struct se_wth_all_ctx all;
+    static struct se_wth_order_ctx ctx;
+    int tid;
+
+    all.count = 0;
+    disable_preemption();
+    {
+        iterate_over_tasks(&get_worker_tasks_cb, &all);
+    }
+    enable_preemption();
+
+    ctx.high = wth_find_worker(WTH_PRIO_HIGHEST);
+    ctx.low = ctx.high;
+
+    for (int i = 0; i < all.count; i++) {
+
+        struct worker_thread *const wth = all.workers[i]->worker_thread;
+
+        if (wth_get_priority(wth) > wth_get_priority(ctx.low))
+            ctx.low = wth;
+    }
+
+    printk("[se_wth] the sleep of an ordinary task ends during a job\n");
+    tid = kthread_create(&test_wth_sleeper, 0, &ctx);
+    VERIFY(tid > 0);
+    kernel_sleep(1); /* let it go to sleep */
+    test_wth_run_long_job(&ctx);
+    kthread_join(tid, true);
+
+    if (!atomic_load(&ctx.in_time))
+        panic("[se_wth] an ordinary task displaced a running worker");
+
+    if (ctx.low == ctx.high) {
+        printk("[se_wth] only one worker: skip the rest of the test\n");
+        se_regular_end();
+        return;
+    }
+
+    printk("[se_wth] a job wakes up a worker with a higher priority\n");
+    ksem_init(&ctx.sem, 0, 1);
+    ctx.signal_sem = true;
+    VERIFY(wth_enqueue_on(ctx.high, &test_wth_sem_job, &ctx));
+    kernel_sleep(1); /* let it wait */
+    test_wth_run_long_job(&ctx);
+    wth_wait_for_completion(ctx.high);
+    ksem_destroy(&ctx.sem);
+
+    if (!atomic_load(&ctx.in_time))
+        panic("[se_wth] a worker waited for one with a lower priority");
+
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(wth_order, se_short, &selftest_wth_order)

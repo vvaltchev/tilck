@@ -28,9 +28,7 @@ int wth_create_thread_for(struct worker_thread *t)
 
 void wth_wakeup(struct worker_thread *t)
 {
-    struct worker_thread *curr_tt;
     int exp_state = TASK_STATE_SLEEPING;
-    struct task *curr = get_curr_task();
 
     t->waiting_for_jobs = false;
     atomic_cas_strong(&t->task->state, &exp_state, TASK_STATE_RUNNABLE);
@@ -39,23 +37,12 @@ void wth_wakeup(struct worker_thread *t)
      * if it didn't, an IRQ preempted us and made its state RUNNABLE.
      */
 
-    curr_tt = curr->worker_thread;
-
     /*
-     * A running worker with the same or a higher priority goes on, and calls
-     * the scheduler as soon as it has no more jobs: `t` gets picked there.
-     * That's true only while it's RUNNING: we could be in an IRQ that landed
-     * after it went to sleep, inside do_schedule(), after the lookup of the
-     * runnable workers. Then, `t` (which can be that same worker) has missed
-     * the lookup, and without a request it would wait until the end of the
-     * time slice of the task that do_schedule() is about to switch to.
+     * If a running worker does not leave the CPU to `t`, it calls the scheduler
+     * as soon as it has no more jobs: `t` gets picked there.
      */
-    if (!curr_tt                                    ||
-        t->priority < curr_tt->priority             ||
-        get_curr_task_state() != TASK_STATE_RUNNING)
-    {
+    if (task_runs_before_curr(t->task))
         sched_set_need_resched();
-    }
 }
 
 void wth_wakeup_top(void)

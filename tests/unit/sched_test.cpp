@@ -386,6 +386,59 @@ TEST_F(scheduler_test, worker_wakeup_requests_resched)
     EXPECT_TRUE(need_reschedule());
 }
 
+TEST_F(scheduler_test, end_of_sleep_requests_resched)
+{
+    /*
+     * The end of a sleep requests a reschedule only if the woken task
+     * has to run now: always, except for an ordinary task, or a worker
+     * without a higher priority, while a worker is running.
+     */
+    struct worker_thread hi = {}, lo = {}, lo2 = {};
+
+    hi.priority = 1;
+    lo.priority = 2;
+    lo2.priority = 2;
+    hi.task = make_worker_task(&hi);
+    lo.task = make_worker_task(&lo);
+    lo2.task = make_worker_task(&lo2);
+
+    struct task *const a = make_task_at(0);
+    struct task *const b = make_task_at(0);
+
+    const struct {
+        struct task *curr;
+        struct task *woken;
+        bool resched;
+    } cases[] = {
+        { a,       b,        true  },
+        { a,       lo.task,  true  },
+        { lo.task, b,        false },
+        { lo.task, lo2.task, false },
+        { lo.task, hi.task,  true  },
+        { hi.task, lo.task,  false },
+    };
+
+    for (const auto &c : cases) {
+
+        const auto idx = &c - cases;
+
+        switch_curr_to(c.curr);
+        task_change_state(c.woken, TASK_STATE_SLEEPING);
+        task_end_sleep(c.woken);
+        EXPECT_EQ(atomic_load(&c.woken->state), TASK_STATE_RUNNABLE);
+        EXPECT_EQ(need_reschedule(), c.resched) << "case " << idx;
+
+        /* The current task is not RUNNING any more: always request it */
+        sched_clear_need_resched();
+        task_change_state(c.curr, TASK_STATE_SLEEPING);
+        task_change_state(c.woken, TASK_STATE_SLEEPING);
+        task_end_sleep(c.woken);
+        EXPECT_TRUE(need_reschedule()) << "case " << idx;
+
+        task_change_state(c.curr, TASK_STATE_RUNNABLE);
+    }
+}
+
 
 /* =====================================================================
  *                     Category 3: selection

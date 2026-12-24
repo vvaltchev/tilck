@@ -234,9 +234,7 @@ void task_primary_timer_fire(struct ktimer *t, void *ctx)
     struct task *pos = CONTAINER_OF(t, struct task, primary_timer);
 
     pos->timer_ready = true;
-
-    if (task_end_sleep(pos))
-        sched_set_need_resched();
+    task_end_sleep(pos);
 }
 
 void task_set_wakeup_timer(struct task *ti, u64 ticks)
