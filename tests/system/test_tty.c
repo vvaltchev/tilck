@@ -16,6 +16,8 @@
 #include <sys/select.h>
 #include <linux/kd.h>
 
+#include <tilck/common/dp_abi.h>
+
 #include "devshell.h"
 #include "test_common.h"
 
@@ -232,5 +234,76 @@ int cmd_tty_kbtype(int argc, char **argv)
     printf("\n");
     DEVSHELL_CMD_ASSERT(!memcmp(buf, expected, sizeof(buf)));
     close(fd);
+    return 0;
+}
+
+/* The entry of a process in the list of the tasks that the debug panel gets */
+static struct dp_task_info get_dp_task_info(int pid)
+{
+    static struct dp_task_info tasks[256];
+    int n, i;
+
+    n = syscall(TILCK_CMD_SYSCALL, TILCK_CMD_DP_GET_TASKS,
+                (long)tasks, (long)ARRAY_SIZE(tasks));
+
+    DEVSHELL_CMD_ASSERT(n > 0);
+
+    for (i = 0; i < n; i++) {
+        if (tasks[i].pid == pid)
+            break;
+    }
+
+    DEVSHELL_CMD_ASSERT(i < n);
+    printf("pid: %d, sid: %d, tty: %d\n", pid, tasks[i].sid, tasks[i].tty);
+    return tasks[i];
+}
+
+/*
+ * Test that the tasks can be listed, as the debug panel does, while a process
+ * has no controlling terminal: its tty is 0, a number that no terminal has.
+ */
+int cmd_tty_dp_tasks(int argc, char **argv)
+{
+    struct dp_task_info parent, child;
+    int pid, rc, fds[2];
+    char c = 0;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        rc = setsid();
+        DEVSHELL_CMD_ASSERT(rc == getpid());
+        rc = write(fds[1], &c, 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+
+        while (true)
+            pause();
+    }
+
+    /* Wait for the child to have no terminal, or to fail */
+    close(fds[1]);
+    rc = read(fds[0], &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    close(fds[0]);
+
+    parent = get_dp_task_info(getpid());
+    child = get_dp_task_info(pid);
+
+    kill(pid, SIGKILL);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    DEVSHELL_CMD_ASSERT(parent.tty > 0);
+    DEVSHELL_CMD_ASSERT(child.sid == pid);
+    DEVSHELL_CMD_ASSERT(child.tty == 0);
     return 0;
 }

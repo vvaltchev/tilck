@@ -77,6 +77,7 @@ int dp_mini_debugger_tool(void);
 static void dp_fill_task_info(struct task *ti, struct dp_task_info *out)
 {
     struct process *pi = ti->pi;
+    struct tty *const tty = pi->proc_tty;
 
     *out = (struct dp_task_info) {
         .tid          = ti->tid,
@@ -84,7 +85,7 @@ static void dp_fill_task_info(struct task *ti, struct dp_task_info *out)
         .pgid         = pi->pgid,
         .sid          = pi->sid,
         .parent_pid   = pi->parent_pid,
-        .tty          = tty_get_num(pi->proc_tty),
+        .tty          = tty ? tty_get_num(tty) : 0,
         .state        = (u8) atomic_load(&ti->state),
         .stopped      = is_task_stopped(ti) ? 1 : 0,
         .traced       = ti->traced ? 1 : 0,
