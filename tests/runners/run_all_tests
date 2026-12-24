@@ -789,6 +789,9 @@ def compact_pack_tests(args):
 
     for tt in TEST_TYPES:
 
+        if args.test_type and tt != args.test_type:
+            continue
+
         if tt == 'selftest' and not is_cmake_opt_enabled(KERNEL_SELFTESTS):
             tests_by_type[tt] = []
             continue
