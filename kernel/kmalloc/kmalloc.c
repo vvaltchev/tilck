@@ -1029,7 +1029,8 @@ void *vmalloc(size_t size)
     if (ptr)
         return ptr;
 
-    ptr = hi_vmem_reserve(actual_sz);
+    if (!(ptr = hi_vmem_reserve(actual_sz)))
+        return NULL;
 
     va_begin = (ulong)ptr;
     va_end = va_begin + actual_sz;
