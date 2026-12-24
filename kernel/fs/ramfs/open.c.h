@@ -102,7 +102,7 @@ ramfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
         if ((idir->mode & 0300) != 0300) /* write + execute */
             return -EACCES;
 
-        if (!(i = ramfs_create_inode_file(d, mod, idir)))
+        if (!(i = ramfs_create_inode_file(d, mod)))
             return -ENOSPC;
 
         rc = acquire_subsys_flock(p->fs, i, SUBSYS_VFS, &lf);

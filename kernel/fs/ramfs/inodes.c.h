@@ -44,8 +44,6 @@ ramfs_create_inode_dir(struct ramfs_data *d,
         parent = i;
     }
 
-    i->parent_dir = parent;
-
     if (ramfs_dir_add_entry(i, ".", 1, i) < 0) {
         kfree_obj(i, struct ramfs_inode);
         return NULL;
@@ -66,9 +64,7 @@ ramfs_create_inode_dir(struct ramfs_data *d,
 }
 
 static struct ramfs_inode *
-ramfs_create_inode_file(struct ramfs_data *d,
-                        mode_t mode,
-                        struct ramfs_inode *parent)
+ramfs_create_inode_file(struct ramfs_data *d, mode_t mode)
 {
     struct ramfs_inode *i = ramfs_new_inode(d);
 
@@ -78,7 +74,6 @@ ramfs_create_inode_file(struct ramfs_data *d,
     i->type = VFS_FILE;
     i->mode = (mode & 0777) | S_IFREG;
 
-    i->parent_dir = parent;
     real_time_get_timespec(&i->ctime);
     i->mtime = i->ctime;
     return i;
@@ -122,9 +117,7 @@ static int ramfs_destroy_inode(struct ramfs_data *d, struct ramfs_inode *i)
 }
 
 static struct ramfs_inode *
-ramfs_create_inode_symlink(struct ramfs_data *d,
-                           struct ramfs_inode *parent,
-                           const char *target)
+ramfs_create_inode_symlink(struct ramfs_data *d, const char *target)
 {
     struct ramfs_inode *i = ramfs_new_inode(d);
     char *path;
@@ -144,7 +137,6 @@ ramfs_create_inode_symlink(struct ramfs_data *d,
 
     i->type = VFS_SYMLINK;
     i->mode = 0777 | S_IFLNK;
-    i->parent_dir = parent;
     i->path_len = pl;
     i->path = path;
     real_time_get_timespec(&i->ctime);

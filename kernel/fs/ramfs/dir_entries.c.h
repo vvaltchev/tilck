@@ -36,8 +36,6 @@ ramfs_dir_add_entry(struct ramfs_inode *idir,
     if (!(e = kalloc_obj(struct ramfs_entry)))
         return -ENOSPC;
 
-    ASSERT(ie->parent_dir != NULL);
-
     bintree_node_init(&e->node);
     list_node_init(&e->lnode);
 

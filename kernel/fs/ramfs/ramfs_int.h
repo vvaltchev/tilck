@@ -77,7 +77,6 @@ struct ramfs_inode {
     nlink_t nlink;
     mode_t mode;
     size_t blocks_count;               /* count of page-size blocks */
-    struct ramfs_inode *parent_dir;
     struct list mappings_list;         /* see ramfs_unmap_past_eof_mappings() */
 
     union {
@@ -163,9 +162,7 @@ static int
 ramfs_inode_truncate_safe(struct ramfs_inode *i, offt len, bool no_perm_check);
 
 static struct ramfs_inode *
-ramfs_create_inode_file(struct ramfs_data *d,
-                        mode_t mode,
-                        struct ramfs_inode *parent);
+ramfs_create_inode_file(struct ramfs_data *d, mode_t mode);
 
 static int
 ramfs_destroy_inode(struct ramfs_data *d, struct ramfs_inode *i);

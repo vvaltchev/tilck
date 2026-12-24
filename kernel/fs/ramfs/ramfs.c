@@ -162,9 +162,7 @@ static int ramfs_symlink(const char *target, struct vfs_path *lp)
     struct ramfs_data *d = lp->fs->device_data;
     int rc;
 
-    n = ramfs_create_inode_symlink(d, lp->fs_path.dir_inode, target);
-
-    if (!n)
+    if (!(n = ramfs_create_inode_symlink(d, target)))
         return -ENOSPC;
 
     if ((rc = ramfs_dir_add_entry_at(lp, n)))
@@ -240,12 +238,10 @@ ramfs_dir_set_parent(struct ramfs_inode *i, struct ramfs_inode *new_parent)
     struct ramfs_entry *dotdot = ramfs_dir_get_entry_by_name(i, "..", 2);
 
     ASSERT(dotdot != NULL);
-    ASSERT(dotdot->inode == i->parent_dir);
 
     dotdot->inode->nlink--;
     dotdot->inode = new_parent;
     new_parent->nlink++;
-    i->parent_dir = new_parent;
 }
 
 static int
