@@ -175,3 +175,22 @@ TEST_F(fat_mmap_big_clusters, failure_leaves_nothing_mapped)
     for (size_t i = 0; i < FILE_PAGES; i++)
         ASSERT_EQ(mapped_page_val(i), file_page_val(i));
 }
+
+/* Every region of the file: it can begin and end in the middle of a cluster */
+TEST_F(fat_mmap_big_clusters, any_region_shows_its_own_pages)
+{
+    for (size_t first = 0; first < FILE_PAGES; first++) {
+        for (size_t count = 1; count <= FILE_PAGES - first; count++) {
+
+            ASSERT_EQ(map_file(first, count), 0);
+
+            for (size_t i = 0; i < count; i++) {
+                ASSERT_EQ(mapped_page_val(i), file_page_val(first + i))
+                    << "page " << i << " of " << count << ", from " << first;
+            }
+
+            ASSERT_EQ(mapped_page_val(count), 0);
+            unmap_pages(nullptr, TO_PTR(map_va), count, false);
+        }
+    }
+}

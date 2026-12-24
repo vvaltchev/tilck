@@ -134,8 +134,8 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 
                 // Our region begins somewhere in the middle of this cluster.
                 // This can happen only with cluster_size > PAGE_SIZE.
-                off = off_begin;
                 data += off_begin - off;
+                off = off_begin;
             }
 
             /*
@@ -164,9 +164,9 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
             vaddr += pg_count << PAGE_SHIFT;
             off += pg_count << PAGE_SHIFT;
 
-            // After each iteration, `off` must always be aligned
-            // at `cluster_size`
-            ASSERT((off % d->cluster_size) == 0);
+            // We got to the end of the cluster or to the end of our region,
+            // which can be in the middle of this cluster.
+            ASSERT(off == MIN(clu_end_off, off_end));
 
         } else {
 
