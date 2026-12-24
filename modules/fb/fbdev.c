@@ -27,6 +27,11 @@
 extern ulong fb_vaddr;
 extern u32 fb_size;
 
+/*
+ * The mappings of the framebuffer in the whole system. Like the list of the
+ * mappings of a ramfs file, it is changed and walked only with preemption
+ * disabled: here, in fork() and where a mapping is removed.
+ */
 static struct list mappings_list = STATIC_LIST_INIT(mappings_list);
 
 /* The bytes of the framebuffer from `pos` that a transfer can move */
@@ -133,7 +138,11 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 
 register_mapping:
     if (!(flags & VFS_MM_DONT_REGISTER)) {
-        list_add_tail(&mappings_list, &um->inode_node);
+        disable_preemption();
+        {
+            list_add_tail(&mappings_list, &um->inode_node);
+        }
+        enable_preemption();
     }
 
     return 0;
@@ -143,6 +152,8 @@ register_mapping:
 static bool fbdev_is_last_mapping(struct user_mapping *um)
 {
     struct user_mapping *pos;
+
+    ASSERT(!is_preemption_enabled());
 
     list_for_each_ro(pos, &mappings_list, inode_node) {
         if (pos != um)
