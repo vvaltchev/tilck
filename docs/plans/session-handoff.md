@@ -17,7 +17,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
   by the owner's decision. `exp-work` is the owner's name for the unstable
   branch: the work goes on there, and is merged again when he says so.
-- `docs/plans/storage-stack-review.html` (draft 31): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 32): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -114,7 +114,17 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   disk was freed while in use. The counts are atomics now. The way it was
   proven (a stress of shell loops, an audit of the counts) is in the commit
   message and can be reused for the next race of this kind.
-- 95 defects found, 57 fixed, 38 open.
+- The round of 2026-12-23 on the local defects: four Opus agents, one per
+  worktree, 54 commits (`3b0e370e3`..`189ab81dd`), 51 defects fixed: 25
+  of the 26 local ones, D-19 and D-78 after the owner's answers to Q13
+  and Q15, and 24 of the 43 that the agents met on the way (D-96 to
+  D-138). Six were kernel panics that a program could cause. What it
+  decided or changed beside the fixes is in the plan's log and in the
+  review's list of fixed defects.
+- A way to run one command per boot, given on the kernel's command line
+  (i386): `scripts/dev/claude/vmrun`, and a section of `CLAUDE.md`. Use it
+  for probes and for repeating a test; about 0.3 s per run.
+- 138 defects found, 108 fixed, 2 not defects (D-66, D-107), 28 open.
 
 ## What is waiting for the owner
 
@@ -129,21 +139,26 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    per-mount model, wants the cost of fine-grained locking evaluated, and
    expects a smarter proposal; on one CPU a bounded section with
    preemption off is a correct and cheaper lock for what never sleeps.
-2. What to do with the 38 open defects (the owner's order of work, said on
-   2026-12-22: defects before any new architecture). The ones that matter
-   most now: D-86 (removing a running program stops the kernel), D-70 and
-   D-71 (a fork that fails later than D-69 covers; both reproduced).
-3. A round of defects is running since 2026-12-23 (four Opus agents, in
-   `tilck2` to `tilck5`, all at `f097e46a5`; the rules in the scratchpad's
-   `defects-round-common.md`): the 26 local defects, plus D-19 and D-78
-   after the owner's answers. Q13: the permission checks stay and apply
-   to root on purpose, so D-66 is not a defect and D-19 is fixed with the
-   behaviour kept (its agent reports the options first). Q15: the
-   predicate if it is simple, else an entry of `TODO.md`. Still open: Q14
-   (D-21, the second half of D-48), to decide with P3 and P4. Q17 is
-   decided: P12's first step (the per-frame array in generic code, 8
-   bytes per frame, the boot time measured) comes right after D-70, D-71,
-   D-93 and D-94; the other fields with P5.
+2. Q19: where a stop signal takes effect (D-81). A stopped task can hold
+   a kernel lock that everybody needs. A draft that stops a task only on
+   its way back to user space exists, uncommitted
+   (`d81a-draft.patch` in the scratchpad's `tilck3/`), and frees the locks,
+   but a process stopped inside `read()` then takes input meant for
+   another reader (measured). Recommended to the owner: design the Linux
+   way (the stop ends an interruptible wait, the call is restarted) as
+   its own item, and leave the defect open until then. Not answered yet.
+3. The 28 open defects. Seventeen are local and need no decision (D-99
+   to D-103, D-121, D-122, D-126 to D-131, D-135 to D-138): two of them
+   are kernel panics that a program can cause, found at the very end of
+   the round and not fixed (D-136: listing the tasks while a process has
+   no controlling terminal; D-137: `K_MEDIUMRAW`, `setsid()`, then a
+   killing signal). Eight wait for a proposal (D-1, D-87: P2; D-8, D-41,
+   D-83, D-86: P10; D-33: P11; D-125: P5). Three wait for the owner
+   (D-81: Q19; D-21, D-48: Q14, to decide with P3 and P4).
+   P12's first step (Q17: the per-frame array in generic code, 8 bytes
+   per frame, the boot time measured) waited for D-70, D-71, D-93 and
+   D-94, which are fixed: it can start, and is independent of the VFS
+   work.
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 

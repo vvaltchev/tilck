@@ -805,6 +805,71 @@ run time; fbdoom itself.
   framebuffer and the small ones (D-92, D-72, D-73, D-74, D-68, D-79,
   D-75, D-95, D-90). The defect counts in the review change when the
   round is picked.
+- The round's result (review draft 32), 2026-12-23: 54 commits,
+  `3b0e370e3`..`189ab81dd`, 51 defects fixed; 138 found in all, 108
+  fixed, 2 not defects, 28 open. How it went:
+  - Each agent reported after its first group; the architect reviewed
+    every kernel change, decided what its report left open, and sent it
+    back with the defects it had met on the way, two or three times each.
+    Decisions taken that way: D-19 by a check of the search permission
+    where the path walk looks a name up, through an optional operation of
+    the filesystem (the agent first measured 55 calls on 8 directory
+    modes on Tilck and on Linux as the unprivileged owner; the walk
+    checked nothing, ramfs only the last directory and only in some
+    calls); D-98, `access()` answers what `open()` enforces, which
+    partly reverts D-47's "what root gets"; D-75 by refusing an initrd
+    above 4 GB, as the 32-bit fields are those of the multiboot format;
+    D-116, a file mapped by a vforked process ends with it, where Linux
+    keeps it in the parent (that needs mappings that own their file:
+    P10); D-105, the end of `/dev/fb0` is at zero, as on Linux.
+  - D-78 was "simple" in the sense the owner asked: one function,
+    `task_runs_before_curr()`, no new state, the scheduler untouched;
+    5 instructions per wake-up with an ordinary current task. One case
+    is left, D-130.
+  - D-81 has two halves. The parent parked by `vfork()` is fixed. The
+    other, a task stopped in the middle of its work in the kernel, is
+    confirmed and serious (a `kill -STOP` of a process that prints blocks
+    the terminal for everybody, 40 rounds of 40) and is Q19: the draft
+    that stops a task only on its way back to user space frees the locks
+    but lets a stopped reader take input meant for another one (12 to 14
+    of 20 on a terminal, measured). Not committed.
+  - Not defects: D-66 (the owner's decision), D-107 (nothing can set the
+    wall clock).
+  - Found on the way and not about the kernel: the u-boot package for
+    riscv64 reads as stale since its recipe changed on 2026-11-17
+    (`--check-for-updates` with `ARCH=riscv64`), and the configure step's
+    check answers for the architecture in the environment, not for the
+    build's: a riscv64 build configured with `-DARCH=riscv64` passes,
+    the same with `ARCH=riscv64` exported is refused. Told to the owner;
+    not touched.
+  - The owner, on an agent's probe that typed into the shell of one VM
+    per case: the kernel still takes a command on its command line
+    (`-cmd`), which the test runner used until `40d96ec05`. Tried, written
+    into `CLAUDE.md`, and wrapped as `scripts/dev/claude/vmrun`.
+  - Checks by the architect on the integrated tree, before the push: each
+    of the 56 commits builds on its own (default configuration, kernel,
+    image and unit tests); default build: 388 unit tests, the suite;
+    i386 `gcc_fast_rel`, `minimal` and `gcc_nocow`, riscv64 `gcc` and
+    `gcc_nocow`, all with CI's flags: the suite (run before the last five
+    tty commits were picked); x86_64 builds; the interactive job's build:
+    its unit tests, `run_all_tests -c` with Interactive 6 of 6, and
+    `run_interactive_test -a`, no retry. The framebuffer tests skip
+    without a video card, in CI too: the agents ran them by hand on
+    machines with one.
+  - CI on the round's first push (runs 51531980020, 51531983714,
+    51531987302): i386 9 of 9 jobs and riscv64 15 of 15, the `interactive`
+    and `coverage` jobs with no retry; the x86_64 build failed. The
+    kernel's own symbol table has a buffer of fixed size, and the
+    functions added by the round made the x86_64 kernel 16 bytes too big
+    for it: an entry takes 24 bytes on 64 bits and 16 on 32, so the 128 KB
+    of the 64-bit kernels held fewer symbols (5461) than the 96 KB of the
+    32-bit ones (6144). The 64-bit size is now 144 KB, the same count, by
+    a commit placed before the round's ones, so that each of them builds
+    on x86_64 too; the branch was pushed again in place. The architect's
+    checks had built x86_64 before the last five commits were picked and
+    not after: the gap that let it through. Known and not changed: an
+    x86_64 coverage build, which CI does not make, does not fit in its
+    256 KB either.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose

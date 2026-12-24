@@ -89,7 +89,8 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
   the owner), no list or tree links, a field added only with its first
   user. Accepted on 2026-12-23 (Q17 there): the first step, the array in
   generic code with 8 bytes per frame (the count and the kind), comes
-  right after the open defects in the fork and mapping paths; the other
+  right after the open defects in the fork and mapping paths (fixed on
+  2026-12-23, so it can start); the other
   fields and the final size with their first users.
 - Checked: today the only per-frame state is `u32 *pageframes_refcount`,
   allocated in `init_paging()`, with its helpers duplicated in the x86 and
