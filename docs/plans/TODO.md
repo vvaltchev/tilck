@@ -93,3 +93,68 @@ qmp.py`); the system tests do not.
   full, in release builds too.
 - The handler of the power button devices (`modules/acpi/powerbtn.c`) only
   prints a line.
+
+## Atomics without the `lock` prefix for the state of one CPU
+
+**Added:** 2026-12-23, with the decision on Q18 of the storage review, after
+the fix of D-91 (`[paging] a change of a page's ref-count is one indivisible
+step`).
+
+**What is missing.** Every atomic read-modify-write of the x86 kernel
+carries the `lock` prefix: the default i386 build has about 300 such
+instructions, a release one about 420. On one CPU the prefix protects
+nothing, as an interrupt cannot split a single instruction, and it costs
+time. The fix of D-91 put it on the path of every page mapped and unmapped:
+
+| i386 `gcc_fast_rel`, KVM, median cycles | before | with the fix |
+|---|---|---|
+| fork + exit + wait | 19249 | 20408 (+6.0%) |
+| fork + exec + exit | 70697 | 72701 (+2.8%) |
+
+The compiler gives no way out. GCC emits the prefix for an atomic addition
+with the relaxed order too, which is the order that all the wrappers in
+`include/tilck/common/atomics.h` use (tried with the i386 compiler of the
+toolchain: `lock xadd` for relaxed and for the strictest order alike; only
+loads and stores are plain instructions). A plain `++` is no substitute: it
+may be compiled as a load, an addition and a store, which is the window of
+D-91.
+
+**Why it was put off.** The owner's decision: accept the cost for the
+moment, keep the prefix, and think about it later.
+
+**The direction, from the owner.** Tilck will support more than one CPU as a
+real-time multi-kernel, never as SMP: most of the OS runs independently on
+each CPU, with the memory hard-partitioned; a thin layer manages the
+hardware that cannot be partitioned, for all the CPUs; the instances have a
+way to communicate. So:
+
+- most atomics guard the state of one CPU, for good, and should use the
+  cheaper instructions;
+- the few that guard a data structure shared between CPUs need the true
+  ones, with the prefix; they are rare, and they have to be tracked one by
+  one.
+
+That is two kinds of atomics, chosen per data structure.
+
+**What it rules out.** The assembler flag `-Wa,-momit-lock-prefix=yes`,
+which removes every prefix of the kernel at once. It was measured (fork +
+exit + wait 18934 cycles, 1.6% below the figure before the fix; a `getuid()`
+469 to 456), so it tells what there is to gain. It cannot tell one kind from
+the other, and clang does not accept it.
+
+**To think about, when this is picked up.**
+
+- How the one-CPU kind is written. The compiler's builtins always give the
+  prefix, so on x86 it is inline assembly behind the wrappers of
+  `atomics.h`: the knowledge belongs there and not in the callers (a form
+  written by hand in the paging header alone was turned down for that
+  reason). riscv64 has no prefix: its atomic addition is one instruction
+  (`amoadd.w`) either way. Its cost against a plain load, addition and
+  store was not measured on real hardware.
+- Which kind is the default. If the one-CPU kind is, the shared ones must be
+  named at each use, and one that is forgotten is a race on real hardware
+  only.
+- 64-bit atomics on i386 (`cmpxchg8b`, 25 uses in the default build) and
+  the compare-and-swap ones: the same question, one instruction each.
+- What can measure it: the figures above came from a loop of `fork()` under
+  KVM, with the cycle counter.

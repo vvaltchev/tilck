@@ -12,7 +12,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
   by the owner's decision. `exp-work` is the owner's name for the unstable
   branch: the work goes on there, and is merged again when he says so.
-- `docs/plans/storage-stack-review.html` (draft 26): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 27): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -113,10 +113,11 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 
 ## What is waiting for the owner
 
-1. Q18: the `lock` prefix of the kernel's atomics on a one-CPU x86
-   kernel. The fix of D-91 added it to `fork()` (+6.0% on fork + exit +
-   wait, i386 release); an assembler flag would remove all 438 of them.
-   Asked to the owner on 2026-12-23, not answered yet.
+1. Nothing asked is unanswered. Q18 (the `lock` prefix of the atomics)
+   was decided on 2026-12-23: the prefix stays, +6.0% on fork accepted for
+   now; the way out is two kinds of atomics, an entry of `TODO.md`. The
+   owner's statement behind it: more than one CPU will mean one kernel per
+   CPU (an RT multi-kernel), never SMP; it is in the review's constraints.
 2. What to do with the 38 open defects (the owner's order of work, said on
    2026-12-22: defects before any new architecture). The ones that matter
    most now: D-86 (removing a running program stops the kernel), D-70 and

@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 26 for discussion &middot; 2026-12-23 &middot; branch
+Draft 27 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -390,9 +390,11 @@ of 500&nbsp;Hz that they were meant to have:
         <span class="id">D-48</span>) and
         <span class="id">Q15</span> (<span class="id">D-78</span>): when a
         wake-up preempts a running worker thread.</li>
-    <li>An end-to-end test of ACPI events, put off when
-        <span class="id">D-77</span> was fixed: the first entry of
-        <code>docs/plans/TODO.md</code>.</li>
+    <li>Two entries of <code>docs/plans/TODO.md</code>: an end-to-end test
+        of ACPI events, put off when <span class="id">D-77</span> was fixed;
+        and atomics without the <code>lock</code> prefix for the state of one
+        CPU (<span class="id">Q18</span>, decided: the prefix stays for
+        now).</li>
     <li><a href="#p2"><span class="id">P2</span></a>, the shared open-file
         object, and the part of <a href="#p10"><span class="id">P10</span></a>
         (the address-space map) that needs nothing else: both independent of
@@ -552,8 +554,9 @@ only read in the code, none fixed yet.
     <li><b>Simplicity over generality.</b> One mechanism per problem.</li>
     <li><b>In-memory filesystems must not get slower.</b></li>
     <li><b>Original code and names.</b></li>
-    <li><b>SMP and user threads are announced.</b> No new
-        <code>disable_preemption()</code> used as a lock.</li>
+    <li><b>No SMP, ever; user threads are announced.</b> More CPUs will
+        mean one kernel per CPU. No new <code>disable_preemption()</code>
+        used as a lock.</li>
 </ul>
 <details class="more">
 <summary>The constraints in full, and where they come from</summary>
@@ -600,9 +603,22 @@ and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
         fit Tilck's existing vocabulary (<code>fs_handle</code>,
         <code>mnt_fs</code>, <code>vfs_*</code>), not a name from another
         kernel.</li>
-    <li><b>SMP and user threads are not here but are announced.</b> New code
-        should not use <code>disable_preemption()</code> as a lock where a real
-        lock costs the same, so that neither arrival forces a rewrite.</li>
+    <li><b>No SMP, ever; user threads are announced.</b> Stated by the owner
+        on 2026-12-23: Tilck will support more than one CPU &ldquo;as an RT
+        multi-kernel rather than SMP&rdquo;, and SMP as the modern systems do
+        it &ldquo;is off the table&rdquo;. Most of the OS will run
+        independently on each CPU, with the memory hard-partitioned; a thin
+        layer will manage the hardware that cannot be partitioned, for all
+        the CPUs; and the instances will have a way to communicate. So
+        nearly all of the kernel's state stays the state of one CPU for good,
+        and only what that thin layer owns is shared. New code should still
+        not use <code>disable_preemption()</code> as a lock where a real lock
+        costs the same: such a section counts against the latency bound, and
+        nothing that sleeps can be inside one. Until that date this
+        constraint read &ldquo;SMP is announced&rdquo;, and two findings name
+        SMP among their reasons (<span class="id">F-C1</span>,
+        <span class="id">F-C6</span>); they have not been re-read under the
+        new statement.</li>
 </ul>
 </details>
 
@@ -3653,7 +3669,7 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided and implemented: Q8, Q16, and five decisions taken on the way</summary>
+<summary>Decided: Q8 and Q16 (implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
 <dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
@@ -3670,6 +3686,20 @@ queue which it alone can empty. A debug kernel now stops in that case only:
 when the enqueue fails, on the worker's own queue, outside an interrupt
 handler. The other option was a second ACPI worker, with the check kept as
 it was.</dd>
+
+<dt><span class="id">Q18</span> The <code>lock</code> prefix of the kernel's atomics on a one-CPU x86 kernel</dt>
+<dd>Kept for now, with its cost (decided on 2026-12-23). On one CPU a single
+instruction is indivisible without the prefix, but the compiler emits it for
+every atomic addition, with the relaxed order too (tried with the i386
+compiler of the toolchain). The fix of <span class="id">D-91</span> made the
+page ref-counts atomics and so added it to <code>fork()</code>: +6.0% on fork
++ exit + wait, +2.8% on fork + exec + exit (i386 <code>gcc_fast_rel</code>,
+KVM). An assembler flag that removes every prefix of the kernel was measured
+(fork 1.6% faster than before the fix) and is not the direction: with one
+kernel per CPU (see the constraints), the few atomics of the state shared
+between CPUs will need the prefix and all the others will not. So the kernel
+is to have two kinds of atomics, chosen per data structure. Not designed: it
+is an entry of <code>docs/plans/TODO.md</code>.</dd>
 
 <dt>A bad buffer address fails before the file changes, where Linux writes what it can first.</dt>
 <dd>Accepted: stricter than Linux, and a call fails upfront or not at
@@ -3808,21 +3838,6 @@ links until <span class="id">P5</span> shows a need. And when: the first step
 follow the open defects, or the whole can wait for <span class="id">P5</span>.
 Recommended: yes; 16 bytes, a field only with its first user; the first step
 early, after its cost at boot is measured.</dd>
-
-<dt><span class="id">Q18</span> The <code>lock</code> prefix of the kernel's atomics on a one-CPU x86 kernel</dt>
-<dd>Tilck runs on one CPU, where a single instruction is indivisible without
-the prefix; the compiler emits it for every atomic operation, 438 times in
-the kernel. The fix of <span class="id">D-91</span> made the page ref-counts
-atomics and so added it to <code>fork()</code>: +6.0% on fork + exit + wait,
-+2.8% on fork + exec + exit (i386 <code>gcc_fast_rel</code>, KVM). Options:
-leave it; pass <code>-Wa,-momit-lock-prefix=yes</code> to the assembler for
-the x86 kernel, which removes them all (measured: fork 1.6% faster than
-before the fix, a <code>getuid()</code> 469 to 456 cycles), is right only
-while there is one CPU, and is not accepted by clang; or an unlocked
-instruction written by hand for the page counts alone, which puts inline
-assembly and a second way of doing atomics in the paging code. No
-recommendation yet beyond not taking the third: the second is a build
-option to decide on its own merits, before a second CPU makes it wrong.</dd>
 
 
 </dl>

@@ -729,6 +729,20 @@ run time; fbdoom itself.
     `gcc_nocow` jobs included; `interactive` and `coverage` with no retry.
     One green run says little about a panic that the suite hit once in
     dozens of runs: the evidence for the fix is the stress, above.
+- Q18 decided by the owner on 2026-12-23: the `lock` prefix stays and the
+  +6.0% on fork is accepted for now. Tried on the way: GCC emits the prefix
+  for an atomic addition with the relaxed order too, which is the order of
+  all of Tilck's wrappers; only loads and stores are plain there. His
+  statement behind the decision, now in the review's constraints (draft
+  27): more than one CPU will mean an RT multi-kernel, one instance of the
+  OS per CPU with the memory hard-partitioned, a thin layer for the
+  hardware that cannot be partitioned and a way for the instances to
+  communicate; SMP is off the table. So most atomics will stay one-CPU ones
+  for good and a few will need the prefix: two kinds, chosen per data
+  structure, which rules out the assembler flag that drops every prefix.
+  Not designed; an entry of `TODO.md`. Not done: the review's findings that
+  name SMP among their reasons (F-C1, F-C6) were not re-read, and
+  `realtime-roadmap.md` still says "when SMP arrives".
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
