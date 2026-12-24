@@ -16,7 +16,6 @@ PHDRS
 {
     ro_segment PT_LOAD FILEHDR PHDRS;
     rw_segment PT_LOAD;
-    special_ro PT_LOAD;
 }
 
 SECTIONS
@@ -58,29 +57,34 @@ SECTIONS
         *(.tilck_info)
      } : ro_segment
 
+    .Symtab ALIGN(4K) : AT(kernel_text_paddr + (Symtab - text))
+    {
+        Symtab = .;
+        *(.Symtab)
+     } : ro_segment
+
+    .Strtab ALIGN(4): AT(kernel_text_paddr + (Strtab - text))
+    {
+        Strtab = .;
+        *(.Strtab)
+     } : ro_segment
+
     .data ALIGN(4K) : AT(kernel_text_paddr + (data - text))
     {
         data = .;
         *(.data .data.* .gnu.linkonce.d.*)
      } : rw_segment
 
+    /*
+     * The bss is the last thing in memory: everything before it is in the
+     * file, and at the same distances. The build checks that with
+     * scripts/build_scripts/flat_image.py.
+     */
     .bss : AT(kernel_text_paddr + (bss - text))
     {
         bss = .;
         *(.bss .bss.* .gnu.linkonce.b.*)
      } : rw_segment
-
-    .Symtab ALIGN(4K) : AT(kernel_text_paddr + (Symtab - text))
-    {
-        Symtab = .;
-        *(.Symtab)
-     } : special_ro
-
-    .Strtab ALIGN(4): AT(kernel_text_paddr + (Strtab - text))
-    {
-        Strtab = .;
-        *(.Strtab)
-     } : special_ro
 
     _end = .;
 

@@ -116,7 +116,8 @@ if (KRN_SYMBOLS)
         COMMAND
             ${ELFHACK} ${KERNEL_FILE} --drop-last-section
         COMMAND
-            ${ELFHACK} ${KERNEL_FILE} --set-phdr-rwx-flags 2 r
+            ${CMAKE_COMMAND} -E env python3
+                ${BUILD_SCRIPTS}/flat_image.py --check ${KERNEL_FILE}
         DEPENDS
             ${ELFHACK} tilck_unstripped
         WORKING_DIRECTORY
@@ -137,6 +138,9 @@ else()
             ${CMAKE_STRIP} --strip-debug ${KERNEL_UNSTRIPPED} -o ${KERNEL_FILE}
         COMMAND
             ${ELFHACK} ${KERNEL_FILE} --move-metadata
+        COMMAND
+            ${CMAKE_COMMAND} -E env python3
+                ${BUILD_SCRIPTS}/flat_image.py --check ${KERNEL_FILE}
         DEPENDS
             ${ELFHACK} tilck_unstripped
         WORKING_DIRECTORY

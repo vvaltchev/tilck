@@ -12,7 +12,6 @@ PHDRS
 {
     ro_segment PT_LOAD FILEHDR PHDRS;
     rw_segment PT_LOAD;
-    special_ro PT_LOAD;
 }
 
 SECTIONS
@@ -34,6 +33,7 @@ SECTIONS
     {
         rodata = .;
         *(.rodata .rodata.* .gnu.linkonce.r.*)
+        *(.srodata .srodata.*)
      } : ro_segment
 
     .ctors : AT(kernel_text_paddr + (ctors - text))
@@ -54,6 +54,18 @@ SECTIONS
         *(.tilck_info)
      } : ro_segment
 
+    .Symtab ALIGN(4K) : AT(kernel_text_paddr + (Symtab - text))
+    {
+        Symtab = .;
+        *(.Symtab)
+    } : ro_segment
+
+    .Strtab ALIGN(4): AT(kernel_text_paddr + (Strtab - text))
+    {
+        Strtab = .;
+        *(.Strtab)
+     } : ro_segment
+
     .data ALIGN(4K) : AT(kernel_text_paddr + (data - text))
     {
         data = .;
@@ -66,33 +78,23 @@ SECTIONS
         *(.sdata .sdata.*)
      } : rw_segment
 
+    /*
+     * The bss is the last thing in memory: everything before it is in the
+     * file, and at the same distances.
+     */
     __bss_start = .;
     .bss : AT(kernel_text_paddr + (bss - text))
     {
         bss = .;
+        *(.sbss .sbss.*)
         *(.bss .bss.* .gnu.linkonce.b.*)
     } : rw_segment
     __bss_stop = .;
 
-    .Symtab ALIGN(4K) : AT(kernel_text_paddr + (Symtab - text))
-    {
-        Symtab = .;
-        *(.Symtab)
-    } : special_ro
-
-    .Strtab ALIGN(4): AT(kernel_text_paddr + (Strtab - text))
-    {
-        Strtab = .;
-        *(.Strtab)
-     } : special_ro
-
-    .riscv ALIGN(4): AT(kernel_text_paddr + (riscv - text))
-    {
-        riscv = .;
-        *(.riscv .riscv.* .riscv.attributes)
-     } : special_ro
-
     _end = .;
+
+    /* Not an allocated section: it is in the file, but never in memory */
+    .riscv 0 : { *(.riscv .riscv.* .riscv.attributes) } :NONE
 
     /* Completely drop out from the file the following sections */
     /DISCARD/ : { *(.eh_frame* .dtors .dtors.*) }

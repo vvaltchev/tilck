@@ -134,8 +134,6 @@ if (KRN_SYMBOLS)
             ${ELFHACK} ${KERNEL_FILE} --drop-last-section
         COMMAND
             ${ELFHACK} ${KERNEL_FILE} --drop-last-section
-        COMMAND
-            ${ELFHACK} ${KERNEL_FILE} --set-phdr-rwx-flags 2 r
         DEPENDS
             ${ELFHACK} tilck_unstripped
         WORKING_DIRECTORY
