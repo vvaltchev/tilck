@@ -740,9 +740,28 @@ run time; fbdoom itself.
   communicate; SMP is off the table. So most atomics will stay one-CPU ones
   for good and a few will need the prefix: two kinds, chosen per data
   structure, which rules out the assembler flag that drops every prefix.
-  Not designed; an entry of `TODO.md`. Not done: the review's findings that
-  name SMP among their reasons (F-C1, F-C6) were not re-read, and
-  `realtime-roadmap.md` still says "when SMP arrives".
+  Not designed; an entry of `TODO.md`.
+- The same day, at the owner's request, `realtime-roadmap.md` was corrected
+  (three places said "SMP today" or "when SMP arrives") and F-C1 and F-C6
+  were re-read under the multi-kernel statement (review draft 28). F-C1 is
+  unchanged: its reason is a lock holder that sleeps, not a second CPU.
+  F-C6 is narrowed: the unbounded section of `ramfs_inode_truncate()`
+  stands; "each short use will need a real lock under SMP" is withdrawn,
+  and so is the constraint "no new `disable_preemption()` used as a lock",
+  which came from SMP being announced. What is left of it is the latency
+  constraint (short and bounded) and that nothing inside sleeps. The
+  owner on locking, the same day: he still likes a fine-grained lock per
+  inode; the per-mount lock was a workaround for filesystems without
+  finer locking (one that locks internally was meant to do nothing in the
+  four per-mount functions); fine-grained locking "might have too much
+  overhead for certain use-cases, and that's to evaluate further"; he
+  does not like his own model and expects a smarter proposal. P4 carries
+  a "to be revised" note with that, with the fact that its cost for ramfs
+  was estimated and not measured (a shared lock and unlock of today's
+  rwlock is four sections with preemption off), and with the model to
+  examine: sections with preemption off for what is in memory and never
+  sleeps, a sleeping lock per inode only where the holder may sleep. Not
+  designed: it is the discussion of P4.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose

@@ -37,9 +37,15 @@ makes that tractable.
   `disable_preemption()` region in `kernel/` can be audited for a
   measured worst-case duration. Linux can't make this claim about
   its own kernel.
-- **No SMP today.** Removes a whole class of cross-CPU non-determinism
-  (cache coherency, lock contention). When SMP arrives, the natural
-  pattern is pinning RT tasks to dedicated CPUs.
+- **No SMP, by design.** Removes a whole class of cross-CPU
+  non-determinism (cache coherency, lock contention). More than one CPU
+  will be supported as a real-time multi-kernel, never as SMP (the
+  owner's statement, 2026-12-23): most of the OS runs independently on
+  each CPU, with the memory hard-partitioned; a thin layer manages the
+  hardware that cannot be partitioned, for all the CPUs; the instances
+  have a way to communicate. So an RT task belongs to one instance and
+  to its CPU, and nothing in this roadmap has to be made safe against a
+  second CPU, except what that thin layer will own.
 - **Deterministic memory model.** No swap, no demand paging, no
   transparent huge pages, no overcommit. RT tasks pre-allocate at
   startup and never see a page fault on the hot path.
@@ -299,7 +305,8 @@ boundary)" event — which can be hundreds of microseconds away.
 Options:
 
 - **APIC one-shot timer.** Available on every modern x86. Sub-µs
-  programming. Local to the CPU (relevant once SMP arrives).
+  programming. Local to the CPU, so each instance of the multi-kernel
+  has its own.
 - **HPET.** External, slightly higher access cost but architecturally
   simpler. Available on most x86 platforms since ~2005.
 
@@ -448,7 +455,8 @@ Gate the others with an `EPERM` (or `ENOSYS`) check on
 - **Memory locking on admission**: walk the task's address space at
   admission time, pre-fault every page, refuse if the working set
   exceeds a declared budget.
-- **Cache partitioning** (when SMP arrives): Intel CAT or
+- **Cache partitioning** (once more than one CPU runs an instance of
+  Tilck, as the last-level cache is shared hardware): Intel CAT or
   equivalent. RT tasks declare cache reservations as part of their
   resource set.
 - **Refined eligibility predicate** in EEVDF: see

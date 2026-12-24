@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 27 for discussion &middot; 2026-12-23 &middot; branch
+Draft 28 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -555,8 +555,8 @@ only read in the code, none fixed yet.
     <li><b>In-memory filesystems must not get slower.</b></li>
     <li><b>Original code and names.</b></li>
     <li><b>No SMP, ever; user threads are announced.</b> More CPUs will
-        mean one kernel per CPU. No new <code>disable_preemption()</code>
-        used as a lock.</li>
+        mean one kernel per CPU, so the kernel's state stays the state of
+        one CPU.</li>
 </ul>
 <details class="more">
 <summary>The constraints in full, and where they come from</summary>
@@ -611,14 +611,15 @@ and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
         layer will manage the hardware that cannot be partitioned, for all
         the CPUs; and the instances will have a way to communicate. So
         nearly all of the kernel's state stays the state of one CPU for good,
-        and only what that thin layer owns is shared. New code should still
-        not use <code>disable_preemption()</code> as a lock where a real lock
-        costs the same: such a section counts against the latency bound, and
-        nothing that sleeps can be inside one. Until that date this
-        constraint read &ldquo;SMP is announced&rdquo;, and two findings name
-        SMP among their reasons (<span class="id">F-C1</span>,
-        <span class="id">F-C6</span>); they have not been re-read under the
-        new statement.</li>
+        and only what that thin layer owns is shared. Until that date this
+        constraint read &ldquo;SMP is announced&rdquo; and carried a rule:
+        no new <code>disable_preemption()</code> used as a lock. The rule is
+        withdrawn. On one CPU a section with preemption off is a correct
+        lock, and the cheapest one; what limits it is the constraint on
+        latency above (it must be short and bounded) and that nothing inside
+        it may sleep. <span class="id">F-C1</span> and
+        <span class="id">F-C6</span> were re-read under this statement;
+        the result is in <a href="#f-lock">the findings on locking</a>.</li>
 </ul>
 </details>
 
@@ -934,6 +935,24 @@ that never sleeps is contended only through preemption; a lock held by a task
 waiting for a disk is contended by everybody, for milliseconds.
 </p>
 
+<div class="note">
+<p><b>Re-read on 2026-12-23,</b> after the owner's statement that Tilck will
+never be an SMP kernel (more CPUs will mean one kernel per CPU; see the
+constraints).</p>
+<ul>
+    <li><span class="id">F-C1</span> stands as written. Its reason was never
+        a second CPU: it is a holder that sleeps.</li>
+    <li><span class="id">F-C6</span> is narrowed. The section of unbounded
+        length stands. The judgement on the short ones is withdrawn: they
+        are correct for good, as long as they are bounded and nothing in
+        them sleeps.</li>
+    <li>The comment's argument about cost is now permanent, and it weighs
+        more than this review gave it: see the note in
+        <a href="#p4"><span class="id">P4</span></a>, which is to be
+        revised.</li>
+</ul>
+</div>
+
 <h3><span class="id">F-C1</span> The per-mount lock spans the whole operation, and <code>open()</code> takes it exclusively</h3>
 <details class="more">
 <summary>Details</summary>
@@ -945,6 +964,17 @@ that has to read a directory block stalls every other lookup, <code>stat()</code
 and <code>open()</code> on that mount. With the root on such a filesystem, every
 absolute path in the system waits. With NFS, one unanswered request freezes the
 mount.
+</p>
+<p>
+<b>Re-read under the multi-kernel statement: unchanged.</b> Nothing above
+depends on a second CPU. The owner's account of his model, given the same
+day: the per-mount lock was a workaround for the filesystems that have no
+finer locking yet, and a filesystem that locks internally was meant to do
+nothing in the four per-mount lock functions. So the finding is about what
+the model lets a filesystem do, and no filesystem with a tree that changes
+has taken the second way: ramfs, devfs and sysfs each take one rwlock for
+the whole filesystem in those functions. FAT takes none, being read-only,
+and kernelfs takes none, having no tree.
 </p>
 </details>
 
@@ -1022,9 +1052,29 @@ because of the per-component <code>mp_mutex</code> acquisition
 mapping the file inside one preemption-off region: its length is the number of
 mappings times the number of pages, both chosen by user space. That is the kind
 of region the real-time audit (roadmap R7) exists to find. The other uses (the
-deny-write tree, mapping lists, the fault path) are short but will each need a
-real lock under SMP, and none can coexist with a fault handler that sleeps.
+deny-write tree, mapping lists, the fault path) are short.
 </p>
+<p>
+<b>Re-read under the multi-kernel statement: narrowed.</b> This paragraph
+ended by saying that each short use &ldquo;will need a real lock under
+SMP&rdquo;. There will be no SMP, so that is withdrawn: on one CPU a short,
+bounded section with preemption off, in which nothing sleeps, is a correct
+lock for good. It is also the cheapest lock the kernel has, since every
+sleeping lock is built from such sections: a shared lock and unlock of the
+rwlock that ramfs uses is four of them. What stands:
+</p>
+<ul>
+    <li>the section in <code>ramfs_inode_truncate()</code>, whose length user
+        space chooses;</li>
+    <li>a structure guarded by such sections cannot be held across a sleep,
+        so the ones that a sleeping fault handler must keep stable while it
+        waits (<span class="id">F-D4</span>) need a sleeping lock, and only
+        those;</li>
+    <li>one structure, one discipline. The defect described in
+        <span class="id">F-C2</span> came from mixing the two: a tree changed
+        under a sleeping lock with preemption on in one place, and read with
+        preemption off and no lock in another.</li>
+</ul>
 </details>
 
 <h3><span class="id">F-C7</span> The process lock is held across <code>open()</code> and <code>close()</code></h3>
@@ -2466,6 +2516,45 @@ other <code>*at()</code> calls with a real directory descriptor, and
 </ul>
 </div>
 
+<div class="note">
+<p><b>To be revised.</b> This proposal was written when SMP was taken as
+announced. On 2026-12-23 the owner said that it never will be (one kernel
+per CPU), and about locking:</p>
+<ul>
+    <li>he still likes a fine-grained lock per inode;</li>
+    <li>the per-mount lock was a workaround for filesystems without finer
+        locking, not the model he wants to keep, and he does not like his
+        own model;</li>
+    <li>fine-grained locking &ldquo;might have too much overhead for certain
+        use-cases, and that's to evaluate further&rdquo;.</li>
+</ul>
+<p>What that changes here:</p>
+<ul>
+    <li><b>The cost was estimated, not measured.</b> The paragraph below
+        calls the cost for ramfs &ldquo;roughly zero&rdquo;. A lookup would
+        pay a shared lock and unlock per path component, which with today's
+        rwlock is four sections with preemption off, each with two locked
+        instructions on x86 (<span class="id">Q18</span>). It has to be
+        measured against today's walk before the model is chosen.</li>
+    <li><b>On one CPU there is a cheaper lock for whatever never
+        sleeps.</b> A lookup in a directory held in memory, a change of a
+        mapping list, a search in a tree of pages: each is short, bounded
+        and does not sleep, and one section with preemption off guards it,
+        with no lock object, no order rule and no deadlock. A sleeping lock
+        per inode is then needed only where the holder may sleep: I/O on a
+        device, and a copy to or from user memory.</li>
+    <li><b>So the model to examine has two levels, with the same lock per
+        inode on top.</b> Not designed. What it must answer: which
+        structures belong to which level (one discipline each, see
+        <span class="id">F-C6</span>); how a long operation in memory, such
+        as a truncate or a read of a large directory, is cut into bounded
+        steps; and whether a filesystem or a block device can ever be shared
+        by two instances of the OS, which would put it in the thin layer
+        that needs true locks.</li>
+</ul>
+<p>The rules below stay the reference until that discussion.</p>
+</div>
+
 <details class="sec">
 <summary>The full proposal</summary>
 <div class="note">
@@ -3876,8 +3965,9 @@ Two things outside the storage stack did come up and are worth their own look:
 the driver registry is a flat array of 32 entries with dynamic majors and no
 notion of a device or a bus, which block devices and partitions will stretch;
 and <code>disable_preemption()</code> is used as a general-purpose lock in more
-places than the file code (<span class="id">F-C6</span>), which is the
-single largest item between Tilck and both SMP and a meaningful latency audit.
+places than the file code (<span class="id">F-C6</span>). Each such use is
+correct on one CPU, which is all an instance of Tilck will ever run on; each
+has to be shown bounded, which makes them the largest item of a latency audit.
 </p>
 
 </details>
