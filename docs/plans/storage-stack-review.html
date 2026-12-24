@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 34 for discussion &middot; 2026-12-23 &middot; branch
+Draft 35 for discussion &middot; 2026-12-24 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -367,7 +367,7 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>One hundred and eleven of the one hundred and forty-three
+    <li>One hundred and eleven of the one hundred and forty-five
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
         measured. The round of 2026-12-23, by four agents in parallel,
@@ -377,8 +377,8 @@ of 500&nbsp;Hz that they were meant to have:
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty <a href="#defects">open defects</a>: twenty local ones that
-        the last rounds found and did not fix, eight that wait for a
+    <li>Thirty-two <a href="#defects">open defects</a>: twenty-two local ones
+        that the last rounds found and did not fix, eight that wait for a
         proposal, two that wait for you. One stands out: removing a program
         that is running stops the kernel (<span class="id">D-86</span>).</li>
     <li>One decision that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>).</li>
@@ -401,10 +401,11 @@ of 500&nbsp;Hz that they were meant to have:
     <li><a href="#p11"><span class="id">P11</span></a>, memory commitment:
         proposed, to be discussed after the I/O and filesystem work.</li>
     <li><a href="#p12"><span class="id">P12</span></a>, a descriptor per page
-        frame: accepted on 2026-12-23. Its first step follows the open
-        defects in the fork and mapping paths; the rest comes with
-        <span class="id">P5</span>, which it makes simpler
-        (<span class="id">Q17</span>).</li>
+        frame: accepted on 2026-12-23. Its first step is done
+        (2026-12-24): one array in generic code, 8 bytes per frame, the
+        count and the kind of owner.
+        The rest comes with <span class="id">P5</span>, which it makes
+        simpler (<span class="id">Q17</span>).</li>
 </ul>
 
 <h3>The verdict of the review</h3>
@@ -514,14 +515,14 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up one hundred and
-forty-three defects. One hundred and eleven are fixed and two were not
-defects. The thirty that are open are listed in
+forty-five defects. One hundred and eleven are fixed and two were not
+defects. The thirty-two that are open are listed in
 <a href="#defects">section 8</a>: two wait for the shared open-file object
 (<span class="id">D-1</span>, <span class="id">D-87</span>), four for the inode as the backing object of
 a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-83</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
 fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
-two need a decision from you (<span class="id">D-21</span>, <span class="id">D-48</span>; <span class="id">Q14</span>), and twenty are local: found in the last rounds and not fixed.
+two need a decision from you (<span class="id">D-21</span>, <span class="id">D-48</span>; <span class="id">Q14</span>), and twenty-two are local: found in the last rounds and not fixed.
 </p>
 
 <!-- ====================================================================== -->
@@ -1183,9 +1184,9 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-One hundred and forty-three defects were found; one hundred and eleven are
-fixed, and two turned out not to be defects. Of the thirty open ones, twenty
-are local and need no decision, eight wait for a proposal, and two wait for
+One hundred and forty-five defects were found; one hundred and eleven are
+fixed, and two turned out not to be defects. Of the thirty-two open ones,
+twenty-two are local and need no decision, eight wait for a proposal, and two wait for
 you.
 </p>
 <ul>
@@ -1213,7 +1214,7 @@ you.
 </ul>
 
 <details class="sec">
-<summary>The thirty open defects, and the list of fixed ones</summary>
+<summary>The thirty-two open defects, and the list of fixed ones</summary>
 <details class="done">
 <summary>The one hundred and eleven that are fixed, and where</summary>
 <ul>
@@ -1716,6 +1717,16 @@ did not confirm it myself.
     <td>For a kernel thread the kernel reports the terminal 64, or 1, in the list of the tasks, while <code>dp_abi.h</code> says 0; <code>dp</code> and <code>ps</code> hide it by forcing 0.</td>
     <td>the debug panel's system call</td>
     <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-144</td>
+    <td><code>alloc_and_map_stack_page()</code> does not free the page it allocated when <code>map_page()</code> fails: an <code>execve()</code> that runs out of memory while mapping the stack loses one page.</td>
+    <td><code>kernel/elf.c</code></td>
+    <td><span class="pill muted">reported</span>, checked in the code</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-145</td>
+    <td>The <code>minimal</code> build stops at boot with 3&nbsp;MB of RAM (<code>-m 3</code>): a page fault in the kernel, writing <code>0xf800cff8</code>. It boots with 4&nbsp;MB, while <code>README.md</code> says 3&nbsp;MB. Older than the per-frame work: the same with and without it.</td>
+    <td>boot, memory setup</td>
+    <td><span class="pill muted">reported</span> by the agent, not looked into</td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -3433,13 +3444,87 @@ to be discussed after the I/O and filesystem work.
 <div class="short">
 <b>In short</b>
 <ul>
-    <li>Today the kernel keeps one number per page frame: a 32-bit count of references. Nothing says what a frame is used for, or whose it is.</li>
+    <li>Until 2026-12-24 the kernel kept one number per page frame: a 32-bit count of references. Nothing said what a frame is used for, or whose it is.</li>
     <li>Proposal: a small structure per frame, 16 bytes on i386: the count, the kind of owner, and a few bytes that belong to that owner. For a page of a file: the inode and the page's index in it.</li>
     <li>It replaces the per-page object of <span class="id">P5</span>: caching a page then takes one allocation, not two, so one failure point less in a <code>write()</code> and in a fault.</li>
     <li>No swap, ever (the owner's decision), so no reverse map in it. The page cache will evict, as its memory is limited, but only pages of files on a disk: a hard real-time process, whose files are in ramfs, never meets it. How it evicts is not designed now.</li>
-    <li>Proposed and accepted on 2026-12-23, not designed in detail. The first step comes after the open defects in the fork and mapping paths, as 8 bytes per frame; the rest with <span class="id">P5</span> (<span class="id">Q17</span>).</li>
+    <li>Accepted on 2026-12-23, not designed in detail. <span class="pill done">implemented</span> on 2026-12-24: the first step, 8 bytes per frame with the count and the kind of owner, and a debug check that stops the kernel where a frame is given back by code that does not own it. The rest comes with <span class="id">P5</span> (<span class="id">Q17</span>).</li>
 </ul>
 </div>
+
+<details class="done">
+<summary>The first step, as built (<code>c8a2df2df</code>, <code>696387bb5</code>)</summary>
+<p>
+<span class="pill done">implemented</span> on 2026-12-24 by an agent, in two
+commits, reviewed by the architect.
+</p>
+<ul>
+    <li><b>The move</b> (<code>c8a2df2df</code>). <code>struct pageframe</code>,
+        one array and one set of helpers, in <code>kernel/mm/pageframe.c</code>
+        and <code>include/tilck/kernel/pageframe.h</code>. The two copies in
+        the x86 and riscv directories are gone. The architecture says which
+        range of physical memory the array covers, in one call from
+        <code>init_paging()</code>. No change of behaviour.</li>
+    <li><b>The kind</b> (<code>696387bb5</code>). One byte next to the count, 8
+        bytes per frame in all: the heap (the default), the RAM disk, the
+        zero page, a page table, a page of a process. Only the code that
+        turns a frame of the heap into something else sets it
+        (<code>pf_set_kind()</code>), and gives the frame back with
+        <code>pf_free()</code>. <code>kmalloc()</code> and
+        <code>kfree()</code> do not touch it.</li>
+    <li><b>The check,</b> in debug builds only: giving back a frame that
+        belongs to somebody else stops the kernel there, with both kinds in
+        the message. <code>kfree()</code> checks too that its frames are the
+        heap's. With the bug of <span class="id">D-91</span> put back, the
+        stress stops in 3 runs of 3 with <i>Wrong owner of the pageframe
+        ...: RAM disk, expected: user page</i>, in <code>pdir_destroy()</code>:
+        at the cause, where before the kernel found out in
+        <code>kfree()</code> with a message about the heap.</li>
+</ul>
+<details>
+<summary>What it costs, measured</summary>
+<div class="tbl"><table>
+<tr><th></th><th>Before</th><th>After the move</th><th>After the kind</th></tr>
+<tr><td><code>fork</code> + <code>exec</code> + <code>exit</code>, instructions, i386 release</td><td>271923</td><td>271892</td><td>272401</td></tr>
+<tr><td>the same, riscv64 release</td><td>371598</td><td>367435</td><td>366644</td></tr>
+<tr><td>the same, i386 debug (<code>-O0</code>, with the checks)</td><td>588150</td><td>599070</td><td>606148</td></tr>
+<tr><td><code>fork</code> + <code>exec</code> + <code>exit</code>, median cycles, i386 release with KVM</td><td>75510</td><td>73839</td><td>74244</td></tr>
+<tr><td><code>init_paging()</code> under TCG, i386, 128&nbsp;MB / 1&nbsp;GB</td><td>0.51 / 0.78&nbsp;ms</td><td>0.53 / 0.79&nbsp;ms</td><td>0.60 / 1.05&nbsp;ms</td></tr>
+<tr><td>the same, riscv64</td><td>0.60 / 0.68&nbsp;ms</td><td>0.62 / 0.70&nbsp;ms</td><td>0.69 / 1.15&nbsp;ms</td></tr>
+<tr><td>the array on i386, 128&nbsp;MB / 1&nbsp;GB</td><td>128&nbsp;KB / 896&nbsp;KB</td><td>the same</td><td>256&nbsp;KB / 1.75&nbsp;MB</td></tr>
+</table></div>
+<ul>
+    <li><b>Fork and exec:</b> 0.19% more instructions on i386 release, and
+        a difference in cycles smaller than what a change of the code's
+        layout makes. The debug build pays 3.1%, checks included.</li>
+    <li><b>Boot:</b> the array is twice as large and is cleared: 0.1&nbsp;ms
+        more with 128&nbsp;MB, 0.3 to 0.45&nbsp;ms more with 1&nbsp;GB, under
+        TCG. It grows with the memory. Accepted by the architect: the array
+        has to be clear before the first frame is used, and the two other
+        ways cost more than they save (clearing by parts on first use puts a
+        test in every helper of the fork path; packing the kind in the top
+        byte of the count does not survive the 16-byte structure).</li>
+    <li><b>To know:</b> <code>kmalloc()</code> rounds the array up to a
+        power of two, so with 1&nbsp;GB it takes 2&nbsp;MB for 1.75. It did
+        the same before (1&nbsp;MB for 896&nbsp;KB).</li>
+</ul>
+</details>
+<details>
+<summary>What stays as it was, and why</summary>
+<ul>
+    <li>The page tables of the linear mapping are older than the array,
+        which lives in the memory that they map: they stay of the heap. They
+        are never freed.</li>
+    <li>The pages of a ramfs file stay of the heap: ramfs counts itself
+        among their users and frees them itself. They get a kind of their
+        own with <span class="id">P5</span>.</li>
+    <li>The heap's kind also covers the frames that nobody marks, the
+        kernel's image among them.</li>
+    <li>The agent met two defects on the way, not fixed:
+        <span class="id">D-144</span> and <span class="id">D-145</span>.</li>
+</ul>
+</details>
+</details>
 
 <details class="sec">
 <summary>The full proposal</summary>
@@ -3451,7 +3536,7 @@ smaller and simpler than the 40-byte one of Linux 2.6. An earlier discussion
 of it left no trace in the documents; this is a fresh look.
 </p>
 
-<h3>What exists today</h3>
+<h3>What existed before the first step</h3>
 <ul>
     <li><code>u32 *pageframes_refcount</code>: one counter per frame of the RAM
         in the linear mapping, allocated in <code>init_paging()</code>. It
@@ -3631,8 +3716,10 @@ of it left no trace in the documents; this is a fresh look.
         riscv64). Against it: 20 bytes and one allocation less for every page
         of a ramfs file, once the block object is gone.</li>
     <li><b>Boot:</b> the array is cleared in <code>init_paging()</code>, so
-        four times the bytes are written there. Not measured yet; it has to
-        be, against the boot budget, before the first step is taken.</li>
+        four times the bytes are written there. Measured for the first step
+        (8 bytes): 0.1&nbsp;ms more with 128&nbsp;MB and up to 0.45&nbsp;ms
+        with 1&nbsp;GB, under TCG. The 16-byte structure would add as much
+        again.</li>
     <li><b>Hot paths:</b> a change of a count touches the same word at
         another address. A kind is written when a frame changes owner, in
         the word next to its count: one store per page allocated for a
@@ -3655,7 +3742,8 @@ of it left no trace in the documents; this is a fresh look.
 
 <h3>How it could be built</h3>
 <ol>
-    <li>The array and its helpers move to the generic memory-management
+    <li><span class="pill done">implemented</span> The array and its
+        helpers move to the generic memory-management
         code, as an array of structures that holds the count and the kind.
         The kinds set at first are the ones a check can use at once: the
         RAM disk and the zero page (never freed), page tables, user pages.
@@ -3730,8 +3818,8 @@ defects of phase 0.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work. Done on
-        2026-12-23 and 24 for all but the twenty that those rounds found
-        (<span class="id">D-99</span> to <span class="id">D-103</span>, <span class="id">D-121</span>, <span class="id">D-122</span>, <span class="id">D-126</span> to <span class="id">D-131</span>, <span class="id">D-135</span>, <span class="id">D-138</span> to <span class="id">D-143</span>).</td>
+        2026-12-23 and 24 for all but the twenty-two that those rounds found
+        (<span class="id">D-99</span> to <span class="id">D-103</span>, <span class="id">D-121</span>, <span class="id">D-122</span>, <span class="id">D-126</span> to <span class="id">D-131</span>, <span class="id">D-135</span>, <span class="id">D-138</span> to <span class="id">D-145</span>).</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td>&mdash;</td></tr>
@@ -3747,7 +3835,8 @@ defects of phase 0.
     <td>Unmap across and inside mappings; write to a read-only mapping;
         the listing compared with what the test mapped.</td><td>&mdash;</td></tr>
 <tr><td class="id">2c</td>
-    <td><span class="id">P12</span>, its first step: the per-frame array
+    <td><span class="pill done">implemented</span> on 2026-12-24.
+        <span class="id">P12</span>, its first step: the per-frame array
         moves to generic code, as structures with the count and the kind of
         owner. The other fields come with their users (phase 4, the new
         allocator).</td>
@@ -3804,7 +3893,7 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided: Q8, Q13, Q15, Q16 and Q19 (implemented), Q17 (accepted, ready to start), Q18 (kept as it is), and five decisions taken on the way</summary>
+<summary>Decided: Q8, Q13, Q15, Q16 and Q19 (implemented), Q17 (accepted, first step implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
 <dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
@@ -3891,7 +3980,9 @@ exactly this code and are fresh; the ref-count helpers exist once per
 architecture today, and a port would copy them once more; and each later
 piece (<span class="id">P5</span>, <span class="id">P10</span>,
 <span class="id">P11</span>) sets a kind when it creates a frame, which is
-cheaper to write once than to add afterwards.</dd>
+cheaper to write once than to add afterwards. The first step was implemented
+on 2026-12-24 (<code>c8a2df2df</code>, <code>696387bb5</code>); its measured cost is in
+<a href="#p12">P12</a>.</dd>
 
 <dt><span class="id">Q18</span> The <code>lock</code> prefix of the kernel's atomics on a one-CPU x86 kernel</dt>
 <dd>Kept for now, with its cost (decided on 2026-12-23). On one CPU a single

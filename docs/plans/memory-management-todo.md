@@ -89,12 +89,15 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
   the owner), no list or tree links, a field added only with its first
   user. Accepted on 2026-12-23 (Q17 there): the first step, the array in
   generic code with 8 bytes per frame (the count and the kind), comes
-  right after the open defects in the fork and mapping paths (fixed on
-  2026-12-23, so it can start); the other
+  right after the open defects in the fork and mapping paths; the other
   fields and the final size with their first users.
-- Checked: today the only per-frame state is `u32 *pageframes_refcount`,
-  allocated in `init_paging()`, with its helpers duplicated in the x86 and
-  riscv directories.
+- The first step is done (2026-12-24, `c8a2df2df` and `696387bb5`): `struct
+  pageframe` in `kernel/mm/pageframe.c`, the count and one byte for the
+  kind of owner (heap, RAM disk, zero page, page table, user page). Before
+  it, the only per-frame state was `u32 *pageframes_refcount`, with its
+  helpers duplicated in the x86 and riscv directories. Cost at boot: the
+  array is cleared, +0.1 ms with 128 MB and up to +0.45 ms with 1 GB under
+  TCG; with 16 bytes it would be as much again.
 
 ## No swap; the page cache is for regular processes only
 

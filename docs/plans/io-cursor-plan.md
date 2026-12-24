@@ -935,6 +935,36 @@ run time; fbdoom itself.
   count, then the kind of owner (8 bytes per frame), with the boot time,
   `fork()` and `execve()` measured before and after, and the room left in
   the kernel's symbol table.
+- P12's first step is done (2026-12-24), in two commits by that agent,
+  reviewed by the architect: `c8a2df2df` moves the array to generic code
+  (`kernel/mm/pageframe.c`, `struct pageframe`, one `init_pageframes()`
+  call per architecture), with no change of behaviour; `696387bb5` adds the
+  kind of owner (heap, RAM disk, zero page, page table, user page), 8
+  bytes per frame, set with `pf_set_kind()` and given back with
+  `pf_free()`, and a check in debug builds, in those two and in
+  `kfree()`. With D-91's bug put back, the stress stops at the cause:
+  "Wrong owner of the pageframe ...: RAM disk, expected: user page", in
+  `pdir_destroy()`. Measured: fork + exec + exit +0.19% instructions on
+  i386 release (cycles within the noise), 3.1% on the debug build;
+  `init_paging()` under TCG +0.1 ms with 128 MB and +0.27 ms (i386) to
+  +0.45 ms (riscv64) with 1 GB, accepted by the architect (the other two
+  ways, clearing by parts and packing the kind in the count, cost more
+  than they save); symbol table: 519 entries free on i386 default, 466
+  on `gcc_nocow` with CI's flags, 673 on x86_64. Left as before: the page
+  tables of the linear mapping and the pages of ramfs files stay of the
+  heap. Run by the agent on the final code: default, and with CI's flags
+  i386 `gcc_fast_rel`, `gcc_nocow`, `minimal`, riscv64 `gcc` and
+  `gcc_nocow`, each with the unit tests and `run_all_tests -c`; the
+  x86_64 build; CI's interactive job (6 of 6, `run_interactive_test -a`
+  with no retry); D-91's stress with an audit of the counts and of the
+  kinds. The architect read the diffs and the logs and did not run the
+  configurations again, the code being the same. Not run: clang with
+  `-Wconversion` (the generator asks for packages). Found on the way:
+  D-144 (a page lost when mapping the stack fails in `execve()`), D-145
+  (the `minimal` build does not boot with 3 MB).
+- `vmrun` left a QEMU running when a run timed out (one, with the kernel
+  from before D-81's fix, sat on `sig20` for two hours): fixed, the
+  script and QEMU now end together.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose

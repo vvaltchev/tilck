@@ -147,15 +147,16 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    per-mount model, wants the cost of fine-grained locking evaluated, and
    expects a smarter proposal; on one CPU a bounded section with
    preemption off is a correct and cheaper lock for what never sleeps.
-2. The 30 open defects. Twenty are local and need no decision (D-99 to
-   D-103, D-121, D-122, D-126 to D-131, D-135, D-138 to D-143): small
+2. The 32 open defects. Twenty-two are local and need no decision (D-99
+   to D-103, D-121, D-122, D-126 to D-131, D-135, D-138 to D-145): small
    differences from Linux, slips in the test runners, one more reader of
    a process's terminal (D-139). Eight wait for a proposal (D-1, D-87:
    P2; D-8, D-41, D-83, D-86: P10; D-33: P11; D-125: P5). Two wait for
    the owner (D-21, D-48: Q14, to decide with P3 and P4).
-3. P12's first step (Q17: the per-frame array in generic code, 8 bytes
-   per frame, the boot time measured) can start: the defects it waited
-   for are fixed. It is independent of the VFS work.
+3. P12's first step (Q17) is done, on 2026-12-24: `c8a2df2df` and
+   `696387bb5`, the per-frame array in generic code, 8 bytes per frame with
+   the count and the kind of owner, and a debug check on who gives a
+   frame back. The other fields come with their first users (P5 first).
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 
