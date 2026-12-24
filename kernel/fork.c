@@ -44,7 +44,12 @@ STATIC int fork_dup_all_handles(struct process *pi)
         /* Replace the older (parent's) handle with the new one */
         pi->handles[i] = dup_h;
 
-        if (!pi->mi)
+        /*
+         * The mappings of a file use a handle of their own process. The ones
+         * that a vforked process has are its parent's: they stay with the
+         * parent's handles, as they outlive the ones created here.
+         */
+        if (pi->vforked || !pi->mi)
             continue;
 
         list_for_each_ro(um, &pi->mi->mappings, pi_node) {

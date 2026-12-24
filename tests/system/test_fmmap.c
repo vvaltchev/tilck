@@ -1045,3 +1045,70 @@ int cmd_fmmap20(int argc, char **argv)
     close(fd);
     return failed;
 }
+
+/* Waits for a process created with vfork(), which exits or calls execve() */
+static void fm_vfork_and_wait(bool exec)
+{
+    int rc, pid, wstatus;
+
+    fflush(stdout);
+
+    if (!(pid = vfork())) {
+
+        if (exec)
+            execl(get_devshell_path(), "devshell", "-h", NULL);
+
+        _exit(exec);
+    }
+
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+}
+
+/* The child of fmmap21: leaves its mapping of the file to its exit */
+static void fmmap21_child(void *unused)
+{
+    const size_t pg = getpagesize();
+    char *map;
+    int fd;
+
+    fd = open(fm_file, O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    printf("vfork() a process that exits, then write to a hole\n");
+    fm_vfork_and_wait(false);
+    fm_write_byte(map, 'p');
+
+    printf("vfork() a process that calls execve(), then write to a hole\n");
+    fm_vfork_and_wait(true);
+    fm_write_byte(map + pg, 'q');
+}
+
+/*
+ * The mapping of a file, after a vfork() by the process that has it: it still
+ * gives a block to a hole, and it ends with the process that has it.
+ */
+int cmd_fmmap21(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char got[2];
+    int fd, rc;
+
+    fd = fm_sparse(fm_file, 2);
+    rc = test_sig(fmmap21_child, NULL, 0, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = pread(fd, &got[0], 1, 0);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    rc = pread(fd, &got[1], 1, pg);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    printf("The file has: '%c', '%c', expected: 'p', 'q'\n", got[0], got[1]);
+    fm_remove(fd, fm_file);
+
+    return got[0] != 'p' || got[1] != 'q';
+}

@@ -181,7 +181,7 @@ static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
     struct tty *const tty = hb->pi->proc_tty;
 
     ASSERT(IS_PAGE_ALIGNED(len));
-    ASSERT(hb->pi == get_curr_proc());
+    ASSERT(hb->pi->pdir == get_curr_proc()->pdir);
 
     unmap_pages_permissive(hb->pi->pdir, vaddr, len >> PAGE_SHIFT, false);
 
