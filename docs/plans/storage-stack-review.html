@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 30 for discussion &middot; 2026-12-23 &middot; branch
+Draft 31 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -3791,7 +3791,7 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided: Q8 and Q16 (implemented), Q17 (accepted, not started), Q18 (kept as it is), and five decisions taken on the way</summary>
+<summary>Decided: Q8 and Q16 (implemented), Q13 and Q15 (being implemented), Q17 (accepted, not started), Q18 (kept as it is), and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
 <dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
@@ -3808,6 +3808,29 @@ queue which it alone can empty. A debug kernel now stops in that case only:
 when the enqueue fails, on the worker's own queue, outside an interrupt
 handler. The other option was a second ACPI worker, with the check kept as
 it was.</dd>
+
+<dt><span class="id">Q13</span> Permission checks in ramfs, and on root (<span class="id">D-19</span>, <span class="id">D-66</span>)</dt>
+<dd>The checks stay, and they apply to root on purpose (decided on
+2026-12-23). Tilck has one user and may never have more; the owner:
+&ldquo;The root user can always change the permissions, but cannot
+accidentally write a read-only file, which is a good thing.&rdquo; It is a
+deliberate difference from Linux, where root passes those checks. So
+<span class="id">D-66</span> is not a defect, and the reference for a
+permission check is what Linux does for the unprivileged owner of a file.
+<span class="id">D-19</span> is to be fixed with the behaviour kept: the
+check must stop going through a pointer from a file to the directory it was
+created in. Where it goes instead is being examined in the round of
+2026-12-23. The recommendation made here before, to remove the check, is
+withdrawn.</dd>
+
+<dt><span class="id">Q15</span> When does a wake-up preempt a running worker thread? (<span class="id">D-78</span>)</dt>
+<dd>Decided on 2026-12-23: one predicate, &ldquo;does waking this task
+preempt the current one?&rdquo;, used by the wake-up paths, if it is simple
+to implement; otherwise the defect becomes an entry of
+<code>docs/plans/TODO.md</code>, as the order of wake-ups is not critical
+for the current work. Simple means: one function, no new state, a few
+compares per wake-up, nothing added to the scheduler. Being tried in the
+round of 2026-12-23.</dd>
 
 <dt><span class="id">Q17</span> A descriptor per page frame: accepted, and when? (<span class="id">P12</span>)</dt>
 <dd>Accepted, and the owner left the timing to the architect (2026-12-23).
@@ -3931,18 +3954,6 @@ tree exists and the two can be measured against each other.</dd>
 <code>blkdev</code>, <code>blk_req</code>, <code>fat_vol</code> are
 placeholders.</dd>
 
-<dt><span class="id">Q13</span> Where is search permission on a directory checked? (<span class="id">D-19</span>)</dt>
-<dd>ramfs checks it in <code>stat()</code>, against the directory the file was
-<em>created</em> in, through a pointer that goes stale on rename and hard link
-and dangles once that directory is removed. The operation receives only an
-inode, so it cannot know which directory the caller came through. Options:
-give <code>stat</code> the path (changes every filesystem); have the VFS check
-each directory it walks during resolution, for every call (the POSIX model);
-or drop the check. Recommended: remove the check from ramfs now and keep
-<code>parent_dir</code> for directories only. Tilck runs everything as root,
-for whom the check passes anyway, and if permissions are ever enforced they
-belong in resolution, on the VFS inode of P3.</dd>
-
 <dt><span class="id">Q14</span> Who destroys an inode whose last reference goes away? (<span class="id">D-21</span>)</dt>
 <dd>Today only the last <code>close()</code> does, after an unlocked check of
 the link count; a reference dropped by anything else (rename and link today)
@@ -3953,21 +3964,6 @@ the link-count test must be serialized with <code>unlink</code>, so either
 every release takes the filesystem lock (shared; a cost on each last close) or
 callers must never hold it. Recommended: decide it with P3 and P4 rather than
 ahead of them, unless you want the close-time race closed now.</dd>
-
-<dt><span class="id">Q15</span> When does a wake-up preempt a running worker thread? (<span class="id">D-78</span>)</dt>
-<dd>The comments say a worker is never displaced by an ordinary task and
-that a runnable worker always wins. Two cases break that today: a task woken
-by its timer always requests a reschedule, and the scheduler then does not
-count the running worker among its candidates; and a wake-up made by a worker
-never requests one, even for a worker of higher priority. Options: one
-predicate, &ldquo;does waking this task preempt the current one?&rdquo;, used
-by the three wake-up paths (fixes both; a few compares per wake-up, also per
-expired task timer in the timer interrupt); or, for the first case only, skip
-the request in the timer callback when a running worker is current (one test
-per expired timer); or count the running worker in the scheduler's lookup
-(a compare per worker in every reschedule, and a job that yields would no
-longer yield to ordinary tasks). Recommended: the predicate. It puts the rule
-in one place, and its cost is on the wake-up, not in the scheduler.</dd>
 
 </dl>
 

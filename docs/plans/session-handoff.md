@@ -17,7 +17,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
   by the owner's decision. `exp-work` is the owner's name for the unstable
   branch: the work goes on there, and is merged again when he says so.
-- `docs/plans/storage-stack-review.html` (draft 30): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 31): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -133,12 +133,17 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    2026-12-22: defects before any new architecture). The ones that matter
    most now: D-86 (removing a running program stops the kernel), D-70 and
    D-71 (a fork that fails later than D-69 covers; both reproduced).
-3. The decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of
-   D-48), Q15 (D-78: when a wake-up preempts a running worker thread).
-   Q17 is decided: P12 (a descriptor per page frame) is accepted, and its
-   first step (the array in generic code, 8 bytes per frame, the boot
-   time measured) comes right after the open defects in the fork and
-   mapping paths (D-70, D-71, D-93, D-94); the other fields with P5.
+3. A round of defects is running since 2026-12-23 (four Opus agents, in
+   `tilck2` to `tilck5`, all at `f097e46a5`; the rules in the scratchpad's
+   `defects-round-common.md`): the 26 local defects, plus D-19 and D-78
+   after the owner's answers. Q13: the permission checks stay and apply
+   to root on purpose, so D-66 is not a defect and D-19 is fixed with the
+   behaviour kept (its agent reports the options first). Q15: the
+   predicate if it is simple, else an entry of `TODO.md`. Still open: Q14
+   (D-21, the second half of D-48), to decide with P3 and P4. Q17 is
+   decided: P12's first step (the per-frame array in generic code, 8
+   bytes per frame, the boot time measured) comes right after D-70, D-71,
+   D-93 and D-94; the other fields with P5.
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 

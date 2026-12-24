@@ -790,6 +790,21 @@ run time; fbdoom itself.
   paths (D-70, D-71, D-93, D-94) and before other new work on memory; it
   is independent of the VFS work. The other fields, and the size beyond 8
   bytes, come with their first users (the file fields with P5).
+- The owner's answers of 2026-12-23 to Q13 and Q15, and the round they
+  started. Q13: Tilck has one user, and he wants the permission checks
+  applied to root on purpose ("cannot accidentally write a read-only
+  file"); so D-66 is intended behaviour, and D-19 is fixed with the
+  behaviour kept. Q15: the predicate if simple, else `TODO.md`. A round
+  of four Opus agents was started on the 26 local defects plus D-19 and
+  D-78, in `tilck2` to `tilck5` at `f097e46a5`: fork, exec and FAT mmap
+  (D-70, D-71, D-93, D-94 first, as they gate P12's first step, then
+  D-85, D-88, D-89); system calls and the VFS (D-60, D-61, D-64, D-65,
+  D-67, D-62, then D-19 as a report of options before any fix, and a
+  table of what `access()` answers against what `open()` enforces);
+  signals, wait and workers (D-84, D-80, D-81, D-78, D-82); the
+  framebuffer and the small ones (D-92, D-72, D-73, D-74, D-68, D-79,
+  D-75, D-95, D-90). The defect counts in the review change when the
+  round is picked.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
