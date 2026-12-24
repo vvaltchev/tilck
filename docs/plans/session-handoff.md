@@ -14,9 +14,12 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - Branch `exp-work`, pushed and clean. The last entries of the plan's log
   say which head the three kernel CI workflows last ran on, and how they
   ended.
-- `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
-  by the owner's decision. `exp-work` is the owner's name for the unstable
-  branch: the work goes on there, and is merged again when he says so.
+- `master` was fast-forwarded to `exp-work` twice, by the owner's decision:
+  on 2026-12-23 at `0661de8c0`, and on 2026-12-24 at `c0f3e4b94`, after the
+  three kernel workflows passed on that head. `exp-work` is the owner's
+  name for the unstable branch: the work goes on there, and is merged
+  again when he says so. His condition for a merge: every CI workflow
+  green on the head to merge, and the review's HTML up to date.
 - `docs/plans/storage-stack-review.html` (draft 34): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the

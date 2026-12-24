@@ -921,6 +921,20 @@ run time; fbdoom itself.
   `vmrun` got a fix too: without `-b` it used the `build` of the current
   directory, which sent an agent's worktree run to the main checkout's
   kernel.
+- CI at `c0f3e4b94` (D-81, D-136, D-137, review draft 34): green, 25 of
+  25 jobs (runs 51666759519 for i386, 9 of 9; 51666762653 for riscv64,
+  15 of 15; 51666765968 for x86_64, 1 of 1), with no retry in the
+  `interactive` and `coverage` jobs. The new tests are not named in the
+  logs, as the suite is run as one command there. On that result
+  `master` was fast-forwarded to `c0f3e4b94` and pushed, on 2026-12-24,
+  as the owner had asked ("if the CI workflows are ALL green, merge to
+  master with fast-forward and push. If anything is wrong, don't do
+  that"): 78 commits since the merge of the day before.
+- The first step of P12 was given to an Opus agent the same day, in
+  `tilck4`: the per-frame array in generic code as a structure with the
+  count, then the kind of owner (8 bytes per frame), with the boot time,
+  `fork()` and `execve()` measured before and after, and the room left in
+  the kernel's symbol table.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
