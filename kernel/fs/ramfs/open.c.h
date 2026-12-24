@@ -120,9 +120,6 @@ ramfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
 
     } else {
 
-        if ((idir->mode & 0500) != 0500) /* read + execute */
-            return -EACCES;
-
         if ((rc = ramfs_open_existing_checks(fl, i)))
             return rc;
 

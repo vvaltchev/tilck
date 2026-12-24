@@ -267,9 +267,6 @@ vfs_resolve_get_entry(struct vfs_resolve_int_ctx *ctx,
     struct vfs_path *rp = vfs_resolve_stack_top(ctx);
     const char *const lc = rp->last_comp;
 
-    if (vfs_handle_cross_fs_dotdot(ctx, lc, np))
-        return 0;
-
     *np = *rp;
 
     /*
@@ -277,6 +274,12 @@ vfs_resolve_get_entry(struct vfs_resolve_int_ctx *ctx,
      * return keeping the same VFS path.
      */
     if (lc == path)
+        return 0;
+
+    if (!vfs_can_search(rp->fs, rp->fs_path.inode))
+        return -EACCES;
+
+    if (vfs_handle_cross_fs_dotdot(ctx, lc, np))
         return 0;
 
     __vfs_resolve_get_entry(rp->fs_path.inode,

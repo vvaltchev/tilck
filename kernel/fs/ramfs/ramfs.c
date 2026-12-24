@@ -143,6 +143,14 @@ ramfs_get_entry(struct mnt_fs *fs,
     };
 }
 
+static bool ramfs_can_search(struct mnt_fs *fs, vfs_inode_ptr_t dir_inode)
+{
+    const struct ramfs_inode *const idir = dir_inode;
+
+    ASSERT(idir->type == VFS_DIR);
+    return !!(idir->mode & 0100);
+}
+
 static vfs_inode_ptr_t ramfs_getinode(fs_handle h)
 {
     return ((struct ramfs_handle *)h)->inode;
@@ -328,6 +336,7 @@ int ramfs_futimens(struct mnt_fs *fs,
 static const struct fs_ops static_fsops_ramfs =
 {
     .get_inode = ramfs_getinode,
+    .can_search = ramfs_can_search,
     .open = ramfs_open,
     .on_close = ramfs_on_close,
     .on_close_last_handle = ramfs_on_close_last_handle,

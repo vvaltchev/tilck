@@ -2,16 +2,12 @@
 
 #include "ramfs_int.h"
 
-static int
+static void
 ramfs_stat_nolock(struct mnt_fs *fs,
                   struct ramfs_inode *inode,
                   struct k_stat64 *statbuf)
 {
     ASSERT(inode);
-
-    if ((inode->parent_dir->mode & 0500) != 0500) /* read + execute */
-        return -EACCES;
-
     bzero(statbuf, sizeof(struct k_stat64));
 
     statbuf->st_dev = fs->device_id;
@@ -49,22 +45,20 @@ ramfs_stat_nolock(struct mnt_fs *fs,
     statbuf->st_ctim = to_stat_timespec(inode->ctime);
     statbuf->st_mtim = to_stat_timespec(inode->mtime);
     statbuf->st_atim = to_stat_timespec(inode->mtime);
-    return 0;
 }
 
 static int
 ramfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 {
     struct ramfs_inode *inode = i;
-    int rc;
 
     if (!inode)
         return -ENOENT;
 
     rwlock_wp_shlock(&inode->rwlock);
     {
-        rc = ramfs_stat_nolock(fs, inode, statbuf);
+        ramfs_stat_nolock(fs, inode, statbuf);
     }
     rwlock_wp_shunlock(&inode->rwlock);
-    return rc;
+    return 0;
 }

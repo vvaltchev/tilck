@@ -43,6 +43,7 @@ typedef int     (*func_readlink)  (struct vfs_path *, char *);
 typedef int     (*func_chmod)     (struct mnt_fs *, vfs_inode_ptr_t, mode_t);
 typedef void    (*func_fslock_t)  (struct mnt_fs *);
 typedef int     (*func_rr_inode)  (struct mnt_fs *, vfs_inode_ptr_t);
+typedef bool    (*func_can_search)(struct mnt_fs *, vfs_inode_ptr_t);
 
 typedef int     (*func_futimens)  (struct mnt_fs *,
                                    vfs_inode_ptr_t,
@@ -123,6 +124,15 @@ struct fs_ops {
 
     func_get_entry get_entry;
     func_get_inode get_inode;
+
+    /*
+     * Tells whether the permissions of a directory allow a path to go through
+     * it: vfs_resolve() asks before it looks up any name in the directory,
+     * "." and ".." too. The file system does not have to check it anywhere
+     * else. If NULL, all its directories can be searched.
+     */
+    func_can_search can_search;
+
     func_open open;
     func_close on_close;
     func_close on_close_last_handle;
@@ -269,6 +279,13 @@ vfs_get_entry(struct mnt_fs *fs,
               struct fs_path *fs_path)
 {
     fs->fsops->get_entry(fs, inode, name, name_len, fs_path);
+}
+
+static ALWAYS_INLINE bool
+vfs_can_search(struct mnt_fs *fs, vfs_inode_ptr_t dir_inode)
+{
+    const func_can_search func = fs->fsops->can_search;
+    return !func || func(fs, dir_inode);
 }
 
 static ALWAYS_INLINE void

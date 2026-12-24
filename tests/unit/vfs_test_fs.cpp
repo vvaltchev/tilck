@@ -159,6 +159,7 @@ extern const struct fs_ops static_fsops_testfs = {
 
     .get_entry            = testfs_get_entry,
     .get_inode            = nullptr,
+    .can_search           = nullptr,
     .open                 = nullptr,
     .on_close             = nullptr,
     .on_close_last_handle = nullptr,
