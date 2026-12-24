@@ -18,37 +18,25 @@ struct locked_file {
     vfs_inode_ptr_t inode;
 };
 
-int
-acquire_subsys_flock(struct mnt_fs *fs,
-                     vfs_inode_ptr_t i,
-                     enum subsystem subsys,
-                     struct locked_file **lock_ref)
+/*
+ * Creates the lock object of a file that has none, owned by `subsys`.
+ *
+ * Preemption is disabled since the caller looked for the object: otherwise, two
+ * tasks could both find none and create one each. It is disabled also from the
+ * last release of an object to its removal from the tree: otherwise, a task
+ * could find and retain an object that is about to be freed. Nothing in these
+ * two steps sleeps: the real lock, if the FS has one, is never waited for.
+ */
+static int
+create_subsys_flock(struct mnt_fs *fs,
+                    vfs_inode_ptr_t i,
+                    enum subsystem subsys,
+                    struct locked_file **lock_ref)
 {
     struct locked_file *lf;
     int rc;
 
-    disable_preemption();
-    {
-        lf = bintree_find_ptr(fs->pss_lock_root,
-                              i,
-                              struct locked_file,
-                              node,
-                              inode);
-
-        if (lf) {
-
-            if (lf->owner == subsys) {
-                *lock_ref = lf;     /* the subsystem already owns the exlock */
-                retain_obj(lf);     /* retain the locked_file object */
-                enable_preemption();
-                return 0;
-            }
-
-            enable_preemption();
-            return -ETXTBSY;        /* the lock is owned by another subsystem */
-        }
-    }
-    enable_preemption();
+    ASSERT(!is_preemption_enabled());
 
     /* There's no such lock object: let's try to grab the real lock */
     rc = vfs_exlock_noblock(fs, i);
@@ -85,18 +73,51 @@ acquire_subsys_flock(struct mnt_fs *fs,
     retain_obj(lf);
     retain_obj(lf->fs);
 
-    disable_preemption();
-    {
+    DEBUG_ONLY_UNSAFE(bool success =)
         bintree_insert_ptr(&fs->pss_lock_root,
                            lf,
                            struct locked_file,
                            node,
                            inode);
-    }
-    enable_preemption();
 
+    ASSERT(success);
     *lock_ref = lf;
     return 0;
+}
+
+int
+acquire_subsys_flock(struct mnt_fs *fs,
+                     vfs_inode_ptr_t i,
+                     enum subsystem subsys,
+                     struct locked_file **lock_ref)
+{
+    struct locked_file *lf;
+    int rc = 0;
+
+    disable_preemption();
+    {
+        lf = bintree_find_ptr(fs->pss_lock_root,
+                              i,
+                              struct locked_file,
+                              node,
+                              inode);
+
+        if (!lf) {
+
+            rc = create_subsys_flock(fs, i, subsys, lock_ref);
+
+        } else if (lf->owner == subsys) {
+
+            *lock_ref = lf;     /* the subsystem already owns the exlock */
+            retain_obj(lf);     /* retain the locked_file object */
+
+        } else {
+
+            rc = -ETXTBSY;      /* the lock is owned by another subsystem */
+        }
+    }
+    enable_preemption();
+    return rc;
 }
 
 void
@@ -105,14 +126,12 @@ retain_subsys_flock(struct locked_file *lf)
     retain_obj(lf);
 }
 
-void
-release_subsys_flock(struct locked_file *lf)
+static void
+destroy_subsys_flock(struct locked_file *lf)
 {
-    const int curr_ref_count = release_obj(lf);
     int rc;
 
-    if (curr_ref_count > 0)
-        return; /* that's it */
+    ASSERT(!is_preemption_enabled());
 
     /*
      * We have to destroy the lock object, but first we have to release the
@@ -129,26 +148,34 @@ release_subsys_flock(struct locked_file *lf)
          * If we got here, there's a bug in filesystem's exlock/exunlock impl.
          *
          * NOTE: we're accepting accepting the case where the call failed with
-         * -ENOLCK. See the comments in acquire_subsys_flock().
+         * -ENOLCK. See the comments in create_subsys_flock().
          */
 
         panic("Failed to release per-file lock with: %d", rc);
     }
 
     /* Now, remove the lock object from the list */
-    disable_preemption();
-    {
-        bintree_remove_ptr(&lf->fs->pss_lock_root,
-                           lf,
-                           struct locked_file,
-                           node,
-                           inode);
-    }
-    enable_preemption();
+    bintree_remove_ptr(&lf->fs->pss_lock_root,
+                       lf,
+                       struct locked_file,
+                       node,
+                       inode);
 
     /* Release `lf->fs` and destroy the `lf` object itself */
     release_obj(lf->fs);
     kfree_obj(lf, struct locked_file);
+}
+
+void
+release_subsys_flock(struct locked_file *lf)
+{
+    /* A single step with the destruction: see create_subsys_flock() */
+    disable_preemption();
+    {
+        if (!release_obj(lf))
+            destroy_subsys_flock(lf);
+    }
+    enable_preemption();
 }
 
 int
