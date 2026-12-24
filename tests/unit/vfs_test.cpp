@@ -383,6 +383,52 @@ TEST_F(vfs_ramfs, failed_symlink_leaks_nothing)
     ASSERT_EQ(debug_kmalloc_get_used_mem(), used_mem);
 }
 
+/* The same for mkdir(), which has added two entries to the new directory */
+TEST_F(vfs_ramfs, failed_mkdir_leaks_nothing)
+{
+    const string too_long_name = "/" + string(250, 'n');
+    const size_t used_mem = debug_kmalloc_get_used_mem();
+    struct k_stat64 st;
+    int rc, failures = 0;
+
+    ASSERT_EQ(vfs_stat64("/", &st, true), 0);
+    const auto root_nlink = st.st_nlink;
+
+    rc = vfs_mkdir(too_long_name.c_str(), 0755);
+    EXPECT_EQ(rc, -ENAMETOOLONG);
+    EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+
+    ASSERT_EQ(vfs_stat64("/", &st, true), 0);
+    EXPECT_EQ(st.st_nlink, root_nlink);
+
+    if (!DEBUG_CHECKS)
+        return; /* the allocations cannot be made to fail */
+
+    /* Each allocation of mkdir() fails in turn, until it succeeds */
+    while (true) {
+
+        debug_kmalloc_inject_fail(failures, 0 /* min_size */);
+
+        if (!(rc = vfs_mkdir("/d", 0755)))
+            break;
+
+        EXPECT_EQ(rc, -ENOSPC);
+        EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+
+        ASSERT_EQ(vfs_stat64("/", &st, true), 0);
+        EXPECT_EQ(st.st_nlink, root_nlink);
+        failures++;
+    }
+
+    /* The failure is still armed, for the first allocation from now on */
+    ASSERT_TRUE(kmalloc(1) == nullptr);
+
+    /* The inode, its "." and "..", and the entry */
+    ASSERT_EQ(failures, 4);
+    ASSERT_EQ(vfs_rmdir("/d"), 0);
+    ASSERT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+}
+
 void vfs_ramfs::test_pread_pwrite_seek(bool fseek)
 {
     const off_t data_size = 2 * MB;

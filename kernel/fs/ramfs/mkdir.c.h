@@ -2,6 +2,23 @@
 
 #include "ramfs_int.h"
 
+/* Destroys a directory with nothing but the two entries it was created with */
+static void
+ramfs_destroy_empty_dir(struct ramfs_data *d, struct ramfs_inode *i)
+{
+    ASSERT(i->num_entries == 2);
+
+    ASSERT(i->entries_tree_root != NULL);
+    ramfs_dir_remove_entry(i, i->entries_tree_root);   // drop .
+
+    ASSERT(i->entries_tree_root != NULL);
+    ramfs_dir_remove_entry(i, i->entries_tree_root);   // drop ..
+
+    ASSERT(i->num_entries == 0);
+    ASSERT(i->entries_tree_root == NULL);
+    ramfs_destroy_inode(d, i);
+}
+
 static int ramfs_mkdir(struct vfs_path *p, mode_t mode)
 {
     struct ramfs_path *rp = (struct ramfs_path *) &p->fs_path;
@@ -18,10 +35,8 @@ static int ramfs_mkdir(struct vfs_path *p, mode_t mode)
     if (!(new_dir = ramfs_create_inode_dir(d, mode, rp->dir_inode)))
         return -ENOSPC;
 
-    if ((rc = ramfs_dir_add_entry_at(p, new_dir))) {
-        ramfs_destroy_inode(d, new_dir);
-        return rc;
-    }
+    if ((rc = ramfs_dir_add_entry_at(p, new_dir)))
+        ramfs_destroy_empty_dir(d, new_dir);
 
     return rc;
 }
@@ -61,19 +76,10 @@ static int ramfs_rmdir(struct vfs_path *p)
         return -EBUSY;
     }
 
-    ASSERT(i->entries_tree_root != NULL);
-    ramfs_dir_remove_entry(i, i->entries_tree_root);   // drop .
-
-    ASSERT(i->entries_tree_root != NULL);
-    ramfs_dir_remove_entry(i, i->entries_tree_root);   // drop ..
-
-    ASSERT(i->num_entries == 0);
-    ASSERT(i->entries_tree_root == NULL);
-
     /* Remove the dir entry */
     ramfs_dir_remove_entry(rp->dir_inode, rp->dir_entry);
 
-    /* Destroy the inode */
-    ramfs_destroy_inode(d, i);
+    /* Destroy the inode, with its "." and ".." */
+    ramfs_destroy_empty_dir(d, i);
     return 0;
 }

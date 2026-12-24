@@ -781,6 +781,43 @@ int cmd_fs14(int argc, char **argv)
     return 0;
 }
 
+/*
+ * mkdir() with a name too long for an entry of the file system, but not for a
+ * path: on Tilck, ramfs finds out only when the new directory exists already,
+ * with its own two entries. It fails, leaving the parent as it was.
+ */
+int cmd_fs15(int argc, char **argv)
+{
+    const char *const parent = "/tmp/fs15";
+    const int name_len = running_on_tilck() ? 240 : 256;
+    char path[300];
+    struct stat st;
+    int len, rc;
+
+    rc = mkdir(parent, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    len = snprintf(path, sizeof(path), "%s/", parent);
+    memset(path + len, 'n', name_len);
+    path[len + name_len] = 0;
+
+    for (int i = 0; i < 3; i++) {
+
+        rc = mkdir(path, 0755);
+        DEVSHELL_CMD_ASSERT(rc < 0);
+        DEVSHELL_CMD_ASSERT(errno == ENAMETOOLONG);
+
+        rc = stat(parent, &st);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        printf("links of the parent: %d, expected: 2\n", (int)st.st_nlink);
+        DEVSHELL_CMD_ASSERT(st.st_nlink == 2);
+    }
+
+    rc = rmdir(parent);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 /* `exp` is the handle that fcntl() returns, or the error it fails with: -err */
 static void
 dupfd1_check(int arg, int exp)
