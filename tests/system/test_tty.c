@@ -3,16 +3,20 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <termios.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 
 #include "devshell.h"
+#include "test_common.h"
 
 static void tty_pgrp_check(int fd, int expected_pgid)
 {
@@ -81,5 +85,90 @@ int cmd_tty_pgrp(int argc, char **argv)
     tty_pgrp_check_bad_pointer(fd, (int *)read_only_mem);
 
     close(fd);
+    return 0;
+}
+
+/* The child of tty_setsid: it has no controlling terminal any more */
+static void tty_setsid_child(const char *path, int fd)
+{
+    static const char msg[] = "Hello from a process with no terminal\n";
+    struct pollfd pfd = { .fd = fd, .events = POLLIN | POLLOUT };
+    struct timeval tv = {0};
+    struct termios tio;
+    struct winsize ws;
+    fd_set readfds;
+    char buf[8];
+    int rc;
+
+    rc = setsid();
+    DEVSHELL_CMD_ASSERT(rc == getpid());
+
+    /* The file opened before setsid() is still the same terminal */
+    rc = write(fd, msg, sizeof(msg) - 1);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(msg) - 1);
+
+    rc = ioctl(fd, TCGETS, &tio);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = ioctl(fd, TIOCGWINSZ, &ws);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = poll(&pfd, 1, 0);
+    DEVSHELL_CMD_ASSERT(rc == 1 && pfd.revents == POLLOUT);
+
+    FD_ZERO(&readfds);
+    FD_SET(fd, &readfds);
+    rc = select(fd + 1, &readfds, NULL, NULL, &tv);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    /*
+     * There is nothing to read. In addition, Tilck lets a process read only
+     * from its controlling terminal, when it's not a serial one.
+     */
+    rc = fcntl(fd, F_SETFL, O_NONBLOCK);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = read(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == -1 && (errno == EAGAIN || errno == EIO));
+
+    /* But there is no terminal to open now */
+    if (running_on_tilck() || !strcmp(path, "/dev/tty")) {
+        rc = open(path, O_RDWR);
+        DEVSHELL_CMD_ASSERT(rc == -1 && errno == ENXIO);
+    }
+
+    exit(0);
+}
+
+/*
+ * Test the use of /dev/tty and of /dev/console, which on Tilck is another name
+ * for it, by a process that has lost its controlling terminal.
+ */
+int cmd_tty_setsid(int argc, char **argv)
+{
+    static const char *const paths[] = { "/dev/tty", "/dev/console" };
+    int fd, pid, rc, wstatus;
+
+    for (int i = 0; i < ARRAY_SIZE(paths); i++) {
+
+        fd = open(paths[i], O_RDWR);
+
+        if (fd < 0 && !running_on_tilck()) {
+            printf("%s: %s, skip\n", paths[i], strerror(errno));
+            continue;
+        }
+
+        DEVSHELL_CMD_ASSERT(fd >= 0);
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid)
+            tty_setsid_child(paths[i], fd);
+
+        rc = waitpid(pid, &wstatus, 0);
+        DEVSHELL_CMD_ASSERT(rc == pid);
+        DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+        close(fd);
+    }
+
     return 0;
 }

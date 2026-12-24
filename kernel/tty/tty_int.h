@@ -17,6 +17,7 @@ struct tty_handle_extra {
     offt read_pos;
     offt read_buf_used;
     char *read_buf;
+    struct tty *tty;                  /* only for the files of ttyaux.c */
     bool read_allowed_to_return;
 };
 
