@@ -2,6 +2,7 @@
 
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
+#include <tilck/common/utils.h>
 
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/paging.h>
@@ -98,8 +99,10 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 {
     struct fatfs_handle *fh = um->h;
     struct fat_fs_device_data *d = fh->fs->device_data;
+    const size_t file_end =
+        pow2_round_up_at(fat_get_file_size(fh->e), PAGE_SIZE);
     const size_t off_begin = um->off;
-    const size_t off_end = off_begin + um->len;
+    const size_t off_end = MIN(off_begin + um->len, file_end);
     ulong vaddr = um->vaddr, off = 0;
     size_t mapped_cnt, tot_mapped_cnt = 0;
     u32 clu;
@@ -111,6 +114,11 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
         return -EACCES;
 
     if (flags & VFS_MM_DONT_MMAP)
+        return 0;
+
+    // No page of the region is inside the file: nothing to map. An empty file
+    // has no clusters at all.
+    if (off_begin >= off_end)
         return 0;
 
     clu = fat_get_first_cluster(fh->e);

@@ -15,7 +15,11 @@ extern "C" {
 /*
  * mmap() of a file on a FAT partition with clusters of 4 pages, while the ones
  * of the ramdisk that Tilck builds are of one page. The partition is made here:
- * a FAT16 whose only file, /FILE, has three clusters, not in order.
+ * a FAT16 with these files, whose clusters are not in order:
+ *
+ *    /FILE    three full clusters
+ *    /SHORT   two clusters, the last one with a page and 10 bytes of the file
+ *    /EMPTY   no clusters
  */
 
 #define SECTOR_SIZE            512
@@ -31,26 +35,65 @@ extern "C" {
 #define FILE_CLUSTERS            3
 #define FILE_PAGES             (FILE_CLUSTERS * CLU_PAGES)
 
+#define SHORT_CLUSTERS           2
+#define SHORT_SIZE             ((CLU_PAGES + 1) * PAGE_SIZE + 10)
+#define SHORT_PAGES            (CLU_PAGES + 2)
+
 /* The clusters are numbered from 2. A FAT16 has at least 4085 of them */
 #define TOT_CLUSTERS          5000
-#define USED_CLUSTERS            4
+#define USED_CLUSTERS            5
 
 alignas(PAGE_SIZE) static char
 fat_image[(META_SECTORS + USED_CLUSTERS * CLU_SECTORS) * SECTOR_SIZE];
 
 static const u32 file_clusters[FILE_CLUSTERS] = { 2, 5, 3 };
+static const u32 short_clusters[SHORT_CLUSTERS] = { 6, 4 };
 
-/* The n-th page of the file is filled with this byte */
+/*
+ * The n-th page of the clusters of a file is filled with this byte, also past
+ * the end of the file.
+ */
 static char file_page_val(size_t n)
 {
     return (char)('a' + n);
 }
 
+/* Adds a file as the n-th entry of the root directory. `name` is as on disk */
+static void
+add_file(struct fat_hdr *h,
+         int n,
+         const char *name,
+         u32 size,
+         const u32 *clusters,
+         u32 count)
+{
+    struct fat_entry *e;
+    u32 root_clu;
+
+    e = fat_get_rootdir(h, fat16_type, &root_clu) + n;
+    memcpy(e->DIR_Name, name, sizeof(e->DIR_Name));
+    e->DIR_FileSize = size;
+    fat_set_first_cluster(e, count ? clusters[0] : 0);
+
+    for (u32 i = 0; i < count; i++) {
+
+        const u32 clu = clusters[i];
+        const u32 next = i + 1 < count ? clusters[i + 1] : 0xffff;
+        char *const data = (char *)fat_get_pointer_to_cluster_data(h, clu);
+
+        fat_write_fat_entry(h, fat16_type, 0, clu, next);
+
+        for (u32 j = 0; j < CLU_PAGES; j++) {
+            memset(data + j * PAGE_SIZE,
+                   file_page_val(i * CLU_PAGES + j),
+                   PAGE_SIZE);
+        }
+    }
+}
+
 static void make_fat_image()
 {
     struct fat_hdr *const h = (struct fat_hdr *)fat_image;
-    struct fat_entry *e;
-    u32 root_clu;
 
     memset(fat_image, 0, sizeof(fat_image));
 
@@ -65,25 +108,13 @@ static void make_fat_image()
     ASSERT_EQ(fat_get_type(h), fat16_type);
     ASSERT_EQ(fat_get_first_data_sector(h), (u32)META_SECTORS);
 
-    e = fat_get_rootdir(h, fat16_type, &root_clu);
-    memcpy(e->DIR_Name, "FILE       ", sizeof(e->DIR_Name));
-    e->DIR_FileSize = FILE_PAGES * PAGE_SIZE;
-    fat_set_first_cluster(e, file_clusters[0]);
+    /* The entry of the cluster 0, which does not exist. Every tool sets it */
+    fat_write_fat_entry(h, fat16_type, 0, 0, 0xfff8);
 
-    for (u32 i = 0; i < FILE_CLUSTERS; i++) {
-
-        const u32 clu = file_clusters[i];
-        const u32 next = i + 1 < FILE_CLUSTERS ? file_clusters[i + 1] : 0xffff;
-        char *const data = (char *)fat_get_pointer_to_cluster_data(h, clu);
-
-        fat_write_fat_entry(h, fat16_type, 0, clu, next);
-
-        for (u32 j = 0; j < CLU_PAGES; j++) {
-            memset(data + j * PAGE_SIZE,
-                   file_page_val(i * CLU_PAGES + j),
-                   PAGE_SIZE);
-        }
-    }
+    add_file(h, 0, "FILE       ", FILE_PAGES * PAGE_SIZE,
+             file_clusters, FILE_CLUSTERS);
+    add_file(h, 1, "SHORT      ", SHORT_SIZE, short_clusters, SHORT_CLUSTERS);
+    add_file(h, 2, "EMPTY      ", 0, nullptr, 0);
 }
 
 class fat_mmap_big_clusters : public vfs_test_base {
@@ -114,7 +145,7 @@ protected:
         fat_fs = fat_mount_ramdisk(fat_image, sizeof(fat_image), 0);
         ASSERT_TRUE(fat_fs != nullptr);
         mp_init(fat_fs);
-        ASSERT_EQ(vfs_open("/FILE", &h, 0, O_RDONLY), 0);
+        open_file("/FILE");
     }
 
     void TearDown() override {
@@ -128,6 +159,16 @@ protected:
             fat_umount_ramdisk(fat_fs);
 
         vfs_test_base::TearDown();
+    }
+
+    /* The file that map_file() maps */
+    void open_file(const char *path) {
+
+        if (h)
+            vfs_close(h);
+
+        h = nullptr;
+        ASSERT_EQ(vfs_open(path, &h, 0, O_RDONLY), 0);
     }
 
     /* Maps `count` pages of the file, from its page `first` */
@@ -192,5 +233,36 @@ TEST_F(fat_mmap_big_clusters, any_region_shows_its_own_pages)
             ASSERT_EQ(mapped_page_val(count), 0);
             unmap_pages(nullptr, TO_PTR(map_va), count, false);
         }
+    }
+}
+
+/* There is no page to show, whatever the size of the mapping */
+TEST_F(fat_mmap_big_clusters, empty_file_shows_nothing)
+{
+    open_file("/EMPTY");
+    ASSERT_EQ(map_file(0, 2 * CLU_PAGES), 0);
+
+    for (size_t i = 0; i < 2 * CLU_PAGES; i++)
+        ASSERT_EQ(mapped_page_val(i), 0) << "page " << i;
+}
+
+/* The pages of the last cluster that are wholly past the end of the file */
+TEST_F(fat_mmap_big_clusters, no_page_past_the_end_of_the_file)
+{
+    const size_t end = SHORT_CLUSTERS * CLU_PAGES + 1;
+
+    open_file("/SHORT");
+
+    for (size_t first = 0; first < end; first++) {
+
+        ASSERT_EQ(map_file(first, end - first), 0);
+
+        for (size_t i = first; i < end; i++) {
+            ASSERT_EQ(mapped_page_val(i - first),
+                      i < SHORT_PAGES ? file_page_val(i) : 0)
+                << "page " << i << " of the file, mapped from " << first;
+        }
+
+        unmap_pages(nullptr, TO_PTR(map_va), end - first, false);
     }
 }
