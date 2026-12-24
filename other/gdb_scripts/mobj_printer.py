@@ -24,7 +24,7 @@ class printer_mwobj_elem:
         return [
             ("type", e["type"]),
             ("extra", wobj["extra"]),
-            ("ptr", wobj["__ptr"]),
+            ("ptr", wobj["__ptr"]["v"]),
         ]
 
 class printer_multi_obj_waiter:
@@ -82,12 +82,12 @@ class printer_wait_obj:
 
         elif wobj['type'] == WOBJ_MWO_WAITER:
 
-            mwobj = wobj['__ptr'].cast(tt.multi_obj_waiter_p)
+            mwobj = wobj['__ptr']['v'].cast(tt.multi_obj_waiter_p)
             res.append(("ptr", mwobj.dereference()))
 
         else:
 
-            res.append(("ptr", wobj['__ptr']))
+            res.append(("ptr", wobj['__ptr']['v']))
 
         return res
 

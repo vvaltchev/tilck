@@ -4,6 +4,7 @@ import gdb # pylint: disable=import-error
 
 task = gdb.lookup_type("struct task")
 task_p = task.pointer()
+task_state = gdb.lookup_type("enum task_state")
 
 process = gdb.lookup_type("struct process")
 process_p = process.pointer()

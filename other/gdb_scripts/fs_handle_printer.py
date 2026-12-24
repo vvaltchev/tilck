@@ -36,7 +36,7 @@ class printer_fs_handle_base:
             ("fd_flags  ", h['fd_flags']),
             ("fl_flags  ", h['fl_flags']),
             ("spec_flags", spf_str),
-            ("pos       ", h['pos']),
+            ("pos       ", h['h_fpos']),
         ]
 
 bu.register_tilck_regex_pp(

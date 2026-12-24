@@ -197,10 +197,11 @@ $33 = *(struct task *) 0xc0062c00 = {
   args_copybuf         = 0xc0073000,
   misc_buf             = 0xc0072000,
   wstatus              = 0,
-  timeslice_ticks      = 1,
+  slice_used           = 0,
+  slice                = 320,
   total_ticks          = 3,
   total_kernel_ticks   = 2,
-  ticks_before_wake_up = 0,
+  wakeup_at_tick       = 0,
   timer_ready          = false,
   wobj                 = *(struct wait_obj *) 0xc0062c84 = {
     type = WOBJ_TASK,
@@ -250,7 +251,6 @@ $34 = *(struct process *) 0xc0062cb0 = {
   children            = {36, 37, 38},
   did_call_execve     = true,
   vforked             = false,
-  inherited_mmap_heap = false,
   str_cwd             = "/",
   handles             = {0, 1, 2, 3},
   mi                  = (null)
@@ -296,10 +296,11 @@ $39 = *(struct task *) 0xc01f9b00 = {
   args_copybuf         = 0x0,
   misc_buf             = 0x0,
   wstatus              = 0,
-  timeslice_ticks      = 3,
+  slice_used           = 144,
+  slice                = 320,
   total_ticks          = 342,
   total_kernel_ticks   = 342,
-  ticks_before_wake_up = 0,
+  wakeup_at_tick       = 0,
   timer_ready          = false,
   wobj                 = *(struct wait_obj *) 0xc01f9b84,
   state_regs           = *(struct x86_regs *) 0xf801bf8c = {
@@ -348,7 +349,6 @@ $38 = *(struct process *) 0xc0212290 = {
   children            = {1},
   did_call_execve     = false,
   vforked             = false,
-  inherited_mmap_heap = false,
   str_cwd             = "/",
   handles             = {},
   mi                  = (null)

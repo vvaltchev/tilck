@@ -45,7 +45,6 @@ class printer_struct_process:
             ("children           ", children_arr),
             ("did_call_execve    ", proc['did_call_execve']),
             ("vforked            ", proc['vforked']),
-            ("inherited_mmap_heap", proc['inherited_mmap_heap']),
             ("str_cwd            ", f"\"{cwd}\""),
             ("handles            ", handles_arr),
             ("mi                 ", mi),

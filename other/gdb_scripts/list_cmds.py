@@ -43,7 +43,7 @@ class cmd_list_tasks(gdb.Command):
             tid = str(t['tid'])
             pid = str(pi['pid'])
             pid_field = ""
-            state = str(t['state'])[11:] # Skip "TASK_STATE_"
+            state = str(tasks.get_task_state(t))[11:] # Skip "TASK_STATE_"
             what_field = ""
             what_str = ""
 

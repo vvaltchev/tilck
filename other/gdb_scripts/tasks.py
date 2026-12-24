@@ -26,6 +26,9 @@ def get_all_tasks():
     tasks = sorted(tasks, key=lambda t: int(t['tid']))
     return tasks
 
+def get_task_state(task):
+    return task['state']['v'].cast(tt.task_state) # it's an atomic_int_t
+
 def get_children_list(proc):
 
     return bu.get_list_elems(
