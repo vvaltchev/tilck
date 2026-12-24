@@ -762,6 +762,17 @@ run time; fbdoom itself.
   examine: sections with preemption off for what is in memory and never
   sleeps, a sleeping lock per inode only where the holder may sleep. Not
   designed: it is the discussion of P4.
+- The owner's idea for P4, the same day (review draft 29): the VFS calls
+  locking functions at several levels of granularity and each filesystem
+  implements the level it chose, the others being no-ops; no granularity
+  is forced; a filesystem shared between CPUs is to be possible, as a
+  true NFS may be. The architect's assessment, in P4's note: it works as
+  one model on three conditions (the VFS written for the finest level;
+  one fixed nesting order with every level always called; each point
+  saying whether the VFS may sleep inside), and ramfs should be able to
+  run at each level so that the finest is tested and its cost measured.
+  Left open: whether a filesystem shared between CPUs is shared memory
+  under true locks, or one owner instance with the others as clients.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose

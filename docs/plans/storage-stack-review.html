@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 28 for discussion &middot; 2026-12-23 &middot; branch
+Draft 29 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -2548,10 +2548,41 @@ per CPU), and about locking:</p>
         structures belong to which level (one discipline each, see
         <span class="id">F-C6</span>); how a long operation in memory, such
         as a truncate or a read of a large directory, is cut into bounded
-        steps; and whether a filesystem or a block device can ever be shared
-        by two instances of the OS, which would put it in the thin layer
-        that needs true locks.</li>
+        steps.</li>
 </ul>
+<p><b>The owner's idea for it</b> (2026-12-23): no single granularity is
+forced on the filesystems. The VFS calls locking functions at several levels
+of granularity; a filesystem implements the level it chose and leaves the
+others as no-ops. A filesystem shared between CPUs is to be possible too, as
+a true NFS may be.</p>
+<p>My assessment: it works, and it is one model with levels turned off, not
+two models, on three conditions. It reverses the paragraph below on keeping
+the big lock, which judged a different thing: two protocols in the VFS.</p>
+<ul>
+    <li><b>The VFS is written once, for the finest level.</b> It never
+        relies on a coarser lock being held: after every gap with nothing
+        locked it checks again what it found. A filesystem with a coarse
+        lock then runs the same code, and the checks always pass.</li>
+    <li><b>The levels nest in one fixed order, and all are always
+        called:</b> mount, then the directory, then the inode. Any subset
+        of an order without cycles has no cycle, so turning a level off
+        cannot create a deadlock.</li>
+    <li><b>Each point says whether the VFS may sleep inside it.</b> Where it
+        never does (a lookup), a filesystem may answer with a section with
+        preemption off. Where it may (a copy to or from user memory), only a
+        sleeping lock is allowed.</li>
+</ul>
+<p>What it costs: the checks of the finest level are paid by every
+filesystem, and a defect of the finest level shows only on a filesystem that
+uses it. So ramfs should be able to run at each level, chosen at build time:
+the tests then cover the finest one, and the same switch measures what the
+finer locking costs.</p>
+<p>Open, on the filesystem shared between CPUs: with the memory
+hard-partitioned, shared structures under true locks need shared memory and
+an allocator of their own. The other shape is the one of NFS: one instance
+owns the filesystem and the others are its clients, over the channel between
+instances; true locks are then needed in that channel only. The levels above
+allow both. Not decided.</p>
 <p>The rules below stay the reference until that discussion.</p>
 </div>
 
