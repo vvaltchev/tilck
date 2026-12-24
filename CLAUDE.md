@@ -115,6 +115,27 @@ history). The root-level `docs/*.md` (contributing, building, scheduler, etc.)
 are the human-facing docs — keep them very readable and uncluttered; never drop
 an AI working document at `docs/` root.
 
+## The roadmap: design for now and for years ahead
+
+**Read `docs/plans/ROADMAP.md` before proposing a design, an abstraction or
+an interface.** It is one page with the whole direction of the project; each
+area points to the plan file that has the details.
+
+A design decision has to make sense now and also years from now, when Tilck
+is a real-time multi-kernel (one instance of the OS per CPU, never SMP:
+`docs/plans/multi-kernel.md`) that runs on several more architectures, with
+real storage and networking. Three questions to ask of a proposal:
+
+- Does it rest on something the roadmap rules out (SMP, swap, soft real
+  time), or close something the roadmap needs?
+- Does it hold on the architectures to come, and when an instance no longer
+  owns the whole machine?
+- Which area's plan file does it belong to, and does that file say
+  otherwise?
+
+Keep the roadmap current: a new plan file gets a line there, and a direction
+that changes is changed there in the same commit.
+
 ## Build Commands
 
 ```bash

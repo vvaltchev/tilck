@@ -6,13 +6,18 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 
 ## Where everything is
 
+- `docs/plans/ROADMAP.md`: one page with the whole direction of the
+  project, each area pointing to its plan file. `CLAUDE.md` says to read
+  it before proposing a design. `docs/plans/multi-kernel.md`: the draft of
+  the owner's idea for more than one CPU (one instance of the OS per CPU,
+  never SMP).
 - Branch `exp-work`, pushed and clean. The last entries of the plan's log
   say which head the three kernel CI workflows last ran on, and how they
   ended.
 - `master` was fast-forwarded to `exp-work` on 2026-12-23, at `0661de8c0`,
   by the owner's decision. `exp-work` is the owner's name for the unstable
   branch: the work goes on there, and is merged again when he says so.
-- `docs/plans/storage-stack-review.html` (draft 29): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 30): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -129,9 +134,11 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    most now: D-86 (removing a running program stops the kernel), D-70 and
    D-71 (a fork that fails later than D-69 covers; both reproduced).
 3. The decisions: Q13 (D-19, D-66), Q14 (D-21, the second half of
-   D-48), Q15 (D-78: when a wake-up preempts a running worker thread),
-   Q17 (P12: a descriptor per page frame, proposed on 2026-12-23 at the
-   owner's request; it changes P5 and is to be settled before it).
+   D-48), Q15 (D-78: when a wake-up preempts a running worker thread).
+   Q17 is decided: P12 (a descriptor per page frame) is accepted, and its
+   first step (the array in generic code, 8 bytes per frame, the boot
+   time measured) comes right after the open defects in the fork and
+   mapping paths (D-70, D-71, D-93, D-94); the other fields with P5.
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 

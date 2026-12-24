@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 29 for discussion &middot; 2026-12-23 &middot; branch
+Draft 30 for discussion &middot; 2026-12-23 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -409,7 +409,8 @@ of 500&nbsp;Hz that they were meant to have:
     <li><a href="#p11"><span class="id">P11</span></a>, memory commitment:
         proposed, to be discussed after the I/O and filesystem work.</li>
     <li><a href="#p12"><span class="id">P12</span></a>, a descriptor per page
-        frame: proposed on 2026-12-23, to settle before
+        frame: accepted on 2026-12-23. Its first step follows the open
+        defects in the fork and mapping paths; the rest comes with
         <span class="id">P5</span>, which it makes simpler
         (<span class="id">Q17</span>).</li>
 </ul>
@@ -3418,7 +3419,7 @@ to be discussed after the I/O and filesystem work.
     <li>Proposal: a small structure per frame, 16 bytes on i386: the count, the kind of owner, and a few bytes that belong to that owner. For a page of a file: the inode and the page's index in it.</li>
     <li>It replaces the per-page object of <span class="id">P5</span>: caching a page then takes one allocation, not two, so one failure point less in a <code>write()</code> and in a fault.</li>
     <li>No swap, ever (the owner's decision), so no reverse map in it. The page cache will evict, as its memory is limited, but only pages of files on a disk: a hard real-time process, whose files are in ramfs, never meets it. How it evicts is not designed now.</li>
-    <li>Proposed on 2026-12-23, not designed in detail. To settle before <span class="id">P5</span>: <span class="id">Q17</span>.</li>
+    <li>Proposed and accepted on 2026-12-23, not designed in detail. The first step comes after the open defects in the fork and mapping paths, as 8 bytes per frame; the rest with <span class="id">P5</span> (<span class="id">Q17</span>).</li>
 </ul>
 </div>
 
@@ -3738,7 +3739,8 @@ defects of phase 0.
         allocator).</td>
     <td>Unit tests of the helpers; a check that fails on a free of a frame
         the heap does not own; the boot time before and after.</td>
-    <td><span class="id">Q17</span></td></tr>
+    <td><span class="id">D-70</span>, <span class="id">D-71</span>,
+        <span class="id">D-93</span>, <span class="id">D-94</span></td></tr>
 <tr><td class="id">3</td>
     <td><span class="id">P3</span> + <span class="id">P4</span>:
         <code>struct vfs_inode</code>, the new <code>fs_ops</code>,
@@ -3789,7 +3791,7 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided: Q8 and Q16 (implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
+<summary>Decided: Q8 and Q16 (implemented), Q17 (accepted, not started), Q18 (kept as it is), and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
 <dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
@@ -3806,6 +3808,25 @@ queue which it alone can empty. A debug kernel now stops in that case only:
 when the enqueue fails, on the worker's own queue, outside an interrupt
 handler. The other option was a second ACPI worker, with the check kept as
 it was.</dd>
+
+<dt><span class="id">Q17</span> A descriptor per page frame: accepted, and when? (<span class="id">P12</span>)</dt>
+<dd>Accepted, and the owner left the timing to the architect (2026-12-23).
+In two parts. The first step of <span class="id">P12</span> comes right
+after the open defects in the fork and mapping paths
+(<span class="id">D-70</span>, <span class="id">D-71</span>,
+<span class="id">D-93</span>, <span class="id">D-94</span>) and before any
+other new work on memory: the
+array moves to generic code as a structure of 8 bytes, the count and the
+kind, with the boot time measured before and after. It is independent of the
+VFS work, so it can run beside the discussion of <span class="id">P2</span>.
+Every other field arrives with its first user, and the size beyond 8 bytes
+is decided then: the file fields with <span class="id">P5</span>. Why early:
+the stress and the selftest written for <span class="id">D-91</span> test
+exactly this code and are fresh; the ref-count helpers exist once per
+architecture today, and a port would copy them once more; and each later
+piece (<span class="id">P5</span>, <span class="id">P10</span>,
+<span class="id">P11</span>) sets a kind when it creates a frame, which is
+cheaper to write once than to add afterwards.</dd>
 
 <dt><span class="id">Q18</span> The <code>lock</code> prefix of the kernel's atomics on a one-CPU x86 kernel</dt>
 <dd>Kept for now, with its cost (decided on 2026-12-23). On one CPU a single
@@ -3947,18 +3968,6 @@ per expired timer); or count the running worker in the scheduler's lookup
 (a compare per worker in every reschedule, and a job that yields would no
 longer yield to ordinary tasks). Recommended: the predicate. It puts the rule
 in one place, and its cost is on the wake-up, not in the scheduler.</dd>
-
-<dt><span class="id">Q17</span> A descriptor per page frame: accepted, and how large? (<span class="id">P12</span>)</dt>
-<dd>Three things to settle. Whether the direction is right: one structure per
-frame that is also the page cache's page object, with the kind of owner and a
-union that belongs to it. Its size: 16 bytes on i386 (the count, the kind,
-flags, and for a file page the inode and the index), with no list or tree
-links until <span class="id">P5</span> shows a need. And when: the first step
-(the array in generic code, with count and kind) needs nothing else and could
-follow the open defects, or the whole can wait for <span class="id">P5</span>.
-Recommended: yes; 16 bytes, a field only with its first user; the first step
-early, after its cost at boot is measured.</dd>
-
 
 </dl>
 

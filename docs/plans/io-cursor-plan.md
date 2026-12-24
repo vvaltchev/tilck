@@ -773,6 +773,23 @@ run time; fbdoom itself.
   run at each level so that the finest is tested and its cost measured.
   Left open: whether a filesystem shared between CPUs is shared memory
   under true locks, or one owner instance with the others as clients.
+- Two files created on 2026-12-23 at the owner's request, and a section
+  of `CLAUDE.md` that points to them: `ROADMAP.md`, one page with the
+  whole direction of the project as references to the plan files, and
+  `multi-kernel.md`, a draft of his idea for more than one CPU with what
+  was said that day (the thin layer and its own memory for hardware
+  purposes, message passing and shared memory between instances, the
+  instances watching and rebooting each other, a soft reboot of one
+  instance). His rule: a design decision has to make sense now and years
+  from now. On the filesystem shared between CPUs he will think about
+  the shape of NFS (one owner instance, the others its clients).
+- Q17 decided (review draft 30): P12 is accepted and the owner left its
+  timing to the architect. The first step (the per-frame array in generic
+  code, 8 bytes: the count and the kind; the boot time measured before
+  and after) comes right after the open defects in the fork and mapping
+  paths (D-70, D-71, D-93, D-94) and before other new work on memory; it
+  is independent of the VFS work. The other fields, and the size beyond 8
+  bytes, come with their first users (the file fields with P5).
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
