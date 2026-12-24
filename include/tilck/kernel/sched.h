@@ -116,9 +116,9 @@ struct task {
      * marker. task_stop() sets it only when state == SLEEPING;
      * task_end_sleep(), called by every wake-up, reads it to route the
      * SLEEPING -> RUNNABLE transition to SLEEPING -> STOPPED instead,
-     * and clears it; task_continue() and the killing signals cancel
-     * it. For RUNNING/RUNNABLE tasks the stop is applied directly, by
-     * changing their state to STOPPED.
+     * and clears it; task_continue() cancels it. For RUNNING/RUNNABLE
+     * tasks the stop is applied directly, by changing their state to
+     * STOPPED.
      *
      * Invariant: stop_pending => state == SLEEPING, asserted at every
      * change of the state. An interrupt can wake up the task, which

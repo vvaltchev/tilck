@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sched.h>
 #include <time.h>
@@ -1402,6 +1403,158 @@ int cmd_sig16(int argc, char **argv)
 
     napper_kill(&n);
     return !success;
+}
+
+/* Written by the child of sig17: the number of each signal it handles */
+static int sig17_pipe[2];
+
+static void sig17_handler(int sig)
+{
+    const char c = sig;
+    write(sig17_pipe[1], &c, 1);
+}
+
+/* Return the next signal handled by the child, or 0 if it handles none */
+static int sig17_get_handled(int timeout_ms)
+{
+    struct pollfd p = { .fd = sig17_pipe[0], .events = POLLIN };
+    char c = 0;
+
+    if (poll(&p, 1, timeout_ms) == 1)
+        read(sig17_pipe[0], &c, 1);
+
+    return c;
+}
+
+/* Create a child that has a handler for SIGUSR1, and stop it */
+static int
+sig17_stopped_child(bool busy, void (*cont_handler)(int), bool mask_cont)
+{
+    int rc, pid, wstatus;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        signal(SIGUSR1, &sig17_handler);
+        signal(SIGCONT, cont_handler);
+
+        if (mask_cont)
+            mask_signal(SIGCONT);
+
+        sig17_handler(SIGUSR1); /* tell the parent that we're ready */
+
+        while (true) {
+            if (!busy)
+                pause();
+        }
+    }
+
+    DEVSHELL_CMD_ASSERT(sig17_get_handled(1000) == SIGUSR1);
+    usleep(10 * 1000); /* let it call pause() */
+
+    kill(pid, SIGSTOP);
+    rc = waitpid(pid, &wstatus, WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFSTOPPED(wstatus));
+    return pid;
+}
+
+static bool sig17_has_nothing_to_report(int pid)
+{
+    return !waitpid(pid, NULL, WUNTRACED | WCONTINUED | WNOHANG);
+}
+
+static void sig17_continue(int pid)
+{
+    int rc, wstatus;
+
+    kill(pid, SIGCONT);
+    rc = waitpid(pid, &wstatus, WCONTINUED | WNOHANG);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFCONTINUED(wstatus));
+}
+
+static void sig17_expect_killed_by(int pid, int sig)
+{
+    int rc, wstatus;
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFSIGNALED(wstatus));
+    DEVSHELL_CMD_ASSERT(WTERMSIG(wstatus) == sig);
+}
+
+static void sig17_kill(int pid)
+{
+    kill(pid, SIGKILL);
+    sig17_expect_killed_by(pid, SIGKILL);
+}
+
+static void sig17_test_child(bool busy)
+{
+    int pid;
+
+    printf("Signal with a handler\n");
+    pid = sig17_stopped_child(busy, SIG_DFL, false);
+    kill(pid, SIGUSR1);
+    DEVSHELL_CMD_ASSERT(sig17_get_handled(50) == 0);
+    DEVSHELL_CMD_ASSERT(sig17_has_nothing_to_report(pid));
+    sig17_continue(pid);
+    DEVSHELL_CMD_ASSERT(sig17_get_handled(1000) == SIGUSR1);
+    sig17_kill(pid);
+
+    printf("Signal that terminates the process\n");
+    pid = sig17_stopped_child(busy, SIG_DFL, false);
+    kill(pid, SIGTERM);
+    usleep(50 * 1000);
+    DEVSHELL_CMD_ASSERT(sig17_has_nothing_to_report(pid));
+    kill(pid, SIGCONT);
+    sig17_expect_killed_by(pid, SIGTERM);
+
+    printf("SIGKILL\n");
+    pid = sig17_stopped_child(busy, SIG_DFL, false);
+    sig17_kill(pid);
+
+    printf("SIGCONT with a handler\n");
+    pid = sig17_stopped_child(busy, &sig17_handler, false);
+    sig17_continue(pid);
+    DEVSHELL_CMD_ASSERT(sig17_get_handled(1000) == SIGCONT);
+    sig17_kill(pid);
+
+    printf("SIGCONT ignored\n");
+    pid = sig17_stopped_child(busy, SIG_IGN, false);
+    sig17_continue(pid);
+    kill(pid, SIGUSR1);
+    DEVSHELL_CMD_ASSERT(sig17_get_handled(1000) == SIGUSR1);
+    sig17_kill(pid);
+
+    printf("SIGCONT masked\n");
+    pid = sig17_stopped_child(busy, &sig17_handler, true);
+    sig17_continue(pid);
+    kill(pid, SIGUSR1);
+    DEVSHELL_CMD_ASSERT(sig17_get_handled(1000) == SIGUSR1);
+    sig17_kill(pid);
+}
+
+/*
+ * Test that only SIGCONT and SIGKILL make a stopped process run again. The
+ * other signals sent to it wait for SIGCONT.
+ */
+int cmd_sig17(int argc, char **argv)
+{
+    DEVSHELL_CMD_ASSERT(pipe(sig17_pipe) == 0);
+
+    printf("*** Child stopped while sleeping\n");
+    sig17_test_child(false);
+
+    printf("*** Child stopped while running\n");
+    sig17_test_child(true);
+
+    close(sig17_pipe[0]);
+    close(sig17_pipe[1]);
+    return 0;
 }
 
 /* Test that we can handle SIGSEGV, triggered by GPF */

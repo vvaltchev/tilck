@@ -262,15 +262,15 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
     return true;
 }
 
-static void signal_wakeup_task(struct task *ti)
+static void signal_wakeup_task(struct task *ti, int signum)
 {
     /*
-     * A killing signal overrides any stop-pending state: clear the
-     * flag (set by action_stop on a SLEEPING task) so the end of the
-     * sleep makes the task RUNNABLE — not STOPPED — and the task
-     * actually runs and dies.
+     * SIGKILL is the only signal, other than SIGCONT, that makes a stopped
+     * task run again: it has to run in order to die. Any other signal stays
+     * pending until SIGCONT comes: see also below.
      */
-    ti->stop_pending = false;
+    if (signum == SIGKILL)
+        task_continue(ti);
 
     if (ti->vfork_stopped) {
 
@@ -292,21 +292,12 @@ static void signal_wakeup_task(struct task *ti)
          * We must NOT wake up tasks waiting on a mutex or on a semaphore:
          * supporting spurious wake-ups there, is just a waste of resources.
          * On the contrary, if a task is waiting on a condition or sleeping
-         * in kernel_sleep(), we HAVE to wake it up.
+         * in kernel_sleep(), we HAVE to wake it up. If a stop is pending, that
+         * makes the task STOPPED: it finds the signal after SIGCONT.
          */
 
         if (ti->wobj.type != WOBJ_KMUTEX && ti->wobj.type != WOBJ_SEM)
             wake_up(ti);
-
-    } else if (atomic_load(&ti->state) == TASK_STATE_STOPPED) {
-
-        /*
-         * The task was explicitly stopped (SIGSTOP-class signal) and
-         * is therefore outside the runnable tree. A killing
-         * signal needs the task to actually run to handle the death,
-         * so transition it back to RUNNABLE here.
-         */
-        task_change_state(ti, TASK_STATE_RUNNABLE);
     }
 }
 
@@ -318,7 +309,7 @@ static void action_terminate(struct task *ti, int signum, int fl)
     add_pending_sig(ti, signum, fl);
 
     if (!is_sig_masked(ti, signum)) {
-        signal_wakeup_task(ti);
+        signal_wakeup_task(ti, signum);
     }
 }
 
@@ -361,8 +352,12 @@ static void action_continue(struct task *ti, int signum, int fl)
 {
     ASSERT(!is_kernel_thread(ti));
 
+    /* do_send_signal() has already called continue_stopped_task() */
     trace_signal_delivered(ti->tid, signum);
+}
 
+static void continue_stopped_task(struct task *ti)
+{
     if (!is_task_stopped(ti))
         return; /* nothing changes */
 
@@ -433,6 +428,10 @@ static void do_send_signal(struct task *ti, int signum, int fl)
     if (is_task_dying(ti))
         return; /* no signals allowed */
 
+    /* SIGCONT has this effect also when it's ignored, masked or handled */
+    if (signum == SIGCONT)
+        continue_stopped_task(ti);
+
     h = ti->pi->sa_handlers[signum - 1];
 
     if (ti->tid == 1 && h == SIG_DFL) {
@@ -467,7 +466,7 @@ static void do_send_signal(struct task *ti, int signum, int fl)
         add_pending_sig(ti, signum, fl);
 
         if (!is_sig_masked(ti, signum))
-            signal_wakeup_task(ti);
+            signal_wakeup_task(ti, signum);
     }
 }
 

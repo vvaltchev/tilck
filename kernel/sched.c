@@ -790,7 +790,7 @@ static void task_remove_from_state_list(struct task *ti)
              * task_add_to_state_list(). Removing such a task is a
              * no-op, but we still hit this path when the state
              * machine transitions STOPPED -> RUNNABLE on SIGCONT or
-             * on a killing signal (via signal_wakeup_task).
+             * on SIGKILL (see task_continue()).
              */
             break;
 
@@ -873,7 +873,7 @@ void task_stop(struct task *ti)
 }
 
 /*
- * Undo task_stop(), because of SIGCONT.
+ * Undo task_stop(), because of SIGCONT or SIGKILL.
  *
  *  - STOPPED: bring the task back into the runnable tree.
  *
@@ -909,7 +909,7 @@ void task_continue(struct task *ti)
  *
  * Do nothing if `ti` is not SLEEPING. For a caller in task context that means
  * that the timer woke it up first: it might be STOPPED now, and only SIGCONT
- * or a killing signal can make it RUNNABLE.
+ * or SIGKILL can make it RUNNABLE.
  *
  * Returns true if this call made `ti` RUNNABLE.
  */
