@@ -9,6 +9,7 @@
 
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
+#include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/system_mmap.h>
@@ -17,45 +18,7 @@
 
 #include "paging_generic_x86.h"
 
-atomic_u32_t *pageframes_refcount;
-ulong phys_mem_lim;
 struct kmalloc_heap *hi_vmem_heap;
-
-void retain_pageframes_mapped_at(pdir_t *pdir, void *vaddrp, size_t len)
-{
-    ulong paddr;
-    ulong vaddr = (ulong)vaddrp;
-    const ulong vaddr_end = vaddr + len;
-
-    ASSERT(IS_PAGE_ALIGNED(vaddrp));
-    ASSERT(IS_PAGE_ALIGNED(len));
-
-    for (; vaddr < vaddr_end; vaddr += PAGE_SIZE) {
-
-        if (get_mapping2(pdir, (void *)vaddr, &paddr) < 0)
-            continue; /* not mapped, that's fine */
-
-        __pf_ref_count_inc(paddr);
-    }
-}
-
-void release_pageframes_mapped_at(pdir_t *pdir, void *vaddrp, size_t len)
-{
-    ulong paddr;
-    ulong vaddr = (ulong)vaddrp;
-    const ulong vaddr_end = vaddr + len;
-
-    ASSERT(IS_PAGE_ALIGNED(vaddrp));
-    ASSERT(IS_PAGE_ALIGNED(len));
-
-    for (; vaddr < vaddr_end; vaddr += PAGE_SIZE) {
-
-        if (get_mapping2(pdir, (void *)vaddr, &paddr) < 0)
-            continue; /* not mapped, that's fine */
-
-        __pf_ref_count_dec(paddr);
-    }
-}
 
 void invalidate_page(ulong vaddr)
 {
@@ -65,31 +28,18 @@ void invalidate_page(ulong vaddr)
 void init_paging(void)
 {
     void *user_vdso_vaddr;
-    size_t pagesframes_refcount_bufsize;
+    size_t mem_size;
     int rc;
 
-    phys_mem_lim = (ulong)MIN(get_phys_mem_size(),
-                              (u64)LINEAR_MAPPING_SIZE);
+    mem_size = (size_t)MIN(get_phys_mem_size(), (u64)LINEAR_MAPPING_SIZE);
 
-    /*
-     * Allocate the buffer used for keeping a ref-count for each pageframe.
-     * This is necessary for COW.
-     */
-
-    pagesframes_refcount_bufsize =
-        (phys_mem_lim >> PAGE_SHIFT) * sizeof(pageframes_refcount[0]);
-
-    pageframes_refcount = kzmalloc(pagesframes_refcount_bufsize);
-
-    if (!pageframes_refcount) {
+    if (!init_pageframes(0, mem_size)) {
 
         if (in_panic())
             return;        /* We're in panic: silently ignore the failure */
 
-        panic("Unable to allocate pageframes_refcount");
+        panic("Unable to allocate the pageframes array");
     }
-
-    pf_ref_count_inc(KERNEL_VA_TO_PA(zero_page));
 
     /* Initialize the kmalloc heap used for the "hi virtual mem" area */
     init_hi_vmem_heap();
@@ -130,7 +80,7 @@ map_framebuffer(pdir_t *pdir,
     if (!get_kernel_pdir())
         return failsafe_map_framebuffer(paddr, size);
 
-    if (!pageframes_refcount)
+    if (!pageframes)
         return failsafe_map_framebuffer(paddr, size);
 
     const size_t page_count = pow2_round_up_at(size, PAGE_SIZE) / PAGE_SIZE;

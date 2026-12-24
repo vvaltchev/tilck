@@ -62,8 +62,6 @@ int get_page_state(void *pdir, void *vaddr) { NOT_REACHED(); return 0; }
 void poweroff(void) { NOT_REACHED(); }
 int get_irq_num(void *ctx) { return -1; }
 int get_int_num(void *ctx) { return -1; }
-void retain_pageframes_mapped_at(void *pdir, void *vaddr, size_t len) { }
-void release_pageframes_mapped_at(void *pdir, void *vaddr, size_t len) { }
 bool irq_is_masked(int irq) { NOT_REACHED(); return false; }
 void dump_stacktrace(void *ebp, void *pdir) { NOT_REACHED(); }
 bool allocate_fpu_regs(void *arch_fields) { NOT_REACHED(); return false; }

@@ -20,6 +20,7 @@
 #include <tilck/kernel/datetime.h>
 #include <tilck/kernel/bintree.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/process.h>
 

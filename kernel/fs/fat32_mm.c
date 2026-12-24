@@ -6,6 +6,7 @@
 
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/system_mmap.h>

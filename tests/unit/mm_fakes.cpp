@@ -20,6 +20,7 @@ extern "C" {
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/kmalloc.h>
 #include <kernel/kmalloc/kmalloc_heap_struct.h> // kmalloc private header
@@ -33,10 +34,10 @@ void *base_va = nullptr;
 static unordered_map<ulong, ulong> mappings;
 static int map_page_limit = -1;
 
+static const size_t test_mem_size = 256 * MB;
+
 void initialize_test_kernel_heap()
 {
-    const ulong test_mem_size = 256 * MB;
-
     if (base_va != nullptr) {
         bzero(base_va, test_mem_size);
         mappings.clear();
@@ -68,6 +69,9 @@ void init_kmalloc_for_tests()
     early_init_kmalloc();
     init_kmalloc();
     suppress_printk = false;
+
+    /* What init_paging() does in the kernel: it needs kmalloc() */
+    VERIFY(init_pageframes(0, test_mem_size));
 }
 
 void set_map_page_limit(int pages)
