@@ -277,10 +277,23 @@ static int tty_ioctl_TIOCSCTTY(struct tty *t, void *argp)
     return 0;
 }
 
+/*
+ * A process can get and set the foreground process group only of its own
+ * controlling terminal.
+ */
+static bool tty_is_curr_proc_ctty(struct tty *t)
+{
+    return get_curr_proc()->proc_tty == t;
+}
+
 /* get foreground process group */
 static int tty_ioctl_TIOCGPGRP(struct tty *t, int *user_pgrp)
 {
     int pgid;
+
+    if (!tty_is_curr_proc_ctty(t))
+        return -ENOTTY;
+
     disable_preemption();
     {
         pgid = t->fg_pgid;
@@ -296,7 +309,7 @@ static int tty_ioctl_TIOCSPGRP(struct tty *t, const int *user_pgrp)
     int sid;
     struct process *pi = get_curr_proc();
 
-    if (pi->proc_tty != t)
+    if (!tty_is_curr_proc_ctty(t))
         return -ENOTTY;
 
     if (copy_from_user(&pgid, user_pgrp, sizeof(int)))

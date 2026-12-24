@@ -38,6 +38,37 @@ static void tty_pgrp_check_bad_pointer(int fd, int *ptr)
     DEVSHELL_CMD_ASSERT(rc == -1 && errno == EFAULT);
 }
 
+/* A process can use these ioctls only on its own controlling terminal */
+static void tty_pgrp_check_no_ctty(int fd)
+{
+    int pid, rc, wstatus;
+    int pgid = -1;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        rc = setsid();
+        DEVSHELL_CMD_ASSERT(rc == getpid());
+
+        rc = ioctl(fd, TIOCGPGRP, &pgid);
+        DEVSHELL_CMD_ASSERT(rc == -1 && errno == ENOTTY);
+        DEVSHELL_CMD_ASSERT(pgid == -1);
+
+        rc = ioctl(fd, TIOCGPGRP, NULL);
+        DEVSHELL_CMD_ASSERT(rc == -1 && errno == ENOTTY);
+
+        rc = tcsetpgrp(fd, getpid());
+        DEVSHELL_CMD_ASSERT(rc == -1 && errno == ENOTTY);
+        exit(0);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+}
+
 /*
  * Test that TIOCGPGRP writes the terminal's foreground process group where the
  * caller wants it, and that tcgetpgrp() returns the one set by tcsetpgrp().
@@ -85,6 +116,7 @@ int cmd_tty_pgrp(int argc, char **argv)
     tty_pgrp_check_bad_pointer(fd, NULL);
     tty_pgrp_check_bad_pointer(fd, (int *)read_only_mem);
 
+    tty_pgrp_check_no_ctty(fd);
     close(fd);
     return 0;
 }
