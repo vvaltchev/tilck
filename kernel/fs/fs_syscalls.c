@@ -824,8 +824,8 @@ int sys_fcntl64(int fd, int cmd, int arg)
                 kmutex_lock(&curr->pi->fslock);
                 const int new_fd = get_free_handle_num_ge(curr->pi, arg);
                 rc = new_fd < 0 ? -EMFILE : sys_dup2(fd, new_fd);
-                if (!rc) {
-                    /* dup2 succeeded */
+                if (rc >= 0) {
+                    /* dup2 succeeded: it returned the new descriptor */
                     struct fs_handle_base *h2 = get_fs_handle(new_fd);
                     ASSERT(h2 != NULL);
                     h2->fd_flags |= FD_CLOEXEC;

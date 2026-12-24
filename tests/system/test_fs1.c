@@ -861,6 +861,61 @@ int cmd_dupfd1(int argc, char **argv)
     return 0;
 }
 
+/* fcntl() of libc sets FD_CLOEXEC itself on what F_DUPFD_CLOEXEC returns */
+static int
+raw_fcntl(int fd, int cmd, long arg)
+{
+#ifdef SYS_fcntl64
+    return syscall(SYS_fcntl64, fd, cmd, arg);
+#else
+    return syscall(SYS_fcntl, fd, cmd, arg);
+#endif
+}
+
+static void
+dupfd2_check(int fd, int cmd, int arg, int exp_flags)
+{
+    int new_fd, flags;
+
+    new_fd = raw_fcntl(fd, cmd, arg);
+    DEVSHELL_CMD_ASSERT(new_fd >= arg);
+
+    flags = raw_fcntl(new_fd, F_GETFD, 0);
+    printf("fcntl(%d, %d, %d): %d, with the flags: %d, expected: %d\n",
+           fd, cmd, arg, new_fd, flags, exp_flags);
+
+    DEVSHELL_CMD_ASSERT(flags == exp_flags);
+    close(new_fd);
+}
+
+/*
+ * The system call itself sets FD_CLOEXEC on the handle that F_DUPFD_CLOEXEC
+ * returns, whatever its number is, and F_DUPFD never does.
+ */
+int cmd_dupfd2(int argc, char **argv)
+{
+    int fd, saved_stdin;
+
+    fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    dupfd2_check(fd, F_DUPFD_CLOEXEC, 0,  FD_CLOEXEC);
+    dupfd2_check(fd, F_DUPFD_CLOEXEC, 10, FD_CLOEXEC);
+    dupfd2_check(fd, F_DUPFD,         10, 0);
+
+    saved_stdin = dup(0);
+    DEVSHELL_CMD_ASSERT(saved_stdin > 0);
+    close(0);
+
+    dupfd2_check(fd, F_DUPFD_CLOEXEC, 0,  FD_CLOEXEC);
+    dupfd2_check(fd, F_DUPFD,         0,  0);
+
+    DEVSHELL_CMD_ASSERT(dup(saved_stdin) == 0);
+    close(saved_stdin);
+    close(fd);
+    return 0;
+}
+
 static void
 fcntl1_expect_failure(int fd, int cmd, int err)
 {
