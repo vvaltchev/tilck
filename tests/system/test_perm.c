@@ -24,6 +24,8 @@
 #define PM_DIR   "/tmp/perm"
 #define PM_D     PM_DIR "/D"       /* the directory whose mode changes */
 #define PM_OUT   PM_DIR "/out"     /* a name in a directory of mode 0755 */
+#define PM_IN    PM_DIR "/in"      /* a file there */
+#define PM_IN_D  PM_DIR "/in_d"    /* a directory there */
 
 static bool
 perm_skip(void)
@@ -53,14 +55,21 @@ enum perm1_op {
     T_MKDIR,            /* mkdir(path)                           */
     T_RMDIR,            /* rmdir(path)                           */
     T_UNLINK,           /* unlink(path)                          */
+    T_SYMLINK,          /* symlink("t", path)                    */
     T_LINK_OLD,         /* link(path, PM_OUT)                    */
+    T_LINK_NEW,         /* link(PM_IN, path)                     */
+    T_REN_OLD,          /* rename(path, PM_OUT)                  */
+    T_REN_NEW,          /* rename(PM_IN, path)                   */
+    T_REN_MOVE,         /* rename(path, PM_IN_D "/new")          */
 };
 
 static const char *const perm1_op_names[] =
 {
     "stat", "lstat", "fstat", "readlink", "open(O_RDONLY)", "open(O_WRONLY)",
     "open(O_CREAT)", "access(F_OK)", "chdir", "readdir", "execve", "chmod",
-    "truncate", "utimes", "mkdir", "rmdir", "unlink", "link(path, out)",
+    "truncate", "utimes", "mkdir", "rmdir", "unlink", "symlink",
+    "link(path, out)", "link(in, path)", "rename(path, out)",
+    "rename(in, path)", "rename(path, in_d/new)",
 };
 
 static const mode_t perm1_modes[] =
@@ -90,6 +99,7 @@ static const struct perm1_case perm1_cases[] =
     { T_CHMOD,     PM_D,             0000,  0       },
     { T_OPEN_R,    PM_D,             0400,  0       },
     { T_LIST,      PM_D,             0400,  0       },
+    { T_CHDIR,     PM_D,             0100,  0       },
 
     /* A name in D: it takes the search permission, and only that */
     { T_STAT,      PM_D "/.",        0100,  0       },
@@ -119,7 +129,10 @@ static const struct perm1_case perm1_cases[] =
     { T_UTIMES,    PM_D "/f",        0100,  0       },
     { T_MKDIR,     PM_D "/d",        0100,  EEXIST  },
     { T_UNLINK,    PM_D "/missing",  0100,  ENOENT  },
+    { T_SYMLINK,   PM_D "/f",        0100,  EEXIST  },
     { T_LINK_OLD,  PM_D "/f",        0100,  0       },
+    { T_LINK_NEW,  PM_D "/f",        0100,  EEXIST  },
+    { T_REN_OLD,   PM_D "/missing",  0100,  ENOENT  },
 
     /* A handle needs no name anymore */
     { T_FSTAT,     PM_D "/f",        0000,  0       },
@@ -132,12 +145,23 @@ static const struct perm1_case perm1_cases[] =
     { T_ACCESS,    PM_D "/d/x",      0100,  0       },
     { T_MKDIR,     PM_D "/d/new",    0100,  0       },
     { T_UNLINK,    PM_D "/d/x",      0100,  0       },
+    { T_REN_OLD,   PM_D "/d/x",      0100,  0       },
 
     /* To add or remove a name in D, also the write permission */
     { T_OPEN_C,    PM_D "/new",      0300,  0       },
     { T_MKDIR,     PM_D "/new",      0300,  0       },
     { T_RMDIR,     PM_D "/e",        0300,  0       },
     { T_UNLINK,    PM_D "/f",        0300,  0       },
+    { T_SYMLINK,   PM_D "/new",      0300,  0       },
+    { T_LINK_NEW,  PM_D "/new",      0300,  0       },
+    { T_REN_OLD,   PM_D "/f",        0300,  0       },
+    { T_REN_OLD,   PM_D "/e",        0300,  0       },
+    { T_REN_NEW,   PM_D "/new",      0300,  0       },
+    { T_REN_NEW,   PM_D "/f",        0300,  0       },
+
+    /* The name of D is not in D, but its parent is, as ".." */
+    { T_REN_OLD,   PM_D,             0000,  0       },
+    { T_REN_MOVE,  PM_D,             0200,  0       },
 };
 
 static void
@@ -188,6 +212,8 @@ perm1_setup(void)
     perm_make_dir(PM_D);
     perm_make_dir(PM_D "/d");
     perm_make_dir(PM_D "/e");
+    perm_make_dir(PM_IN_D);
+    perm_make_file(PM_IN);
     perm_make_file(PM_D "/f");
     perm_make_file(PM_D "/d/x");
     perm_make_symlink("f",   PM_D "/s");
@@ -202,10 +228,15 @@ perm1_teardown(void)
     static const char *const paths[] = {
         PM_D "/d/x", PM_D "/d/new", PM_D "/d", PM_D "/e", PM_D "/f",
         PM_D "/s", PM_D "/new", PM_D, PM_OUT, PM_DIR "/tof", PM_DIR "/tod",
+        PM_IN, PM_IN_D,
     };
 
     int rc;
 
+    /* Bring D back, if it was renamed: if not, these calls do nothing */
+    rename(PM_OUT, PM_D);
+    chmod(PM_IN_D "/new", 0755);
+    rename(PM_IN_D "/new", PM_D);
     perm_chmod(PM_D, 0755);
 
     for (int i = 0; i < ARRAY_SIZE(paths); i++) {
@@ -337,8 +368,28 @@ perm1_call(enum perm1_op op, const char *path, int fd)
             rc = unlink(path);
             break;
 
+        case T_SYMLINK:
+            rc = symlink("t", path);
+            break;
+
         case T_LINK_OLD:
             rc = link(path, PM_OUT);
+            break;
+
+        case T_LINK_NEW:
+            rc = link(PM_IN, path);
+            break;
+
+        case T_REN_OLD:
+            rc = rename(path, PM_OUT);
+            break;
+
+        case T_REN_NEW:
+            rc = rename(PM_IN, path);
+            break;
+
+        case T_REN_MOVE:
+            rc = rename(path, PM_IN_D "/new");
             break;
     }
 

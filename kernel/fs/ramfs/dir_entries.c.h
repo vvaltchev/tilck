@@ -16,6 +16,18 @@ static long ramfs_find_entry_cmp(const void *obj, const void *valptr)
     return strcmp(e->name, searched_str);
 }
 
+/*
+ * Tells whether the permissions of a directory allow its entries to change: by
+ * adding, removing or replacing one. That takes the search permission too, but
+ * the path walk has checked it already: see ramfs_can_search().
+ */
+static bool
+ramfs_can_change_dir(const struct ramfs_inode *idir)
+{
+    ASSERT(idir->type == VFS_DIR);
+    return !!(idir->mode & 0200);
+}
+
 static int
 ramfs_dir_add_entry(struct ramfs_inode *idir,
                     const char *iname,

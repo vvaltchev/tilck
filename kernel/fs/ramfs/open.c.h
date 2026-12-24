@@ -99,7 +99,7 @@ ramfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
         if (!(fl & O_CREAT))
             return -ENOENT;
 
-        if ((idir->mode & 0300) != 0300) /* write + execute */
+        if (!ramfs_can_change_dir(idir))
             return -EACCES;
 
         if (!(i = ramfs_create_inode_file(d, mod)))

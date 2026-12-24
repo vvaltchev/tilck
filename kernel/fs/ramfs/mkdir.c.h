@@ -29,7 +29,7 @@ static int ramfs_mkdir(struct vfs_path *p, mode_t mode)
     if (rp->inode)
         return -EEXIST;
 
-    if ((rp->dir_inode->mode & 0300) != 0300) /* write + execute */
+    if (!ramfs_can_change_dir(rp->dir_inode))
         return -EACCES;
 
     if (!(new_dir = ramfs_create_inode_dir(d, mode, rp->dir_inode)))
@@ -52,7 +52,7 @@ static int ramfs_rmdir(struct vfs_path *p)
     if (rp->type != VFS_DIR)
         return -ENOTDIR;
 
-    if ((rp->dir_inode->mode & 0200) != 0200) /* write permission */
+    if (!ramfs_can_change_dir(rp->dir_inode))
         return -EACCES;
 
     if (!rp->dir_entry)

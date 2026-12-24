@@ -24,7 +24,7 @@ static int ramfs_unlink(struct vfs_path *p)
     if (i->type == VFS_DIR)
         return -EISDIR;
 
-    if ((idir->mode & 0200) != 0200) /* write permission */
+    if (!ramfs_can_change_dir(idir))
         return -EACCES;
 
     /*
@@ -162,6 +162,9 @@ static int ramfs_symlink(const char *target, struct vfs_path *lp)
     struct ramfs_data *d = lp->fs->device_data;
     int rc;
 
+    if (!ramfs_can_change_dir(lp->fs_path.dir_inode))
+        return -EACCES;
+
     if (!(n = ramfs_create_inode_symlink(d, target)))
         return -ENOSPC;
 
@@ -250,10 +253,22 @@ ramfs_rename(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
     int rc;
     struct ramfs_path *oldp = (void *)&voldp->fs_path;
     struct ramfs_path *newp = (void *)&vnewp->fs_path;
+    const bool new_parent = oldp->dir_inode != newp->dir_inode;
 
     DEBUG_ONLY_UNSAFE(struct ramfs_data *d = fs->device_data);
 
     ASSERT(rwlock_wp_holding_exlock(&d->rwlock));
+
+    if (!ramfs_can_change_dir(oldp->dir_inode))
+        return -EACCES;
+
+    if (!ramfs_can_change_dir(newp->dir_inode))
+        return -EACCES;
+
+    /* A directory that gets a new parent changes too: its ".." entry does */
+    if (oldp->type == VFS_DIR && new_parent)
+        if (!ramfs_can_change_dir(oldp->inode))
+            return -EACCES;
 
     if (newp->inode != NULL) {
 
@@ -294,7 +309,7 @@ ramfs_rename(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
     /* Finally, this operation cannot fail. */
     ramfs_dir_remove_entry(oldp->dir_inode, oldp->dir_entry);
 
-    if (oldp->type == VFS_DIR && oldp->dir_inode != newp->dir_inode)
+    if (oldp->type == VFS_DIR && new_parent)
         ramfs_dir_set_parent(oldp->inode, newp->dir_inode);
 
     return 0;
@@ -305,6 +320,9 @@ ramfs_link(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
 {
     struct ramfs_path *oldp = (void *)&voldp->fs_path;
     struct ramfs_path *newp = (void *)&vnewp->fs_path;
+
+    if (!ramfs_can_change_dir(newp->dir_inode))
+        return -EACCES;
 
     /* Only a directory cannot have more names: a symlink can, as a file */
     if (oldp->type == VFS_DIR)

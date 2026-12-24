@@ -124,6 +124,13 @@ int sys_chdir(const char *user_path)
             goto out;
         }
 
+        if (!vfs_can_search(p.fs, p.fs_path.inode)) {
+            rc = -EACCES;
+            vfs_fs_shunlock(p.fs);
+            release_obj(p.fs);
+            goto out;
+        }
+
         process_set_cwd2_nolock(&p);
 
         /*
