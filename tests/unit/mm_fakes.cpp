@@ -31,6 +31,7 @@ extern bool suppress_printk;
 
 void *base_va = nullptr;
 static unordered_map<ulong, ulong> mappings;
+static int map_page_limit = -1;
 
 void initialize_test_kernel_heap()
 {
@@ -69,10 +70,21 @@ void init_kmalloc_for_tests()
     suppress_printk = false;
 }
 
+void set_map_page_limit(int pages)
+{
+    map_page_limit = pages;
+}
+
 int map_page(pdir_t *, void *vaddr, ulong paddr, u32 pg_flags)
 {
     ASSERT(!((ulong)vaddr & OFFSET_IN_PAGE_MASK)); // check page-aligned
     ASSERT(!(paddr & OFFSET_IN_PAGE_MASK)); // check page-aligned
+
+    if (!map_page_limit)
+        return -ENOMEM;
+
+    if (map_page_limit > 0)
+        map_page_limit--;
 
     mappings[(ulong)vaddr] = paddr;
     return 0;
@@ -90,7 +102,8 @@ map_pages(pdir_t *pdir,
                           (char *)vaddr + (i << PAGE_SHIFT),
                           paddr + (i << PAGE_SHIFT),
                           0);
-        VERIFY(rc == 0);
+        if (rc)
+            return i;
     }
 
     return page_count;

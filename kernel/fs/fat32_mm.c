@@ -151,6 +151,8 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
                                    pg_count,
                                    PAGING_FL_US | PAGING_FL_SHARED);
 
+            tot_mapped_cnt += mapped_cnt;
+
             if (mapped_cnt != pg_count) {
                 unmap_pages_permissive(pdir,
                                        (void *)um->vaddr,
@@ -161,7 +163,6 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 
             vaddr += pg_count << PAGE_SHIFT;
             off += pg_count << PAGE_SHIFT;
-            tot_mapped_cnt += mapped_cnt;
 
             // After each iteration, `off` must always be aligned
             // at `cluster_size`

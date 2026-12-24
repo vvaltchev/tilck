@@ -10,5 +10,11 @@ extern "C" {
     void init_kmalloc();
     void init_worker_threads();
     void init_kmalloc_for_tests();
+
+    /*
+     * Fault-injection knob of the map_page() fake (mm_fakes.cpp): it maps
+     * `pages` more pages, then it is out of memory. No limit if negative.
+     */
+    void set_map_page_limit(int pages);
 }
 
