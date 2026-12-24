@@ -158,3 +158,29 @@ the other, and clang does not accept it.
   the compare-and-swap ones: the same question, one instruction each.
 - What can measure it: the figures above came from a loop of `fork()` under
   KVM, with the cycle counter.
+
+## A fork() that shares the page tables, on riscv64
+
+**Added:** 2026-12-24, when the owner decided to do it on x86 only: "skip
+the fork() optimization on riscv64 for now ... Having the faster fork() on
+x86 is good enough for now."
+
+**What is missing.** On x86, `fork()` shares each page table that has only
+private pages between parent and child, read-only at the directory level,
+and a table is copied only when one of them writes in its 4 MB range (the
+design is in `memory-management-todo.md`, "A fork() that does not copy the
+page tables"). riscv64 keeps the fork that copies every table.
+
+**Why it was put off.** A riscv64 entry that points at a page table has no
+permission bits, so a whole range cannot be made read-only through it. The
+variant that works there: make the entry invalid, keeping the table's
+address in it, and on the first access either protect the leaves (once per
+table, for all its users) or take the copy. It is more code in the fault
+path, on an architecture that is second tier for now.
+
+**What was measured** (i386, 2026-12-24): cloning and destroying the page
+tables is 73% of a fork + exit + wait for a process with 16 MB of private
+memory and 88% with 64 MB; for a shell it is 25%, and every one of its two
+or three tables is written by parent and child at each fork, so there is
+little to gain for small processes.
+

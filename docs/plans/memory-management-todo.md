@@ -132,8 +132,29 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
   - The gain is not measured. A shell of busybox has 3 page tables and 129
     mapped pages (i386), so today's fork copies 12 KB and changes 129
     counts; the gain grows with the size of the process.
-- Not designed. If the owner wants it, it becomes a proposal of its own
-  (after P10's first part, which touches the same code).
+- Decided by the owner on 2026-12-24: do it, on x86 only ("I wanna just
+  have the faster fork()"; riscv64 is skipped for now, an entry of
+  `TODO.md`), and no conversion of the linear mapping. An Opus agent
+  implements it from the architect's design:
+  - a count of users per user page table (the count of its `struct
+    pageframe`); `fork()` shares a table that has only private pages
+    (directory entries read-only, with a software bit), and still copies one
+    that has pages of file mappings, so that the filesystems' code, which
+    changes other processes' tables in paths that cannot fail, is not
+    touched;
+  - one function through which every writer of a user entry gets a private
+    table (the write fault first, in the same fault as the page's own
+    copy);
+  - `pdir_destroy()` only drops the count of a table that others use.
+  - New failure points, in the class of the page copy at fault time: the
+    table copy at fault time; `munmap()` and a shrinking `brk()` in a table
+    shared with a live relative. P11 will have to count one page per shared
+    table.
+- Measured before (i386, release build, KVM): fork + exit + wait takes
+  13.9 us for a small process, 49.6 us with 16 MB of private memory and
+  156 us with 64 MB; cloning and destroying the tables is 25%, 73% and 88%
+  of it. A small process writes in every one of its two or three tables at
+  each fork, so the gain is for the large ones.
 
 ## No swap; the page cache is for regular processes only
 

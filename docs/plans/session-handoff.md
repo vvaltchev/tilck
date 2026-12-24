@@ -159,15 +159,20 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    frame back. The other fields come with their first users (P5 first).
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
-5. A question of the owner of 2026-12-24, open: a fork() that does not
-   copy the page tables. His idea (convert the linear mapping from 4 MB to
-   4 KB pages after boot) and the architect's reading (not needed for it;
-   a count per table and one function for the writers are) are in
-   `memory-management-todo.md`. He decides whether it becomes a proposal.
-6. The boot-protocol study (Linux boot protocol on all architectures, so
-   that `-kernel` and `-append` work everywhere): a Fable agent is on it;
-   its report, the comparison page and the questions for the owner come
-   first, the plan file after his answers.
+5. A fork() that shares the page tables, on x86 only: decided by the owner
+   on 2026-12-24 (riscv64 skipped, an entry of `TODO.md`). The design and
+   the numbers measured before are in `memory-management-todo.md`. An Opus
+   agent implements it in `tilck4` (branch `exp-wt4`); its commits are to
+   be reviewed, picked and checked as usual.
+6. Direct boot (`-kernel` and `-append` on every architecture, runners with
+   two boot modes): the study is done and the owner decided on 2026-12-24.
+   The plan is `direct-boot.md`, with `boot-protocols.html` (the picture
+   for the owner) and `boot-protocols-study.md`. One Opus agent implements
+   it in `tilck5` (branch `exp-wt5`). Two points for the owner to confirm:
+   the default test mode passes `-noacpi` (the old runner's line), and the
+   licheerv-nano board's entry constant changes without a run on the board.
+7. The architecture tiers the owner set on 2026-12-24 are in `ROADMAP.md`:
+   aarch64 and x86_64 first, riscv64 and i386 second for now.
 
 ## Known gaps
 
