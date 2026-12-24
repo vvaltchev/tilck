@@ -282,8 +282,10 @@ devfs_open_file(struct mnt_fs *fs, struct devfs_file *pos, fs_handle *out)
         return -ENOMEM;
 
     if (pos->nfo.create_extra) {
-        if ((rc = pos->nfo.create_extra(pos->dev_minor, h->extra)))
+        if ((rc = pos->nfo.create_extra(pos->dev_minor, h->extra))) {
+            vfs_free_handle(h);
             return rc;
+        }
     }
 
     h->file       = pos;
