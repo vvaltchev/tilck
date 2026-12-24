@@ -274,6 +274,7 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     ti->tid = pid;
     ti->is_main_thread = true;
     ti->timer_ready = false;
+    ti->wstatus = 0;
 
     /*
      * From fork(2):

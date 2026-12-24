@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
@@ -15,6 +16,7 @@
 
 #include "devshell.h"
 #include "sysenter.h"
+#include "test_common.h"
 
 /*
  * Call waitpid() after the child exited.
@@ -474,4 +476,168 @@ int cmd_wpid6(int argc, char **argv)
     pid = call_waitpid(-1, &wstatus, cld, ARRAY_SIZE(cld));
     DEVSHELL_CMD_ASSERT(pid == cld[6]);
     return 0;
+}
+
+/*
+ * Signals sent to a child and calls to waitpid(), one character per step:
+ *
+ *    s, t, c     send SIGSTOP, SIGTSTP, SIGCONT
+ *    S, C, B     waitpid() with WUNTRACED, WCONTINUED, both of them
+ *
+ * What each call to waitpid() has to report:
+ *
+ *    s, t, c     child stopped by SIGSTOP, by SIGTSTP, child continued
+ *    -           nothing
+ */
+static const struct {
+
+    const char *steps;
+    const char *reports;
+
+} wpid7_cases[] = {
+
+    /* Every stop is reported, and once */
+    { "sSS",       "s-"  },
+    { "sScsSS",    "ss-" },
+    { "sScsCB",    "s-s" },
+    { "sSccsScsS", "sss" },
+
+    /* Every continue is reported, and once, even if the stop was not */
+    { "sScCC",     "sc-" },
+    { "scCC",      "c-"  },
+    { "scSBB",     "-c-" },
+    { "sccCC",     "c-"  },
+
+    /* Only the last change counts, if it was not reported in time */
+    { "scsB",      "s"   },
+    { "sScscB",    "sc"  },
+
+    /* Signals that don't change anything */
+    { "cB",        "-"   },
+    { "sSsS",      "s-"  },
+    { "tsBcB",     "tc"  },
+};
+
+static char wpid7_get_report(int pid, char step)
+{
+    int rc, wstatus;
+    int opts = WNOHANG;
+
+    if (step == 'S' || step == 'B')
+        opts |= WUNTRACED;
+
+    if (step == 'C' || step == 'B')
+        opts |= WCONTINUED;
+
+    rc = waitpid(pid, &wstatus, opts);
+
+    if (!rc)
+        return '-';
+
+    if (rc == pid && WIFCONTINUED(wstatus))
+        return 'c';
+
+    if (rc == pid && WIFSTOPPED(wstatus))
+        return WSTOPSIG(wstatus) == SIGSTOP ? 's' : 't';
+
+    return '?';
+}
+
+static bool wpid7_run_case(const char *steps, const char *reports, bool busy)
+{
+    char res[16] = {0};
+    int n = 0;
+    int rc, pid;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    while (!pid) {
+        if (!busy)
+            pause();
+    }
+
+    usleep(10 * 1000); /* let the child start */
+
+    for (const char *s = steps; *s; s++) {
+
+        if (*s == 'S' || *s == 'C' || *s == 'B') {
+            res[n++] = wpid7_get_report(pid, *s);
+            continue;
+        }
+
+        kill(pid, *s == 's' ? SIGSTOP : (*s == 't' ? SIGTSTP : SIGCONT));
+
+        if (!running_on_tilck())
+            usleep(10 * 1000); /* there, a signal has no immediate effect */
+    }
+
+    kill(pid, SIGKILL);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    const bool success = !strcmp(res, reports);
+
+    printf("%s: %-10s expected: %-4s got: %-4s %s\n",
+           busy ? "running " : "sleeping", steps, reports, res,
+           success ? "" : "FAIL");
+
+    return success;
+}
+
+/* A new process has nothing to report, no matter what happened to its parent */
+static void wpid7_child_that_forks(void)
+{
+    int pid, rc;
+
+    kill(getpid(), SIGSTOP); /* our parent makes us continue */
+    pid = fork();
+
+    while (!pid)
+        pause();
+
+    rc = waitpid(pid, NULL, WUNTRACED | WCONTINUED | WNOHANG);
+    kill(pid, SIGKILL);
+    waitpid(pid, NULL, 0);
+    _exit(rc == 0 ? 0 : 1);
+}
+
+/*
+ * Test which stops and continues waitpid() reports, and that each of them is
+ * reported once.
+ */
+int cmd_wpid7(int argc, char **argv)
+{
+    int pid, rc, wstatus;
+    int failed = 0;
+
+    for (int i = 0; i < ARRAY_SIZE(wpid7_cases); i++) {
+
+        const char *const steps = wpid7_cases[i].steps;
+        const char *const reports = wpid7_cases[i].reports;
+
+        failed += !wpid7_run_case(steps, reports, false);
+        failed += !wpid7_run_case(steps, reports, true);
+    }
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid)
+        wpid7_child_that_forks();
+
+    rc = waitpid(pid, &wstatus, WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFSTOPPED(wstatus));
+    kill(pid, SIGCONT);
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    if (!WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+        printf("FAIL: waitpid() reports a change of a new process\n");
+        failed++;
+    }
+
+    return failed > 0;
 }

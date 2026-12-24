@@ -65,23 +65,15 @@ get_task_if_changed(struct task *ti, int opts)
     if (s == TASK_STATE_ZOMBIE)
         return ti;
 
+    if ((opts & WCONTINUED) && ti->wstatus == CONTINUED)
+        return ti;
+
     /*
-     * is_task_stopped() captures both flavors of "stopped" the user
-     * cares about: explicitly STOPPED, or SLEEPING with a SIGSTOP
-     * pending that hasn't been honored yet by a wake. See
-     * include/tilck/kernel/sched.h.
+     * is_task_stopped() is false if a killing signal resumed the task: it is
+     * about to die, and that's what has to be reported.
      */
-    const bool stopped = is_task_stopped(ti);
-
-    if (stopped && !ti->stop_reported && (opts & WUNTRACED)) {
-        ti->stop_reported = true;
+    if ((opts & WUNTRACED) && IS_STOPCODE(ti->wstatus) && is_task_stopped(ti))
         return ti;
-    }
-
-    if (!stopped && ti->stop_reported && (opts & WCONTINUED)) {
-        ti->stop_reported = false;
-        return ti;
-    }
 
     return NULL;
 }
@@ -294,6 +286,8 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
 
     if (atomic_load(&chtask->state) == TASK_STATE_ZOMBIE)
         remove_task(chtask);
+    else
+        chtask->wstatus = 0; /* reported: see the comment in struct task */
 
     enable_preemption();
     return chtask_tid;

@@ -128,16 +128,6 @@ struct task {
     bool stop_pending;
 
     /*
-     * "The most recent stop/continue transition has been reported
-     * to the parent's waitpid()." Used only by
-     * waitpid.c:get_task_if_changed to de-duplicate WUNTRACED /
-     * WCONTINUED reports so a parent looping on waitpid() doesn't
-     * receive the same stop event repeatedly. Toggled by waitpid
-     * itself, not by the signal-delivery paths.
-     */
-    bool stop_reported;
-
-    /*
      * Updated from interrupt context (see wth.c) and from regular
      * code, so the load/store must be indivisible. Stored as int
      * (enum task_state's underlying type); the wrapper API handles
@@ -159,7 +149,15 @@ struct task {
 
     struct list tasks_waiting_list;   /* tasks waiting this task to end */
 
-    s32 wstatus;                      /* waitpid's wstatus  */
+    /*
+     * What waitpid() has to report about this task: its exit status, if it's
+     * a ZOMBIE. Otherwise, the last time it was stopped or continued, or 0 if
+     * there is nothing (more) to report: waitpid() clears it. Set only when
+     * the task gets stopped or continued for real, not by a stop signal sent
+     * to a task already stopped, nor by a SIGCONT sent to one that is not.
+     */
+    s32 wstatus;
+
     struct sched_ticks ticks;         /* scheduler counters */
 
     void *kernel_stack;

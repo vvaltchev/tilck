@@ -337,6 +337,10 @@ static void action_stop(struct task *ti, int signum, int fl)
     ASSERT(!is_kernel_thread(ti));
 
     trace_signal_delivered(ti->tid, signum);
+
+    if (is_task_stopped(ti))
+        return; /* nothing changes */
+
     ti->wstatus = STOPCODE(signum);
     wake_up_tasks_waiting_on(ti, task_stopped);
     task_stop(ti);
@@ -358,13 +362,12 @@ static void action_continue(struct task *ti, int signum, int fl)
     ASSERT(!is_kernel_thread(ti));
 
     trace_signal_delivered(ti->tid, signum);
+
+    if (!is_task_stopped(ti))
+        return; /* nothing changes */
+
     ti->wstatus = CONTINUED;
     wake_up_tasks_waiting_on(ti, task_continued);
-
-    /*
-     * SIGCONT to a task that is not stopped is a no-op state-wise; the
-     * wstatus + waitpid wakeup above is the visible side-effect.
-     */
     task_continue(ti);
 }
 

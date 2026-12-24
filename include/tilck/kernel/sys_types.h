@@ -318,6 +318,7 @@ struct k_stat64 {
 
 #define EXITCODE(ret, sig)    ((ret) << 8 | (sig))
 #define STOPCODE(sig)          ((sig) << 8 | 0x7f)
+#define IS_STOPCODE(st)    (((st) & 0xff) == 0x7f)
 #define CONTINUED                           0xffff
 #define COREFLAG                              0x80
 
