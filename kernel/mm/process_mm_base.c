@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck/kernel/process_mm.h>
+#include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/user.h>
@@ -374,6 +375,8 @@ bool user_valloc_and_map_slow(ulong user_vaddr, size_t page_count)
             user_vfree_and_unmap(user_vaddr, i);
             return false;
         }
+
+        pf_set_kind(pa, PF_USER);
     }
 
     return true;
@@ -406,6 +409,9 @@ bool user_valloc_and_map(ulong user_vaddr, size_t page_count)
                       KFREE_FL_ALLOW_SPLIT | KFREE_FL_MULTI_STEP);
         return false;
     }
+
+    for (size_t off = 0; off < size; off += PAGE_SIZE)
+        pf_set_kind(LIN_VA_TO_PA(kernel_vaddr) + off, PF_USER);
 
     return true;
 }

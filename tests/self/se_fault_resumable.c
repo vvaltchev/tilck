@@ -199,8 +199,11 @@ void selftest_cow_oom(void)
     p = hi_vmem_reserve(PAGE_SIZE);
     VERIFY(p != NULL);
 
-    /* A writable zero page is mapped read-only + CoW: writing to it faults. */
-    VERIFY(map_zero_page(pdir, p, PAGING_FL_RW) == 0);
+    /*
+     * A writable zero page is mapped read-only + CoW: writing to it faults. As
+     * any CoW page, it is a user page: its copy belongs to who maps it.
+     */
+    VERIFY(map_zero_page(pdir, p, PAGING_FL_RWUS) == 0);
 
     /*
      * Arm the one-shot failure and trigger the CoW write with interrupts off,

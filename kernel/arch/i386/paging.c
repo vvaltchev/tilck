@@ -42,6 +42,12 @@ pdir_get_page_table(pdir_t *pdir, u32 i)
     return PA_TO_LIN_VA(pdir->entries[i].ptaddr << PAGE_SHIFT);
 }
 
+/* Free a page table or a page directory */
+static ALWAYS_INLINE void free_ptable(void *pt)
+{
+    pf_free(LIN_VA_TO_PA(pt), PF_PTABLE);
+}
+
 enum cow_result handle_potential_cow(void *context)
 {
     regs_t *r = context;
@@ -107,6 +113,7 @@ enum cow_result handle_potential_cow(void *context)
 
     // Increase the ref-count of the new pageframe
     pf_ref_count_inc(paddr);
+    pf_set_kind(paddr, PF_USER);
 
     // Decrease the ref-count of the original pageframe.
     pf_ref_count_dec(orig_page_paddr);
@@ -308,13 +315,14 @@ __unmap_page(pdir_t *pdir, void *vaddrp, bool free_pageframe, bool permissive)
     const ulong paddr = (ulong)
         pt->pages[pt_index].pageAddr << PAGE_SHIFT;
 
+    /* The pages that the kernel maps for itself, as vmalloc(), stay PF_HEAP */
+    const enum pf_kind kind = pt->pages[pt_index].us ? PF_USER : PF_HEAP;
+
     pt->pages[pt_index].raw = 0;
     invalidate_page_hw(vaddr);
 
-    if (!pf_ref_count_dec(paddr) && free_pageframe) {
-        ASSERT(paddr != KERNEL_VA_TO_PA(zero_page));
-        kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
-    }
+    if (!pf_ref_count_dec(paddr) && free_pageframe)
+        pf_free(paddr, kind);
 
     return 0;
 }
@@ -464,6 +472,7 @@ map_page_int(pdir_t *pdir, void *vaddrp, ulong paddr, ulong hw_flags)
             return -ENOMEM;
 
         ASSERT(IS_PAGE_ALIGNED(pt));
+        pf_set_kind(LIN_VA_TO_PA(pt), PF_PTABLE);
 
         pdir->entries[pd_index].raw =
             PG_PRESENT_BIT          |
@@ -585,8 +594,12 @@ map_page(pdir_t *pdir, void *vaddrp, ulong paddr, u32 pg_flags)
                      (u32)((!us) << PG_GLOBAL_BIT_POS));
                      /* Kernel pages are global */
 
-    if (UNLIKELY(rc != 0) && (pg_flags & PAGING_FL_DO_ALLOC)) {
-        kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
+    if (pg_flags & PAGING_FL_DO_ALLOC) {
+
+        if (UNLIKELY(rc != 0))
+            kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
+        else if (us)
+            pf_set_kind(paddr, PF_USER);
     }
 
     return rc;
@@ -652,6 +665,7 @@ pdir_t *pdir_clone(pdir_t *pdir)
         return NULL;
 
     ASSERT(IS_PAGE_ALIGNED(new_pdir));
+    pf_set_kind(LIN_VA_TO_PA(new_pdir), PF_PTABLE);
     memcpy32(new_pdir, pdir, sizeof(pdir_t) / 4);
 
     for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
@@ -668,14 +682,15 @@ pdir_t *pdir_clone(pdir_t *pdir)
 
             for (; i > 0; i--) {
                 if (pdir->entries[i - 1].present)
-                    kfree_obj(pdir_get_page_table(new_pdir,i-1), page_table_t);
+                    free_ptable(pdir_get_page_table(new_pdir, i - 1));
             }
 
-            kfree_obj(new_pdir, pdir_t);
+            free_ptable(new_pdir);
             return NULL;
         }
 
         ASSERT(IS_PAGE_ALIGNED(pt));
+        pf_set_kind(LIN_VA_TO_PA(pt), PF_PTABLE);
         new_pdir->entries[i].ptaddr=SHR_BITS(LIN_VA_TO_PA(pt),PAGE_SHIFT,u32);
     }
 
@@ -743,6 +758,7 @@ pdir_deep_clone(pdir_t *pdir)
         goto oom_exit;
 
     ASSERT(IS_PAGE_ALIGNED(new_pdir));
+    pf_set_kind(LIN_VA_TO_PA(new_pdir), PF_PTABLE);
 
     /*
      * Each user entry of the new pdir and of its page tables is empty until it
@@ -766,6 +782,7 @@ pdir_deep_clone(pdir_t *pdir)
             goto oom_exit;
 
         ASSERT(IS_PAGE_ALIGNED(new_pt));
+        pf_set_kind(LIN_VA_TO_PA(new_pt), PF_PTABLE);
         bzero(new_pt, sizeof(page_table_t));
 
         new_pdir->entries[i].raw = pdir->entries[i].raw;
@@ -800,6 +817,7 @@ pdir_deep_clone(pdir_t *pdir)
             const u32 new_page_paddr = LIN_VA_TO_PA(new_page);
             ASSERT(pf_ref_count_get(new_page_paddr) == 0);
             pf_ref_count_inc(new_page_paddr);
+            pf_set_kind(new_page_paddr, PF_USER);
 
             memcpy32(new_page, orig_page, PAGE_SIZE / 4);
             new_pt->pages[j].raw = orig_pt->pages[j].raw;
@@ -846,15 +864,15 @@ void pdir_destroy(pdir_t *pdir)
 
             /* A page without a ref-count is memory of a device: not ours */
             if (pf_has_ref_count(paddr) && pf_ref_count_dec(paddr) == 0)
-                kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
+                pf_free(paddr, PF_USER);
         }
 
         // We freed all the pages, now free the whole page-table.
-        kfree_obj(pt, page_table_t);
+        free_ptable(pt);
     }
 
     // We freed all pages and all the page-tables, now free pdir.
-    kfree_obj(pdir, pdir_t);
+    free_ptable(pdir);
 }
 
 
@@ -1008,6 +1026,7 @@ void init_hi_vmem_heap(void)
                   i << BIG_PAGE_SHIFT);
 
         ASSERT(IS_PAGE_ALIGNED(pt));
+        pf_set_kind(LIN_VA_TO_PA(pt), PF_PTABLE);
         e->raw = PG_PRESENT_BIT | PG_RW_BIT | PG_US_BIT | LIN_VA_TO_PA(pt);
     }
 }

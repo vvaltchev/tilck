@@ -8,6 +8,25 @@
 #include <tilck/kernel/paging.h>
 
 /*
+ * The kind of owner of a pageframe.
+ *
+ * The default one is the heap: kmalloc() and kfree() do not touch the kind of
+ * the frames that they give and take back. Only the code that turns a frame of
+ * the heap into something else sets its kind, with pf_set_kind(), and it gives
+ * the frame back with pf_free(). In a debug build, both check which owner the
+ * frame had, and kfree() checks that its frames are of the heap: giving back a
+ * frame that belongs to somebody else stops the kernel there.
+ */
+enum pf_kind {
+
+    PF_HEAP = 0,      /* the heap: allocated, free, or never marked */
+    PF_RAMDISK,       /* a page of the RAM disk: never freed */
+    PF_ZERO_PAGE,     /* the zero page: never freed */
+    PF_PTABLE,        /* a page table, of any level */
+    PF_USER,          /* a page of a process: freed with its last mapping */
+};
+
+/*
  * What the kernel knows about one pageframe.
  *
  * There is one of these for each frame of the memory in the linear mapping,
@@ -18,7 +37,10 @@
  */
 struct pageframe {
     atomic_u32_t ref_count;
+    u8 kind;                           /* enum pf_kind */
 };
+
+STATIC_ASSERT(sizeof(struct pageframe) == 8);
 
 /* Use the functions below: these are here only because those are inline */
 extern struct pageframe *pageframes;   /* NULL before init_pageframes() */
@@ -27,10 +49,22 @@ extern ulong pageframes_count;
 
 /*
  * Create the array for the frames in [paddr, paddr + size), all of them with no
- * references except the zero page, which has one for good. Return false if
- * there is not enough memory.
+ * references except the zero page, which has one for good, and mark the ones of
+ * the RAM disk. Return false if there is not enough memory.
+ *
+ * The page tables made before this call, the ones of the linear mapping where
+ * the array itself is, stay PF_HEAP: they are never freed.
  */
 bool init_pageframes(ulong paddr, size_t size);
+
+/*
+ * Panic if a frame in [paddr, paddr + size) has another owner than `expected`.
+ * Does nothing in release builds.
+ */
+void pf_check_kind(ulong paddr, size_t size, enum pf_kind expected);
+
+/* The owner of a frame, of the given kind, gives it back to the heap */
+void pf_free(ulong paddr, enum pf_kind kind);
 
 void retain_pageframes_mapped_at(pdir_t *pdir, void *vaddr, size_t len);
 void release_pageframes_mapped_at(pdir_t *pdir, void *vaddr, size_t len);
@@ -99,4 +133,22 @@ static ALWAYS_INLINE u32 pf_ref_count_get(ulong paddr)
         return 0;
 
     return atomic_load(&__pf_of(paddr)->ref_count);
+}
+
+static ALWAYS_INLINE void
+__pf_change_kind(ulong paddr, enum pf_kind from, enum pf_kind to)
+{
+    if (UNLIKELY(!pf_has_ref_count(paddr)))
+        return;
+
+    if (DEBUG_CHECKS)
+        pf_check_kind(paddr, PAGE_SIZE, from);
+
+    __pf_of(paddr)->kind = (u8)to;
+}
+
+/* A frame of the heap gets another owner */
+static ALWAYS_INLINE void pf_set_kind(ulong paddr, enum pf_kind kind)
+{
+    __pf_change_kind(paddr, PF_HEAP, kind);
 }

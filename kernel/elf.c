@@ -8,6 +8,7 @@
 
 #include <tilck/kernel/elf_loader.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/kmalloc.h>
@@ -80,6 +81,8 @@ load_segment_by_copy(fs_handle *elf_h,
                 kfree2(p, PAGE_SIZE);
                 return (int)rc;
             }
+
+            pf_set_kind(LIN_VA_TO_PA(p), PF_USER);
 
         } else {
 
@@ -314,6 +317,9 @@ alloc_and_map_stack_page(pdir_t *pdir, void *stack_top, u32 i)
                   (void *)stack_top + (i << PAGE_SHIFT),
                   LIN_VA_TO_PA(p),
                   PAGING_FL_RW | PAGING_FL_US);
+
+    if (rc == 0)
+        pf_set_kind(LIN_VA_TO_PA(p), PF_USER);
 
     return rc;
 }

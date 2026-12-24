@@ -1,14 +1,67 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/printk.h>
 
 #include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/kmalloc.h>
+#include <tilck/kernel/system_mmap.h>
 
 struct pageframe *pageframes;
 ulong pageframes_first;
 ulong pageframes_count;
+
+void pf_check_kind(ulong paddr, size_t size, enum pf_kind expected)
+{
+    static const char *const names[] =
+    {
+        [PF_HEAP] = "heap",
+        [PF_RAMDISK] = "RAM disk",
+        [PF_ZERO_PAGE] = "zero page",
+        [PF_PTABLE] = "page table",
+        [PF_USER] = "user page",
+    };
+
+    if (!DEBUG_CHECKS)
+        return;
+
+    for (ulong off = 0; off < size; off += PAGE_SIZE) {
+
+        const ulong pa = paddr + off;
+        enum pf_kind kind = expected;
+
+        if (pf_has_ref_count(pa))
+            kind = __pf_of(pa)->kind;
+
+        if (UNLIKELY(kind != expected)) {
+            panic("Wrong owner of the pageframe %p: %s, expected: %s",
+                  TO_PTR(pa), names[kind], names[expected]);
+        }
+    }
+}
+
+void pf_free(ulong paddr, enum pf_kind kind)
+{
+    __pf_change_kind(paddr, kind, PF_HEAP);
+    kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
+}
+
+static void mark_ramdisk_pageframes(void)
+{
+    struct mem_region r;
+
+    for (int i = 0; i < get_mem_regions_count(); i++) {
+
+        get_mem_region(i, &r);
+
+        if (!(r.extra & MEM_REG_EXTRA_RAMDISK))
+            continue;
+
+        for (ulong off = 0; off < (ulong)r.len; off += PAGE_SIZE)
+            pf_set_kind((ulong)r.addr + off, PF_RAMDISK);
+    }
+}
 
 bool init_pageframes(ulong paddr, size_t size)
 {
@@ -26,6 +79,8 @@ bool init_pageframes(ulong paddr, size_t size)
     pageframes_count = count;
 
     pf_ref_count_inc(KERNEL_VA_TO_PA(zero_page));
+    pf_set_kind(KERNEL_VA_TO_PA(zero_page), PF_ZERO_PAGE);
+    mark_ramdisk_pageframes();
     return true;
 }
 

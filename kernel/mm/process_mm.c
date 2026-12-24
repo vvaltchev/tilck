@@ -8,6 +8,7 @@
 
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/process_mm.h>
+#include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/fs/devfs.h>
@@ -64,6 +65,7 @@ brk_syscall_int(struct process *pi, void *new_brk)
             break;
         }
 
+        pf_set_kind(paddr, PF_USER);
         vaddr += PAGE_SIZE;
     }
 

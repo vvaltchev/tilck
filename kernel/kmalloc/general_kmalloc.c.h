@@ -20,6 +20,7 @@
 
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/pageframe.h>
 
 #include "kmalloc_int.h"
 #include "kmalloc_leak_detector.c.h"
@@ -163,6 +164,10 @@ void general_kfree(void *ptr, size_t *size, u32 flags)
         /* For these special cases, the `size` parameter is MANDATORY */
         ASSERT(*size);
     }
+
+    /* With no size, check the first page: every block has one */
+    if (DEBUG_CHECKS)
+        pf_check_kind(LIN_VA_TO_PA(ptr), MAX(*size, 1u), PF_HEAP);
 
     disable_preemption();
     {

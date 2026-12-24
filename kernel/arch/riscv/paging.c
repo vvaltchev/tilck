@@ -130,6 +130,7 @@ enum cow_result handle_potential_cow(void *context)
 
     // Increase the ref-count of the new pageframe
     pf_ref_count_inc(paddr);
+    pf_set_kind(paddr, PF_USER);
 
     // Decrease the ref-count of the original pageframe.
     pf_ref_count_dec(orig_page_paddr);
@@ -340,14 +341,15 @@ __unmap_page(pdir_t *pdir, void *vaddrp, bool free_pageframe, bool permissive)
     const ulong paddr = (ulong)
         pt->entries[PTE_INDEX(0, vaddr)].pfn << PAGE_SHIFT;
 
+    /* The pages that the kernel maps for itself, as vmalloc(), stay PF_HEAP */
+    const enum pf_kind kind =
+        pt->entries[PTE_INDEX(0, vaddr)].usr ? PF_USER : PF_HEAP;
+
     pt->entries[PTE_INDEX(0, vaddr)].raw = 0;
     invalidate_page_hw(vaddr);
 
-    if (!pf_ref_count_dec(paddr) && free_pageframe) {
-
-        ASSERT(paddr != KERNEL_VA_TO_PA(zero_page));
-        kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
-    }
+    if (!pf_ref_count_dec(paddr) && free_pageframe)
+        pf_free(paddr, kind);
 
     return 0;
 }
@@ -493,6 +495,7 @@ map_page_int(pdir_t *pdir, void *vaddrp, ulong paddr, ulong hw_flags)
                 return -ENOMEM;
 
             ASSERT(IS_L0_PAGE_ALIGNED(pt));
+            pf_set_kind(LIN_VA_TO_PA(pt), PF_PTABLE);
 
             pdir->entries[PTE_INDEX(level, vaddr)].raw =
                 PAGE_TABLE | (PFN(LIN_VA_TO_PA(pt)) << _PAGE_PFN_SHIFT);
@@ -611,9 +614,12 @@ map_page(pdir_t *pdir, void *vaddrp, ulong paddr, u32 pg_flags)
 
     rc = map_page_int(pdir, vaddrp, paddr, hw_pg_flags);
 
-    if (UNLIKELY(rc != 0) && (pg_flags & PAGING_FL_DO_ALLOC)) {
+    if (pg_flags & PAGING_FL_DO_ALLOC) {
 
-        kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
+        if (UNLIKELY(rc != 0))
+            kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
+        else if (us)
+            pf_set_kind(paddr, PF_USER);
     }
 
     return rc;
@@ -742,6 +748,7 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
                 const ulong new_page_paddr = LIN_VA_TO_PA(new_page);
                 ASSERT(pf_ref_count_get(new_page_paddr) == 0);
                 pf_ref_count_inc(new_page_paddr);
+                pf_set_kind(new_page_paddr, PF_USER);
 
                 memcpy(new_page, orig_page, PAGE_SIZE);
                 new_pdir->entries[j].raw = e->raw;
@@ -772,6 +779,7 @@ pdir_clone_int(pdir_t *old_pdir,pdir_t *new_pdir,
             return -ENOMEM;
 
         ASSERT(IS_L0_PAGE_ALIGNED(new_pt));
+        pf_set_kind(LIN_VA_TO_PA(new_pt), PF_PTABLE);
 
         new_pdir->entries[i].raw = old_pdir->entries[i].raw;
         new_pdir->entries[i].pfn = PFN(LIN_VA_TO_PA(new_pt));
@@ -795,6 +803,7 @@ pdir_t *pdir_clone(pdir_t *pdir)
         return NULL;
 
     ASSERT(IS_L0_PAGE_ALIGNED(new_pdir));
+    pf_set_kind(LIN_VA_TO_PA(new_pdir), PF_PTABLE);
 
     /* The kernel's entries: pdir_clone_int() sets the user ones */
     for (u32 i = BASE_VADDR_PD_IDX; i < PTRS_PER_PT; i++)
@@ -823,10 +832,10 @@ pdir_destroy_int(pdir_t *pdir, u32 pd_idx, u32 level)
 
             /* A page without a ref-count is memory of a device: not ours */
             if (pf_has_ref_count(paddr) && pf_ref_count_dec(paddr) == 0)
-                kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
+                pf_free(paddr, PF_USER);
         }
 
-        kfree_obj(pdir, page_table_t);
+        pf_free(LIN_VA_TO_PA(pdir), PF_PTABLE);
         return;
     }
 
@@ -843,7 +852,7 @@ pdir_destroy_int(pdir_t *pdir, u32 pd_idx, u32 level)
         level++;
     }
 
-    kfree_obj(pdir, page_table_t);
+    pf_free(LIN_VA_TO_PA(pdir), PF_PTABLE);
     return;
 }
 
@@ -872,6 +881,7 @@ pdir_deep_clone(pdir_t *pdir)
         return NULL;
 
     ASSERT(IS_L0_PAGE_ALIGNED(new_pdir));
+    pf_set_kind(LIN_VA_TO_PA(new_pdir), PF_PTABLE);
 
     /* The kernel's entries: pdir_clone_int() sets the user ones */
     for (u32 i = BASE_VADDR_PD_IDX; i < PTRS_PER_PT; i++)
@@ -919,6 +929,7 @@ void map_big_page_int(pdir_t *pdir,
             }
 
             ASSERT(IS_L0_PAGE_ALIGNED(pmd));
+            pf_set_kind(LIN_VA_TO_PA(pmd), PF_PTABLE);
             e->raw = PAGE_TABLE | (PFN(LIN_VA_TO_PA(pmd)) << _PAGE_PFN_SHIFT);
         }
 
@@ -1213,6 +1224,7 @@ void init_hi_vmem_heap(void)
                     panic("kmalloc FAIL in init_hi_vmem_heap()\n");
 
                 ASSERT(IS_L0_PAGE_ALIGNED(pt));
+                pf_set_kind(LIN_VA_TO_PA(pt), PF_PTABLE);
 
                 pdir->entries[PTE_INDEX(level, vaddr)].raw =
                     PAGE_TABLE | (PFN(LIN_VA_TO_PA(pt)) << _PAGE_PFN_SHIFT);
