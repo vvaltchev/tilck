@@ -120,11 +120,16 @@ bool tr_dump_ioctl_argp(ulong orig,
         case IOCTL_TIOCGPGRP:
         case IOCTL_TIOCSPGRP:
         case IOCTL_KDGKBMODE:
-        case IOCTL_KDSKBMODE:
-        case IOCTL_KDGKBTYPE: {
+        case IOCTL_KDSKBMODE: {
 
             const int *p = (const int *)data;
             int rc = snprintf(dst, bs, "&%d", *p);
+            return rc >= 0 && (size_t)rc < bs;
+        }
+
+        case IOCTL_KDGKBTYPE: {
+
+            int rc = snprintf(dst, bs, "&%d", *data);
             return rc >= 0 && (size_t)rc < bs;
         }
 

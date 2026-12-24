@@ -220,7 +220,7 @@ static int tty_ioctl_KDSKBMODE(struct tty *t, void *argp)
 static int tty_ioctl_KDGKBTYPE(struct tty *t, void *argp)
 {
     int rc;
-    const int kb_type = KB_101;
+    const char kb_type = KB_101; /* a char, not an int as for KDGKBMODE */
 
     rc = copy_to_user(argp, &kb_type, sizeof(kb_type));
     if (rc)

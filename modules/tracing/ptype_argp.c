@@ -69,9 +69,12 @@ ioctl_argp_save_size(ulong request)
         case IOCTL_TIOCSPGRP:
         case IOCTL_KDGKBMODE:
         case IOCTL_KDSKBMODE:
-        case IOCTL_KDGKBTYPE:
             /* int *  — 4 bytes (i386) on these. */
             return 4;
+
+        case IOCTL_KDGKBTYPE:
+            /* char * */
+            return 1;
 
         default:
             return 0;

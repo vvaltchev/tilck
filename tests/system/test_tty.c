@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
+#include <linux/kd.h>
 
 #include "devshell.h"
 #include "test_common.h"
@@ -170,5 +171,34 @@ int cmd_tty_setsid(int argc, char **argv)
         close(fd);
     }
 
+    return 0;
+}
+
+/* Test that KDGKBTYPE writes just a char: what is around it must not change */
+int cmd_tty_kbtype(int argc, char **argv)
+{
+    static const char expected[] = { 77, 77, 77, 77, KB_101, 77, 77, 77, 77 };
+    char buf[sizeof(expected)];
+    int fd, rc;
+
+    memset(buf, 77, sizeof(buf));
+    fd = open("/dev/tty", O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = ioctl(fd, KDGKBTYPE, &buf[4]);
+
+    if (rc < 0 && errno == ENOTTY && !running_on_tilck()) {
+        printf("The terminal is not a Linux console: skip\n");
+        close(fd);
+        return 0;
+    }
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(buf); i++)
+        printf("%d ", buf[i]);
+
+    printf("\n");
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, expected, sizeof(buf)));
+    close(fd);
     return 0;
 }
