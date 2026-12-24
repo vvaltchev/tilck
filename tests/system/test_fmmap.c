@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
+#include <linux/fb.h>
 #include <linux/kd.h>
 
 #include "devshell.h"
@@ -29,6 +30,9 @@ static const char fm_file[] = "/tmp/fmmap_file";
 static const char fm_file2[] = "/tmp/fmmap_file2";
 static const char fm_probe[] = "/tmp/fmmap_probe";
 static const char fm_poison[] = "zeros that are not zeros";
+
+/* What fmmap19 draws: not something that the text of a console looks like */
+#define FM_FB_PIXELS                                   0x5a
 
 static char fm_read_byte(const char *p)
 {
@@ -844,4 +848,114 @@ int cmd_fmmap18(int argc, char **argv)
 
     close(fd);
     return 0;
+}
+
+/*
+ * The child of fmmap19: a program that uses the console on the screen in
+ * graphics mode, draws on the page of /dev/fb0 at `off`, and dies like that.
+ * If `has_tty`, that console is also its controlling terminal; otherwise, it
+ * has none.
+ */
+static void fmmap19_child(int fd, int ttyfd, size_t off, bool has_tty)
+{
+    const size_t pg = getpagesize();
+    char *map;
+
+    if (setsid() < 0 || (has_tty && ioctl(ttyfd, TIOCSCTTY, 0)))
+        exit(1);
+
+    if (ioctl(ttyfd, KDSETMODE, KD_GRAPHICS))
+        exit(1);
+
+    map = mmap(NULL, off + pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+
+    if (map == MAP_FAILED)
+        exit(1);
+
+    memset(map + off, FM_FB_PIXELS, pg);
+    exit(0);
+}
+
+/*
+ * When a process dies with the last mapping of /dev/fb0, the kernel puts its
+ * controlling terminal back in text mode, and the console draws the screen
+ * again, over what the process left there. It does not while another process
+ * has the framebuffer mapped, nor if the process has no controlling terminal.
+ * Only on Tilck: see fbdev_munmap(). Skipped without a framebuffer, or without
+ * a console on it, as under the test runner's QEMU, which has no display.
+ */
+int cmd_fmmap19(int argc, char **argv)
+{
+    static const struct {
+        bool has_tty;     /* the child has a controlling terminal */
+        bool mapped;      /* the parent has the framebuffer mapped too */
+        bool redrawn;     /* the console draws the screen again */
+    } cases[] = {
+        { true,  false, true  },
+        { true,  true,  false },
+        { false, false, false },
+    };
+
+    const size_t pg = getpagesize();
+    struct fb_fix_screeninfo fix;
+    char pixels[256], buf[256];
+    bool redrawn, failed = false;
+    int fd, ttyfd, child, rc, wstatus;
+    char *map = NULL;
+    size_t off;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    if (access("/dev/tty1", F_OK) < 0 || (fd = open("/dev/fb0", O_RDWR)) < 0) {
+        printf("No console on a framebuffer: skipping the test\n");
+        return 0;
+    }
+
+    rc = ioctl(fd, FBIOGET_FSCREENINFO, &fix);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    off = fix.smem_len / 2 / pg * pg;     /* a page in the middle */
+
+    ttyfd = open("/dev/tty0", O_RDWR);    /* the console on the screen */
+    DEVSHELL_CMD_ASSERT(ttyfd >= 0);
+    memset(pixels, FM_FB_PIXELS, sizeof(pixels));
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        if (cases[i].mapped) {
+            map = mmap(NULL, pg, PROT_READ, MAP_SHARED, fd, 0);
+            DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+        }
+
+        fflush(stdout);
+
+        if (!(child = fork()))
+            fmmap19_child(fd, ttyfd, off, cases[i].has_tty);
+
+        DEVSHELL_CMD_ASSERT(child > 0);
+        rc = waitpid(child, &wstatus, 0);
+        DEVSHELL_CMD_ASSERT(rc == child);
+
+        rc = pread(fd, buf, sizeof(buf), off);
+        redrawn = memcmp(buf, pixels, sizeof(buf)) != 0;
+        ioctl(ttyfd, KDSETMODE, KD_TEXT);
+
+        if (cases[i].mapped)
+            munmap(map, pg);
+
+        DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+        DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+
+        printf("    terminal: %d, mapped by another: %d, redrawn: %d, "
+               "expected: %d\n", cases[i].has_tty, cases[i].mapped,
+               redrawn, cases[i].redrawn);
+
+        failed = failed || redrawn != cases[i].redrawn;
+    }
+
+    close(ttyfd);
+    close(fd);
+    return failed;
 }

@@ -165,23 +165,20 @@ static bool fbdev_is_last_mapping(struct user_mapping *um)
 
 static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
 {
-    bool dying_task = false;
     struct fs_handle_base *hb = um->h;
+    struct tty *const tty = hb->pi->proc_tty;
 
     ASSERT(IS_PAGE_ALIGNED(len));
     ASSERT(hb->pi == get_curr_proc());
-
-    if (atomic_load(&get_process_task(hb->pi)->state) == TASK_STATE_ZOMBIE)
-        dying_task = true;
 
     unmap_pages_permissive(hb->pi->pdir, vaddr, len >> PAGE_SHIFT, false);
 
     /*
      * [BE_NICE] In case we're in a dying task() [we've been called indirectly
      * by terminate_process()] and no other process in the system has any pages
-     * of the framebuffer mapped, then make sure that the current TTY is
-     * restored back in KD_TEXT mode, in order to give back to the user
-     * the control.
+     * of the framebuffer mapped, then make sure that the TTY of the process,
+     * if it has one, is restored back in KD_TEXT mode, in order to give back
+     * to the user the control.
      *
      * NOTE: that's a special Tilck-only behavior: on Linux, TTY won't be
      * restored in KD_TEXT mode and, therefore, the system won't be usable by
@@ -189,9 +186,8 @@ static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
      * with ALT+F1, ALT+F2, etc. works. It's required to use Magic SysRq
      * shortcuts to reboot the machine or connect to it remotely to do that.
      */
-    if (dying_task && fbdev_is_last_mapping(um)) {
-        tty_restore_kd_text_mode(hb->pi->proc_tty);
-    }
+    if (tty && is_task_dying(get_curr_task()) && fbdev_is_last_mapping(um))
+        tty_restore_kd_text_mode(tty);
 
     return 0;
 }

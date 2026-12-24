@@ -195,7 +195,10 @@ struct task {
     /* The current sa_mask has been altered by sigsuspend() */
     bool in_sigsuspend;
 
-    /* Number of nested custom signal handlers (at most 1, at the moment). */
+    /*
+     * Number of nested custom signal handlers (at most 1, at the moment), or
+     * -1 in a dying task, which gets no more signals: see is_task_dying().
+     */
     int nested_sig_handlers;
 
     /* Kernel thread name, NULL for user tasks */
@@ -322,6 +325,15 @@ static ALWAYS_INLINE bool is_main_thread(struct task *ti)
 static ALWAYS_INLINE bool is_worker_thread(struct task *ti)
 {
     return ti->worker_thread != NULL;
+}
+
+/*
+ * Has terminate_process() started for this task? It's true since before the
+ * task's handles are closed, while the task becomes a zombie only after that.
+ */
+static ALWAYS_INLINE bool is_task_dying(struct task *ti)
+{
+    return ti->nested_sig_handlers < 0;
 }
 
 /*
