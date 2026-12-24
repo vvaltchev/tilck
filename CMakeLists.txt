@@ -1250,6 +1250,19 @@ math(EXPR BOOTPART_LAST_SEC "${BOOTPART_SEC} + ${BOOTPART_SZ_SEC} - 1")
 math(EXPR INITRD_SECTOR     "${BOOTPART_LAST_SEC} + 1")
 math(EXPR INITRD_SZ_SEC     "${INITRD_SZ_MB} * 1048576 / ${SECTOR_SIZE}")
 math(EXPR INITRD_LAST_SEC   "${INITRD_SECTOR} + ${INITRD_SZ_SEC} - 1")
+math(EXPR INITRD_MAX_CLU    "${INITRD_SZ_SEC} / ${FATPART_CLUSTER_SIZE}")
+
+# The number of its clusters makes a FAT partition a FAT12, below 4085 of them,
+# or a FAT16 or FAT32, the types that Tilck supports. With the space of 4096
+# clusters, part of which is for the metadata, mformat still makes a FAT12.
+if (NOT INITRD_MAX_CLU GREATER 4096)
+    message(FATAL_ERROR
+        "FATPART_CLUSTER_SIZE=${FATPART_CLUSTER_SIZE} is too large for a "
+        "ramdisk of ${INITRD_SZ_MB} MB: it would be a FAT12 partition, "
+        "which Tilck does not support. Use a smaller value.")
+endif()
+
+unset(INITRD_MAX_CLU)
 
 math(EXPR SEC_PER_CYL   "${CHS_HPC} * ${CHS_SPT}")
 math(EXPR CHS_CYLS      "(${IMG_SZ_SEC} + ${SEC_PER_CYL} - 1) / ${SEC_PER_CYL}")
