@@ -147,12 +147,12 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    per-mount model, wants the cost of fine-grained locking evaluated, and
    expects a smarter proposal; on one CPU a bounded section with
    preemption off is a correct and cheaper lock for what never sleeps.
-2. The 37 open defects (review, section 8). Twenty-three are local and
-   need no decision (D-148, D-150 to D-156, D-158 to D-162, D-164 to
-   D-173): see item 8. Eleven wait for a proposal (D-1, D-87: P2; D-8,
-   D-41, D-83, D-86, D-149: the inode, P3 and P10; D-157: P4; D-163: P10;
-   D-33: P11; D-125: P5). Three wait for the owner (D-21, D-48: Q14, to
-   decide with P3 and P4; D-131: where to fix it).
+2. The 38 open defects (review, section 8). Twenty-four are local and
+   need no decision (D-174 to D-197): see item 9. Eleven wait for a
+   proposal (D-1, D-87: P2; D-8, D-41, D-83, D-86, D-149: the inode, P3
+   and P10; D-157: P4; D-163: P10; D-33: P11; D-125: P5). Three wait for
+   the owner (D-21, D-48: Q14, to decide with P3 and P4; D-155: how a
+   ramfs directory numbers its positions).
 3. P12's first step (Q17) is done, on 2026-12-24: `c8a2df2df` and
    `696387bb5`, the per-frame array in generic code, 8 bytes per frame with
    the count and the kind of owner, and a debug check on who gives a
@@ -182,15 +182,31 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    aarch64 and x86_64 first, riscv64 and i386 second for now.
 8. The round on the 24 local defects (2026-12-24, at the owner's request):
    23 fixed, one commit each, `4a952186f`..`b2a839d77`, by four
-   Opus agents and the architect (D-130, in the scheduler). D-131 waits for
-   the owner: the fix can be in the image build (drop `-F`), in Tilck's FAT
-   code (no 16-bit FAT size means FAT32, as Linux), or both; both patches
-   are in the scratchpad of that agent and both boot. The agents met 24
-   more defects, and the first CI run two (D-148 to D-173, in the review):
-   23 are local. By the
-   owner's rule (defects before new architecture) they come before P2;
-   the one a program is most likely to meet is D-153, fork() loses the
-   close-on-exec flag.
+   Opus agents and the architect (D-130, in the scheduler). The agents met
+   24 more defects, and the first CI run two (D-148 to D-173).
+9. The second round of 2026-12-24, at the owner's request ("spawn opus
+   agents to work on all the new defects"): 23 fixed in 25 commits,
+   `bc1ed1f30`..`0519871a6`, by four Opus agents: 22 of the 23 local
+   ones and D-131. The owner decided D-131 on 2026-12-24: the `-F` goes
+   away from the build, and the configure step refuses a
+   `FATPART_CLUSTER_SIZE` that is not a multiple of 8, because a cluster
+   of the ramdisk must be whole pages for mmap; Tilck's FAT code follows
+   the specification and does not change. His idea of small clusters laid
+   out in runs of a page is in `TODO.md`, discarded for now. Not fixed:
+   D-155 (a ramfs directory position after a removal), which waits for
+   the owner: a number per entry (the agent's prototype is
+   `d155-option-a.patch` in its scratchpad; the architect recommends it
+   with a 64-bit number), keeping the removed entries, or leaving it.
+   Also waiting for the owner, as possible objections: the default of
+   `run_all_tests -t` became `any` (D-154); with 32-bit UEFI and more than
+   896 MB the runtime services are not used (D-160); the type column of
+   the memory map is two characters wide (D-162). The agents met 24 more
+   defects, D-174 to D-197, all local. By the owner's rule they come
+   before P2. The ones to do first: D-174 (on i386 a raw clone() call
+   stops the kernel) and D-177 (on i386 a write to a ramfs file at 4 GB
+   lands at its start). D-190, D-191 and D-195 are in the signal code and
+   are the architect's.
+
 
 ## Known gaps
 

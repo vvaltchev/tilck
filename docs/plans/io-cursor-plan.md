@@ -1122,6 +1122,64 @@ run time; fbdoom itself.
   both i386 jobs `tty` ran last this time (the order of the directory), so
   no test followed it in the same VM. The evidence for the fix is the
   local run with `tty` first. `master` was not moved.
+- The second round of 2026-12-24 on the local defects, by four Opus
+  agents in the four worktrees: 23 fixed in 25 commits,
+  D-131 `bc1ed1f30`,
+  D-153 `69523d6e7`,
+  D-156 `63e1a031c`,
+  D-173 `1c9e8b814`,
+  D-154 `318e0fc78`,
+  D-148 `0dba31f07`,
+  D-150 `118f10a41`,
+  D-151 `df6e9bf01`,
+  D-152 `4b89a0f1a`,
+  D-159 `4b0d1809c`,
+  D-158 `c9024aabf`,
+  D-162 `629df3038`,
+  D-160 `81b1f7d9e`,
+  D-161 `5820dd85e`,
+  D-170 `45427d952`,
+  D-171 `6625ea768`,
+  D-172 `9ae8c2fea`,
+  D-165 `306060b72`,
+  D-164 `87d45614d` `02a00ab75`,
+  D-166 `f6df11d3b`,
+  D-167 `078d70df0` `d3a7c10e6`,
+  D-168 `4bdda073c`,
+  D-169 `0519871a6`.
+  Reviewed commit by commit and picked with no conflict. D-131 as the
+  owner decided it on that day: no forced FAT32 in the build, and a
+  configure check that a cluster of the ramdisk is a whole number of
+  pages; the FAT code of the kernel is not touched (he checked the UEFI
+  question first: the specification asks the firmware to read FAT12,
+  FAT16 and FAT32, and the firmware reads the boot partition, not the
+  ramdisk). One change by the architect, in D-164's second commit: the
+  question "does the current task block or ignore this signal" moved from
+  the terminal's code to the signal code (`curr_task_takes_signal()`).
+  Rows that were wrong or short: D-159 (no overflow on ramfs, as the
+  kernel is built with -fwrapv; a panic of a debug kernel on a FAT file
+  instead), D-171 (riscv64 only), D-156 (four results differed, and the
+  fix is in select() and poll() more than in the pipe), D-161 (the cause
+  was in the UEFI bootloader), D-148 (Linux's order of the errors is not
+  the same for every call). Not fixed: D-155, a decision for the owner
+  (what a directory position is on ramfs). No automated test for D-160,
+  D-161, D-170, D-171 (no UEFI boot in the runners; a panic) and D-169 (a
+  race, shown with a widened window). New rows for what the agents met:
+  D-174 to D-197, all local; D-174 is a kernel panic that a program can
+  cause on i386, D-177 loses data on i386. Nine interactive tests now
+  (`tty_respawn` and `tty_gfx` are new), in the order of their names.
+  Checked on the merged tree (`0519871a6`) by an agent, in a worktree: i386
+  default (gtests 409, the suite in both boot modes, and one VM per test:
+  unit 365/365, self 43/43, shellcmd 215/215), i386 gcc_rel, gcc_fast_rel,
+  gcc_nocow, gcc_small_offt and minimal and riscv64 gcc and gcc_nocow with
+  CI's flags (suite in both boot modes on riscv64, through U-Boot and the
+  FIT image whose script changed), the x86_64 build, CI's interactive job
+  (Interactive 9/9 and `run_interactive_test -a`, no retry), the fourteen
+  new tests 10 times each (two skip on a serial console and are run by the
+  interactive tests), each of the 25 commits alone (default build and
+  gtests), and six UEFI boots by hand (32 and 64 bit; 128 and 1024 MB;
+  no video card). No compiler warning on i386. Not run: the riscv64 jobs
+  with GCC 12.4, the coverage jobs, and system tests per commit. Review draft 40.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
