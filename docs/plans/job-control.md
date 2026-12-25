@@ -4,7 +4,7 @@ The plan for job control in Tilck, as on Linux. Started on 2026-12-24 at the
 owner's request, after a round on defects left several of its edges open
 (D-190 to D-193, D-195 to D-197 of `storage-stack-review.html`).
 
-**Status:** parts 1 and 2 of 5 are done. Linux was measured for all the
+**Status:** parts 1, 2 and 3 of 5 are done. Linux was measured for all the
 parts: the tables are in `job-control-linux-reference.md`. The measurements
 changed the plan in several places, and found that part 2 had to begin with
 how the kernel knows that a signal handler is running. "What was done" has
@@ -232,7 +232,7 @@ signal handling: act where the mask changes; or take every stop at delivery,
 blocked or not, which is Linux's model and would replace the sender-side
 stop of D-81.
 
-### 3. Orphaned groups (D-191)
+### 3. Orphaned groups (D-191): done
 
 When a process exits and that leaves a group orphaned, and a process of the
 group is stopped, every process of the group gets `SIGHUP` and then
@@ -257,6 +257,24 @@ group: the one of the process that exits, if its parent was a link for it,
 and the one of each of its children, if the process was a link for them. The
 check walks the tasks, as `is_proc_group_orphaned()` does. It runs at exit,
 never on a hot path.
+
+As built: `hangup_orphaned_groups()` is called when the process is dead
+already and its children still have it as parent. It walks the tasks once
+and asks the other questions only for a task that is stopped. Usually there
+is none, so the cost of an exit is that one walk, whatever the number of
+children. A process that is dead is not a link: only the process that is
+exiting can see itself as the dead parent of somebody, in that one critical
+section.
+
+Two notes:
+
+- **A task that is about to stop counts as stopped** (a stop that waits for
+  the end of a system call). Linux counts only the ones that are stopped
+  already, and there such a process can then stop for ever in a group that
+  has just become orphaned. Not measured on Linux: it is a race there.
+- **Not measured:** a process whose parent is init, in init's own session.
+  On Tilck init never counts as a link. The shells that init starts lead a
+  session of their own, so this takes a program that init runs directly.
 
 ### 4. The terminal
 
@@ -398,7 +416,8 @@ unblocking every signal.
 3. Part 1. Done.
 4. Part 2, in its three steps; the architect reviews each before the next.
    Done.
-5. Parts 3, 4 and 5, one commit or more each, with their tests.
+5. Parts 3, 4 and 5, one commit or more each, with their tests. Part 3 is
+   done.
 6. BusyBox rebuilt, the interactive tests, everything run.
 7. The documents: the rows closed, what is left.
 
@@ -474,6 +493,19 @@ a hot path or needs a new invariant stops for a decision.
   - For the three fixes: tests `sig_set_size` and `sig_set_all`, and new
     cases in `sigpend_act` and `sigpend_wait`.
   - Every new test passes on Linux too, 20 runs of 20.
+
+- **2026-12-25, part 3: `5f8bcf2de`.** `hangup_orphaned_groups()`, as
+  above. New tests `orphan_exit` (the case of D-191, with `SIGHUP` default,
+  handled, ignored and blocked), `orphan_grps`, `orphan_none` and
+  `orphan_zomb`: all four failed before. They pass on Linux too, in the
+  sandbox. Every signal of the test file goes through one function that
+  refuses a pid that is not a process.
+- **2026-12-25, the sandbox: `424fc1036`.** A stress program for part 3,
+  run directly on the development machine, killed the desktop session: it
+  passed the -1 of a failed `fork()` to `kill()`. Since then a test program
+  runs on Linux only inside `scripts/dev/claude/sandbox`; the rules are in
+  `CLAUDE.md`, "Test programs never run bare on the host". The stress run
+  of part 3 was not repeated.
 
 ## Found on the way
 
