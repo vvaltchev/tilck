@@ -7,6 +7,7 @@
 #include <tilck/kernel/list.h>
 
 void kernel_sleep(u64 ticks);  /* sleep for `ticks` timer ticks (jiffies) */
+void kernel_sleep_sig(u64 ticks); /* the same, unless a signal is pending */
 void kernel_sleep_ms(u64 ms);  /* sleep for `ms` milliseconds */
 void delay_us(u32 us);         /* busy-wait for `us` microseconds */
 

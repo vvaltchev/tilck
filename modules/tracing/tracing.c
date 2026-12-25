@@ -930,7 +930,7 @@ tracing_events_load(struct sysobj *obj, void *data,
      * Mirrors the cadence the in-kernel modules/debugpanel/dp_tracing.c
      * TUI used (read_trace_event(&e, KRN_TIMER_HZ / 10)).
      */
-    if (kcond_wait(&tracing_cond, NULL, KRN_TIMER_HZ / 10)) {
+    if (kcond_wait_sig(&tracing_cond, NULL, KRN_TIMER_HZ / 10)) {
 
         /* Woken by an event — try the noblock read once more. */
         if (read_trace_event_noblock((struct trace_event *)buf))

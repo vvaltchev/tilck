@@ -253,7 +253,7 @@ pipe_writer_wait(struct pipe *p, struct pipe_writer *w)
         list_add_tail(&p->writers, &w->node);
     }
 
-    kcond_wait(&w->cond, &p->mutex, KCOND_WAIT_FOREVER);
+    kcond_wait_sig(&w->cond, &p->mutex, KCOND_WAIT_FOREVER);
 }
 
 /* The writer leaves the line, if it is in it: the next one may go on */
@@ -326,7 +326,7 @@ static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
         }
 
         /* Wait for writers to fill up the buffer */
-        kcond_wait(&p->not_empty_cond, &p->mutex, KCOND_WAIT_FOREVER);
+        kcond_wait_sig(&p->not_empty_cond, &p->mutex, KCOND_WAIT_FOREVER);
 
         /* After wake up */
         if (pending_signals()) {

@@ -43,7 +43,7 @@ do_nanosleep(const struct k_timespec64 *req, struct k_timespec64 *rem)
 
     ticks_to_sleep = timespec_to_ticks(req);
     exp_wake_up_ticks = get_ticks() + ticks_to_sleep;
-    kernel_sleep(ticks_to_sleep);
+    kernel_sleep_sig(ticks_to_sleep);
 
     /* After wake-up */
     rem->tv_sec = 0;

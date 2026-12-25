@@ -714,7 +714,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
              * prompt at slice=1). 250ms is still imperceptible for
              * interactive input but keeps the timer-list churn bounded.
              */
-            kcond_wait(&t->input_cond, NULL, KRN_TIMER_HZ / 4);
+            kcond_wait_sig(&t->input_cond, NULL, KRN_TIMER_HZ / 4);
 
             if (pending_signals())
                 return -EINTR;

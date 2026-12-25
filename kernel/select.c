@@ -329,6 +329,12 @@ select_wait_on_cond(struct select_ctx *c)
             continue;
         }
 
+        /* Not with a signal pending: see poll_wait_on_cond() */
+        if (pending_signals()) {
+            enable_preemption();
+            break;
+        }
+
         /*
          * Arm the timer inside the preempt-disabled section — see
          * poll_wait_on_cond() for the rationale.
@@ -444,7 +450,7 @@ int sys_select(int user_nfds,
                  * was even used as a portable implementation of nanosleep().
                  */
 
-                kernel_sleep(ctx.timeout_ticks);
+                kernel_sleep_sig(ctx.timeout_ticks);
 
                 if (pending_signals())
                     return -EINTR;

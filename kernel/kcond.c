@@ -24,7 +24,8 @@ bool kcond_is_anyone_waiting(struct kcond *c)
     return ret;
 }
 
-bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
+static ALWAYS_INLINE bool
+kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
 {
     struct task *curr = get_curr_task();
     bool ret;
@@ -43,6 +44,19 @@ bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
 panic_retry_hack:
 
     disable_preemption();
+
+    if (sig && pending_signals()) {
+
+        /*
+         * A signal came before this point, when who sent it could not wake us
+         * up: we were not sleeping. Therefore, we must not sleep now, as nobody
+         * would wake us up for it later. For the caller, this is a wake-up as
+         * any other: it checks the signals after it.
+         */
+        enable_preemption();
+        return true;
+    }
+
     prepare_to_wait_on(WOBJ_KCOND, c, NO_EXTRA, &c->wait_list);
 
     if (timeout_ticks != KCOND_WAIT_FOREVER)
@@ -109,6 +123,25 @@ panic_retry_hack:
     }
 
     return ret;
+}
+
+bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
+{
+    return kcond_wait_int(c, m, timeout_ticks, false);
+}
+
+/*
+ * As kcond_wait(), for a wait that a signal sent to the current task has to
+ * end: it does not sleep at all if such a signal is pending already. The check
+ * and the sleep are in one critical section, where no other task can send a
+ * signal: checking with pending_signals() before calling kcond_wait() is not
+ * the same, as the signal can come between the two.
+ *
+ * After it, the caller checks pending_signals() as after kcond_wait().
+ */
+bool kcond_wait_sig(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
+{
+    return kcond_wait_int(c, m, timeout_ticks, true);
 }
 
 static void

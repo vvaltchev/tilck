@@ -204,6 +204,16 @@ poll_wait_on_cond(struct pollfd *fds, nfds_t nfds, int timeout, int cond_cnt)
         }
 
         /*
+         * Not with a signal pending: if it came before this point, who sent
+         * it could not wake us up, and nobody would do it later. The check is
+         * in the same critical section as the sleep: see kcond_wait_sig().
+         */
+        if (pending_signals()) {
+            enable_preemption();
+            break;
+        }
+
+        /*
          * Arm the wakeup timer inside the preempt-disabled section
          * so irq_resched cannot consume timer_ready between the
          * arming and enter_sleep_wait_state(). The timer is armed
@@ -291,7 +301,7 @@ int sys_poll(struct pollfd *user_fds, nfds_t nfds, int timeout)
     } else {
 
         if (timeout > 0) {
-            kernel_sleep((u64)timeout / (1000 / KRN_TIMER_HZ));
+            kernel_sleep_sig((u64)timeout / (1000 / KRN_TIMER_HZ));
 
             if (pending_signals())
                 return -EINTR;

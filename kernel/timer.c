@@ -357,7 +357,7 @@ void run_pending_ktimers(void)
     }
 }
 
-void kernel_sleep(u64 ticks)
+static ALWAYS_INLINE void kernel_sleep_int(u64 ticks, bool sig)
 {
     struct task *curr = get_curr_task();
 
@@ -383,9 +383,32 @@ void kernel_sleep(u64 ticks)
     }
 
     disable_preemption();
+
+    if (sig && pending_signals()) {
+
+        /* Who sent the signal could not wake us up: see kcond_wait_sig() */
+        enable_preemption();
+        return;
+    }
+
     task_change_state(curr, TASK_STATE_SLEEPING);
     task_set_wakeup_timer(curr, ticks);
     kernel_yield_preempt_disabled();
+}
+
+void kernel_sleep(u64 ticks)
+{
+    kernel_sleep_int(ticks, false);
+}
+
+/*
+ * As kernel_sleep(), for a sleep that a signal sent to the current task has to
+ * end: it does not sleep at all if such a signal is pending already. See
+ * kcond_wait_sig().
+ */
+void kernel_sleep_sig(u64 ticks)
+{
+    kernel_sleep_int(ticks, true);
 }
 
 void kernel_sleep_ms(u64 ms)
