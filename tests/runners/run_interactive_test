@@ -328,7 +328,7 @@ def send_to_vm_and_find_text(cmd, dump, patterns):
     t = screenshot_to_text(vm_take_stable_screenshot())
 
     if t.find("KERNEL PANIC") != -1:
-        KernelPanicFailure(t)
+        raise KernelPanicFailure(t)
 
     for p in patterns:
         if t.find(p) == -1:
@@ -412,6 +412,9 @@ def just_run_vim_and_exit():
 
         t = screenshot_to_text(vm_take_stable_screenshot())
 
+        if t.find("KERNEL PANIC") != -1:
+            raise KernelPanicFailure(t)
+
         if t.find("VIM - Vi IMproved") != -1:
             break
 
@@ -442,11 +445,12 @@ def run_handle_boot():
     raw_stdout_write("\n")
     raw_stdout_write(text)
 
-    if text.find("Hello from Tilck") == -1:
-        raise NoTilckHelloMessage()
-
+    # Before the hello message: a panic might have come first
     if text.find("KERNEL PANIC") != -1:
         raise KernelPanicFailure()
+
+    if text.find("Hello from Tilck") == -1:
+        raise NoTilckHelloMessage()
 
     send_string_to_vm(r"clear{ret}")
 
@@ -702,12 +706,13 @@ def run():
 
     g_qmp = QmpClient(QMP_TIMEOUT)
 
+    # No isa-debug-exit device here, unlike for the system tests: with it, a
+    # kernel panic turns the VM off, and its message on the screen is lost.
     args = [
         QEMU_BIN,
         '-m', str(VM_MEMORY_SIZE_IN_MB),
         '-display', 'none',
         '-qmp', g_qmp.qemu_arg,
-        '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
         '-drive', 'id=img1,format=raw,if=none,file=' + TILCK_IMAGE,
         '-device', 'ide-hd,drive=img1,@QEMU_CHS_GEOM@',
         '-debugcon', f'file:{QEMU_DEBUG_FILE}',
