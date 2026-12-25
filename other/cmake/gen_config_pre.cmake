@@ -102,6 +102,7 @@ list(
     APPEND run_qemu_files
 
     run_qemu
+    run_direct_qemu
     debug_run_qemu
 )
 
@@ -111,7 +112,7 @@ if (${ARCH_FAMILY} STREQUAL "generic_x86")
         list(APPEND run_qemu_files run_efi_qemu32)
     endif()
 
-    list(APPEND run_qemu_files run_multiboot_qemu run_efi_qemu64)
+    list(APPEND run_qemu_files run_efi_qemu64)
 
 endif()
 

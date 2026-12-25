@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 
 BUILD_DIR="@CMAKE_BINARY_DIR@"
-$BUILD_DIR/run_multiboot_qemu -S "$@"
+$BUILD_DIR/run_direct_qemu -S "$@"

@@ -262,7 +262,7 @@ qemu's built-in bootloader works perfectly with `Tilck`:
 Actually that way of booting the kernel is used in the system tests. A shortcut
 for it is:
 
-    ./build/run_multiboot_qemu
+    ./build/run_direct_qemu
 
 #### Grub support
 `Tilck` can be easily booted with GRUB. Just edit your `/etc/grub.d/40_custom`

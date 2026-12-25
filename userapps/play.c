@@ -515,7 +515,7 @@ show_sb16_message_warning(void)
     printf("     but no freezing).\n\n");
 
     printf("  4. Run QEMU in nographic mode (as solution 3):\n");
-    printf("     ./build/run_multiboot_qemu -nographic -append -sercon\n");
+    printf("     ./build/run_direct_qemu -nographic -append -sercon\n");
     printf("-------------------------------------------------------------\n");
 }
 

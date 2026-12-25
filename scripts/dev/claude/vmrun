@@ -230,7 +230,7 @@ def main():
     # checkout, that would be the kernel of another tree.
     build_dir = args.build_dir or os.path.join(MAIN_DIR, 'build')
 
-    script = os.path.join(build_dir, 'run_multiboot_qemu')
+    script = os.path.join(build_dir, 'run_direct_qemu')
     arch = cmake_var(build_dir, 'ARCH')
 
     if arch and arch != 'i386':
@@ -238,7 +238,7 @@ def main():
               "-kernel and -append. Use the test runner there.")
 
     if not os.path.isfile(script):
-        fatal(f"no run_multiboot_qemu in '{build_dir}': is it a build "
+        fatal(f"no run_direct_qemu in '{build_dir}': is it a build "
               "directory, and built?")
 
     cmdline = kernel_cmdline(args)

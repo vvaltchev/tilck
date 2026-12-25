@@ -1213,6 +1213,13 @@ if (${ARCH} STREQUAL "riscv64")
     set(KERNEL_BIN_FILE    ${CMAKE_BINARY_DIR}/tilck.bin)
 endif()
 
+# The kernel file that QEMU's -kernel takes on this architecture
+if (KERNEL_BIN_FILE)
+    set(KERNEL_DIRECT_BOOT_FILE    ${KERNEL_BIN_FILE})
+else()
+    set(KERNEL_DIRECT_BOOT_FILE    ${KERNEL_FILE})
+endif()
+
 if ("${BOOTLOADER_LEGACY}" OR "${BOOTLOADER_EFI}")
     set(KERNEL_BOOTPART_PATH    "tilck")
 endif()
@@ -1277,6 +1284,7 @@ unset(SEC_PER_CYL)
 set(QEMU_CHS_GEOM         "cyls=${CHS_CYLS},heads=${CHS_HPC},secs=${CHS_SPT}")
 set(QEMU_RAM_OPT          "")  # use qemu's default: 128 MB
 set(QEMU_COMMON_OPTS      "-rtc base=localtime,clock=vm")
+set(QEMU_MACHINE_OPTS     "")  # use qemu's default machine
 
 if (${ARCH} STREQUAL "i386")
 
@@ -1288,8 +1296,9 @@ elseif (${ARCH} STREQUAL "x86_64")
 
 elseif (${ARCH} STREQUAL "riscv64")
 
+    set(QEMU_MACHINE_OPTS   "-M virt")
     set(QEMU_ARCH_OPTS      "-device virtio-blk-device,drive=img1")
-    set(QEMU_ARCH_OPTS      "${QEMU_ARCH_OPTS} -M virt")
+    set(QEMU_ARCH_OPTS      "${QEMU_ARCH_OPTS} ${QEMU_MACHINE_OPTS}")
     set(QEMU_ARCH_OPTS      "${QEMU_ARCH_OPTS} -kernel ${U_BOOT_BIN}")
     set(QEMU_ARCH_OPTS      "${QEMU_ARCH_OPTS} -monitor none")
 
