@@ -80,6 +80,10 @@ void tty_reset_termios(struct tty *t)
     {
         t->c_term = default_termios;
         t->mediumraw_mode = false;
+
+        /* As in tty_ioctl_tcsets(): both depend on the control characters */
+        tty_update_ctrl_handlers(t);
+        tty_update_default_state_tables(t);
     }
     enable_preemption();
 }

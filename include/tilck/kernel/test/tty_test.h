@@ -8,6 +8,7 @@
 STATIC struct tty *
 allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf);
 
+void tty_update_ctrl_handlers(struct tty *t);
 void tty_update_default_state_tables(struct tty *t);
 
 extern term *__curr_term;

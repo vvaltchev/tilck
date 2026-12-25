@@ -763,7 +763,6 @@ tty_state_esc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
                 t->curr_color = DEFAULT_COLOR16;
                 reset_console_data(t);
                 tty_reset_termios(t);
-                tty_update_default_state_tables(t);
                 tty_reset_filter_ctx(t);
             }
             break;

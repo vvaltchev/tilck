@@ -2290,6 +2290,43 @@ TEST_F(console_test, canon_edit_mixed_line_erases_exactly)
    )");
 }
 
+TEST_F(console_test, termios_reset_restores_the_control_chars)
+{
+    char buf[16];
+
+    t->fg_pgid = 12345; /* no such group: nobody gets the signal of Ctrl+C */
+
+    /* What TCSETS does for a program that changes INTR and ERASE */
+    t->c_term.c_cc[VINTR] = 'x';
+    t->c_term.c_cc[VERASE] = '#';
+    tty_update_ctrl_handlers(t);
+    tty_update_default_state_tables(t);
+
+    /* What the kernel does when a signal kills that program */
+    tty_reset_termios(t);
+
+    /* Ctrl+C is INTR again: it's not input and it drops the input before it */
+    feed_key('a');
+    feed_key(0x03);
+    EXPECT_EQ(drain_tty_input(buf, sizeof(buf)), 0u);
+
+    /* The two characters are ordinary ones again, as input and as output */
+    feed_key('x');
+    feed_key('#');
+    EXPECT_EQ(drain_tty_input(buf, sizeof(buf)), 2u);
+    console_write("12#3");
+
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |a^Cx#12#3$          |
+      |                    |
+      |                    |
+      |                    |
+      |                    |
+      +--------------------+
+   )");
+}
+
 TEST_F(console_test, term_word_erase_uses_backspace)
 {
     /*
