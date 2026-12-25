@@ -59,7 +59,7 @@ static const enum sig_action default_sig_actions[_NSIG] =
     [SIGVTALRM] = sig_action_terminate,
     [SIGXCPU] = sig_action_terminate,
     [SIGXFSZ] = sig_action_terminate,
-    [SIGWINCH] = sig_action_terminate,
+    [SIGWINCH] = sig_action_ignore,
 };
 
 static void __add_sig(ulong *set, int signum)

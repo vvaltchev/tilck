@@ -168,6 +168,7 @@ static const struct sigpend_act_case sigpend_act_cases[] = {
     { SIGTTIN, SIG_DFL, SIG_DFL, true, 0, SP_STOPPED(SIGTTIN) },
     { SIGTTOU, SIG_DFL, SIG_DFL, true, 0, SP_STOPPED(SIGTTOU) },
     { SIGTERM, SIG_DFL, SIG_DFL, true, 0, SP_KILLED(SIGTERM)  },
+    { SIGWINCH, SIG_DFL, SIG_DFL, true, 0, 0 },
 
     /* A handler set, or removed, while the signal is pending */
     { SIGTSTP, SIG_DFL, &sp_count_handler, true, 1, 0 },
@@ -186,6 +187,7 @@ static const struct sigpend_act_case sigpend_act_cases[] = {
     { SIGUSR1, &sp_count_handler, SIG_IGN, false, 0, 0 },
     { SIGCHLD, &sp_count_handler, SIG_DFL, false, 0, 0 },
     { SIGURG, &sp_count_handler, SIG_DFL, false, 0, 0 },
+    { SIGWINCH, &sp_count_handler, SIG_DFL, false, 0, 0 },
     { SIGCONT, &sp_count_handler, SIG_DFL, false, 0, 0 },
 };
 
@@ -404,14 +406,15 @@ int cmd_sigpend_wait(int argc, char **argv)
     kill(pid, SIGUSR1);
     sp_expect("SIGUSR1", pid, 0);
 
-    printf("SIGCHLD and SIGURG, ignored by default, instead of SIGTSTP\n");
+    printf("SIGCHLD, SIGURG and SIGWINCH, ignored by default\n");
     pid = sigpend_wait_start(both | SIG_BIT(SIGCHLD) | SIG_BIT(SIGURG),0,false);
     kill(pid, SIGCHLD);
     kill(pid, SIGURG);
     sp_pipe_write(sp_go_pipe);
     sp_expect("it waits", pid, SP_NOTHING);
     kill(pid, SIGURG);
-    sp_expect("sent again", pid, SP_NOTHING);
+    kill(pid, SIGWINCH);
+    sp_expect("sent while it waits", pid, SP_NOTHING);
     kill(pid, SIGUSR1);
     sp_expect("SIGUSR1", pid, 0);
 
