@@ -1180,6 +1180,13 @@ run time; fbdoom itself.
   gtests), and six UEFI boots by hand (32 and 64 bit; 128 and 1024 MB;
   no video card). No compiler warning on i386. Not run: the riscv64 jobs
   with GCC 12.4, the coverage jobs, and system tests per commit. Review draft 40.
+- CI on the second round of 2026-12-24 (the branch's head with review
+  draft 40): all 25 jobs passed (runs 51739903811 for i386, 51739907349
+  for riscv64, 51739911129 for x86_64), each run at its first attempt. The
+  nine interactive tests ran in the order of their names in both i386
+  jobs, with no retry: seen in the log for the run in one VM; for the run
+  with one VM per test the runner hides the output of a test that passes,
+  so there it is inferred from the durations. `master` was not moved.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
