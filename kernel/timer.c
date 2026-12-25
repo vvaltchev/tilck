@@ -360,6 +360,7 @@ void run_pending_ktimers(void)
 static ALWAYS_INLINE void kernel_sleep_int(u64 ticks, bool sig)
 {
     struct task *curr = get_curr_task();
+    u64 end_ticks, now;
 
     if (in_panic()) {
 
@@ -382,18 +383,33 @@ static ALWAYS_INLINE void kernel_sleep_int(u64 ticks, bool sig)
         return;
     }
 
-    disable_preemption();
+    end_ticks = get_ticks() + ticks;
 
-    if (sig && pending_signals()) {
+    do {
 
-        /* Who sent the signal could not wake us up: see kcond_wait_sig() */
-        enable_preemption();
-        return;
-    }
+        disable_preemption();
 
-    task_change_state(curr, TASK_STATE_SLEEPING);
-    task_set_wakeup_timer(curr, ticks);
-    kernel_yield_preempt_disabled();
+        if (sig && pending_signals()) {
+
+            /* Who sent the signal could not wake us up: see kcond_wait_sig() */
+            enable_preemption();
+            return;
+        }
+
+        task_change_state(curr, TASK_STATE_SLEEPING);
+        task_set_wakeup_timer(curr, ticks);
+        kernel_yield_preempt_disabled();
+
+        /*
+         * A sleep that a signal can end has just two ways to end: its time has
+         * passed, or a signal is pending. If we are here for neither of them,
+         * a signal woke us up and then it was discarded, before we ran: see
+         * discard_opposite_signals(). The caller must see nothing of that.
+         */
+        now = get_ticks();
+        ticks = end_ticks - now;
+
+    } while (sig && now < end_ticks);
 }
 
 void kernel_sleep(u64 ticks)
@@ -404,7 +420,8 @@ void kernel_sleep(u64 ticks)
 /*
  * As kernel_sleep(), for a sleep that a signal sent to the current task has to
  * end: it does not sleep at all if such a signal is pending already. See
- * kcond_wait_sig().
+ * kcond_wait_sig(). When it returns, either the time has passed or a signal is
+ * pending: the caller checks pending_signals() to know which of the two.
  */
 void kernel_sleep_sig(u64 ticks)
 {

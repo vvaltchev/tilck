@@ -1279,3 +1279,143 @@ int cmd_nocldstop(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(!nocldstop_get_flag(SIGWINCH));
     return 0;
 }
+
+#define SIGCONT_WAIT_MS             400
+
+static int sigcont_wait_pipe[2];
+
+static int sigcont_wait_nanosleep(void)
+{
+    const struct timespec ts = { .tv_nsec = SIGCONT_WAIT_MS * 1000000 };
+    return nanosleep(&ts, NULL);
+}
+
+static int sigcont_wait_poll(void)
+{
+    struct pollfd unused;
+    return poll(&unused, 0, SIGCONT_WAIT_MS);
+}
+
+static int sigcont_wait_select(void)
+{
+    struct timeval tv = { .tv_usec = SIGCONT_WAIT_MS * 1000 };
+    return select(0, NULL, NULL, NULL, &tv);
+}
+
+static int sigcont_wait_poll_pipe(void)
+{
+    struct pollfd p = { .fd = sigcont_wait_pipe[0], .events = POLLIN };
+    return poll(&p, 1, SIGCONT_WAIT_MS);
+}
+
+static int sigcont_wait_select_pipe(void)
+{
+    struct timeval tv = { .tv_usec = SIGCONT_WAIT_MS * 1000 };
+    fd_set set;
+
+    FD_ZERO(&set);
+    FD_SET(sigcont_wait_pipe[0], &set);
+    return select(sigcont_wait_pipe[0] + 1, &set, NULL, NULL, &tv);
+}
+
+static const struct {
+
+    const char *name;
+    int (*func)(void);
+
+} sigcont_wait_cases[] = {
+
+    { "nanosleep()",                 &sigcont_wait_nanosleep   },
+    { "poll(), no files",            &sigcont_wait_poll        },
+    { "select(), no files",          &sigcont_wait_select      },
+    { "poll() of a pipe",            &sigcont_wait_poll_pipe   },
+    { "select() of a pipe",          &sigcont_wait_select_pipe },
+};
+
+static int sigcont_wait_curr;
+static int sigcont_wait_handled;
+
+static int sigcont_wait_get_ms(void)
+{
+    struct timespec tp;
+    int rc = clock_gettime(CLOCK_MONOTONIC, &tp);
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return (int)(tp.tv_sec * 1000 + tp.tv_nsec / 1000000);
+}
+
+static void sigcont_wait_child(void)
+{
+    int rc, saved_errno, start, elapsed;
+
+    rc = pipe(sigcont_wait_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    sigh_install(sigcont_wait_handled, &sp_count_handler);
+    sp_pipe_write(sp_ready_pipe);
+
+    start = sigcont_wait_get_ms();
+    rc = sigcont_wait_cases[sigcont_wait_curr].func();
+    saved_errno = errno;
+    elapsed = sigcont_wait_get_ms() - start;
+
+    printf("    rc: %d, errno: %d, elapsed: %d ms, handler runs: %d\n",
+           rc, rc < 0 ? saved_errno : 0, elapsed, sp_count);
+
+    /*
+     * Either the process ran before the signal was discarded, and so it has
+     * handled it, or it knows nothing about that signal.
+     */
+    if (rc < 0)
+        DEVSHELL_CMD_ASSERT(saved_errno == EINTR && sp_count > 0);
+    else
+        DEVSHELL_CMD_ASSERT(rc == 0 && elapsed >= SIGCONT_WAIT_MS - 20);
+}
+
+/*
+ * Test that a wait with a timeout goes on until its time, if the signal that
+ * woke up the process is discarded by another signal before the process runs:
+ * a handled SIGTSTP by SIGCONT and a handled SIGCONT by SIGTSTP.
+ */
+int cmd_sigcont_wait(int argc, char **argv)
+{
+    int pid, res;
+
+    for (int i = 0; i < ARRAY_SIZE(sigcont_wait_cases); i++) {
+
+        printf("%s\n", sigcont_wait_cases[i].name);
+        sigcont_wait_curr = i;
+
+        sigcont_wait_handled = SIGTSTP;
+        pid = sp_start(&sigcont_wait_child);
+        usleep(50 * 1000);
+
+        kill(pid, SIGTSTP);
+        kill(pid, SIGCONT);
+        sp_expect("SIGTSTP handled, then SIGCONT", pid, 0);
+
+        sigcont_wait_handled = SIGCONT;
+        pid = sp_start(&sigcont_wait_child);
+        usleep(50 * 1000);
+
+        kill(pid, SIGCONT);
+        kill(pid, SIGTSTP);
+        res = sp_wait(pid, 2000);
+
+        if (res == SP_STOPPED(SIGTSTP)) {
+
+            /* The handler of this SIGCONT ends the wait, if it's not over */
+            kill(pid, SIGCONT);
+            res = sp_wait(pid, 2000);
+        }
+
+        printf("    SIGCONT handled, then SIGTSTP: %d, expected: 0\n", res);
+
+        if (res)
+            kill(pid, SIGKILL);
+
+        DEVSHELL_CMD_ASSERT(res == 0);
+    }
+
+    return 0;
+}
