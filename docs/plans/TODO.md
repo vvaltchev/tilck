@@ -212,3 +212,36 @@ is P11 of the review (memory commitment) and is not built.
   of the two users of a page or of a table does.
 - A build with `FORK_NO_COW` has none of these failures: its fork() copies
   everything, and fails upfront.
+
+## An idea, discarded for now: small FAT clusters laid out in runs of a page
+
+**Added:** 2026-12-24, by the owner, while deciding D-131. Not planned: it
+is kept here so that the idea and the reason against it are not lost.
+
+**The context.** Tilck maps the files of its ramdisk straight from the
+ramdisk's memory, so a cluster of the ramdisk has to be a whole number of
+pages: `FATPART_CLUSTER_SIZE` is a multiple of 8 sectors (8 x 512 = 4096),
+which the configure step enforces since D-131. With a smaller cluster the
+kernel turns mmap off for the volume and `execve()` loads every segment by
+copy.
+
+**The idea.** Keep a small cluster (1 sector) and have the build lay the
+ramdisk out so that the clusters of every file come in runs of 8 that are
+contiguous and start on a page boundary, as if the cluster were 8 sectors.
+The FAT itself does not know: any reader sees an ordinary volume with small
+clusters, and Tilck can still map a file one page at a time. The ramdisk is
+read-only, so the layout cannot decay.
+
+**Why it was discarded.** In the owner's words, it "will force more special
+handling in Tilck as it needs to make sure that FAT is truly special": the
+kernel would have to verify, or be told, that this volume has that layout,
+and to keep a second path for the volumes that do not. Only Tilck's own
+ramdisk is used as initrd, so the build can simply give it the cluster size
+that mmap needs. Running programs from other FAT volumes comes much later,
+with a page cache and real storage, and will not need this.
+
+**What it would have given.** Less space lost at the end of each file (half
+a cluster on average: 256 bytes instead of 2 KB), and enough clusters for a
+real FAT32 in a small volume. The second point mattered when the UEFI
+firmware read the ramdisk's partition; since 2020 it reads the separate boot
+partition, and the ramdisk's FAT type no longer matters to any firmware.
