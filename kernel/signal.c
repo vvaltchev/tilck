@@ -399,8 +399,11 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
 
         if (setup_sig_handler(regs, ti->sa_mask, (ulong)handler, sig) < 0) {
 
-            /* We got a FAULT while trying to setup the user stack */
-            printk("WARNING: can't setup stack for task %d: kill\n", ti->tid);
+            /*
+             * We got a FAULT while trying to setup the user stack. No message
+             * for that: a user program can do it at will, and here we can be
+             * deep in a task switch, with little room on the kernel stack.
+             */
             kill_task_now_or_later(ti, regs, SIGKILL);
             return true;
         }
