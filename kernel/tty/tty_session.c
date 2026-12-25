@@ -23,6 +23,8 @@
 #include <tilck/kernel/signal.h>
 #include <tilck/kernel/errno.h>
 
+#include <fcntl.h>        // system header
+
 #include "tty_int.h"
 
 struct tty_owner_ctx {
@@ -106,6 +108,19 @@ int tty_take(struct tty *t, bool steal)
     }
     enable_preemption();
     return rc;
+}
+
+/*
+ * A process has opened `t`: that alone makes it the controlling terminal of a
+ * session, if it's free and the session has none. As on Linux, not if the file
+ * can only be written.
+ */
+void tty_on_open(struct tty *t, int fl)
+{
+    if ((fl & O_NOCTTY) || (fl & O_ACCMODE) == O_WRONLY)
+        return;
+
+    tty_take(t, false); /* if it's not possible, the file is open anyway */
 }
 
 /*

@@ -45,6 +45,7 @@ tty_wait_for_foreground(struct tty *t, int sig);
 
 /* tty_session.c */
 int tty_take(struct tty *t, bool steal);
+void tty_on_open(struct tty *t, int fl);
 void tty_give_up(void);
 
 bool

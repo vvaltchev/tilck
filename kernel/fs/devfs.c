@@ -299,6 +299,7 @@ static int
 devfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
 {
     struct devfs_path *dp = (struct devfs_path *) &p->fs_path;
+    int rc;
 
     if (dp->inode) {
 
@@ -308,7 +309,12 @@ devfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
         if ((fl & O_CREAT) && (fl & O_EXCL))
             return -EEXIST;
 
-        return devfs_open_file(p->fs, dp->inode, out);
+        rc = devfs_open_file(p->fs, dp->inode, out);
+
+        if (!rc && dp->inode->nfo.on_open)
+            dp->inode->nfo.on_open(dp->inode->dev_minor, fl);
+
+        return rc;
     }
 
     if (fl & O_CREAT)

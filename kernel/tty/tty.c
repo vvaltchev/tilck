@@ -124,6 +124,13 @@ tty_destroy_extra(int minor, void *extra)
     kfree2(eh->read_buf, TTY_READ_BS);
 }
 
+/* Not for tty0: it's not a terminal, but another name for one of them */
+static void tty_file_on_open(int minor, int fl)
+{
+    if (minor)
+        tty_on_open(ttys[minor], fl);
+}
+
 static int
 tty_create_device_file(int minor,
                        enum vfs_entry_type *type,
@@ -148,6 +155,7 @@ tty_create_device_file(int minor,
     nfo->create_extra = &tty_create_extra;
     nfo->destroy_extra = &tty_destroy_extra;
     nfo->on_dup_extra = &tty_on_dup_extra;
+    nfo->on_open = &tty_file_on_open;
     return 0;
 }
 

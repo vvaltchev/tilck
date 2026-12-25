@@ -468,3 +468,53 @@ int cmd_tty_leader(int argc, char **argv)
 
     return 0;
 }
+
+static void sess_open_modes(void)
+{
+    static const struct {
+
+        const char *name;
+        const char *path;
+        int fl;
+        bool taken;
+
+    } cases[] = {
+
+        { "O_WRONLY",             SESS_TTY,    O_WRONLY,           false },
+        { "O_RDWR | O_NOCTTY",    SESS_TTY,    O_RDWR | O_NOCTTY,  false },
+        { "tty0, O_RDWR",         "/dev/tty0", O_RDWR,             false },
+        { "O_RDONLY",             SESS_TTY,    O_RDONLY,           true  },
+        { "another one, O_RDWR",  SESS_TTY2,   O_RDWR,             false },
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        const int fd = sess_open(cases[i].path, cases[i].fl);
+
+        sess_check(cases[i].name,
+                   tcgetpgrp(fd) == getpid(), cases[i].taken);
+        close(fd);
+    }
+}
+
+static void sess_open_other_terminal(void)
+{
+    const int fd = sess_open(SESS_TTY, O_RDWR);
+    sess_check("tcgetpgrp()", sess_result(tcgetpgrp(fd)), ENOTTY);
+}
+
+/* Test that the leader of a session takes a free terminal by opening it */
+int cmd_tty_open(int argc, char **argv)
+{
+    static const char *const nothing[] = { "", "", "", "" };
+
+    if (!sess_have_terminals())
+        return 0;
+
+    sess_run("A free terminal: is it taken?", &sess_open_modes);
+    sess_begin(false);
+    sess_run("The terminal of another session", &sess_open_other_terminal);
+    sess_check_signals(nothing);
+    sess_end();
+    return 0;
+}
