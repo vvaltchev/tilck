@@ -678,13 +678,15 @@ static bool tty_fb_is_redrawn(void)
 /*
  * Test that the console draws a terminal only when it's on the screen and in
  * text mode: here, a hidden terminal goes to graphics mode and back, and the
- * one on the screen is put in graphics mode twice, and then in text mode. The
+ * one on the screen is put in graphics mode twice, and then in text mode. In
+ * graphics mode, a reset of the terminal (ESC c) does not change that. The
  * hidden one is tty2: the test has to run on another terminal.
  */
 int cmd_tty_gfxmode(int argc, char **argv)
 {
-    bool by_hidden, in_gfx, in_text;
-    int tty, hidden;
+    bool by_hidden, in_gfx, in_text, reset_in_gfx, reset_in_text;
+    struct termios saved;
+    int tty, hidden, rc;
 
     if (!tty_fb_open()) {
         printf("No console on a framebuffer: skipping the test\n");
@@ -695,6 +697,8 @@ int cmd_tty_gfxmode(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(tty >= 0);
     hidden = open("/dev/tty2", O_RDWR | O_NOCTTY);
     DEVSHELL_CMD_ASSERT(hidden >= 0);
+    rc = tcgetattr(tty, &saved);
+    DEVSHELL_CMD_ASSERT(rc == 0);
 
     tty_fb_draw();
     ioctl(hidden, KDSETMODE, KD_GRAPHICS);
@@ -708,14 +712,26 @@ int cmd_tty_gfxmode(int argc, char **argv)
     ioctl(tty, KDSETMODE, KD_TEXT);
     in_text = tty_fb_is_redrawn();
 
+    ioctl(tty, KDSETMODE, KD_GRAPHICS);
+    tty_fb_draw();
+    rc = write(tty, "\033c", 2);
+    DEVSHELL_CMD_ASSERT(rc == 2);
+    reset_in_gfx = tty_fb_is_redrawn();
+    ioctl(tty, KDSETMODE, KD_TEXT);
+    reset_in_text = tty_fb_is_redrawn();
+    tcsetattr(tty, TCSANOW, &saved);
+
     printf("hidden terminal: redrawn: %d, expected: 0\n", by_hidden);
     printf("graphics mode, twice: redrawn: %d, expected: 0\n", in_gfx);
     printf("text mode: redrawn: %d, expected: 1\n", in_text);
+    printf("graphics mode, ESC c: redrawn: %d, expected: 0\n", reset_in_gfx);
+    printf("text mode: redrawn: %d, expected: 1\n", reset_in_text);
 
     close(hidden);
     close(tty);
     close(tty_fb_fd);
     DEVSHELL_CMD_ASSERT(!by_hidden && !in_gfx && in_text);
+    DEVSHELL_CMD_ASSERT(!reset_in_gfx && reset_in_text);
     return 0;
 }
 

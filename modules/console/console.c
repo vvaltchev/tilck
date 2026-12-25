@@ -759,7 +759,6 @@ tty_state_esc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
                 struct tty *t = ctx->t;
                 term_make_action_reset(a);
                 tty_inbuf_reset(t);
-                t->kd_gfx_mode = KD_TEXT;
                 t->curr_color = DEFAULT_COLOR16;
                 reset_console_data(t);
                 tty_reset_termios(t);
