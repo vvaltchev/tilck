@@ -625,6 +625,109 @@ int cmd_tty_kbmode(int argc, char **argv)
     return 0;
 }
 
+static void tty_kbflush_set_raw(int fd)
+{
+    struct termios tio;
+    int rc;
+
+    rc = tcgetattr(fd, &tio);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    tio.c_lflag &= ~(ICANON | ECHO);
+    rc = tcsetattr(fd, TCSANOW, &tio);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * Put something in the input of a terminal in raw mode, without a keyboard: the
+ * console answers to this request (DSR) as if somebody typed the answer.
+ * Returns false if the terminal does not do that, as the serial ones.
+ */
+static bool tty_kbflush_make_input(int fd)
+{
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    int rc;
+
+    rc = write(fd, "\033[5n", 4);
+    DEVSHELL_CMD_ASSERT(rc == 4);
+    return poll(&pfd, 1, 200) == 1;
+}
+
+static bool tty_kbflush_check(const char *what, int fd)
+{
+    char buf[16];
+    const int rc = read(fd, buf, sizeof(buf));
+
+    printf("%s: unread: %d, expected: 0\n", what, MAX(rc, 0));
+    return rc < 0 && errno == EAGAIN;
+}
+
+/*
+ * Test that the input that nobody has read is lost when the keyboard mode of a
+ * terminal changes: the scancodes of the medium raw mode are not characters.
+ * On Tilck, that happens also when the kernel puts in order the terminal of a
+ * killed process: see tty_rawkill. It runs only on a video terminal, as in the
+ * interactive test `tty`: the serial ones have no keyboard.
+ */
+int cmd_tty_kbflush(int argc, char **argv)
+{
+    int fd, pid, rc, saved_mode;
+    struct termios saved;
+    pid_t saved_pgid;
+    bool ok = true;
+
+    signal(SIGTTOU, SIG_IGN);
+    fd = open("/dev/tty", O_RDWR | O_NONBLOCK);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = tcgetattr(fd, &saved);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = ioctl(fd, KDGKBMODE, &saved_mode);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    saved_pgid = tcgetpgrp(fd);
+    DEVSHELL_CMD_ASSERT(saved_pgid > 0);
+
+    rc = tcsetpgrp(fd, getpgid(0));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    tty_kbflush_set_raw(fd);
+
+    if (!tty_kbflush_make_input(fd)) {
+        printf("Not a video terminal: skipping the test\n");
+        goto out;
+    }
+
+    ioctl(fd, KDSKBMODE, K_MEDIUMRAW);
+    ok &= tty_kbflush_check("to medium raw", fd);
+
+    tty_kbflush_make_input(fd);
+    ioctl(fd, KDSKBMODE, saved_mode);
+    ok &= tty_kbflush_check("back from medium raw", fd);
+
+    if (running_on_tilck()) {
+
+        if (!(pid = fork())) {
+            ioctl(fd, KDSKBMODE, K_MEDIUMRAW);
+            tty_kbflush_make_input(fd);
+            raise(SIGKILL);
+        }
+
+        DEVSHELL_CMD_ASSERT(pid > 0);
+        rc = waitpid(pid, NULL, 0);
+        DEVSHELL_CMD_ASSERT(rc == pid);
+
+        tty_kbflush_set_raw(fd); /* the kernel has reset the termios too */
+        ok &= tty_kbflush_check("killed in medium raw", fd);
+    }
+
+out:
+    /* Leave the terminal as it was, before failing */
+    tcsetattr(fd, TCSAFLUSH, &saved);
+    rc = tcsetpgrp(fd, saved_pgid);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(fd);
+    DEVSHELL_CMD_ASSERT(ok);
+    return 0;
+}
+
 /* What a program draws on the screen: a few pixels, in the middle */
 #define TTY_FB_PIXELS                                  0x5a
 

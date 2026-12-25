@@ -60,6 +60,20 @@ void tty_set_raw_mode(struct tty *t)
     enable_preemption();
 }
 
+/*
+ * Set the keyboard mode. The input that nobody has read yet is lost: it comes
+ * from another mode, and scancodes read as characters are just garbage.
+ */
+static void tty_set_kb_mode(struct tty *t, bool mediumraw)
+{
+    disable_preemption(); /* no key comes in between */
+    {
+        t->mediumraw_mode = mediumraw;
+        tty_inbuf_reset(t);
+    }
+    enable_preemption();
+}
+
 void tty_set_medium_raw_mode(struct tty *t, bool enabled)
 {
     disable_preemption();
@@ -69,7 +83,7 @@ void tty_set_medium_raw_mode(struct tty *t, bool enabled)
         else
             tty_reset_termios(t);
 
-        t->mediumraw_mode = enabled;
+        tty_set_kb_mode(t, enabled);
     }
     enable_preemption();
 }
@@ -226,7 +240,7 @@ static int tty_ioctl_KDSKBMODE(struct tty *t, void *argp)
     switch (mode) {
 
         case K_XLATE:
-            t->mediumraw_mode = false;
+            tty_set_kb_mode(t, false);
 
             if (pi->mediumraw_tty == t)
                 pi->mediumraw_tty = NULL;
@@ -234,7 +248,7 @@ static int tty_ioctl_KDSKBMODE(struct tty *t, void *argp)
             break;
 
         case K_MEDIUMRAW:
-            t->mediumraw_mode = true;
+            tty_set_kb_mode(t, true);
             pi->mediumraw_tty = t;
             break;
 
