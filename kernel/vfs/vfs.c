@@ -341,6 +341,9 @@ int vfs_fdatasync(fs_handle h)
 
 /* ----------- path-based functions -------------- */
 
+/* The file system of the entry that a path names: see the code below */
+static struct mnt_fs *vfs_get_entry_fs(struct vfs_path *p);
+
 typedef int (*vfs_func_impl)(struct mnt_fs *,
                              struct vfs_path *,
                              ulong, ulong, ulong);
@@ -550,14 +553,14 @@ vfs_mkdir_impl(struct mnt_fs *fs,
                mode_t mode,
                ulong x, ulong y)
 {
-    if (!fs->fsops->mkdir)
-        return -EPERM;
+    if (p->fs_path.inode)
+        return -EEXIST;
 
     if (!(fs->flags & VFS_FS_RW))
         return -EROFS;
 
-    if (p->fs_path.inode)
-        return -EEXIST;
+    if (!fs->fsops->mkdir)
+        return -EPERM;
 
     return fs->fsops->mkdir(p, mode);
 }
@@ -586,14 +589,14 @@ vfs_rmdir_impl(struct mnt_fs *fs,
         return !len ? -EBUSY : (len == 1 ? -EINVAL : -ENOTEMPTY);
     }
 
-    if (!fs->fsops->rmdir)
-        return -EPERM;
-
-    if (!(fs->flags & VFS_FS_RW))
+    if (!(vfs_get_entry_fs(p)->flags & VFS_FS_RW))
         return -EROFS;
 
     if (!p->fs_path.inode)
         return -ENOENT;
+
+    if (!fs->fsops->rmdir)
+        return -EPERM;
 
     return fs->fsops->rmdir(p);
 }
@@ -614,22 +617,26 @@ vfs_unlink_impl(struct mnt_fs *fs,
                 struct vfs_path *p,
                 ulong u1, ulong u2, ulong u3)
 {
-    if (!fs->fsops->unlink)
-        return -EPERM;
+    /* A path that ends with no name is that of a directory */
+    if (!vfs_last_comp_is_name(p))
+        return -EISDIR;
 
-    if (!(fs->flags & VFS_FS_RW))
+    if (!(vfs_get_entry_fs(p)->flags & VFS_FS_RW))
         return -EROFS;
 
     if (!p->fs_path.inode)
         return -ENOENT;
 
     /*
-     * A path that ends with a slash or with no name is that of a directory, so
-     * unlink() fails, and it does so whatever the permissions of the parent
-     * are: the file system, which checks them, is not asked.
+     * So is one that ends with a slash: unlink() fails, and it does so whatever
+     * the permissions of the parent are. The file system, which checks them, is
+     * not asked.
      */
-    if (vfs_last_comp_has_slash(p) || !vfs_last_comp_is_name(p))
+    if (vfs_last_comp_has_slash(p))
         return p->fs_path.type == VFS_DIR ? -EISDIR : -ENOTDIR;
+
+    if (!fs->fsops->unlink)
+        return -EPERM;
 
     return fs->fsops->unlink(p);
 }
@@ -653,14 +660,14 @@ vfs_truncate_impl(struct mnt_fs *fs,
     int rc;
     struct locked_file *lf = NULL;
 
+    if (!p->fs_path.inode)
+        return -ENOENT;
+
     if (!fs->fsops->truncate)
         return -EROFS;
 
     if (!(fs->flags & VFS_FS_RW))
         return -EROFS;
-
-    if (!p->fs_path.inode)
-        return -ENOENT;
 
     rc = acquire_subsys_flock(fs,
                               p->fs_path.inode,
@@ -694,18 +701,18 @@ static ALWAYS_INLINE int
 vfs_symlink_impl(struct mnt_fs *fs,
                  struct vfs_path *p, const char *target, ulong u1, ulong u2)
 {
-    if (!fs->fsops->symlink)
-        return -EPERM;
-
-    if (!(fs->flags & VFS_FS_RW))
-        return -EROFS;
-
     if (p->fs_path.inode)
         return -EEXIST; /* the linkpath already exists! */
 
     /* A path ending with a slash names a directory: not a symlink to make */
     if (vfs_last_comp_has_slash(p))
         return -ENOENT;
+
+    if (!(fs->flags & VFS_FS_RW))
+        return -EROFS;
+
+    if (!fs->fsops->symlink)
+        return -EPERM;
 
     return fs->fsops->symlink(target, p);
 }
@@ -729,6 +736,9 @@ vfs_readlink_impl(struct mnt_fs *fs,
                   ulong u1,
                   ulong u2)
 {
+    if (!p->fs_path.inode)
+        return -ENOENT;
+
     if (!fs->fsops->readlink) {
         /*
          * If there's no readlink(), symlinks are not supported by the FS, ergo
@@ -736,9 +746,6 @@ vfs_readlink_impl(struct mnt_fs *fs,
          */
         return -EINVAL;
     }
-
-    if (!p->fs_path.inode)
-        return -ENOENT;
 
     return fs->fsops->readlink(p, buf);
 }
@@ -785,14 +792,14 @@ int vfs_chown(const char *path, int owner, int group, bool reslink)
 static ALWAYS_INLINE int
 vfs_chmod_impl(struct mnt_fs *fs, struct vfs_path *p, mode_t mode)
 {
-    if (!fs->fsops->chmod)
-        return -EPERM;
+    if (!p->fs_path.inode)
+        return -ENOENT;
 
     if (!(fs->flags & VFS_FS_RW))
         return -EROFS;
 
-    if (!p->fs_path.inode)
-        return -ENOENT;
+    if (!fs->fsops->chmod)
+        return -EPERM;
 
     return fs->fsops->chmod(fs, p->fs_path.inode, mode);
 }
@@ -814,11 +821,11 @@ vfs_utimens_impl(struct mnt_fs *fs,
                  struct vfs_path *p,
                  const struct k_timespec64 ts[2])
 {
-    if (!fs->fsops->futimens)
-        return -EROFS;
-
     if (!p->fs_path.inode)
         return -ENOENT;
+
+    if (!fs->fsops->futimens)
+        return -EROFS;
 
     return fs->fsops->futimens(fs, p->fs_path.inode, ts);
 }
