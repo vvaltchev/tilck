@@ -146,6 +146,13 @@ struct fs_ops {
     func_readlink readlink;
     func_trunc truncate;
     func_chmod chmod;
+
+    /*
+     * Gives the file of an entry the name of another one, which might exist,
+     * and is then not a name of the same file. The file system checks first
+     * the permissions of the two directories, then the types of the two
+     * entries, with vfs_rename_check_types().
+     */
     func_rename rename;
     func_link link;
     func_futimens futimens;
@@ -244,6 +251,12 @@ ssize_t vfs_pwrite(fs_handle h, void *buf, size_t buf_size, offt off);
 
 int vfs_exlock_noblock(struct mnt_fs *fs, vfs_inode_ptr_t i);
 int vfs_exunlock(struct mnt_fs *fs, vfs_inode_ptr_t i);
+
+/*
+ * The error of a rename() for the types of its two entries, or 0: a new one
+ * that exists must be a directory if and only if the old one is.
+ */
+int vfs_rename_check_types(struct vfs_path *oldp, struct vfs_path *newp);
 
 static inline void vfs_retain_inode(struct mnt_fs *fs, vfs_inode_ptr_t inode)
 {

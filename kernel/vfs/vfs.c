@@ -531,6 +531,12 @@ vfs_rmdir_impl(struct mnt_fs *fs,
                struct vfs_path *p,
                ulong u1, ulong u2, ulong u3)
 {
+    /* As on Linux: the errors for "/", for "." and for ".." */
+    if (!vfs_last_comp_is_name(p)) {
+        const size_t len = vfs_last_comp_len(p);
+        return !len ? -EBUSY : (len == 1 ? -EINVAL : -ENOTEMPTY);
+    }
+
     if (!fs->fsops->rmdir)
         return -EPERM;
 
@@ -568,9 +574,13 @@ vfs_unlink_impl(struct mnt_fs *fs,
     if (!p->fs_path.inode)
         return -ENOENT;
 
-    /* A path ending with a slash names a directory: unlink() fails on both */
-    if (p->fs_path.type != VFS_DIR && vfs_last_comp_has_slash(p))
-        return -ENOTDIR;
+    /*
+     * A path that ends with a slash or with no name is that of a directory, so
+     * unlink() fails, and it does so whatever the permissions of the parent
+     * are: the file system, which checks them, is not asked.
+     */
+    if (vfs_last_comp_has_slash(p) || !vfs_last_comp_is_name(p))
+        return p->fs_path.type == VFS_DIR ? -EISDIR : -ENOTDIR;
 
     return fs->fsops->unlink(p);
 }
@@ -994,20 +1004,22 @@ vfs_get_entry_fs(struct vfs_path *p)
     return host_fs;
 }
 
-/*
- * A path ending with a slash names a directory, and an existing new path must
- * be a directory if and only if the old one is.
- */
+/* With a slash at the end of either path, the old one must be a directory */
 static int
-vfs_rename_check_types(struct vfs_path *oldp, struct vfs_path *newp)
+vfs_rename_check_slashes(struct vfs_path *oldp, struct vfs_path *newp)
 {
-    const bool old_is_dir = oldp->fs_path.type == VFS_DIR;
-    const bool new_is_dir = newp->fs_path.type == VFS_DIR;
-
-    if (!old_is_dir) {
+    if (oldp->fs_path.type != VFS_DIR) {
         if (vfs_last_comp_has_slash(oldp) || vfs_last_comp_has_slash(newp))
             return -ENOTDIR;
     }
+
+    return 0;
+}
+
+int vfs_rename_check_types(struct vfs_path *oldp, struct vfs_path *newp)
+{
+    const bool old_is_dir = oldp->fs_path.type == VFS_DIR;
+    const bool new_is_dir = newp->fs_path.type == VFS_DIR;
 
     if (!newp->fs_path.inode)
         return 0;
@@ -1069,7 +1081,15 @@ vfs_rename_impl(struct mnt_fs *fs,
             return -EINVAL;
     }
 
-    if ((rc = vfs_rename_check_types(oldp, newp)))
+    /* Nor can anything replace a directory that it is in, at any depth */
+    if (newp->fs_path.type == VFS_DIR) {
+        const vfs_inode_ptr_t dir = newp->fs_path.inode;
+
+        if (vfs_is_dir_in_subtree(fs, oldp->fs_path.dir_inode, dir))
+            return -ENOTEMPTY;
+    }
+
+    if ((rc = vfs_rename_check_slashes(oldp, newp)))
         return rc;
 
     /*
@@ -1093,6 +1113,9 @@ vfs_rename_xdev_err(struct vfs_path *oldp, struct vfs_path *newp)
     int rc;
 
     if ((rc = vfs_rename_check_entries(oldp, newp)))
+        return rc;
+
+    if ((rc = vfs_rename_check_slashes(oldp, newp)))
         return rc;
 
     if ((rc = vfs_rename_check_types(oldp, newp)))

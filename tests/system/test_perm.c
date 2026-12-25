@@ -26,6 +26,7 @@
 #define PM_OUT   PM_DIR "/out"     /* a name in a directory of mode 0755 */
 #define PM_IN    PM_DIR "/in"      /* a file there */
 #define PM_IN_D  PM_DIR "/in_d"    /* a directory there */
+#define PM_IN_DF PM_IN_D "/f"      /* a file in that directory */
 
 static bool
 perm_skip(void)
@@ -61,6 +62,10 @@ enum perm1_op {
     T_REN_OLD,          /* rename(path, PM_OUT)                  */
     T_REN_NEW,          /* rename(PM_IN, path)                   */
     T_REN_MOVE,         /* rename(path, PM_IN_D "/new")          */
+    T_REN_NEW_D,        /* rename(PM_IN_D, path)                 */
+    T_REN_ON_F,         /* rename(path, PM_IN_DF)                */
+    T_REN_ON_D,         /* rename(path, PM_IN_D)                 */
+    T_REN_UP,           /* rename(path, PM_D)                    */
 };
 
 static const char *const perm1_op_names[] =
@@ -69,7 +74,8 @@ static const char *const perm1_op_names[] =
     "open(O_CREAT)", "access(F_OK)", "chdir", "readdir", "execve", "chmod",
     "truncate", "utimes", "mkdir", "rmdir", "unlink", "symlink",
     "link(path, out)", "link(in, path)", "rename(path, out)",
-    "rename(in, path)", "rename(path, in_d/new)",
+    "rename(in, path)", "rename(path, in_d/new)", "rename(in_d, path)",
+    "rename(path, in_d/f)", "rename(path, in_d)", "rename(path, D)",
 };
 
 static const mode_t perm1_modes[] =
@@ -162,6 +168,45 @@ static const struct perm1_case perm1_cases[] =
     /* The name of D is not in D, but its parent is, as ".." */
     { T_REN_OLD,   PM_D,             0000,  0       },
     { T_REN_MOVE,  PM_D,             0200,  0       },
+
+    /* Of the types of the entries, only after the permissions of D */
+    { T_UNLINK,    PM_D "/e",        0300,  EISDIR  },
+    { T_RMDIR,     PM_D "/f",        0300,  ENOTDIR },
+    { T_RMDIR,     PM_D "/f/",       0300,  ENOTDIR },
+    { T_RMDIR,     PM_D "/s",        0300,  ENOTDIR },
+    { T_RMDIR,     PM_D "/d",        0300,  ENOTEMPTY },
+    { T_REN_NEW,   PM_D "/e",        0300,  EISDIR  },
+    { T_REN_NEW_D, PM_D "/f",        0300,  ENOTDIR },
+    { T_REN_NEW_D, PM_D "/f/",       0300,  ENOTDIR },
+    { T_REN_NEW_D, PM_D "/d",        0300,  ENOTEMPTY },
+    { T_REN_ON_F,  PM_D "/e",        0300,  ENOTDIR },
+    { T_REN_ON_D,  PM_D "/f",        0300,  EISDIR  },
+    { T_REN_ON_D,  PM_D "/e",        0300,  ENOTEMPTY },
+
+    /* ... but before those of D itself, when it is what moves */
+    { T_REN_ON_F,  PM_D,             0000,  ENOTDIR },
+    { T_REN_ON_D,  PM_D,             0000,  ENOTEMPTY },
+
+    /* What the path alone tells comes before the write permission */
+    { T_UNLINK,    PM_D "/e/",       0100,  EISDIR  },
+    { T_UNLINK,    PM_D "/f/",       0100,  ENOTDIR },
+    { T_UNLINK,    PM_D "/.",        0100,  EISDIR  },
+    { T_UNLINK,    PM_D "/..",       0100,  EISDIR  },
+    { T_RMDIR,     PM_D "/missing",  0100,  ENOENT  },
+    { T_RMDIR,     PM_D "/.",        0100,  EINVAL  },
+    { T_RMDIR,     PM_D "/./",       0100,  EINVAL  },
+    { T_RMDIR,     PM_D "/..",       0100,  ENOTEMPTY },
+    { T_RMDIR,     PM_D "/e/.",      0100,  EINVAL  },
+    { T_RMDIR,     PM_D "/e/./",     0100,  EINVAL  },
+    { T_RMDIR,     PM_D "/e/..",     0100,  ENOTEMPTY },
+    { T_REN_OLD,   PM_D "/f/",       0100,  ENOTDIR },
+    { T_REN_NEW,   PM_D "/new/",     0100,  ENOTDIR },
+    { T_REN_NEW,   PM_D "/e/",       0100,  ENOTDIR },
+    { T_REN_UP,    PM_D "/missing",  0100,  ENOENT  },
+    { T_REN_UP,    PM_D "/f",        0100,  ENOTEMPTY },
+    { T_REN_UP,    PM_D "/f/",       0100,  ENOTEMPTY },
+    { T_REN_UP,    PM_D "/e",        0100,  ENOTEMPTY },
+    { T_REN_UP,    PM_D "/d/x",      0100,  ENOTEMPTY },
 };
 
 static void
@@ -214,6 +259,7 @@ perm1_setup(void)
     perm_make_dir(PM_D "/e");
     perm_make_dir(PM_IN_D);
     perm_make_file(PM_IN);
+    perm_make_file(PM_IN_DF);
     perm_make_file(PM_D "/f");
     perm_make_file(PM_D "/d/x");
     perm_make_symlink("f",   PM_D "/s");
@@ -228,7 +274,7 @@ perm1_teardown(void)
     static const char *const paths[] = {
         PM_D "/d/x", PM_D "/d/new", PM_D "/d", PM_D "/e", PM_D "/f",
         PM_D "/s", PM_D "/new", PM_D, PM_OUT, PM_DIR "/tof", PM_DIR "/tod",
-        PM_IN, PM_IN_D,
+        PM_IN, PM_IN_DF, PM_IN_D,
     };
 
     int rc;
@@ -390,6 +436,22 @@ perm1_call(enum perm1_op op, const char *path, int fd)
 
         case T_REN_MOVE:
             rc = rename(path, PM_IN_D "/new");
+            break;
+
+        case T_REN_NEW_D:
+            rc = rename(PM_IN_D, path);
+            break;
+
+        case T_REN_ON_F:
+            rc = rename(path, PM_IN_DF);
+            break;
+
+        case T_REN_ON_D:
+            rc = rename(path, PM_IN_D);
+            break;
+
+        case T_REN_UP:
+            rc = rename(path, PM_D);
             break;
     }
 

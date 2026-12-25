@@ -21,11 +21,11 @@ static int ramfs_unlink(struct vfs_path *p)
 
     ASSERT(rwlock_wp_holding_exlock(&d->rwlock));
 
-    if (i->type == VFS_DIR)
-        return -EISDIR;
-
     if (!ramfs_can_change_dir(idir))
         return -EACCES;
+
+    if (i->type == VFS_DIR)
+        return -EISDIR;
 
     /*
      * The only case when `rp->e` is NULL is when path == "/", but we have just
@@ -264,6 +264,9 @@ ramfs_rename(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
 
     if (!ramfs_can_change_dir(newp->dir_inode))
         return -EACCES;
+
+    if ((rc = vfs_rename_check_types(voldp, vnewp)))
+        return rc;
 
     /* A directory that gets a new parent changes too: its ".." entry does */
     if (oldp->type == VFS_DIR && new_parent)
