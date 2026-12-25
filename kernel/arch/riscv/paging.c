@@ -1247,6 +1247,18 @@ void init_hi_vmem_heap(void)
     }
 }
 
+/*
+ * Used only in panic, when one of the C functions that _start calls while the
+ * paging is still off has panicked. It does what _start would have done after
+ * them. The kernel's physical addresses are mapped as well, so the caller goes
+ * on as if nothing happened. See start.S.
+ */
+void failsafe_enable_paging(void)
+{
+    init_early_mapping();
+    __set_curr_pdir((ulong)page_size_buf); /* paging is off: it's a paddr */
+}
+
 void *failsafe_map_framebuffer(ulong paddr, ulong size)
 {
     /* The framebuffer can start anywhere in its first big page */

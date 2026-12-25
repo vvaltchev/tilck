@@ -21,6 +21,7 @@ extern struct kmalloc_heap *hi_vmem_heap;
 
 void init_hi_vmem_heap(void);
 void *failsafe_map_framebuffer(ulong paddr, ulong size);
+void failsafe_enable_paging(void);
 int virtual_read_unsafe(pdir_t *pdir, void *extern_va, void *dest, size_t len);
 int virtual_write_unsafe(pdir_t *pdir, void *extern_va, void *src, size_t len);
 

@@ -19,6 +19,8 @@
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/system_mmap.h>
 
+#include "paging_generic.h"
+
 volatile bool __in_panic;
 volatile bool __in_double_fault;
 volatile bool __in_kernel_shutdown;
@@ -119,6 +121,19 @@ NORETURN void panic(const char *fmt, ...)
     ulong rc;
     va_list args;
     struct task *curr;
+
+    if (!(csr_read(CSR_SATP) & SATP_MODE)) {
+
+        /*
+         * The paging is still off: we have been called by one of the C
+         * functions that _start calls to prepare it. All the pointers in the
+         * kernel's data are virtual addresses, so not even printk() works, and
+         * there are no terminals: it's the constructors that register them.
+         * This goes first, as they expect the preemption to be disabled.
+         */
+        failsafe_enable_paging();
+        call_kernel_global_ctors();
+    }
 
     if (!kopt_panic_kb) {
 
