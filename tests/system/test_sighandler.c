@@ -345,6 +345,73 @@ static void sigh_count_handler(int sig)
     sigh_count++;
 }
 
+/*
+ * Test that the system calls that set the mask, or the action of a signal, can
+ * take the new value and return the old one in the same buffer.
+ */
+int cmd_sig_same_buf(int argc, char **argv)
+{
+    /* The set that is passed has SIGHUP and SIGTERM */
+    static const struct {
+
+        int how;
+        unsigned before;
+        unsigned after;
+
+    } cases[] = {
+
+        {
+            SIG_SETMASK,
+            SIG_BIT(SIGINT),
+            SIG_BIT(SIGHUP) | SIG_BIT(SIGTERM),
+        },
+
+        {
+            SIG_BLOCK,
+            SIG_BIT(SIGINT),
+            SIG_BIT(SIGINT) | SIG_BIT(SIGHUP) | SIG_BIT(SIGTERM),
+        },
+
+        {
+            SIG_UNBLOCK,
+            SIG_BIT(SIGINT) | SIG_BIT(SIGTERM),
+            SIG_BIT(SIGINT),
+        },
+    };
+
+    const ulong handler = (ulong)&sigh_count_handler;
+    ulong act[16] = { handler }; /* as the kernel has it: the rest is 0 */
+    sigset_t set;
+    int rc;
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        sigh_set_mask(cases[i].before);
+        sigemptyset(&set);
+        sigaddset(&set, SIGHUP);
+        sigaddset(&set, SIGTERM);
+
+        rc = syscall(SYS_rt_sigprocmask, cases[i].how, &set, &set, _NSIG / 8);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        sigh_check_mask("The same buffer", cases[i].after);
+
+        for (int sig = 1; sig < 32; sig++) {
+            const bool was_blocked = !!(cases[i].before & SIG_BIT(sig));
+            DEVSHELL_CMD_ASSERT(sigismember(&set, sig) == was_blocked);
+        }
+    }
+
+    signal(SIGUSR1, SIG_IGN);
+    rc = syscall(SYS_rt_sigaction, SIGUSR1, act, act, _NSIG / 8);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(act[0] == (ulong)SIG_IGN);
+
+    rc = syscall(SYS_rt_sigaction, SIGUSR1, NULL, act, _NSIG / 8);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(act[0] == handler);
+    return 0;
+}
+
 static jmp_buf sigh_jump_buf1;
 static sigjmp_buf sigh_jump_buf2;
 static void *volatile sigh_jump_frame;

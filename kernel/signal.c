@@ -752,34 +752,12 @@ sys_rt_sigprocmask(int how,
 {
     int rc;
     struct task *ti = get_curr_task();
+    ulong mask[K_SIGACTION_MASK_WORDS];
 
     ASSERT(!is_preemption_enabled()); /* Thanks to SYSFL_NO_PREEMPT */
 
-    if (user_oldset) {
-
-        rc = copy_to_user(user_oldset, ti->sa_mask, sigsetsize);
-
-        if (rc)
-            return rc;
-
-        if (sigsetsize > sizeof(ti->sa_mask)) {
-
-            const size_t diff = sigsetsize - sizeof(ti->sa_mask);
-
-            rc = copy_to_user(
-                (char *)user_oldset + sizeof(ti->sa_mask),
-                zero_page,
-                diff
-            );
-
-            if (rc)
-                return rc;
-        }
-    }
-
+    /* First of all, read the new set: the old one can go in the same buffer */
     if (user_set) {
-
-        ulong mask[K_SIGACTION_MASK_WORDS];
 
         if (copy_from_user(mask, user_set, sizeof(mask)))
             return -EFAULT;
@@ -803,9 +781,32 @@ sys_rt_sigprocmask(int how,
                     return -EINVAL;
             }
         }
-
-        set_sig_mask(ti, mask);
     }
+
+    if (user_oldset) {
+
+        rc = copy_to_user(user_oldset, ti->sa_mask, sigsetsize);
+
+        if (rc)
+            return rc;
+
+        if (sigsetsize > sizeof(ti->sa_mask)) {
+
+            const size_t diff = sigsetsize - sizeof(ti->sa_mask);
+
+            rc = copy_to_user(
+                (char *)user_oldset + sizeof(ti->sa_mask),
+                zero_page,
+                diff
+            );
+
+            if (rc)
+                return rc;
+        }
+    }
+
+    if (user_set)
+        set_sig_mask(ti, mask);
 
     return 0;
 }
