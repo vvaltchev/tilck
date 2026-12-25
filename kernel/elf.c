@@ -344,13 +344,8 @@ open_elf_file(const char *filepath, fs_handle *elf_file_ref)
     }
 
     if ((statbuf.st_mode & S_IFREG) != S_IFREG) {
-
         vfs_close(h);
-
-        if ((statbuf.st_mode & S_IFDIR) == S_IFDIR)
-            return -EISDIR;   /* Cannot execute a directory! */
-
-        return -EACCES;      /* Not a regular file */
+        return -EACCES;      /* Not a regular file: a directory, a device */
     }
 
     if ((statbuf.st_mode & S_IXUSR) != S_IXUSR) {

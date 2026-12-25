@@ -386,3 +386,36 @@ int cmd_execve2(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
+
+/* What is not a regular file cannot be executed, whatever its mode is */
+int cmd_execve3(int argc, char **argv)
+{
+    static const char dir[] = EX_DIR "/d";
+    static const char script[] = EX_DIR "/script";
+    static const char *const paths[] = {
+        "/", "/dev", "/dev/null", EX_DIR, EX_DIR "/", EX_DIR "/.", dir, script,
+    };
+
+    char *child_argv[] = { "program", NULL };
+    int rc, failures = 0;
+
+    rc = mkdir(EX_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = mkdir(dir, 0644);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    execve1_make_file(script, "#!" EX_DIR "\n");  /* run by a directory */
+
+    for (int i = 0; i < ARRAY_SIZE(paths); i++) {
+        rc = execve1_run(paths[i], child_argv, 0);
+        printf("%s: %d, expected: %d\n", paths[i], rc, -EACCES);
+        failures += rc != -EACCES;
+    }
+
+    rc = unlink(script);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(dir);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(EX_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return failures != 0;
+}
