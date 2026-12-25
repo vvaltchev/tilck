@@ -67,11 +67,26 @@ void setup_uefi_runtime_services(void)
 
         get_mem_region(i, &ma);
 
-        if (ma.type == TILCK_BOOT_EFI_RUNTIME_RO ||
-            ma.type == TILCK_BOOT_EFI_RUNTIME_RW)
+        if (ma.type != TILCK_BOOT_EFI_RUNTIME_RO &&
+            ma.type != TILCK_BOOT_EFI_RUNTIME_RW)
         {
-            num_entries++;
+            continue;
         }
+
+        if (ma.addr + ma.len > LINEAR_MAPPING_SIZE) {
+
+            /*
+             * The firmware gets the addresses that its regions have in the
+             * linear mapping, and it must get all of them. Therefore, don't use
+             * its runtime services at all: hw_read_clock() keeps reading the
+             * CMOS, as it does with a 64-bit firmware.
+             */
+            printk("UEFI: no runtime services: "
+                   "a region is out of the linear mapping\n");
+            return;
+        }
+
+        num_entries++;
     }
 
     /*
@@ -98,11 +113,7 @@ void setup_uefi_runtime_services(void)
         }
 
         const ulong pbegin = (ulong)ma.addr;
-        const ulong pend = MIN(
-            (ulong)(ma.addr + ma.len),
-            (ulong)LINEAR_MAPPING_SIZE
-        );
-        const size_t page_count = (pend - pbegin) >> PAGE_SHIFT;
+        const size_t page_count = (size_t)(ma.len >> PAGE_SHIFT);
         const bool rw = (ma.type == TILCK_BOOT_EFI_RUNTIME_RW);
 
         const size_t count =
@@ -180,11 +191,7 @@ void setup_uefi_runtime_services(void)
         }
 
         const ulong pbegin = (ulong)ma.addr;
-        const ulong pend = MIN(
-            (ulong)(ma.addr + ma.len),
-            (ulong)LINEAR_MAPPING_SIZE
-        );
-        const size_t page_count = (pend - pbegin) >> PAGE_SHIFT;
+        const size_t page_count = (size_t)(ma.len >> PAGE_SHIFT);
         unmap_pages(tmp_pdir,
                     TO_PTR(pbegin),
                     page_count,
