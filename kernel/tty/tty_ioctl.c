@@ -278,67 +278,27 @@ static int tty_ioctl_KDGKBTYPE(struct tty *t, void *argp)
     return 0;
 }
 
-static int tty_ioctl_TIOCNOTTY(struct tty *t, void *argp)
-{
-    struct process *pi = get_curr_proc();
-
-    if (pi->proc_tty != t)
-        return -EPERM; /* that's not our controlling terminal */
-
-    if (pi->sid == pi->pid) {
-
-        /*
-         * The session leader gives up his controlling terminal.
-         *
-         * TODO: send SIGHUP to all the processes in the foreground process
-         * group and make all the processes in the current session to lose their
-         * controlling terminal.
-         */
-    }
-
-    pi->proc_tty = NULL;
-    return 0;
-}
-
-static int tty_ioctl_TIOCSCTTY(struct tty *t, void *argp)
-{
-    struct process *pi = get_curr_proc();
-
-    if (pi->proc_tty) {
-
-        /*
-         * The current process has already a controlling terminal.
-         *
-         * On Linux, if the caller process has the CAP_SYS_ADMIN capability and
-         * arg equals 1, the terminal is stolen, and all processes that had it
-         * as controlling terminal lose it.
-         *
-         * On Tilck, at least for the moment, that won't be supported.
-         */
-
-        return -EPERM;
-    }
-
-    if (pi->sid != pi->pid)
-        return -EPERM; /* not a session leader */
-
-    disable_preemption();
-    {
-        /* The caller can use the terminal right away: it's in the foreground */
-        pi->proc_tty = t;
-        t->fg_pgid = pi->pgid;
-    }
-    enable_preemption();
-    return 0;
-}
-
 /*
  * A process can get and set the foreground process group only of its own
- * controlling terminal.
+ * controlling terminal. The same is true for the requests about its session.
  */
 static bool tty_is_curr_proc_ctty(struct tty *t)
 {
     return get_curr_proc()->proc_tty == t;
+}
+
+static int tty_ioctl_TIOCNOTTY(struct tty *t)
+{
+    if (!tty_is_curr_proc_ctty(t))
+        return -EPERM; /* that's not our controlling terminal */
+
+    /*
+     * TODO: if it's the session leader, send SIGHUP to all the processes in the
+     * foreground process group and make all the processes in the current
+     * session to lose their controlling terminal.
+     */
+    get_curr_proc()->proc_tty = NULL;
+    return 0;
 }
 
 /* get foreground process group */
@@ -466,10 +426,11 @@ tty_ioctl_int(struct tty *t, struct devfs_handle *h, ulong request, void *argp)
             return tty_ioctl_KDGKBTYPE(t, argp);
 
         case TIOCSCTTY:
-            return tty_ioctl_TIOCSCTTY(t, argp);
+            /* As on Linux, only the value 1 means: also if it's not free */
+            return tty_take(t, (ulong)argp == 1);
 
         case TIOCNOTTY:
-            return tty_ioctl_TIOCNOTTY(t, argp);
+            return tty_ioctl_TIOCNOTTY(t);
 
         case TIOCGPGRP:
             return tty_ioctl_TIOCGPGRP(t, argp);

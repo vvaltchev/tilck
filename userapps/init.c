@@ -421,11 +421,13 @@ static void wait_for_children(int timeout_ms)
 
 /*
  * Each shell is the leader of a session of its own, with `tty` as controlling
- * terminal and its group in the foreground. That's true for the first terminal
- * as well, even if init itself has it already: a program can take the
- * foreground and end without giving it back. The shell there is left in the
- * background, so its read fails and it exits. The next one, that init runs on
- * the same terminal, has to take the foreground again.
+ * terminal and its group in the foreground. The first terminal belongs to init
+ * until the first shell takes it from there: that's what the argument 1 of
+ * TIOCSCTTY is for. The next shells find their terminal free.
+ *
+ * A program can take the foreground and end without giving it back. The shell
+ * is left in the background, so its read fails and it exits. The next one, that
+ * init runs on the same terminal, has to be in the foreground again.
  */
 static void setup_console_for_shell(int tty)
 {
@@ -435,7 +437,7 @@ static void setup_console_for_shell(int tty)
 
     setsid();                 /* Reset the controlling terminal */
     open_std_handles(tty);    /* Open /dev/ttyN as stdin, stdout and stderr */
-    ioctl(0, TIOCSCTTY, 0);   /* Make ttyN to be the controlling terminal */
+    ioctl(0, TIOCSCTTY, 1);   /* Make ttyN to be the controlling terminal */
     tcsetpgrp(0, getpgid(0)); /* Make this pgid the foreground process group */
 }
 
