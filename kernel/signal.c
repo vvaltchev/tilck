@@ -784,7 +784,7 @@ sys_rt_sigaction(int signum,
     if (signum == SIGKILL || signum == SIGSTOP)
         return -EINVAL;
 
-    if (sigsetsize < sizeof(oldact.sa_mask))
+    if (sigsetsize != sizeof(oldact.sa_mask))
         return -EINVAL;
 
     disable_preemption();
@@ -813,19 +813,8 @@ sys_rt_sigaction(int signum,
     }
     enable_preemption();
 
-    if (!rc && user_oldact != NULL) {
-
+    if (!rc && user_oldact != NULL)
         rc = copy_to_user(user_oldact, &oldact, sizeof(oldact));
-
-        if (!rc && sigsetsize > sizeof(oldact.sa_mask)) {
-
-            ulong diff = sigsetsize - sizeof(oldact.sa_mask);
-
-            rc = copy_to_user(
-                (char *)user_oldact + sizeof(oldact), zero_page, diff
-            );
-        }
-    }
 
     return rc;
 }
@@ -841,6 +830,9 @@ sys_rt_sigprocmask(int how,
     ulong mask[K_SIGACTION_MASK_WORDS];
 
     ASSERT(!is_preemption_enabled()); /* Thanks to SYSFL_NO_PREEMPT */
+
+    if (sigsetsize != sizeof(mask))
+        return -EINVAL;
 
     /* First of all, read the new set: the old one can go in the same buffer */
     if (user_set) {
@@ -871,24 +863,10 @@ sys_rt_sigprocmask(int how,
 
     if (user_oldset) {
 
-        rc = copy_to_user(user_oldset, ti->sa_mask, sigsetsize);
+        rc = copy_to_user(user_oldset, ti->sa_mask, sizeof(ti->sa_mask));
 
         if (rc)
             return rc;
-
-        if (sigsetsize > sizeof(ti->sa_mask)) {
-
-            const size_t diff = sigsetsize - sizeof(ti->sa_mask);
-
-            rc = copy_to_user(
-                (char *)user_oldset + sizeof(ti->sa_mask),
-                zero_page,
-                diff
-            );
-
-            if (rc)
-                return rc;
-        }
     }
 
     if (user_set)
@@ -900,34 +878,15 @@ sys_rt_sigprocmask(int how,
 int
 sys_rt_sigpending(sigset_t *u_set, size_t sigsetsize)
 {
-    int rc;
     struct task *ti = get_curr_task();
 
     ASSERT(!is_preemption_enabled()); /* Thanks to SYSFL_NO_PREEMPT */
 
-    if (!u_set)
-        return 0;
+    /* As on Linux, a smaller size is fine only here: it gets a part of it */
+    if (sigsetsize > sizeof(ti->sa_pending))
+        return -EINVAL;
 
-    rc = copy_to_user(u_set, ti->sa_pending, sigsetsize);
-
-    if (rc)
-        return rc;
-
-    if (sigsetsize > sizeof(ti->sa_pending)) {
-
-        const size_t diff = sigsetsize - sizeof(ti->sa_pending);
-
-        rc = copy_to_user(
-            (char *)u_set + sizeof(ti->sa_pending),
-            zero_page,
-            diff
-        );
-
-        if (rc)
-            return rc;
-    }
-
-    return 0;
+    return copy_to_user(u_set, ti->sa_pending, sigsetsize);
 }
 
 int sys_rt_sigsuspend(sigset_t *u_mask, size_t sigsetsize)
@@ -937,7 +896,7 @@ int sys_rt_sigsuspend(sigset_t *u_mask, size_t sigsetsize)
 
     ASSERT(!is_preemption_enabled()); /* Thanks to SYSFL_NO_PREEMPT */
 
-    if (sigsetsize < sizeof(mask))
+    if (sigsetsize != sizeof(mask))
         return -EINVAL;
 
     if (copy_from_user(mask, u_mask, sizeof(mask)))

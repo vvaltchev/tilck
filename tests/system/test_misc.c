@@ -81,7 +81,10 @@ int cmd_bad_read(int argc, char **argv)
 int cmd_bad_range(int argc, char **argv)
 {
     static const ulong offsets[] = { 1 * MB, 16 * MB, 100 * MB, 127 * MB };
+    const int fd = open("/dev/zero", O_RDONLY);
     long rc;
+
+    DEVSHELL_CMD_ASSERT(fd >= 0);
 
     for (int i = 0; i < ARRAY_SIZE(offsets); i++) {
 
@@ -89,6 +92,11 @@ int cmd_bad_range(int argc, char **argv)
         const ulong len = 16 - addr;
 
         printf("The kernel writes %#lx bytes at %#lx\n", len, addr);
+
+        rc = syscall(SYS_read, fd, addr, len);
+        printf("read(): %ld, errno: %d\n", rc, errno);
+        DEVSHELL_CMD_ASSERT(rc == -1);
+        DEVSHELL_CMD_ASSERT(errno == EFAULT);
 
         rc = syscall(SYS_rt_sigprocmask, 0, NULL, addr, len);
         printf("rt_sigprocmask(): %ld, errno: %d\n", rc, errno);
@@ -101,6 +109,7 @@ int cmd_bad_range(int argc, char **argv)
         DEVSHELL_CMD_ASSERT(errno == EFAULT || errno == EINVAL);
     }
 
+    close(fd);
     return 0;
 }
 

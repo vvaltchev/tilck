@@ -408,6 +408,93 @@ int cmd_sig_same_buf(int argc, char **argv)
     return 0;
 }
 
+/*
+ * What the four system calls that take a set of signals do with its size, for a
+ * good pointer: 0 or the errno. The set of the kernel has 8 bytes.
+ */
+static const struct {
+
+    long size;
+    int other_calls;          /* sigprocmask, sigaction, sigsuspend */
+    int sigpending;
+
+} sig_set_sizes[] = {
+
+    { 0,          EINVAL, 0      },
+    { 1,          EINVAL, 0      },
+    { 4,          EINVAL, 0      },
+    { 7,          EINVAL, 0      },
+    { 8,          0,      0      },
+    { 9,          EINVAL, EINVAL },
+    { 16,         EINVAL, EINVAL },
+    { 4096,       EINVAL, EINVAL },
+    { 128 * 1024, EINVAL, EINVAL },
+    { -1,         EINVAL, EINVAL },
+};
+
+/* Checks the result, and that the kernel has written `n` bytes at most */
+static void
+sig_set_size_check(const char *name, long size, int rc, int err, u8 *buf, int n)
+{
+    const int res = rc ? errno : 0;
+
+    if (res != err)
+        printf("%s, size %ld: %d, expected: %d\n", name, size, res, err);
+
+    DEVSHELL_CMD_ASSERT(res == err);
+
+    for (int i = err ? 0 : n; i < 256 * 1024; i++) {
+
+        if (buf[i] != 0xaa)
+            printf("%s, size %ld: byte %d changed\n", name, size, i);
+
+        DEVSHELL_CMD_ASSERT(buf[i] == 0xaa);
+    }
+
+    memset(buf, 0xaa, 256);
+}
+
+/* Test that the kernel does not write more than a set of signals */
+int cmd_sig_set_size(int argc, char **argv)
+{
+    static ulong set[64];     /* no signals */
+    static ulong act[64];     /* SIG_DFL */
+    static u8 buf[256 * 1024];
+    long size;
+    int rc, err;
+
+    memset(buf, 0xaa, sizeof(buf));
+
+    for (int i = 0; i < ARRAY_SIZE(sig_set_sizes); i++) {
+
+        size = sig_set_sizes[i].size;
+        err = sig_set_sizes[i].other_calls;
+
+        rc = syscall(SYS_rt_sigprocmask, SIG_SETMASK, set, NULL, size);
+        sig_set_size_check("sigprocmask, set", size, rc, err, buf, 0);
+        rc = syscall(SYS_rt_sigprocmask, 0, NULL, buf, size);
+        sig_set_size_check("sigprocmask, old set", size, rc, err, buf, 8);
+
+        rc = syscall(SYS_rt_sigaction, SIGUSR1, act, NULL, size);
+        sig_set_size_check("sigaction", size, rc, err, buf, 0);
+        rc = syscall(SYS_rt_sigaction, SIGUSR1, NULL, buf, size);
+        sig_set_size_check("sigaction, old action", size, rc, err, buf, 64);
+
+        /* The size comes first */
+        rc = syscall(SYS_rt_sigsuspend, (void *)8, size);
+        err = err ? err : EFAULT;
+        sig_set_size_check("sigsuspend, bad set", size, rc, err, buf, 0);
+
+        rc = syscall(SYS_rt_sigpending, buf, size);
+        err = sig_set_sizes[i].sigpending;
+        sig_set_size_check("sigpending", size, rc, err, buf, (int)size);
+    }
+
+    rc = syscall(SYS_rt_sigpending, NULL, 8);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EFAULT);
+    return 0;
+}
+
 #if defined(__i386__) || defined(__x86_64__)
 
 #define X86_FLAG_DF     0x400
