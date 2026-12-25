@@ -281,6 +281,80 @@ int cmd_cloexec(int argc, char **argv)
     return WEXITSTATUS(wstatus);
 }
 
+/*
+ * The flags of two handles that the parent opened, the second one with
+ * O_CLOEXEC: they must be 0 and `exp`, or -1 for a handle that is not open.
+ */
+static int cloexec2_check(const char *who, int kept, int marked, int exp)
+{
+    const int kept_flags = fcntl(kept, F_GETFD);
+    const int marked_flags = fcntl(marked, F_GETFD);
+
+    printf("  %s: %d and %d, expected: 0 and %d\n",
+           who, kept_flags, marked_flags, exp);
+
+    return kept_flags != 0 || marked_flags != exp;
+}
+
+static int cloexec2_run_child(bool use_vfork)
+{
+    char kept_str[16], marked_str[16];
+    char *argv[] = {
+        "devshell", "-c", "cloexec2", kept_str, marked_str, "0", NULL
+    };
+
+    int kept, marked, pid, rc, wstatus;
+    int failures = 0;
+
+    kept = open("/dev/null", O_RDONLY);
+    marked = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    DEVSHELL_CMD_ASSERT(kept > 0 && marked > 0);
+    sprintf(kept_str, "%d", kept);
+    sprintf(marked_str, "%d", marked);
+
+    printf("%s\n", use_vfork ? "vfork()" : "fork()");
+    pid = use_vfork ? vfork() : fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        if (cloexec2_check("child", kept, marked, FD_CLOEXEC))
+            argv[5] = "1";
+
+        execve(get_devshell_path(), argv, shell_env);
+        _exit(100);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    failures += !WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0;
+    failures += cloexec2_check("parent", kept, marked, FD_CLOEXEC);
+
+    close(kept);
+    close(marked);
+    return failures;
+}
+
+/*
+ * The child of a fork() or of a vfork() has the handles of its parent with
+ * their FD_CLOEXEC flag: an execve() in the child closes the ones that have it.
+ */
+int cmd_cloexec2(int argc, char **argv)
+{
+    int failures = 0;
+
+    if (argc == 3) {
+
+        /* After the execve(): argv[2] says if the child's check failed */
+        failures += cloexec2_check("execve", atoi(argv[0]), atoi(argv[1]), -1);
+        return failures || atoi(argv[2]);
+    }
+
+    failures += cloexec2_run_child(false);
+    failures += cloexec2_run_child(true);
+    return failures != 0;
+}
+
 /* Test scripts testing EXTRA components running on Tilck */
 
 static const char *extra_test_scripts[] = {
