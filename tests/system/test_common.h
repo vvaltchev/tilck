@@ -11,6 +11,16 @@ void not_on_tilck_message(void);
 bool kernel_zeros_damaged(void);
 void kernel_zeros_restore(void);
 
+/* Masks of signals: a bit for each of the signals from 1 to 31 */
+#define SIG_BIT(sig)                 (1u << (sig))
+#define ALL_BLOCKED                                            \
+    (~(1u | SIG_BIT(SIGKILL) | SIG_BIT(SIGSTOP)))
+
+void sigh_install(int sig, void (*handler)(int));
+unsigned sigh_get_mask(void);
+void sigh_set_mask(unsigned mask);
+void sigh_check_mask(const char *when, unsigned expected);
+
 int test_sig(void (*child_func)(void *),
              void *arg,
              int ex_sig,

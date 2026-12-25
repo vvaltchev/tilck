@@ -26,7 +26,7 @@ enum task_state {
     /*
      * STOPPED is a real scheduler state: the task is not in the
      * runnable tree and won't be picked until SIGCONT brings it
-     * back to RUNNABLE. See action_stop()/action_continue() in
+     * back to RUNNABLE. See stop_task_by_signal() in
      * kernel/signal.c. A task becomes STOPPED only where it owns no
      * lock of the kernel: see `stop_pending` below.
      */

@@ -132,17 +132,6 @@ execve_final_steps(struct task *ti,
     pi->initial_brk = brk;
     ti->timer_ready = false;
 
-    /*
-     * From sigpending(2):
-     *    A child created via fork(2) initially has an empty pending signal
-     *    set; the pending signal set is preserved across an execve(2).
-     *
-     * From sigsuspend(2):
-     *    A child created via fork(2) inherits a copy of its parent's
-     *    signal mask; the signal mask is preserved across execve(2).
-     */
-    reset_all_custom_signal_handlers(ti);
-
     if (pi->debug_cmdline)
         save_cmdline(pi, argv);
 
@@ -372,9 +361,27 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
 
     disable_preemption();
     {
-        if (UNLIKELY(ti->stop_pending))
-            stop_curr_task(); /* we don't return through process_signals() */
+        /*
+         * From sigpending(2):
+         *    A child created via fork(2) initially has an empty pending signal
+         *    set; the pending signal set is preserved across an execve(2).
+         *
+         * From sigsuspend(2):
+         *    A child created via fork(2) inherits a copy of its parent's
+         *    signal mask; the signal mask is preserved across execve(2).
+         */
+        reset_all_custom_signal_handlers(ti);
 
+        /*
+         * The way back to user mode is a task switch here, and the task cannot
+         * stop there: it has to do that now. It has to look at the pending
+         * signals too: the ones that had a handler until now can be ignored,
+         * or stop it.
+         */
+        if (UNLIKELY(ti->stop_pending))
+            stop_curr_task();
+
+        take_ignored_and_stop_signals(ti);
         execve_final_steps(ti, pinfo.brk, argv, &user_regs);
         execve_do_task_switch(ctx, ti); /* this might NOT return */
     }

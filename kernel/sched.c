@@ -721,7 +721,7 @@ static void task_add_to_state_list(struct task *ti)
              * purpose — that's the whole point of having STOPPED be a
              * real state rather than a flag overlaid on RUNNABLE. They
              * become reachable again only via task_change_state(...,
-             * RUNNABLE) when SIGCONT arrives (see action_continue() in
+             * RUNNABLE) when SIGCONT arrives (see task_continue() and
              * kernel/signal.c).
              */
             break;

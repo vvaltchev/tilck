@@ -238,7 +238,7 @@ int cmd_sigframe2(int argc, char **argv)
 }
 
 /* Installs a handler with all the signals in its sa_mask */
-static void sigh_install(int sig, void (*handler)(int))
+void sigh_install(int sig, void (*handler)(int))
 {
     struct sigaction act = { .sa_handler = handler };
     int rc;
@@ -249,7 +249,7 @@ static void sigh_install(int sig, void (*handler)(int))
 }
 
 /* The current mask: a bit for each of the signals from 1 to 31 */
-static unsigned sigh_get_mask(void)
+unsigned sigh_get_mask(void)
 {
     unsigned mask = 0;
     sigset_t set;
@@ -264,7 +264,7 @@ static unsigned sigh_get_mask(void)
     return mask;
 }
 
-static void sigh_set_mask(unsigned mask)
+void sigh_set_mask(unsigned mask)
 {
     sigset_t set;
     int rc;
@@ -280,11 +280,7 @@ static void sigh_set_mask(unsigned mask)
     DEVSHELL_CMD_ASSERT(rc == 0);
 }
 
-#define SIG_BIT(sig)                 (1u << (sig))
-#define ALL_BLOCKED                                            \
-    (~(1u | SIG_BIT(SIGKILL) | SIG_BIT(SIGSTOP)))
-
-static void sigh_check_mask(const char *when, unsigned expected)
+void sigh_check_mask(const char *when, unsigned expected)
 {
     const unsigned mask = sigh_get_mask();
 

@@ -16,7 +16,51 @@
 
 #include <tilck/mods/tracing.h>
 
-typedef void (*action_type)(struct task *, int signum, int fl);
+/* What a signal does to a process: see get_sig_action() */
+enum sig_action {
+    sig_action_terminate = 0,          /* the default, where nothing is said */
+    sig_action_ignore,
+    sig_action_stop,
+    sig_action_continue,
+    sig_action_handler,
+};
+
+static const enum sig_action default_sig_actions[_NSIG] =
+{
+    [SIGHUP] = sig_action_terminate,
+    [SIGINT] = sig_action_terminate,
+    [SIGQUIT] = sig_action_terminate,
+    [SIGILL] = sig_action_terminate,
+    [SIGABRT] = sig_action_terminate,
+    [SIGFPE] = sig_action_terminate,
+    [SIGKILL] = sig_action_terminate,
+    [SIGSEGV] = sig_action_terminate,
+    [SIGPIPE] = sig_action_terminate,
+    [SIGALRM] = sig_action_terminate,
+    [SIGTERM] = sig_action_terminate,
+    [SIGUSR1] = sig_action_terminate,
+    [SIGUSR2] = sig_action_terminate,
+
+    [SIGCHLD] = sig_action_ignore,
+    [SIGCONT] = sig_action_continue,
+    [SIGSTOP] = sig_action_stop,
+    [SIGTSTP] = sig_action_stop,
+    [SIGTTIN] = sig_action_stop,
+    [SIGTTOU] = sig_action_stop,
+
+    [SIGBUS] = sig_action_terminate,
+    [SIGPOLL] = sig_action_terminate,
+    [SIGPROF] = sig_action_terminate,
+    [SIGSYS] = sig_action_terminate,
+    [SIGTRAP] = sig_action_terminate,
+
+    [SIGURG] = sig_action_ignore,
+
+    [SIGVTALRM] = sig_action_terminate,
+    [SIGXCPU] = sig_action_terminate,
+    [SIGXFSZ] = sig_action_terminate,
+    [SIGWINCH] = sig_action_terminate,
+};
 
 static void __add_sig(ulong *set, int signum)
 {
@@ -86,6 +130,42 @@ static bool is_sig_masked(struct task *ti, int signum)
     return __is_sig_set(ti->sa_mask, signum);
 }
 
+/*
+ * What does `signum` do to `ti`, if it takes it now? The answer can change
+ * while the signal is pending: who sends it can rely on that only if it's not
+ * blocked, and the delivery has to ask again.
+ */
+static enum sig_action get_sig_action(struct task *ti, int signum)
+{
+    const __sighandler_t h = ti->pi->sa_handlers[signum - 1];
+
+    if (h == SIG_IGN)
+        return sig_action_ignore;
+
+    if (h != SIG_DFL)
+        return sig_action_handler;
+
+    /*
+     * From kill(2):
+     *    The only signals that can be sent to process ID 1, the init process,
+     *    are those for which init has explicitly installed signal handlers.
+     *    This is done to assure the system is not brought down accidentally.
+     */
+    if (ti->tid == 1)
+        return sig_action_ignore;
+
+    return default_sig_actions[signum];
+}
+
+/*
+ * Does the action need the way back to user mode? The others are completely
+ * done by the kernel: a process that waits goes on waiting after them.
+ */
+static inline bool is_action_in_user_mode(enum sig_action action)
+{
+    return action == sig_action_handler || action == sig_action_terminate;
+}
+
 /* Replace the mask of `ti`: nobody can block SIGKILL and SIGSTOP */
 static void set_sig_mask(struct task *ti, const ulong *mask)
 {
@@ -132,11 +212,73 @@ void reset_all_custom_signal_handlers(void *__curr)
 
     ASSERT(!is_preemption_enabled());
 
-    for (u32 i = 1; i < _NSIG; i++) {
+    for (int i = 1; i < _NSIG; i++) {
 
-        if (pi->sa_handlers[i-1] != SIG_DFL && pi->sa_handlers[i-1] != SIG_IGN)
+        if (get_sig_action(ti, i) == sig_action_handler)
             pi->sa_handlers[i-1] = SIG_DFL;
     }
+}
+
+/*
+ * Stop `ti`, and tell its parent, because of a stop signal with the default
+ * action. Called when the signal is sent or, if it was blocked, when `ti` takes
+ * it. The current task goes on until it calls stop_curr_task().
+ */
+static void stop_task_by_signal(struct task *ti, int signum)
+{
+    ASSERT(!is_kernel_thread(ti));
+
+    trace_signal_delivered(ti->tid, signum);
+
+    if (is_task_stopped(ti))
+        return; /* nothing changes */
+
+    ti->wstatus = STOPCODE(signum);
+    wake_up_tasks_waiting_on(ti, task_stopped);
+    task_stop(ti);
+}
+
+/*
+ * Take the pending signals of `ti` that need no way back to user space, because
+ * nothing of them is seen there: the ones that it ignores now, that are just
+ * dropped, and the ones that stop it. When this function returns, the task has
+ * been continued already, if it had to stop.
+ *
+ * Return the first signal that is left, SIGKILL before any other: it runs a
+ * handler or kills the process. Return -1 if there is none.
+ *
+ * Invariant: a task that is in user mode has no stop to take here. Only the
+ * task itself can unblock a pending stop signal, or make a signal stop it. That
+ * takes a system call, which calls this function on its way out, at the latest.
+ */
+int take_ignored_and_stop_signals(void *__ti)
+{
+    struct task *ti = __ti;
+    enum sig_action action;
+    int sig;
+
+    ASSERT(!is_preemption_enabled());
+
+    while (!is_pending_sig(ti, SIGKILL)) {
+
+        if ((sig = get_first_pending_sig(ti)) < 0)
+            return -1;
+
+        action = get_sig_action(ti, sig);
+
+        if (is_action_in_user_mode(action))
+            return sig;
+
+        del_pending_sig(ti, sig);
+
+        if (action == sig_action_stop) {
+            ASSERT(ti == get_curr_task() && running_in_kernel(ti));
+            stop_task_by_signal(ti, sig);
+            stop_curr_task();
+        }
+    }
+
+    return SIGKILL;
 }
 
 static void
@@ -224,20 +366,10 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
         stop_curr_task();
 
     ASSERT(!is_sig_masked(ti, SIGKILL));
-
-    if (is_pending_sig(ti, SIGKILL)) {
-
-        /*
-         * SIGKILL will always have absolute priority over anything else: no
-         * matter if there are other pending signals or we're already running
-         * a custom signal handler.
-         */
-
-        kill_task_now_or_later(ti, regs, SIGKILL);
-        return true;
-    }
-
     sig = get_first_pending_sig(ti);
+
+    if (UNLIKELY(sig > 0))
+        sig = take_ignored_and_stop_signals(ti);
 
     if (UNLIKELY(ti->restore_old_mask)) {
 
@@ -255,9 +387,10 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
         return false;
 
     trace_signal_delivered(ti->tid, sig);
-    const __sighandler_t handler = ti->pi->sa_handlers[sig - 1];
 
-    if (handler) {
+    if (get_sig_action(ti, sig) == sig_action_handler) {
+
+        const __sighandler_t handler = ti->pi->sa_handlers[sig - 1];
 
         trace_printk(10, "Setup signal handler %p for TID %d for signal %s[%d]",
                      handler, ti->tid, get_signal_name(sig), sig);
@@ -276,12 +409,7 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
 
     } else {
 
-        /*
-         * If we got here, there is no registered custom handler for the signal,
-         * the signal has not been ignored explicitly and the default action for
-         * the signal is terminate.
-         */
-
+        /* SIGKILL, or a signal with the default action that is to terminate */
         kill_task_now_or_later(ti, regs, sig);
     }
 
@@ -328,50 +456,6 @@ static void signal_wakeup_task(struct task *ti, int signum)
     }
 }
 
-static void action_terminate(struct task *ti, int signum, int fl)
-{
-    ASSERT(!is_preemption_enabled());
-    ASSERT(!is_kernel_thread(ti));
-
-    add_pending_sig(ti, signum);
-
-    if (!is_sig_masked(ti, signum)) {
-        signal_wakeup_task(ti, signum);
-    }
-}
-
-static void action_ignore(struct task *ti, int signum, int fl)
-{
-    if (ti->tid == 1 && signum != SIGCHLD) {
-        printk(
-            "WARNING: ignoring signal %s[%d] sent to init (pid 1)\n",
-            get_signal_name(signum), signum
-        );
-    }
-}
-
-static void action_stop(struct task *ti, int signum, int fl)
-{
-    ASSERT(!is_kernel_thread(ti));
-
-    trace_signal_delivered(ti->tid, signum);
-
-    if (is_task_stopped(ti))
-        return; /* nothing changes */
-
-    ti->wstatus = STOPCODE(signum);
-    wake_up_tasks_waiting_on(ti, task_stopped);
-    task_stop(ti);
-}
-
-static void action_continue(struct task *ti, int signum, int fl)
-{
-    ASSERT(!is_kernel_thread(ti));
-
-    /* do_send_signal() has already called continue_stopped_task() */
-    trace_signal_delivered(ti->tid, signum);
-}
-
 static void continue_stopped_task(struct task *ti)
 {
     if (!is_task_stopped(ti))
@@ -382,46 +466,9 @@ static void continue_stopped_task(struct task *ti)
     task_continue(ti);
 }
 
-static const action_type signal_default_actions[_NSIG] =
-{
-    [SIGHUP] = action_terminate,
-    [SIGINT] = action_terminate,
-    [SIGQUIT] = action_terminate,
-    [SIGILL] = action_terminate,
-    [SIGABRT] = action_terminate,
-    [SIGFPE] = action_terminate,
-    [SIGKILL] = action_terminate,
-    [SIGSEGV] = action_terminate,
-    [SIGPIPE] = action_terminate,
-    [SIGALRM] = action_terminate,
-    [SIGTERM] = action_terminate,
-    [SIGUSR1] = action_terminate,
-    [SIGUSR2] = action_terminate,
-
-    [SIGCHLD] = action_ignore,
-    [SIGCONT] = action_continue,
-    [SIGSTOP] = action_stop,
-    [SIGTSTP] = action_stop,
-    [SIGTTIN] = action_stop,
-    [SIGTTOU] = action_stop,
-
-    [SIGBUS] = action_terminate,
-    [SIGPOLL] = action_terminate,
-    [SIGPROF] = action_terminate,
-    [SIGSYS] = action_terminate,
-    [SIGTRAP] = action_terminate,
-
-    [SIGURG] = action_ignore,
-
-    [SIGVTALRM] = action_terminate,
-    [SIGXCPU] = action_terminate,
-    [SIGXFSZ] = action_terminate,
-    [SIGWINCH] = action_terminate,
-};
-
 static void do_send_signal(struct task *ti, int signum, int fl)
 {
-    __sighandler_t h;
+    enum sig_action action;
 
     ASSERT(IN_RANGE(signum, 0, _NSIG));
 
@@ -448,53 +495,69 @@ static void do_send_signal(struct task *ti, int signum, int fl)
     if (signum == SIGCONT)
         continue_stopped_task(ti);
 
-    h = ti->pi->sa_handlers[signum - 1];
+    action = get_sig_action(ti, signum);
 
-    if (ti->tid == 1 && h == SIG_DFL) {
+    if (fl & SIG_FL_FAULT) {
 
-        /*
-         * From kill(2):
-         *    The only signals that can be sent to process ID 1, the init
-         *    process, are those for which init has explicitly installed signal
-         *    handlers. This is done to assure the system is not brought
-         *    down accidentally.
-         */
+        ASSERT(ti == get_curr_task());
 
-        h = SIG_IGN;
+        if (action == sig_action_ignore || is_sig_masked(ti, signum)) {
+
+            /*
+             * The signal of a hardware fault cannot be ignored, nor wait: the
+             * same instruction would fault again, forever. As on Linux, in this
+             * case it kills the process, even if there is a handler.
+             */
+            ti->pi->sa_handlers[signum - 1] = SIG_DFL;
+            __del_sig(ti->sa_mask, signum);
+
+            if (ti->tid == 1) {
+
+                /* It ignores any signal by default, even this one: force it */
+                printk("Fault in init: %s[%d]\n",
+                       get_signal_name(signum), signum);
+
+                signum = SIGKILL;
+            }
+
+            add_pending_sig(ti, signum);
+            return;
+        }
     }
 
-    if ((fl & SIG_FL_FAULT) && (h == SIG_IGN || is_sig_masked(ti, signum))) {
+    if (is_sig_masked(ti, signum)) {
 
-        /*
-         * The signal of a hardware fault cannot be ignored, nor wait: the same
-         * instruction would fault again, forever. As on Linux, in this case it
-         * kills the process, even if there is a handler.
-         */
-        ti->pi->sa_handlers[signum - 1] = SIG_DFL;
-        __del_sig(ti->sa_mask, signum);
-        h = SIG_DFL;
-    }
-
-    if (h == SIG_IGN) {
-
-        action_ignore(ti, signum, fl);
-
-    } else if (h == SIG_DFL) {
-
-        action_type action_func =
-            signal_default_actions[signum] != NULL
-                ? signal_default_actions[signum]
-                : action_terminate;
-
-        if (action_func)
-            action_func(ti, signum, fl);
-
-    } else {
-
+        /* What it does will be decided when the task takes it */
         add_pending_sig(ti, signum);
+        return;
+    }
 
-        if (!is_sig_masked(ti, signum))
+    switch (action) {
+
+        case sig_action_terminate:
+        case sig_action_handler:
+            add_pending_sig(ti, signum);
             signal_wakeup_task(ti, signum);
+            break;
+
+        case sig_action_stop:
+            stop_task_by_signal(ti, signum);
+            break;
+
+        case sig_action_continue:
+            trace_signal_delivered(ti->tid, signum); /* done, see above */
+            break;
+
+        case sig_action_ignore:
+
+            if (ti->tid == 1 && signum != SIGCHLD) {
+                printk(
+                    "WARNING: ignoring signal %s[%d] sent to init (pid 1)\n",
+                    get_signal_name(signum), signum
+                );
+            }
+
+            break;
     }
 }
 
@@ -535,9 +598,26 @@ err_end:
     return rc;
 }
 
+/*
+ * Has the current task any signal to take? If so, a wait has to end.
+ *
+ * Invariant: that signal runs a handler or kills the process. One that is not
+ * blocked, and that the process ignores or that stops it, is never pending
+ * while the preemption is enabled: who sends it drops it, or stops the process.
+ * If it was pending already, because it was blocked or it had a handler, the
+ * system call that changes that also takes the signal, all with the preemption
+ * disabled: see the callers of take_ignored_and_stop_signals().
+ */
 bool pending_signals(void)
 {
-    return get_first_pending_sig(get_curr_task()) > 0;
+    struct task *const curr = get_curr_task();
+    const int sig = get_first_pending_sig(curr);
+
+    ASSERT(sig < 0         ||
+           sig == SIGKILL  ||
+           is_action_in_user_mode(get_sig_action(curr, sig)));
+
+    return sig > 0;
 }
 
 /*
@@ -547,23 +627,10 @@ bool pending_signals(void)
 bool curr_task_takes_signal(int signum)
 {
     struct task *const curr = get_curr_task();
-    __sighandler_t h;
 
     ASSERT(IN_RANGE(signum, 1, _NSIG));
-    h = curr->pi->sa_handlers[signum - 1];
-
-    if (is_sig_masked(curr, signum))
-        return false;
-
-    if (h == SIG_DFL) {
-
-        if (curr->tid == 1)
-            return false; /* init: see do_send_signal() */
-
-        return signal_default_actions[signum] != &action_ignore;
-    }
-
-    return h != SIG_IGN;
+    return !is_sig_masked(curr, signum) &&
+           get_sig_action(curr, signum) != sig_action_ignore;
 }
 
 /*
@@ -642,6 +709,7 @@ sigaction_int(int signum, const struct k_sigaction *user_act)
 {
     struct k_sigaction act;
     struct task *curr = get_curr_task();
+    enum sig_action action;
 
     if (copy_from_user(&act, user_act, sizeof(act)) != 0)
         return -EFAULT;
@@ -679,6 +747,21 @@ sigaction_int(int signum, const struct k_sigaction *user_act)
     }
 
     curr->pi->sa_handlers[signum - 1] = act.handler;
+    action = get_sig_action(curr, signum);
+
+    /*
+     * As on Linux, an ignored signal is not left pending, not even if it's
+     * blocked. For that, SIGCONT with the default action is an ignored signal.
+     */
+    if (action == sig_action_ignore || action == sig_action_continue)
+        del_pending_sig(curr, signum);
+
+    /*
+     * The signal could have come during this system call, when it still had a
+     * handler. If it stops the process now, do that before the preemption gets
+     * enabled: see pending_signals().
+     */
+    take_ignored_and_stop_signals(curr);
     return 0;
 }
 
@@ -869,16 +952,21 @@ int sys_rt_sigsuspend(sigset_t *u_mask, size_t sigsetsize)
 
 int sys_pause(void)
 {
+    struct task *const curr = get_curr_task();
+
     ASSERT(!is_preemption_enabled()); /* Thanks to SYSFL_NO_PREEMPT */
 
     /*
      * Note: sys_pause() doesn't really need to run with preemption disabled
      * like sys_rt_sigsuspend() does. It's just more convenient this way because
      * it allows sys_rt_sigsuspend() to call it directly.
+     *
+     * Only a signal that runs a handler, or that kills, ends this wait. After
+     * a stop, the task goes on waiting.
      */
 
-    while (!pending_signals()) {
-        task_change_state(get_curr_task(), TASK_STATE_SLEEPING);
+    while (take_ignored_and_stop_signals(curr) < 0) {
+        task_change_state(curr, TASK_STATE_SLEEPING);
         schedule_preempt_disabled();
         disable_preemption();
     }

@@ -1,0 +1,652 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <errno.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+
+#include "devshell.h"
+#include "test_common.h"
+
+/*
+ * What a pending signal does, when the process unblocks it: that depends on the
+ * action that the signal has then, not on the one it had when it was sent. The
+ * expected values are the ones of Linux, where these tests pass too.
+ *
+ * In each test, the target is a child in a process group of its own. The parent
+ * is in the same session, so the group is not orphaned: on Linux, the processes
+ * of an orphaned group are not stopped by SIGTSTP, SIGTTIN and SIGTTOU.
+ */
+
+/* How the state of a child changes, or its exit code: see sp_wait() */
+#define SP_NOTHING                  1000
+#define SP_STOPPED(sig)     (2000 + (sig))
+#define SP_KILLED(sig)      (3000 + (sig))
+
+/* The child tells the parent that it's ready, the parent tells it to go on */
+static int sp_ready_pipe[2];
+static int sp_go_pipe[2];
+
+static volatile int sp_count;
+
+static void sp_count_handler(int sig)
+{
+    sp_count++;
+}
+
+static void sp_pipe_write(int *pipefd)
+{
+    const char c = 0;
+    int rc;
+
+    rc = write(pipefd[1], &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+}
+
+static void sp_pipe_read(int *pipefd)
+{
+    int rc;
+    char c;
+
+    do {
+        rc = read(pipefd[0], &c, 1);
+    } while (rc < 0 && errno == EINTR);
+
+    DEVSHELL_CMD_ASSERT(rc == 1);
+}
+
+/* For the child: let the parent send some signals */
+static void sp_let_parent_act(void)
+{
+    sp_pipe_write(sp_ready_pipe);
+    sp_pipe_read(sp_go_pipe);
+}
+
+static bool sp_is_pending(int sig)
+{
+    sigset_t set;
+    int rc;
+
+    sigemptyset(&set);
+    rc = sigpending(&set);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return sigismember(&set, sig);
+}
+
+/* Creates the target and waits until it's ready */
+static int sp_start(void (*func)(void))
+{
+    int pid, rc;
+
+    if (!sp_ready_pipe[1]) {
+        rc = pipe(sp_ready_pipe);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        rc = pipe(sp_go_pipe);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        setpgid(0, 0);
+        func();
+        exit(0);
+    }
+
+    setpgid(pid, pid);
+    sp_pipe_read(sp_ready_pipe);
+    return pid;
+}
+
+/* Waits for a change of the child, up to `ms` milliseconds */
+static int sp_wait(int pid, int ms)
+{
+    int rc, wstatus;
+
+    for (int t = 0; ; t += 5) {
+
+        rc = waitpid(pid, &wstatus, WUNTRACED | WNOHANG);
+        DEVSHELL_CMD_ASSERT(rc == 0 || rc == pid);
+
+        if (rc == pid) {
+
+            if (WIFSTOPPED(wstatus))
+                return SP_STOPPED(WSTOPSIG(wstatus));
+
+            if (WIFSIGNALED(wstatus))
+                return SP_KILLED(WTERMSIG(wstatus));
+
+            return WEXITSTATUS(wstatus);
+        }
+
+        if (t >= ms)
+            return SP_NOTHING;
+
+        usleep(5 * 1000);
+    }
+}
+
+/* Checks what the child does: if it's nothing, that takes some time */
+static void sp_expect(const char *what, int pid, int expected)
+{
+    const int res = sp_wait(pid, expected == SP_NOTHING ? 100 : 2000);
+
+    printf("    %s: %d, expected: %d\n", what, res, expected);
+
+    if (res != expected) {
+        kill(pid, SIGCONT);
+        kill(pid, SIGKILL);
+        DEVSHELL_CMD_ASSERT(res == expected);
+    }
+}
+
+/*
+ * The signal `sig` is sent while it's blocked and has the action `first`. Then
+ * the child sets the action `second` and unblocks it.
+ */
+struct sigpend_act_case {
+
+    int sig;
+    void (*first)(int);
+    void (*second)(int);
+
+    bool pending;             /* still pending after the second action */
+    int handled;              /* times that the handler has run at the end */
+    int result;               /* 0, if the child just goes on and exits */
+};
+
+static const struct sigpend_act_case sigpend_act_cases[] = {
+
+    /* The default action all the time */
+    { SIGTSTP, SIG_DFL, SIG_DFL, true, 0, SP_STOPPED(SIGTSTP) },
+    { SIGTTIN, SIG_DFL, SIG_DFL, true, 0, SP_STOPPED(SIGTTIN) },
+    { SIGTTOU, SIG_DFL, SIG_DFL, true, 0, SP_STOPPED(SIGTTOU) },
+    { SIGTERM, SIG_DFL, SIG_DFL, true, 0, SP_KILLED(SIGTERM)  },
+
+    /* A handler set, or removed, while the signal is pending */
+    { SIGTSTP, SIG_DFL, &sp_count_handler, true, 1, 0 },
+    { SIGUSR1, SIG_DFL, &sp_count_handler, true, 1, 0 },
+    { SIGTSTP, &sp_count_handler, SIG_DFL, true, 0, SP_STOPPED(SIGTSTP) },
+    { SIGUSR1, &sp_count_handler, SIG_DFL, true, 0, SP_KILLED(SIGUSR1)  },
+
+    /* Ignored when it's sent: it's pending anyway, because it's blocked */
+    { SIGTSTP, SIG_IGN, SIG_DFL, true, 0, SP_STOPPED(SIGTSTP) },
+    { SIGUSR1, SIG_IGN, SIG_DFL, true, 0, SP_KILLED(SIGUSR1)  },
+    { SIGUSR1, SIG_IGN, &sp_count_handler, true, 1, 0 },
+    { SIGCHLD, SIG_DFL, &sp_count_handler, true, 1, 0 },
+
+    /* Ignored after that: it's not pending any more */
+    { SIGTSTP, SIG_DFL, SIG_IGN, false, 0, 0 },
+    { SIGUSR1, &sp_count_handler, SIG_IGN, false, 0, 0 },
+    { SIGCHLD, &sp_count_handler, SIG_DFL, false, 0, 0 },
+    { SIGURG, &sp_count_handler, SIG_DFL, false, 0, 0 },
+    { SIGCONT, &sp_count_handler, SIG_DFL, false, 0, 0 },
+};
+
+static const struct sigpend_act_case *sigpend_act_curr;
+
+static void sigpend_act_child(void)
+{
+    const struct sigpend_act_case *const c = sigpend_act_curr;
+
+    sigh_install(c->sig, c->first);
+    sigh_set_mask(SIG_BIT(c->sig));
+    sp_let_parent_act();
+
+    DEVSHELL_CMD_ASSERT(sp_is_pending(c->sig));
+    DEVSHELL_CMD_ASSERT(sp_count == 0);
+
+    if (c->second != c->first)
+        sigh_install(c->sig, c->second);
+
+    DEVSHELL_CMD_ASSERT(sp_is_pending(c->sig) == c->pending);
+    DEVSHELL_CMD_ASSERT(sp_count == 0);
+
+    sigh_set_mask(0);
+    DEVSHELL_CMD_ASSERT(!sp_is_pending(c->sig));
+    DEVSHELL_CMD_ASSERT(sp_count == c->handled);
+}
+
+static const char *sp_action_name(void (*action)(int))
+{
+    if (action == SIG_DFL)
+        return "default";
+
+    return action == SIG_IGN ? "ignored" : "handled";
+}
+
+/* Test that the action of a signal is the one it has when it's unblocked */
+int cmd_sigpend_act(int argc, char **argv)
+{
+    int pid;
+
+    for (int i = 0; i < ARRAY_SIZE(sigpend_act_cases); i++) {
+
+        const struct sigpend_act_case *const c = &sigpend_act_cases[i];
+
+        printf("Signal %d, sent: %s, unblocked: %s\n",
+               c->sig, sp_action_name(c->first), sp_action_name(c->second));
+
+        sigpend_act_curr = c;
+        pid = sp_start(&sigpend_act_child);
+        kill(pid, c->sig);
+
+        if (c->sig != SIGCONT)
+            sp_expect("sent", pid, SP_NOTHING);
+
+        sp_pipe_write(sp_go_pipe);
+        sp_expect("unblocked", pid, c->result);
+
+        if (c->result >= SP_STOPPED(0) && c->result < SP_KILLED(0)) {
+            kill(pid, SIGCONT);
+            sp_expect("after SIGCONT", pid, 0);
+        }
+    }
+
+    return 0;
+}
+
+static void sigpend_exec_run_devshell(void)
+{
+    char *argv[] = { "devshell", "-c", "sigpend_exec", "child", NULL };
+
+    execve(get_devshell_path(), argv, shell_env);
+    exit(1);
+}
+
+static void sigpend_exec_child(void)
+{
+    const unsigned mask =
+        SIG_BIT(SIGTSTP) | SIG_BIT(SIGUSR1) | SIG_BIT(SIGURG);
+
+    bool pending;
+    int pid;
+
+    sigh_install(SIGTSTP, &sp_count_handler);
+    sigh_install(SIGUSR1, &sp_count_handler);
+    sigh_install(SIGURG,  &sp_count_handler);
+    sigh_set_mask(mask);
+    sp_let_parent_act();
+    DEVSHELL_CMD_ASSERT(sp_is_pending(SIGTSTP));
+    DEVSHELL_CMD_ASSERT(sp_is_pending(SIGURG));
+
+    /* A child has the same mask, but no pending signals */
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        pending = sp_is_pending(SIGTSTP) || sp_is_pending(SIGURG);
+        exit(pending || sigh_get_mask() != mask);
+    }
+
+    DEVSHELL_CMD_ASSERT(sp_wait(pid, 2000) == 0);
+    sigpend_exec_run_devshell();
+}
+
+static void sigpend_exec_child2(void)
+{
+    sigh_install(SIGURG, &sp_count_handler);
+    sp_pipe_write(sp_ready_pipe);
+    sigpend_exec_run_devshell();
+}
+
+/*
+ * Test that the pending signals survive execve(), but not their handlers. The
+ * devshell unblocks all the signals when it starts: it takes them there.
+ */
+int cmd_sigpend_exec(int argc, char **argv)
+{
+    int pid, res;
+
+    if (argc > 0 && !strcmp(argv[0], "child"))
+        return 0;
+
+    printf("SIGURG and SIGTSTP\n");
+    pid = sp_start(&sigpend_exec_child);
+    kill(pid, SIGTSTP);
+    kill(pid, SIGURG);
+    sp_expect("sent", pid, SP_NOTHING);
+    sp_pipe_write(sp_go_pipe);
+    sp_expect("after execve()", pid, SP_STOPPED(SIGTSTP));
+    kill(pid, SIGCONT);
+    sp_expect("after SIGCONT", pid, 0);
+
+    printf("SIGURG, SIGTSTP and SIGUSR1\n");
+    pid = sp_start(&sigpend_exec_child);
+    kill(pid, SIGTSTP);
+    kill(pid, SIGURG);
+    kill(pid, SIGUSR1);
+    sp_expect("sent", pid, SP_NOTHING);
+    sp_pipe_write(sp_go_pipe);
+    sp_expect("after execve()", pid, SP_KILLED(SIGUSR1));
+
+    printf("SIGURG all the time, during execve(), not blocked\n");
+
+    for (int i = 0; i < 20; i++) {
+
+        pid = sp_start(&sigpend_exec_child2);
+
+        do {
+            kill(pid, SIGURG);
+        } while ((res = sp_wait(pid, 0)) == SP_NOTHING);
+
+        DEVSHELL_CMD_ASSERT(res == 0);
+    }
+
+    return 0;
+}
+
+static unsigned sigpend_wait_mask;     /* the mask of the process */
+static unsigned sigpend_wait_susp;     /* the mask of sigsuspend() */
+static bool sigpend_wait_pause;        /* pause(), instead of sigsuspend() */
+
+static void sigpend_wait_child(void)
+{
+    sigset_t set;
+    int rc;
+
+    sigh_install(SIGUSR1, &sp_count_handler);
+    sigemptyset(&set);
+
+    for (int i = 1; i < 32; i++) {
+        if (sigpend_wait_susp & SIG_BIT(i))
+            sigaddset(&set, i);
+    }
+
+    sigh_set_mask(sigpend_wait_mask);
+    sp_let_parent_act();
+
+    rc = sigpend_wait_pause ? pause() : sigsuspend(&set);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EINTR);
+    DEVSHELL_CMD_ASSERT(sp_count == 1);
+    sigh_check_mask("After the wait", sigpend_wait_mask);
+
+    /* Leave with a code that tells if SIGTSTP is still pending */
+    exit(sp_is_pending(SIGTSTP) ? 42 : 0);
+}
+
+static int sigpend_wait_start(unsigned mask, unsigned susp_mask, bool pause)
+{
+    sigpend_wait_mask = mask;
+    sigpend_wait_susp = susp_mask;
+    sigpend_wait_pause = pause;
+    return sp_start(&sigpend_wait_child);
+}
+
+static void sigpend_wait_stop_and_go(int pid)
+{
+    sp_expect("stopped", pid, SP_STOPPED(SIGTSTP));
+    kill(pid, SIGCONT);
+    sp_expect("after SIGCONT, it waits", pid, SP_NOTHING);
+}
+
+/*
+ * Test the signals that come to a process in pause() and sigsuspend(). A stop
+ * and SIGCONT don't end the wait, and nor does a signal that is ignored.
+ */
+int cmd_sigpend_wait(int argc, char **argv)
+{
+    const unsigned both = SIG_BIT(SIGTSTP) | SIG_BIT(SIGUSR1);
+    int pid;
+
+    printf("SIGTSTP pending, unblocked by sigsuspend()\n");
+    pid = sigpend_wait_start(both, 0, false);
+    kill(pid, SIGTSTP);
+    sp_expect("blocked", pid, SP_NOTHING);
+    sp_pipe_write(sp_go_pipe);
+    sigpend_wait_stop_and_go(pid);
+    kill(pid, SIGUSR1);
+    sp_expect("SIGUSR1", pid, 0);
+
+    printf("SIGCHLD and SIGURG, ignored by default, instead of SIGTSTP\n");
+    pid = sigpend_wait_start(both | SIG_BIT(SIGCHLD) | SIG_BIT(SIGURG),0,false);
+    kill(pid, SIGCHLD);
+    kill(pid, SIGURG);
+    sp_pipe_write(sp_go_pipe);
+    sp_expect("it waits", pid, SP_NOTHING);
+    kill(pid, SIGURG);
+    sp_expect("sent again", pid, SP_NOTHING);
+    kill(pid, SIGUSR1);
+    sp_expect("SIGUSR1", pid, 0);
+
+    printf("SIGTSTP during sigsuspend(), not blocked\n");
+    pid = sigpend_wait_start(both, 0, false);
+    sp_pipe_write(sp_go_pipe);
+    usleep(50 * 1000);
+    kill(pid, SIGTSTP);
+    sigpend_wait_stop_and_go(pid);
+    kill(pid, SIGTSTP);
+    sp_expect("stopped again", pid, SP_STOPPED(SIGTSTP));
+    kill(pid, SIGUSR1);
+    sp_expect("SIGUSR1, while stopped", pid, SP_NOTHING);
+    kill(pid, SIGCONT);
+    sp_expect("SIGCONT", pid, 0);
+
+    printf("SIGTSTP during sigsuspend(), blocked by its mask\n");
+    pid = sigpend_wait_start(both, SIG_BIT(SIGTSTP), false);
+    sp_pipe_write(sp_go_pipe);
+    usleep(50 * 1000);
+    kill(pid, SIGTSTP);
+    sp_expect("blocked", pid, SP_NOTHING);
+    kill(pid, SIGUSR1);
+    sp_expect("SIGUSR1", pid, 42);
+
+    printf("SIGTSTP during pause()\n");
+    pid = sigpend_wait_start(0, 0, true);
+    sp_pipe_write(sp_go_pipe);
+    usleep(50 * 1000);
+    kill(pid, SIGTSTP);
+    sigpend_wait_stop_and_go(pid);
+    kill(pid, SIGTSTP);
+    sigpend_wait_stop_and_go(pid);
+    kill(pid, SIGUSR1);
+    sp_expect("SIGUSR1", pid, 0);
+    return 0;
+}
+
+static void sigpend_cont_child(void)
+{
+    sigset_t set;
+    int rc;
+
+    sigh_install(SIGCONT, &sp_count_handler);
+    sigh_set_mask(SIG_BIT(SIGTSTP));
+    sp_let_parent_act();
+
+    sigemptyset(&set);
+    rc = sigsuspend(&set);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EINTR);
+    DEVSHELL_CMD_ASSERT(sp_count == 1);
+    sigh_check_mask("After sigsuspend()", SIG_BIT(SIGTSTP));
+}
+
+/* Test that SIGCONT, with a handler, ends the wait after a stop */
+int cmd_sigpend_cont(int argc, char **argv)
+{
+    int pid;
+
+    pid = sp_start(&sigpend_cont_child);
+    kill(pid, SIGTSTP);
+    sp_expect("blocked", pid, SP_NOTHING);
+    sp_pipe_write(sp_go_pipe);
+    sp_expect("unblocked by sigsuspend()", pid, SP_STOPPED(SIGTSTP));
+    kill(pid, SIGCONT);
+    sp_expect("after SIGCONT", pid, 0);
+    return 0;
+}
+
+static int sigpend_ord_sig;
+
+static void sigpend_ord_handler(int sig)
+{
+    sp_count++;
+    sp_pipe_write(sp_ready_pipe);
+}
+
+static void sigpend_ord_child(void)
+{
+    if (sigpend_ord_sig == SIGUSR1)
+        sigh_install(SIGUSR1, &sigpend_ord_handler);
+
+    sigh_set_mask(SIG_BIT(SIGTSTP) | SIG_BIT(sigpend_ord_sig));
+    sp_let_parent_act();
+    sigh_set_mask(0);
+}
+
+/* Test that the signals unblocked together are taken from the lowest number */
+int cmd_sigpend_ord(int argc, char **argv)
+{
+    static const struct {
+
+        int sig;                    /* sent together with SIGTSTP, 20 */
+        int result;                 /* the first thing that happens */
+        int after_cont;
+
+    } cases[] = {
+
+        { SIGTERM, SP_KILLED(SIGTERM),  -1                  },     /* 15 */
+        { SIGPROF, SP_STOPPED(SIGTSTP), SP_KILLED(SIGPROF)  },     /* 27 */
+        { SIGUSR1, SP_STOPPED(SIGTSTP), 0                   },     /* 10 */
+    };
+
+    int pid;
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        printf("SIGTSTP and signal %d\n", cases[i].sig);
+        sigpend_ord_sig = cases[i].sig;
+
+        pid = sp_start(&sigpend_ord_child);
+        kill(pid, SIGTSTP);
+        kill(pid, cases[i].sig);
+        sp_expect("blocked", pid, SP_NOTHING);
+
+        sp_pipe_write(sp_go_pipe);
+        sp_expect("unblocked", pid, cases[i].result);
+
+        /* The handler has a full sa_mask: it runs before the stop */
+        if (cases[i].sig == SIGUSR1)
+            sp_pipe_read(sp_ready_pipe);
+
+        if (cases[i].after_cont >= 0) {
+            kill(pid, SIGCONT);
+            sp_expect("after SIGCONT", pid, cases[i].after_cont);
+        }
+    }
+
+    return 0;
+}
+
+static void sigstop_hand_handler(int sig)
+{
+    sp_let_parent_act();
+    sp_count++;
+}
+
+/* SIGTSTP comes during the handler of SIGUSR1, that blocks all the signals */
+static void sigstop_hand_child(void)
+{
+    sigh_install(SIGUSR1, &sigstop_hand_handler);
+    kill(getpid(), SIGUSR1);
+    exit(sp_count == 1 ? 0 : 1);
+}
+
+/* As an editor does: put the terminal in order, stop, and take it again */
+static void sigstop_hand_vi_handler(int sig)
+{
+    sigset_t set;
+
+    sp_count++;
+    signal(SIGTSTP, SIG_DFL);
+    kill(getpid(), SIGTSTP);
+    DEVSHELL_CMD_ASSERT(sp_is_pending(SIGTSTP));
+
+    sigemptyset(&set);
+    sigaddset(&set, SIGTSTP);
+    sigprocmask(SIG_UNBLOCK, &set, NULL);     /* it stops here */
+
+    DEVSHELL_CMD_ASSERT(!sp_is_pending(SIGTSTP));
+    sigh_install(SIGTSTP, &sigstop_hand_vi_handler);
+    sp_count++;
+}
+
+static void sigstop_hand_vi_child(void)
+{
+    sigh_install(SIGTSTP, &sigstop_hand_vi_handler);
+    sp_let_parent_act();
+    DEVSHELL_CMD_ASSERT(sp_count == 2);
+}
+
+/* Test the stop of a process that is running a signal handler */
+int cmd_sigstop_hand(int argc, char **argv)
+{
+    int pid;
+
+    printf("SIGTSTP while a handler runs\n");
+    pid = sp_start(&sigstop_hand_child);
+    kill(pid, SIGTSTP);
+    sp_expect("in the handler", pid, SP_NOTHING);
+    sp_pipe_write(sp_go_pipe);
+    sp_expect("after the handler", pid, SP_STOPPED(SIGTSTP));
+    kill(pid, SIGCONT);
+    sp_expect("after SIGCONT", pid, 0);
+
+    printf("A handler of SIGTSTP that stops the process\n");
+    pid = sp_start(&sigstop_hand_vi_child);
+    kill(pid, SIGTSTP);
+    sp_expect("stopped by the handler", pid, SP_STOPPED(SIGTSTP));
+    kill(pid, SIGCONT);
+    sp_pipe_write(sp_go_pipe);
+    sp_expect("after SIGCONT", pid, 0);
+    return 0;
+}
+
+static int sigstop_self_way;
+
+static void sigstop_self_child(void)
+{
+    int rc;
+
+    sp_pipe_write(sp_ready_pipe);
+
+    switch (sigstop_self_way) {
+
+        case 0:
+            rc = kill(getpid(), SIGTSTP);
+            break;
+
+        case 1:
+            rc = kill(0, SIGTSTP);
+            break;
+
+        default:
+            rc = raise(SIGTSTP); /* it blocks the signals for a while */
+            break;
+    }
+
+    exit(rc);
+}
+
+/* Test that a process can stop itself with SIGTSTP */
+int cmd_sigstop_self(int argc, char **argv)
+{
+    static const char *const ways[] = { "kill(pid)", "kill(0)", "raise()" };
+    int pid;
+
+    for (int i = 0; i < ARRAY_SIZE(ways); i++) {
+
+        sigstop_self_way = i;
+        pid = sp_start(&sigstop_self_child);
+        sp_expect(ways[i], pid, SP_STOPPED(SIGTSTP));
+        kill(pid, SIGCONT);
+        sp_expect("after SIGCONT", pid, 0);
+    }
+
+    return 0;
+}
