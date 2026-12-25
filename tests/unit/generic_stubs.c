@@ -58,6 +58,7 @@ void map_zero_pages(void *pdir,
 }
 void dump_var_mtrrs(void) { }
 void set_page_rw(void *pdir, void *vaddr, bool rw) { }
+int make_ptables_private(void *pdir, void *vaddr, size_t len) { return 0; }
 int get_page_state(void *pdir, void *vaddr) { NOT_REACHED(); return 0; }
 void poweroff(void) { NOT_REACHED(); }
 int get_irq_num(void *ctx) { return -1; }

@@ -682,6 +682,12 @@ map_pages(pdir_t *pdir,
                       hw_pg_flags);
 }
 
+NODISCARD int
+make_ptables_private(pdir_t *pdir, void *vaddrp, size_t len)
+{
+    return 0; /* Here, pdir_clone() copies all the page tables */
+}
+
 /*
  * Each user entry of the new pdir and of its page tables, at every level, is
  * empty until it points at something that belongs to the new pdir. This way,

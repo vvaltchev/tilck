@@ -29,6 +29,9 @@ brk_syscall_int(struct process *pi, void *new_brk)
 
         /* we have to free pages */
 
+        if (make_ptables_private(pi->pdir, new_brk, pi->brk - new_brk))
+            return; /* out of memory: the break doesn't move */
+
         for (void *p = new_brk; p < pi->brk; p += PAGE_SIZE) {
             unmap_page(pi->pdir, p, true);
         }
@@ -461,6 +464,9 @@ static int munmap_int(struct process *pi, void *vaddrp, size_t len)
     const ulong vend = vaddr + pow2_round_up_at(len, PAGE_SIZE);
 
     ASSERT(!is_preemption_enabled());
+
+    if ((rc = make_ptables_private(pi->pdir, vaddrp, vend - vaddr)))
+        return rc;
 
     /*
      * Un-map the part of each mapping inside [vaddr, vend). The range might

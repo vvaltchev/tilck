@@ -150,6 +150,17 @@ map_zero_pages(pdir_t *pdir,
                size_t page_count,
                u32 pg_flags);
 
+/*
+ * After a fork(), parent and child may share the page tables of their user
+ * space, if the architecture can do that, and each one gets a copy of a table
+ * when it has to change it. This function gets now the tables for the part of
+ * the user space in [vaddr, vaddr + len), so that everything can be unmapped
+ * there: unmap_page() has no way to fail. Return -ENOMEM if there is not enough
+ * memory: in that case, nothing has changed for the process.
+ */
+NODISCARD int
+make_ptables_private(pdir_t *pdir, void *vaddr, size_t len);
+
 void init_paging(void);
 bool is_mapped(pdir_t *pdir, void *vaddr);
 bool is_rw_mapped(pdir_t *pdir, void *vaddrp);

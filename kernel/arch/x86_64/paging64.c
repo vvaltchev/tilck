@@ -137,6 +137,12 @@ unmap_pages_permissive(pdir_t *pdir,
     NOT_IMPLEMENTED();
 }
 
+NODISCARD int
+make_ptables_private(pdir_t *pdir, void *vaddrp, size_t len)
+{
+    NOT_IMPLEMENTED();
+}
+
 pdir_t *pdir_clone(pdir_t *pdir)
 {
     NOT_IMPLEMENTED();

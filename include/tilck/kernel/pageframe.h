@@ -89,6 +89,10 @@ static ALWAYS_INLINE struct pageframe *__pf_of(ulong paddr)
  * single, indivisible, step: with a load and a separate store, a preemption
  * between the two would lose the changes of the others. What to do after a
  * change depends only on the value that it returns.
+ *
+ * The count of a page is the number of the mappings of it, plus one if somebody
+ * else keeps it, like a file. A page table (PF_PTABLE) has a count only on the
+ * architectures where fork() shares the page tables.
  */
 
 /* Return the new value */

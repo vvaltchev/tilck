@@ -116,6 +116,17 @@ struct x86_pdir {
 
 STATIC_ASSERT(sizeof(struct x86_pdir) == PAGE_DIR_SIZE);
 
+/*
+ * Flags in the 'avail' bits of a page_dir_entry_t: they matter only for the
+ * user space. The first one is for the page table what PAGE_COW_ORIG_RW is for
+ * a page: other page directories may point at the same table, and the entry is
+ * read-only until this one gets a table of its own. The second one is set, for
+ * good, when a PAGE_SHARED page is mapped in the table: fork() copies such a
+ * table, instead of sharing it. See "Page tables shared by fork()", paging.c.
+ */
+#define PTABLE_COW                             (1 << 0)
+#define PTABLE_NO_COW                          (1 << 1)
+
 void map_4mb_page_int(pdir_t *pdir,
                       void *vaddr,
                       ulong paddr,

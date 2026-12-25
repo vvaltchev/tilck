@@ -82,7 +82,8 @@ void io_cursor_limit(struct io_cursor *c, size_t max)
  * The upfront walk of a user cursor's memory: makes ready every byte that the
  * cursor can still move (see user_prepare_range()). Called before the
  * transfer starts and before any lock is taken; `to_caller` is true when the
- * transfer writes the caller's memory, as a read does. Returns 0 or -EFAULT.
+ * transfer writes the caller's memory, as a read does. Returns 0, -EFAULT or
+ * -ENOMEM.
  */
 int io_cursor_prepare(struct io_cursor *c, bool to_caller)
 {

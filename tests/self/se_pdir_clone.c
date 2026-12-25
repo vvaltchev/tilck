@@ -10,6 +10,9 @@
 #include <tilck/kernel/self_tests.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/paging_hw.h>
+#include <tilck/kernel/fault_resumable.h>
+#include <tilck/kernel/errno.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/kmalloc_debug.h>
@@ -19,7 +22,9 @@
 /*
  * The user pages of the page directory that these tests clone: in three page
  * tables and, on riscv64, below two entries of its top level. The first page
- * is the zero page, the second one is shared, the others are private.
+ * is the zero page, the second one is shared, the others are private. On i386,
+ * pdir_clone() copies the first page table, for its shared page, and makes the
+ * new page directory use the same other two.
  */
 static const struct {
 
@@ -240,4 +245,196 @@ void selftest_pdir_clone_dev(void)
 
 REGISTER_SELF_TEST(pdir_clone_dev, se_short, &selftest_pdir_clone_dev)
 
+#ifdef __i386__
+
+/* The page tables that map private pages only: see clone_test_areas */
+#define SHARED_PT_VA1                                    0x08400000
+#define SHARED_PT_VA2                                    0x48000000
+
+/* What the tests write there: not the value of a page */
+#define SHARED_PT_VAL                                    0x12345678
+
+static enum page_state clone_test_state(pdir_t *pdir, ulong vaddr)
+{
+    return get_page_state(pdir, TO_PTR(vaddr));
+}
+
+static int clone_test_own_ptable(pdir_t *pdir, ulong vaddr)
+{
+    return make_ptables_private(pdir, TO_PTR(vaddr), PAGE_SIZE);
+}
+
+/* The memory that is in use now and was not when it was `*used`: update it */
+static size_t clone_test_new_mem(size_t *used)
+{
+    const size_t prev = *used;
+    *used = clone_test_get_used_mem();
+    return *used - prev;
+}
+
+/*
+ * pdir_clone() copies no page table with private pages only. Each of the page
+ * directories that use one gets a copy when it needs a table of its own, except
+ * for the last one, which keeps the original, and nothing is left at the end.
+ */
+void selftest_shared_ptables(void)
+{
+    pdir_t *a, *b, *c;
+    size_t start, used;
+    ulong var;
+
+    disable_preemption();
+    disable_interrupts(&var);
+    {
+        start = clone_test_get_used_mem();
+        a = clone_test_create_pdir();
+        used = clone_test_get_used_mem();
+        VERIFY(clone_test_state(a, SHARED_PT_VA1) == PAGE_STATE_RW);
+
+        /* The new page directory and the only table with a shared page */
+        VERIFY((b = pdir_clone(a)) != NULL);
+        VERIFY(clone_test_new_mem(&used) == 2 * PAGE_SIZE);
+        VERIFY((c = pdir_clone(b)) != NULL);
+        VERIFY(clone_test_new_mem(&used) == 2 * PAGE_SIZE);
+
+        VERIFY(clone_test_state(a, SHARED_PT_VA1) == PAGE_STATE_COW);
+        VERIFY(clone_test_state(b, SHARED_PT_VA1) == PAGE_STATE_COW);
+        VERIFY(clone_test_state(c, SHARED_PT_VA1) == PAGE_STATE_COW);
+
+        /* The second one of three: a copy, only once and for that table only */
+        VERIFY(clone_test_own_ptable(b, SHARED_PT_VA1) == 0);
+        VERIFY(clone_test_new_mem(&used) == PAGE_SIZE);
+        VERIFY(clone_test_own_ptable(b, SHARED_PT_VA1) == 0);
+        VERIFY(clone_test_new_mem(&used) == 0);
+
+        /* The first one: another copy. The third one is the last: no copy */
+        VERIFY(clone_test_own_ptable(a, SHARED_PT_VA1) == 0);
+        VERIFY(clone_test_new_mem(&used) == PAGE_SIZE);
+        VERIFY(clone_test_own_ptable(c, SHARED_PT_VA1) == 0);
+        VERIFY(clone_test_new_mem(&used) == 0);
+
+        clone_test_check_pdir(a);
+        clone_test_check_pdir(b);
+        clone_test_check_pdir(c);
+
+        /* The other table has two users less: the last one keeps it */
+        pdir_destroy(a);
+        clone_test_check_pdir(b);
+        pdir_destroy(c);
+        clone_test_check_pdir(b);
+
+        used = clone_test_get_used_mem();
+        VERIFY(clone_test_own_ptable(b, SHARED_PT_VA2) == 0);
+        VERIFY(clone_test_new_mem(&used) == 0);
+
+        /* Its pages were never copied, nor marked as CoW: they are writable */
+        VERIFY(clone_test_state(b, SHARED_PT_VA2) == PAGE_STATE_RW);
+        clone_test_check_pdir(b);
+
+        pdir_destroy(b);
+        VERIFY(clone_test_get_used_mem() == start);
+    }
+    enable_interrupts(&var);
+    enable_preemption();
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(shared_ptables, se_short, &selftest_shared_ptables)
+
+/* Does a write of the kernel at `vaddr`, in the current pdir, fail? */
+static bool clone_test_write_fails(ulong vaddr, u32 val, long *reason)
+{
+    const u32 r = fault_resumable_call(1 << FAULT_PAGE_FAULT, memcpy, 3,
+                                       TO_PTR(vaddr), &val, sizeof(val));
+
+    *reason = r ? get_curr_task()->fault_resume_reason : 0;
+    return r != 0;
+}
+
+static u32 clone_test_first_word(pdir_t *pdir, ulong vaddr)
+{
+    ulong pa;
+    VERIFY(get_mapping2(pdir, TO_PTR(vaddr), &pa) == 0);
+    return *(u32 *)PA_TO_LIN_VA(pa);
+}
+
+/*
+ * A write that needs a copy of a page table fails with -ENOMEM if there is no
+ * memory for it, as when there is none for the copy of the page, and succeeds
+ * when there is. In no case the other user of the table sees anything.
+ */
+void selftest_shared_ptable_oom(void)
+{
+    const ulong va = SHARED_PT_VA1;
+    const ulong ro_va = SHARED_PT_VA1 + 16 * PAGE_SIZE;
+    const u32 ro_fl = PAGING_FL_US | PAGING_FL_DO_ALLOC | PAGING_FL_ZERO_PG;
+    pdir_t *const saved_pdir = get_curr_pdir();
+    size_t start, used;
+    pdir_t *a, *b;
+    long reason;
+    u32 val;
+    ulong var;
+
+    if (!DEBUG_CHECKS) {
+        printk("shared_ptable_oom: needs DEBUG_CHECKS=1 for kmalloc fails\n");
+        se_regular_end();
+        return;
+    }
+
+    disable_preemption();
+    disable_interrupts(&var);
+    {
+        start = clone_test_get_used_mem();
+        a = clone_test_create_pdir();
+        VERIFY(map_page(a, TO_PTR(ro_va), 0, ro_fl) == 0);
+        VERIFY((b = pdir_clone(a)) != NULL);
+
+        used = clone_test_get_used_mem();
+        val = clone_test_first_word(a, va);
+        set_curr_pdir(a);
+
+        /* No memory for the table: for unmapping there, then for a write */
+        debug_kmalloc_inject_fail_next();
+        VERIFY(clone_test_own_ptable(a, va) == -ENOMEM);
+        VERIFY(clone_test_new_mem(&used) == 0);
+
+        debug_kmalloc_inject_fail_next();
+        VERIFY(clone_test_write_fails(va, SHARED_PT_VAL, &reason));
+        VERIFY(reason == -ENOMEM);
+        VERIFY(clone_test_new_mem(&used) == 0);
+
+        /* A page that is just read-only is a real fault: no copy for it */
+        VERIFY(clone_test_state(a, ro_va) == PAGE_STATE_RO);
+        VERIFY(clone_test_write_fails(ro_va, SHARED_PT_VAL, &reason));
+        VERIFY(reason == 0);
+        VERIFY(clone_test_new_mem(&used) == 0);
+
+        /* There is memory for the table, but not for the page */
+        debug_kmalloc_inject_fail_after(1);
+        VERIFY(clone_test_write_fails(va, SHARED_PT_VAL, &reason));
+        VERIFY(reason == -ENOMEM);
+        VERIFY(clone_test_new_mem(&used) == PAGE_SIZE);
+        VERIFY(clone_test_first_word(a, va) == val);
+
+        /* There is memory for both */
+        VERIFY(!clone_test_write_fails(va, SHARED_PT_VAL, &reason));
+        VERIFY(clone_test_new_mem(&used) == PAGE_SIZE);
+        VERIFY(clone_test_first_word(a, va) == SHARED_PT_VAL);
+        VERIFY(clone_test_state(a, va) == PAGE_STATE_RW);
+
+        set_curr_pdir(saved_pdir);
+        clone_test_check_pdir(b);
+        pdir_destroy(a);
+        clone_test_check_pdir(b);
+        pdir_destroy(b);
+        VERIFY(clone_test_get_used_mem() == start);
+    }
+    enable_interrupts(&var);
+    enable_preemption();
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(shared_ptable_oom, se_short, &selftest_shared_ptable_oom)
+
+#endif /* __i386__ */
 #endif /* defined(__i386__) || defined(__riscv) */

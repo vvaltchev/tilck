@@ -97,23 +97,29 @@ struct user_mapping *process_get_user_mapping(void *vaddrp)
  * would for an access by the user: it populates the page if it is absent, or,
  * if it is `present` and read-only, makes it writable for a write if the file
  * can. Only a file mapping can do that, and only for an access the mapping
- * allows. Returns true if the page is usable now.
+ * allows. Returns 0 if the page is usable now.
  */
-static bool
+static int
 user_populate_page(ulong vaddr, bool present, bool write)
 {
     struct user_mapping *um;
-    bool ok = false;
+    int rc = -EFAULT;
 
     disable_preemption();
     {
         um = process_get_user_mapping(TO_PTR(vaddr));
 
-        if (um && um->h && ((um->prot & PROT_WRITE) || !write))
-            ok = vfs_handle_fault(um, TO_PTR(vaddr), present, write);
+        if (um && um->h && ((um->prot & PROT_WRITE) || !write)) {
+
+            /* The page needs a page table that is only ours, as in a fault */
+            rc = make_ptables_private(get_curr_pdir(), TO_PTR(vaddr), 1);
+
+            if (!rc && !vfs_handle_fault(um, TO_PTR(vaddr), present, write))
+                rc = -EFAULT;
+        }
     }
     enable_preemption();
-    return ok;
+    return rc;
 }
 
 /*
@@ -137,6 +143,7 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
     pdir_t *pdir = get_curr_pdir();
     const ulong begin = (ulong)vaddrp;
     const ulong end = begin + len;
+    int rc;
 
     if (user_out_of_range(vaddrp, len) || end < begin)
         return -EFAULT;
@@ -151,8 +158,8 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
         if (state == PAGE_STATE_RO && !write)
             continue;
 
-        if (!user_populate_page(va, state == PAGE_STATE_RO, write))
-            return -EFAULT;
+        if ((rc = user_populate_page(va, state == PAGE_STATE_RO, write)))
+            return rc;
     }
 
     return 0;

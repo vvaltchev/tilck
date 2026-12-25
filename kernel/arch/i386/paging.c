@@ -20,6 +20,7 @@
 #include <tilck/kernel/elf_utils.h>
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/errno.h>
+#include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/signal.h>
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/process.h>
@@ -104,9 +105,122 @@ clone_user_ptable(page_table_t *new_pt, page_table_t *orig_pt)
     retain_user_ptable(new_pt);
 }
 
+/*
+ * Page tables shared by fork()
+ * ------------------------------
+ *
+ * fork() does not copy the page tables of the user space: the child's page
+ * directory points at the ones of the parent, and the entries of both become
+ * read-only and PTABLE_COW. The CPU denies a write to a page if the entry of
+ * the directory is read-only, whatever the entry of the page says, to the user
+ * and to the kernel (CR0.WP is set). So, the first write in the 4 MB of a table
+ * faults, and there the process gets a table of its own: a copy, made as
+ * fork() did for every table, or, if nobody else uses the table any more, that
+ * same table.
+ *
+ * The kernel writes to a page table through the linear mapping, where nothing
+ * stops it. Therefore, all the code that changes an entry of a user page table
+ * must look at PTABLE_COW first, and call make_ptable_private() if it is set.
+ *
+ * There is one exception: a table that maps, or has mapped, PAGE_SHARED pages,
+ * which are the ones of files, is PTABLE_NO_COW, and fork() does copy it. File
+ * systems change such a table also in the page directories of processes other
+ * than the current one, where nothing can fail: see ramfs_show_new_block().
+ */
+
+/*
+ * Gives to the i-th entry of `pdir`, which is PTABLE_COW, a page table that no
+ * other page directory uses, and makes the entry writable. Returns false, with
+ * nothing changed, if there is no memory for it.
+ *
+ * The other users of the table run this same code on it. With a preemption
+ * between the check of the count and its decrement, the last two of them could
+ * both make a copy, and the original would be left to nobody. Therefore, all of
+ * this happens with the preemption disabled. In the page fault handler, that is
+ * already the case, see fault_entry(); in a system call, it might not be, as in
+ * the mmap() of a file. The interrupt handlers do not touch the user space.
+ *
+ * After that, nobody else can share the table before the caller has changed it:
+ * only a fork() of the process that has `pdir` does that, and that process is
+ * either the current one or, when a file system changes the mappings of others,
+ * kept from running by the disabled preemption.
+ */
+static bool make_ptable_private(pdir_t *pdir, u32 i)
+{
+    bool success = true;
+
+    disable_preemption();
+    {
+        page_dir_entry_t e = pdir->entries[i];
+        page_table_t *const orig_pt = pdir_get_page_table(pdir, i);
+
+        ASSERT(e.present && !e.rw);
+        ASSERT(e.avail == PTABLE_COW);
+        ASSERT(!is_preemption_enabled());
+
+        if (pf_ref_count_get(LIN_VA_TO_PA(orig_pt)) > 1) {
+
+            page_table_t *const new_pt = kalloc_obj(page_table_t);
+
+            if (LIKELY(new_pt != NULL)) {
+
+                ASSERT(IS_PAGE_ALIGNED(new_pt));
+                pf_set_kind(LIN_VA_TO_PA(new_pt), PF_PTABLE);
+                clone_user_ptable(new_pt, orig_pt);
+                release_user_ptable(orig_pt);
+                e.ptaddr = SHR_BITS(LIN_VA_TO_PA(new_pt), PAGE_SHIFT, u32);
+
+            } else {
+
+                success = false;
+            }
+        }
+
+        if (LIKELY(success)) {
+
+            e.rw = true;
+            e.avail = 0;
+            pdir->entries[i].raw = e.raw;
+
+            /*
+             * The TLB might have, as read-only, any page of the 4 MB. A write
+             * to one that is writable now is allowed to fault once more, on
+             * some CPUs, and the page fault handler would see no reason for it.
+             */
+            if (pdir == get_curr_pdir())
+                set_curr_pdir(pdir);
+        }
+    }
+    enable_preemption();
+    return success;
+}
+
+NODISCARD int
+make_ptables_private(pdir_t *pdir, void *vaddrp, size_t len)
+{
+    const ulong vaddr = (ulong)vaddrp;
+    const u32 first = vaddr >> BIG_PAGE_SHIFT;
+    const u32 last = (vaddr + len - 1) >> BIG_PAGE_SHIFT;
+
+    ASSERT(len > 0);
+    ASSERT(last < BASE_VADDR_PD_IDX);
+
+    for (u32 i = first; i <= last; i++) {
+
+        if (!(pdir->entries[i].avail & PTABLE_COW))
+            continue;
+
+        if (!make_ptable_private(pdir, i))
+            return -ENOMEM;
+    }
+
+    return 0;
+}
+
 enum cow_result handle_potential_cow(void *context)
 {
     regs_t *r = context;
+    pdir_t *const pdir = get_curr_pdir();
     page_table_t *pt;
     u32 vaddr;
 
@@ -118,7 +232,21 @@ enum cow_result handle_potential_cow(void *context)
     const u32 pt_index = (vaddr >> PAGE_SHIFT) & 1023;
     const u32 pd_index = (vaddr >> BIG_PAGE_SHIFT);
     const void *const page_vaddr = (void *)(vaddr & PAGE_MASK);
-    pt = pdir_get_page_table(get_curr_pdir(), pd_index);
+    pt = pdir_get_page_table(pdir, pd_index);
+
+    if (pdir->entries[pd_index].avail & PTABLE_COW) {
+
+        if (get_page_state(pdir, (void *)vaddr) != PAGE_STATE_COW)
+            return COW_NOT_A_COW; /* A page that is just read-only */
+
+        if (!make_ptable_private(pdir, pd_index))
+            return COW_NO_MEM;
+
+        pt = pdir_get_page_table(pdir, pd_index);
+
+        if (pt->pages[pt_index].rw)
+            return COW_RESOLVED; /* Only its page table was COW */
+    }
 
     if (!(pt->pages[pt_index].avail & PAGE_COW_ORIG_RW))
         return COW_NOT_A_COW; /* Not a COW page */
@@ -232,6 +360,13 @@ void handle_page_fault_int(regs_t *r)
          */
         if (!!(um->prot & PROT_WRITE) || !rw) {
 
+            /*
+             * The file is going to map a page there, and it can't fail. If it's
+             * the first one in its page table, the table might be shared.
+             */
+            if (make_ptables_private(get_curr_pdir(), (void *)vaddr, 1))
+                return handle_cow_out_of_mem(r);
+
             if (vfs_handle_fault(um, (void *)vaddr, p, rw))
                 return;
 
@@ -301,7 +436,7 @@ bool is_rw_mapped(pdir_t *pdir, void *vaddrp)
     pt = PA_TO_LIN_VA(pdir->entries[pd_index].ptaddr << PAGE_SHIFT);
     page = pt->pages[pt_index];
 
-    return page.present && page.rw;
+    return page.present && page.rw && e->rw;
 }
 
 enum page_state get_page_state(pdir_t *pdir, void *vaddrp)
@@ -327,7 +462,7 @@ enum page_state get_page_state(pdir_t *pdir, void *vaddrp)
         return PAGE_STATE_ABSENT;
 
     if (page.rw)
-        return PAGE_STATE_RW;
+        return (e->avail & PTABLE_COW) ? PAGE_STATE_COW : PAGE_STATE_RW;
 
     return (page.avail & PAGE_COW_ORIG_RW) ? PAGE_STATE_COW : PAGE_STATE_RO;
 }
@@ -341,6 +476,7 @@ void set_page_rw(pdir_t *pdir, void *vaddrp, bool rw)
 
     pt = PA_TO_LIN_VA(pdir->entries[pd_index].ptaddr << PAGE_SHIFT);
     ASSERT(LIN_VA_TO_PA(pt) != 0);
+    ASSERT(!(pdir->entries[pd_index].avail & PTABLE_COW));
     pt->pages[pt_index].rw = rw;
     invalidate_page_hw(vaddr);
 }
@@ -370,6 +506,13 @@ __unmap_page(pdir_t *pdir, void *vaddrp, bool free_pageframe, bool permissive)
 
     const ulong paddr = (ulong)
         pt->pages[pt_index].pageAddr << PAGE_SHIFT;
+
+    /*
+     * Nothing can be unmapped from a page table that others may use. Whoever
+     * unmaps something else than what it has just mapped, or the page of a
+     * file, calls make_ptables_private() first, as that can fail.
+     */
+    ASSERT(!(pdir->entries[pd_index].avail & PTABLE_COW));
 
     /* The pages that the kernel maps for itself, as vmalloc(), stay PF_HEAP */
     const enum pf_kind kind = pt->pages[pt_index].us ? PF_USER : PF_HEAP;
@@ -544,6 +687,17 @@ map_page_int(pdir_t *pdir, void *vaddrp, ulong paddr, ulong hw_flags)
     if (pt->pages[pt_index].present)
         return -EADDRINUSE;
 
+    if (pdir->entries[pd_index].avail & PTABLE_COW) {
+
+        if (!make_ptable_private(pdir, pd_index))
+            return -ENOMEM;
+
+        pt = pdir_get_page_table(pdir, pd_index);
+    }
+
+    if (hw_flags & (PAGE_SHARED << PG_CUSTOM_B0_POS))
+        pdir->entries[pd_index].avail |= PTABLE_NO_COW;
+
     pt->pages[pt_index].raw = PG_PRESENT_BIT | hw_flags | paddr;
     pf_ref_count_inc(paddr);
     invalidate_page_hw(vaddr);
@@ -716,50 +870,86 @@ map_pages(pdir_t *pdir,
                       (u32)((!us) << PG_GLOBAL_BIT_POS));
 }
 
+/*
+ * Fills the user part of `new_pdir`, which is empty, with what the one of
+ * `pdir` maps. Returns false if there is no memory for a page table to copy.
+ */
+static bool pdir_clone_user_part(pdir_t *new_pdir, pdir_t *pdir)
+{
+    page_table_t *new_pt;
+
+    ASSERT(!is_preemption_enabled());
+
+    for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
+
+        page_dir_entry_t e = pdir->entries[i];
+
+        if (!e.present)
+            continue;
+
+        /* User-space cannot use 4-MB pages */
+        ASSERT(!e.psize);
+
+        if (e.avail & PTABLE_NO_COW) {
+
+            if (!(new_pt = kalloc_obj(page_table_t)))
+                return false;
+
+            ASSERT(IS_PAGE_ALIGNED(new_pt));
+            pf_set_kind(LIN_VA_TO_PA(new_pt), PF_PTABLE);
+            clone_user_ptable(new_pt, pdir_get_page_table(pdir, i));
+            e.ptaddr = SHR_BITS(LIN_VA_TO_PA(new_pt), PAGE_SHIFT, u32);
+
+        } else {
+
+            e.rw = false;
+            e.avail = PTABLE_COW;
+            pdir->entries[i].raw = e.raw;
+            retain_user_ptable(pdir_get_page_table(pdir, i));
+        }
+
+        new_pdir->entries[i].raw = e.raw;
+    }
+
+    return true;
+}
+
+/*
+ * The page tables are shared or copied: see "Page tables shared by fork()".
+ * If `pdir` is the current one, the caller must flush the TLB, as `pdir` has
+ * become read-only, but for the PAGE_SHARED pages.
+ */
 pdir_t *pdir_clone(pdir_t *pdir)
 {
-    pdir_t *new_pdir = kalloc_obj(pdir_t);
+    const u32 user_size = BASE_VADDR_PD_IDX * sizeof(page_dir_entry_t);
+    pdir_t *const new_pdir = kalloc_obj(pdir_t);
+    bool success;
 
     if (!new_pdir)
         return NULL;
 
     ASSERT(IS_PAGE_ALIGNED(new_pdir));
     pf_set_kind(LIN_VA_TO_PA(new_pdir), PF_PTABLE);
-    memcpy32(new_pdir, pdir, sizeof(pdir_t) / 4);
 
-    for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
+    /*
+     * Each user entry of the new pdir is empty until it points at a page table
+     * that the new pdir uses. This way, if we run out of memory, pdir_destroy()
+     * undoes what we did and nothing else.
+     */
+    bzero(new_pdir, user_size);
+    memcpy32(&new_pdir->entries[BASE_VADDR_PD_IDX],
+             &pdir->entries[BASE_VADDR_PD_IDX],
+             1024 - BASE_VADDR_PD_IDX);
 
-        /* User-space cannot use 4-MB pages */
-        ASSERT(!pdir->entries[i].psize);
-
-        if (!pdir->entries[i].present)
-            continue;
-
-        page_table_t *const pt = kalloc_obj(page_table_t);
-
-        if (UNLIKELY(!pt)) {
-
-            for (; i > 0; i--) {
-                if (pdir->entries[i - 1].present)
-                    free_ptable(pdir_get_page_table(new_pdir, i - 1));
-            }
-
-            free_ptable(new_pdir);
-            return NULL;
-        }
-
-        ASSERT(IS_PAGE_ALIGNED(pt));
-        pf_set_kind(LIN_VA_TO_PA(pt), PF_PTABLE);
-        new_pdir->entries[i].ptaddr=SHR_BITS(LIN_VA_TO_PA(pt),PAGE_SHIFT,u32);
+    disable_preemption();
+    {
+        success = pdir_clone_user_part(new_pdir, pdir);
     }
+    enable_preemption();
 
-    for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
-
-        if (!pdir->entries[i].present)
-            continue;
-
-        clone_user_ptable(pdir_get_page_table(new_pdir, i),
-                          pdir_get_page_table(pdir, i));
+    if (UNLIKELY(!success)) {
+        pdir_destroy(new_pdir);
+        return NULL;
     }
 
     return new_pdir;
@@ -885,6 +1075,9 @@ void pdir_destroy(pdir_t *pdir)
 
         page_table_t *const pt = pdir_get_page_table(pdir, i);
 
+        if (release_user_ptable(pt) > 0)
+            continue; /* Others use it, and the pages that it maps */
+
         for (u32 j = 0; j < 1024; j++) {
 
             if (!pt->pages[j].present)
@@ -898,10 +1091,6 @@ void pdir_destroy(pdir_t *pdir)
         }
 
         // We freed all the pages, now free the whole page-table.
-        DEBUG_ONLY_UNSAFE(const u32 users =)
-            release_user_ptable(pt);
-
-        ASSERT(users == 0);
         free_ptable(pt);
     }
 
@@ -966,6 +1155,7 @@ static void set_4kb_page_pat_wc(pdir_t *pdir, void *vaddrp)
     pt = PA_TO_LIN_VA(pdir->entries[pd_index].ptaddr << PAGE_SHIFT);
     ASSERT(IS_PAGE_ALIGNED(pt));
     ASSERT(pt != NULL);
+    ASSERT(!(pdir->entries[pd_index].avail & PTABLE_COW));
 
     // 111 => entry[7] in the PAT MSR. See init_pat()
     pt->pages[pt_index].pat = 1;
