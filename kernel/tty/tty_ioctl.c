@@ -114,20 +114,27 @@ static int tty_ioctl_tcgets(struct tty *t, void *argp)
 
 static int tty_ioctl_tcsets(struct tty *t, void *argp)
 {
-    int rc;
-    struct termios saved = t->c_term;
+    struct termios new_term;
 
-    rc = copy_from_user(&t->c_term, argp, sizeof(struct termios));
-    if (rc < 0) {
-        t->c_term = saved;
+    if (copy_from_user(&new_term, argp, sizeof(struct termios)))
         return -EFAULT;
+
+    /*
+     * The termios and the two tables that depend on its control characters
+     * change together: who uses them, a worker thread that handles a key or a
+     * task that writes, never sees some of them old and some of them new. No
+     * interrupt handler does that: they leave the keys to the worker threads.
+     */
+    disable_preemption();
+    {
+        if ((t->c_term.c_lflag & ICANON) != (new_term.c_lflag & ICANON))
+            t->end_line_delim_count = 0;
+
+        t->c_term = new_term;
+        tty_update_ctrl_handlers(t);
+        tty_update_default_state_tables(t);
     }
-
-    if ((t->c_term.c_lflag & ICANON) != (saved.c_lflag & ICANON))
-        t->end_line_delim_count = 0;
-
-    tty_update_ctrl_handlers(t);
-    tty_update_default_state_tables(t);
+    enable_preemption();
     return 0;
 }
 
