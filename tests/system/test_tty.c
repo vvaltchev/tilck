@@ -230,6 +230,54 @@ int cmd_tty_setsid(int argc, char **argv)
     return 0;
 }
 
+/*
+ * Test that a session leader that takes a terminal (TIOCSCTTY) has its group in
+ * the foreground there, and can read right away: here, it finds nothing. The
+ * terminal is the second serial port, as nobody uses it.
+ */
+int cmd_tty_sctty(int argc, char **argv)
+{
+    const char *const path = "/dev/ttyS1";
+    int fd, pid, pgid, rc, wstatus;
+    char c;
+
+    fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+
+    if (fd < 0) {
+        printf("No terminal %s: skipping the test\n", path);
+        return 0;
+    }
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        rc = setsid();
+        DEVSHELL_CMD_ASSERT(rc == getpid());
+
+        rc = tcgetpgrp(fd);
+        DEVSHELL_CMD_ASSERT(rc == -1 && errno == ENOTTY);
+        rc = ioctl(fd, TIOCSCTTY, 0);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        pgid = tcgetpgrp(fd);
+        rc = read(fd, &c, 1);
+        printf("group: %d, expected: %d\n", pgid, getpid());
+        printf("read: %d, errno: %d, expected: %d\n", rc, errno, EAGAIN);
+
+        DEVSHELL_CMD_ASSERT(pgid == getpid());
+        DEVSHELL_CMD_ASSERT(rc == -1 && errno == EAGAIN);
+        exit(0);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+    close(fd);
+    return 0;
+}
+
 /* Is the controlling terminal of this process the first serial port? */
 static bool is_ctty_serial(void)
 {

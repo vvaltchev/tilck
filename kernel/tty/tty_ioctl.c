@@ -287,7 +287,13 @@ static int tty_ioctl_TIOCSCTTY(struct tty *t, void *argp)
     if (pi->sid != pi->pid)
         return -EPERM; /* not a session leader */
 
-    pi->proc_tty = t;
+    disable_preemption();
+    {
+        /* The caller can use the terminal right away: it's in the foreground */
+        pi->proc_tty = t;
+        t->fg_pgid = pi->pgid;
+    }
+    enable_preemption();
     return 0;
 }
 

@@ -853,8 +853,9 @@ int cmd_fmmap18(int argc, char **argv)
 /*
  * The child of fmmap19: a program that uses the console on the screen in
  * graphics mode, draws on the page of /dev/fb0 at `off`, and dies like that.
- * If `has_tty`, that console is also its controlling terminal; otherwise, it
- * has none. If `forks`, the one that draws and dies is a child of the program.
+ * If `has_tty`, it keeps its controlling terminal, which is that console when
+ * the test runs there; otherwise, it has none. If `forks`, the one that draws
+ * and dies is a child of the program.
  */
 static void
 fmmap19_child(int fd, int ttyfd, size_t off, bool has_tty, bool forks)
@@ -863,7 +864,7 @@ fmmap19_child(int fd, int ttyfd, size_t off, bool has_tty, bool forks)
     int pid, wstatus;
     char *map;
 
-    if (setsid() < 0 || (has_tty && ioctl(ttyfd, TIOCSCTTY, 0)))
+    if (!has_tty && setsid() < 0)
         exit(1);
 
     if (ioctl(ttyfd, KDSETMODE, KD_GRAPHICS))
