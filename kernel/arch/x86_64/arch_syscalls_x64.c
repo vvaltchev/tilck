@@ -23,8 +23,7 @@ void sysenter_entry(void);
 typedef long (*syscall_type)();
 
 #define SYSFL_NO_TRACE                      0b00000001
-#define SYSFL_NO_SIG                        0b00000010
-#define SYSFL_NO_PREEMPT                    0b00000100
+#define SYSFL_NO_PREEMPT                    0b00000010
 
 struct syscall {
 

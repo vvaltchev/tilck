@@ -181,8 +181,8 @@ void process_set_cwd2_nolock(struct vfs_path *tp);
 void process_set_cwd2_nolock_raw(struct process *pi, struct vfs_path *tp);
 void terminate_process(int exit_code, int term_sig);
 void close_cloexec_handles(struct process *pi);
-int setup_sig_handler(struct task *ti,
-                      regs_t *r,
+int setup_sig_handler(regs_t *r,
+                      const ulong *mask,
                       ulong user_func,
                       int signum);
 void setup_pause_trampoline(regs_t *r);

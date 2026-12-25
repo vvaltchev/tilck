@@ -9,19 +9,28 @@
 /* Internal stuff (used by process.c, process32.c, misc.c, sched.c, fork.c) */
 extern char *kernel_initial_stack[KERNEL_STACK_SIZE];
 
+/*
+ * What the kernel leaves on the user stack when it makes a process run a signal
+ * handler, and what rt_sigreturn() puts back when the handler returns.
+ */
+struct sig_frame {
+    regs_t regs;                              /* the interrupted registers */
+    ulong mask[K_SIGACTION_MASK_WORDS];       /* the signals blocked then */
+};
+
 /* See the comments below in setup_sig_handler() */
 #define SIG_HANDLER_ALIGN_ADJUST                                      \
     (                                                                 \
         (                                                             \
             + USERMODE_STACK_ALIGN                                    \
-            - sizeof(regs_t)               /* regs */                 \
+            - sizeof(struct sig_frame)                                \
             - sizeof(ulong)                /* signum */               \
         ) % USERMODE_STACK_ALIGN                                      \
     )
 
 void switch_to_initial_kernel_stack(void);
-int save_regs_on_user_stack(regs_t *r);
-void restore_regs_from_user_stack(regs_t *r);
+int push_sig_frame(regs_t *r, const ulong *mask);
+int pop_sig_frame(regs_t *r, ulong *mask);
 void restore_interrupted_regs(regs_t *r, const regs_t *saved);
 void free_common_task_allocs(struct task *ti);
 void process_free_mappings_info(struct process *pi);

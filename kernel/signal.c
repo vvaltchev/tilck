@@ -34,12 +34,9 @@ static void __add_sig(ulong *set, int signum)
     set[slot] |= (1 << index);
 }
 
-static void add_pending_sig(struct task *ti, int signum, int fl)
+static void add_pending_sig(struct task *ti, int signum)
 {
     __add_sig(ti->sa_pending, signum);
-
-    if (fl & SIG_FL_FAULT)
-        __add_sig(ti->sa_fault_pending, signum);
 }
 
 static void __del_sig(ulong *set, int signum)
@@ -61,7 +58,6 @@ static void __del_sig(ulong *set, int signum)
 static void del_pending_sig(struct task *ti, int signum)
 {
     __del_sig(ti->sa_pending, signum);
-    __del_sig(ti->sa_fault_pending, signum);
 }
 
 static bool __is_sig_set(ulong *set, int signum)
@@ -90,20 +86,30 @@ static bool is_sig_masked(struct task *ti, int signum)
     return __is_sig_set(ti->sa_mask, signum);
 }
 
+/* Replace the mask of `ti`: nobody can block SIGKILL and SIGSTOP */
+static void set_sig_mask(struct task *ti, const ulong *mask)
+{
+    memcpy(ti->sa_mask, mask, sizeof(ti->sa_mask));
+    __del_sig(ti->sa_mask, SIGKILL);
+    __del_sig(ti->sa_mask, SIGSTOP);
+}
+
+static void block_all_signals(struct task *ti)
+{
+    memset(ti->sa_mask, 0xff, sizeof(ti->sa_mask));
+    __del_sig(ti->sa_mask, SIGKILL);
+    __del_sig(ti->sa_mask, SIGSTOP);
+}
+
+/* The pending signal, not blocked, with the lowest number, or -1 */
 static int get_first_pending_sig(struct task *ti)
 {
     for (u32 i = 0; i < K_SIGACTION_MASK_WORDS; i++) {
 
-        ulong val = ti->sa_pending[i];
+        const ulong val = ti->sa_pending[i] & ~ti->sa_mask[i];
 
-        if (val != 0) {
-
-            u32 idx = get_first_set_bit_index_l(val);
-            int signum = (int)(i * NBITS + idx + 1);
-
-            if (!is_sig_masked(ti, signum))
-                return signum;
-        }
+        if (val != 0)
+            return (int)(i * NBITS + get_first_set_bit_index_l(val) + 1);
     }
 
     return -1;
@@ -115,10 +121,8 @@ void drop_all_pending_signals(void *__curr)
 
     ASSERT(!is_preemption_enabled());
 
-    for (u32 i = 0; i < K_SIGACTION_MASK_WORDS; i++) {
+    for (u32 i = 0; i < K_SIGACTION_MASK_WORDS; i++)
         ti->sa_pending[i] = 0;
-        ti->sa_fault_pending[i] = 0;
-    }
 }
 
 void reset_all_custom_signal_handlers(void *__curr)
@@ -147,7 +151,11 @@ kill_task_now_or_later(struct task *ti, void *regs, int signum)
 
     } else {
 
-        /* We have to setup a trampoline to any syscall */
+        /*
+         * We have to setup a trampoline to any syscall. The signal has to be
+         * pending: otherwise, that syscall would just sleep.
+         */
+        add_pending_sig(ti, signum);
         setup_pause_trampoline(regs);
     }
 }
@@ -155,7 +163,7 @@ kill_task_now_or_later(struct task *ti, void *regs, int signum)
 /*
  * Try to deliver a pending signal to `ti`.
  *
- * Called from four code paths, identified by `sig_state`:
+ * Called from three code paths, identified by `sig_state`:
  *
  *   - sig_in_syscall: from do_syscall / do_special_syscall after the
  *     syscall body has run (eax/a0 already holds the syscall return
@@ -168,12 +176,15 @@ kill_task_now_or_later(struct task *ti, void *regs, int signum)
  *   - sig_in_fault: from fault_entry on a fault that didn't originate
  *     inside a syscall (so we deliver any HW-fault signal directly).
  *
- *   - sig_in_return: from sys_rt_sigreturn, to chain another pending
- *     signal's handler instead of restoring user regs immediately.
- *
  * If a custom handler is installed, setup_sig_handler() saves the
- * current `regs` to a sigframe on the user stack and rewrites `regs`
- * to redirect user-mode resumption into the handler. Returns true.
+ * current `regs` and signal mask to a sigframe on the user stack and
+ * rewrites `regs` to redirect user-mode resumption into the handler.
+ * From then on, all the signals are blocked, as if each handler had
+ * been installed with a full sa_mask, until something changes the mask:
+ * rt_sigreturn, or the handler itself with sigprocmask(). There is no
+ * other trace of a running handler: a process can also leave it with
+ * longjmp(). The other pending signals are delivered on the way out of
+ * rt_sigreturn, as of any other syscall. Returns true.
  * For default-action-terminate (or SIGKILL on the current task),
  * kill_task_now_or_later() runs terminate_process() which is NORETURN.
  *
@@ -212,10 +223,7 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
     if (UNLIKELY(ti->stop_pending))
         stop_curr_task();
 
-    /* Unmask the pending signals caused by HW faults */
-    for (u32 i = 0; i < K_SIGACTION_MASK_WORDS; i++) {
-        ti->sa_mask[i] &= ~ti->sa_fault_pending[i];
-    }
+    ASSERT(!is_sig_masked(ti, SIGKILL));
 
     if (is_pending_sig(ti, SIGKILL)) {
 
@@ -229,16 +237,19 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
         return true;
     }
 
-    if (ti->nested_sig_handlers > 0 && sig_state != sig_in_return) {
-        /*
-         * For the moment, in Tilck only signal handlers (even of different
-         * types) will not be able to interrupt each other. This is the
-         * equivalent of having each sigaction's sa_mask = 0xffffffff[...].
-         */
-        return false;
-    }
-
     sig = get_first_pending_sig(ti);
+
+    if (UNLIKELY(ti->restore_old_mask)) {
+
+        /*
+         * The way out of sigsuspend(). Its mask was there to choose the signal
+         * above. From now on, the mask is the one that the task had before, no
+         * matter what we do: a new sigframe gets that one.
+         */
+        ASSERT(sig_state == sig_in_syscall);
+        set_sig_mask(ti, ti->sa_old_mask);
+        ti->restore_old_mask = false;
+    }
 
     if (sig < 0)
         return false;
@@ -253,12 +264,15 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
 
         del_pending_sig(ti, sig);
 
-        if (setup_sig_handler(ti, regs, (ulong)handler, sig) < 0) {
+        if (setup_sig_handler(regs, ti->sa_mask, (ulong)handler, sig) < 0) {
 
             /* We got a FAULT while trying to setup the user stack */
             printk("WARNING: can't setup stack for task %d: kill\n", ti->tid);
             kill_task_now_or_later(ti, regs, SIGKILL);
+            return true;
         }
+
+        block_all_signals(ti);
 
     } else {
 
@@ -319,7 +333,7 @@ static void action_terminate(struct task *ti, int signum, int fl)
     ASSERT(!is_preemption_enabled());
     ASSERT(!is_kernel_thread(ti));
 
-    add_pending_sig(ti, signum, fl);
+    add_pending_sig(ti, signum);
 
     if (!is_sig_masked(ti, signum)) {
         signal_wakeup_task(ti, signum);
@@ -449,6 +463,18 @@ static void do_send_signal(struct task *ti, int signum, int fl)
         h = SIG_IGN;
     }
 
+    if ((fl & SIG_FL_FAULT) && (h == SIG_IGN || is_sig_masked(ti, signum))) {
+
+        /*
+         * The signal of a hardware fault cannot be ignored, nor wait: the same
+         * instruction would fault again, forever. As on Linux, in this case it
+         * kills the process, even if there is a handler.
+         */
+        ti->pi->sa_handlers[signum - 1] = SIG_DFL;
+        __del_sig(ti->sa_mask, signum);
+        h = SIG_DFL;
+    }
+
     if (h == SIG_IGN) {
 
         action_ignore(ti, signum, fl);
@@ -465,7 +491,7 @@ static void do_send_signal(struct task *ti, int signum, int fl)
 
     } else {
 
-        add_pending_sig(ti, signum, fl);
+        add_pending_sig(ti, signum);
 
         if (!is_sig_masked(ti, signum))
             signal_wakeup_task(ti, signum);
@@ -511,36 +537,12 @@ err_end:
 
 bool pending_signals(void)
 {
-    struct task *curr = get_curr_task();
-    STATIC_ASSERT(K_SIGACTION_MASK_WORDS <= 2);
-
-    if (curr->nested_sig_handlers > 0) {
-
-        /*
-         * Because we don't support nested signal handlers at the moment, it's
-         * much better to return false inconditionally here. Otherwise, in case
-         * a signal was sent during a signal handler, most syscalls will return
-         * -EINTR and the user program will likely end up in an stuck in an
-         * endless loop.
-         *
-         * TODO: add support for nested signal handlers.
-         */
-        return false;
-    }
-
-#if K_SIGACTION_MASK_WORDS == 1
-        return (curr->sa_pending[0] & ~curr->sa_mask[0]) != 0;
-#else
-        return (curr->sa_pending[0] & ~curr->sa_mask[0]) != 0 ||
-               (curr->sa_pending[1] & ~curr->sa_mask[1]) != 0;
-#endif
+    return get_first_pending_sig(get_curr_task()) > 0;
 }
 
 /*
  * Would the current task take `signum`, if it were sent to it now? It would
- * not if it blocks the signal or ignores it, also by default. The same holds
- * while it runs a signal handler, as all the signals are blocked then: see
- * pending_signals().
+ * not if it blocks the signal or ignores it, also by default.
  */
 bool curr_task_takes_signal(int signum)
 {
@@ -550,7 +552,7 @@ bool curr_task_takes_signal(int signum)
     ASSERT(IN_RANGE(signum, 1, _NSIG));
     h = curr->pi->sa_handlers[signum - 1];
 
-    if (is_sig_masked(curr, signum) || curr->nested_sig_handlers > 0)
+    if (is_sig_masked(curr, signum))
         return false;
 
     if (h == SIG_DFL) {
@@ -777,31 +779,24 @@ sys_rt_sigprocmask(int how,
 
     if (user_set) {
 
+        ulong mask[K_SIGACTION_MASK_WORDS];
+
+        if (copy_from_user(mask, user_set, sizeof(mask)))
+            return -EFAULT;
+
         for (u32 i = 0; i < K_SIGACTION_MASK_WORDS; i++) {
-
-            ulong w = 0;
-
-            rc = copy_from_user(
-                &w,
-                (char *)user_set + i * sizeof(ulong),
-                sizeof(ulong)
-            );
-
-            if (rc)
-                return -EFAULT;
 
             switch (how) {
 
                 case SIG_BLOCK:
-                    ti->sa_mask[i] |= w;
+                    mask[i] |= ti->sa_mask[i];
                     break;
 
                 case SIG_UNBLOCK:
-                    ti->sa_mask[i] &= ~w;
+                    mask[i] = ti->sa_mask[i] & ~mask[i];
                     break;
 
                 case SIG_SETMASK:
-                    ti->sa_mask[i] = w;
                     break;
 
                 default:
@@ -809,9 +804,7 @@ sys_rt_sigprocmask(int how,
             }
         }
 
-        __del_sig(ti->sa_mask, SIGSTOP);
-        __del_sig(ti->sa_mask, SIGKILL);
-
+        set_sig_mask(ti, mask);
     }
 
     return 0;
@@ -852,66 +845,24 @@ sys_rt_sigpending(sigset_t *u_set, size_t sigsetsize)
 
 int sys_rt_sigsuspend(sigset_t *u_mask, size_t sigsetsize)
 {
-    int rc;
     struct task *curr = get_curr_task();
+    ulong mask[K_SIGACTION_MASK_WORDS];
 
     ASSERT(!is_preemption_enabled()); /* Thanks to SYSFL_NO_PREEMPT */
 
-    if (curr->nested_sig_handlers > 0) {
-
-        /*
-         * For the moment, we don't support nested signal handlers. Therefore,
-         * it doesn't make sense allowing sigsuspend() to be called from a
-         * signal handler and expect a signal to be delivered.
-         *
-         * TODO: add support for nested signal handlers.
-         */
-
-        return -EPERM;
-    }
-
-    /*
-     * The `in_sigsuspend` flag must NOT be set here, as we already checked
-     * that we're not running inside a signal handler.
-     */
-    ASSERT(!curr->in_sigsuspend);
-
-    if (sigsetsize < sizeof(curr->sa_mask))
+    if (sigsetsize < sizeof(mask))
         return -EINVAL;
 
-    /* OK, we're not in a signal handler. Now, save the current signal mask. */
-    memcpy(curr->sa_old_mask, curr->sa_mask, sizeof(curr->sa_old_mask));
-
-    /* Now try to set the new mask */
-    rc = copy_from_user(curr->sa_mask, u_mask, sizeof(curr->sa_mask));
-
-    if (rc) {
-
-        /* Oops, u_mask pointed to invalid memory in userspace */
-        /* Restore the saved mask */
-        memcpy(curr->sa_mask, curr->sa_old_mask, sizeof(curr->sa_old_mask));
+    if (copy_from_user(mask, u_mask, sizeof(mask)))
         return -EFAULT;
-    }
 
-    /*
-     * We must raise the `in_sigsuspend` flag, otherwise the old mask won't be
-     * restored.
-     */
-    curr->in_sigsuspend = true;
+    /* From here on, the way out is process_signals(): it restores the mask */
+    ASSERT(!curr->restore_old_mask);
+    memcpy(curr->sa_old_mask, curr->sa_mask, sizeof(curr->sa_old_mask));
+    curr->restore_old_mask = true;
+    set_sig_mask(curr, mask);
 
-    /*
-     * OK, now the signal mask has been updated, but we cannot still fully trust
-     * user code and allow it to mask SIGKILL and SIGSTOP.
-     */
-
-    __del_sig(curr->sa_mask, SIGKILL);
-    __del_sig(curr->sa_mask, SIGSTOP);
-
-    /*
-     * OK, now go to sleep, behaving like sys_pause(). sys_rt_sigreturn() will
-     * restore the old mask.
-     */
-
+    /* OK, now go to sleep, behaving like sys_pause() */
     return sys_pause();
 }
 
@@ -949,42 +900,35 @@ __sighandler_t sys_signal(int signum, __sighandler_t handler)
     NOT_IMPLEMENTED(); // deprecated interface
 }
 
+/*
+ * Called by the code that a signal handler returns to, in the vdso, with the
+ * user stack as setup_sig_handler() left it. Any program can do the same at any
+ * time, with anything on its stack.
+ */
 ulong sys_rt_sigreturn(void)
 {
-    ulong user_sp;
     struct task *curr = get_curr_task();
     regs_t *r = curr->state_regs;
+    ulong mask[K_SIGACTION_MASK_WORDS];
+    ulong user_sp = regs_get_usersp(r);
 
     ASSERT(!is_preemption_enabled()); /* Thanks to SYSFL_NO_PREEMPT */
+    trace_printk(10, "Done running signal handler");
 
-    if (LIKELY(curr->nested_sig_handlers > 0)) {
+    user_sp +=
+        sizeof(ulong)               /* compensate the "push signum"    */
+        + SIG_HANDLER_ALIGN_ADJUST; /* compensate the forced alignment */
+    regs_set_usersp(r, user_sp);
 
-        trace_printk(10, "Done running signal handler");
+    if (pop_sig_frame(r, mask) < 0) {
 
-        user_sp = regs_get_usersp(r);
-        user_sp +=
-            sizeof(ulong)               /* compensate the "push signum"    */
-            + SIG_HANDLER_ALIGN_ADJUST; /* compensate the forced alignment */
-        regs_set_usersp(r, user_sp);
-
-        if (!process_signals(curr, sig_in_return, r)) {
-
-            if (curr->in_sigsuspend) {
-                memcpy(curr->sa_mask, curr->sa_old_mask, sizeof(curr->sa_mask));
-                curr->in_sigsuspend = false;
-            }
-
-            restore_regs_from_user_stack(r);
-        }
-
-        curr->nested_sig_handlers--;
-        ASSERT(curr->nested_sig_handlers >= 0);
-
-    } else {
-
-        /* An user process tried to call directly rt_sigreturn() */
-        set_return_register(r, (ulong) -ENOSYS);
+        /* Oops, something really weird happened here */
+        enable_preemption();
+        terminate_process(0, SIGSEGV);
+        NOT_REACHED();
     }
+
+    set_sig_mask(curr, mask);
 
     /*
      * NOTE: we must return r->eax because syscalls are called by handle_syscall

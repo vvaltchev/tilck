@@ -42,24 +42,23 @@ STATIC_ASSERT(
 
 STATIC_ASSERT(sizeof(struct task_and_process) <= 1024);
 
-int setup_sig_handler(struct task *ti,
-                      regs_t *r,
+int setup_sig_handler(regs_t *r,
+                      const ulong *mask,
                       ulong user_func,
                       int signum)
 {
-    if (ti->nested_sig_handlers == 0) {
+    /* As the instruction `call` leaves the stack: return address, argument */
+    const ulong call_frame[2] = { post_sig_handler_user_vaddr, (ulong)signum };
+    int rc;
 
-        int rc;
-
-        if ((rc = save_regs_on_user_stack(r)) < 0)
-            return rc;
-    }
+    if ((rc = push_sig_frame(r, mask)))
+        return rc;
 
     r->eip = user_func;
-    r->useresp -= SIG_HANDLER_ALIGN_ADJUST;
-    push_on_user_stack(r, (ulong)signum);
-    push_on_user_stack(r, post_sig_handler_user_vaddr);
-    ti->nested_sig_handlers++;
+    r->useresp -= SIG_HANDLER_ALIGN_ADJUST + sizeof(call_frame);
+    rc = copy_to_user(TO_PTR(r->useresp), call_frame, sizeof(call_frame));
+    if (rc)
+        return rc;
 
     /*
      * Check that the stack pointer + 4 is aligned at a 16-bytes boundary.

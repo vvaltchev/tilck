@@ -248,7 +248,7 @@ void terminate_process(int exit_code, int term_sig)
 
     /* Drop the any pending signals and prevent new from being enqueued */
     drop_all_pending_signals(ti);
-    ti->nested_sig_handlers = -1;
+    ti->dying = true;
 
     /*
      * Close all the handles, keeping the preemption enabled while doing so.

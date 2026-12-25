@@ -29,9 +29,8 @@ typedef long (*syscall_raw_regs)(
 );
 
 #define SYSFL_NO_TRACE                      0b00000001
-#define SYSFL_NO_SIG                        0b00000010
-#define SYSFL_NO_PREEMPT                    0b00000100
-#define SYSFL_RAW_REGS                      0b00001000
+#define SYSFL_NO_PREEMPT                    0b00000010
+#define SYSFL_RAW_REGS                      0b00000100
 
 struct syscall {
 
@@ -211,10 +210,7 @@ static struct syscall syscalls[MAX_SYSCALLS] =
     [136] = DECL_SYS(sys_rt_sigpending, SYSFL_NO_PREEMPT),
     [137] = DECL_SYS(sys_rt_sigtimedwait, 0),
     [138] = DECL_SYS(sys_rt_sigqueueinfo, 0),
-    [139] = DECL_SYS(
-        sys_rt_sigreturn,
-        0 | SYSFL_NO_TRACE | SYSFL_NO_SIG | SYSFL_NO_PREEMPT
-    ),
+    [139] = DECL_SYS(sys_rt_sigreturn, SYSFL_NO_TRACE | SYSFL_NO_PREEMPT),
     [140] = DECL_SYS(sys_setpriority, 0),
     [141] = DECL_SYS(sys_getpriority, 0),
     [142] = DECL_SYS(sys_reboot, 0),
@@ -427,7 +423,6 @@ static void do_special_syscall(regs_t *r)
     const u32 sn = r->a7;
     const u32 fl = syscalls[sn].flags;
     const syscall_type fptr = syscalls[sn].fptr;
-    const bool signals = ~fl & SYSFL_NO_SIG;
     const bool preemptable = ~fl & SYSFL_NO_PREEMPT;
     const bool traceable = ~fl & SYSFL_NO_TRACE;
     const bool raw_regs = fl & SYSFL_RAW_REGS;
@@ -447,8 +442,7 @@ static void do_special_syscall(regs_t *r)
     if (preemptable)
         disable_preemption();
 
-    if (signals)
-        process_signals(curr, sig_in_syscall, r);
+    process_signals(curr, sig_in_syscall, r);
 }
 
 static void do_syscall(regs_t *r)

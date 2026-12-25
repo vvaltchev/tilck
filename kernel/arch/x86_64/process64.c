@@ -73,8 +73,8 @@ set_kernel_stack(ulong addr)
 }
 
 int
-setup_sig_handler(struct task *ti,
-                  regs_t *r,
+setup_sig_handler(regs_t *r,
+                  const ulong *mask,
                   ulong user_func,
                   int signum)
 {

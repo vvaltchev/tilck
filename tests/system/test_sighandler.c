@@ -6,9 +6,11 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <errno.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 
 #include "devshell.h"
@@ -16,7 +18,8 @@
 
 /*
  * What a process can do with its signal handlers. All of these tests pass on
- * Linux too.
+ * Linux too. On Tilck, all the signals are blocked while a handler runs: where
+ * that makes a difference, the handler is installed with a full sa_mask.
  */
 
 /*
@@ -231,5 +234,713 @@ int cmd_sigframe2(int argc, char **argv)
         printf("FAIL: child killed by signal %d\n", WTERMSIG(wstatus));
 
     DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+    return 0;
+}
+
+/* Installs a handler with all the signals in its sa_mask */
+static void sigh_install(int sig, void (*handler)(int))
+{
+    struct sigaction act = { .sa_handler = handler };
+    int rc;
+
+    sigfillset(&act.sa_mask);
+    rc = sigaction(sig, &act, NULL);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/* The current mask: a bit for each of the signals from 1 to 31 */
+static unsigned sigh_get_mask(void)
+{
+    unsigned mask = 0;
+    sigset_t set;
+    int rc;
+
+    rc = sigprocmask(0, NULL, &set);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 1; i < 32; i++)
+        mask |= (unsigned)sigismember(&set, i) << i;
+
+    return mask;
+}
+
+static void sigh_set_mask(unsigned mask)
+{
+    sigset_t set;
+    int rc;
+
+    sigemptyset(&set);
+
+    for (int i = 1; i < 32; i++) {
+        if (mask & (1u << i))
+            sigaddset(&set, i);
+    }
+
+    rc = sigprocmask(SIG_SETMASK, &set, NULL);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+#define SIG_BIT(sig)                 (1u << (sig))
+#define ALL_BLOCKED                                            \
+    (~(1u | SIG_BIT(SIGKILL) | SIG_BIT(SIGSTOP)))
+
+static void sigh_check_mask(const char *when, unsigned expected)
+{
+    const unsigned mask = sigh_get_mask();
+
+    if (mask != expected)
+        printf("%s: mask: %#x, expected: %#x\n", when, mask, expected);
+
+    DEVSHELL_CMD_ASSERT(mask == expected);
+}
+
+/*
+ * Waits for the end of a child, for two seconds at most. Returns its exit code,
+ * minus the signal that has killed it, or 1000 if it is still there.
+ */
+static int sigh_wait_end(int pid)
+{
+    int rc, wstatus;
+
+    for (int i = 0; i < 2000; i++) {
+
+        rc = waitpid(pid, &wstatus, WNOHANG);
+        DEVSHELL_CMD_ASSERT(rc == 0 || rc == pid);
+
+        if (rc == pid) {
+            return WIFSIGNALED(wstatus)
+                    ? -WTERMSIG(wstatus)
+                    : WEXITSTATUS(wstatus);
+        }
+
+        usleep(1000);
+    }
+
+    kill(pid, SIGKILL);
+    return 1000;
+}
+
+/* Runs `func` in a child and checks how it ends: see sigh_wait_end() */
+static void sigh_run(const char *what, void (*func)(void), int expected)
+{
+    int pid, res;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        func();
+        exit(0);
+    }
+
+    res = sigh_wait_end(pid);
+    printf("%s: %d, expected: %d\n", what, res, expected);
+    DEVSHELL_CMD_ASSERT(res == expected);
+}
+
+static volatile int sigh_count;
+
+static void sigh_count_handler(int sig)
+{
+    sigh_count++;
+}
+
+static jmp_buf sigh_jump_buf1;
+static sigjmp_buf sigh_jump_buf2;
+static void *volatile sigh_jump_frame;
+
+/* What a shell does for Ctrl+C */
+static void sigh_jump_handler1(int sig)
+{
+    sigset_t set;
+
+    sigh_jump_frame = __builtin_frame_address(0);
+    sigfillset(&set);
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
+    longjmp(sigh_jump_buf1, 1);
+}
+
+static void sigh_jump_handler2(int sig)
+{
+    sigh_jump_frame = __builtin_frame_address(0);
+    siglongjmp(sigh_jump_buf2, 1);
+}
+
+static void sigh_jump_child(void)
+{
+    void *volatile first_frame;
+    sigset_t set;
+    int rc;
+
+    sigh_install(SIGUSR1, &sigh_jump_handler1);
+    sigh_install(SIGUSR2, &sigh_count_handler);
+
+    for (volatile int i = 0; i < 5000; i++) {
+
+        if (i == 2500)
+            sigh_install(SIGUSR1, &sigh_jump_handler2);
+
+        if (!setjmp(sigh_jump_buf1) && !sigsetjmp(sigh_jump_buf2, 1)) {
+            kill(getpid(), SIGUSR1);
+            DEVSHELL_CMD_ASSERT(false);
+        }
+
+        /* Nothing is left on the stack */
+        if (i % 2500 == 0)
+            first_frame = sigh_jump_frame;
+
+        DEVSHELL_CMD_ASSERT(sigh_jump_frame == first_frame);
+    }
+
+    sigh_check_mask("After the handlers", 0);
+
+    /* The other signals are handled, and sigsuspend() works */
+    kill(getpid(), SIGUSR2);
+    DEVSHELL_CMD_ASSERT(sigh_count == 1);
+
+    sigh_set_mask(SIG_BIT(SIGUSR2));
+    kill(getpid(), SIGUSR2);
+    DEVSHELL_CMD_ASSERT(sigh_count == 1);
+
+    sigemptyset(&set);
+    rc = sigsuspend(&set);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EINTR);
+    DEVSHELL_CMD_ASSERT(sigh_count == 2);
+}
+
+/* Test that a process can leave its signal handlers with longjmp() */
+int cmd_sigh_jump(int argc, char **argv)
+{
+    sigh_run("longjmp() and siglongjmp()", &sigh_jump_child, 0);
+    return 0;
+}
+
+static int sigh_kill_mode;
+static int sigh_kill_pipe[2];
+
+static void sigh_kill_handler(int sig)
+{
+    int pipefd[2];
+    char c = 0;
+    int rc;
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = write(sigh_kill_pipe[1], &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    while (true) {
+
+        if (sigh_kill_mode == 1)
+            pause();
+        else if (sigh_kill_mode == 2)
+            read(pipefd[0], &c, 1);
+    }
+}
+
+/* Test that SIGKILL ends a process that is running a signal handler */
+int cmd_sigh_kill(int argc, char **argv)
+{
+    static const char *const modes[] = { "user mode", "pause()", "read()" };
+    int pid, rc, res;
+    char c;
+
+    rc = pipe(sigh_kill_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    sigh_install(SIGUSR1, &sigh_kill_handler);
+
+    for (int i = 0; i < ARRAY_SIZE(modes); i++) {
+
+        sigh_kill_mode = i;
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid) {
+            kill(getpid(), SIGUSR1);
+            exit(1);
+        }
+
+        rc = read(sigh_kill_pipe[0], &c, 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+        usleep(10 * 1000); /* let it go to sleep */
+
+        kill(pid, SIGKILL);
+        res = sigh_wait_end(pid);
+        printf("%s: %d, expected: %d\n", modes[i], res, -SIGKILL);
+        DEVSHELL_CMD_ASSERT(res == -SIGKILL);
+    }
+
+    return 0;
+}
+
+/*
+ * Sends a signal to the current process, with known values in the registers
+ * that the system call does not use. Returns true if they are still there: a
+ * handler has run in the middle.
+ */
+static bool sigh_kill_self_check_regs(int sig, ulong val)
+{
+    const int pid = getpid();
+
+#if defined(__i386__)
+
+    ulong r1 = val, r2 = ~val, r3 = val + 1;
+    long rc = SYS_kill;
+
+    asmVolatile("int $0x80"
+                : "+a" (rc), "+d" (r1), "+S" (r2), "+D" (r3)
+                : "b" (pid), "c" (sig)
+                : "memory");
+
+#elif defined(__x86_64__)
+
+    register ulong r1 asm("r12") = val;
+    register ulong r2 asm("r13") = ~val;
+    register ulong r3 asm("r8") = val + 1;
+    long rc = SYS_kill;
+
+    asmVolatile("syscall"
+                : "+a" (rc), "+r" (r1), "+r" (r2), "+r" (r3)
+                : "D" (pid), "S" (sig)
+                : "rcx", "r11", "memory");
+
+#elif defined(__riscv)
+
+    register ulong r1 asm("s2") = val;
+    register ulong r2 asm("s11") = ~val;
+    register ulong r3 asm("t6") = val + 1;
+    register long rc asm("a0") = pid;
+    register ulong a1 asm("a1") = sig;
+    register ulong a7 asm("a7") = SYS_kill;
+
+    asmVolatile("ecall"
+                : "+r" (rc), "+r" (r1), "+r" (r2), "+r" (r3)
+                : "r" (a1), "r" (a7)
+                : "memory");
+#endif
+
+    return rc == 0 && r1 == val && r2 == ~val && r3 == val + 1;
+}
+
+static void sigh_mask_handler(int sig)
+{
+    sigh_count++;
+    sigh_check_mask("In the handler", ALL_BLOCKED);
+    sigh_set_mask(SIG_BIT(SIGHUP));
+    sigh_check_mask("Changed by the handler", SIG_BIT(SIGHUP));
+}
+
+/* A set with all the signals, but only its first half can be read */
+static sigset_t *sigh_get_truncated_set(void)
+{
+    const size_t page_size = getpagesize();
+    int rc;
+    char *p;
+
+    p = mmap(NULL,
+             2 * page_size,
+             PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS,
+             -1,
+             0);
+    DEVSHELL_CMD_ASSERT(p != (void *)-1);
+    rc = munmap(p + page_size, page_size);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    memset(p, 0xff, page_size);
+    return (void *)(p + page_size - _NSIG / 8 / 2);
+}
+
+static void sigh_mask_child(void)
+{
+    const unsigned mask1 = SIG_BIT(SIGINT) | SIG_BIT(SIGQUIT);
+    const unsigned mask2 = mask1 | SIG_BIT(SIGUSR1);
+    const unsigned mask3 = mask2 | SIG_BIT(SIGUSR2);
+    sigset_t set;
+    int rc;
+
+    sigh_install(SIGUSR1, &sigh_mask_handler);
+
+    sigh_set_mask(mask1);
+    kill(getpid(), SIGUSR1);
+    DEVSHELL_CMD_ASSERT(sigh_count == 1);
+    sigh_check_mask("After the handler", mask1);
+
+    sigh_set_mask(mask2);
+    kill(getpid(), SIGUSR1);
+    sigemptyset(&set);
+    rc = sigsuspend(&set);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EINTR);
+    DEVSHELL_CMD_ASSERT(sigh_count == 2);
+    sigh_check_mask("After sigsuspend()", mask2);
+
+    /* The first handler ends sigsuspend(): the other signal is blocked again */
+    sigh_install(SIGUSR1, &sigh_count_handler);
+    sigh_install(SIGUSR2, &sigh_count_handler);
+    sigh_set_mask(mask3);
+    kill(getpid(), SIGUSR1);
+    kill(getpid(), SIGUSR2);
+    rc = sigsuspend(&set);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EINTR);
+    DEVSHELL_CMD_ASSERT(sigh_count == 3);
+    sigh_check_mask("After sigsuspend(), with two signals", mask3);
+
+    sigh_set_mask(0);
+    DEVSHELL_CMD_ASSERT(sigh_count == 4);
+
+    /* A failure does not change the mask */
+    sigh_set_mask(mask2);
+    rc = sigsuspend((void *)8);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EFAULT);
+    sigh_check_mask("After sigsuspend(), with a bad pointer", mask2);
+
+    rc = sigprocmask(SIG_SETMASK, sigh_get_truncated_set(), NULL);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EFAULT);
+    sigh_check_mask("After sigprocmask(), with half a set", mask2);
+}
+
+/*
+ * Test that a process gets back the mask that it had before a signal handler,
+ * even if the handler changes it, and before sigsuspend().
+ */
+int cmd_sigh_mask(int argc, char **argv)
+{
+    sigh_run("The mask of the signals", &sigh_mask_child, 0);
+    return 0;
+}
+
+static volatile int sigh_nest_level;
+
+/* Handles SIGUSR2, inside the other handler */
+static void sigh_nest_inner(int sig)
+{
+    DEVSHELL_CMD_ASSERT(sigh_nest_level == 1);
+    sigh_check_mask("In the inner handler", ALL_BLOCKED);
+    sigh_count++;
+}
+
+static void sigh_nest_outer(int sig)
+{
+    const unsigned mask = ALL_BLOCKED & ~SIG_BIT(SIGUSR2);
+    sigset_t set;
+    int rc;
+
+    sigh_nest_level++;
+
+    /* Blocked: it waits until sigprocmask() */
+    kill(getpid(), SIGUSR2);
+    DEVSHELL_CMD_ASSERT(sigh_count == 0);
+    sigh_set_mask(mask);
+    DEVSHELL_CMD_ASSERT(sigh_count == 1);
+    sigh_check_mask("After the inner handler", mask);
+
+    /* Not blocked: it's handled now */
+    DEVSHELL_CMD_ASSERT(sigh_kill_self_check_regs(SIGUSR2, 0x12345678));
+    DEVSHELL_CMD_ASSERT(sigh_count == 2);
+    sigh_check_mask("After the inner handler", mask);
+
+    /* sigsuspend() */
+    sigh_set_mask(ALL_BLOCKED);
+    kill(getpid(), SIGUSR2);
+    DEVSHELL_CMD_ASSERT(sigh_count == 2);
+    sigfillset(&set);
+    sigdelset(&set, SIGUSR2);
+    rc = sigsuspend(&set);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EINTR);
+    DEVSHELL_CMD_ASSERT(sigh_count == 3);
+    sigh_check_mask("In a handler, after sigsuspend()", ALL_BLOCKED);
+
+    sigh_nest_level--;
+}
+
+static void sigh_nest_child(void)
+{
+    sigh_install(SIGUSR1, &sigh_nest_outer);
+    sigh_install(SIGUSR2, &sigh_nest_inner);
+
+    sigh_set_mask(SIG_BIT(SIGTERM));
+    DEVSHELL_CMD_ASSERT(sigh_kill_self_check_regs(SIGUSR1, 0xabcd1234));
+    DEVSHELL_CMD_ASSERT(sigh_count == 3 && sigh_nest_level == 0);
+    sigh_check_mask("After the outer handler", SIG_BIT(SIGTERM));
+}
+
+/* Test sigprocmask(), sigsuspend() and another handler inside a handler */
+int cmd_sigh_nest(int argc, char **argv)
+{
+    sigh_run("A handler inside another one", &sigh_nest_child, 0);
+    return 0;
+}
+
+static void sigh_fork_handler(int sig)
+{
+    sigh_count = fork();
+}
+
+static void sigh_fork_child(void)
+{
+    int res;
+
+    sigh_install(SIGUSR1, &sigh_fork_handler);
+    sigh_install(SIGUSR2, &sigh_count_handler);
+    sigh_set_mask(SIG_BIT(SIGTERM));
+
+    kill(getpid(), SIGUSR1);
+    DEVSHELL_CMD_ASSERT(sigh_count >= 0);
+    sigh_check_mask("After the handler", SIG_BIT(SIGTERM));
+
+    if (!sigh_count) {
+        kill(getpid(), SIGUSR2);
+        exit(sigh_count); /* 1 */
+    }
+
+    res = sigh_wait_end(sigh_count);
+    DEVSHELL_CMD_ASSERT(res == 1);
+}
+
+/* Test that both processes come back from a handler that calls fork() */
+int cmd_sigh_fork(int argc, char **argv)
+{
+    sigh_run("fork() in a handler", &sigh_fork_child, 0);
+    return 0;
+}
+
+static void sigh_hold_child(void)
+{
+    sigh_install(SIGUSR2, &sigh_count_handler);
+    sigh_set_mask(SIG_BIT(SIGUSR1));
+
+    kill(getpid(), SIGUSR1); /* blocked: it stays pending */
+    kill(getpid(), SIGUSR2);
+    DEVSHELL_CMD_ASSERT(sigh_count == 1);
+}
+
+/* Test that a blocked signal does not hold the ones with a higher number */
+int cmd_sigh_hold(int argc, char **argv)
+{
+    sigh_run("A signal after a blocked one", &sigh_hold_child, 0);
+    return 0;
+}
+
+/* Does a system call with the stack pointer set to `sp` */
+static long sigh_syscall_on_stack(long n, long arg1, long arg2, void *sp)
+{
+#if defined(__i386__)
+
+    long rc = n;
+
+    asmVolatile("mov %%esp, %%esi\n\t"
+                "mov %[sp], %%esp\n\t"
+                "int $0x80\n\t"
+                "mov %%esi, %%esp\n\t"
+                : "+a" (rc)
+                : "b" (arg1), "c" (arg2), [sp] "d" (sp)
+                : "esi", "memory");
+
+#elif defined(__x86_64__)
+
+    long rc = n;
+
+    asmVolatile("mov %%rsp, %%r12\n\t"
+                "mov %[sp], %%rsp\n\t"
+                "syscall\n\t"
+                "mov %%r12, %%rsp\n\t"
+                : "+a" (rc)
+                : "D" (arg1), "S" (arg2), [sp] "d" (sp)
+                : "rcx", "r11", "r12", "memory");
+
+#elif defined(__riscv)
+
+    register long rc asm("a0") = arg1;
+    register long a1 asm("a1") = arg2;
+    register long a7 asm("a7") = n;
+
+    asmVolatile("mv s2, sp\n\t"
+                "mv sp, %[sp]\n\t"
+                "ecall\n\t"
+                "mv sp, s2\n\t"
+                : "+r" (rc)
+                : "r" (a1), "r" (a7), [sp] "r" (sp)
+                : "s2", "memory");
+#endif
+
+    return rc;
+}
+
+static void sigreturn_child_bad_stack(void)
+{
+    static ulong stack[1024];
+
+    signal(SIGSEGV, &sigh_count_handler);
+    memset(stack, 0xff, sizeof(stack));
+    sigh_syscall_on_stack(SYS_rt_sigreturn, 0, 0, stack + 512);
+}
+
+static void sigreturn_child_no_stack(void)
+{
+    sigh_syscall_on_stack(SYS_rt_sigreturn, 0, 0, (void *)8);
+}
+
+/* Test rt_sigreturn() when no handler is running: anything is on the stack */
+int cmd_sigreturn(int argc, char **argv)
+{
+    sigh_run("No stack", &sigreturn_child_no_stack, -SIGSEGV);
+
+    /* All the signals are blocked then, so the handler does not run */
+    sigh_run("A stack of 0xff", &sigreturn_child_bad_stack, -SIGSEGV);
+    return 0;
+}
+
+static void sigh_make_fault(void)
+{
+    int *volatile invalid_addr = (int *)0xabc;
+    *invalid_addr = 1;
+}
+
+static void sigh_exit_handler(int sig)
+{
+    _exit(42);
+}
+
+static void sigh_fault_handler(int sig)
+{
+    sigh_make_fault();
+    _exit(1);
+}
+
+static void sigh_fault_handled(void)
+{
+    sigh_install(SIGSEGV, &sigh_exit_handler);
+    sigh_make_fault();
+}
+
+static void sigh_fault_blocked(void)
+{
+    sigh_set_mask(SIG_BIT(SIGSEGV));
+    sigh_make_fault();
+}
+
+static void sigh_fault_blocked_handled(void)
+{
+    sigh_install(SIGSEGV, &sigh_exit_handler);
+    sigh_fault_blocked();
+}
+
+static void sigh_fault_ignored(void)
+{
+    signal(SIGSEGV, SIG_IGN);
+    sigh_make_fault();
+}
+
+static void sigh_fault_same_handler(void)
+{
+    sigh_install(SIGSEGV, &sigh_fault_handler);
+    sigh_make_fault();
+}
+
+static void sigh_fault_other_handler(void)
+{
+    sigh_install(SIGSEGV, &sigh_exit_handler);
+    sigh_install(SIGUSR1, &sigh_fault_handler);
+    kill(getpid(), SIGUSR1);
+}
+
+/*
+ * Test that a process with a hardware fault does not go on with it forever: if
+ * the signal is blocked or ignored, the process is killed.
+ */
+int cmd_sigh_fault(int argc, char **argv)
+{
+    sigh_run("Handled", &sigh_fault_handled, 42);
+    sigh_run("Blocked", &sigh_fault_blocked, -SIGSEGV);
+    sigh_run("Blocked, handled", &sigh_fault_blocked_handled, -SIGSEGV);
+    sigh_run("Ignored", &sigh_fault_ignored, -SIGSEGV);
+    sigh_run("In its own handler", &sigh_fault_same_handler, -SIGSEGV);
+    sigh_run("In another handler", &sigh_fault_other_handler, -SIGSEGV);
+    return 0;
+}
+
+/* Stays in user mode forever, with a stack pointer that cannot be used */
+static void sigh_stack_loop(void)
+{
+#if defined(__i386__)
+    asmVolatile("mov $64, %esp\n\t"
+                "1: jmp 1b\n\t");
+#elif defined(__x86_64__)
+    asmVolatile("mov $64, %rsp\n\t"
+                "1: jmp 1b\n\t");
+#elif defined(__riscv)
+    asmVolatile("li sp, 64\n\t"
+                "1: j 1b\n\t");
+#endif
+}
+
+/* Runs a handler with the stack pointer `sp`: true if it runs, and returns */
+static bool sigh_stack_run(void *sp)
+{
+    int pid, res;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        sigh_syscall_on_stack(SYS_kill, getpid(), SIGUSR1, sp);
+        _exit(sigh_count != 1);
+    }
+
+    res = sigh_wait_end(pid);
+
+    if (res)
+        DEVSHELL_CMD_ASSERT(res == -SIGSEGV || res == -SIGKILL);
+
+    return res == 0;
+}
+
+/*
+ * Test what happens if there is no room on the stack for a signal handler: the
+ * process is killed.
+ */
+int cmd_sigh_stack(int argc, char **argv)
+{
+    const size_t page_size = getpagesize();
+    int rc, pid, runs = 0;
+    bool res;
+    char *p;
+
+    sigh_install(SIGUSR1, &sigh_count_handler);
+    res = sigh_stack_run((void *)64);
+    DEVSHELL_CMD_ASSERT(!res);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid)
+        sigh_stack_loop();
+
+    usleep(50 * 1000);
+    kill(pid, SIGUSR1);
+    rc = sigh_wait_end(pid);
+    printf("In user mode: %d\n", rc);
+    DEVSHELL_CMD_ASSERT(rc == -SIGSEGV || rc == -SIGKILL);
+
+    /* The stack begins after a page that is not there */
+    p = mmap(NULL,
+             3 * page_size,
+             PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS,
+             -1,
+             0);
+    DEVSHELL_CMD_ASSERT(p != (void *)-1);
+    rc = munmap(p, page_size);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    p += page_size;
+    memset(p, 0, 2 * page_size);
+
+    for (int off = 0; off < 1024; off += 16)
+        runs += sigh_stack_run(p + off);
+
+    printf("The handler has run %d times\n", runs);
+    res = sigh_stack_run(p + 2 * page_size - 16);
+    DEVSHELL_CMD_ASSERT(res);
     return 0;
 }

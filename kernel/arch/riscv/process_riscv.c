@@ -37,18 +37,15 @@ STATIC_ASSERT(
 
 STATIC_ASSERT(sizeof(struct task_and_process) <= 2048);
 
-int setup_sig_handler(struct task *ti,
-                      regs_t *r,
+int setup_sig_handler(regs_t *r,
+                      const ulong *mask,
                       ulong user_func,
                       int signum)
 {
-    if (ti->nested_sig_handlers == 0) {
+    int rc;
 
-        int rc;
-
-        if ((rc = save_regs_on_user_stack(r)) < 0)
-            return rc;
-    }
+    if ((rc = push_sig_frame(r, mask)))
+        return rc;
 
     regs_set_ip(r, user_func);
     regs_set_usersp(r,
@@ -57,7 +54,6 @@ int setup_sig_handler(struct task *ti,
                     sizeof(ulong));
     set_return_register(r, signum);
     set_return_addr(r, post_sig_handler_user_vaddr);
-    ti->nested_sig_handlers++;
 
     ASSERT((regs_get_usersp(r) & (USERMODE_STACK_ALIGN - 1)) == 0);
     return 0;

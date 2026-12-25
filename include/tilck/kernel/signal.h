@@ -15,7 +15,6 @@ enum sig_state {
     sig_none = 0,
     sig_in_syscall = 2,
     sig_in_usermode = 3,
-    sig_in_return = 4,
     sig_in_fault = 5,
 
 } PACKED;

@@ -62,43 +62,47 @@ void save_current_task_state(regs_t *r,  bool irq)
 }
 
 
-int save_regs_on_user_stack(regs_t *r)
+/* Push a struct sig_frame, with `r` and `mask`, on the user stack */
+int push_sig_frame(regs_t *r, const ulong *mask)
 {
-    int rc;
+    struct sig_frame *frame; /* user pointer */
     ulong user_sp = regs_get_usersp(r);
+    int rc;
 
     /* Align the user ESP */
     user_sp &= ALIGNED_MASK(USERMODE_STACK_ALIGN);
 
     /* Allocate space on the user stack */
-    user_sp -= sizeof(*r);
+    user_sp -= sizeof(*frame);
+    frame = TO_PTR(user_sp);
 
-    /* Save the registers to the user stack */
-    rc = copy_to_user(TO_PTR(user_sp), r, sizeof(*r));
+    if ((rc = copy_to_user(&frame->regs, r, sizeof(frame->regs))))
+        return rc; /* Oops, stack overflow */
 
-    if (rc) {
-        /* Oops, stack overflow */
+    if ((rc = copy_to_user(&frame->mask, mask, sizeof(frame->mask))))
         return rc;
-    }
 
     /* Now, after we saved the registers, update useresp */
     regs_set_usersp(r, user_sp);
     return 0;
 }
 
-void restore_regs_from_user_stack(regs_t *r)
+/*
+ * The opposite: the user stack pointer in `r` is at a struct sig_frame, or at
+ * anything else, as user code can call rt_sigreturn() whenever it wants.
+ */
+int pop_sig_frame(regs_t *r, ulong *mask)
 {
-    regs_t saved;
+    struct sig_frame frame;
+    int rc;
 
-    if (copy_from_user(&saved, TO_PTR(regs_get_usersp(r)), sizeof(saved))) {
+    rc = copy_from_user(&frame, TO_PTR(regs_get_usersp(r)), sizeof(frame));
+    if (rc)
+        return rc;
 
-        /* Oops, something really weird happened here */
-        enable_preemption();
-        terminate_process(0, SIGSEGV);
-        NOT_REACHED();
-    }
-
-    restore_interrupted_regs(r, &saved);
+    restore_interrupted_regs(r, &frame.regs);
+    memcpy(mask, frame.mask, sizeof(frame.mask));
+    return 0;
 }
 
 void setup_pause_trampoline(regs_t *r)
@@ -193,14 +197,12 @@ switch_to_task_safety_checks(struct task *curr, struct task *next)
         }
 
         panic("[sched] Next task does not have interrupts enabled. "
-              "In kernel: %u, timer_ready: %u, is_sigsuspend: %u, "
-              "sa_pending: %p, sa_fault_pending: %p, "
-              "sa_mask: %p, sa_old_mask: %p",
+              "In kernel: %u, timer_ready: %u, restore_old_mask: %u, "
+              "sa_pending: %p, sa_mask: %p, sa_old_mask: %p",
               next->running_in_kernel,
               next->timer_ready,
-              next->in_sigsuspend,
+              next->restore_old_mask,
               next->sa_pending[0],
-              next->sa_fault_pending[0],
               next->sa_mask[0],
               next->sa_old_mask[0]);
     }
