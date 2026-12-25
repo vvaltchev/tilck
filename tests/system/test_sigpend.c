@@ -81,18 +81,25 @@ static bool sp_is_pending(int sig)
     return sigismember(&set, sig);
 }
 
+static void sp_create_pipes(void)
+{
+    int rc;
+
+    if (sp_ready_pipe[1])
+        return;
+
+    rc = pipe(sp_ready_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = pipe(sp_go_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
 /* Creates the target and waits until it's ready */
 static int sp_start(void (*func)(void))
 {
-    int pid, rc;
+    int pid;
 
-    if (!sp_ready_pipe[1]) {
-        rc = pipe(sp_ready_pipe);
-        DEVSHELL_CMD_ASSERT(rc == 0);
-        rc = pipe(sp_go_pipe);
-        DEVSHELL_CMD_ASSERT(rc == 0);
-    }
-
+    sp_create_pipes();
     pid = fork();
     DEVSHELL_CMD_ASSERT(pid >= 0);
 
@@ -934,5 +941,225 @@ int cmd_sigcont_canc(int argc, char **argv)
         }
     }
 
+    return 0;
+}
+
+static const int tty_stops[] = { SIGTSTP, SIGTTIN, SIGTTOU };
+static int sig_orphan_other_group;
+
+static void sig_orphan_send_all(void)
+{
+    for (int i = 0; i < ARRAY_SIZE(tty_stops); i++)
+        kill(getpid(), tty_stops[i]);
+}
+
+static void sig_orphan_check_pending(bool expected)
+{
+    for (int i = 0; i < ARRAY_SIZE(tty_stops); i++)
+        DEVSHELL_CMD_ASSERT(sp_is_pending(tty_stops[i]) == expected);
+}
+
+static void sig_orphan_block_and_send(void)
+{
+    sigh_set_mask(TTY_STOPS);
+    sig_orphan_send_all();
+    sig_orphan_check_pending(true);
+}
+
+/* They are discarded when they are unblocked, not before */
+static void sig_orphan_unblock(void)
+{
+    sig_orphan_check_pending(true);
+
+    for (int i = 0; i < ARRAY_SIZE(tty_stops); i++)
+        sigh_install(tty_stops[i], SIG_DFL);
+
+    sig_orphan_check_pending(true);
+    sigh_set_mask(0);
+    sig_orphan_check_pending(false);
+}
+
+static void sig_orphan_blocked(void)
+{
+    sig_orphan_block_and_send();
+    sig_orphan_unblock();
+}
+
+static void sig_orphan_handled(void)
+{
+    for (int i = 0; i < ARRAY_SIZE(tty_stops); i++)
+        sigh_install(tty_stops[i], &sp_count_handler);
+
+    sig_orphan_send_all();
+    DEVSHELL_CMD_ASSERT(sp_count == ARRAY_SIZE(tty_stops));
+}
+
+/* What counts is the group that the process has when it takes the signal */
+static void sig_orphan_move_and_unblock(void)
+{
+    int rc;
+
+    sig_orphan_block_and_send();
+    rc = setpgid(0, sig_orphan_other_group);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    sigh_set_mask(0);
+}
+
+static void sig_orphan_sigstop(void)
+{
+    kill(getpid(), SIGSTOP);
+}
+
+static const struct sig_orphan_case {
+
+    const char *name;
+    void (*before)(void);     /* called before the group is orphaned */
+    void (*after)(void);
+    bool stop;                /* the process stops, in after() */
+
+} sig_orphan_cases[] = {
+
+    { "Default action",          NULL, &sig_orphan_send_all,         false },
+    { "Handled",                 NULL, &sig_orphan_handled,          false },
+    { "Blocked",                 NULL, &sig_orphan_blocked,          false },
+    { "Pending before that",
+      &sig_orphan_block_and_send,      &sig_orphan_unblock,          false },
+    { "Unblocked in a group that is not orphaned",
+                                 NULL, &sig_orphan_move_and_unblock, true  },
+    { "SIGSTOP",                 NULL, &sig_orphan_sigstop,          true  },
+};
+
+/*
+ * Creates a process in a group of its own, whose parent dies. It says when it
+ * has completed the test case.
+ */
+static int sig_orphan_start(const struct sig_orphan_case *c)
+{
+    int pid, parent, rc;
+    int pid_pipe[2];
+
+    rc = pipe(pid_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    parent = fork();
+    DEVSHELL_CMD_ASSERT(parent >= 0);
+
+    if (!parent) {
+
+        parent = getpid();
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid) {
+
+            setpgid(0, 0);
+
+            if (c->before)
+                c->before();
+
+            sp_pipe_write(sp_go_pipe);
+
+            while (getppid() == parent)
+                usleep(1000);
+
+            c->after();
+            sp_pipe_write(sp_ready_pipe);
+            exit(0);
+        }
+
+        sp_pipe_read(sp_go_pipe);
+        write(pid_pipe[1], &pid, sizeof(pid));
+        exit(0);
+    }
+
+    rc = waitpid(parent, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == parent);
+    rc = read(pid_pipe[0], &pid, sizeof(pid));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(pid));
+    close(pid_pipe[0]);
+    close(pid_pipe[1]);
+    return pid;
+}
+
+/* Has the process completed the test case? Wait for that up to `ms` */
+static void sig_orphan_expect(int pid, int ms, bool expected)
+{
+    struct pollfd p = { .fd = sp_ready_pipe[0], .events = POLLIN };
+    const bool done = poll(&p, 1, ms) == 1;
+
+    printf("    completed: %d, expected: %d\n", done, expected);
+
+    if (done != expected) {
+        kill(pid, SIGKILL);
+        kill(sig_orphan_other_group, SIGKILL);
+    }
+
+    DEVSHELL_CMD_ASSERT(done == expected);
+
+    if (done)
+        sp_pipe_read(sp_ready_pipe);
+}
+
+static void sig_orphan_wait_forever(void)
+{
+    sp_pipe_write(sp_ready_pipe);
+
+    while (true)
+        pause();
+}
+
+/* The group of the leader of a session is orphaned, with its children in it */
+static void sig_orphan_session_leader(void)
+{
+    int pid;
+
+    setsid();
+    sig_orphan_send_all();
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        sig_orphan_send_all();
+        exit(0);
+    }
+
+    sp_expect("its child", pid, 0);
+}
+
+/* Test that SIGTSTP, SIGTTIN and SIGTTOU don't stop an orphaned group */
+int cmd_sig_orphan(int argc, char **argv)
+{
+    int pid;
+
+    sp_create_pipes();
+    sig_orphan_other_group = sp_start(&sig_orphan_wait_forever);
+
+    for (int i = 0; i < ARRAY_SIZE(sig_orphan_cases); i++) {
+
+        const struct sig_orphan_case *const c = &sig_orphan_cases[i];
+
+        printf("%s\n", c->name);
+        pid = sig_orphan_start(c);
+
+        if (c->stop) {
+            sig_orphan_expect(pid, 100, false);
+            kill(pid, SIGCONT);
+        }
+
+        sig_orphan_expect(pid, 2000, true);
+    }
+
+    kill(sig_orphan_other_group, SIGKILL);
+    sp_expect("the other group", sig_orphan_other_group, SP_KILLED(SIGKILL));
+
+    printf("The leader of a session\n");
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        sig_orphan_session_leader();
+        exit(0);
+    }
+
+    sp_expect("the leader", pid, 0);
     return 0;
 }

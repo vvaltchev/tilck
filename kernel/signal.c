@@ -234,11 +234,19 @@ void reset_all_custom_signal_handlers(void *__curr)
  * Stop `ti`, and tell its parent, because of a stop signal with the default
  * action. Called when the signal is sent or, if it was blocked, when `ti` takes
  * it. The current task goes on until it calls stop_curr_task().
+ *
+ * In an orphaned process group, only SIGSTOP does that: for the other ones, the
+ * ones of the terminal, there's no shell that would send SIGCONT later. This
+ * rule is here and not in get_sig_action(), because as long as such a signal
+ * is blocked, it stays pending: the group can change in the meanwhile.
  */
 static void stop_task_by_signal(struct task *ti, int signum)
 {
     ASSERT(!is_kernel_thread(ti));
     ASSERT(!is_sigkill_pending(ti));
+
+    if (signum != SIGSTOP && is_proc_group_orphaned(ti->pi->pgid))
+        return;
 
     trace_signal_delivered(ti->tid, signum);
 
