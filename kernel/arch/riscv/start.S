@@ -15,56 +15,38 @@
 
 .section .text.start
 .global _start
-.global linux_image
 .global _boot_cpu_hartid
 
-#define RISCV_IMAGE_MAGIC            "RISCV\0\0\0"
-#define RISCV_IMAGE_MAGIC2           "RSC\x05"
+/* Version 0.2: the major in the high 16 bits, the minor in the low ones */
+#define BOOT_HEADER_VERSION      0x00000002
 
-#define RISCV_HEADER_VERSION_MAJOR   0
-#define RISCV_HEADER_VERSION_MINOR   2
-
-#define RISCV_HEADER_VERSION \
-    (RISCV_HEADER_VERSION_MAJOR << 16 | RISCV_HEADER_VERSION_MINOR)
-
-linux_image:
 FUNC(_start):
-    /*
-     * Image header expected by Linux boot-loaders. The image header data
-     * structure is described in image.h.
-     * Do not modify it without modifying the structure and all bootloaders
-     * that expects this header format!!
-     */
-    /* jump to start kernel */
-    j _start_kernel
-    /* reserved */
 
-    .word 0
+    /*
+     * The boot header: the first 64 bytes of the kernel's image.
+     *
+     * It is for the boot loaders that take the kernel as a raw file, like QEMU
+     * with -kernel: they read from here where to copy the image and how much
+     * memory it needs, then they jump to its first byte. That is why the header
+     * begins with a jump over the rest of it. The first number of each comment
+     * is the offset of the field. The format is specified by the document
+     * Documentation/arch/riscv/boot-image-header.rst of the Linux kernel.
+     */
+
+    j start_code                  /* 0x00: code, padded to 8 bytes */
     .balign 8
 
-#if __riscv_xlen == 64
-    /* Image load offset(2MB) from start of RAM */
-    .dword 0x200000
-#else
-    /* Image load offset(4MB) from start of RAM */
-    .dword 0x400000
-#endif
+    .dword KERNEL_RAM_OFFSET      /* 0x08: distance from the start of the RAM */
+    .dword kimg_end - _start      /* 0x10: size in memory, with the bss */
+    .dword 0                      /* 0x18: flags: little endian */
+    .word  BOOT_HEADER_VERSION    /* 0x20: version of this header */
+    .word  0                      /* 0x24: reserved */
+    .dword 0                      /* 0x28: reserved */
+    .ascii "RISCV\0\0\0"          /* 0x30: magic, for old loaders */
+    .ascii "RSC\x05"              /* 0x38: magic */
+    .word  0                      /* 0x3c: offset of the PE header: none */
 
-    /*
-     * Effective size of kernel image. Note that we marked also the ELF headers
-     * as LOAD segments, and they take 4K (0x1000) bytes, before _start.
-     */
-    .dword kimg_end - _start + 0x1000
-    .dword 0
-    .word RISCV_HEADER_VERSION
-    .word 0
-    .dword 0
-    .ascii RISCV_IMAGE_MAGIC
-    .balign 4
-    .ascii RISCV_IMAGE_MAGIC2
-    .word 0
-
-_start_kernel:
+start_code:
     csrw CSR_SIE, zero
     csrw CSR_SIP, zero
     csrw CSR_SSCRATCH, zero

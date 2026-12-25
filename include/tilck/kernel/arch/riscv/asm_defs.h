@@ -13,6 +13,18 @@
 #else
     #error Unsupported value of KERNEL_STACK_PAGES
 #endif
+
+/*
+ * The distance of the kernel from the start of the RAM: the boot header asks
+ * the loader for it (see start.S) and the kernel finds the start of the RAM
+ * with it. It is a big page, as the kernel is mapped with big pages.
+ */
+#if __riscv_xlen == 64
+    #define KERNEL_RAM_OFFSET      0x200000 /* 2 MB */
+#else
+    #define KERNEL_RAM_OFFSET      0x400000 /* 4 MB */
+#endif
+
 #if __riscv_xlen == 64
     #define TI_F_RESUME_RS_OFF     40 /* offset of: fault_resume_regs */
     #define TI_FAULTS_MASK_OFF     48 /* offset of: faults_resume_mask */

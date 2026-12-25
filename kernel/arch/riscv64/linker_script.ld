@@ -10,13 +10,11 @@ OUTPUT_ARCH(riscv)
 ENTRY(_start)
 
 kernel_paddr        = @KERNEL_PADDR@;
-kernel_text_offset  = 0x1000;
-kernel_text_paddr   = kernel_paddr + kernel_text_offset;
-kernel_va           = @KERNEL_VADDR@ + kernel_text_offset;
+kernel_va           = @KERNEL_VADDR@;
 
 PHDRS
 {
-    ro_segment PT_LOAD FILEHDR PHDRS;
+    ro_segment PT_LOAD;
     rw_segment PT_LOAD;
 }
 
@@ -24,7 +22,13 @@ SECTIONS
 {
     . = SEGMENT_START("text-segment", kernel_va);
 
-    .text : AT(kernel_text_paddr)
+    /*
+     * The image begins with the boot header, in .text.start: see start.S. The
+     * ELF headers are only in the file. The alignment is the one of the bss, as
+     * the linker places a segment in the file by its alignment: with the same
+     * one, both segments are at the same distance in the file and in memory.
+     */
+    .text : AT(kernel_paddr) ALIGN(64K)
     {
         text = .;
         *(.text.start)
@@ -35,7 +39,7 @@ SECTIONS
         *(.text .stub .text.* .gnu.linkonce.t.*)
     } : ro_segment
 
-    .rodata : AT(kernel_text_paddr + (rodata - text))
+    .rodata : AT(kernel_paddr + (rodata - text))
     {
         rodata = .;
         *(.rodata .rodata.* .gnu.linkonce.r.*)
@@ -46,45 +50,45 @@ SECTIONS
      * The constructors: a compiler uses one of the two sections. The ones
      * with a priority (the gcov ones) are in .ctors.* or .init_array.*.
      */
-    .ctors : AT(kernel_text_paddr + (kimg_ctors_start - text))
+    .ctors : AT(kernel_paddr + (kimg_ctors_start - text))
     {
         kimg_ctors_start = .;
         *(.ctors .ctors.*)
         kimg_ctors_end = .;
      } : ro_segment
 
-    .init_array : AT(kernel_text_paddr + (kimg_init_array_start - text))
+    .init_array : AT(kernel_paddr + (kimg_init_array_start - text))
     {
         kimg_init_array_start = .;
         *(.init_array .init_array.*)
         kimg_init_array_end = .;
      } : ro_segment
 
-    .tilck_info : AT(kernel_text_paddr + (tilck_info - text))
+    .tilck_info : AT(kernel_paddr + (tilck_info - text))
     {
         tilck_info = .;
         *(.tilck_info)
      } : ro_segment
 
-    .Symtab ALIGN(4K) : AT(kernel_text_paddr + (Symtab - text))
+    .Symtab ALIGN(4K) : AT(kernel_paddr + (Symtab - text))
     {
         Symtab = .;
         *(.Symtab)
     } : ro_segment
 
-    .Strtab ALIGN(4): AT(kernel_text_paddr + (Strtab - text))
+    .Strtab ALIGN(4): AT(kernel_paddr + (Strtab - text))
     {
         Strtab = .;
         *(.Strtab)
      } : ro_segment
 
-    .data ALIGN(4K) : AT(kernel_text_paddr + (data - text))
+    .data ALIGN(4K) : AT(kernel_paddr + (data - text))
     {
         data = .;
         *(.data .data.* .gnu.linkonce.d.*)
      } : rw_segment
 
-    .sdata ALIGN(4K) : AT(kernel_text_paddr + (sdata - text))
+    .sdata ALIGN(4K) : AT(kernel_paddr + (sdata - text))
     {
         sdata = .;
         *(.sdata .sdata.*)
@@ -95,7 +99,7 @@ SECTIONS
      * file, and at the same distances.
      */
     __bss_start = .;
-    .bss : AT(kernel_text_paddr + (bss - text))
+    .bss : AT(kernel_paddr + (bss - text))
     {
         bss = .;
         *(.sbss .sbss.*)

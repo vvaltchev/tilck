@@ -8,8 +8,7 @@ set(BOARD_BSP_MKIMAGE             ${UBOOT_DIR}/tools/mkimage)
 set(KERNEL_PADDR                  0x80200000)  # Default
 
 # Parameters required by boot script of u-boot
-math(EXPR KERNEL_ENTRY "${KERNEL_PADDR} + 0x1000"
-        OUTPUT_FORMAT HEXADECIMAL)
+set(KERNEL_ENTRY ${KERNEL_PADDR})
 math(EXPR KERNEL_LOAD "${KERNEL_PADDR} + 0x1000000"
         OUTPUT_FORMAT HEXADECIMAL)
 math(EXPR INITRD_LOAD "${KERNEL_PADDR} + 0x2200000"

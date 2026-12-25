@@ -1208,6 +1208,11 @@ set(KERNEL_FILE            ${CMAKE_BINARY_DIR}/tilck)
 set(IMG_FILE               ${CMAKE_BINARY_DIR}/tilck.img)
 set(TILCK_DEVSHELL_PATH    "/initrd/usr/bin/devshell")
 
+if (${ARCH} STREQUAL "riscv64")
+    # The kernel as a flat image, for the loaders that do not read ELF files
+    set(KERNEL_BIN_FILE    ${CMAKE_BINARY_DIR}/tilck.bin)
+endif()
+
 if ("${BOOTLOADER_LEGACY}" OR "${BOOTLOADER_EFI}")
     set(KERNEL_BOOTPART_PATH    "tilck")
 endif()
@@ -1625,6 +1630,33 @@ ExternalProject_Add_Step(kernel tools_dep
     COMMAND ${CMAKE_COMMAND} -E true
     ALWAYS 1
 )
+
+if (KERNEL_BIN_FILE)
+
+    add_custom_command(
+        OUTPUT
+            ${KERNEL_BIN_FILE}
+        COMMAND
+            ${CMAKE_COMMAND} -E env python3
+                ${BUILD_SCRIPTS}/flat_image.py
+                    --output ${KERNEL_BIN_FILE} ${KERNEL_FILE}
+        DEPENDS
+            kernel
+            ${KERNEL_FILE}
+            ${BUILD_SCRIPTS}/flat_image.py
+        COMMENT
+            "Creating the flat image of the kernel"
+        VERBATIM
+    )
+
+    add_custom_target(
+
+        kernel_bin ALL
+
+        DEPENDS
+            ${KERNEL_BIN_FILE}
+    )
+endif()
 
 add_dependencies(userapps kernel)
 

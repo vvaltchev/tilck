@@ -1003,13 +1003,12 @@ create_early_page_table(pdir_t *pdir,
 
 void *prepare_early_mapping(ulong fdt_paddr)
 {
-    extern struct linux_image_h linux_image;
     extern char _start;
 
-    const ulong kernel_pa = (ulong)&_start - 0x1000;
-    const ulong text_offset = linux_image.text_offset;
+    /* The image begins with _start: paging is off, so this is its paddr */
+    const ulong kernel_pa = (ulong)&_start;
 
-    base_pa = kernel_pa - text_offset;
+    base_pa = kernel_pa - KERNEL_RAM_OFFSET;
 
     kernel_va_pa_offset = KERNEL_BASE_VA - base_pa;
     linear_va_pa_offset = BASE_VA - base_pa;
