@@ -18,10 +18,14 @@ enum sysfs_buf_type {
 
     /*
      * No buffer. read() and write() call load()/store() directly each
-     * time. read() returns the data once and then EOF for the rest of
-     * the open. No seek(). Typical use: scalar config options.
+     * time. A read() loads all the data and returns the part of it from
+     * its position on: the file can be read in pieces and supports
+     * seek(). If the property changes between two reads, the second one
+     * shows the new data, from the position reached in the old one.
+     * Typical use: scalar config options.
      *
-     * `get_buf_sz` is ignored and may be NULL.
+     * `get_buf_sz` is ignored and may be NULL: the size of the file is
+     * SYSFS_LOAD_STORE_MAX, the most data that it can have.
      */
     SYSFS_BUF_ONESHOT = 0,
 

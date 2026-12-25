@@ -279,6 +279,53 @@ TEST_F(sysfs_io, imm_string_unset_is_an_empty_file)
     EXPECT_EQ(read_in_pieces("/t/unset", 7), "");
 }
 
+/* An empty file takes the same seeks as any other */
+TEST_F(sysfs_io, imm_string_unset_seek_past_the_end)
+{
+    fs_handle h = nullptr;
+    char buf[16];
+
+    ASSERT_EQ(vfs_open("/t/unset", &h, O_RDONLY, 0), 0);
+    EXPECT_EQ(vfs_seek(h, 0, SEEK_END), 0);
+    EXPECT_EQ(vfs_seek(h, 5, SEEK_SET), 5);
+    EXPECT_EQ(vfs_read(h, buf, sizeof(buf)), 0);
+    vfs_close(h);
+}
+
+TEST_F(sysfs_io, oneshot_in_one_read_and_in_pieces)
+{
+    const string expected = "1234567\n";
+
+    ulong_val = 1234567;
+    EXPECT_EQ(size_of("/t/ulong"), limit);
+    EXPECT_EQ(read_once("/t/ulong"), expected);
+    EXPECT_EQ(read_in_pieces("/t/ulong", 1), expected);
+    EXPECT_EQ(read_in_pieces("/t/ulong", 3), expected);
+}
+
+/*
+ * A one-shot file that has been read whole is at its end, also if the property
+ * has a longer text by then. A seek to the start shows the new text.
+ */
+TEST_F(sysfs_io, oneshot_changed_after_a_whole_read)
+{
+    fs_handle h = nullptr;
+    char buf[16];
+
+    ulong_val = 99;
+    ASSERT_EQ(vfs_open("/t/ulong", &h, O_RDONLY, 0), 0);
+    ASSERT_EQ(vfs_read(h, buf, sizeof(buf)), 3);
+    EXPECT_EQ(memcmp(buf, "99\n", 3), 0);
+
+    ulong_val = 100;
+    EXPECT_EQ(vfs_read(h, buf, sizeof(buf)), 0);
+    EXPECT_EQ(vfs_seek(h, 0, SEEK_CUR), 3);
+    EXPECT_EQ(vfs_seek(h, 0, SEEK_SET), 0);
+    ASSERT_EQ(vfs_read(h, buf, sizeof(buf)), 4);
+    EXPECT_EQ(memcmp(buf, "100\n", 4), 0);
+    vfs_close(h);
+}
+
 TEST_F(sysfs_io, buffered_in_one_read_and_in_pieces)
 {
     const string expected = make_text(text_len, 'A');

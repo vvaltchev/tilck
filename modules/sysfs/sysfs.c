@@ -85,6 +85,8 @@ sysfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 
             pt = inode->file.prop->type;
             statbuf->st_mode = S_IFREG;
+            statbuf->st_size =
+                (typeof(statbuf->st_size)) sysfs_get_file_size(inode);
 
             if (pt) {
 
@@ -93,11 +95,6 @@ sysfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 
                 if (pt->store)
                     statbuf->st_mode |= 0200;
-
-                if (pt->get_buf_sz) {
-                    statbuf->st_size = (typeof(statbuf->st_size))
-                        pt->get_buf_sz(inode->file.obj, inode->file.prop_data);
-                }
             }
 
             break;

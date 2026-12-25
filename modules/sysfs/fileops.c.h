@@ -10,6 +10,26 @@
 #include <tilck/kernel/io_cursor.h>
 #include "sysfs_int.h"
 
+/*
+ * The size of a file, for fstat() and SEEK_END: the most data that it can have.
+ * For a one-shot file, whose text is made at each read, that is usually more
+ * than what it has, as for the text files of Linux's sysfs, all of 4096 bytes.
+ */
+static offt
+sysfs_get_file_size(struct sysfs_inode *i)
+{
+    const struct sysobj_prop_type *pt = i->file.prop->type;
+
+    if (!pt || pt->buf_type == SYSFS_BUF_STREAM)
+        return 0;
+
+    if (pt->buf_type == SYSFS_BUF_ONESHOT)
+        return SYSFS_LOAD_STORE_MAX;
+
+    ASSERT(pt->get_buf_sz != NULL);
+    return pt->get_buf_sz(i->file.obj, i->file.prop_data);
+}
+
 static offt
 sysfs_call_load(struct sysobj *obj,
                 struct sysobj_prop *prop,
@@ -211,6 +231,49 @@ sysfs_read_immutable(struct sysfs_handle *sh,
     return tot;
 }
 
+/*
+ * A one-shot file has no buffer of its own: each read loads the whole text into
+ * `buf` and gives the caller the part of it from the position on.
+ *
+ * The length of the text is kept in `data_len`, for the next read: if it goes
+ * on from there, it is at the end of the file. The text is not loaded again, as
+ * by now the property might have a longer one, whose tail makes no sense after
+ * what the caller has read.
+ */
+static offt
+sysfs_read_oneshot(struct sysfs_handle *sh,
+                   struct io_cursor *c,
+                   char *buf,
+                   size_t buf_sz,
+                   offt *pos)
+{
+    struct sysfs_inode *i = sh->inode;
+    offt rc;
+    size_t n;
+
+    if (*pos > 0 && *pos == sh->file.data_len)
+        return 0;
+
+    rc = sysfs_call_load(i->file.obj,
+                         i->file.prop,
+                         i->file.prop_data,
+                         buf,
+                         (offt)buf_sz,
+                         0);
+
+    if (rc < 0)
+        return rc;
+
+    sh->file.data_len = rc;
+
+    if (*pos >= rc)
+        return 0;   /* past the end of the text, after a seek */
+
+    n = io_copy_to(c, buf + *pos, MIN(c->left, (size_t)(rc - *pos)));
+    *pos += (offt)n;
+    return (offt)n;
+}
+
 static ssize_t
 sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
@@ -231,17 +294,7 @@ sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
 
         case SYSFS_BUF_ONESHOT:
 
-            if (*pos == 0) {
-
-                rc = sysfs_call_load(obj, prop, pd, buf, sz, 0);
-
-                if (rc > 0)
-                    rc = (offt)io_copy_to(c, buf, (size_t)rc);
-
-                /* The data is read once: unless nothing reached the caller */
-                if (rc || !c->err)
-                    *pos = LONG_MAX;
-            }
+            rc = sysfs_read_oneshot(sh, c, buf, sizeof(buf), pos);
             break;
 
         case SYSFS_BUF_IMMUTABLE:
@@ -405,7 +458,7 @@ sysfs_file_seek(fs_handle h, offt target_off, int whence)
             return -EINVAL;
     }
 
-    if (new_pos < 0 || (!len && new_pos > 0))
+    if (new_pos < 0)
         return -EINVAL;
 
     sh->h_fpos = new_pos;
@@ -542,23 +595,15 @@ sysfs_open_file(struct mnt_fs *fs, struct sysfs_inode *pos, fs_handle *out)
 {
     struct sysfs_handle *h;
     struct sysobj_prop *prop = pos->file.prop;
-    void *prop_data = pos->file.prop_data;
-    offt buf_sz = 0, rc;
+    const offt size = sysfs_get_file_size(pos);
     enum sysfs_buf_type bt = SYSFS_BUF_ONESHOT;
+    offt rc;
 
-    if (prop->type) {
-
+    if (prop->type)
         bt = prop->type->buf_type;
 
-        if (bt == SYSFS_BUF_BUFFERED || bt == SYSFS_BUF_IMMUTABLE) {
-
-            ASSERT(prop->type->get_buf_sz != NULL);
-            buf_sz = prop->type->get_buf_sz(pos->file.obj, prop_data);
-
-            /* An immutable file can be empty; a buffer cannot */
-            ASSERT(buf_sz > 0 || (!buf_sz && bt == SYSFS_BUF_IMMUTABLE));
-        }
-    }
+    /* An immutable file can be empty; a buffer cannot */
+    ASSERT(size > 0 || (!size && bt != SYSFS_BUF_BUFFERED));
 
     if (!(h = vfs_create_new_handle(fs, &static_ops_file_sysfs)))
         return -ENOMEM;
@@ -566,7 +611,7 @@ sysfs_open_file(struct mnt_fs *fs, struct sysfs_inode *pos, fs_handle *out)
     h->type = VFS_FILE;
     h->file.data = NULL;
     h->file.data_len = 0;
-    h->file.data_max_len = buf_sz;
+    h->file.data_max_len = size;
     h->spec_flags = VFS_SPFL_NO_LF;
     h->inode = pos;
     list_node_init(&h->file.dirty_node);

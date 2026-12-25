@@ -653,3 +653,71 @@ int cmd_fsio9(int argc, char **argv)
     fsio_close(fd);
     return !ok;
 }
+
+/* Returns 1 if a call on the file did not give what it had to */
+static int fsio10_check(const char *what, off_t res, off_t exp)
+{
+    if (res == exp)
+        return 0;
+
+    printf("    %s: %lld, expected: %lld\n",
+           what, (long long)res, (long long)exp);
+    return 1;
+}
+
+/*
+ * A text property of sysfs is a regular file, as on Linux: the size of the
+ * file is the most that it can have, not the length of the text. It can be read
+ * in pieces, and from any position; past the text, there is nothing to read.
+ */
+int cmd_fsio10(int argc, char **argv)
+{
+    const char *const path =
+        running_on_tilck()
+            ? "/syst/config/arch"
+            : "/sys/devices/system/cpu/possible";
+
+    char text[4096], buf[4096];
+    struct stat st;
+    int fd, rc, len, wrong = 0;
+
+    fd = open(path, O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    len = read(fd, text, sizeof(text));
+    printf("%s: %d bytes\n", path, len);
+    DEVSHELL_CMD_ASSERT(len > 2 && text[len - 1] == '\n');
+    wrong += fsio10_check("SEEK_CUR", lseek(fd, 0, SEEK_CUR), len);
+    wrong += fsio10_check("read() at the end", read(fd, buf, sizeof(buf)), 0);
+
+    printf("One byte at a time\n");
+    rc = fsio_read_all(path, buf, sizeof(buf), 1);
+    wrong += fsio10_check("bytes read", rc, len);
+    wrong += fsio10_check("memcmp()", !!memcmp(buf, text, len), 0);
+
+    printf("From each position\n");
+
+    for (int i = 0; i <= len; i++) {
+        wrong += fsio10_check("SEEK_SET", lseek(fd, i, SEEK_SET), i);
+        rc = read(fd, buf, sizeof(buf));
+        wrong += fsio10_check("read()", rc, len - i);
+        wrong += fsio10_check("memcmp()", !!memcmp(buf, text+i, len-i), 0);
+    }
+
+    printf("From the end of the file\n");
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (st.st_size < len) {
+        printf("    size: %lld\n", (long long)st.st_size);
+        wrong++;
+    }
+
+    wrong += fsio10_check("SEEK_END", lseek(fd, 0, SEEK_END), st.st_size);
+    wrong += fsio10_check("read()", read(fd, buf, sizeof(buf)), 0);
+    wrong += fsio10_check("SEEK_SET", lseek(fd, 10000, SEEK_SET), 10000);
+    wrong += fsio10_check("read()", read(fd, buf, sizeof(buf)), 0);
+
+    close(fd);
+    return wrong != 0;
+}

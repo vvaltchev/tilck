@@ -88,7 +88,7 @@ struct sysfs_handle {
         struct {
 
             char *data;
-            offt data_len;
+            offt data_len;     /* one-shot files: see sysfs_read_oneshot() */
             offt data_max_len;
             struct list_node dirty_node;
 
