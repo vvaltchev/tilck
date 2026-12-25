@@ -144,7 +144,8 @@ Decisions that every area below is designed under.
   debug panel's port to user space: `dp-feature-spec.md`.
 - Job control, as on Linux (stop signals, orphaned groups, the terminal's
   rules for the background, BusyBox's shell built with it): in progress
-  since 2026-12-24, `job-control.md`.
+  since 2026-12-24, `job-control.md`; what Linux does, measured:
+  `job-control-linux-reference.md`.
 
 ### The toolchain and the package manager
 

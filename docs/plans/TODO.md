@@ -275,3 +275,13 @@ So a stop has two paths. The alternatives that were on the table:
 
 **Why it was put off.** Job control needed only the simplest of the three,
 and the study is a piece of design work of its own.
+
+**Added by the job control work, same day.** Two more points for the study:
+
+- **The mask of each handler.** Job control made the signal mask the only
+  record of a running handler (`job-control.md`, step 2.1), but every
+  handler still runs with all the signals blocked. `sa_mask` and
+  `SA_NODEFER` need a mask per signal in each process: 512 bytes more on
+  i386, where a task and its process must fit in 1024.
+- **What the frame of a handler holds.** Whether the state of the FPU of the
+  interrupted code has to be saved there too was not checked.
