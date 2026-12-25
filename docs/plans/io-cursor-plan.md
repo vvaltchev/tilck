@@ -980,6 +980,29 @@ run time; fbdoom itself.
   too; the agent's extrapolation to 4 GB on riscv64 was wrong. His second
   point, page tables that fork() does not copy, is recorded in
   `memory-management-todo.md` with the architect's reading; not decided.
+- A fork() that shares the page tables, on i386 (2026-12-24), decided by
+  the owner that day for x86 only. Five commits by an agent from the
+  architect's design: `5aa2991f2` (a dying address space does not give back
+  its mmap() addresses one by one), `de183b3b0` (a user page table has a
+  count of its users), `d107b7674` (the copy of a table is a function),
+  `5e26b933a` (the sharing, with two selftests), `b940d0be9` (nine system
+  tests, `forkmem1..9`). Reviewed by the architect: every writer of a user
+  page table, the filesystems' changes to the tables of other processes,
+  the non-preemptible step, the teardown, the failure paths. Measured,
+  i386 release with KVM: fork + exit + wait with 64 MB of memory from 155
+  to 15.7 us, with 16 MB from 49.4 to 14.7; a small process +2.4%, within
+  the noise of a change of code layout. The agent ran the full suite on
+  the default build and, with CI's flags, on gcc_fast_rel, gcc_nocow,
+  minimal and riscv64 gcc and gcc_nocow, the interactive tests and the
+  x86_64 build; on the picked tree the architect built the default
+  configuration and ran the nine new tests, fork0, fork1, fmmap13, mmap
+  and the selftests shared_ptables, shared_ptable_oom, pdir_clone_oom,
+  pdir_clone_dev and page_ref_count (status 0 each). The owner on the new
+  failure points: fork() has to reserve upfront the memory that its copies
+  need; an entry of `TODO.md`, with P11. New rows: D-146 (brk() gives
+  memory that is not cleared) and D-147 (page tables left in the user part
+  of the kernel's directory by the 32-bit UEFI setup; read only). Review
+  draft 36.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose

@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 35 for discussion &middot; 2026-12-24 &middot; branch
+Draft 36 for discussion &middot; 2026-12-24 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -367,7 +367,10 @@ of 500&nbsp;Hz that they were meant to have:
         <code>select()</code> as on Linux.</li>
     <li><a href="#p1-mmap">Mapped ramfs files</a>: holes, offsets and
         permissions.</li>
-    <li>One hundred and eleven of the one hundred and forty-five
+    <li><a href="#p12-fork">A <code>fork()</code> that shares the page
+        tables</a>, on i386 (2026-12-24): a process with 64&nbsp;MB of
+        memory forks and exits in 16&nbsp;&micro;s, not 155.</li>
+    <li>One hundred and eleven of the one hundred and forty-seven
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
         measured. The round of 2026-12-23, by four agents in parallel,
@@ -377,16 +380,18 @@ of 500&nbsp;Hz that they were meant to have:
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty-two <a href="#defects">open defects</a>: twenty-two local ones
-        that the last rounds found and did not fix, eight that wait for a
+    <li>Thirty-four <a href="#defects">open defects</a>: twenty-four local
+        ones that the last rounds found and did not fix, eight that wait for a
         proposal, two that wait for you. One stands out: removing a program
         that is running stops the kernel (<span class="id">D-86</span>).</li>
     <li>One decision that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>).</li>
-    <li>Two entries of <code>docs/plans/TODO.md</code>: an end-to-end test
+    <li>Four entries of <code>docs/plans/TODO.md</code>: an end-to-end test
         of ACPI events, put off when <span class="id">D-77</span> was fixed;
-        and atomics without the <code>lock</code> prefix for the state of one
+        atomics without the <code>lock</code> prefix for the state of one
         CPU (<span class="id">Q18</span>, decided: the prefix stays for
-        now).</li>
+        now); the <code>fork()</code> that shares the page tables on
+        riscv64; and a <code>fork()</code> that reserves upfront the memory
+        that its later copies need.</li>
     <li><a href="#p2"><span class="id">P2</span></a>, the shared open-file
         object, and the part of <a href="#p10"><span class="id">P10</span></a>
         (the address-space map) that needs nothing else: both independent of
@@ -515,14 +520,14 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up one hundred and
-forty-five defects. One hundred and eleven are fixed and two were not
-defects. The thirty-two that are open are listed in
+forty-seven defects. One hundred and eleven are fixed and two were not
+defects. The thirty-four that are open are listed in
 <a href="#defects">section 8</a>: two wait for the shared open-file object
 (<span class="id">D-1</span>, <span class="id">D-87</span>), four for the inode as the backing object of
 a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-83</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
 fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
-two need a decision from you (<span class="id">D-21</span>, <span class="id">D-48</span>; <span class="id">Q14</span>), and twenty-two are local: found in the last rounds and not fixed.
+two need a decision from you (<span class="id">D-21</span>, <span class="id">D-48</span>; <span class="id">Q14</span>), and twenty-four are local: found in the last rounds and not fixed.
 </p>
 
 <!-- ====================================================================== -->
@@ -1184,9 +1189,9 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-One hundred and forty-five defects were found; one hundred and eleven are
-fixed, and two turned out not to be defects. Of the thirty-two open ones,
-twenty-two are local and need no decision, eight wait for a proposal, and two wait for
+One hundred and forty-seven defects were found; one hundred and eleven are
+fixed, and two turned out not to be defects. Of the thirty-four open ones,
+twenty-four are local and need no decision, eight wait for a proposal, and two wait for
 you.
 </p>
 <ul>
@@ -1214,7 +1219,7 @@ you.
 </ul>
 
 <details class="sec">
-<summary>The thirty-two open defects, and the list of fixed ones</summary>
+<summary>The thirty-four open defects, and the list of fixed ones</summary>
 <details class="done">
 <summary>The one hundred and eleven that are fixed, and where</summary>
 <ul>
@@ -1727,6 +1732,16 @@ did not confirm it myself.
     <td>The <code>minimal</code> build stops at boot with 3&nbsp;MB of RAM (<code>-m 3</code>): a page fault in the kernel, writing <code>0xf800cff8</code>. It boots with 4&nbsp;MB, while <code>README.md</code> says 3&nbsp;MB. Older than the per-frame work: the same with and without it.</td>
     <td>boot, memory setup</td>
     <td><span class="pill muted">reported</span> by the agent, not looked into</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-146</td>
+    <td>The memory that <code>brk()</code> gives to a process is not cleared: <code>brk_syscall_int()</code> maps pages of <code>kmalloc()</code> as they are, so the process can read old data of the kernel or of other processes. On Linux that memory is zero.</td>
+    <td><code>kernel/mm/process_mm.c</code></td>
+    <td><span class="pill muted">reported</span> by the agent (seen with CI's memory poisoning), checked in the code</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-147</td>
+    <td>With 32-bit UEFI firmware, the kernel maps the firmware's runtime regions at their physical addresses and unmaps them, which leaves page tables in the user part of its page directory, with no user bit in their entries. Every process starts from that directory, so a user mapping in one of those 4&nbsp;MB ranges would fault on every access.</td>
+    <td><code>kernel/uefi.c</code>, <code>map_page_int()</code></td>
+    <td><span class="pill muted">reported</span>, read only: not run</td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -3449,6 +3464,7 @@ to be discussed after the I/O and filesystem work.
     <li>It replaces the per-page object of <span class="id">P5</span>: caching a page then takes one allocation, not two, so one failure point less in a <code>write()</code> and in a fault.</li>
     <li>No swap, ever (the owner's decision), so no reverse map in it. The page cache will evict, as its memory is limited, but only pages of files on a disk: a hard real-time process, whose files are in ramfs, never meets it. How it evicts is not designed now.</li>
     <li>Accepted on 2026-12-23, not designed in detail. <span class="pill done">implemented</span> on 2026-12-24: the first step, 8 bytes per frame with the count and the kind of owner, and a debug check that stops the kernel where a frame is given back by code that does not own it. The rest comes with <span class="id">P5</span> (<span class="id">Q17</span>).</li>
+    <li>The count got a second user the same day: on i386, <code>fork()</code> does not copy the page tables any more. It is the count of a table's frame that says how many processes use the table.</li>
 </ul>
 </div>
 
@@ -3535,6 +3551,163 @@ commits, reviewed by the architect.
         kernel's image among them.</li>
     <li>The agent met two defects on the way, not fixed:
         <span class="id">D-144</span> and <span class="id">D-145</span>.</li>
+</ul>
+</details>
+</details>
+
+<details class="done" id="p12-fork">
+<summary>A <code>fork()</code> that shares the page tables, on i386 (<code>5aa2991f2</code>..<code>b940d0be9</code>)</summary>
+<p>
+<span class="pill done">implemented</span> on 2026-12-24 by an agent, from the
+architect's design, in five commits, reviewed by the architect. You asked for
+it that day, on x86 only.
+</p>
+<ul>
+    <li><b>What changed.</b> <code>fork()</code> copied every page table of
+        the process and counted every page once more; the exit of the child
+        undid it. Now parent and child point at the same tables, and a table
+        is copied only when one of the two writes in its 4&nbsp;MB.</li>
+    <li><b>The gain</b> is for the large processes: with 64&nbsp;MB of
+        memory, <code>fork</code> + <code>exit</code> + <code>wait</code>
+        goes from 155 to 16&nbsp;&micro;s. A small process gains nothing: it
+        writes in all of its two or three tables right after each fork.</li>
+    <li><b>The price:</b> a write may need one page more, for the copy of
+        the table, and <code>munmap()</code> and a shrinking
+        <code>brk()</code> can now fail for lack of memory while a relative
+        uses the same tables.</li>
+    <li><b>riscv64</b> copies the tables as before (an entry of
+        <code>TODO.md</code>); x86_64 has no paging code yet.</li>
+</ul>
+<details>
+<summary>How it works</summary>
+<ul>
+    <li><b>Read-only at the directory.</b> The entries of both page
+        directories become read-only and get a software bit
+        (<code>PTABLE_COW</code>). On x86 that makes the whole 4&nbsp;MB
+        read-only, for the user and for the kernel (<code>CR0.WP</code>).
+        The first write there faults.</li>
+    <li><b>One function gives a private table</b>
+        (<code>make_ptable_private()</code>). If others use the table, the
+        process gets a copy, made as <code>fork()</code> made it for every
+        table; if it is the last user, it keeps the table. The page's own
+        copy-on-write follows in the same fault, so there are no more faults
+        than before.</li>
+    <li><b>Every writer of a user table goes through it</b> or asserts that
+        the table is private already. The kernel writes a page table through
+        the linear mapping, where nothing stops it: that is why it must
+        ask.</li>
+    <li><b>The check, the copy and the switch are one step,</b> with the
+        preemption disabled: with a preemption in the middle, the last two
+        users of a table could both take a copy and leave the original to
+        nobody.</li>
+    <li><b>The count of users</b> is the count of the table's frame
+        (<code>de183b3b0</code>). <code>pdir_destroy()</code> drops one user,
+        and frees the table and its pages only as the last one.</li>
+    <li><b>Tables with pages of files are still copied</b>
+        (<code>PTABLE_NO_COW</code>, set for good when such a page is
+        mapped). A filesystem changes those tables in the page directories
+        of other processes, in paths that cannot fail, as when a ramfs file
+        is truncated. A file mapped with no page yet can sit in a shared
+        table: its first fault takes the private table before calling the
+        filesystem.</li>
+    <li><b>The TLB</b> is flushed when a table becomes private. The
+        architecture allows a write to fault once more on a page that the
+        TLB still has as read-only, and the handler would take that as an
+        error. The CPU used for the tests never did it; the flush costs 175
+        ticks.</li>
+    <li><b>The exit of a large process</b> also gave back each
+        <code>mmap()</code> range to the process's heap of addresses, one by
+        one, right before destroying that heap (<code>5aa2991f2</code>, both
+        architectures): 12% and 15% of the instructions with 16 and
+        64&nbsp;MB.</li>
+</ul>
+</details>
+<details>
+<summary>What it costs and gains, measured</summary>
+<p>
+i386 release build, the tree before the five commits against the tree after.
+Time is the median of 30 runs with KVM, from the cycle counter (one tick is
+0.72&nbsp;ns on that machine); instructions are counted under emulation.
+</p>
+<div class="tbl"><table>
+<tr><th><code>fork</code> + <code>exit</code> + <code>wait</code></th><th>Before</th><th>After</th><th>Time</th><th>Instructions before / after</th></tr>
+<tr><td>small process (devshell)</td><td>13.8&nbsp;&micro;s</td><td>14.2&nbsp;&micro;s</td><td>+2.4%</td><td>94191 / 90893</td></tr>
+<tr><td>16&nbsp;MB of memory</td><td>49.4&nbsp;&micro;s</td><td>14.7&nbsp;&micro;s</td><td>&minus;70%</td><td>333357 / 105793</td></tr>
+<tr><td>16&nbsp;MB, the child writes one byte</td><td>50.1&nbsp;&micro;s</td><td>24.1&nbsp;&micro;s</td><td>&minus;52%</td><td>336646 / 155364</td></tr>
+<tr><td>64&nbsp;MB of memory</td><td>155&nbsp;&micro;s</td><td>15.7&nbsp;&micro;s</td><td>&minus;90%</td><td>1018238 / 120328</td></tr>
+<tr><td>64&nbsp;MB, the child writes one byte</td><td>155&nbsp;&micro;s</td><td>24.9&nbsp;&micro;s</td><td>&minus;84%</td><td>1021704 / 170266</td></tr>
+<tr><th><code>fork</code> + <code>exec</code> + <code>exit</code></th><th></th><th></th><th></th><th></th></tr>
+<tr><td>small process (devshell)</td><td>35.8&nbsp;&micro;s</td><td>36.0&nbsp;&micro;s</td><td>+0.5%</td><td>202336 / 195203</td></tr>
+<tr><td>shell (ash)</td><td>52.2&nbsp;&micro;s</td><td>52.1&nbsp;&micro;s</td><td>&minus;0.2%</td><td>274768 / 267285</td></tr>
+<tr><td>16&nbsp;MB of memory</td><td>72.4&nbsp;&micro;s</td><td>37.2&nbsp;&micro;s</td><td>&minus;49%</td><td>446786 / 215448</td></tr>
+<tr><td>64&nbsp;MB of memory</td><td>177&nbsp;&micro;s</td><td>38.0&nbsp;&micro;s</td><td>&minus;79%</td><td>1133866 / 232123</td></tr>
+</table></div>
+<ul>
+    <li><b>The small process:</b> 0.3&nbsp;&micro;s more with fewer
+        instructions. Its tables are copied by the faults instead of by
+        <code>fork()</code>, and the two TLB flushes are part of it. A
+        change of the code's layout alone moves these figures by about 2%,
+        so how much of it is real is not known.</li>
+    <li><b>The copy of a full table in a fault</b> takes at most
+        5.5&nbsp;&micro;s, with the preemption disabled. The clone of the
+        whole address space in <code>fork()</code> took 73&nbsp;&micro;s
+        with 64&nbsp;MB.</li>
+    <li><b>riscv64:</b> the small fork is unchanged (147629 and 147715
+        instructions); with 16&nbsp;MB it goes from 487605 to 457529, from
+        the change in the exit.</li>
+    <li><b>The table of the kernel's symbols</b> has 504 free entries left
+        on the default i386 build (519 before) and 451 on
+        <code>gcc_nocow</code> with CI's flags.</li>
+</ul>
+</details>
+<details>
+<summary>The failure points, and what is left</summary>
+<ul>
+    <li><b>New failure points.</b> The copy of a table in a write fault: the
+        process is killed, or the system call returns
+        <code>-ENOMEM</code>, as when there is no memory for the copy of the
+        page. <code>munmap()</code> and a shrinking <code>brk()</code>: they
+        take the private tables for the whole range first, and fail before
+        changing anything. <code>fork()</code> itself allocates less than
+        before.</li>
+    <li><b>Your answer</b> (2026-12-24): <code>fork()</code> has to work out
+        the memory that the copies can need and reserve it, in one step.
+        There is no accounting of reserved memory yet, so it is an entry of
+        <code>TODO.md</code>, to do with <span class="id">P11</span>.</li>
+    <li><b>The first table of a program is still copied:</b> its text is a
+        file mapping. That mapping is not registered with the file, so no
+        filesystem ever changes it in another process; sharing that table
+        too is possible, and not done.</li>
+    <li><b><code>munmap()</code> of a whole shared table</b> copies the
+        table and then empties it. Dropping the table would be cheaper; the
+        simple form was kept.</li>
+    <li><b>Not tested:</b> the <code>-ENOMEM</code> of <code>munmap()</code>
+        and <code>brk()</code> through the system calls (the function under
+        them is, in a selftest); the lack of memory in the first fault of a
+        file mapped in a shared table; 32-bit UEFI firmware.</li>
+</ul>
+</details>
+<details>
+<summary>How it was tested</summary>
+<ul>
+    <li><b>Nine system tests,</b> <code>forkmem1</code> to
+        <code>forkmem9</code> (<code>b940d0be9</code>): what one process changes
+        after a fork, in every way it has, and the other must not see. They
+        hold on every architecture. Two selftests: who gets a copy and who
+        does not, and the lack of memory for the table or for the page.</li>
+    <li><b>Do they see bugs?</b> The agent broke the kernel in eleven ways,
+        one at a time; the tests caught ten. The eleventh is the missing TLB
+        flush, which that CPU does not need.</li>
+    <li><b>An audit</b> that walks the page directories of all the processes
+        and checks every count, kind and flag: no error after the stress of
+        <span class="id">D-91</span>, with three generations sharing their
+        tables, and with the emulator interrupting at any instruction.</li>
+    <li><b>The full suite</b> on the default build and, with CI's flags, on
+        i386 <code>gcc_fast_rel</code>, <code>gcc_nocow</code> and
+        <code>minimal</code> and riscv64 <code>gcc</code> and
+        <code>gcc_nocow</code>; the interactive tests; the x86_64 build.</li>
+    <li><b>Two defects met on the way, not fixed:</b>
+        <span class="id">D-146</span> and <span class="id">D-147</span>.</li>
 </ul>
 </details>
 </details>
@@ -3831,8 +4004,8 @@ defects of phase 0.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work. Done on
-        2026-12-23 and 24 for all but the twenty-two that those rounds found
-        (<span class="id">D-99</span> to <span class="id">D-103</span>, <span class="id">D-121</span>, <span class="id">D-122</span>, <span class="id">D-126</span> to <span class="id">D-131</span>, <span class="id">D-135</span>, <span class="id">D-138</span> to <span class="id">D-145</span>).</td>
+        2026-12-23 and 24 for all but the twenty-four that those rounds found
+        (<span class="id">D-99</span> to <span class="id">D-103</span>, <span class="id">D-121</span>, <span class="id">D-122</span>, <span class="id">D-126</span> to <span class="id">D-131</span>, <span class="id">D-135</span>, <span class="id">D-138</span> to <span class="id">D-147</span>).</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td>&mdash;</td></tr>

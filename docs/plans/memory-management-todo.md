@@ -155,6 +155,27 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
   156 us with 64 MB; cloning and destroying the tables is 25%, 73% and 88%
   of it. A small process writes in every one of its two or three tables at
   each fork, so the gain is for the large ones.
+- Done on 2026-12-24, on i386: `5aa2991f2`, `de183b3b0`, `d107b7674`, `5e26b933a`,
+  `b940d0be9` (the review, P12, "A fork() that shares the page tables", has
+  the description and the full table).
+  - Measured after: fork + exit + wait takes 14.2 us for a small process
+    (+2.4%, within what a change of code layout does), 14.7 us with 16 MB
+    (-70%) and 15.7 us with 64 MB (-90%); when the child writes one byte,
+    24.1 and 24.9 us.
+  - Where the code differs from the design: the pages of anonymous
+    mappings were already left to `pdir_destroy()` at exit, and what cost
+    time was giving each range back to the mmap heap right before
+    destroying it (removed, on both architectures); a file mapped with no
+    page yet can sit in a shared table, so its first fault takes the
+    private table before calling the filesystem; `user_prepare_range()`
+    can return `-ENOMEM`.
+  - Left: the first table of a program is still copied, as its text is a
+    file mapping (one that no filesystem changes in another process, so it
+    could be shared); `munmap()` of a whole shared table copies it and
+    then empties it.
+  - The owner on the new failure points (2026-12-24): fork() has to count
+    the memory that its copies can need and reserve it in one step; an
+    entry of `TODO.md`, for when the accounting of P11 exists.
 
 ## No swap; the page cache is for regular processes only
 

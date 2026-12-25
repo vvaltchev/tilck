@@ -159,11 +159,13 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    frame back. The other fields come with their first users (P5 first).
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
-5. A fork() that shares the page tables, on x86 only: decided by the owner
-   on 2026-12-24 (riscv64 skipped, an entry of `TODO.md`). The design and
-   the numbers measured before are in `memory-management-todo.md`. An Opus
-   agent implements it in `tilck4` (branch `exp-wt4`); its commits are to
-   be reviewed, picked and checked as usual.
+5. A fork() that shares the page tables, on i386: done on 2026-12-24
+   (`5aa2991f2`..`b940d0be9`, five commits by an agent, reviewed and picked).
+   The description and the measurements are in the review (P12) and in
+   `memory-management-todo.md`. Two entries of `TODO.md` come from it: the
+   same on riscv64, and a fork() that reserves upfront the memory that its
+   copies need (the owner's answer on the new failure points). Two defects
+   found on the way are open: D-146 and D-147.
 6. Direct boot (`-kernel` and `-append` on every architecture, runners with
    two boot modes): the study is done and the owner decided on 2026-12-24.
    The plan is `direct-boot.md`, with `boot-protocols.html` (the picture

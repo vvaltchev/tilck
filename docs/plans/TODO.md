@@ -184,3 +184,31 @@ memory and 88% with 64 MB; for a shell it is 25%, and every one of its two
 or three tables is written by parent and child at each fork, so there is
 little to gain for small processes.
 
+
+## A fork() that reserves upfront the memory that its copies will need
+
+**Added:** 2026-12-24, by the owner, when the fork() that shares the page
+tables was done on i386: "fork() needs to evaluate first the memory
+required and reserve the memory needed, atomically. Since we don't have
+the memory reservation accounting yet (I think we'll do that later), we
+just add that to the TODO."
+
+**What is missing.** After a fork(), a write can need memory that nobody
+has set aside: one page for the copy of the page (so it has always been)
+and, on i386, one more for the copy of the page table. When there is none,
+the process is killed, or the system call that was writing returns
+`-ENOMEM`; `munmap()` and a shrinking `brk()` can fail the same way while a
+relative uses the same tables. fork() should count the worst case, reserve
+it in one step and fail itself when it cannot, so that no later write does.
+
+**Why it was put off.** It needs the accounting of reserved memory, which
+is P11 of the review (memory commitment) and is not built.
+
+**What to keep in mind.**
+
+- What to count: one page per private page that parent and child share
+  after the fork, and one per page table that they share.
+- The reservation shrinks as the copies are made, and goes away when one
+  of the two users of a page or of a table does.
+- A build with `FORK_NO_COW` has none of these failures: its fork() copies
+  everything, and fails upfront.
