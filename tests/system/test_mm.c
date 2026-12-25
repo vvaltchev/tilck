@@ -53,6 +53,34 @@ int cmd_brk(int argc, char **argv)
     return 0;
 }
 
+/* The memory that brk() gives is zero, also where the heap has shrunk before */
+int cmd_brk2(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    const size_t size = 64 * pg;
+    char *orig_brk, *heap, *res;
+
+    orig_brk = (void *)syscall(SYS_brk, 0);
+    heap = (void *)(((ulong)orig_brk + pg - 1) & ~(pg - 1));
+
+    for (int i = 0; i < 4; i++) {
+
+        res = (void *)syscall(SYS_brk, heap + size);
+        DEVSHELL_CMD_ASSERT(res == heap + size);
+
+        for (size_t j = 0; j < size; j++)
+            DEVSHELL_CMD_ASSERT(heap[j] == 0);
+
+        memset(heap, 'a' + i, size);
+        res = (void *)syscall(SYS_brk, heap);
+        DEVSHELL_CMD_ASSERT(res == heap);
+    }
+
+    res = (void *)syscall(SYS_brk, orig_brk);
+    DEVSHELL_CMD_ASSERT(res == orig_brk);
+    return 0;
+}
+
 int cmd_mmap(int argc, char **argv)
 {
     void *arr[1024];

@@ -80,6 +80,24 @@ static bool fmem_is_of(void *buf, size_t first, size_t end, char owner)
     return true;
 }
 
+/* Are those pages all zero, as the ones that the kernel has just given are? */
+static bool fmem_is_zero(void *buf, size_t first, size_t end)
+{
+    const unsigned *const words = (void *)fmem_word(buf, first, false);
+    const size_t count = (end - first) * FMEM_PAGE / sizeof(unsigned);
+
+    for (size_t i = 0; i < count; i++) {
+
+        if (words[i]) {
+            printf("[%d] word %zu: 0x%x instead of 0\n",
+                   getpid(), i, words[i]);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static void *fmem_mmap(size_t size)
 {
     void *res = mmap(NULL, size, PROT_READ | PROT_WRITE,
@@ -636,6 +654,9 @@ static void forkmem6_child(struct fmem_child *c, void *arg)
 
     /* Now ours grows, and then it shrinks to nothing */
     forkmem6_set_brk(heap + (FM6_PAGES + FM6_DIFF_PAGES) * FMEM_PAGE);
+    DEVSHELL_CMD_ASSERT(
+        fmem_is_zero(heap, FM6_PAGES, FM6_PAGES + FM6_DIFF_PAGES)
+    );
     fmem_write(heap, FM6_PAGES, FM6_PAGES + FM6_DIFF_PAGES, 'c');
     fmem_turn(c);
 
@@ -670,6 +691,7 @@ int cmd_forkmem6(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(!fmem_is_mapped(heap + left * FMEM_PAGE));
     DEVSHELL_CMD_ASSERT(fmem_is_of(heap, 0, left, 'p'));
     forkmem6_set_brk(heap + FM6_PAGES * FMEM_PAGE);
+    DEVSHELL_CMD_ASSERT(fmem_is_zero(heap, left, FM6_PAGES));
     fmem_write(heap, left, FM6_PAGES, 'q');
     fmem_turn(&c);
 

@@ -56,7 +56,7 @@ brk_syscall_int(struct process *pi, void *new_brk)
 
     while (vaddr < new_brk) {
 
-        void *kernel_vaddr = kmalloc(PAGE_SIZE);
+        void *kernel_vaddr = kzmalloc(PAGE_SIZE);
 
         if (!kernel_vaddr)
             break; /* we've allocated as much as possible */
