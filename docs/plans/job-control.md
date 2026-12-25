@@ -4,8 +4,8 @@ The plan for job control in Tilck, as on Linux. Started on 2026-12-24 at the
 owner's request, after a round on defects left several of its edges open
 (D-190 to D-193, D-195 to D-197 of `storage-stack-review.html`).
 
-**Status:** part 1 of 5 is done, and steps 2.1 and 2.2 of part 2. Linux was measured
-for all the parts: the tables are in `job-control-linux-reference.md`. The
+**Status:** part 1 of 5 is done, and steps 2.1 and 2.2 of part 2. Linux was
+measured for all the parts: the tables are in `job-control-linux-reference.md`. The
 measurements changed the plan in several places, and found that part 2 had
 to begin with how the kernel knows that a signal handler is running. "What
 was done" has the commits, and "Found on the way" the defects that are not
@@ -455,15 +455,29 @@ by a run, unless it says "by reading". To become rows of
   choose the bytes. Fixed: `229710bfc`.
 - **A handler started with the direction flag of the interrupted code**
   (i386). The calling convention wants it clear. Fixed: `feb188f80`.
-- **A signal that comes just before its target goes to sleep does not wake
-  it.** The sender wakes only a task that sleeps already, and
-  `kernel_sleep()` and `kcond_wait()` do not look at the pending signals
-  before they sleep. A task preempted in the kernel between the entry of
-  the system call and that point sleeps with the signal pending:
-  `nanosleep()` to its end, a `read()` of an empty pipe until something
-  else wakes it, `SIGKILL` included. Seen once in the riscv64 suite;
-  reproduced with the window widened (11 of 1,545 for a sleep, 2 of 2,644
-  for a read), never in 10,000 tries with the window as it is. Open.
+- **A signal that came just before its target went to sleep did not wake
+  it.** The sender wakes only a task that sleeps already. A task that is in
+  the kernel and not asleep yet (preempted there, or waiting for a mutex on
+  its way to the sleep) went to sleep with the signal pending:
+  `nanosleep()` to its end, a `read()` of an empty pipe, a `poll()` or a
+  `waitpid()` until something else woke it, `SIGKILL` included. Seen once
+  in the riscv64 suite. Fixed by the architect: `b364ddc55`.
+  - Every wait that a signal can end checks for a pending signal in the
+    same critical section in which it goes to sleep: `kcond_wait_sig()` and
+    `kernel_sleep_sig()` for the pipes, the terminal, the tracing events and
+    `nanosleep()`; `poll()`, `select()` and `waitpid()` in their own code.
+    The waits that do not care about signals are not touched.
+  - With a loop of about a millisecond added before the sleeps, on a release
+    build where kernel code is preempted: 58 late wake-ups in 10,441 tries
+    before, none in 29,692 after. No test is committed: without that loop
+    the window is too narrow.
+  - Not done: the two waits of the sb16 driver, 100 ms long at most.
+- **A kernel message printed deep in a task switch stopped the kernel**
+  (riscv64, debug build with UBSAN). When the frame of a handler cannot be
+  written, the kernel printed a warning, for a process in user mode from
+  inside the task switch, with about 2 KB of kernel stack left: the least
+  that `printk()` accepts. One more frame in the path of `nanosleep()` and
+  the test `sigh_stack` was a panic. The message is gone: `4c7720010`.
 - **The size of the signal sets is not checked:** `rt_sigprocmask()` with a
   large size copies kernel memory to the program (about 5 KB seen). Linux
   wants exactly 8. To be fixed with step 2.3.
