@@ -104,12 +104,15 @@ void tty_reset_termios(struct tty *t)
 
 static int tty_ioctl_tcgets(struct tty *t, void *argp)
 {
-    int rc = copy_to_user(argp, &t->c_term, sizeof(struct termios));
+    struct termios tio;
 
-    if (rc < 0)
-        return rc;
-
-    return 0;
+    /* All of it at once: another process can call tcsetattr() in the middle */
+    disable_preemption();
+    {
+        tio = t->c_term;
+    }
+    enable_preemption();
+    return copy_to_user(argp, &tio, sizeof(struct termios));
 }
 
 static int tty_ioctl_tcsets(struct tty *t, void *argp)
