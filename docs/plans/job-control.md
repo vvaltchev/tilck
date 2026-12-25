@@ -4,7 +4,7 @@ The plan for job control in Tilck, as on Linux. Started on 2026-12-24 at the
 owner's request, after a round on defects left several of its edges open
 (D-190 to D-193, D-195 to D-197 of `storage-stack-review.html`).
 
-**Status:** part 1 of 5 is done, and step 2.1 of part 2. Linux was measured
+**Status:** part 1 of 5 is done, and steps 2.1 and 2.2 of part 2. Linux was measured
 for all the parts: the tables are in `job-control-linux-reference.md`. The
 measurements changed the plan in several places, and found that part 2 had
 to begin with how the kernel knows that a signal handler is running. "What
@@ -149,13 +149,16 @@ even with the signal blocked (two tests wanted that, and failed on Linux),
 and an ignored fault never ended. As a handler runs with every signal
 blocked, any fault inside a handler kills.
 
-#### 2.2 The action of a signal is read at delivery
+#### 2.2 The action of a signal is read at delivery: done
 
-Today the sender reads the action. A signal that is pending when its action
-changes is then treated wrongly on the way back to user space, which knows
-two cases only: a handler, or else kill. Measured: a pending signal set to
-`SIG_IGN` is called as a handler at address 1; one that went back to a
-default of "ignore" or "stop" kills the process.
+Before, the sender read the action. A signal that was pending when its
+action changed was then treated wrongly on the way back to user space, which
+knew two cases only: a handler, or else kill. Measured: a pending signal set
+to `SIG_IGN` was called as a handler at address 1; one that went back to a
+default of "ignore" or "stop" killed the process.
+
+One function, `get_sig_action()`, says what a signal does to a process at
+that moment; the sender, the delivery, `sigaction()` and `execve()` ask it.
 
 - **The sender** adds a blocked signal to the pending set, whatever its
   action. An unblocked one keeps today's path.
@@ -163,7 +166,18 @@ default of "ignore" or "stop" kills the process.
   blocked, the lowest number first, and reads the action of each: ignored
   (dropped), stop, terminate, handler.
 - **`sigaction()`** discards a pending signal when its new action ignores
-  it.
+  it. `SIG_DFL` is such an action for `SIGCHLD`, `SIGURG` and `SIGCONT`.
+- **`execve()`** puts the handlers back to the default and takes, before it
+  switches to the new program, the pending signals that are ignored now or
+  that stop the process: a handled `SIGTSTP` that came during the call is a
+  stop from then on.
+
+**The rule for the waits:** a pending signal ends a wait only if it is going
+to run a handler or to kill. A signal that is not blocked and that is
+ignored, or stops the process, is never pending while the preemption is
+enabled: the sender drops it or stops the process, and a system call that
+unblocks it or changes its action takes it before the preemption is enabled
+again. `pending_signals()` asserts it.
 
 **A blocked stop signal stays pending (D-190).** Decided by the owner on
 2026-12-24, as the simplest option for now: it stops the task at delivery,
@@ -364,7 +378,7 @@ unblocking every signal.
 2. Linux measured for all the parts. Done.
 3. Part 1. Done.
 4. Part 2, in its three steps; the architect reviews each before the next.
-   Step 2.1 is done.
+   Steps 2.1 and 2.2 are done.
 5. Parts 3, 4 and 5, one commit or more each, with their tests.
 6. BusyBox rebuilt, the interactive tests, everything run.
 7. The documents: the rows closed, what is left.
@@ -408,22 +422,58 @@ a hot path or needs a new invariant stops for a decision.
     code checks its registers. No failure in 12 runs, on builds where kernel
     code is preempted: i386 debug and release, riscv64.
 
+- **2026-12-25, step 2.2: `7cbbbb43d`,** after three small fixes:
+  `229710bfc` (the check of a user range cannot wrap), `991ac4be2`
+  (`sigprocmask()` with one buffer for both sets), `feb188f80` (a handler
+  starts with the direction flag clear).
+  - `get_sig_action()` and `take_ignored_and_stop_signals()`, as in the
+    design above. The sender and the delivery stop a task through one
+    function.
+  - New tests `sigpend_act`, `sigpend_exec`, `sigpend_wait`, `sigpend_cont`,
+    `sigpend_ord`, `sigstop_hand`, `sigstop_self`; for the three fixes
+    `bad_range`, `sig_same_buf`, `sigh_flags`, and two unit tests.
+  - The way back to user space with no signal pending: 26 instructions.
+  - One run of the riscv64 suite failed in `setpgid1`, on a defect that is
+    older than this work: the lost signal of "Found on the way". Two more
+    runs passed.
+
 ## Found on the way
 
 Defects that the work met and that are not part of job control. Reproduced
 by a run, unless it says "by reading". To become rows of
 `storage-stack-review.html`.
 
-- **`sigprocmask(how, &set, &set)` ignores the new set:** the old one is
-  written to user memory before the new one is read. `ash` makes this very
-  call in `wait`. Fixed with step 2.2.
-- **The check of a user pointer can wrap** (`user_out_of_range()`: pointer
-  plus length, by reading): a range that ends past the top of the address
-  space passes. The frame of a handler is written at a place computed from
-  the user's stack pointer, so a small one lands there. The probes got
-  EFAULT only because nothing is mapped at the top. Fixed with step 2.2.
-- **A handler starts with the direction flag of the interrupted code**
-  (i386). The calling convention wants it clear. Fixed with step 2.2.
+- **`sigprocmask(how, &set, &set)` ignored the new set:** the old one was
+  written to user memory before the new one was read. `ash` makes this very
+  call in `wait`. Fixed: `991ac4be2`.
+- **The check of a user range could wrap** (`user_out_of_range()`: pointer
+  plus length): a range that begins in kernel memory and ends past the top
+  of the address space passed. Any program could overwrite kernel memory
+  from an address of its choice, with one call:
+  `rt_sigprocmask(0, NULL, addr, 16 - addr)`. Measured: on i386 the VM
+  resets, on riscv64 the kernel hangs. By reading, the program does not
+  choose the bytes. Fixed: `229710bfc`.
+- **A handler started with the direction flag of the interrupted code**
+  (i386). The calling convention wants it clear. Fixed: `feb188f80`.
+- **A signal that comes just before its target goes to sleep does not wake
+  it.** The sender wakes only a task that sleeps already, and
+  `kernel_sleep()` and `kcond_wait()` do not look at the pending signals
+  before they sleep. A task preempted in the kernel between the entry of
+  the system call and that point sleeps with the signal pending:
+  `nanosleep()` to its end, a `read()` of an empty pipe until something
+  else wakes it, `SIGKILL` included. Seen once in the riscv64 suite;
+  reproduced with the window widened (11 of 1,545 for a sleep, 2 of 2,644
+  for a read), never in 10,000 tries with the window as it is. Open.
+- **The size of the signal sets is not checked:** `rt_sigprocmask()` with a
+  large size copies kernel memory to the program (about 5 KB seen). Linux
+  wants exactly 8. To be fixed with step 2.3.
+- **`SIGWINCH` kills by default.** On Linux its default is to be ignored.
+  To be fixed with step 2.3.
+- **`mmap()` of 0xfffff001 bytes** (i386): the rounded length is 0. A debug
+  build panics, a release one returns an address with nothing mapped. Open.
+- **A program with a segment at a kernel address panics the kernel in
+  `execve()`** (i386). By reading, the bytes of the file go to the address
+  that the file gives. Open.
 - **A user program that sets the trap flag with `popf` panics the kernel**
   (i386): the debug fault has no handler. Open.
 - **The NT flag set with `popf`, then `sysenter`: kernel panic** (i386, "Bad
