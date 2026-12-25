@@ -653,6 +653,48 @@ int sys_getsid(int pid)
     return get_curr_proc()->sid;
 }
 
+struct proc_group_visit_ctx {
+
+    int pgid;
+    bool has_link;
+};
+
+static int proc_group_find_link(void *obj, void *arg)
+{
+    struct proc_group_visit_ctx *const ctx = arg;
+    struct task *const ti = obj;
+    struct process *const pi = ti->pi;
+    struct process *parent;
+
+    if (pi->pgid != ctx->pgid || atomic_load(&ti->state) == TASK_STATE_ZOMBIE)
+        return 0;
+
+    parent = get_process(pi->parent_pid);
+
+    if (!parent || parent->pid == 1)
+        return 0;
+
+    ctx->has_link = parent->sid == pi->sid && parent->pgid != pi->pgid;
+    return ctx->has_link; /* stop at the first link */
+}
+
+/*
+ * Is the process group orphaned? That is, there's nobody who could care about
+ * its processes if they get stopped: none of them has a parent in another group
+ * of the same session. As on Linux, init does not count as such a parent.
+ */
+bool is_proc_group_orphaned(int pgid)
+{
+    struct proc_group_visit_ctx ctx = { .pgid = pgid, .has_link = false };
+
+    disable_preemption();
+    {
+        iterate_over_tasks(&proc_group_find_link, &ctx);
+    }
+    enable_preemption();
+    return !ctx.has_link;
+}
+
 int sys_setpgid(int pid, int pgid)
 {
     struct process *pi;

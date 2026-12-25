@@ -564,27 +564,64 @@ bool tty_read_ready_int(struct tty *t, struct devfs_handle *h)
     return ringbuf_get_elems(&t->input_ringbuf) >= t->c_term.c_cc[VMIN];
 }
 
+/*
+ * The job control of read(): return 0 if the current process can read from `t`,
+ * or the error that read() has to fail with.
+ *
+ * Only the foreground process group can read a terminal, among the processes
+ * that belong to it: the ones that have it as controlling terminal. Any other
+ * process, with a different controlling terminal, or none, can always read.
+ *
+ * A process in the background gets SIGTTIN, with its whole group, and stops.
+ * After SIGCONT, it has to check again: it might be in the foreground now. It
+ * gets an error instead if it cannot stop, because it ignores or blocks that
+ * signal, or if nobody is expected to send SIGCONT, because its group is
+ * orphaned.
+ */
+static int tty_wait_for_foreground(struct tty *t)
+{
+    struct process *const pi = get_curr_proc();
+    bool interrupted;
+
+    while (pi->proc_tty == t && pi->pgid != t->fg_pgid && !in_panic()) {
+
+        if (!curr_task_takes_signal(SIGTTIN))
+            return -EIO; /* it cannot be stopped */
+
+        if (is_proc_group_orphaned(pi->pgid))
+            return -EIO; /* nobody would continue it */
+
+        disable_preemption();
+        {
+            /* Not with a signal pending: a stop would come before a SIGKILL */
+            interrupted = pending_signals();
+
+            if (!interrupted)
+                send_signal_to_group(pi->pgid, SIGTTIN);
+        }
+        enable_preemption();
+
+        if (interrupted)
+            return -EINTR;
+
+        stop_curr_task_in_wait(); /* nothing to do, if SIGTTIN is handled */
+    }
+
+    return 0;
+}
+
 ssize_t
 tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 {
     struct tty_handle_extra *eh = (void *)&h->extra;
     bool delim_break;
     size_t read_count = 0;
-    struct process *pi = get_curr_proc();
+    int rc;
 
     ASSERT(is_preemption_enabled());
 
-    if (pi->proc_tty == t && pi->pgid != t->fg_pgid && !in_panic()) {
-
-        /*
-         * Cannot read from this TTY, as it's the controlling terminal of the
-         * process, which is not in the terminal's foreground process group. A
-         * process that has another controlling terminal, or none, can read: the
-         * job control of a terminal is only about the processes that belong to
-         * it.
-         */
-        return -EIO;
-    }
+    if ((rc = tty_wait_for_foreground(t)))
+        return rc;
 
     if (!c->left)
         return 0;
@@ -646,6 +683,11 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
                     kcond_signal_one(&t->input_cond);
 
                 stop_curr_task_in_wait();
+
+                /* The task might have been moved to the background */
+                if ((rc = tty_wait_for_foreground(t)))
+                    return rc;
+
                 continue;
             }
 

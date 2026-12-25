@@ -350,6 +350,191 @@ int cmd_tty_read(int argc, char **argv)
     return failed;
 }
 
+static void tty_sigttin_handler(int sig)
+{
+    /* do nothing */
+}
+
+/* Starts a process that reads `fd`, in the group `pgid` (0: one of its own) */
+static int tty_sigttin_start_reader(int fd, int pgid)
+{
+    int pid, rc;
+    char c;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        if (setpgid(0, pgid) < 0)
+            exit(0);
+
+        rc = read(fd, &c, 1);
+        exit(rc < 0 ? errno : 0);
+    }
+
+    /* As the child does: the caller needs the group right away */
+    setpgid(pid, pgid);
+    return pid;
+}
+
+static void tty_sigttin_wait_stop(const char *who, int pid, int sig)
+{
+    int rc, wstatus;
+    int stop_sig = 0;
+
+    rc = waitpid(pid, &wstatus, WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    if (WIFSTOPPED(wstatus))
+        stop_sig = WSTOPSIG(wstatus);
+
+    printf("    %s: stopped by: %d, expected: %d\n", who, stop_sig, sig);
+    DEVSHELL_CMD_ASSERT(stop_sig == sig);
+}
+
+static void tty_sigttin_wait_exit(const char *who, int pid, int err)
+{
+    int rc, wstatus;
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+    printf("    %s: errno: %d, expected: %d\n",
+           who, WEXITSTATUS(wstatus), err);
+
+    DEVSHELL_CMD_ASSERT(WEXITSTATUS(wstatus) == err);
+}
+
+static void tty_sigttin_kill(int pid)
+{
+    int rc, wstatus;
+
+    kill(pid, SIGKILL);
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFSIGNALED(wstatus) && WTERMSIG(wstatus) == SIGKILL);
+}
+
+/* The parent of the reader dies: nobody would continue it, if it stopped */
+static void tty_sigttin_orphaned(int fd)
+{
+    int pipefd[2];
+    int pid, ppid, rc, err;
+    char c;
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        setpgid(0, 0);
+        ppid = getpid();
+
+        if (fork())
+            exit(0);
+
+        while (getppid() == ppid)
+            usleep(1000);
+
+        rc = read(fd, &c, 1);
+        err = rc < 0 ? errno : 0;
+        rc = write(pipefd[1], &err, sizeof(err));
+        exit(rc != sizeof(err));
+    }
+
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    rc = read(pipefd[0], &err, sizeof(err));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(err));
+    printf("    orphaned group: errno: %d, expected: %d\n", err, EIO);
+    DEVSHELL_CMD_ASSERT(err == EIO);
+    close(pipefd[0]);
+    close(pipefd[1]);
+}
+
+/*
+ * Test what happens to a process that reads its terminal from the background:
+ * SIGTTIN stops it, with its whole group, until it's continued in the
+ * foreground. If it handles the signal, read() is interrupted. If it blocks the
+ * signal or its group is orphaned, read() fails. See tty_read for the rest.
+ */
+int cmd_tty_sigttin(int argc, char **argv)
+{
+    const struct sigaction act = { .sa_handler = &tty_sigttin_handler };
+    int fd, fd_nb, rc, pid, other;
+    pid_t saved_pgid;
+    sigset_t set;
+
+    signal(SIGTTOU, SIG_IGN);
+    fd = open("/dev/tty", O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    fd_nb = open("/dev/tty", O_RDWR | O_NONBLOCK);
+    DEVSHELL_CMD_ASSERT(fd_nb >= 0);
+    saved_pgid = tcgetpgrp(fd);
+    DEVSHELL_CMD_ASSERT(saved_pgid > 0);
+    rc = tcsetpgrp(fd, getpgid(0));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    /* A group in the background: `other` does not even use the terminal */
+    other = fork();
+    DEVSHELL_CMD_ASSERT(other >= 0);
+
+    while (!other)
+        pause();
+
+    rc = setpgid(other, other);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    pid = tty_sigttin_start_reader(fd_nb, other);
+    tty_sigttin_wait_stop("reader", pid, SIGTTIN);
+    tty_sigttin_wait_stop("the other in its group", other, SIGTTIN);
+
+    kill(pid, SIGCONT);
+    tty_sigttin_wait_stop("continued in the background", pid, SIGTTIN);
+
+    rc = tcsetpgrp(fd, other);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    kill(pid, SIGCONT);
+    tty_sigttin_wait_exit("continued in the foreground", pid, EAGAIN);
+
+    /* A reader that waits in the foreground, and then goes in the background */
+    pid = tty_sigttin_start_reader(fd, other);
+    usleep(50 * 1000);
+    kill(pid, SIGSTOP);
+    tty_sigttin_wait_stop("waiting for input", pid, SIGSTOP);
+    usleep(500 * 1000); /* on Tilck, a waiting task takes a while to stop */
+    rc = tcsetpgrp(fd, getpgid(0));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    kill(pid, SIGCONT);
+    tty_sigttin_wait_stop("moved to the background", pid, SIGTTIN);
+    tty_sigttin_kill(pid);
+    tty_sigttin_kill(other);
+
+    /* The cases where the reader does not stop */
+    sigaction(SIGTTIN, &act, NULL);
+    pid = tty_sigttin_start_reader(fd, 0);
+    tty_sigttin_wait_exit("handled", pid, EINTR);
+    signal(SIGTTIN, SIG_DFL);
+
+    sigemptyset(&set);
+    sigaddset(&set, SIGTTIN);
+    sigprocmask(SIG_BLOCK, &set, NULL);
+    pid = tty_sigttin_start_reader(fd, 0);
+    tty_sigttin_wait_exit("blocked", pid, EIO);
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
+    tty_sigttin_orphaned(fd);
+
+    /* See the end of cmd_tty_read() */
+    rc = tcsetpgrp(fd, saved_pgid);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(fd_nb);
+    close(fd);
+    return 0;
+}
+
 /* Test that KDGKBTYPE writes just a char: what is around it must not change */
 int cmd_tty_kbtype(int argc, char **argv)
 {

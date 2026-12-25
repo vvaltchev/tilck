@@ -537,6 +537,34 @@ bool pending_signals(void)
 }
 
 /*
+ * Would the current task take `signum`, if it were sent to it now? It would
+ * not if it blocks the signal or ignores it, also by default. The same holds
+ * while it runs a signal handler, as all the signals are blocked then: see
+ * pending_signals().
+ */
+bool curr_task_takes_signal(int signum)
+{
+    struct task *const curr = get_curr_task();
+    __sighandler_t h;
+
+    ASSERT(IN_RANGE(signum, 1, _NSIG));
+    h = curr->pi->sa_handlers[signum - 1];
+
+    if (is_sig_masked(curr, signum) || curr->nested_sig_handlers > 0)
+        return false;
+
+    if (h == SIG_DFL) {
+
+        if (curr->tid == 1)
+            return false; /* init: see do_send_signal() */
+
+        return signal_default_actions[signum] != &action_ignore;
+    }
+
+    return h != SIG_IGN;
+}
+
+/*
  * -------------------------------------
  * SYSCALLS
  * -------------------------------------
