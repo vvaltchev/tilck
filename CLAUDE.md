@@ -187,7 +187,8 @@ Four test types: unit (gtest, host), selftest (in-kernel), shellcmd
 
 # Test runner (boots QEMU for VM types; needs KVM)
 ./build/st/run_all_tests             # one VM per test
-./build/st/run_all_tests -c          # single VM -- ~46s, 60s timeout
+./build/st/run_all_tests -c          # single VM -- ~60s, 90s timeout
+./build/st/run_all_tests -c --boot loader  # by the bootloader, see below
 
 # By type (-T prefix-matched: 'u'=unit, 'se'=selftest, 'sh'=shellcmd)
 ./build/st/run_all_tests -T unit                # host, no VM/KVM -- ~24s
@@ -204,6 +205,15 @@ type: it parses `gtests --gtest_list_tests`, collapses each parametric
 suite to one entry, and treats `DISABLED_` tests as `<manual>` (listed,
 run only with `-a`). A unit test runs on the host, so `-T unit` skips
 the KVM probe entirely.
+
+**Two ways to boot the VMs** (`--boot`, also in `st/single_test_run`;
+the code is in `tests/runners/lib/boot_modes.py`). `direct`, the
+default: QEMU's `-kernel`, with the test on the kernel's command line.
+`loader`: from the disk image, through Tilck's bootloader or U-Boot,
+with the test written to the shell. The interactive tests always use
+the loader. After a change to `boot/`, to a linker script, to a
+`start.S` or to the U-Boot files of a board, run the suite in both:
+the default does not run any bootloader.
 
 **Calibrate timeouts to these numbers.** If a run goes 2-3x over,
 something is hung (infinite loop, deadlock, lost wakeup); kill and
@@ -312,22 +322,24 @@ and awkward to drive over `tmux send-keys`. Use headless text mode +
 ./scripts/cmake_run -DBOOT_INTERACTIVE=0 -DMOD_fb=0
 make -j
 
-# Run (anything after the script name → qemu-system-i386;
+# Run (anything after the script name → qemu-system-<arch>;
 # -append sets kopts: -sercon, -pk, -selftest <name>, -ttys 4)
-bash build/run_multiboot_qemu -display curses
-bash build/run_multiboot_qemu -display curses -append "-sercon"
+bash build/run_direct_qemu -display curses
+bash build/run_direct_qemu -display curses -append "-sercon"
 
 # Drive from tmux (boot → prompt in seconds)
 tmux new-session -d -s tilck -x 100 -y 35
-tmux send-keys -t tilck "bash build/run_multiboot_qemu -display curses" Enter
+tmux send-keys -t tilck "bash build/run_direct_qemu -display curses" Enter
 until tmux capture-pane -t tilck -p | grep -q 'root@tilck:/#'; do sleep 1; done
 tmux send-keys -t tilck "<command>" Enter
 tmux capture-pane -t tilck:0 -p
 ```
 
-`run_multiboot_qemu` passes the kernel via `-kernel`, skipping the
-Tilck bootloader. `BOOT_INTERACTIVE=0` auto-boots; `MOD_fb=0` keeps
-VGA text mode (what `-display curses` renders into tmux).
+`run_direct_qemu` passes the kernel via `-kernel`, skipping the
+bootloader; it exists on every architecture. `BOOT_INTERACTIVE=0`
+auto-boots with the bootloader; `MOD_fb=0` keeps VGA text mode (what
+`-display curses` renders into tmux). On riscv64 there is no text mode:
+use `-nographic`, and the console is the serial port.
 
 Second-TTY tests (e.g. tracer on tty1 + victim shell on tty2): user
 switches via `Alt-F1`/`Alt-F2`; from tmux send via
@@ -364,24 +376,25 @@ scripts/dev/claude/vmrun -b <build dir> -o cmd fsio8   # -o: show output
 What it runs, to do the same by hand or with other QEMU options:
 
 ```bash
-# i386, any build directory; no special configuration
+# any build directory; no special configuration
 K="-sercon -noacpi -pr"                      # kernel's own options
 I="/initrd/bin/init -nr -e"                  # init: no respawn, exit
 D="/initrd/usr/bin/devshell"
-Q="-nographic -no-reboot -enable-kvm -cpu host
-   -device isa-debug-exit,iobase=0xf4,iosize=0x04"
+Q="-nographic -no-reboot"
+Q="$Q -enable-kvm -cpu host"                              # x86 only
+Q="$Q -device isa-debug-exit,iobase=0xf4,iosize=0x04"     # x86 only
 
 # a system test (shellcmd), with arguments if it takes any
-bash build/run_multiboot_qemu $Q -append "$K -cmd $I -- $D -c fsio8" \
+bash build/run_direct_qemu $Q -append "$K -cmd $I -- $D -c fsio8" \
     < /dev/null
 
 # a kernel selftest: init also gets -ns (do not run the start script)
-bash build/run_multiboot_qemu $Q \
+bash build/run_direct_qemu $Q \
     -append "$K -cmd /initrd/bin/init -ns -nr -e -- $D -c selftest kcond" \
     < /dev/null
 
 # any program of the image
-bash build/run_multiboot_qemu $Q \
+bash build/run_direct_qemu $Q \
     -append "$K -cmd $I -- /initrd/bin/busybox ls /initrd/usr/bin" \
     < /dev/null
 ```
@@ -392,7 +405,8 @@ What to know:
   `[init] the shell with pid 32 exited with status: 0`. QEMU's own
   exit code is 1 in every case, a kernel panic included: it only says
   that the kernel turned the machine off through `isa-debug-exit`.
-  Without that device on QEMU's command line the machine stays on.
+  Without that device on QEMU's command line the machine stays on. On
+  riscv64 there is no such device and the exit code is 0 in every case.
 - **A kernel panic** prints its dump (`-pr` adds the registers) and
   the machine turns off at once, so a loop over cases that may panic
   needs no kill and no sleep; still wrap each run in `timeout`.
@@ -405,13 +419,14 @@ What to know:
   line, never by the exit code.
 - **The line is split on spaces**, with no quoting: a shell one-liner
   with spaces in it cannot be passed; put it in a script in the image,
-  or add a command to the devshell.
-- **Only i386 boots this way.** riscv64 goes through U-Boot, with no
-  `-kernel`/`-append`, and QEMU's `-kernel` refuses the x86_64 image
-  (`Cannot load x86-64 image`). There, write to the shell's stdin as
-  `tests/runners/single_test_run` does. That runner used this command
-  line too until 40d96ec05 (2024), which moved every architecture to
-  stdin for that reason; the kernel side stayed.
+  or add a command to the devshell. A word longer than 255 characters
+  is cut.
+- **i386 and riscv64 boot this way**, and the test runners do the same
+  by default. On x86_64 the kernel is loaded and it reaches long mode,
+  but the port prints nothing yet.
+- **No bootloader runs.** For a problem that may be in one, or in what
+  it gives to the kernel (the framebuffer, for example), use the disk
+  image: `build/run_qemu`, or the runners with `--boot loader`.
 
 For a probe that has to try many cases, each of which may stop the
 kernel, add one temporary devshell command taking the case's number
@@ -443,8 +458,9 @@ other/cmake/      CMake build modules
 toolchain5/       Generated cross-compiler toolchain (not in repo)
 ```
 
-`build/` artifacts: `tilck` / `tilck_unstripped`, `tilck.img`,
-`fatpart`, `gtests`, `st/run_all_tests`, `run_qemu`.
+`build/` artifacts: `tilck` / `tilck_unstripped`, `tilck.bin` (riscv64:
+the flat image for `-kernel`), `tilck.img`, `fatpart`, `gtests`,
+`st/run_all_tests`, `run_qemu`, `run_direct_qemu`.
 
 ## Toolchain Management
 
