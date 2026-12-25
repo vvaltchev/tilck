@@ -206,7 +206,10 @@ struct file_ops {
      * that can wait, or that it does not have, like the write on the read end
      * of a pipe.
      *
-     * NOTE[2]: `except` here stands for `unfetched exceptional condition`.
+     * NOTE[2]: `except` here stands for `unfetched exceptional condition`: the
+     * func returns the events that poll() reports without being asked, POLLERR
+     * and POLLHUP. The other two say nothing of them: poll() and select() put
+     * the three answers together, each one with its own rules.
      */
     func_rwe_ready read_ready;         /* if NULL, return true */
     func_rwe_ready write_ready;        /* if NULL, return true */

@@ -20,16 +20,50 @@ struct select_ctx {
     u32 timeout_ticks;
 };
 
-static const func_get_rwe_cond gcf[3] = {
-    &vfs_get_rready_cond,
-    &vfs_get_wready_cond,
-    &vfs_get_except_cond
-};
+/*
+ * What select() says of a file, as on Linux: an error (POLLERR) makes it ready
+ * for a read and for a write, a hang-up (POLLHUP) for a read. The operation
+ * then fails, or finds the end of the file, without waiting. This is also for
+ * the operation that a file does not have, like the read on the write end of a
+ * pipe. The third set is not for the errors, but for the exceptional data
+ * (POLLPRI), which no file of Tilck has.
+ */
+static int select_read_ready(fs_handle h)
+{
+    return vfs_read_ready(h) || (vfs_except_ready(h) & (POLLERR | POLLHUP));
+}
+
+static int select_write_ready(fs_handle h)
+{
+    return vfs_write_ready(h) || (vfs_except_ready(h) & POLLERR);
+}
+
+static int select_except_ready(fs_handle h)
+{
+    return false;
+}
 
 static const func_rwe_ready grf[3] = {
-    &vfs_read_ready,
-    &vfs_write_ready,
-    &vfs_except_ready,
+    &select_read_ready,
+    &select_write_ready,
+    &select_except_ready,
+};
+
+struct select_wait {
+    int set;
+    func_get_rwe_cond get_cond;
+};
+
+/*
+ * What to wait on, for the files of each set. Nothing makes a file ready in the
+ * third one, but without any condition select() would return at once.
+ */
+static const struct select_wait select_waits[] = {
+    { 0, &vfs_get_rready_cond },
+    { 0, &vfs_get_except_cond },
+    { 1, &vfs_get_wready_cond },
+    { 1, &vfs_get_except_cond },
+    { 2, &vfs_get_except_cond },
 };
 
 static int
@@ -193,11 +227,16 @@ select_read_user_tv(struct k_timeval *user_tv,
 static int
 select_compute_cond_cnt(struct select_ctx *c)
 {
+    const struct select_wait *sw;
     int rc;
 
     if (!c->tv || c->timeout_ticks > 0) {
-        for (int i = 0; i < 3; i++) {
-            if ((rc = select_count_cond_per_set(c, c->sets[i], gcf[i])))
+        for (int i = 0; i < ARRAY_SIZE(select_waits); i++) {
+
+            sw = &select_waits[i];
+            rc = select_count_cond_per_set(c, c->sets[sw->set], sw->get_cond);
+
+            if (rc)
                 return rc;
         }
     }
@@ -234,6 +273,8 @@ static int
 select_wait_on_cond(struct select_ctx *c)
 {
     struct multi_obj_waiter *waiter = NULL;
+    const struct select_wait *sw;
+    fd_set *set;
     int idx = 0;
     int rc = 0;
     struct task *curr = get_curr_task();
@@ -242,8 +283,12 @@ select_wait_on_cond(struct select_ctx *c)
     if (!(waiter = allocate_mobj_waiter(c->cond_cnt)))
         return -ENOMEM;
 
-    for (int i = 0; i < 3; i++) {
-        if ((rc = select_set_kcond(c->nfds, waiter, &idx, c->sets[i], gcf[i])))
+    for (int i = 0; i < ARRAY_SIZE(select_waits); i++) {
+
+        sw = &select_waits[i];
+        set = c->sets[sw->set];
+
+        if ((rc = select_set_kcond(c->nfds, waiter, &idx, set, sw->get_cond)))
             goto out;
     }
 

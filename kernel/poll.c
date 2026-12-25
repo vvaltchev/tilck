@@ -130,14 +130,19 @@ poll_count_ready_fds(struct pollfd *fds, nfds_t nfds)
             continue;
         }
 
+        /*
+         * The errors come first: POLLHUP without POLLIN says that nothing is
+         * left to read. Looked for last, it could be the hang-up of a writer
+         * that wrote something since the check for POLLIN.
+         */
+        if ((rc = vfs_except_ready(h)))
+            fds[i].revents |= rc > 0 ? rc : POLLERR;
+
         if ((fds[i].events & POLLIN) && vfs_read_ready(h))
             fds[i].revents |= POLLIN;
 
         if ((fds[i].events & POLLOUT) && vfs_write_ready(h))
             fds[i].revents |= POLLOUT;
-
-        if ((rc = vfs_except_ready(h)))
-            fds[i].revents |= rc > 0 ? rc : POLLERR;
 
         if (fds[i].revents)
             cnt++;

@@ -1465,3 +1465,137 @@ int cmd_pipe18(int argc, char **argv)
     expect_child_ok(pid);
     return 0;
 }
+
+/* The sets in which select() leaves `fd`, as bits: 1, 2 and 4 */
+static int pipe19_select(int fd)
+{
+    struct timeval tv = { 0 };
+    fd_set sets[3];
+    int rc, res = 0;
+
+    for (int i = 0; i < 3; i++) {
+        FD_ZERO(&sets[i]);
+        FD_SET(fd, &sets[i]);
+    }
+
+    rc = select(fd + 1, &sets[0], &sets[1], &sets[2], &tv);
+    DEVSHELL_CMD_ASSERT(rc >= 0);
+
+    for (int i = 0; i < 3; i++) {
+        if (FD_ISSET(fd, &sets[i]))
+            res |= 1 << i;
+    }
+
+    return res;
+}
+
+/*
+ * What poll() says of `fd`, asked for nothing, for POLLIN and for POLLOUT: it
+ * must be `err`, with POLLIN and with POLLOUT only where `ready` has them.
+ * Then, select() must give `exp_sets`. Returns the number of wrong results.
+ */
+static int
+pipe19_check(const char *what, int fd, int err, int ready, int exp_sets)
+{
+    static const int events[] = { 0, POLLIN, POLLOUT, POLLIN | POLLOUT };
+    int exp, rc, sets, wrong = 0;
+    struct pollfd pfd;
+
+    for (int i = 0; i < ARRAY_SIZE(events); i++) {
+
+        exp = err | (events[i] & ready);
+        pfd = (struct pollfd) { .fd = fd, .events = events[i] };
+        rc = poll(&pfd, 1, 0);
+        DEVSHELL_CMD_ASSERT(rc == !!pfd.revents);
+
+        printf("%s: poll(%#x): %#x, expected: %#x\n",
+               what, events[i], pfd.revents, exp);
+
+        wrong += pfd.revents != exp;
+    }
+
+    sets = pipe19_select(fd);
+    printf("%s: select(): %d, expected: %d\n", what, sets, exp_sets);
+    return wrong + (sets != exp_sets);
+}
+
+/* One end of a pipe with `n` bytes in it, after the other end is closed */
+static int pipe19_hangup(const char *what, int end, int n, int ready, int sets)
+{
+    const int err = end == 0 ? POLLHUP : POLLERR;
+    int pipefd[2];
+    int wrong;
+
+    small_pipe(pipefd);
+
+    if (n > 0)
+        put_bytes(pipefd[1], 'a', n);
+
+    close(pipefd[!end]);
+    wrong = pipe19_check(what, pipefd[end], err, ready, sets);
+    close(pipefd[end]);
+    return wrong;
+}
+
+/*
+ * A process that waits in select() with the write end of a full pipe in one of
+ * the three sets, when the last reader closes its end: `exp` is what select()
+ * returns, 0 if it does not wake up.
+ */
+static int pipe19_wait(int set, int exp)
+{
+    struct timeval tv = { .tv_usec = 500 * 1000 };
+    fd_set *sets[3] = { 0 };
+    int pid, rc, wstatus, pipefd[2];
+    fd_set fds;
+
+    small_pipe(pipefd);
+    put_bytes(pipefd[1], 'a', 1);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        close(pipefd[0]);
+        FD_ZERO(&fds);
+        FD_SET(pipefd[1], &fds);
+        sets[set] = &fds;
+        _exit(select(pipefd[1] + 1, sets[0], sets[1], sets[2], &tv));
+    }
+
+    usleep(100 * 1000);
+    DEVSHELL_CMD_ASSERT(still_running(pid));
+    close(pipefd[0]);
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid && WIFEXITED(wstatus));
+    close(pipefd[1]);
+
+    printf("wait with the write end in the set %d: %d, expected: %d\n",
+           set, WEXITSTATUS(wstatus), exp);
+
+    return WEXITSTATUS(wstatus) != exp;
+}
+
+/*
+ * What poll() and select() say of one end of a pipe when the other one is
+ * closed, all as on Linux. For poll(), an error or a hang-up is only that: it
+ * does not make the end readable or writable, which is about the bytes and the
+ * room in the pipe. For select(), a hang-up makes it ready for a read, and an
+ * error for a read and for a write, also when it is the write end; neither has
+ * to do with the third set.
+ */
+int cmd_pipe19(int argc, char **argv)
+{
+    int wrong = 0;
+
+    wrong += pipe19_hangup("read end, empty", 0, 0, 0, 1);
+    wrong += pipe19_hangup("read end, 1 byte", 0, 1, POLLIN, 1);
+    wrong += pipe19_hangup("write end, empty", 1, 0, POLLOUT, 1 | 2);
+    wrong += pipe19_hangup("write end, 1 byte", 1, 1, 0, 1 | 2);
+
+    for (int set = 0; set < 3; set++)
+        wrong += pipe19_wait(set, set < 2);
+
+    return wrong != 0;
+}

@@ -463,6 +463,7 @@ static ssize_t pipe_write(fs_handle h, struct io_cursor *c, offt *pos)
     return written ? (ssize_t)written : rc;
 }
 
+/* There is something to read. The end of the file is a hang-up, not this */
 static int pipe_read_ready(fs_handle h)
 {
     bool ret;
@@ -471,8 +472,7 @@ static int pipe_read_ready(fs_handle h)
 
     kmutex_lock(&p->mutex);
     {
-        ret = !ringbuf_is_empty(&p->rb) ||
-                atomic_load(&p->write_handles) == 0;
+        ret = !ringbuf_is_empty(&p->rb);
     }
     kmutex_unlock(&p->mutex);
     return ret;
@@ -486,12 +486,12 @@ static struct kcond *pipe_get_rready_cond(fs_handle h)
 }
 
 /*
- * As on Linux, a pipe is writable when a write of PIPE_BUF bytes would not
- * block: when the room is at least PIPE_ATOMIC_MAX, or when no reader is left,
- * as a write then fails at once (poll() also reports POLLERR then, see
- * pipe_except_ready()). Today's pipe holds PIPE_BUF_SIZE bytes, so writable
- * means empty. Being told "writable", a non-blocking writer of a record does
- * not get EAGAIN for lack of room, unless another write takes the room first.
+ * As on Linux, a pipe is writable when a write of PIPE_BUF bytes would find the
+ * room, so when the room is at least PIPE_ATOMIC_MAX. That no reader is left is
+ * an error, not this: see pipe_except_ready(). Today's pipe holds PIPE_BUF_SIZE
+ * bytes, so writable means empty. Being told "writable", a non-blocking writer
+ * of a record does not get EAGAIN for lack of room, unless another write takes
+ * the room first.
  *
  * The line of writers does not count here: a non-blocking writer does not
  * look at it, and a blocking one may still wait behind it (see pipe_writer).
@@ -504,8 +504,7 @@ static int pipe_write_ready(fs_handle h)
 
     kmutex_lock(&p->mutex);
     {
-        ret = pipe_room(p) >= PIPE_ATOMIC_MAX ||
-                atomic_load(&p->read_handles) == 0;
+        ret = pipe_room(p) >= PIPE_ATOMIC_MAX;
     }
     kmutex_unlock(&p->mutex);
     return ret;
