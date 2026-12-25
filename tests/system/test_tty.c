@@ -82,9 +82,12 @@ int cmd_tty_pgrp(int argc, char **argv)
 
     const int my_pgid = getpgid(0);
     int fd, pid, rc;
+    pid_t saved_pgid;
 
     fd = open("/dev/tty", O_RDWR);
     DEVSHELL_CMD_ASSERT(fd >= 0);
+    saved_pgid = tcgetpgrp(fd);
+    DEVSHELL_CMD_ASSERT(saved_pgid > 0);
 
     /* On Linux, a background process that sets the group gets this signal */
     signal(SIGTTOU, SIG_IGN);
@@ -119,6 +122,10 @@ int cmd_tty_pgrp(int argc, char **argv)
     tty_pgrp_check_bad_pointer(fd, (int *)read_only_mem);
 
     tty_pgrp_check_no_ctty(fd);
+
+    /* Our group ends with us: the terminal goes back to the one that had it */
+    rc = tcsetpgrp(fd, saved_pgid);
+    DEVSHELL_CMD_ASSERT(rc == 0);
     close(fd);
     return 0;
 }
@@ -156,14 +163,11 @@ static void tty_setsid_child(const char *path, int fd)
     rc = select(fd + 1, &readfds, NULL, NULL, &tv);
     DEVSHELL_CMD_ASSERT(rc == 0);
 
-    /*
-     * There is nothing to read. In addition, Tilck lets a process read only
-     * from its controlling terminal, when it's not a serial one.
-     */
+    /* It can be read too, but there is nothing to read */
     rc = fcntl(fd, F_SETFL, O_NONBLOCK);
     DEVSHELL_CMD_ASSERT(rc == 0);
     rc = read(fd, buf, sizeof(buf));
-    DEVSHELL_CMD_ASSERT(rc == -1 && (errno == EAGAIN || errno == EIO));
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EAGAIN);
 
     /* But there is no terminal to open now */
     if (running_on_tilck() || !strcmp(path, "/dev/tty")) {
@@ -206,6 +210,96 @@ int cmd_tty_setsid(int argc, char **argv)
     }
 
     return 0;
+}
+
+/* Is the controlling terminal of this process the first serial port? */
+static bool is_ctty_serial(void)
+{
+    const int fd = open("/dev/ttyS0", O_RDWR | O_NOCTTY);
+    bool res;
+
+    if (fd < 0)
+        return false;
+
+    /* Only a process that has the terminal as its own gets the group */
+    res = tcgetpgrp(fd) >= 0;
+    close(fd);
+    return res;
+}
+
+/*
+ * Test who can read a terminal: a process that belongs to it (the terminal is
+ * its controlling one) only if its group is the foreground one, and any other
+ * process that has a handle. The expected values are the ones of Linux for a
+ * process that ignores SIGTTIN. A read() that is allowed finds nothing to read.
+ */
+int cmd_tty_read(int argc, char **argv)
+{
+    static const struct {
+        const char *who;
+        bool background;     /* in a group that is not the foreground one */
+        bool no_ctty;        /* the process gave up the terminal */
+        int err;
+    } cases[] = {
+        { "foreground group",              false, false, EAGAIN },
+        { "foreground group, no terminal", false, true,  EAGAIN },
+        { "background group",              true,  false, EIO    },
+        { "background group, no terminal", true,  true,  EAGAIN },
+    };
+
+    /* On Tilck, a serial terminal can be read by the background groups too */
+    const bool no_job_control = running_on_tilck() && is_ctty_serial();
+    int fd, pid, rc, wstatus;
+    pid_t saved_pgid;
+    bool failed = false;
+    char c;
+
+    signal(SIGTTIN, SIG_IGN);
+    signal(SIGTTOU, SIG_IGN);
+
+    fd = open("/dev/tty", O_RDWR | O_NONBLOCK);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    saved_pgid = tcgetpgrp(fd);
+    DEVSHELL_CMD_ASSERT(saved_pgid > 0);
+    rc = tcsetpgrp(fd, getpgid(0));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        const int err = no_job_control ? EAGAIN : cases[i].err;
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid) {
+
+            if (cases[i].background && setpgid(0, 0) < 0)
+                exit(0);
+
+            if (cases[i].no_ctty && ioctl(fd, TIOCNOTTY) < 0)
+                exit(0);
+
+            rc = read(fd, &c, 1);
+            exit(rc < 0 ? errno : 0);
+        }
+
+        rc = waitpid(pid, &wstatus, 0);
+        DEVSHELL_CMD_ASSERT(rc == pid);
+        DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+        printf("    %s: errno: %d, expected: %d\n",
+               cases[i].who, WEXITSTATUS(wstatus), err);
+
+        failed = failed || WEXITSTATUS(wstatus) != err;
+    }
+
+    /*
+     * Give the terminal back to the group that had it. Ours ends with us, and
+     * whoever reads the terminal after that, as the shell that runs the next
+     * test, would be in the background.
+     */
+    rc = tcsetpgrp(fd, saved_pgid);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(fd);
+    return failed;
 }
 
 /* Test that KDGKBTYPE writes just a char: what is around it must not change */
