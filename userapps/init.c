@@ -419,19 +419,16 @@ static void wait_for_children(int timeout_ms)
     }
 }
 
+/*
+ * Each shell is the leader of a session of its own, with `tty` as controlling
+ * terminal and its group in the foreground. That's true for the first terminal
+ * as well, even if init itself has it already: a program can take the
+ * foreground and end without giving it back. The shell there is left in the
+ * background, so its read fails and it exits. The next one, that init runs on
+ * the same terminal, has to take the foreground again.
+ */
 static void setup_console_for_shell(int tty)
 {
-    if (tty == 1 || (tty == TTYS0_MINOR && !video_tty_count)) {
-
-        /*
-         * For /dev/tty1 we're already fine. The current process already has
-         * tty1 as controlling terminal (set by the kernel) and
-         * do_initial_setup() called open_std_handles(1). For the other shell
-         * instances instead, we have to correctly setup the tty.
-         */
-        return;
-    }
-
     close(2);
     close(1);
     close(0);

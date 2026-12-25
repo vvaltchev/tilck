@@ -130,6 +130,24 @@ int cmd_tty_pgrp(int argc, char **argv)
     return 0;
 }
 
+/*
+ * Not a test, but a program that a test runs from the shell: it makes its own
+ * group the foreground one of the terminal, and ends without giving it back.
+ * See the interactive test `tty_respawn`.
+ */
+int cmd_tty_take_fg(int argc, char **argv)
+{
+    int rc;
+
+    signal(SIGTTOU, SIG_IGN);
+
+    rc = setpgid(0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = tcsetpgrp(0, getpid());
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 /* The child of tty_setsid: it has no controlling terminal any more */
 static void tty_setsid_child(const char *path, int fd)
 {
