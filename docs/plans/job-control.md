@@ -4,11 +4,12 @@ The plan for job control in Tilck, as on Linux. Started on 2026-12-24 at the
 owner's request, after a round on defects left several of its edges open
 (D-190 to D-193, D-195 to D-197 of `storage-stack-review.html`).
 
-**Status:** part 1 of 5 is done. Linux was measured for all the parts: the
-tables are in `job-control-linux-reference.md`. The measurements changed the
-plan in several places, and found that part 2 has to begin with how the
-kernel knows that a signal handler is running. "What was done" has the
-commits.
+**Status:** part 1 of 5 is done, and step 2.1 of part 2. Linux was measured
+for all the parts: the tables are in `job-control-linux-reference.md`. The
+measurements changed the plan in several places, and found that part 2 had
+to begin with how the kernel knows that a signal handler is running. "What
+was done" has the commits, and "Found on the way" the defects that are not
+part of job control.
 
 ## The goal
 
@@ -86,7 +87,7 @@ All in `kernel/signal.c` and the two files that build the frame of a handler
 (`kernel/arch/i386/process32.c`, `kernel/arch/riscv/process_riscv.c`). This
 part is reviewed line by line. It is three steps, each a commit or more.
 
-#### 2.1 A running handler is known by the signal mask alone
+#### 2.1 A running handler is known by the signal mask alone: done
 
 **The problem.** The kernel counts the handlers in progress
 (`nested_sig_handlers`), and only `rt_sigreturn()` lowers the count. While
@@ -108,8 +109,13 @@ ends that is whoever puts the old mask back:
 - **A program that leaves with `longjmp()`** puts the mask back itself
   (`siglongjmp()`, or `sigprocmask()` as `ash` does), as on any UNIX.
 - **`sigsuspend()`** keeps the mask to put back until its way back to user
-  space: it goes into the frame of the handler that ends the wait.
-- A dying task gets its own flag: today it is the count at -1.
+  space. There the signal to deliver is chosen with the temporary mask, and
+  then the old mask is put back at once: the frame of the handler saves it
+  as any other frame does.
+- **`rt_sigreturn()` is a system call like the others:** the signals that
+  are pending when a handler returns are delivered on its way out, each with
+  a frame of its own.
+- A dying task has a flag of its own: it was the count at -1.
 
 What follows by itself: `SIGKILL` is never in the mask, so it ends a process
 inside a handler; `sigprocmask()` and `sigsuspend()` work inside a handler;
@@ -125,10 +131,23 @@ must fit in 1024. It belongs to the study of the whole signal handling
 **The frame is user memory.** `rt_sigreturn()` can be called by any program,
 at any time, with any bytes on the stack. It takes from the frame only what
 user code can set by itself: the general registers, the instruction and
-stack pointers, the arithmetic flags. Today the whole saved structure is
-copied back, with fields that only the kernel may write (on i386 the address
-where the kernel resumes and the privilege bits of the flags, on riscv64 the
-status register). To be confirmed by a test, and fixed in this step.
+stack pointers, the arithmetic flags. The segment registers of i386 stay as
+the process has them when the handler returns. Before, the whole saved
+structure was copied back. Measured with forged frames:
+
+- i386: IOPL in the flags let the process run `cli` and `sti`; a bad segment
+  selector, or the VM flag, was a kernel panic; a flag of the kernel's own
+  word gave the process an FPU with no save area;
+- riscv64: the privilege bit of the status register made the CPU return in
+  supervisor mode to an address chosen by the process;
+- with no forged frame at all: a program whose first FPU instruction was in
+  a handler hit an ASSERT of the kernel at the next one.
+
+**A fault whose signal is blocked or ignored kills the process,** as on
+Linux: the instruction would fault again for ever. Before, the handler ran
+even with the signal blocked (two tests wanted that, and failed on Linux),
+and an ignored fault never ended. As a handler runs with every signal
+blocked, any fault inside a handler kills.
 
 #### 2.2 The action of a signal is read at delivery
 
@@ -146,8 +165,6 @@ default of "ignore" or "stop" kills the process.
 - **`sigaction()`** discards a pending signal when its new action ignores
   it.
 
-#### 2.3 The stop signals
-
 **A blocked stop signal stays pending (D-190).** Decided by the owner on
 2026-12-24, as the simplest option for now: it stops the task at delivery,
 once unblocked, if its action is still the default one. An unblocked stop
@@ -159,6 +176,8 @@ process stops and, after `SIGCONT`, goes on waiting, because no handler ran.
 So that wait takes the deliverable stops itself, and drops the ignored
 signals; only a signal with a handler, or a fatal one, ends it. One function
 does it, for that wait and for the way back to user space.
+
+#### 2.3 The other rules of the stop signals
 
 **`SIGCONT` and the stop signals cancel each other.** `SIGCONT` discards the
 pending stop signals of the target, also when `SIGCONT` itself is blocked,
@@ -280,7 +299,14 @@ by itself after `fg`.
 - **While a handler runs, every signal is blocked** (2.1). On Linux a
   handler with an empty `sa_mask` can be stopped by Ctrl+Z; on Tilck the
   stop waits for the handler to return. `SIGSTOP` and `SIGKILL` act at once
-  on both.
+  on both. For the same reason:
+  - a fault inside a handler kills the process, also when the fault's
+    signal has a handler that Linux would run;
+  - a program started with `execve()` from inside a handler starts with
+    every signal blocked. Nothing in the tree does it.
+- **A handler that changes the segment registers** (i386) changes them for
+  the interrupted code too. On Linux they come back with the other
+  registers.
 - **`select()` with a timeout, stopped and continued:** Linux does not count
   the time of the stop, Tilck does, as Linux itself does for `poll()`.
 - **`tcsetpgrp()` with the pid of a process that leads no group:** EPERM, as
@@ -338,6 +364,7 @@ unblocking every signal.
 2. Linux measured for all the parts. Done.
 3. Part 1. Done.
 4. Part 2, in its three steps; the architect reviews each before the next.
+   Step 2.1 is done.
 5. Parts 3, 4 and 5, one commit or more each, with their tests.
 6. BusyBox rebuilt, the interactive tests, everything run.
 7. The documents: the rows closed, what is left.
@@ -359,3 +386,51 @@ a hot path or needs a new invariant stops for a decision.
   close-on-exec handles. New tests `setpgid1`, `setpgid2`, `getsid`; `wpid6`
   no longer joins a group that may not exist yet (it failed on Linux in two
   runs of three). All the 15 cases of part 1 give what Linux gives.
+- **2026-12-25, step 2.1: `669b5a447` and `75efdf4c1`.**
+  - The first: `rt_sigreturn()` takes from the user stack only the registers
+    of user mode. Tests `sigframe1` (728 forged frames) and `sigframe2` (the
+    FPU in a handler); each was a kernel panic before.
+  - The second: no record of a running handler in the kernel; the frame
+    holds the mask; `rt_sigreturn()` callable at any time; the rule for
+    faults. Tests `sigh_jump`, `sigh_kill`, `sigh_mask`, `sigh_nest`,
+    `sigh_fork`, `sigh_hold`, `sigh_fault`, `sigh_stack`, `sigreturn`.
+    `sigsegv4` and `sigsegv5` no longer block the signal of their fault.
+  - Two more fixes in the code that was rewritten: `sigprocmask()` could
+    leave `SIGKILL` blocked when only half of its set was readable; on i386
+    the two words that a handler finds on its stack were written with no
+    check, so a missing page there was a kernel panic.
+  - The way back to user space with no signal pending does less than before
+    (about 31 instructions against 53 on a release build).
+  - The typed check: Ctrl+C at the prompt, then `sleep 1 & wait` ends.
+  - The architect's own probe: four processes get signals for five seconds
+    (about 120,000 on i386, 30,000 on riscv64), with handlers that nest,
+    leave with `siglongjmp()` and end `sigsuspend()`, while the interrupted
+    code checks its registers. No failure in 12 runs, on builds where kernel
+    code is preempted: i386 debug and release, riscv64.
+
+## Found on the way
+
+Defects that the work met and that are not part of job control. Reproduced
+by a run, unless it says "by reading". To become rows of
+`storage-stack-review.html`.
+
+- **`sigprocmask(how, &set, &set)` ignores the new set:** the old one is
+  written to user memory before the new one is read. `ash` makes this very
+  call in `wait`. Fixed with step 2.2.
+- **The check of a user pointer can wrap** (`user_out_of_range()`: pointer
+  plus length, by reading): a range that ends past the top of the address
+  space passes. The frame of a handler is written at a place computed from
+  the user's stack pointer, so a small one lands there. The probes got
+  EFAULT only because nothing is mapped at the top. Fixed with step 2.2.
+- **A handler starts with the direction flag of the interrupted code**
+  (i386). The calling convention wants it clear. Fixed with step 2.2.
+- **A user program that sets the trap flag with `popf` panics the kernel**
+  (i386): the debug fault has no handler. Open.
+- **The NT flag set with `popf`, then `sysenter`: kernel panic** (i386, "Bad
+  TSS"). Open.
+- **A signal with a handler, delivered on the way out of a system call made
+  with `sysenter`, kills the process** (i386). Open.
+- **No room on the stack for the frame of a handler:** the process is killed
+  by `SIGKILL`; on Linux by `SIGSEGV`. Open.
+- **The frame of a handler does not hold the FPU registers** (by reading): a
+  handler that uses the FPU changes those of the interrupted code. Open.
