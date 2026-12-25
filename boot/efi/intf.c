@@ -94,7 +94,7 @@ efi_boot_clear_screen(void)
 static video_mode_t
 efi_boot_get_curr_video_mode(void)
 {
-    return gProt->Mode->Mode;
+    return gProt ? gProt->Mode->Mode : INVALID_VIDEO_MODE;
 }
 
 bool
@@ -121,7 +121,7 @@ static void
 efi_boot_get_all_video_modes(video_mode_t **modes, int *count)
 {
     *modes = NULL;
-    *count = (int)gProt->Mode->MaxMode;
+    *count = gProt ? (int)gProt->Mode->MaxMode : 0;
 }
 
 static bool

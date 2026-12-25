@@ -33,8 +33,17 @@ end:
 static void
 MbiSetFramebufferInfo(void)
 {
-    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mode_info = gProt->Mode->Info;
-    UINTN fb_addr = gProt->Mode->FrameBufferBase;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mode_info;
+    UINTN fb_addr;
+
+    if (!gProt)
+        return; /* No video card */
+
+    mode_info = gProt->Mode->Info;
+    fb_addr = gProt->Mode->FrameBufferBase;
+
+    if (mode_info->PixelFormat == PixelBltOnly)
+        return; /* Only the firmware can draw on this one: no framebuffer */
 
     gMbi->flags |= MULTIBOOT_INFO_FRAMEBUFFER_INFO;
     gMbi->framebuffer_addr = fb_addr;
