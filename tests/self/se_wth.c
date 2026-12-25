@@ -363,12 +363,16 @@ struct se_wth_order_ctx {
     bool signal_sem;           /* the long job has to signal `sem` */
     atomic_int_t job_running;  /* the long job is not over yet */
     atomic_int_t in_time;      /* the woken task found it as expected */
+    atomic_int_t spins;        /* counted by the spinner, when it runs */
+    atomic_int_t stop_spinner;
+    bool displaced;            /* the spinner ran during the long job */
 };
 
 /* A job that keeps the CPU for 20 ticks */
 static void test_wth_long_job(void *arg)
 {
     struct se_wth_order_ctx *ctx = arg;
+    const int spins = atomic_load(&ctx->spins);
     const u64 end = get_ticks() + 20;
 
     if (ctx->signal_sem)
@@ -376,6 +380,7 @@ static void test_wth_long_job(void *arg)
 
     while (get_ticks() < end) { }
 
+    ctx->displaced = atomic_load(&ctx->spins) != spins;
     atomic_store(&ctx->job_running, 0);
 }
 
@@ -395,6 +400,15 @@ static void test_wth_sleeper(void *arg)
     atomic_store(&ctx->in_time, !atomic_load(&ctx->job_running));
 }
 
+/* An ordinary task that is always ready to run, and counts when it does */
+static void test_wth_spinner(void *arg)
+{
+    struct se_wth_order_ctx *ctx = arg;
+
+    while (!atomic_load(&ctx->stop_spinner))
+        atomic_fetch_add(&ctx->spins, 1);
+}
+
 /* A job that waits for the long job, run by another worker, to signal `sem` */
 static void test_wth_sem_job(void *arg)
 {
@@ -405,9 +419,10 @@ static void test_wth_sem_job(void *arg)
 }
 
 /*
- * Check which wake-ups displace a running worker thread: not the one of an
- * ordinary task, but the one of a worker with a higher priority, also when it
- * waits inside a job, and when it is the running worker that wakes it up.
+ * Check what displaces a running worker thread: not the wake-up of an ordinary
+ * task, nor one that is ready to run all the time, but the wake-up of a worker
+ * with a higher priority, also when it waits inside a job, and when it is the
+ * running worker that wakes it up.
  */
 void selftest_wth_order(void)
 {
@@ -442,6 +457,21 @@ void selftest_wth_order(void)
 
     if (!atomic_load(&ctx.in_time))
         panic("[se_wth] an ordinary task displaced a running worker");
+
+    printk("[se_wth] an ordinary task is ready to run during the jobs\n");
+    atomic_store(&ctx.stop_spinner, 0);
+    ctx.displaced = false;
+    tid = kthread_create(&test_wth_spinner, 0, &ctx);
+    VERIFY(tid > 0);
+
+    for (int i = 0; i < 5 && !ctx.displaced; i++)
+        test_wth_run_long_job(&ctx);
+
+    atomic_store(&ctx.stop_spinner, 1);
+    kthread_join(tid, true);
+
+    if (ctx.displaced)
+        panic("[se_wth] a task that was ready displaced a running worker");
 
     if (ctx.low == ctx.high) {
         printk("[se_wth] only one worker: skip the rest of the test\n");

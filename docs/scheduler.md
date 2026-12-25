@@ -426,6 +426,7 @@ constraint or chasing a regression.
 | Selection                          | `kernel/sched.c`              | `sched_do_select_runnable_task` |
 | Top-level schedule                 | `kernel/sched.c`              | `do_schedule` |
 | Does a wake-up displace curr?      | `kernel/sched.c`              | `task_runs_before_curr` |
+| Is a request still valid for next? | `kernel/sched.c`              | `sched_judge_resched_for` |
 | Per-tick accounting                | `kernel/sched.c`              | `sched_account_ticks` |
 | Quantum start (resets slice_used)  | `kernel/sched.c`              | `sched_start_quantum` |
 | Slice budget computation           | `kernel/sched.c`              | `sched_compute_slice` |

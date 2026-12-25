@@ -972,6 +972,53 @@ bool task_runs_before_curr(struct task *ti)
 }
 
 /*
+ * Judge again a request of reschedule, for the task that is about to become the
+ * current one.
+ *
+ * A request is judged for the task that is current when it is made: see
+ * task_runs_before_curr() above, and sched_account_ticks() for the requests of
+ * the timer. One made by an IRQ that lands inside do_schedule(), after the
+ * lookup of the runnable tasks, is judged for a task that is going away, and it
+ * is still there when `next` starts to run. If `next` is a worker thread, the
+ * scheduler would run at the first interrupt and give the CPU to any ordinary
+ * task that is RUNNABLE, in the middle of a job.
+ *
+ * Therefore, switch_to_task() calls this function when it finds a request,
+ * with the interrupts disabled until `next` runs. From there on, and until
+ * `next` leaves the CPU, a request can come only from who has to run in its
+ * place, or from `next` itself, when it yields.
+ *
+ *  - An ordinary task gives way to any task that woke up: the request stays.
+ *
+ *  - A worker thread gives way only to a worker with a higher priority: the
+ *    request stays if one of them is RUNNABLE.
+ */
+void sched_judge_resched_for(struct task *next)
+{
+    struct task *other;
+
+    ASSERT(!are_interrupts_enabled());
+    ASSERT(need_reschedule());
+
+    if (!is_worker_thread(next))
+        return;
+
+    /* The RUNNABLE worker with the highest priority: `next` is RUNNING */
+    other = wth_get_runnable_thread();
+
+    if (other) {
+
+        const int other_prio = wth_get_priority(other->worker_thread);
+        const int next_prio = wth_get_priority(next->worker_thread);
+
+        if (other_prio < next_prio)
+            return;
+    }
+
+    sched_clear_need_resched();
+}
+
+/*
  * End the sleep of `ti`: make it RUNNABLE. If it has to run now, request a
  * reschedule. Do nothing if `ti` is not SLEEPING: for a caller in task context
  * that means that the timer woke it up first.

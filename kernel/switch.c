@@ -392,6 +392,10 @@ switch_to_task(struct task *ti)
     /* From here until the end, we have to be as fast as possible */
     disable_interrupts_forced();
 
+    /* A request made while `ti` was being chosen was not judged for it */
+    if (UNLIKELY(need_reschedule()))
+        sched_judge_resched_for(ti);
+
     if (KRN_TRACK_NESTED_INTERR) {
         if (should_drop_top_syscall)
             nested_interrupts_drop_top_syscall();

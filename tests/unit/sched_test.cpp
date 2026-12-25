@@ -439,6 +439,68 @@ TEST_F(scheduler_test, end_of_sleep_requests_resched)
     }
 }
 
+TEST_F(scheduler_test, resched_request_judged_again_for_next_task)
+{
+    /*
+     * A request made while the scheduler was choosing the next task was
+     * judged for the task that is going away. When the next one becomes
+     * the current task, the request stays if that is an ordinary task;
+     * if it is a worker, only when a worker with a higher priority is
+     * RUNNABLE: an ordinary task never displaces a running worker.
+     */
+    struct worker_thread *saved_workers[WTH_MAX_THREADS];
+    const int saved_cnt = worker_threads_cnt;
+    struct worker_thread hi = {}, lo = {};
+
+    hi.priority = 1;
+    lo.priority = 2;
+    hi.task = make_worker_task(&hi);
+    lo.task = make_worker_task(&lo);
+
+    struct task *const a = make_task_at(0);
+    make_task_at(0); /* an ordinary task that is always RUNNABLE */
+
+    memcpy(saved_workers, worker_threads, sizeof(saved_workers));
+    worker_threads[0] = &hi;
+    worker_threads[1] = &lo;
+    worker_threads_cnt = 2;
+
+    auto request_stays_for = [](struct task *next) {
+
+        ulong var;
+        sched_set_need_resched();
+
+        disable_interrupts(&var);
+        {
+            sched_judge_resched_for(next);
+        }
+        enable_interrupts(&var);
+        return need_reschedule();
+    };
+
+    /* An ordinary task gives way to anybody */
+    switch_curr_to(a);
+    EXPECT_TRUE(request_stays_for(a));
+
+    /* `lo`, while `hi` is RUNNABLE */
+    switch_curr_to(lo.task);
+    EXPECT_TRUE(request_stays_for(lo.task));
+
+    /* `hi`, while `lo` and an ordinary task are RUNNABLE */
+    switch_curr_to(hi.task);
+    EXPECT_EQ(atomic_load(&lo.task->state), TASK_STATE_RUNNABLE);
+    EXPECT_FALSE(request_stays_for(hi.task));
+
+    /* `lo`, while `hi` sleeps and an ordinary task is RUNNABLE */
+    switch_curr_to(lo.task);
+    task_change_state(hi.task, TASK_STATE_SLEEPING);
+    EXPECT_FALSE(request_stays_for(lo.task));
+
+    sched_clear_need_resched();
+    memcpy(worker_threads, saved_workers, sizeof(saved_workers));
+    worker_threads_cnt = saved_cnt;
+}
+
 
 /* =====================================================================
  *                     Category 3: selection

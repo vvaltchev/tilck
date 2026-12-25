@@ -247,6 +247,7 @@ void stop_curr_task(void);
 void stop_curr_task_in_wait(void);
 void task_continue(struct task *ti);
 bool task_runs_before_curr(struct task *ti);
+void sched_judge_resched_for(struct task *next);
 void task_end_sleep(struct task *ti);
 bool is_task_stopped(struct task *ti);
 void wake_vruntime_handoff(struct task *ti);
