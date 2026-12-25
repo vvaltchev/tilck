@@ -58,7 +58,9 @@ ramfs_open_int(struct mnt_fs *fs,
 
 static int ramfs_open_existing_checks(int fl, struct ramfs_inode *i)
 {
-    if (!(fl & O_WRONLY) && (i->mode & 0400) != 0400)
+    const mode_t to_read = fl & VFS_O_EXEC ? 0100 : 0400;
+
+    if (!(fl & O_WRONLY) && (i->mode & to_read) != to_read)
         return -EACCES;
 
     if ((fl & O_WRONLY) && (i->mode & 0200) != 0200)

@@ -352,6 +352,8 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
     const enum vfs_entry_type type = p->fs_path.type;
     int rc;
 
+    ASSERT(!(flags & VFS_O_EXEC) || flags == (O_RDONLY | VFS_O_EXEC));
+
     /* A name followed by a slash is a directory's: not one to create */
     if ((flags & O_CREAT) && vfs_last_comp_is_name(p))
         if (vfs_last_comp_has_slash(p))
@@ -410,6 +412,9 @@ int vfs_open(const char *path, fs_handle *out, int flags, mode_t mode)
     /* With O_CREAT, open() works on the entry with the name, as mkdir() does */
     int res = flags & O_CREAT ? VFS_RES_ENTRY : 0;
 
+    /* To a program, this bit means nothing, as any that open() ignores */
+    flags &= ~VFS_O_EXEC;
+
     /* As on Linux, whatever the path is: open() does not create directories */
     if ((flags & O_CREAT) && (flags & O_DIRECTORY))
         return -EINVAL;
@@ -429,6 +434,20 @@ int vfs_open(const char *path, fs_handle *out, int flags, mode_t mode)
         out,
         flags,
         mode
+    );
+}
+
+/* Opens a program for its loader: see VFS_O_EXEC */
+int vfs_open_exec(const char *path, fs_handle *out)
+{
+    return vfs_path_funcs_wrapper(
+        path,
+        true,             /* exlock */
+        VFS_RES_FOLLOW,
+        &vfs_open_impl,
+        out,
+        O_RDONLY | VFS_O_EXEC,
+        0
     );
 }
 

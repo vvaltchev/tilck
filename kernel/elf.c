@@ -332,7 +332,7 @@ open_elf_file(const char *filepath, fs_handle *elf_file_ref)
     fs_handle h;
     int rc;
 
-    if ((rc = vfs_open(filepath, &h, O_RDONLY, 0)))
+    if ((rc = vfs_open_exec(filepath, &h)))
         return rc;           /* The file does not exist (typical case) */
 
     if ((rc = vfs_fstat64(h, &statbuf))) {

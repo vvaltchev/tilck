@@ -266,3 +266,123 @@ int cmd_execve1(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+/* Checks open() of a file that can be executed but not read */
+static void
+execve2_check_not_readable(const char *path)
+{
+    int fd;
+
+    fd = open(path, O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd < 0 && errno == EACCES);
+
+    /* Bits with no meaning for open(), which might have one in the kernel */
+    for (int i = 23; i < 31; i++) {
+        fd = open(path, O_RDONLY | (1 << i));
+        DEVSHELL_CMD_ASSERT(fd < 0 && errno == EACCES);
+    }
+}
+
+/* Runs the program `path` with each mode of its file. Returns the failures */
+static int
+execve2_check_modes(const char *path)
+{
+    char *argv[] = { "devshell", "-c", "execve2", "run", NULL };
+    int pid, rc, exp_res, failures = 0;
+    mode_t mode;
+
+    for (int i = 0; i < 8; i++) {
+
+        mode = i << 6;
+        exp_res = mode & 0100 ? 0 : -EACCES;
+        rc = chmod(path, mode);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        pid = execve1_run(path, argv, 0);
+        rc = pid < 0 ? pid : 0;
+        printf("A program, mode %04o: %d, expected: %d\n", mode, rc, exp_res);
+        failures += rc != exp_res;
+
+        if (pid > 0)
+            execve1_wait(pid, 0);
+
+        if (!(mode & 0400))
+            execve2_check_not_readable(path);
+    }
+
+    return failures;
+}
+
+/* The shell runs, for a script that it cannot read. Returns the failures */
+static int
+execve2_check_script(const char *path)
+{
+    char *argv[] = { (char *)path, NULL };
+    int pid, rc, wstatus, code;
+
+    pid = execve1_run(path, argv, 0);
+    printf("A script, mode 0111: %d, expected: 0\n", pid < 0 ? pid : 0);
+
+    if (pid < 0)
+        return 1;
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+
+    code = WEXITSTATUS(wstatus);
+    printf("Exit code of the shell: %d, expected: not 0, nor 7\n", code);
+
+    return code == 0 || code == 7;
+}
+
+/*
+ * To run a program takes the permission to execute its file, and only that. A
+ * file that cannot be read is still such for any program, as the interpreter of
+ * a script, which opens it as any other file.
+ */
+int cmd_execve2(int argc, char **argv)
+{
+    static const char elf[] = EX_DIR "/elf";
+    static const char text[] = EX_DIR "/text";
+    static const char script[] = EX_DIR "/script";
+    char *text_argv[] = { (char *)text, NULL };
+    int rc, failures = 0;
+
+    if (argc > 0 && !strcmp(argv[0], "run"))
+        return 0;
+
+    if (!running_on_tilck() && !getuid()) {
+        fprintf(stderr, "[SKIP]: the results are not those that root gets\n");
+        return 0;
+    }
+
+    rc = mkdir(EX_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    execve1_make_elf(elf);
+    execve1_make_file(text, "just some text\n");
+    execve1_make_file(script, "#!/bin/sh\nexit 7\n");
+    rc = chmod(text, 0111);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = chmod(script, 0111);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    failures += execve2_check_modes(elf);
+    failures += execve2_check_script(script);
+
+    rc = execve1_run(text, text_argv, 0);
+    printf("Some text, mode 0111: %d, expected: %d\n", rc, -ENOEXEC);
+    failures += rc != -ENOEXEC;
+
+    rc = unlink(elf);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = unlink(text);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = unlink(script);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(EX_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}

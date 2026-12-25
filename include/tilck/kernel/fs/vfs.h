@@ -29,6 +29,15 @@ struct vfs_dent64 {
 
 typedef int (*get_dents_func_cb) (struct vfs_dent64 *, void *);
 
+/*
+ * A flag that func_open can get, next to the O_* ones: the kernel opens the
+ * file to execute it. That takes the permission to execute the file, and not
+ * the one to read it, but the handle can read: no program must ever have it.
+ * So, only vfs_open_exec() sets the flag, always with O_RDONLY, and vfs_open()
+ * clears it, as its flags can come from a program.
+ */
+#define VFS_O_EXEC                                   (1 << 30)
+
 /* fs ops */
 typedef vfs_inode_ptr_t (*func_get_inode) (fs_handle);
 
@@ -208,6 +217,7 @@ struct file_ops {
 int vfs_stat64(const char *path, struct k_stat64 *statbuf, bool res_last_sl);
 int vfs_access(const char *path, mode_t mode);
 int vfs_open(const char *path, fs_handle *out, int flags, mode_t mode);
+int vfs_open_exec(const char *path, fs_handle *out);
 int vfs_unlink(const char *path);
 int vfs_mkdir(const char *path, mode_t mode);
 int vfs_rmdir(const char *path);
