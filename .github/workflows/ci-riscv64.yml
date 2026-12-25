@@ -125,7 +125,8 @@ jobs:
       - run: printenv
       - run: ./scripts/build_generators/gcc_gcov
       - run: make -j
-      - run: ./build/st/run_all_tests -c
+      # The U-Boot path: the other jobs boot with QEMU's -kernel
+      - run: ./build/st/run_all_tests -c --boot loader
       - name: Gen kernel gcov report and upload to codecov
         run: ./build/scripts/generate_kernel_coverage_report --codecov
         env:
