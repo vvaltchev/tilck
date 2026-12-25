@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/boot.h>
 #include <tilck/common/utils.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/string_util.h>
@@ -466,14 +467,14 @@ void dump_memory_map(void)
     printk("System memory map from multiboot:\n");
     printk("\n");
 
-    printk("           START                 END        (T, Extr)\n");
+    printk("           START                 END        ( T, Extr)\n");
 
     for (int i = 0; i < get_mem_regions_count(); i++) {
 
         get_mem_region(i, &ma);
 
         printk("%02d) %#018" PRIx64 " - %#018"
-               PRIx64 " (%d, %s) [%8" PRIu64 " KB]\n",
+               PRIx64 " (%2d, %s) [%8" PRIu64 " KB]\n",
                i,
                ma.addr, ma.addr + ma.len - 1,
                ma.type, mem_region_extra_to_str(ma.extra),
@@ -543,6 +544,7 @@ linear_map_mem_region(struct mem_region *r, ulong *vbegin, ulong *vend)
 
     const bool rw = (r->type == MULTIBOOT_MEMORY_AVAILABLE)        ||
                     (r->type == MULTIBOOT_MEMORY_ACPI_RECLAIMABLE) ||
+                    (r->type == TILCK_BOOT_EFI_RUNTIME_RW)         ||
                     (r->extra & MEM_REG_EXTRA_KERNEL);
 
     /*

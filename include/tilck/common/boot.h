@@ -6,6 +6,11 @@
  *
  * See EfiToMultibootMemType() and
  * setup_uefi_runtime_services() for more details.
+ *
+ * Their values must not be the ones of another type of memory region. Those are
+ * the types of the BIOS (E820): multiboot.h has a name for the first five, but
+ * the ACPI specification goes up to 12, and a bootloader passes on whatever the
+ * BIOS says.
  */
 #pragma once
 #include <multiboot.h> // system header
@@ -15,8 +20,8 @@
 #endif
 
 
-#define TILCK_BOOT_EFI_RUNTIME_RO (MULTIBOOT_MEMORY_RESERVED + 1)
-#define TILCK_BOOT_EFI_RUNTIME_RW (MULTIBOOT_MEMORY_RESERVED + 2)
+#define TILCK_BOOT_EFI_RUNTIME_RO    16
+#define TILCK_BOOT_EFI_RUNTIME_RW    17
 
 struct tilck_extra_boot_info
 {

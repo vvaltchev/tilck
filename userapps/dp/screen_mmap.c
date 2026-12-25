@@ -140,13 +140,13 @@ static void dump_global_stats(void)
 
 static void dump_regions(void)
 {
-    dp_writeln("           START                 END        (T, Extr)");
+    dp_writeln("           START                 END        ( T, Extr)");
 
     for (int i = 0; i < region_count; i++) {
 
         const struct dp_mem_region *r = &regions[i];
 
-        dp_writeln("%02d) 0x%016llx - 0x%016llx (%u, %s) [%8llu KB]",
+        dp_writeln("%02d) 0x%016llx - 0x%016llx (%2u, %s) [%8llu KB]",
                    i,
                    (u64)r->addr,
                    (u64)(r->addr + r->len - 1),

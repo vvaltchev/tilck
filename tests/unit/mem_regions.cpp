@@ -19,6 +19,7 @@ using namespace std;
 using namespace testing;
 
 extern "C" {
+    #include <tilck/common/boot.h>
     #include <tilck/kernel/system_mmap.h>
     #include <tilck/kernel/system_mmap_int.h>
     #include <tilck/kernel/test/mem_regions.h>
@@ -164,6 +165,22 @@ INSTANTIATE_TEST_SUITE_P(
             {
                 test_mem_reg{0x0000, 0x1000, 1},
                 test_mem_reg{0x2000, 0x3000, 2},
+            }
+        ),
+
+        /* the ACPI regions are not the ones that UEFI needs at runtime */
+        make_regions_list_pair(
+            {
+                test_mem_reg{0x0000, 0x1000, MULTIBOOT_MEMORY_NVS},
+                test_mem_reg{0x1000, 0x2000, TILCK_BOOT_EFI_RUNTIME_RW},
+                test_mem_reg{0x2000, 0x3000, TILCK_BOOT_EFI_RUNTIME_RO},
+                test_mem_reg{0x3000, 0x4000, MULTIBOOT_MEMORY_ACPI_RECLAIMABLE},
+            },
+            {
+                test_mem_reg{0x0000, 0x1000, MULTIBOOT_MEMORY_NVS},
+                test_mem_reg{0x1000, 0x2000, TILCK_BOOT_EFI_RUNTIME_RW},
+                test_mem_reg{0x2000, 0x3000, TILCK_BOOT_EFI_RUNTIME_RO},
+                test_mem_reg{0x3000, 0x4000, MULTIBOOT_MEMORY_ACPI_RECLAIMABLE},
             }
         )
     )
