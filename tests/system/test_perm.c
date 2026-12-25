@@ -669,3 +669,72 @@ int cmd_perm3(int argc, char **argv)
     perm1_teardown();
     return 0;
 }
+
+#define PM4_F    "/tmp/perm4"
+
+/* Returns 1 if open() of PM4_F, with that mode, does not give `exp_res` */
+static int
+perm4_check(mode_t mode, int flags, int exp_res)
+{
+    int fd, res;
+
+    fd = open(PM4_F, flags, 0644);
+    res = fd < 0 ? errno : 0;
+
+    if (fd >= 0)
+        close(fd);
+
+    if (res == exp_res)
+        return 0;
+
+    printf("mode: %04o, open(%#x): %d (%s), expected %d (%s)\n",
+           (unsigned)mode, flags,
+           res, strerror(res), exp_res, strerror(exp_res));
+
+    return 1;
+}
+
+/*
+ * open() of a file that exists: with O_CREAT alone, its permission bits count
+ * as without it. With O_EXCL too, open() wants a new file, and whatever the
+ * bits of this one are, the error is that it exists.
+ */
+int cmd_perm4(int argc, char **argv)
+{
+    static const struct {
+        int flags;
+        mode_t need;
+    } cases[] = {
+        { O_RDONLY, 0400 },
+        { O_WRONLY, 0200 },
+        { O_RDWR,   0600 },
+    };
+
+    int rc, failures = 0;
+
+    if (perm_skip())
+        return 0;
+
+    perm_make_file(PM4_F);
+
+    for (int i = 0; i < ARRAY_SIZE(perm1_modes); i++) {
+
+        const mode_t mode = perm1_modes[i];
+        perm_chmod(PM4_F, mode);
+
+        for (int j = 0; j < ARRAY_SIZE(cases); j++) {
+
+            const int fl = cases[j].flags;
+            const mode_t need = cases[j].need;
+            const int exp_res = (mode & need) == need ? 0 : EACCES;
+
+            failures += perm4_check(mode, fl, exp_res);
+            failures += perm4_check(mode, fl | O_CREAT, exp_res);
+            failures += perm4_check(mode, fl | O_CREAT | O_EXCL, EEXIST);
+        }
+    }
+
+    rc = unlink(PM4_F);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return failures != 0;
+}

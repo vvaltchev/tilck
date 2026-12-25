@@ -60,6 +60,10 @@ static int ramfs_open_existing_checks(int fl, struct ramfs_inode *i)
 {
     const mode_t to_read = fl & VFS_O_EXEC ? 0100 : 0400;
 
+    /* Before the permissions: they are those of a file that is not wanted */
+    if ((fl & O_CREAT) && (fl & O_EXCL))
+        return -EEXIST;
+
     if (!(fl & O_WRONLY) && (i->mode & to_read) != to_read)
         return -EACCES;
 
@@ -71,9 +75,6 @@ static int ramfs_open_existing_checks(int fl, struct ramfs_inode *i)
 
     if ((fl & O_DIRECTORY) && (i->type != VFS_DIR))
         return -ENOTDIR;
-
-    if ((fl & O_CREAT) && (fl & O_EXCL))
-        return -EEXIST;
 
     /*
      * On some systems O_TRUNC | O_RDONLY has undefined behavior and on some
