@@ -1006,8 +1006,8 @@ run time; fbdoom itself.
 - CI on the fork() that shares the page tables (draft 36): all 25 jobs
   passed (runs 51697423812 for i386, 9 of 9; 51697426665 for riscv64, 15
   of 15; 51697429752 for x86_64, 1 of 1), no retry in the `interactive`
-  and `coverage` jobs. `master` was not moved. The head was `25514f9f9`
-  then; it is `d2fc779ae` since the series was rewritten for one fix in
+  and `coverage` jobs. `master` was not moved. That head is `d2fc779ae`
+  now: the series was rewritten after the run for one fix in
   place: the test `forkmem2` made its three processes by a recursion that
   GCC warned about (`-Winfinite-recursion`, a false alarm), now a loop, in
   `18cef68f8`.
@@ -1054,6 +1054,68 @@ run time; fbdoom itself.
   the loader: `d980cb5d8`. A round on the 24 local defects started the same
   day, at his request: four Opus agents in the four worktrees on 23 of
   them, and D-130 (the scheduler) for the architect.
+- The round on the 24 local defects (2026-12-24), by four Opus agents
+  in the four worktrees and the architect: 23 fixed, one commit each,
+  D-130 `4a952186f`,
+  D-100 `e494ae9c2`,
+  D-101 `4d290c9b2`,
+  D-127 `3139030e6`,
+  D-99 `7de46ded1`,
+  D-102 `54a757b40`,
+  D-103 `899bdaa7d`,
+  D-128 `34b9a2ad9`,
+  D-129 `b1975be65`,
+  D-142 `0c6d9bb14`,
+  D-121 `126e0de8c`,
+  D-141 `f969fb704`,
+  D-146 `6cd2c8b62`,
+  D-135 `439239bc8`,
+  D-144 `7d9f9f679`,
+  D-147 `152397621`,
+  D-145 `af544037e`,
+  D-138 `a34cdbf62`,
+  D-139 `db915d50d`,
+  D-140 `aabecbadd`,
+  D-143 `1b6a310cc`,
+  D-122 `c217a1c32`,
+  D-126 `b2a839d77`.
+  Reviewed commit by commit and picked with no conflict. D-130 is the
+  architect's: a request of reschedule made while the scheduler switches
+  to a worker thread is judged again when that thread becomes current
+  (three instructions on each task switch). Wider than their rows: D-147
+  (with 32-bit UEFI firmware and 136 MB Tilck did not boot), D-142 (the
+  interactive runner could not see a panic at all, as the kernel turned
+  the VM off), D-129 (the first read consumed the file), D-144 (a leak at
+  every execve() of a program with a segment in the last user page). A
+  panic that a program could cause was found and fixed with D-127
+  (rmdir("d/./") of an empty directory). Not fixed: D-131, a decision for
+  the owner (the build, Tilck's FAT code, or both). New rows for what the
+  agents met: D-148 to D-171, of which 21 are local. A new interactive
+  test, `tty`, runs four terminal tests on the video console (7
+  interactive tests now). Each agent ran, on its own head, the default build and a release build
+  with CI's flags (suite in both boot modes on the default one), riscv64
+  where it could, its new tests 20 times and the interactive tests. On the
+  merged tree an agent ran, with no failure: i386 default (unit tests, the
+  suite in both boot modes, and one VM per test: 43 selftests and 203
+  system tests), i386 gcc_rel, gcc_fast_rel, gcc_nocow, gcc_small_offt and
+  minimal and riscv64 gcc and gcc_nocow with CI's flags (suite in both boot
+  modes), the x86_64 build, CI's interactive job (Interactive 7/7, no
+  retry) and ten new tests 10 times each. No compiler warning on i386. Review draft 38.
+- CI on the round (2026-12-25 UTC, the head before one fix in place): all
+  25 jobs passed (runs 51709931937 for i386, 51709934990 for riscv64,
+  51709938203 for x86_64), but the i386 `interactive` job was green only
+  through the runner's retry: `fbtest` could not find the prompt after the
+  new interactive test `tty`, in the same VM. Cause: the test `tty_read`
+  (D-138) made its own group the foreground one of the terminal and left
+  it so; that group ends with the test, and the shell of the next test was
+  then in the background, its read refused. The runs made before the push
+  did not meet it: the runner takes the tests in the directory's order,
+  and here `tty` came last. Reproduced with `tty` first (the next test
+  failed), fixed in place in D-138's commit: `tty_read`, and `tty_pgrp`
+  that did the same since D-123, give the terminal back; with `tty` first,
+  the seven tests pass. Two new rows: D-172 (a program that does that
+  leaves the first video terminal unusable) and D-173 (the order of the
+  interactive tests depends on the machine). Review draft 39.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose

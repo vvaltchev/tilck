@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 37 for discussion &middot; 2026-12-24 &middot; branch
+Draft 39 for discussion &middot; 2026-12-24 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -376,21 +376,22 @@ of 500&nbsp;Hz that they were meant to have:
         through the loaders (<code>--boot loader</code>). The picture is in
         <a href="boot-protocols.html"><code>boot-protocols.html</code></a>,
         the plan and what was done in <code>direct-boot.md</code>.</li>
-    <li>One hundred and eleven of the one hundred and forty-seven
+    <li>One hundred and thirty-four of the one hundred and seventy-three
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
-        measured. The round of 2026-12-23, by four agents in parallel,
-        fixed fifty-one; the day after, the stop of a task was redone as in
-        the classic UNIX kernels (<span class="id">D-81</span>).</li>
+        measured. Two rounds by four agents in parallel fixed fifty-one on
+        2026-12-23 and twenty-three on 2026-12-24; in between, the stop of a
+        task was redone as in the classic UNIX kernels (<span class="id">D-81</span>).</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty-four <a href="#defects">open defects</a>: twenty-four local
-        ones that the last rounds found and did not fix, eight that wait for a
-        proposal, two that wait for you. One stands out: removing a program
-        that is running stops the kernel (<span class="id">D-86</span>).</li>
-    <li>One decision that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>).</li>
+    <li>Thirty-seven <a href="#defects">open defects</a>: twenty-three local
+        ones that the last round found and did not fix, eleven that wait for
+        a proposal, three that wait for you. One stands out: removing a
+        program that is running stops the kernel (<span class="id">D-86</span>).</li>
+    <li>Two decisions that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>), and where to fix <span class="id">D-131</span> (the image build,
+        Tilck's FAT code, or both).</li>
     <li>Four entries of <code>docs/plans/TODO.md</code>: an end-to-end test
         of ACPI events, put off when <span class="id">D-77</span> was fixed;
         atomics without the <code>lock</code> prefix for the state of one
@@ -526,14 +527,17 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up one hundred and
-forty-seven defects. One hundred and eleven are fixed and two were not
-defects. The thirty-four that are open are listed in
+seventy-three defects. One hundred and thirty-four are fixed and two were not
+defects. The thirty-seven that are open are listed in
 <a href="#defects">section 8</a>: two wait for the shared open-file object
 (<span class="id">D-1</span>, <span class="id">D-87</span>), four for the inode as the backing object of
 a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-83</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
 fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
-two need a decision from you (<span class="id">D-21</span>, <span class="id">D-48</span>; <span class="id">Q14</span>), and twenty-four are local: found in the last rounds and not fixed.
+three more for the inode, the locking model and the address-space map
+(<span class="id">D-149</span>, <span class="id">D-157</span>, <span class="id">D-163</span>), three need a decision
+from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-131</span>), and twenty-three
+are local: found in the last round and not fixed.
 </p>
 
 <!-- ====================================================================== -->
@@ -1195,10 +1199,10 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-One hundred and forty-seven defects were found; one hundred and eleven are
-fixed, and two turned out not to be defects. Of the thirty-four open ones,
-twenty-four are local and need no decision, eight wait for a proposal, and two wait for
-you.
+One hundred and seventy-three defects were found; one hundred and thirty-four
+are fixed, and two turned out not to be defects. Of the thirty-seven open
+ones, twenty-three are local and need no decision, eleven wait for a proposal,
+and three wait for you.
 </p>
 <ul>
     <li><b>The round of 2026-12-23,</b> by four agents in parallel, fixed
@@ -1211,6 +1215,15 @@ you.
         the stop of the classic UNIX kernels, implemented by the architect),
         and the two panics with a process that has no controlling terminal
         (<span class="id">D-136</span>, <span class="id">D-137</span>, by two agents).</li>
+    <li><b>The round of 2026-12-24,</b> by four agents and the architect:
+        twenty-three of the twenty-four local defects, one commit each. Two
+        were worse than their rows: with 32-bit UEFI firmware and
+        136&nbsp;MB of RAM Tilck did not boot at all (<span class="id">D-147</span>),
+        and a panic in the interactive tests of CI could end as a test
+        passed (<span class="id">D-142</span>). One more kernel panic that a program
+        could cause was found and fixed on the way: <code>rmdir("d/./")</code> of an empty directory (with <span class="id">D-127</span>).
+        The agents and the first CI run of the round met twenty-six more
+        defects, not fixed: <span class="id">D-148</span> to <span class="id">D-173</span>.</li>
     <li><b>Not defects:</b> <span class="id">D-66</span> (root is subject to the
         permission bits on purpose, <span class="id">Q13</span>) and <span class="id">D-107</span>
         (nothing in Tilck can set the wall clock, so the monotonic clock has
@@ -1219,15 +1232,18 @@ you.
         program can cause: removing a program that is running, which frees
         its inode and its pages while they are in use (<span class="id">D-86</span>).
         <span class="id">D-33</span> is a kernel panic when memory runs out in the fault
-        of a mapped ramfs file (<a href="#p11">P11</a>).</li>
+        of a mapped ramfs file (<a href="#p11">P11</a>). Of the new ones,
+        the one that a program is most likely to meet is <span class="id">D-153</span>:
+        <code>fork()</code> loses the close-on-exec flag.</li>
     <li><b>Waiting for you:</b> <span class="id">D-21</span> and <span class="id">D-48</span> (<span class="id">Q14</span>), which I recommend to decide with the inode and the locking
-        proposals.</li>
+        proposals; and <span class="id">D-131</span>, where the fix can be in the build,
+        in Tilck's FAT code, or in both (I recommend both).</li>
 </ul>
 
 <details class="sec">
-<summary>The thirty-four open defects, and the list of fixed ones</summary>
+<summary>The thirty-seven open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The one hundred and eleven that are fixed, and where</summary>
+<summary>The one hundred and thirty-four that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1544,6 +1560,83 @@ you.
             unusable (measured). Linux never resets the mode: it stays a
             feature of Tilck.</li>
         </ul></li>
+    <li>Twenty-three in the round of 2026-12-24, by four agents and
+        the architect, each with a test that failed before unless said:
+        <ul>
+        <li><span class="id">D-130</span> (<code>4a952186f</code>): a request of reschedule made while the scheduler is
+            switching to a worker thread is judged again when that thread
+            becomes the current task: an ordinary task no longer displaces
+            it in the middle of a job. By the architect. A race, shown with
+            a window widened on purpose: 5 runs of 5 before, 0 of 10 after.
+            Cost: three instructions on each task switch.</li>
+        <li><span class="id">D-100</span> (<code>e494ae9c2</code>): <code>open("/", O_CREAT | O_EXCL)</code> gives EEXIST; the same for
+            paths ending with <code>./</code> or <code>../</code>.</li>
+        <li><span class="id">D-101</span> (<code>4d290c9b2</code>): <code>rename()</code> checks in Linux's order: another file system,
+            then <code>/</code> and the dots, then the read-only flag,
+            then a missing old path.</li>
+        <li><span class="id">D-127</span> (<code>3139030e6</code>): <code>unlink()</code>, <code>rmdir()</code> and <code>rename()</code> check the permissions of the directory before the types of the
+            entries. For <code>rename()</code> ramfs calls a helper of
+            the VFS for the types after its own permission check: that
+            contract goes away when the VFS owns the permissions
+            (<span class="id">P3</span>). Also fixed here: the panic of <code>rmdir("d/./")</code>.</li>
+        <li><span class="id">D-99</span> (<code>7de46ded1</code>): the ELF loader opens a program with a flag that only the kernel
+            can pass, and ramfs then asks for the execute permission, not
+            the read one. <code>open()</code> clears the flag, and the
+            test checks that such a file still cannot be read.</li>
+        <li><span class="id">D-102</span> (<code>54a757b40</code>): a file with no readiness function is ready for <code>poll()</code> and <code>select()</code> in any open mode, as on
+            Linux; each end of a pipe now says that it is never ready for
+            the other end's operation.</li>
+        <li><span class="id">D-103</span> (<code>899bdaa7d</code>): <code>F_SETFD</code> keeps only <code>FD_CLOEXEC</code>.</li>
+        <li><span class="id">D-128</span> (<code>34b9a2ad9</code>): <code>lseek()</code> on a directory takes <code>SEEK_CUR</code> and any position from 0 on, on the four file systems, through one
+            rule in the VFS.</li>
+        <li><span class="id">D-129</span> (<code>b1975be65</code>): a text property of sysfs can be read in pieces and sought, and
+            has a size (256 bytes, Tilck's limit, where Linux has 4096).
+            The first read used to consume the whole file. No buffer per
+            open file: if the property changes between two reads, the
+            pieces are of two texts.</li>
+        <li><span class="id">D-142</span> (<code>0c6d9bb14</code>): the interactive runner no longer gives QEMU the device that
+            lets the kernel turn the machine off after a panic: the panic
+            stays on the screen, the runner sees it and fails at once. With
+            the device, it reported a dead QEMU and tried again. Shown with
+            throwaway panics; no test of the runner.</li>
+        <li><span class="id">D-121</span> (<code>126e0de8c</code>): <code>run_all_tests -T</code> with a filter looks only among the
+            tests of that type. Shown by the command.</li>
+        <li><span class="id">D-141</span> (<code>f969fb704</code>): <code>run_all_tests</code> reads the modules' flags of the build, so
+            the tests that depend on one run without <code>-c</code>
+            too. Shown by the command.</li>
+        <li><span class="id">D-146</span> (<code>6cd2c8b62</code>): <code>brk()</code> clears the pages it gives. About 12&nbsp;&micro;s
+            more for 1&nbsp;MB. <code>forkmem6</code> checks it now.</li>
+        <li><span class="id">D-135</span> (<code>439239bc8</code>): an anonymous <code>mmap()</code> with <code>PROT_READ</code> only works: the pages are made read-only after they are mapped.
+            Making a page read-only now also ends its copy-on-write.</li>
+        <li><span class="id">D-144</span> (<code>7d9f9f679</code>): the ELF loader frees the stack page that it could not map. Any
+            program with a segment in the last page of the user space lost
+            4&nbsp;KB of kernel memory at each <code>execve()</code>.</li>
+        <li><span class="id">D-147</span> (<code>152397621</code>): the identity mapping that 32-bit UEFI firmware needs for one
+            call is made in a temporary page directory, not in the
+            kernel's. Reproduced for real: with 136&nbsp;MB of RAM Tilck
+            did not boot. No automated test, as the runners have no UEFI
+            boot.</li>
+        <li><span class="id">D-145</span> (<code>af544037e</code>): the kernel leaves the page directory of the entry code also
+            with less than 4&nbsp;MB of RAM: the <code>minimal</code>
+            build boots with 3&nbsp;MB again. No automated test.</li>
+        <li><span class="id">D-138</span> (<code>a34cdbf62</code>): a process reads a video terminal that is not its controlling
+            one; a background group of the terminal is still refused.</li>
+        <li><span class="id">D-139</span> (<code>db915d50d</code>): a process remembers the terminal that it put in graphics mode,
+            and its children inherit that: the console comes back when the
+            last one that maps the framebuffer dies, also after <code>setsid()</code>. One case is lost: a mode set by a process that is
+            not an ancestor of the one that maps.</li>
+        <li><span class="id">D-140</span> (<code>aabecbadd</code>): a reset of the terminal's settings refreshes the handlers of
+            the control characters and the console's table.</li>
+        <li><span class="id">D-143</span> (<code>1b6a310cc</code>): the kernel reports no terminal for a kernel thread, and the
+            two programs no longer force it.</li>
+        <li><span class="id">D-122</span> (<code>c217a1c32</code>): the debug panel shows the framebuffer's details only when the
+            console is on it; <code>use_framebuffer</code> there now
+            means that.</li>
+        <li><span class="id">D-126</span> (<code>b2a839d77</code>): a panic between the reading of the boot information and
+            <code>init_paging()</code> shows on the framebuffer, on
+            riscv64 and on i386: the mapping made for that case was broken
+            in two ways. Shown with throwaway panics and screenshots.</li>
+        </ul></li>
 </ul>
 </details>
 
@@ -1624,130 +1717,145 @@ did not confirm it myself.
     <td><code>fork_dup_all_handles()</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
     <td>the shared open-file object (<span class="id">P2</span>)</td></tr>
-<tr><td class="id">D-99</td>
-    <td><code>execve()</code> of a file that can be executed but not read (mode 0111) fails with <code>EACCES</code>: the loader opens the file for reading. Linux runs it for its owner.</td>
-    <td><code>kernel/elf.c</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-100</td>
-    <td><code>open("/", O_CREAT|O_EXCL)</code> gives <code>EISDIR</code>; Linux gives <code>EEXIST</code>.</td>
-    <td><code>vfs_open_impl()</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-101</td>
-    <td>What is left of <code>rename()</code>'s error codes after <span class="id">D-60</span>: a missing old path renamed to <code>/</code> gives <code>ENOENT</code> (Linux <code>EBUSY</code>); a missing path to a missing path inside <code>/initrd</code> gives <code>ENOENT</code> (Linux <code>EROFS</code>); and an existing file of <code>/initrd</code> should get <code>EPERM</code> where Linux gives <code>EROFS</code>, as the missing operation is checked before the read-only flag (this last one read only).</td>
-    <td><code>vfs_rename_or_link()</code>, <code>vfs_rename_impl()</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-102</td>
-    <td><code>poll()</code> on a regular file reports it readable or writable by the mode it was opened with; Linux reports both, whatever the mode. The comments in <code>vfs.h</code> on a missing readiness callback do not match the code.</td>
-    <td><code>vfs_read_ready()</code>, <code>vfs_write_ready()</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-103</td>
-    <td><code>fcntl(F_SETFD)</code> stores 16 bits of its argument and <code>F_GETFD</code> returns them all; only <code>FD_CLOEXEC</code> exists.</td>
-    <td><code>sys_fcntl64()</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-121</td>
-    <td><code>run_all_tests -T se -f</code> with the name of a shell command lists tests of other types as &ldquo;having a longer timeout&rdquo;, which is false.</td>
-    <td><code>tests/runners/</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-122</td>
-    <td>The debug panel reads the framebuffer console's details even when the console is on the serial port.</td>
-    <td>the debug panel</td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-125</td>
     <td>A mapping of a FAT file shows, after the end of the file in its last page, what the partition has there; Linux and ramfs show zeroes. The page that is mapped is the ramdisk's own.</td>
     <td><code>fat_mmap()</code></td>
     <td><span class="pill muted">reported</span> as reproduced, on an image modified by hand</td>
     <td>the page cache (<span class="id">P5</span>)</td></tr>
-<tr><td class="id">D-126</td>
-    <td>riscv64 with ramfb: a panic before paging is up shows nothing, the screen stays black.</td>
-    <td><code>kernel/arch/riscv/</code></td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-127</td>
-    <td>In a directory that can be searched but not written, some calls give another error than Linux, while both refuse: <code>rename()</code> with mismatched types, <code>unlink()</code> of a directory and <code>rmdir()</code> of a file give <code>EISDIR</code> or <code>ENOTDIR</code> (Linux <code>EACCES</code>); <code>rmdir("D/.")</code> gives <code>EACCES</code> (Linux <code>EINVAL</code>). For <code>rename()</code> the type check is in the VFS, before ramfs is asked.</td>
-    <td><code>kernel/vfs/vfs.c</code>, ramfs</td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-128</td>
-    <td><code>lseek()</code> on a directory: <code>SEEK_CUR</code> gives <code>EINVAL</code> even with offset 0, and <code>SEEK_SET</code> past the last entry gives <code>EINVAL</code> or, on ramfs, &ldquo;succeeds&rdquo; and returns the old position. Linux accepts both.</td>
-    <td>the seek functions of ramfs, FAT, devfs, sysfs</td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-129</td>
-    <td>A text property of sysfs, just opened, can be sought only to position 0, and its size is 0; on Linux it behaves as a regular file of 4096 bytes.</td>
-    <td><code>modules/sysfs/</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-130</td>
-    <td>The case left by <span class="id">D-78</span>: a reschedule requested by an interrupt that lands inside <code>do_schedule()</code>, before it switches to a worker thread, is served at the next interrupt, and an ordinary runnable task then displaces that worker.</td>
-    <td><code>do_schedule()</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-131</td>
-    <td><code>FATPART_CLUSTER_SIZE=1</code> builds an image that does not boot: <code>mformat -F</code> makes a FAT32 with 64996 clusters, which Tilck takes for a FAT16 because of that count (the cause is inferred).</td>
-    <td><code>fat32_base</code>, the image build</td>
+    <td><code>FATPART_CLUSTER_SIZE=1</code> builds an image that does not boot. Verified: the build passes <code>-F</code> to <code>mformat</code>, which makes a FAT32 of 64992 clusters in a 32&nbsp;MB RAM disk, below the 65525 that the specification asks for; Tilck decides the type by the count, takes it for a FAT16 and cannot find <code>init</code>. Linux, <code>fsck.fat</code> and <code>mtools</code> all take that same image as FAT32 (measured). Two fixes, both tried and both boot: the build drops <code>-F</code> and makes a conforming FAT16; or Tilck's FAT code takes a volume with no 16-bit FAT size as FAT32, as Linux does.</td>
+    <td>the image build, <code>fat_get_type()</code></td>
+    <td><span class="pill muted">reported</span> as measured, by an agent</td>
+    <td>your decision</td></tr>
+<tr><td class="id">D-148</td>
+    <td>On the read-only <code>/initrd</code>, <code>mkdir()</code>, <code>rmdir()</code>, <code>unlink()</code>, <code>symlink()</code> and <code>chmod()</code> fail with EPERM; Linux gives EROFS, after EEXIST for a name that exists and ENOENT for a missing one. The same pattern as <span class="id">D-101</span>, which fixed it for <code>rename()</code>.</td>
+    <td><code>kernel/vfs/vfs.c</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-149</td>
+    <td><code>rename()</code> between a directory that cannot be written and a mount point (<code>D/f</code> and <code>/dev</code>, either way) gives EISDIR, ENOTDIR or EBUSY; Linux gives EACCES. What is left of <span class="id">D-127</span>: the VFS would have to ask the file system about the directory's write permission.</td>
+    <td><code>vfs_rename_impl()</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>the inode's permissions in the VFS (<span class="id">P3</span>)</td></tr>
+<tr><td class="id">D-150</td>
+    <td><code>open(O_CREAT | O_EXCL)</code> of an existing file of mode 0000 gives EACCES; Linux gives EEXIST.</td>
+    <td><code>ramfs_open_existing_checks()</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-151</td>
+    <td><code>execve()</code> of a directory gives EISDIR; Linux gives EACCES.</td>
+    <td><code>kernel/elf.c</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-152</td>
+    <td>Mount points and <code>/dev</code>: <code>rename("/dev/null", "/dev/null")</code> gives EPERM (Linux 0); <code>rmdir()</code> of <code>/dev</code> or <code>/initrd</code> gives EPERM (Linux EBUSY); <code>unlink("/initrd")</code> gives EPERM (Linux EISDIR); <code>rmdir()</code> or <code>unlink()</code> of a missing <code>/dev/x</code> gives EPERM (Linux ENOENT).</td>
+    <td>the VFS, devfs</td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-153</td>
+    <td><code>fork()</code> loses the close-on-exec flag of the descriptors: in the child <code>F_GETFD</code> gives 0 where Linux gives 1. <code>vfs_dup()</code> clears the flags and <code>fork_dup_all_handles()</code> does not put them back.</td>
+    <td><code>kernel/fork.c</code></td>
+    <td><span class="pill muted">reported</span> as seen, in a run</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-154</td>
+    <td><code>run_all_tests -t</code> does not limit the tests that are not manual: with <code>-t 12</code> it lists tests of 36 and 108 seconds.</td>
+    <td><code>tests/runners/run_all_tests</code></td>
     <td><span class="pill muted">reported</span> as seen</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-135</td>
-    <td>An anonymous <code>mmap()</code> with only <code>PROT_READ</code> fails with <code>EINVAL</code>.</td>
-    <td><code>kernel/mm/</code></td>
+<tr><td class="id">D-155</td>
+    <td>On ramfs, a position of a directory saved before an earlier entry is removed leads one entry too far when it is sought later; on Linux's tmpfs the positions stay valid.</td>
+    <td><code>ramfs_dir_seek()</code></td>
+    <td><span class="pill muted">reported</span> as seen</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-156</td>
+    <td><code>select()</code> for reading on the write end of a pipe with no reader left: Linux reports it ready, Tilck does not.</td>
+    <td><code>kernel/pipe.c</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-157</td>
+    <td><code>ramfs_dir_seek()</code> walks the entries of a directory under the inode's lock, while <code>unlink()</code> removes them under the file system's lock: a preemption during the walk could leave a freed entry in use.</td>
+    <td>ramfs</td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>the locking model (<span class="id">P4</span>), or a local fix</td></tr>
+<tr><td class="id">D-158</td>
+    <td><code>sysfs_file_write()</code> on a buffered property asserts that the position is inside the buffer, which a write after a seek past the end would break. Nothing in the tree has a writable buffered property today.</td>
+    <td><code>modules/sysfs/</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-138</td>
-    <td>A process can read a video terminal only if it is its controlling one: after <code>setsid()</code>, a <code>read()</code> on a handle it already had gives <code>EIO</code>. Linux allows it.</td>
+<tr><td class="id">D-159</td>
+    <td><code>lseek()</code> adds the offset to the position, or to the size, with no check: <code>SEEK_CUR</code> with a huge offset overflows a signed number, which a build with the sanitizer stops on. For the files of ramfs and, since <span class="id">D-128</span>, for directories.</td>
+    <td>the seek functions</td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-160</td>
+    <td>32-bit UEFI firmware with more than about 896&nbsp;MB of RAM: a panic at boot, <i>Unable to map regions in the virtual space</i>. By reading, a subtraction underflows for the regions past the linear mapping.</td>
+    <td><code>kernel/uefi.c</code></td>
+    <td><span class="pill muted">reported</span> as seen (900 and 1024&nbsp;MB)</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-161</td>
+    <td>32-bit UEFI firmware with no video card (<code>-vga none</code>): a panic in <code>init_fbdev()</code>.</td>
+    <td><code>modules/fb/</code></td>
+    <td><span class="pill muted">reported</span> as seen</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-162</td>
+    <td>The two types of memory region for the UEFI runtime have the values 3 and 4, the same as multiboot's ACPI reclaimable and NVS types: ACPI regions are given to the firmware as runtime ones.</td>
+    <td>the memory map</td>
+    <td><span class="pill muted">reported</span>, read only, and visible in the memory map</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-163</td>
+    <td>An anonymous <code>mmap()</code> with <code>PROT_NONE</code>, with <code>PROT_WRITE</code> alone or with <code>PROT_EXEC</code> alone fails with EINVAL; Linux maps all three. What is left of <span class="id">D-135</span>.</td>
+    <td><code>sys_mmap_pgoff()</code></td>
+    <td><span class="pill muted">reported</span> as measured</td>
+    <td>partly the address-space map (<span class="id">P10</span>)</td></tr>
+<tr><td class="id">D-164</td>
+    <td>A serial terminal has no job control on <code>read()</code>: a background group reads freely. On a video terminal such a read gets EIO and never the signal <code>SIGTTIN</code>, which is what Linux sends.</td>
     <td><code>kernel/tty/tty_input.c</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
+    <td><span class="pill muted">reported</span> as seen</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-139</td>
-    <td>When the last process that maps the framebuffer dies, the console is put back in text mode on the terminal that the process has at its death, not on the one that it put in graphics mode: after <code>TIOCNOTTY</code> or <code>setsid()</code> the console is not restored. The same mistake as <span class="id">D-137</span>, without its panic.</td>
-    <td><code>fbdev_munmap()</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
+<tr><td class="id">D-165</td>
+    <td><code>TIOCSCTTY</code> does not set the foreground group of the terminal: on Linux a session leader can read right after it.</td>
+    <td><code>kernel/tty/tty_ioctl.c</code></td>
+    <td><span class="pill muted">reported</span>, read only (Linux measured)</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-140</td>
-    <td><code>tty_reset_termios()</code> does not refresh the handlers of the control characters: if the killed process had changed <code>VINTR</code>, Ctrl+C may stay wrong until the next <code>TCSETS</code>.</td>
+<tr><td class="id">D-166</td>
+    <td><code>KDSKBMODE</code> gives EPERM on a terminal that is not the caller's controlling one.</td>
+    <td><code>kernel/tty/tty_ioctl.c</code></td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-167</td>
+    <td><code>KDSETMODE</code> with <code>KD_GRAPHICS</code> twice loses the saved video interface: <code>KD_TEXT</code> no longer brings the console back. The escape sequence <code>ESC c</code> sets the mode to text without restarting the output.</td>
+    <td>the console</td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-168</td>
+    <td>When the raw keyboard mode of a killed program is reset (<span class="id">D-137</span>), its unread scancodes stay in the input buffer.</td>
     <td><code>kernel/tty/</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-141</td>
-    <td><code>run_all_tests</code> without <code>-c</code> never runs the tests that a <code>MOD_*</code> flag enables (<code>fork2</code>, the four <code>dev_*</code> ones, <code>tty_dp_tasks</code>): it matches only a literal <code>true</code> or <code>false</code>. With <code>-c</code>, as CI runs it, they do run.</td>
-    <td><code>tests/runners/run_all_tests</code></td>
+<tr><td class="id">D-169</td>
+    <td><code>TCSETS</code> rebuilds the two tables that depend on the control characters with the preemption enabled: a key can fall in between.</td>
+    <td><code>tty_ioctl_tcsets()</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-142</td>
-    <td><code>run_interactive_test</code> builds a <code>KernelPanicFailure</code> and does not raise it: a kernel panic seen by that runner is not reported as one.</td>
+<tr><td class="id">D-170</td>
+    <td>The panic debugger refuses to start if the process that panics has no terminal.</td>
+    <td>the debug panel</td>
+    <td><span class="pill muted">reported</span>, read only</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-171</td>
+    <td>A panic of the kernel while paging is still off, in the C functions that the entry code calls, shows nothing anywhere, on every architecture. What is left of <span class="id">D-126</span>.</td>
+    <td>the early boot</td>
+    <td><span class="pill muted">reported</span> as seen</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-172</td>
+    <td>A program that makes its own group the foreground one of the first video terminal (<code>tcsetpgrp()</code>) and ends leaves that terminal unusable: the shell there is in the background from then on, its read fails and it exits, again and again. The shell is built without job control, and <code>init</code> sets the foreground group only for the other terminals. Met through the tests of <span class="id">D-138</span>, which now give the terminal back.</td>
+    <td><code>init</code>, the terminal</td>
+    <td><span class="pill muted">reported</span> as seen, in CI and here</td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-173</td>
+    <td><code>run_interactive_test -a</code> runs the tests in the order in which the directory lists them, which is not the same on every machine: CI met the problem above, and the runs made here before the push did not.</td>
     <td><code>tests/runners/run_interactive_test</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-143</td>
-    <td>For a kernel thread the kernel reports the terminal 64, or 1, in the list of the tasks, while <code>dp_abi.h</code> says 0; <code>dp</code> and <code>ps</code> hide it by forcing 0.</td>
-    <td>the debug panel's system call</td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-144</td>
-    <td><code>alloc_and_map_stack_page()</code> does not free the page it allocated when <code>map_page()</code> fails: an <code>execve()</code> that runs out of memory while mapping the stack loses one page.</td>
-    <td><code>kernel/elf.c</code></td>
-    <td><span class="pill muted">reported</span>, checked in the code</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-145</td>
-    <td>The <code>minimal</code> build stops at boot with 3&nbsp;MB of RAM (<code>-m 3</code>): a page fault in the kernel, writing <code>0xf800cff8</code>. It boots with 4&nbsp;MB, while <code>README.md</code> says 3&nbsp;MB. Older than the per-frame work: the same with and without it.</td>
-    <td>boot, memory setup</td>
-    <td><span class="pill muted">reported</span> by the agent, not looked into</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-146</td>
-    <td>The memory that <code>brk()</code> gives to a process is not cleared: <code>brk_syscall_int()</code> maps pages of <code>kmalloc()</code> as they are, so the process can read old data of the kernel or of other processes. On Linux that memory is zero.</td>
-    <td><code>kernel/mm/process_mm.c</code></td>
-    <td><span class="pill muted">reported</span> by the agent (seen with CI's memory poisoning), checked in the code</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-147</td>
-    <td>With 32-bit UEFI firmware, the kernel maps the firmware's runtime regions at their physical addresses and unmaps them, which leaves page tables in the user part of its page directory, with no user bit in their entries. Every process starts from that directory, so a user mapping in one of those 4&nbsp;MB ranges would fault on every access.</td>
-    <td><code>kernel/uefi.c</code>, <code>map_page_int()</code></td>
-    <td><span class="pill muted">reported</span>, read only: not run</td>
+    <td><span class="pill muted">reported</span> as seen</td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -4010,8 +4118,8 @@ defects of phase 0.
 <tr><th>Phase</th><th>Content</th><th>New tests</th><th>Needs</th></tr>
 <tr><td class="id">0</td>
     <td>The open defects that need no structural work. Done on
-        2026-12-23 and 24 for all but the twenty-four that those rounds found
-        (<span class="id">D-99</span> to <span class="id">D-103</span>, <span class="id">D-121</span>, <span class="id">D-122</span>, <span class="id">D-126</span> to <span class="id">D-131</span>, <span class="id">D-135</span>, <span class="id">D-138</span> to <span class="id">D-147</span>).</td>
+        2026-12-23 and 24, in two rounds, for all but the twenty-three that
+        the second round found (<span class="id">D-148</span>, <span class="id">D-150</span> to <span class="id">D-156</span>, <span class="id">D-158</span> to <span class="id">D-162</span>, <span class="id">D-164</span> to <span class="id">D-173</span>) and <span class="id">D-131</span>, which waits for your decision.</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td>&mdash;</td></tr>

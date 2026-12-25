@@ -147,12 +147,12 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    per-mount model, wants the cost of fine-grained locking evaluated, and
    expects a smarter proposal; on one CPU a bounded section with
    preemption off is a correct and cheaper lock for what never sleeps.
-2. The 32 open defects. Twenty-two are local and need no decision (D-99
-   to D-103, D-121, D-122, D-126 to D-131, D-135, D-138 to D-145): small
-   differences from Linux, slips in the test runners, one more reader of
-   a process's terminal (D-139). Eight wait for a proposal (D-1, D-87:
-   P2; D-8, D-41, D-83, D-86: P10; D-33: P11; D-125: P5). Two wait for
-   the owner (D-21, D-48: Q14, to decide with P3 and P4).
+2. The 37 open defects (review, section 8). Twenty-three are local and
+   need no decision (D-148, D-150 to D-156, D-158 to D-162, D-164 to
+   D-173): see item 8. Eleven wait for a proposal (D-1, D-87: P2; D-8,
+   D-41, D-83, D-86, D-149: the inode, P3 and P10; D-157: P4; D-163: P10;
+   D-33: P11; D-125: P5). Three wait for the owner (D-21, D-48: Q14, to
+   decide with P3 and P4; D-131: where to fix it).
 3. P12's first step (Q17) is done, on 2026-12-24: `c8a2df2df` and
    `696387bb5`, the per-frame array in generic code, 8 bytes per frame with
    the count and the kind of owner, and a debug check on who gives a
@@ -180,6 +180,17 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    it does not boot the U-Boot that it builds.
 7. The architecture tiers the owner set on 2026-12-24 are in `ROADMAP.md`:
    aarch64 and x86_64 first, riscv64 and i386 second for now.
+8. The round on the 24 local defects (2026-12-24, at the owner's request):
+   23 fixed, one commit each, `4a952186f`..`b2a839d77`, by four
+   Opus agents and the architect (D-130, in the scheduler). D-131 waits for
+   the owner: the fix can be in the image build (drop `-F`), in Tilck's FAT
+   code (no 16-bit FAT size means FAT32, as Linux), or both; both patches
+   are in the scratchpad of that agent and both boot. The agents met 24
+   more defects, and the first CI run two (D-148 to D-173, in the review):
+   23 are local. By the
+   owner's rule (defects before new architecture) they come before P2;
+   the one a program is most likely to meet is D-153, fork() loses the
+   close-on-exec flag.
 
 ## Known gaps
 
