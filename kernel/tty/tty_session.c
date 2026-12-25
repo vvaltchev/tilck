@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 /*
- * The controlling terminal: how a session gets a terminal.
+ * The controlling terminal: how a session gets a terminal, and how it loses it.
  *
  * What is written down is in two places only: `proc_tty`, in each process, is
  * its controlling terminal, and `fg_pgid`, in the terminal, is the process
@@ -9,16 +9,18 @@
  * anywhere: it's the session of the processes that have it. Nobody asks that
  * often enough to need more than a walk of the tasks.
  *
- * Invariant: all the processes that have a terminal are in one session. That's
- * because only the leader of a session can take a terminal, a child gets the
- * one of its parent, and when another session takes it, everybody loses it. A
- * terminal that nobody has is free.
+ * Invariant: all the processes that have a terminal are in one session, and its
+ * leader is one of them. That's because only the leader of a session can take
+ * a terminal, a child gets the one of its parent, and when the leader gives it
+ * up, exits, or loses it to another session, everybody else loses it too. A
+ * terminal that nobody has is free, and its foreground group is 0.
  */
 
 #include <tilck/common/basic_defs.h>
 
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/signal.h>
 #include <tilck/kernel/errno.h>
 
 #include "tty_int.h"
@@ -48,6 +50,12 @@ static int tty_get_session(struct tty *t)
 
     ASSERT(!is_preemption_enabled());
     iterate_over_tasks(&tty_find_owner, &ctx);
+
+    if (DEBUG_CHECKS && ctx.sid) {
+        /* The leader is there, and it has the terminal too */
+        ASSERT(get_process(ctx.sid) != NULL);
+        ASSERT(get_process(ctx.sid)->proc_tty == t);
+    }
 
     return ctx.sid;
 }
@@ -98,4 +106,46 @@ int tty_take(struct tty *t, bool steal)
     }
     enable_preemption();
     return rc;
+}
+
+/*
+ * The current process gives up its controlling terminal. If it's the leader,
+ * that's the end of the terminal for the whole session, and the group in the
+ * foreground is told so.
+ */
+void tty_give_up(void)
+{
+    struct process *const pi = get_curr_proc();
+    struct tty *const t = pi->proc_tty;
+
+    disable_preemption();
+    {
+        if (pi->sid == pi->pid) {
+            send_signal_to_group(t->fg_pgid, SIGHUP);
+            send_signal_to_group(t->fg_pgid, SIGCONT);
+            tty_release(t);
+        } else {
+            pi->proc_tty = NULL;
+        }
+    }
+    enable_preemption();
+}
+
+/*
+ * The current process is exiting. As above, if it's the leader of a session
+ * with a terminal, but here a stopped group is not continued: if it needs that,
+ * hangup_orphaned_groups() does it.
+ */
+void tty_on_process_exit(void)
+{
+    struct process *const pi = get_curr_proc();
+    struct tty *const t = pi->proc_tty;
+
+    ASSERT(!is_preemption_enabled());
+
+    if (!t || pi->sid != pi->pid)
+        return;
+
+    send_signal_to_group(t->fg_pgid, SIGHUP);
+    tty_release(t);
 }

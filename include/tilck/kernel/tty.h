@@ -20,6 +20,8 @@ void tty_restore_kd_text_mode(struct tty *t);
 struct tty *get_serial_tty(int n);
 void tty_reset_termios(struct tty *t);
 struct tty *get_curr_process_tty(void);
+void tty_on_process_exit(void);
+
 /* Writes kernel text like a program does, starting from `color` */
 void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color);
 

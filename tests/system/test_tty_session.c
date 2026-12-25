@@ -388,3 +388,83 @@ int cmd_tty_steal(int argc, char **argv)
     sess_end();
     return 0;
 }
+
+static const struct sess_end_case {
+
+    const char *name;
+    char cmd;                          /* see sess_run_l(). 'k': kill it */
+    bool l_in_foreground;              /* with J and K in its group */
+    bool stop_j;
+    const char *expected[SESS_PROCS_COUNT];
+
+} sess_end_cases[] = {
+
+    { "TIOCNOTTY",                 'n', false, false, { "", "HC", "HC", "" } },
+    { "TIOCNOTTY, J is stopped",   'n', false, true,  { "", "HC", "HC", "" } },
+    { "TIOCNOTTY, L in the foreground",
+                                   'n', true,  false, { "HC","HC","HC", "" } },
+    { "L exits",                   'x', false, false, { "", "H",  "H",  "" } },
+    { "L is killed",               'k', false, false, { "", "H",  "H",  "" } },
+
+    /* The group is orphaned after that, with a stopped process: see D-191 */
+    { "L exits, J is stopped",     'x', false, true,  { "", "HC", "HC", "" } },
+
+    { "L exits, in the foreground",
+                                   'x', true,  false, { "", "H",  "H",  "" } },
+
+    /* This group was orphaned already, so nobody continues J */
+    { "L exits, in the foreground, J is stopped",
+                                   'x', true,  true,  { "", "",   "H",  "" } },
+};
+
+static void sess_give_up_nothing(void)
+{
+    const int fd = sess_open(SESS_TTY, O_RDWR | O_NOCTTY);
+    sess_check("errno", sess_result(ioctl(fd, TIOCNOTTY)), ENOTTY);
+}
+
+/*
+ * Test what happens when the leader of a session gives up the terminal, or it
+ * exits: the foreground group gets a signal, or two, nobody in the session has
+ * the terminal any more, and it's free.
+ */
+int cmd_tty_leader(int argc, char **argv)
+{
+    static const char *const continued[] = { "", "HC", "", "" };
+
+    if (!sess_have_terminals())
+        return 0;
+
+    sess_run("TIOCNOTTY, not its terminal", &sess_give_up_nothing);
+
+    for (int i = 0; i < ARRAY_SIZE(sess_end_cases); i++) {
+
+        const struct sess_end_case *const c = &sess_end_cases[i];
+
+        printf("%s\n", c->name);
+        sess_begin(c->l_in_foreground);
+
+        if (c->stop_j) {
+            sess_kill(SESS_J, SIGSTOP);
+            usleep(50 * 1000);
+        }
+
+        if (c->cmd == 'k')
+            sess_kill(SESS_L, SIGKILL);
+        else
+            write(sess_cmd_pipe[1], &c->cmd, 1);
+
+        sess_check_signals(c->expected);
+
+        if (c->stop_j && !c->expected[SESS_J][0]) {
+            sess_kill(SESS_J, SIGCONT);
+            sess_check_signals(continued);
+        }
+
+        sess_check_no_terminal(c->cmd == 'n');
+        sess_run("  A new session", &sess_take_free_terminal);
+        sess_end();
+    }
+
+    return 0;
+}

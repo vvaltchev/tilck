@@ -45,6 +45,7 @@ tty_wait_for_foreground(struct tty *t, int sig);
 
 /* tty_session.c */
 int tty_take(struct tty *t, bool steal);
+void tty_give_up(void);
 
 bool
 tty_read_ready_int(struct tty *t, struct devfs_handle *h);

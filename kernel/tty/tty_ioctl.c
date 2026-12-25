@@ -290,14 +290,9 @@ static bool tty_is_curr_proc_ctty(struct tty *t)
 static int tty_ioctl_TIOCNOTTY(struct tty *t)
 {
     if (!tty_is_curr_proc_ctty(t))
-        return -EPERM; /* that's not our controlling terminal */
+        return -ENOTTY;
 
-    /*
-     * TODO: if it's the session leader, send SIGHUP to all the processes in the
-     * foreground process group and make all the processes in the current
-     * session to lose their controlling terminal.
-     */
-    get_curr_proc()->proc_tty = NULL;
+    tty_give_up();
     return 0;
 }
 

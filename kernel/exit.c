@@ -284,6 +284,9 @@ void terminate_process(int exit_code, int term_sig)
 
     if (LIKELY(ti->tid != 1)) {
 
+        /* If it's the leader of a session, the terminal is free after this */
+        tty_on_process_exit();
+
         /* This looks at the children: they must still have us as parent */
         hangup_orphaned_groups();
 
