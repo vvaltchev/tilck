@@ -594,21 +594,26 @@ def generate_coverage_html():
 
     raw_print(f"[coverage] HTML report: {COVERAGE_HTML_DIR}/index.html")
 
-def find_tests_by_name(reg: str):
+def find_tests_by_name(reg: str, test_type: str):
+
+    types = [test_type] if test_type else TEST_TYPES
 
     return [
-        x for tt in TEST_TYPES for x in tests_by_type[tt] if re.match(reg, x[0])
+        x for tt in types for x in tests_by_type[tt] if re.match(reg, x[0])
     ]
 
 def exit_no_tests_matching(reg: str,
                            max_timeout: int,
+                           test_type: str,
                            found: List[Tuple[str, int]]):
 
+    tests = tt_pretty_names[test_type].lower() if test_type else "tests"
+
     if not found:
-        raw_print(f"ERROR: No tests matching the '{reg}' regex.")
+        raw_print(f"ERROR: No {tests} matching the '{reg}' regex.")
     else:
         raw_print(
-            "ERROR: No tests matching "
+            f"ERROR: No {tests} matching "
             f"the '{reg}' regex having timeout <= {max_timeout}"
         )
         raw_print(
@@ -865,7 +870,7 @@ def main():
 
     # Before -c replaces the tests with packs of them, and the filter with '.*'
     reg = args.filter
-    found = find_tests_by_name(reg)
+    found = find_tests_by_name(reg, args.test_type)
 
     if args.compact_run:
         compact_pack_tests(args)
@@ -918,7 +923,7 @@ def main():
         sys.exit(Fail.user_interruption.value)
 
     if get_sum(tests_to_run) == 0:
-        exit_no_tests_matching(reg, args.max_timeout, found)
+        exit_no_tests_matching(reg, args.max_timeout, args.test_type, found)
 
     dump_test_stats()
 
