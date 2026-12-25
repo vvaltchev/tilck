@@ -21,7 +21,11 @@
 
 #define MULTIBOOT_FLAGS      (MULTIBOOT_PAGE_ALIGN |            \
                                         MULTIBOOT_MEMORY_INFO | \
-                                        MULTIBOOT_VIDEO_MODE)
+                                        MULTIBOOT_VIDEO_MODE  | \
+                                        MULTIBOOT_AOUT_KLUDGE)
+
+/* Physical address of a symbol of the kernel */
+#define KSYM_PADDR(sym)      ((sym) - KERNEL_BASE_VA)
 
 #define PAGE_DIR_PADDR ((offset page_size_buf) - KERNEL_BASE_VA)
 #define MAKE_BIG_PAGE(paddr) \
@@ -31,23 +35,31 @@ FUNC(_start):
 
     jmp multiboot_entry
 
-/* Multiboot header */
+/*
+ * Multiboot header
+ *
+ * With the address fields (MULTIBOOT_AOUT_KLUDGE), a loader copies the file to
+ * KERNEL_PADDR as one flat piece, from its first byte, and it does not look at
+ * the ELF headers. The build checks that the file can be loaded that way: see
+ * scripts/build_scripts/flat_image.py.
+ */
 
 .align 4
+.Lmultiboot_header:
     .long   MULTIBOOT_HEADER_MAGIC
     .long   MULTIBOOT_FLAGS
     .long   -(MULTIBOOT_HEADER_MAGIC+MULTIBOOT_FLAGS) /* checksum */
 
-    .long 0
-    .long 0
-    .long 0
-    .long 0
-    .long 0
+    .long KSYM_PADDR(.Lmultiboot_header)
+    .long KERNEL_PADDR                    /* where the file is loaded */
+    .long KSYM_PADDR(kimg_file_end)       /* end of the data in the file */
+    .long KSYM_PADDR(kimg_end)            /* end of the bss */
+    .long KSYM_PADDR(_start)              /* entry point */
 
-    .long 0                       /* mode_type: graphic */
+    .long 0                               /* mode_type: graphic */
     .long PREFERRED_GFX_MODE_W
     .long PREFERRED_GFX_MODE_H
-    .long 32                      /* color depth */
+    .long 32                              /* color depth */
 
 /* End multiboot header */
 

@@ -87,6 +87,9 @@ SECTIONS
         *(.data .data.* .gnu.linkonce.d.*)
      } : rw_segment
 
+    /* Not the start of .bss, which is aligned: the file ends here */
+    kimg_file_end = .;
+
     /*
      * The bss is the last thing in memory: everything before it is in the
      * file, and at the same distances. The build checks that with
@@ -101,7 +104,7 @@ SECTIONS
     kimg_end = .;
 
     /* Completely drop out from the file the following sections */
-    /DISCARD/ : { *(.eh_frame* .dtors .dtors.*) }
+    /DISCARD/ : { *(.eh_frame* .dtors .dtors.* .fini_array .fini_array.*) }
 }
 
 

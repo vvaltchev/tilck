@@ -109,7 +109,7 @@ SECTIONS
     .riscv 0 : { *(.riscv .riscv.* .riscv.attributes) } :NONE
 
     /* Completely drop out from the file the following sections */
-    /DISCARD/ : { *(.eh_frame* .dtors .dtors.*) }
+    /DISCARD/ : { *(.eh_frame* .dtors .dtors.* .fini_array .fini_array.*) }
 }
 
 
