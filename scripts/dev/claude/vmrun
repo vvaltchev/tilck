@@ -22,8 +22,13 @@
 # Prints one line per run and exits with 0 only if every run ended with
 # status 0. The output of the VM is shown for a run that fails (-o: always).
 #
-# i386 only: riscv64 boots through U-Boot and QEMU's -kernel refuses the
-# x86_64 image. There, use the test runner (tests/runners/single_test_run).
+# The architecture is the one of the build directory: i386 or riscv64. On x86_64
+# the kernel starts, but the port does not print anything yet: a run there ends
+# with a timeout.
+#
+# This boots with QEMU's -kernel, and so do the test runners by default. For a
+# run through the bootloader: st/run_all_tests or st/single_test_run, with the
+# option --boot loader.
 #
 # Dev-only: never called from the build system.
 
@@ -42,6 +47,8 @@ MAIN_DIR = os.path.realpath(
 KERNEL_OPTS = '-sercon -noacpi -pr'
 INIT_PATH   = '/initrd/bin/init'
 DEVSHELL    = '/initrd/usr/bin/devshell'
+
+X86_ARCHS   = ['i386', 'x86_64']
 
 HELLO_MSG   = 'Hello from Tilck'
 PANIC_MSG   = 'KERNEL PANIC'
@@ -111,16 +118,18 @@ def kill_group(proc):
 
 
 # One run: returns (the VM's output as text, the seconds it took)
-def run_vm(args, script, cmdline, port):
+def run_vm(args, arch, script, cmdline, port):
 
-    qemu_args = [
-        'bash', script,
-        '-nographic', '-no-reboot',
-        '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
-    ]
+    qemu_args = ['bash', script, '-nographic', '-no-reboot']
 
-    if not args.no_kvm and os.access('/dev/kvm', os.R_OK | os.W_OK):
-        qemu_args += ['-enable-kvm', '-cpu', 'host']
+    if arch in X86_ARCHS:
+
+        # The device that the kernel uses to turn off the VM: on riscv64 it asks
+        # the firmware instead.
+        qemu_args += ['-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04']
+
+        if not args.no_kvm and os.access('/dev/kvm', os.R_OK | os.W_OK):
+            qemu_args += ['-enable-kvm', '-cpu', 'host']
 
     qemu_args += ['-append', cmdline]
     env = dict(os.environ, GDB_PORT=str(port))
@@ -191,8 +200,8 @@ def parse_args():
 
     parser = argparse.ArgumentParser(
         prog='vmrun',
-        description='Run one command in a fresh Tilck VM (i386), given on '
-                    "the kernel's command line."
+        description='Run one command in a fresh Tilck VM, given on the '
+                    "kernel's command line."
     )
 
     parser.add_argument('-b', '--build-dir',
@@ -233,11 +242,7 @@ def main():
     script = os.path.join(build_dir, 'run_direct_qemu')
     arch = cmake_var(build_dir, 'ARCH')
 
-    if arch and arch != 'i386':
-        fatal(f"'{build_dir}' is a build for {arch}: only i386 boots with "
-              "-kernel and -append. Use the test runner there.")
-
-    if not os.path.isfile(script):
+    if not arch or not os.path.isfile(script):
         fatal(f"no run_direct_qemu in '{build_dir}': is it a build "
               "directory, and built?")
 
@@ -247,7 +252,7 @@ def main():
 
     for i in range(1, args.count + 1):
 
-        text, elapsed = run_vm(args, script, cmdline, port)
+        text, elapsed = run_vm(args, arch, script, cmdline, port)
         outcome, ok = outcome_of(text)
         print(f"[{i}/{args.count}] {outcome} ({elapsed:.2f} s)")
 
