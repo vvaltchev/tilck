@@ -42,14 +42,9 @@ fi
 
 if [ -n "@IMAGE_FIT@" ]; then
 
-    force_fat32=""
     spc="@FATPART_CLUSTER_SIZE@"
 
-    if [[ "$spc" == "1" ]]; then
-        force_fat32="-F"
-    fi
-
-    $mformat -i $dest -d 1 $force_fat32 -c $spc -T @INITRD_SZ_SEC@ ::
+    $mformat -i $dest -d 1 -c $spc -T @INITRD_SZ_SEC@ ::
     $mlabel -i $dest ::TILCK
     $mcopy -i @CMAKE_BINARY_DIR@/fatpart @IMAGE_FIT@ ::/
 

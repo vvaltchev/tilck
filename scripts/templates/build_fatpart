@@ -79,17 +79,10 @@ function create_fatpart {
 function format_fatpart {
     # mformat options
     # -d <N> ; num of FAT copies
-    # -F     ; force FAT32 to be used
     # -c <N> ; sectors per cluster
     # -T <N> ; total sectors
 
-    local force_fat32=""
-
-    if [[ "$spc" == "1" ]]; then
-        force_fat32="-F"
-    fi
-
-    $mformat -i $dest -d 1 $force_fat32 -c $spc -T @INITRD_SZ_SEC@ ::
+    $mformat -i $dest -d 1 -c $spc -T @INITRD_SZ_SEC@ ::
     $mlabel -i $dest ::TILCK
 }
 
