@@ -1249,19 +1249,24 @@ void init_hi_vmem_heap(void)
 
 void *failsafe_map_framebuffer(ulong paddr, ulong size)
 {
+    /* The framebuffer can start anywhere in its first big page */
+    const ulong offset = paddr & (L1_PAGE_SIZE - 1);
     ulong vaddr;
     u32 big_pages_to_use;
 
     /*
      * Paging has not been initialized yet: probably we're in panic.
-     * At this point, the kernel still uses page_size_buf as pdir, with only
-     * the first 4 MB of the physical mapped at BASE_VA.
+     * At this point, the kernel can still use page_size_buf as pdir, with only
+     * the first 8 MB of the physical mapped at BASE_VA, or already its own one:
+     * see linear_map_mem_region(). Just use the current one.
      */
 
     vaddr = FAILSAFE_FB_VADDR;
-    __kernel_pdir = PA_TO_LIN_VA(KERNEL_VA_TO_PA(page_size_buf));
+    __kernel_pdir = get_curr_pdir();
 
-    big_pages_to_use = pow2_round_up_at(size, L1_PAGE_SIZE) / L1_PAGE_SIZE;
+    paddr -= offset;
+    size = pow2_round_up_at(size + offset, L1_PAGE_SIZE);
+    big_pages_to_use = size / L1_PAGE_SIZE;
 
     for (u32 i = 0; i < big_pages_to_use; i++) {
 
@@ -1271,7 +1276,7 @@ void *failsafe_map_framebuffer(ulong paddr, ulong size)
                          _PAGE_BASE | _PAGE_WRITE | _PAGE_GLOBAL);
     }
 
-    return (void *)vaddr;
+    return (void *)vaddr + offset;
 }
 
 int

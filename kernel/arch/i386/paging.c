@@ -1269,12 +1269,13 @@ void *failsafe_map_framebuffer(ulong paddr, ulong size)
 {
     /*
      * Paging has not been initialized yet: probably we're in panic.
-     * At this point, the kernel still uses page_size_buf as pdir, with only
-     * the first 4 MB of the physical mapped at BASE_VA.
+     * At this point, the kernel can still use page_size_buf as pdir, with only
+     * the first 4 MB of the physical mapped at BASE_VA, or already its own one:
+     * see linear_map_mem_region(). Just use the current one.
      */
 
     ulong vaddr = FAILSAFE_FB_VADDR;
-    __kernel_pdir = PA_TO_LIN_VA(KERNEL_VA_TO_PA(page_size_buf));
+    __kernel_pdir = get_curr_pdir();
 
     const u32 big_pages_to_use = pow2_round_up_at(size, 4 * MB) / (4 * MB);
 
