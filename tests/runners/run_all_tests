@@ -427,11 +427,11 @@ def does_test_match_criteria(x: Tuple[str, int],
     timeout: int = x[1]
     is_runall = name in ['runall', 'runall_manual']
     is_manual = timeout == MANUAL_TEST_TIMEOUT
-    timeout_check = timeout <= max_timeout
-    manual_check = not is_manual or allow_manual
-    matches_filter = re.match(reg, name) and (timeout_check or manual_check)
 
-    return is_runall or (matches_filter and manual_check)
+    # A manual test has no timeout: only `allow_manual` decides about it
+    is_allowed = allow_manual if is_manual else timeout <= max_timeout
+
+    return is_runall or (is_allowed and re.match(reg, name))
 
 def list_tests(reg: str, max_timeout: int, test_type: str):
 
@@ -615,7 +615,6 @@ def find_tests_by_name(reg: str, test_type: str):
     ]
 
 def exit_no_tests_matching(reg: str,
-                           max_timeout: int,
                            test_type: str,
                            found: List[Tuple[str, int]]):
 
@@ -625,11 +624,8 @@ def exit_no_tests_matching(reg: str,
         raw_print(f"ERROR: No {tests} matching the '{reg}' regex.")
     else:
         raw_print(
-            f"ERROR: No {tests} matching "
-            f"the '{reg}' regex having timeout <= {max_timeout}"
-        )
-        raw_print(
-            f"Tests matching the regex with timeout > {max_timeout}:"
+            f"ERROR: None of the {tests} matching the '{reg}' regex "
+            "can run with these options (see -t and -a):"
         )
         for x in found:
             if x[1] != MANUAL_TEST_TIMEOUT:
@@ -694,8 +690,8 @@ def parse_args():
         "-c", "--compact-run",
         action="store_true",
         help="Run all the tests of each type in a single VM boot. "
-              "Combine with -f to limit the single boot to the "
-              "filter-matched tests (capped at "
+              "Combine with -f or -t to limit the single boot to the "
+              "tests that they match (capped at "
               f"{COMPACT_FILTER_MAX} matches per type).",
     )
 
@@ -735,9 +731,10 @@ def parse_args():
     parser.add_argument(
         "-t", "--max-timeout",
         type=arg_type_timeout,
-        default=TIMEOUTS['med'],
-        help="Run only tests having timeout <= MAX_TIMEOUT "
-              f"(default: {TIMEOUTS['med']})"
+        default="any",
+        help="Run only tests having timeout <= MAX_TIMEOUT: a number of "
+              "seconds, or one of the labels listed by -j (default: any). "
+              "It does not apply to the manual tests, which have no timeout."
     )
 
     parser.add_argument(
@@ -771,11 +768,11 @@ def compact_pack_tests(args):
 
     """
     In -c (compact-run) mode, override tests_by_type so that each test
-    type runs as a *single* VM boot. Without -f, that single boot just
-    invokes the kernel-side runall path -- the historical behavior.
+    type runs as a *single* VM boot. Without -f and -t, that single boot
+    just invokes the kernel-side runall path -- the historical behavior.
 
-    With -f, the inner runners would otherwise ignore the filter (they
-    have no per-test loop of their own), so we resolve the regex here
+    With -f or -t, the inner runners would otherwise ignore them (they
+    have no per-test loop of their own), so we choose the tests here
     and hand the inner runner a packed list of test names instead. The
     shellcmd inner runner becomes `runall N1,N2,...` (cmd_runall picks
     only the listed names) and the selftest inner runner becomes
@@ -788,11 +785,12 @@ def compact_pack_tests(args):
     Capped at COMPACT_FILTER_MAX matches per type to keep the command
     typed in the VM well inside the longest line that its shell takes
     (1 KB); if you actually need to blast through more than that, drop
-    -f and run the full compact pass instead. The unit runner is exempt
-    from the cap (a single host process handles any number of names).
+    -f and -t and run the full compact pass instead. The unit runner is
+    exempt from the cap (a single host process handles any number of names).
     """
 
-    has_filter = args.filter != '.*'
+    has_filter = (args.filter != '.*' or
+                  args.max_timeout != MANUAL_TEST_TIMEOUT)
 
     if not has_filter:
 
@@ -822,16 +820,11 @@ def compact_pack_tests(args):
 
         for x in tests_by_type[tt]:
 
-            name, timeout = x[0], x[1]
-            is_manual = timeout == MANUAL_TEST_TIMEOUT
-
-            if not re.match(reg, name):
-                continue
-
-            if is_manual and not args.allow_manual:
-                continue
-
-            matches.append(x)
+            if does_test_match_criteria(x,
+                                        reg,
+                                        args.max_timeout,
+                                        args.allow_manual):
+                matches.append(x)
 
         if not matches:
             tests_by_type[tt] = []
@@ -851,9 +844,9 @@ def compact_pack_tests(args):
         # does not apply to it.
         if tt != 'unit' and len(matches) > COMPACT_FILTER_MAX:
             raw_print(
-                f"ERROR: -f '{reg}' matched {len(matches)} {tt} tests; max in "
+                f"ERROR: -f and -t matched {len(matches)} {tt} tests; max in "
                 f"compact mode is {COMPACT_FILTER_MAX}. Refusing "
-                "to run -- narrow the filter or drop -c."
+                "to run -- narrow the filter, or drop -c or -t."
             )
             sys.exit(Fail.no_tests_matching.value)
 
@@ -870,9 +863,10 @@ def compact_pack_tests(args):
         tests_by_type[tt] = [ [packed_name, packed_timeout] ]
 
     # After packing, the entries in tests_by_type[*] are synthetic and
-    # won't match the original regex; bypass the per-test filter check
-    # downstream.
+    # won't match the original regex, nor the timeout; bypass the per-test
+    # filter checks downstream.
     args.filter = '.*'
+    args.max_timeout = MANUAL_TEST_TIMEOUT
 
 def main():
 
@@ -884,9 +878,6 @@ def main():
     reg = args.filter
     found = find_tests_by_name(reg, args.test_type)
 
-    if args.compact_run:
-        compact_pack_tests(args)
-
     if args.list_timeouts:
         list_timeouts()
         sys.exit(0)
@@ -897,6 +888,9 @@ def main():
 
     if args.max_timeout == 0:
         args.max_timeout = MANUAL_TEST_TIMEOUT
+
+    if args.compact_run:
+        compact_pack_tests(args)
 
     if args.list_tests:
         list_tests(args.filter, args.max_timeout, args.test_type)
@@ -935,7 +929,7 @@ def main():
         sys.exit(Fail.user_interruption.value)
 
     if get_sum(tests_to_run) == 0:
-        exit_no_tests_matching(reg, args.max_timeout, args.test_type, found)
+        exit_no_tests_matching(reg, args.test_type, found)
 
     dump_test_stats()
 

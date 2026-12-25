@@ -341,12 +341,12 @@ because it displays the output of a test run only in case of a failure: it is
 *higher-level* tool, designed to run *many* tests. To run the interactive tests
 with it, just execute:
 
-    ./st/run_all_tests -T interactive -t any
+    ./st/run_all_tests -T interactive
 
 Notes:
 
-   1. It is necessary to use the `-t` option because the timeout length of
-      interactive tests is higher than the default timeout used by the runner.
+   1. With the `-t` option, the runner leaves out the tests that have a longer
+      timeout than the given one: the interactive ones have a `medlong` one.
 
    2. In case of a **configuration incompatible** with interactive tests, the
       runner will just say that there aren't any tests matching the criteria.
@@ -357,8 +357,7 @@ Notes:
 
    3. To run the interactive tests along with all the other tests as well, just
       drop the `-T interactive` option. Keep in mind that doing so will also run
-      the `long` shellcmd tests. Set a timeout different than `any` to avoid that.
-      Checking the list of all tests with `-L` and the timeout labels with `-j`
-      will help.
+      the `long` shellcmd tests. Use `-t medlong` to avoid that. Checking the
+      list of all tests with `-L` and the timeout labels with `-j` will help.
 
 [ImageMagick]: https://imagemagick.org/
