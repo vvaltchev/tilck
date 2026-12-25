@@ -233,6 +233,36 @@ offt vfs_seek(fs_handle h, offt off, int whence)
     return hb->fops->seek(h, off, whence);
 }
 
+/*
+ * The position where a seek on a directory goes, or -EINVAL: the file systems
+ * call it in their seek funcs, and then move there on their own.
+ *
+ * As on Linux, any position from 0 on is a good one: past the last entry,
+ * getdents() just finds nothing. SEEK_END is refused, as by Linux's tmpfs: the
+ * positions are not offsets in something with a size, but opaque values.
+ */
+offt vfs_get_new_dir_pos(fs_handle h, offt off, int whence)
+{
+    struct fs_handle_base *hb = h;
+    offt pos;
+
+    switch (whence) {
+
+        case SEEK_SET:
+            pos = off;
+            break;
+
+        case SEEK_CUR:
+            pos = hb->dir_pos + off;
+            break;
+
+        default:
+            return -EINVAL;
+    }
+
+    return pos >= 0 ? pos : -EINVAL;
+}
+
 int vfs_ioctl(fs_handle h, ulong request, void *argp)
 {
     struct fs_handle_base *hb = (struct fs_handle_base *) h;

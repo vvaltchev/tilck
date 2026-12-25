@@ -442,6 +442,184 @@ int cmd_fs6(int argc, char **argv)
     return 0;
 }
 
+#define DIRSEEK1_DIR "/tmp/dirseek1"
+
+/*
+ * One getdents64() with a buffer of `size` bytes: returns how many entries it
+ * gave, and sets in `seen` the bit N for each one named "test_N".
+ */
+static int dirseek1_read(int fd, size_t size, u32 *seen)
+{
+    static char buf[32 * KB];
+    struct linux_dirent64 *de;
+    int rc, count = 0;
+
+    DEVSHELL_CMD_ASSERT(size <= sizeof(buf));
+    rc = getdents64(fd, (void *)buf, size);
+    DEVSHELL_CMD_ASSERT(rc >= 0);
+
+    for (int off = 0; off < rc; off += de->d_reclen) {
+
+        de = (void *)(buf + off);
+        count++;
+
+        if (!strncmp(de->d_name, "test_", 5))
+            *seen |= 1u << atoi(de->d_name + 5);
+    }
+
+    return count;
+}
+
+/* The same for all the entries from the position of `fd` to the end */
+static int dirseek1_read_all(int fd, u32 *seen)
+{
+    int rc, count = 0;
+
+    while ((rc = dirseek1_read(fd, 32 * KB, seen)))
+        count += rc;
+
+    return count;
+}
+
+/* Returns 1 if the result, where -1 stands for -errno, is not `exp` */
+static int dirseek1_seek(int fd, off_t off, int whence, off_t exp)
+{
+    const char *const name = whence == SEEK_SET ? "SEEK_SET" : "SEEK_CUR";
+    off_t res = lseek(fd, off, whence);
+
+    if (res < 0)
+        res = -errno;
+
+    if (res == exp)
+        return 0;
+
+    printf("    lseek(%lld, %s): %lld, expected: %lld\n",
+           (long long)off, name, (long long)res, (long long)exp);
+    return 1;
+}
+
+static int dirseek1_check_count(const char *what, int count, int exp)
+{
+    if (count == exp)
+        return 0;
+
+    printf("    entries %s: %d, expected: %d\n", what, count, exp);
+    return 1;
+}
+
+static int dirseek1_check_dir(const char *path)
+{
+    const off_t far = 0x7fffffff;
+    int fd, tot, first, rest, wrong = 0;
+    off_t pos;
+    u32 seen = 0;
+
+    printf("Directory %s\n", path);
+    fd = open(path, O_RDONLY | O_DIRECTORY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    wrong += dirseek1_seek(fd, 0, SEEK_CUR, 0);
+    wrong += dirseek1_seek(fd, 1, SEEK_CUR, 1);
+    wrong += dirseek1_seek(fd, -1, SEEK_CUR, 0);
+    wrong += dirseek1_seek(fd, -1, SEEK_CUR, -EINVAL);
+    wrong += dirseek1_seek(fd, -1, SEEK_SET, -EINVAL);
+
+    tot = dirseek1_read_all(fd, &seen);
+    DEVSHELL_CMD_ASSERT(tot > 2);
+
+    /* After the first entries: the position there is an opaque value */
+    wrong += dirseek1_seek(fd, 0, SEEK_SET, 0);
+    first = dirseek1_read(fd, 64, &seen);
+    DEVSHELL_CMD_ASSERT(first > 0 && first < tot);
+
+    pos = lseek(fd, 0, SEEK_CUR);
+    rest = dirseek1_read_all(fd, &seen);
+    wrong += dirseek1_check_count("after SEEK_CUR", first + rest, tot);
+
+    wrong += dirseek1_seek(fd, pos, SEEK_SET, pos);
+    rest = dirseek1_read_all(fd, &seen);
+    wrong += dirseek1_check_count("after SEEK_SET", first + rest, tot);
+
+    /* Past the last entry, and back */
+    wrong += dirseek1_seek(fd, far, SEEK_SET, far);
+    wrong += dirseek1_seek(fd, 0, SEEK_CUR, far);
+    rest = dirseek1_read_all(fd, &seen);
+    wrong += dirseek1_check_count("past the end", rest, 0);
+
+    wrong += dirseek1_seek(fd, 0, SEEK_SET, 0);
+    rest = dirseek1_read_all(fd, &seen);
+    wrong += dirseek1_check_count("from the start", rest, tot);
+
+    close(fd);
+    return wrong;
+}
+
+/*
+ * SEEK_CUR with an offset of 0 does not move, also after the removal of an
+ * entry already read: the next read() gives all the others, each one once.
+ */
+static int dirseek1_check_removed_entry(int n_files)
+{
+    const u32 all = (1u << n_files) - 1;
+    u32 before = 0, after = 0;
+    int fd, removed = 0;
+
+    fd = open(DIRSEEK1_DIR, O_RDONLY | O_DIRECTORY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    dirseek1_read(fd, 192, &before);
+    DEVSHELL_CMD_ASSERT(before && before != all);
+
+    while (!(before & (1u << removed)))
+        removed++;
+
+    remove_test_file_expecting_success(DIRSEEK1_DIR, removed);
+    DEVSHELL_CMD_ASSERT(lseek(fd, 0, SEEK_CUR) != 0);
+    dirseek1_read_all(fd, &after);
+    close(fd);
+
+    create_test_file(DIRSEEK1_DIR, removed);
+    printf("Entry %d removed: read %#x before, %#x after, expected: %#x\n",
+           removed, before, after, all & ~before);
+
+    return after != (all & ~before);
+}
+
+/*
+ * lseek() on a directory: SEEK_CUR works as on a file, and a position past the
+ * last entry is a good one, where there is nothing to read. As on Linux.
+ */
+int cmd_dirseek1(int argc, char **argv)
+{
+    const int n_files = 16;
+    int rc, wrong = 0;
+
+    rc = mkdir(DIRSEEK1_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < n_files; i++)
+        create_test_file(DIRSEEK1_DIR, i);
+
+    wrong += dirseek1_check_dir(DIRSEEK1_DIR);
+    wrong += dirseek1_check_removed_entry(n_files);
+    wrong += dirseek1_check_dir("/dev");
+
+    if (running_on_tilck()) {
+        wrong += dirseek1_check_dir("/syst/kernel");
+        wrong += dirseek1_check_dir("/initrd");
+        wrong += dirseek1_check_dir("/initrd/bin");
+    } else {
+        wrong += dirseek1_check_dir("/sys/kernel");
+    }
+
+    for (int i = 0; i < n_files; i++)
+        remove_test_file_expecting_success(DIRSEEK1_DIR, i);
+
+    rc = rmdir(DIRSEEK1_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}
+
 /*
  * Write a single byte at an offset not aligned to the page size, inside a
  * hole: the rest of the page has to read back as zeros.

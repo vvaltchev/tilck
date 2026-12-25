@@ -24,30 +24,27 @@ sysfs_dir_ioctl(fs_handle h, ulong request, void *arg)
 }
 
 static offt
-sysfs_dir_seek(fs_handle h, offt target_off, int whence)
+sysfs_dir_seek(fs_handle h, offt off, int whence)
 {
+    const offt new_pos = vfs_get_new_dir_pos(h, off, whence);
     struct sysfs_handle *sh = h;
     struct sysfs_entry *pos;
-    offt off = 0;
+    offt n = 0;
 
-    if (target_off < 0 || whence != SEEK_SET)
-        return -EINVAL;
+    if (new_pos < 0)
+        return new_pos;
 
     list_for_each_ro(pos, &sh->inode->dir.entries_list, lnode) {
 
-        if (off == target_off)
+        if (n == new_pos)
             break;
 
-        off++;
+        n++;
     }
 
-    if (off == target_off) {
-        sh->dir.dpos = pos;
-        sh->dir_pos = off;
-        return sh->dir_pos;
-    }
-
-    return -EINVAL;
+    sh->dir.dpos = pos; /* the end of the list, if there is no such entry */
+    sh->dir_pos = new_pos;
+    return new_pos;
 }
 
 static const struct file_ops static_ops_dir_sysfs =

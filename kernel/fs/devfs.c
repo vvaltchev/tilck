@@ -164,31 +164,28 @@ devfs_dir_write(fs_handle h, struct io_cursor *c, offt *pos)
 }
 
 static offt
-devfs_dir_seek(fs_handle h, offt target_off, int whence)
+devfs_dir_seek(fs_handle h, offt off, int whence)
 {
+    const offt new_pos = vfs_get_new_dir_pos(h, off, whence);
     struct devfs_file *pos;
     struct devfs_handle *dh = h;
     struct devfs_data *d = dh->fs->device_data;
-    offt off = 0;
+    offt n = 0;
 
-    if (target_off < 0 || whence != SEEK_SET)
-        return -EINVAL;
+    if (new_pos < 0)
+        return new_pos;
 
     list_for_each_ro(pos, &d->root_dir.files_list, dir_node) {
 
-        if (off == target_off)
+        if (n == new_pos)
             break;
 
-        off++;
+        n++;
     }
 
-    if (off == target_off) {
-        dh->dpos = pos;
-        dh->dir_pos = off;
-        return dh->dir_pos;
-    }
-
-    return -EINVAL;
+    dh->dpos = pos; /* the end of the list, if there is no such entry */
+    dh->dir_pos = new_pos;
+    return new_pos;
 }
 
 static int

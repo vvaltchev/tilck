@@ -174,53 +174,16 @@ fat_seek_forward(fs_handle handle, offt dist)
     return (offt)h->h_fpos;
 }
 
-struct fat_count_dirents_ctx {
-    offt count;
-};
-
-static int
-fat_count_dirents_cb(struct fat_hdr *hdr,
-                     enum fat_type ft,
-                     struct fat_entry *entry,
-                     const char *long_name,
-                     void *arg)
+static offt
+fat_seek_dir(struct fatfs_handle *fh, offt off, int whence)
 {
-    struct fat_count_dirents_ctx *ctx = arg;
-    ctx->count++;
-    return 0;
-}
+    const offt new_pos = vfs_get_new_dir_pos(fh, off, whence);
 
-/*
- * Count the number of entries in a given FAT directory.
- * TODO: implement fat_count_dirents() in a more efficient way.
- */
-STATIC offt fat_count_dirents(struct fat_fs_device_data *d, struct fat_entry *e)
-{
-    int rc;
-    struct fat_count_dirents_ctx ctx = { .count = 0 };
-    struct fat_walk_static_params walk_params = {
-        .ctx = NULL,      /* no need for long name ctx */
-        .h = d->hdr,
-        .ft = d->type,
-        .cb = &fat_count_dirents_cb,
-        .arg = &ctx,
-    };
+    if (new_pos < 0)
+        return new_pos;
 
-    ASSERT(e->directory);
-    rc = fat_fs_walk_generic(d, &walk_params, e);
-    return rc ? rc : ctx.count;
-}
-
-static offt fat_seek_dir(struct fatfs_handle *fh, offt off)
-{
-    if (off < 0)
-        return -EINVAL;
-
-    if (off > fat_count_dirents(fh->fs->device_data, fh->e))
-        return -EINVAL;
-
-    fh->dir_pos = off;
-    return fh->dir_pos;
+    fh->dir_pos = new_pos; /* the VFS skips the entries before it */
+    return new_pos;
 }
 
 STATIC offt
@@ -228,13 +191,8 @@ fat_seek(fs_handle handle, offt off, int whence)
 {
     struct fatfs_handle *fh = handle;
 
-    if (fh->e->directory) {
-
-        if (whence != SEEK_SET)
-            return -EINVAL;
-
-        return fat_seek_dir(fh, off);
-    }
+    if (fh->e->directory)
+        return fat_seek_dir(fh, off, whence);
 
     const offt curr_pos = fh->h_fpos;
 

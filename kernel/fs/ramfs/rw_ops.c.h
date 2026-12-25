@@ -7,24 +7,32 @@ static int ramfs_ioctl(fs_handle h, ulong cmd, void *argp)
     return -EINVAL;
 }
 
-static offt ramfs_dir_seek(struct ramfs_handle *rh, offt target_off)
+static offt
+ramfs_dir_seek(struct ramfs_handle *rh, offt off, int whence)
 {
+    const offt new_pos = vfs_get_new_dir_pos(rh, off, whence);
     struct ramfs_inode *i = rh->inode;
     struct ramfs_entry *dpos;
-    offt off = 0;
+    offt n = 0;
+
+    /*
+     * Do not look for the entry when already there: if some of the entries
+     * before it have been removed, it is not the one number `dir_pos` anymore.
+     */
+    if (new_pos < 0 || new_pos == rh->dir_pos)
+        return new_pos;
 
     list_for_each_ro(dpos, &i->entries_list, lnode) {
 
-        if (off == target_off) {
-            rh->dir_pos = off;
-            rh->dpos = dpos;
+        if (n == new_pos)
             break;
-        }
 
-        off++;
+        n++;
     }
 
-    return rh->dir_pos;
+    rh->dpos = dpos; /* the end of the list, if there is no such entry */
+    rh->dir_pos = new_pos;
+    return new_pos;
 }
 
 static offt
@@ -33,20 +41,8 @@ ramfs_seek_nolock(struct ramfs_handle *rh, offt off, int whence)
     struct ramfs_inode *i = rh->inode;
     offt new_pos;
 
-    if (i->type == VFS_DIR) {
-
-        if (whence != SEEK_SET || off < 0) {
-            /*
-             * Dirents offsets are NOT regular offsets having an actual scalar
-             * value. They have to be treated as *opaque* values. Therefore, it
-             * does not make ANY sense to accept values of `whence` other than
-             * just SEEK_SET.
-             */
-            return -EINVAL;
-        }
-
-        return ramfs_dir_seek(rh, off);
-    }
+    if (i->type == VFS_DIR)
+        return ramfs_dir_seek(rh, off, whence);
 
     switch (whence) {
 

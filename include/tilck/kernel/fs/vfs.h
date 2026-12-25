@@ -243,6 +243,9 @@ int vfs_fsync(fs_handle h);
 int vfs_fdatasync(fs_handle h);
 offt vfs_seek(fs_handle h, offt off, int whence);
 
+/* For the seek funcs of the file systems: see the comment in vfs.c */
+offt vfs_get_new_dir_pos(fs_handle h, offt off, int whence);
+
 int vfs_read_ready(fs_handle h);
 int vfs_write_ready(fs_handle h);
 int vfs_except_ready(fs_handle h);
