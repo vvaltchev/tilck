@@ -28,7 +28,7 @@
 static void
 dbg_write_raw_int(const char *buf, int len)
 {
-    struct tty *t = get_curr_process_tty();
+    struct tty *t = get_curr_tty();
     struct io_cursor c;
 
     io_cursor_kernel(&c, (void *)buf, (size_t)len);
@@ -350,6 +350,12 @@ static int cmd_help(int argc, char **argv)
     return 0;
 }
 
+/*
+ * The debugger runs on the current tty: it's the one on the screen, it gets the
+ * input of the keyboard, and panic() has prepared it: tty_setup_for_panic().
+ * The tty of the process that panicked does not matter: it can be another one,
+ * or the process can have none, like after setsid().
+ */
 int
 dp_mini_debugger_tool(void)
 {
@@ -358,10 +364,10 @@ dp_mini_debugger_tool(void)
     char *args[8];
     ssize_t rc;
     int last_arg, n_args;
-    struct tty *t = get_curr_process_tty();
+    struct tty *t = get_curr_tty();
 
     if (!t) {
-        printk("ERROR: the current process has no attached TTY\n");
+        printk("ERROR: no TTY for the debugger\n");
         return -1;
     }
 
@@ -372,7 +378,7 @@ dp_mini_debugger_tool(void)
     enable_preemption();
 
     if (!h) {
-        printk("ERROR: cannot open process's TTY\n");
+        printk("ERROR: cannot open the current TTY\n");
         return -1;
     }
 
