@@ -772,7 +772,9 @@ Free entries in the symbol table:
 
 ### A consequence to know
 
-The default of `run_all_tests` is used also by the toolchain workflows
-(`ci-tc-*.yml`, through `ci_run_all_tests_wrapper`) and by the system tests of
-the package manager (`build_toolchain --system-tests`). They boot with
-`-kernel` now, so on riscv64 they do not run the U-Boot they have just built.
+The default of `run_all_tests` was used also by the toolchain workflows
+(`ci-tc-*.yml`, through `ci_run_all_tests_wrapper`), so on riscv64 they would
+not have run the U-Boot they have just built. The owner decided on 2026-12-24:
+they pass `--boot loader`. The system tests of the package manager
+(`build_toolchain --system-tests`) still take the default and boot with
+`-kernel`.

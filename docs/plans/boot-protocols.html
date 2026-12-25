@@ -206,9 +206,10 @@ kernel's first line at 112&nbsp;ms.</li>
 board, whose entry address changed with the image's layout and which cannot
 be run here; macOS and FreeBSD hosts; riscv64 built with GCC&nbsp;12.4,
 which CI uses.</li>
-<li><b>To know:</b> the toolchain workflows and the package manager's system
-tests take the runners' new default, so on riscv64 they no longer boot the
-U-Boot that they have just built.</li>
+<li><b>To know:</b> the toolchain workflows build the bootloaders, so they
+run the tests with <code>--boot loader</code> (your decision of 2026-12-24).
+The package manager's own system tests still take the runners' default, so
+on riscv64 they do not boot the U-Boot that they have just built.</li>
 <li>The plan's last section,
 <a href="direct-boot.md"><code>direct-boot.md</code></a> section 13, has
 where the code differs from the plan and all the numbers.</li>

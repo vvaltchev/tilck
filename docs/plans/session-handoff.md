@@ -173,10 +173,11 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
    `boot-protocols.html` is the picture for the owner. Waiting for the
    owner: the default test mode passes `-noacpi` (the old runner's line);
    the licheerv-nano board's entry constant changed without a run on the
-   board; and the toolchain workflows (`ci-tc-*`) and `build_toolchain
-   --system-tests` take the runners' new default, so on riscv64 they no
-   longer boot the U-Boot that they build (the architect recommends
-   `--boot loader` there; not changed).
+   board. Decided by the owner on 2026-12-24: the toolchain workflows
+   (`ci-tc-*`) pass `--boot loader`, as they build the bootloaders; done,
+   not run (those workflows are never dispatched from here).
+   `build_toolchain --system-tests` still takes the default, so on riscv64
+   it does not boot the U-Boot that it builds.
 7. The architecture tiers the owner set on 2026-12-24 are in `ROADMAP.md`:
    aarch64 and x86_64 first, riscv64 and i386 second for now.
 
