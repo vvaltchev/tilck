@@ -890,7 +890,9 @@ def load_tests():
 
     global g_tests
 
-    for f in os.listdir(INTERACTIVE_TESTS):
+    # In the order of the names, the same on every machine: the tests run one
+    # after the other in the same VM, and that order can change their results.
+    for f in sorted(os.listdir(INTERACTIVE_TESTS)):
 
         if not f.endswith(".py"):
             continue
