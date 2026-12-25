@@ -75,7 +75,7 @@ static void __add_sig(ulong *set, int signum)
     if (slot >= K_SIGACTION_MASK_WORDS)
         return; /* just silently ignore signals that we don't support */
 
-    set[slot] |= (1 << index);
+    set[slot] |= (1ul << index);
 }
 
 static void add_pending_sig(struct task *ti, int signum)
@@ -96,7 +96,7 @@ static void __del_sig(ulong *set, int signum)
     if (slot >= K_SIGACTION_MASK_WORDS)
         return; /* just silently ignore signals that we don't support */
 
-    set[slot] &= ~(1u << index);
+    set[slot] &= ~(1ul << index);
 }
 
 static void del_pending_sig(struct task *ti, int signum)
@@ -117,7 +117,7 @@ static bool __is_sig_set(ulong *set, int signum)
     if (slot >= K_SIGACTION_MASK_WORDS)
         return false; /* just silently ignore signals that we don't support */
 
-    return !!(set[slot] & (1 << index));
+    return !!(set[slot] & (1ul << index));
 }
 
 static bool is_pending_sig(struct task *ti, int signum)

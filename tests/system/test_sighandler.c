@@ -495,6 +495,86 @@ int cmd_sig_set_size(int argc, char **argv)
     return 0;
 }
 
+static volatile int sig_set_all_last;
+
+static void sig_set_all_handler(int sig)
+{
+    sig_set_all_last = sig;
+}
+
+/* The mask of the process, or its pending signals, as the kernel has them */
+static unsigned long long sig_set_all_get(bool pending)
+{
+    unsigned long long set = 0;
+    int rc;
+
+    if (pending)
+        rc = syscall(SYS_rt_sigpending, &set, sizeof(set));
+    else
+        rc = syscall(SYS_rt_sigprocmask, 0, NULL, &set, sizeof(set));
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return set;
+}
+
+static void
+sig_set_all_check(const char *name,
+                  int sig,
+                  unsigned long long set,
+                  unsigned long long expected)
+{
+    if (set != expected)
+        printf("%d, %s: %#llx, expected: %#llx\n", sig, name, set, expected);
+
+    DEVSHELL_CMD_ASSERT(set == expected);
+}
+
+static void sig_set_all_block(unsigned long long set)
+{
+    int rc;
+
+    rc = syscall(SYS_rt_sigprocmask, SIG_SETMASK, &set, NULL, sizeof(set));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/* Test that each of the 64 signals has a place of its own in the sets */
+int cmd_sig_set_all(int argc, char **argv)
+{
+    const unsigned long long never_blocked =
+        (1ull << (SIGKILL - 1)) | (1ull << (SIGSTOP - 1));
+
+    for (int sig = 1; sig <= 64; sig++) {
+
+        const unsigned long long set = 1ull << (sig - 1);
+
+        if (sig == SIGKILL || sig == SIGSTOP)
+            continue;
+
+        /* The libc keeps the first three real-time signals for itself */
+        if (sig < 32 || sig > 34)
+            sigh_install(sig, &sig_set_all_handler);
+
+        sig_set_all_block(set);
+        sig_set_all_check("blocked", sig, sig_set_all_get(false), set);
+
+        if (sig >= 32 && sig <= 34)
+            continue;
+
+        sig_set_all_last = 0;
+        kill(getpid(), sig);
+        sig_set_all_check("pending", sig, sig_set_all_get(true), set);
+        DEVSHELL_CMD_ASSERT(sig_set_all_last == 0);
+
+        sig_set_all_block(0);
+        sig_set_all_check("handled", sig, sig_set_all_get(true), 0);
+        DEVSHELL_CMD_ASSERT(sig_set_all_last == sig);
+    }
+
+    sig_set_all_block(~0ull);
+    sig_set_all_check("all", 0, sig_set_all_get(false), ~never_blocked);
+    return 0;
+}
+
 #if defined(__i386__) || defined(__x86_64__)
 
 #define X86_FLAG_DF     0x400
