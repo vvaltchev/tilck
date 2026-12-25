@@ -142,6 +142,16 @@ bool is_sigkill_pending(void *__ti)
 }
 
 /*
+ * Has `ti` installed SIGCHLD with SA_NOCLDSTOP? If so, it gets that signal only
+ * when a child dies, and not when it stops or continues.
+ */
+bool is_nocldstop_set(void *__ti)
+{
+    struct task *ti = __ti;
+    return __is_sig_set(ti->pi->sa_nocldstop, SIGCHLD);
+}
+
+/*
  * What does `signum` do to `ti`, if it takes it now? The answer can change
  * while the signal is pending: who sends it can rely on that only if it's not
  * blocked, and the delivery has to ask again.
@@ -228,6 +238,9 @@ void reset_all_custom_signal_handlers(void *__curr)
         if (get_sig_action(ti, i) == sig_action_handler)
             pi->sa_handlers[i-1] = SIG_DFL;
     }
+
+    /* The flags are lost in any case, even if the signal is ignored */
+    bzero(pi->sa_nocldstop, sizeof(pi->sa_nocldstop));
 }
 
 /*
@@ -764,10 +777,6 @@ sigaction_int(int signum, const struct k_sigaction *user_act)
     if (copy_from_user(&act, user_act, sizeof(act)) != 0)
         return -EFAULT;
 
-    if (act.sa_flags & SA_NOCLDSTOP) {
-        return -EINVAL; /* not supported */
-    }
-
     if (act.sa_flags & SA_NOCLDWAIT) {
         return -EINVAL; /* not supported */
     }
@@ -795,6 +804,11 @@ sigaction_int(int signum, const struct k_sigaction *user_act)
     if (act.sa_flags & SA_RESTART) {
         /* For the moment, silently signore this important flag too. */
     }
+
+    if (act.sa_flags & SA_NOCLDSTOP)
+        __add_sig(curr->pi->sa_nocldstop, signum);
+    else
+        __del_sig(curr->pi->sa_nocldstop, signum);
 
     curr->pi->sa_handlers[signum - 1] = act.handler;
     action = get_sig_action(curr, signum);
@@ -843,6 +857,9 @@ sys_rt_sigaction(int signum,
                 .sa_flags = 0,
                 .restorer = NULL
             };
+
+            if (__is_sig_set(curr->pi->sa_nocldstop, signum))
+                oldact.sa_flags |= SA_NOCLDSTOP;
 
             /*
              * Since we don't support per-signal masks, just made up on-the-fly

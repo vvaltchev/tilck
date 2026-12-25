@@ -106,6 +106,12 @@ struct process {
     char str_cwd[MAX_PATH];                /* current working directory */
 
     void *sa_handlers[_NSIG - 1];
+
+    /*
+     * The signals installed with SA_NOCLDSTOP. Any signal can have the flag,
+     * but it has an effect only for SIGCHLD: see is_nocldstop_set().
+     */
+    ulong sa_nocldstop[K_SIGACTION_MASK_WORDS];
 };
 
 /*

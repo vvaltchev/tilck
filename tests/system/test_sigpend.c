@@ -1163,3 +1163,119 @@ int cmd_sig_orphan(int argc, char **argv)
     sp_expect("the leader", pid, 0);
     return 0;
 }
+
+static void nocldstop_install(int sig, void (*handler)(int), int flags)
+{
+    struct sigaction sa;
+    int rc;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handler;
+    sa.sa_flags = flags;
+    rc = sigaction(sig, &sa, NULL);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+static bool nocldstop_get_flag(int sig)
+{
+    struct sigaction sa;
+    int rc;
+
+    memset(&sa, 0, sizeof(sa));
+    rc = sigaction(sig, NULL, &sa);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return !!(sa.sa_flags & SA_NOCLDSTOP);
+}
+
+/*
+ * Sends a signal to the child, waits for its effect and checks how many times
+ * the handler of SIGCHLD has run.
+ */
+static void nocldstop_step(const char *name, int pid, int sig, int expected)
+{
+    int rc, wstatus;
+    bool ok;
+
+    sp_count = 0;
+    kill(pid, sig);
+
+    do {
+        rc = waitpid(pid, &wstatus, WUNTRACED | WCONTINUED);
+    } while (rc < 0 && errno == EINTR);
+
+    usleep(20 * 1000);
+    printf("    %s: SIGCHLD: %d, expected: %d\n", name, sp_count, expected);
+
+    ok = rc == pid && sp_count == expected;
+
+    if (sig == SIGSTOP)
+        ok = ok && WIFSTOPPED(wstatus) && WSTOPSIG(wstatus) == SIGSTOP;
+    else if (sig == SIGCONT)
+        ok = ok && WIFCONTINUED(wstatus);
+    else
+        ok = ok && WIFSIGNALED(wstatus) && WTERMSIG(wstatus) == sig;
+
+    if (!ok)
+        kill(pid, SIGKILL);
+
+    DEVSHELL_CMD_ASSERT(ok);
+}
+
+static void nocldstop_run(const char *name, int flags, int expected)
+{
+    int pid;
+
+    printf("%s\n", name);
+    nocldstop_install(SIGCHLD, &sp_count_handler, flags);
+    DEVSHELL_CMD_ASSERT(nocldstop_get_flag(SIGCHLD) == !!flags);
+
+    pid = sp_start(&sig_orphan_wait_forever);
+    nocldstop_step("stop", pid, SIGSTOP, expected);
+    nocldstop_step("continue", pid, SIGCONT, expected);
+    nocldstop_step("death", pid, SIGKILL, 1);
+}
+
+/* The flag goes to the children, but not across execve() */
+static void nocldstop_check_fork_and_exec(void)
+{
+    char *argv[] = { "devshell", "-c", "nocldstop", "child", NULL };
+    int pid;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        if (!nocldstop_get_flag(SIGCHLD) || !nocldstop_get_flag(SIGWINCH))
+            exit(1);
+
+        execve(get_devshell_path(), argv, shell_env);
+        exit(1);
+    }
+
+    sp_expect("fork() and execve()", pid, 0);
+}
+
+/* Test SA_NOCLDSTOP: SIGCHLD only for the death of a child */
+int cmd_nocldstop(int argc, char **argv)
+{
+    if (argc > 0 && !strcmp(argv[0], "child"))
+        return nocldstop_get_flag(SIGCHLD) || nocldstop_get_flag(SIGWINCH);
+
+    nocldstop_run("Without the flag", 0, 1);
+    nocldstop_run("With SA_NOCLDSTOP", SA_NOCLDSTOP, 0);
+
+    /* Any signal can have the flag, and any action: it does nothing there */
+    nocldstop_install(SIGCHLD, SIG_DFL, SA_NOCLDSTOP);
+    nocldstop_install(SIGWINCH, SIG_IGN, SA_NOCLDSTOP);
+    DEVSHELL_CMD_ASSERT(nocldstop_get_flag(SIGCHLD));
+    DEVSHELL_CMD_ASSERT(nocldstop_get_flag(SIGWINCH));
+    DEVSHELL_CMD_ASSERT(!nocldstop_get_flag(SIGURG));
+    nocldstop_check_fork_and_exec();
+
+    nocldstop_install(SIGCHLD, SIG_DFL, 0);
+    nocldstop_install(SIGWINCH, SIG_DFL, 0);
+    DEVSHELL_CMD_ASSERT(!nocldstop_get_flag(SIGCHLD));
+    DEVSHELL_CMD_ASSERT(!nocldstop_get_flag(SIGWINCH));
+    return 0;
+}

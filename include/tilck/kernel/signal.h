@@ -26,6 +26,7 @@ bool process_signals(void *curr, enum sig_state new_sig_state, void *regs);
 int take_ignored_and_stop_signals(void *curr);
 bool curr_task_takes_signal(int signum);
 bool is_sigkill_pending(void *ti);
+bool is_nocldstop_set(void *ti);
 void drop_all_pending_signals(void *curr);
 void reset_all_custom_signal_handlers(void *curr);
 
