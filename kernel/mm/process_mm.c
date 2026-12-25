@@ -257,9 +257,6 @@ sys_mmap_pgoff(void *addr, size_t len, int prot,
         if (!(flags & MAP_PRIVATE))
             return -EINVAL;
 
-        if ((prot & (PROT_READ | PROT_WRITE)) != (PROT_READ | PROT_WRITE))
-            return -EINVAL;
-
         if (pgoffset != 0)
             return -EINVAL; /* pgoffset != 0 does not make sense here */
 
@@ -339,6 +336,13 @@ sys_mmap_pgoff(void *addr, size_t len, int prot,
 
         if (MMAP_NO_COW)
             bzero(um->vaddrp, actual_len);
+
+        if (!(prot & PROT_WRITE)) {
+
+            /* The mmap heap has mapped its pages as writable, or CoW */
+            for (size_t i = 0; i < actual_len; i += PAGE_SIZE)
+                set_page_rw(pi->pdir, um->vaddrp + i, false);
+        }
     }
 
     return (long)um->vaddr;

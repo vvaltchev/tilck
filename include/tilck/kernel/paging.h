@@ -174,6 +174,11 @@ pdir_t *pdir_clone(pdir_t *pdir);
 pdir_t *pdir_deep_clone(pdir_t *pdir);
 void pdir_destroy(pdir_t *pdir);
 void invalidate_page(ulong vaddr);
+
+/*
+ * Make a page that is present writable or read-only. A copy-on-write page made
+ * read-only is not copy-on-write any more: a write to it just fails.
+ */
 void set_page_rw(pdir_t *pdir, void *vaddr, bool rw);
 
 static ALWAYS_INLINE pdir_t *get_kernel_pdir(void)

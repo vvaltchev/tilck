@@ -417,6 +417,82 @@ int cmd_mmap5(int argc, char **argv)
     return 0;
 }
 
+/* Maps two pages of anonymous memory, without PROT_WRITE */
+static char *mmap6_map(int prot)
+{
+    const int flags = MAP_ANONYMOUS | MAP_PRIVATE;
+    char *p = mmap(NULL, 2 * getpagesize(), prot, flags, -1, 0);
+
+    DEVSHELL_CMD_ASSERT(p != MAP_FAILED);
+    return p;
+}
+
+static void mmap6_check_zero(const char *p)
+{
+    for (int i = 0; i < 2 * getpagesize(); i++)
+        DEVSHELL_CMD_ASSERT(p[i] == 0);
+}
+
+/* Writes to a mapping that no fork() has seen, after having read from it */
+static void mmap6_map_and_write(void *arg)
+{
+    char *p = mmap6_map(*(int *)arg);
+
+    mmap6_check_zero(p);
+    mmap3_write(p);
+}
+
+/*
+ * Anonymous memory mapped without PROT_WRITE is zero, and it stays so: a write
+ * to it fails, of the process, of its child and of the kernel.
+ */
+int cmd_mmap6(int argc, char **argv)
+{
+    static int prots[] = { PROT_READ, PROT_READ | PROT_EXEC };
+    const size_t pg = getpagesize();
+    int rc, fds[2];
+    char *p, *q, c;
+
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(prots); i++) {
+
+        p = mmap6_map(prots[i]);
+        mmap6_check_zero(p);
+
+        rc = test_sig(&mmap6_map_and_write, &prots[i], SIGSEGV, 0, 0);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        rc = test_sig(&mmap3_write, p + pg, SIGSEGV, 0, 0);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        /* The kernel reads from it, and it doesn't write to it */
+        rc = write(fds[1], p + pg, 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+        rc = read(fds[0], p + pg, 1);
+        DEVSHELL_CMD_ASSERT(rc < 0 && errno == EFAULT);
+        rc = read(fds[0], &c, 1);
+        DEVSHELL_CMD_ASSERT(rc == 1 && c == 0);
+        mmap6_check_zero(p);
+
+        /* Its addresses are given back, to a mapping that can be written */
+        rc = munmap(p, pg);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        DEVSHELL_CMD_ASSERT(mmap3_check_unmapped(p) == 0);
+        DEVSHELL_CMD_ASSERT(p[pg] == 0);
+        rc = munmap(p + pg, pg);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        q = mmap5_anon(2 * pg);
+        rc = munmap(q, 2 * pg);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+
+    close(fds[0]);
+    close(fds[1]);
+    return 0;
+}
+
 static size_t fork_oom_alloc_size;
 
 static void fork_oom_child(void *buf)

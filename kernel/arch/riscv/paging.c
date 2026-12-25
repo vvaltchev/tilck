@@ -313,6 +313,10 @@ void set_page_rw(pdir_t *pdir, void *vaddrp, bool rw)
     ASSERT(pt && (LIN_VA_TO_PA(pt) != 0));
 
     pt->entries[PTE_INDEX(0, vaddr)].wr = rw;
+
+    if (!rw)
+        pt->entries[PTE_INDEX(0, vaddr)].raw &= ~PAGE_COW_ORIG_RW;
+
     invalidate_page_hw(vaddr);
 }
 

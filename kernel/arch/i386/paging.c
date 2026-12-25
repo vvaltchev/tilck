@@ -478,6 +478,10 @@ void set_page_rw(pdir_t *pdir, void *vaddrp, bool rw)
     ASSERT(LIN_VA_TO_PA(pt) != 0);
     ASSERT(!(pdir->entries[pd_index].avail & PTABLE_COW));
     pt->pages[pt_index].rw = rw;
+
+    if (!rw)
+        pt->pages[pt_index].raw &= ~(PAGE_COW_ORIG_RW << PG_CUSTOM_B0_POS);
+
     invalidate_page_hw(vaddr);
 }
 
