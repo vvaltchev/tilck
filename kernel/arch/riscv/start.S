@@ -54,7 +54,7 @@ FUNC(_start):
      * Effective size of kernel image. Note that we marked also the ELF headers
      * as LOAD segments, and they take 4K (0x1000) bytes, before _start.
      */
-    .dword _end - _start + 0x1000
+    .dword kimg_end - _start + 0x1000
     .dword 0
     .word RISCV_HEADER_VERSION
     .word 0

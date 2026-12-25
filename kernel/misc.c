@@ -16,6 +16,7 @@
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/process_int.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/kernel_image.h>
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/tty.h>
 

@@ -7,11 +7,22 @@
 
 #include <tilck/common/basic_defs.h>
 #include <tilck/kernel/datetime.h>
+#include <tilck/kernel/kernel_image.h>
 
 struct hw_timer_info;
 struct irq_handler_node;
 struct process;
 struct task;
+
+/*
+ * What the linker script of the kernel defines. No test runs the code that
+ * uses these symbols: they are here only for the link.
+ */
+const kimg_ctor kimg_ctors_start[1];
+const kimg_ctor kimg_ctors_end[1];
+const kimg_ctor kimg_init_array_start[1];
+const kimg_ctor kimg_init_array_end[1];
+char kimg_end[1];
 
 void hw_read_clock(struct datetime *out)
 {

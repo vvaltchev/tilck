@@ -15,6 +15,7 @@
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/elf_utils.h>
+#include <tilck/kernel/kernel_image.h>
 #include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/fs/flock.h>
 
@@ -595,49 +596,38 @@ no_headers:
     return rc;
 }
 
-void get_symtab_and_strtab(My_Elf_Shdr **symtab, My_Elf_Shdr **strtab)
+/*
+ * The entry `i` of the kernel's own symbol table, or NULL after the last one.
+ *
+ * symtab_buf is an array with room for more symbols than the kernel has: the
+ * build fills the first part of it and the rest is zero. So, the table ends at
+ * the first entry that is all zero, other than the entry 0: that is the null
+ * symbol which every ELF symbol table begins with.
+ */
+static ALWAYS_INLINE My_Elf_Sym *get_kernel_symbol(ulong i)
 {
-    My_Elf_Ehdr *h = (My_Elf_Ehdr*)KERNEL_VADDR;
-    *symtab = NULL;
-    *strtab = NULL;
+    My_Elf_Sym *const s = (My_Elf_Sym *)TO_PTR(symtab_buf) + i;
 
-    if (!KRN_SYMBOLS)
-        return;
+    if (i == SYMTAB_MAX_SIZE / sizeof(My_Elf_Sym))
+        return NULL;
 
-    VERIFY(h->e_shentsize == sizeof(My_Elf_Shdr));
-    My_Elf_Shdr *const sections = (My_Elf_Shdr *)((void *)h + h->e_shoff);
-
-    for (u32 i = 0; i < h->e_shnum; i++) {
-        My_Elf_Shdr *s = sections + i;
-
-        if (s->sh_type == SHT_SYMTAB) {
-            ASSERT(!*symtab);
-            *symtab = s;
-        } else if (s->sh_type == SHT_STRTAB && i != h->e_shstrndx) {
-            ASSERT(!*strtab);
-            *strtab = s;
-        }
+    if (!s->st_name && !s->st_info && !s->st_other && !s->st_shndx &&
+        !s->st_value && !s->st_size && i > 0)
+    {
+        return NULL;
     }
 
-    VERIFY(*symtab != NULL);
-    VERIFY(*strtab != NULL);
+    return s;
 }
 
 const char *find_sym_at_addr(ulong vaddr, long *offset, u32 *sym_size)
 {
-    My_Elf_Shdr *symtab;
-    My_Elf_Shdr *strtab;
+    My_Elf_Sym *s;
 
     if (!KRN_SYMBOLS)
         return NULL;
 
-    get_symtab_and_strtab(&symtab, &strtab);
-
-    My_Elf_Sym *const syms = (My_Elf_Sym *) symtab->sh_addr;
-    const ulong sym_count = symtab->sh_size / sizeof(My_Elf_Sym);
-
-    for (ulong i = 0; i < sym_count; i++) {
-        My_Elf_Sym *s = syms + i;
+    for (ulong i = 0; (s = get_kernel_symbol(i)); i++) {
 
         if (IN_RANGE(vaddr, s->st_value, s->st_value + s->st_size)) {
 
@@ -647,7 +637,7 @@ const char *find_sym_at_addr(ulong vaddr, long *offset, u32 *sym_size)
             if (sym_size)
                 *sym_size = (u32) s->st_size;
 
-            return (char *)strtab->sh_addr + s->st_name;
+            return strtab_buf + s->st_name;
         }
     }
 
@@ -656,20 +646,14 @@ const char *find_sym_at_addr(ulong vaddr, long *offset, u32 *sym_size)
 
 ulong find_addr_of_symbol(const char *searched_sym)
 {
-    My_Elf_Shdr *symtab;
-    My_Elf_Shdr *strtab;
+    My_Elf_Sym *s;
 
     if (!KRN_SYMBOLS)
         return 0;
 
-    get_symtab_and_strtab(&symtab, &strtab);
-
-    My_Elf_Sym *const syms = (My_Elf_Sym *) symtab->sh_addr;
-    const ulong sym_count = symtab->sh_size / sizeof(My_Elf_Sym);
-
-    for (ulong i = 0; i < sym_count; i++) {
-        if (!strcmp((char *)strtab->sh_addr + syms[i].st_name, searched_sym))
-            return syms[i].st_value;
+    for (ulong i = 0; (s = get_kernel_symbol(i)); i++) {
+        if (!strcmp(strtab_buf + s->st_name, searched_sym))
+            return s->st_value;
     }
 
     return 0;
@@ -677,26 +661,18 @@ ulong find_addr_of_symbol(const char *searched_sym)
 
 int foreach_symbol(int (*cb)(struct elf_symbol_info *, void *), void *arg)
 {
-    My_Elf_Shdr *symtab;
-    My_Elf_Shdr *strtab;
+    My_Elf_Sym *s;
     int ret = 0;
 
     if (!KRN_SYMBOLS)
         return 0;
 
-    get_symtab_and_strtab(&symtab, &strtab);
-
-    My_Elf_Sym *const syms = (My_Elf_Sym *) symtab->sh_addr;
-    const ulong sym_count = symtab->sh_size / sizeof(My_Elf_Sym);
-
-    for (ulong i = 0; i < sym_count; i++) {
-
-        My_Elf_Sym *s = syms + i;
+    for (ulong i = 0; (s = get_kernel_symbol(i)); i++) {
 
         struct elf_symbol_info info = {
             .vaddr = TO_PTR(s->st_value),
             .size = (u32) s->st_size,
-            .name = (char *)strtab->sh_addr + syms[i].st_name,
+            .name = strtab_buf + s->st_name,
         };
 
         if ((ret = cb(&info, arg)))
@@ -725,79 +701,15 @@ find_sym_at_addr_safe(ulong vaddr, long *offset, u32 *sym_size)
     return sym_name;
 }
 
-static My_Elf_Shdr *kernel_elf_get_section(const char *section_name)
+static void
+run_ctors(const kimg_ctor *begin, const kimg_ctor *end)
 {
-    My_Elf_Ehdr *h = (My_Elf_Ehdr*)KERNEL_VADDR;
-    My_Elf_Shdr *sections = (My_Elf_Shdr *)((void *)h + h->e_shoff);
-    My_Elf_Shdr *section_header_strtab = sections + h->e_shstrndx;
-
-    for (u32 i = 0; i < h->e_shnum; i++) {
-
-        My_Elf_Shdr *s = sections + i;
-        char *name = (char *)h + section_header_strtab->sh_offset + s->sh_name;
-
-        if (!strcmp(name, section_name))
-            return s;
-    }
-
-    return NULL;
-}
-
-static void run_ctors(void **begin, void **end)
-{
-    void (*ctor)(void);
-
-    for (void **p = begin; p < end; p++) {
-
-        /*
-         * The C99 standard leaves casting from "void *" to a function pointer
-         * undefined, that's why we assign write a value at &ctor instead of
-         * just casing *p to void (*)(void).
-         */
-        *(void **)(&ctor) = *p;
-        ctor();
-    }
+    for (const kimg_ctor *p = begin; p < end; p++)
+        (*p)();
 }
 
 void call_kernel_global_ctors(void)
 {
-    My_Elf_Ehdr *h = (My_Elf_Ehdr*)KERNEL_VADDR;
-    My_Elf_Shdr *sections = (My_Elf_Shdr *)((void *)h + h->e_shoff);
-    u32 init_sections_count = 0;
-    My_Elf_Shdr *sec;
-    void **begin;
-    void **end;
-
-    for (u32 i = 0; i < h->e_shnum; i++) {
-
-        sec = sections + i;
-        begin = (void **)sec->sh_addr;
-        end = (void **)(sec->sh_addr + sec->sh_size);
-
-        if (sec->sh_type == SHT_INIT_ARRAY) {
-            init_sections_count++;
-            run_ctors(begin, end);
-        }
-    }
-
-    if (!init_sections_count) {
-
-        /*
-         * We haven't found any sections having type == SHT_INIT_ARRAY: probably
-         * an older compiler has been used. Let's check for the `.ctors` section
-         * which is of type PROGBITS. If also that fails, check for .init_array
-         * by name, disregarding its type.
-         */
-
-        sec = kernel_elf_get_section(".ctors");
-        if (!sec) {
-            sec = kernel_elf_get_section(".init_array");
-            if (!sec)
-                panic("No ctors/init_array section found");
-        }
-
-        begin = (void **)sec->sh_addr;
-        end = (void **)(sec->sh_addr + sec->sh_size);
-        run_ctors(begin, end);
-    }
+    run_ctors(kimg_ctors_start, kimg_ctors_end);
+    run_ctors(kimg_init_array_start, kimg_init_array_end);
 }

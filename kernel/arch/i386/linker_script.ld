@@ -1,5 +1,11 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+/*
+ * The layout of the kernel's image. The kimg_* symbols are what the rest of
+ * the kernel can know about it: include/tilck/kernel/kernel_image.h declares
+ * them for the C code.
+ */
+
 OUTPUT_FORMAT("elf32-i386", "elf32-i386", "elf32-i386")
 OUTPUT_ARCH(i386)
 ENTRY(_start)
@@ -39,16 +45,22 @@ SECTIONS
         *(.rodata .rodata.* .gnu.linkonce.r.*)
      } : ro_segment
 
-    .ctors : AT(kernel_text_paddr + (ctors - text))
+    /*
+     * The constructors: a compiler uses one of the two sections. The ones
+     * with a priority (the gcov ones) are in .ctors.* or .init_array.*.
+     */
+    .ctors : AT(kernel_text_paddr + (kimg_ctors_start - text))
     {
-        ctors = .;
+        kimg_ctors_start = .;
         *(.ctors .ctors.*)
+        kimg_ctors_end = .;
      } : ro_segment
 
-    .init_array : AT(kernel_text_paddr + (init_array - text))
+    .init_array : AT(kernel_text_paddr + (kimg_init_array_start - text))
     {
-        init_array = .;
-        *(.init_array)
+        kimg_init_array_start = .;
+        *(.init_array .init_array.*)
+        kimg_init_array_end = .;
      } : ro_segment
 
     .tilck_info : AT(kernel_text_paddr + (tilck_info - text))
@@ -86,7 +98,7 @@ SECTIONS
         *(.bss .bss.* .gnu.linkonce.b.*)
      } : rw_segment
 
-    _end = .;
+    kimg_end = .;
 
     /* Completely drop out from the file the following sections */
     /DISCARD/ : { *(.eh_frame* .dtors .dtors.*) }

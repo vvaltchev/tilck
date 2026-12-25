@@ -9,7 +9,7 @@
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/sort.h>
-#include <tilck/kernel/elf_utils.h>
+#include <tilck/kernel/kernel_image.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/test/mem_regions.h>
 
@@ -423,25 +423,14 @@ STATIC void fix_mem_regions(void)
     handle_overlapping_regions();
 }
 
-STATIC void add_kernel_phdrs_to_mmap(void)
+STATIC void add_kernel_image_to_mmap(void)
 {
-    My_Elf_Ehdr *h = (My_Elf_Ehdr*)KERNEL_VADDR;
-    My_Elf_Phdr *phdrs = (void *)h + h->e_phoff;
-
-    for (int i = 0; i < h->e_phnum; i++) {
-
-        My_Elf_Phdr *phdr = phdrs + i;
-
-        if (phdr->p_type != PT_LOAD)
-            continue;
-
-        append_mem_region((struct mem_region) {
-            .addr = phdr->p_paddr,
-            .len = phdr->p_memsz,
-            .type = MULTIBOOT_MEMORY_RESERVED,
-            .extra = MEM_REG_EXTRA_KERNEL,
-        });
-    }
+    append_mem_region((struct mem_region) {
+        .addr = KERNEL_PADDR,
+        .len = KERNEL_VA_TO_PA(kimg_end) - KERNEL_PADDR,
+        .type = MULTIBOOT_MEMORY_RESERVED,
+        .extra = MEM_REG_EXTRA_KERNEL,
+    });
 }
 
 STATIC void set_lower_and_upper_kb(void)
@@ -511,7 +500,7 @@ void system_mmap_set(multiboot_info_t *mbi)
         ma_addr += ma->size + 4;
     }
 
-    add_kernel_phdrs_to_mmap();
+    add_kernel_image_to_mmap();
     fix_mem_regions();
     set_lower_and_upper_kb();
 
