@@ -15,6 +15,7 @@
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <linux/kd.h>
+#include <linux/fb.h>
 
 #include <tilck/common/dp_abi.h>
 
@@ -621,6 +622,161 @@ int cmd_tty_kbmode(int argc, char **argv)
     }
 
     close(fd);
+    return 0;
+}
+
+/* What a program draws on the screen: a few pixels, in the middle */
+#define TTY_FB_PIXELS                                  0x5a
+
+static int tty_fb_fd = -1;
+static off_t tty_fb_off;
+
+/* Returns false if the console is not on a framebuffer */
+static bool tty_fb_open(void)
+{
+    struct fb_fix_screeninfo fix;
+    struct fb_var_screeninfo var;
+    int rc;
+
+    if (access("/dev/tty2", F_OK) < 0)
+        return false;
+
+    if ((tty_fb_fd = open("/dev/fb0", O_RDWR)) < 0)
+        return false;
+
+    rc = ioctl(tty_fb_fd, FBIOGET_FSCREENINFO, &fix);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = ioctl(tty_fb_fd, FBIOGET_VSCREENINFO, &var);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    tty_fb_off = (off_t)fix.line_length * (var.yres / 2) + fix.line_length / 2;
+    return true;
+}
+
+static void tty_fb_draw(void)
+{
+    char buf[256];
+    int rc;
+
+    memset(buf, TTY_FB_PIXELS, sizeof(buf));
+    rc = pwrite(tty_fb_fd, buf, sizeof(buf), tty_fb_off);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+}
+
+/* Did the console draw the screen again, over what tty_fb_draw() left there? */
+static bool tty_fb_is_redrawn(void)
+{
+    char pixels[256], buf[256];
+    int rc;
+
+    memset(pixels, TTY_FB_PIXELS, sizeof(pixels));
+    rc = pread(tty_fb_fd, buf, sizeof(buf), tty_fb_off);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+    return memcmp(buf, pixels, sizeof(buf)) != 0;
+}
+
+/*
+ * Test that the console draws a terminal only when it's on the screen and in
+ * text mode: here, a hidden terminal goes to graphics mode and back, and the
+ * one on the screen is put in graphics mode twice, and then in text mode. The
+ * hidden one is tty2: the test has to run on another terminal.
+ */
+int cmd_tty_gfxmode(int argc, char **argv)
+{
+    bool by_hidden, in_gfx, in_text;
+    int tty, hidden;
+
+    if (!tty_fb_open()) {
+        printf("No console on a framebuffer: skipping the test\n");
+        return 0;
+    }
+
+    tty = open("/dev/tty0", O_RDWR | O_NOCTTY);  /* the one on the screen */
+    DEVSHELL_CMD_ASSERT(tty >= 0);
+    hidden = open("/dev/tty2", O_RDWR | O_NOCTTY);
+    DEVSHELL_CMD_ASSERT(hidden >= 0);
+
+    tty_fb_draw();
+    ioctl(hidden, KDSETMODE, KD_GRAPHICS);
+    ioctl(hidden, KDSETMODE, KD_TEXT);
+    by_hidden = tty_fb_is_redrawn();
+
+    ioctl(tty, KDSETMODE, KD_GRAPHICS);
+    tty_fb_draw();
+    ioctl(tty, KDSETMODE, KD_GRAPHICS);
+    in_gfx = tty_fb_is_redrawn();
+    ioctl(tty, KDSETMODE, KD_TEXT);
+    in_text = tty_fb_is_redrawn();
+
+    printf("hidden terminal: redrawn: %d, expected: 0\n", by_hidden);
+    printf("graphics mode, twice: redrawn: %d, expected: 0\n", in_gfx);
+    printf("text mode: redrawn: %d, expected: 1\n", in_text);
+
+    close(hidden);
+    close(tty);
+    close(tty_fb_fd);
+    DEVSHELL_CMD_ASSERT(!by_hidden && !in_gfx && in_text);
+    return 0;
+}
+
+/*
+ * Not a test for all the runners, as it needs someone that presses ALT + F2:
+ * the interactive test `tty_gfx` does. A hidden terminal, tty2, goes on the
+ * screen while it's in graphics mode: the console draws it only later, when it
+ * goes back to text mode.
+ */
+int cmd_tty_gfx_alt(int argc, char **argv)
+{
+    struct termios saved, tio;
+    bool in_gfx, in_text;
+    int curr, tty2, rc;
+
+    if (!tty_fb_open()) {
+        printf("No console on a framebuffer: skipping the test\n");
+        return 0;
+    }
+
+    curr = open("/dev/tty0", O_RDWR | O_NOCTTY); /* follows ALT + Fn */
+    DEVSHELL_CMD_ASSERT(curr >= 0);
+    tty2 = open("/dev/tty2", O_RDWR | O_NOCTTY);
+    DEVSHELL_CMD_ASSERT(tty2 >= 0);
+
+    /* A value that nobody uses, to see when tty2 is the one on the screen */
+    rc = tcgetattr(tty2, &saved);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    tio = saved;
+    tio.c_cc[VTIME] = 77;
+    rc = tcsetattr(tty2, TCSANOW, &tio);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    ioctl(tty2, KDSETMODE, KD_GRAPHICS);
+    printf("\033[H\033[2J");
+    fflush(stdout);
+    tty_fb_draw();
+    printf("Press ALT + F2\n");
+
+    do {
+
+        usleep(10 * 1000);
+        rc = tcgetattr(curr, &tio);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+    } while (tio.c_cc[VTIME] != 77);
+
+    dprintf(tty2, "\r\nHello from tty2\r\n");
+    in_gfx = tty_fb_is_redrawn();
+    ioctl(tty2, KDSETMODE, KD_TEXT);
+    in_text = tty_fb_is_redrawn();
+    tcsetattr(tty2, TCSANOW, &saved);
+
+    printf("graphics mode: redrawn: %d, expected: 0\n", in_gfx);
+    printf("text mode: redrawn: %d, expected: 1\n", in_text);
+    DEVSHELL_CMD_ASSERT(!in_gfx && in_text);
+    printf("tty_gfx_alt: OK\n");
+
+    close(tty2);
+    close(curr);
+    close(tty_fb_fd);
     return 0;
 }
 

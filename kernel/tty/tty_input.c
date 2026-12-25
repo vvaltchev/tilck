@@ -401,7 +401,7 @@ int set_curr_tty(struct tty *t)
             __curr_tty = t;
 
             if (t->tintf->get_type() == term_type_video)
-                set_curr_video_term(t->tstate);
+                set_curr_video_term(t->tstate, t->kd_gfx_mode == KD_TEXT);
 
             res = 0;
         }

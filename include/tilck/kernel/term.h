@@ -111,7 +111,7 @@ struct term_interface {
     void (*debug_dump_font_table)(term *t);
 };
 
-void set_curr_video_term(term *t);
+void set_curr_video_term(term *t, bool draw);
 void register_term_intf(const struct term_interface *intf);
 
 void

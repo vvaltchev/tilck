@@ -153,13 +153,33 @@ void tty_setup_for_panic(struct tty *t)
     tty_reset_termios(t);
 }
 
+/*
+ * The console draws a terminal only if it's the one on the screen and it's in
+ * text mode. For any other terminal, its output is paused already: when it goes
+ * on the screen, set_curr_tty() looks at its mode.
+ */
+static void tty_set_kd_gfx_mode(struct tty *t, u32 mode)
+{
+    disable_preemption(); /* ALT + Fn changes the terminal on the screen */
+    {
+        if (t->kd_gfx_mode != mode) {
+
+            t->kd_gfx_mode = mode;
+
+            if (t == get_curr_tty()) {
+                if (mode == KD_TEXT)
+                    t->tintf->restart_output(t->tstate);
+                else
+                    t->tintf->pause_output(t->tstate);
+            }
+        }
+    }
+    enable_preemption();
+}
+
 void tty_restore_kd_text_mode(struct tty *t)
 {
-    if (t->kd_gfx_mode == KD_TEXT)
-        return;
-
-    t->tintf->restart_output(t->tstate);
-    t->kd_gfx_mode = KD_TEXT;
+    tty_set_kd_gfx_mode(t, KD_TEXT);
 }
 
 static int tty_ioctl_kdsetmode(struct tty *t, void *argp)
@@ -178,8 +198,7 @@ static int tty_ioctl_kdsetmode(struct tty *t, void *argp)
     }
 
     if (opt == KD_GRAPHICS) {
-        t->tintf->pause_output(t->tstate);
-        t->kd_gfx_mode = KD_GRAPHICS;
+        tty_set_kd_gfx_mode(t, KD_GRAPHICS);
         pi->graphics_tty = t;
         return 0;
     }

@@ -10,7 +10,11 @@ const struct term_interface *__curr_term_intf;
 const struct term_interface *video_term_intf;
 const struct term_interface *serial_term_intf;
 
-void set_curr_video_term(term *t)
+/*
+ * Put the terminal `t` on the screen, in place of the current one. If `draw` is
+ * false, its output stays paused: a program draws on the screen by itself.
+ */
+void set_curr_video_term(term *t, bool draw)
 {
     ASSERT(!is_preemption_enabled());
     ASSERT(__curr_term_intf != NULL);
@@ -18,7 +22,9 @@ void set_curr_video_term(term *t)
 
     __curr_term_intf->pause_output(__curr_term);
     __curr_term = t;
-    __curr_term_intf->restart_output(__curr_term);
+
+    if (draw)
+        __curr_term_intf->restart_output(__curr_term);
 }
 
 void register_term_intf(const struct term_interface *intf)

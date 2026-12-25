@@ -396,6 +396,9 @@ DEFINE_TERM_ACTION_1(erase_chars_in_line, u16)
 static void
 term_action_pause_output(struct vterm *const t)
 {
+    /* Not paused already, or we would lose the interface saved by that pause */
+    ASSERT(t->vi != &no_output_vi || t->saved_vi == &no_output_vi);
+
     if (t->vi->disable_static_elems_refresh)
         t->vi->disable_static_elems_refresh();
 
