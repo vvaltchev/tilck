@@ -7,6 +7,9 @@
 #include <unistd.h>
 #include <errno.h>
 #include <signal.h>
+#include <time.h>
+#include <poll.h>
+#include <sys/select.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -649,6 +652,120 @@ int cmd_sigstop_self(int argc, char **argv)
         sp_expect(ways[i], pid, SP_STOPPED(SIGTSTP));
         kill(pid, SIGCONT);
         sp_expect("after SIGCONT", pid, 0);
+    }
+
+    return 0;
+}
+
+static int sigkill_stop_pipe[2];
+
+static void sigkill_stop_in_user_mode(void)
+{
+    while (true) { }
+}
+
+static void sigkill_stop_in_syscalls(void)
+{
+    while (true)
+        getppid();
+}
+
+static void sigkill_stop_in_pause(void)
+{
+    pause();
+}
+
+static void sigkill_stop_in_sigsuspend(void)
+{
+    sigset_t set;
+    sigemptyset(&set);
+    sigsuspend(&set);
+}
+
+static void sigkill_stop_in_nanosleep(void)
+{
+    const struct timespec ts = { .tv_sec = 100 };
+    nanosleep(&ts, NULL);
+}
+
+static void sigkill_stop_in_read(void)
+{
+    char c;
+    read(sigkill_stop_pipe[0], &c, 1);
+}
+
+static void sigkill_stop_in_write(void)
+{
+    static char buf[256 * 1024];                    /* more than any pipe */
+    write(sigkill_stop_pipe[1], buf, sizeof(buf));
+}
+
+static void sigkill_stop_in_poll(void)
+{
+    struct pollfd p = { .fd = sigkill_stop_pipe[0], .events = POLLIN };
+    poll(&p, 1, -1);
+}
+
+static void sigkill_stop_in_select(void)
+{
+    struct timeval tv = { .tv_sec = 100 };
+    select(0, NULL, NULL, NULL, &tv);
+}
+
+static const struct {
+
+    const char *name;
+    void (*func)(void);
+
+} sigkill_stop_cases[] = {
+
+    { "in user mode",                &sigkill_stop_in_user_mode  },
+    { "in a loop of system calls",   &sigkill_stop_in_syscalls   },
+    { "in pause()",                  &sigkill_stop_in_pause      },
+    { "in sigsuspend()",             &sigkill_stop_in_sigsuspend },
+    { "in nanosleep()",              &sigkill_stop_in_nanosleep  },
+    { "in read() of a pipe",         &sigkill_stop_in_read       },
+    { "in write() to a full pipe",   &sigkill_stop_in_write      },
+    { "in poll()",                   &sigkill_stop_in_poll       },
+    { "in select()",                 &sigkill_stop_in_select     },
+};
+
+static int sigkill_stop_curr;
+
+static void sigkill_stop_child(void)
+{
+    const int rc = pipe(sigkill_stop_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    sp_pipe_write(sp_ready_pipe);
+    sigkill_stop_cases[sigkill_stop_curr].func();
+}
+
+/* Test that nothing stops a process after SIGKILL */
+int cmd_sigkill_stop(int argc, char **argv)
+{
+    static const int stop_signals[] = { SIGSTOP, SIGTSTP, SIGTTIN };
+    int pid;
+
+    for (int i = 0; i < ARRAY_SIZE(sigkill_stop_cases); i++) {
+
+        sigkill_stop_curr = i;
+
+        for (int j = 0; j < ARRAY_SIZE(stop_signals); j++) {
+
+            pid = sp_start(&sigkill_stop_child);
+            usleep(20 * 1000);
+
+            /* Without a stop in the middle, the first time only */
+            if (j > 0) {
+                kill(pid, SIGSTOP);
+                sp_expect("stopped", pid, SP_STOPPED(SIGSTOP));
+            }
+
+            kill(pid, SIGKILL);
+            kill(pid, stop_signals[j]);
+            sp_expect(sigkill_stop_cases[i].name, pid, SP_KILLED(SIGKILL));
+        }
     }
 
     return 0;

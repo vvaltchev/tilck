@@ -131,6 +131,17 @@ static bool is_sig_masked(struct task *ti, int signum)
 }
 
 /*
+ * Is `ti` about to die because of SIGKILL? If so, no other signal can change
+ * that. Invariant: such a task is not stopped, see is_task_stopped(), or it
+ * would not die until SIGCONT. The only exception is the shutdown, that stops
+ * everybody.
+ */
+bool is_sigkill_pending(void *__ti)
+{
+    return is_pending_sig(__ti, SIGKILL);
+}
+
+/*
  * What does `signum` do to `ti`, if it takes it now? The answer can change
  * while the signal is pending: who sends it can rely on that only if it's not
  * blocked, and the delivery has to ask again.
@@ -227,6 +238,7 @@ void reset_all_custom_signal_handlers(void *__curr)
 static void stop_task_by_signal(struct task *ti, int signum)
 {
     ASSERT(!is_kernel_thread(ti));
+    ASSERT(!is_sigkill_pending(ti));
 
     trace_signal_delivered(ti->tid, signum);
 
@@ -259,7 +271,7 @@ int take_ignored_and_stop_signals(void *__ti)
 
     ASSERT(!is_preemption_enabled());
 
-    while (!is_pending_sig(ti, SIGKILL)) {
+    while (!is_sigkill_pending(ti)) {
 
         if ((sig = get_first_pending_sig(ti)) < 0)
             return -1;
@@ -491,7 +503,7 @@ static void do_send_signal(struct task *ti, int signum, int fl)
     if (signum >= _NSIG)
         return; /* ignore unknown and unsupported signal */
 
-    if (is_task_dying(ti))
+    if (is_task_dying(ti) || is_sigkill_pending(ti))
         return; /* no signals allowed */
 
     /* SIGCONT has this effect also when it's ignored, masked or handled */

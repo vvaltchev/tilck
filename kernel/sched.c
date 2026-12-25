@@ -891,6 +891,8 @@ void stop_curr_task(void)
 
     while (curr->stop_pending) {
 
+        ASSERT(!is_sigkill_pending(curr) || in_kernel_shutdown());
+
         disable_interrupts(&var);
         {
             curr->stop_pending = false;
