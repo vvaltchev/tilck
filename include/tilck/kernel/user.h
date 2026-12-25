@@ -4,9 +4,14 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/kernel/hal_types.h>
 
+/*
+ * Is [user_ptr, user_ptr + n) not a range of user addresses? Both values come
+ * from user space, so their sum is never computed: it can wrap.
+ */
 static inline bool user_out_of_range(const void *user_ptr, size_t n)
 {
-    return !user_ptr || ((ulong)user_ptr + n) > BASE_VA;
+    const ulong va = (ulong)user_ptr;
+    return !va || va > BASE_VA || n > BASE_VA - va;
 }
 
 /*

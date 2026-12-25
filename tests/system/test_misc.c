@@ -74,6 +74,36 @@ int cmd_bad_read(int argc, char **argv)
     return 0;
 }
 
+/*
+ * A buffer that begins in the memory of the kernel and it's so long that its
+ * end, past the top of the address space, looks like a user address.
+ */
+int cmd_bad_range(int argc, char **argv)
+{
+    static const ulong offsets[] = { 1 * MB, 16 * MB, 100 * MB, 127 * MB };
+    long rc;
+
+    for (int i = 0; i < ARRAY_SIZE(offsets); i++) {
+
+        const ulong addr = BASE_VA + offsets[i];
+        const ulong len = 16 - addr;
+
+        printf("The kernel writes %#lx bytes at %#lx\n", len, addr);
+
+        rc = syscall(SYS_rt_sigprocmask, 0, NULL, addr, len);
+        printf("rt_sigprocmask(): %ld, errno: %d\n", rc, errno);
+        DEVSHELL_CMD_ASSERT(rc == -1);
+        DEVSHELL_CMD_ASSERT(errno == EFAULT || errno == EINVAL);
+
+        rc = syscall(SYS_rt_sigpending, addr, len);
+        printf("rt_sigpending(): %ld, errno: %d\n", rc, errno);
+        DEVSHELL_CMD_ASSERT(rc == -1);
+        DEVSHELL_CMD_ASSERT(errno == EFAULT || errno == EINVAL);
+    }
+
+    return 0;
+}
+
 int cmd_bad_write(int argc, char **argv)
 {
     int ret, err;

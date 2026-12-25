@@ -248,3 +248,36 @@ TEST_F(user_copy_str, array_ptr_reread_fault)
 
     EXPECT_EQ(rc, -1);
 }
+
+TEST_F(user_copy_str, range_check)
+{
+    const ulong top = (ulong)base_va;
+
+    EXPECT_TRUE(user_out_of_range(nullptr, 0));
+    EXPECT_TRUE(user_out_of_range(nullptr, 1));
+
+    /* Up to the last byte of the user space */
+    EXPECT_FALSE(user_out_of_range((void *)1, 1));
+    EXPECT_FALSE(user_out_of_range((void *)1, top - 1));
+    EXPECT_FALSE(user_out_of_range((void *)(top - 1), 1));
+    EXPECT_FALSE(user_out_of_range((void *)top, 0));
+
+    /* Past it */
+    EXPECT_TRUE(user_out_of_range((void *)1, top));
+    EXPECT_TRUE(user_out_of_range((void *)(top - 1), 2));
+    EXPECT_TRUE(user_out_of_range((void *)top, 1));
+    EXPECT_TRUE(user_out_of_range((void *)(top + 1), 0));
+}
+
+TEST_F(user_copy_str, range_check_wraps)
+{
+    const ulong top = (ulong)base_va;
+
+    /* The end of these ranges is past the top of the address space */
+    EXPECT_TRUE(user_out_of_range((void *)1, -1ul));
+    EXPECT_TRUE(user_out_of_range((void *)(top - 1), -1ul));
+    EXPECT_TRUE(user_out_of_range((void *)top, -top));
+    EXPECT_TRUE(user_out_of_range((void *)top, -top + 16));
+    EXPECT_TRUE(user_out_of_range((void *)-1ul, 1));
+    EXPECT_TRUE(user_out_of_range((void *)-8ul, 16));
+}

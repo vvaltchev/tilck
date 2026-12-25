@@ -145,7 +145,7 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
     const ulong end = begin + len;
     int rc;
 
-    if (user_out_of_range(vaddrp, len) || end < begin)
+    if (user_out_of_range(vaddrp, len))
         return -EFAULT;
 
     for (ulong va = begin & PAGE_MASK; va < end; va += PAGE_SIZE) {
