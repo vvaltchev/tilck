@@ -16,13 +16,17 @@ from collections import namedtuple
 
 # Constants coming from CMake (this file gets pre-processed by CMake)
 RUNNERS_DIR = '@CMAKE_SOURCE_DIR@/tests/runners'
-KERNEL_FILE = '@KERNEL_FILE@'
+KERNEL_DIRECT_BOOT_FILE = '@KERNEL_DIRECT_BOOT_FILE@'
 BUILD_DIR = '@CMAKE_BINARY_DIR@'
+IMG_FILE = '@IMG_FILE@'
 FATPART_FILE = '@CMAKE_BINARY_DIR@/fatpart'
 GEN_KCOV_REPORT = '@CMAKE_BINARY_DIR@/scripts/generate_kernel_coverage_report'
 KERNEL_FORCE_TC_ISYSTEM = '@KERNEL_FORCE_TC_ISYSTEM@'
 ARCH = '@ARCH@'
 QEMU_BIN = 'qemu-system-@ARCH@'
+QEMU_COMMON_OPTS = '@QEMU_COMMON_OPTS@'
+QEMU_MACHINE_OPTS = '@QEMU_MACHINE_OPTS@'
+QEMU_ARCH_OPTS = '@QEMU_ARCH_OPTS@'
 
 CMAKE_CONFIG = {
     "MOD_serial": ("@MOD_serial@", True),
@@ -33,6 +37,7 @@ from lib.utils import *
 from lib.detect_kvm import *
 from lib.env import *
 from lib.exceptions import *
+from lib.boot_modes import *
 
 # Runtime-generated constants
 r_notInBase64Char = re.compile(r'[^A-Za-z0-9+/=]')
@@ -50,8 +55,6 @@ TestParamsType = namedtuple(
 )
 
 # Other constants
-INIT_PATH = '/initrd/bin/init'
-DEVSHELL_PATH = '/initrd/usr/bin/devshell'
 KERNEL_HELLO_MSG = 'Hello from Tilck ' # Not "Hello from Tilck's bootloader"
 TILCK_SHELL_STR = 'root@tilck'
 
@@ -59,6 +62,7 @@ TILCK_SHELL_STR = 'root@tilck'
 
 # Controlled by command line
 g_params: TestParamsType = None
+g_boot_mode: BootMode = None
 
 # Internal state
 g_output = ""
@@ -121,22 +125,7 @@ def handle_tilck_shell_str():
         return
 
     g_shell_cmdline_found = True
-    msg_print("Shell cmd found, writing command to stdin!")
-
-    cmd = "kill -SIGURG 1; devshell "
-
-    if DUMP_COV:
-        cmd += "-dcov "
-
-    if g_params.type == 'shellcmd':
-        cmd += f"-c {g_params.name}"
-    else:
-        cmd += f"-c selftest {g_params.name}"
-
-    cmd += "; exit\n"
-    g_process.stdin.write(cmd.encode('utf-8'))
-    g_process.stdin.flush()
-    msg_print("Shell cmd written to stdin")
+    g_boot_mode.on_shell_prompt(g_process)
 
 def check_for_shell_prompt(incomplete_line: str):
 
@@ -290,30 +279,7 @@ def run_the_vm():
     global g_gcda_buf
     global g_gcda_file
 
-    arch_opts_str = "@QEMU_ARCH_OPTS@"
-    if ARCH in ['riscv64']:
-        arch_opts_str = arch_opts_str.replace("-serial stdio", "")
-        arch_opts_str = arch_opts_str.replace("-device ramfb", "")
-
-    arch_opts = list(filter(None, arch_opts_str.split(' ')))
-    common_opts = list(filter(None, "@QEMU_COMMON_OPTS@".split(' ')))
-    args = [
-        QEMU_BIN,
-        '-m', str(VM_MEMORY_SIZE_IN_MB),
-        '-vga', 'none',
-        '-nographic',
-        '-drive', 'id=img1,format=raw,if=none,file=@IMG_FILE@',
-        *common_opts,
-        *arch_opts,
-    ]
-
-    if ARCH in ['i386', 'x86_64']:
-        args += [
-            '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
-        ]
-
-    if is_kvm_installed():
-        args += ['-enable-kvm', '-cpu', 'host']
+    args = g_boot_mode.get_qemu_args()
 
     if g_params.type == 'shellcmd':
 
@@ -336,7 +302,7 @@ def run_the_vm():
 
     # Run the QEMU process by using a PIPE for its stdout
     p = subprocess.Popen(args,
-                         stdin=subprocess.PIPE,
+                         stdin=g_boot_mode.stdin,
                          stdout=subprocess.PIPE,
                          bufsize=0)
     set_once_qemu_process(p)
@@ -403,6 +369,19 @@ def run_the_vm():
 
     raw_print('-' * 80)
 
+def get_vm_config():
+
+    return VmConfig(
+        arch=ARCH,
+        qemu_bin=QEMU_BIN,
+        common_opts=QEMU_COMMON_OPTS.split(),
+        machine_opts=QEMU_MACHINE_OPTS.split(),
+        arch_opts=QEMU_ARCH_OPTS.split(),
+        image_file=IMG_FILE,
+        kernel_file=KERNEL_DIRECT_BOOT_FILE,
+        fatpart_file=FATPART_FILE
+    )
+
 def generate_coverage_if_enabled():
 
     if not DUMP_COV or not REPORT_COV:
@@ -430,7 +409,7 @@ def arg_type_timeout(s):
 
 def main():
 
-    global g_params
+    global g_params, g_boot_mode
     set_runner_name("single test runner")
 
     parser = argparse.ArgumentParser()
@@ -459,6 +438,8 @@ def main():
         help=argparse.SUPPRESS
     )
 
+    add_boot_mode_option(parser)
+
     try:
         args = parser.parse_args()
     except SystemExit:
@@ -466,6 +447,9 @@ def main():
 
     check_cmake_config(CMAKE_CONFIG)
     g_params = TestParamsType(args.test_type, args.test_name, args.timeout)
+    g_boot_mode = BOOT_MODES[args.boot](get_vm_config(),
+                                        args.test_type,
+                                        args.test_name)
 
     if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
         unrunnable_build_graceful_exit()

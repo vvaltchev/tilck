@@ -40,6 +40,7 @@ from lib.utils import *
 from lib.detect_kvm import *
 from lib.env import *
 from lib.exceptions import *
+from lib.boot_modes import add_boot_mode_option
 
 # Constants
 
@@ -91,6 +92,7 @@ tests_by_type: Dict[str, List[Tuple[str, int]]] = { k: [] for k in TEST_TYPES }
 tests_to_run:  Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
 tests_passed:  Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
 test_runners:  Dict[str, str]                   = { k: "" for k in TEST_TYPES }
+runner_opts:   Dict[str, List[str]]             = { k: [] for k in TEST_TYPES }
 
 # Set by coverage_preflight() when host-side unit-test coverage must be
 # captured right after the unit tests run; see the host-vs-cross gcov
@@ -334,6 +336,7 @@ def internal_single_test_runner_thread(test_type: str,
 
     cmdline = [
         test_runners[test_type],
+        *runner_opts[test_type],
         test_type,
         test,
         str(timeout),
@@ -727,6 +730,8 @@ def parse_args():
               "accepted (e.g. 'se' is interpreted as selftest)."
     )
 
+    add_boot_mode_option(parser)
+
     try:
         args = parser.parse_args()
     except SystemExit:
@@ -894,6 +899,11 @@ def main():
 
     if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
         unrunnable_build_graceful_exit()
+
+    # The interactive tests need the framebuffer: their runner always boots the
+    # VM with the bootloader.
+    for tt in ['selftest', 'shellcmd']:
+        runner_opts[tt] = ['--boot', args.boot]
 
     try:
 
