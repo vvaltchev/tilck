@@ -352,9 +352,10 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
     const enum vfs_entry_type type = p->fs_path.type;
     int rc;
 
-    /* A path ending with a slash names a directory: not a file to create */
-    if ((flags & O_CREAT) && vfs_last_comp_has_slash(p))
-        return -EISDIR;
+    /* A name followed by a slash is a directory's: not one to create */
+    if ((flags & O_CREAT) && vfs_last_comp_is_name(p))
+        if (vfs_last_comp_has_slash(p))
+            return -EISDIR;
 
     if (flags & O_DIRECTORY) {
 

@@ -320,6 +320,18 @@ vfs_last_comp_has_slash(const struct vfs_path *p)
     return p->last_comp[vfs_last_comp_len(p)] == '/';
 }
 
+/*
+ * Tells whether the last component of `p` is the name of an entry. It is not in
+ * a path ending with "." or "..", nor in "/", which has no component at all:
+ * such a path leads to a directory that exists, without naming it.
+ */
+static inline bool
+vfs_last_comp_is_name(const struct vfs_path *p)
+{
+    const size_t len = vfs_last_comp_len(p);
+    return len && !is_dot_or_dotdot(p->last_comp, (int)len);
+}
+
 /* Whole-struct mnt_fs locks */
 void vfs_fs_exlock(struct mnt_fs *fs);
 void vfs_fs_exunlock(struct mnt_fs *fs);

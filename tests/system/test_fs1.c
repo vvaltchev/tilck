@@ -1695,6 +1695,14 @@ int cmd_opendir2(int argc, char **argv)
     failures += opendir2_check(OD2_DIR);
     failures += opendir2_check(OD2_DIR "/.");
 
+    /* The slashes after "." and "..", unlike those after a name, are nothing */
+    failures += opendir2_check(OD2_DIR "/./");
+    failures += opendir2_check(OD2_DIR "/..//");
+    failures += opendir2_check("/");
+    failures += opendir2_check("//");
+    failures += opendir2_check("/.");
+    failures += opendir2_check("/../");
+
     rc = chmod(OD2_DIR, 0555);
     DEVSHELL_CMD_ASSERT(rc == 0);
 
