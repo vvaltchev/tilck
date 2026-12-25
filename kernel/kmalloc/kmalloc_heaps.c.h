@@ -417,6 +417,7 @@ void init_kmalloc(void)
         }
     }
 
+    linear_map_end();
     insertion_sort_ptr(heaps,
                        (u32)used_heaps,
                        greater_than_heap_cmp);

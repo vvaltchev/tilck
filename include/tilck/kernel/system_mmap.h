@@ -25,6 +25,7 @@ int system_mmap_get_ramdisk(int ramdisk_index, void **va, size_t *size);
 void system_mmap_set(multiboot_info_t *mbi);
 int system_mmap_get_region_of(ulong paddr);
 bool linear_map_mem_region(struct mem_region *r, ulong *vbegin, ulong *vend);
+void linear_map_end(void);
 bool system_mmap_check_for_extra_ramdisk_region(void *rd);
 const char *mem_region_extra_to_str(u32 e);
 void dump_memory_map(void);

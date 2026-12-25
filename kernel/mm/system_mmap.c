@@ -523,6 +523,14 @@ int system_mmap_get_region_of(ulong paddr)
     return -1;
 }
 
+/* From the original page directory (see still_using_orig_pdir()) to our own */
+static void
+leave_orig_pdir(void)
+{
+    set_curr_pdir(get_kernel_pdir());
+    on_first_pdir_update();
+}
+
 bool
 linear_map_mem_region(struct mem_region *r, ulong *vbegin, ulong *vend)
 {
@@ -562,11 +570,21 @@ linear_map_mem_region(struct mem_region *r, ulong *vbegin, ulong *vend)
     if (still_using_orig_pdir()                          &&
         pend >= KERNEL_VA_TO_PA(KERNEL_BASE_VA) + 4 * MB)
     {
-        set_curr_pdir(get_kernel_pdir());
-        on_first_pdir_update();
+        leave_orig_pdir();
     }
 
     return true;
+}
+
+/*
+ * To call after linear_map_mem_region() has mapped the last region. With less
+ * than 4 MB of RAM, the original page directory is still in use, and it will
+ * never have what the kernel maps from now on, like the stacks of its threads.
+ */
+void linear_map_end(void)
+{
+    if (still_using_orig_pdir())
+        leave_orig_pdir();
 }
 
 bool system_mmap_check_for_extra_ramdisk_region(void *rd)
