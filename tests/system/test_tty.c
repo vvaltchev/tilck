@@ -564,6 +564,66 @@ int cmd_tty_kbtype(int argc, char **argv)
     return 0;
 }
 
+/*
+ * Test that root can set the keyboard mode of any terminal, and not only of its
+ * controlling one. Here that's a terminal with no program that reads the keys.
+ */
+int cmd_tty_kbmode(int argc, char **argv)
+{
+    const char *path = "/dev/tty2";
+    int fd, rc, pid, wstatus;
+    int saved_mode, mode = -1;
+
+    if ((fd = open(path, O_RDWR | O_NOCTTY)) < 0) {
+        path = "/dev/ttyS1";                /* the console is a serial port */
+        fd = open(path, O_RDWR | O_NOCTTY);
+    }
+
+    if (fd < 0) {
+        printf("There is just one terminal: skipping the test\n");
+        return 0;
+    }
+
+    rc = ioctl(fd, KDGKBMODE, &saved_mode);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int no_ctty = 0; no_ctty <= 1; no_ctty++) {
+
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid) {
+
+            if (no_ctty && setsid() < 0)
+                exit(255);
+
+            rc = ioctl(fd, KDSKBMODE, K_MEDIUMRAW);
+            exit(rc < 0 ? errno : 0);
+        }
+
+        rc = waitpid(pid, &wstatus, 0);
+        DEVSHELL_CMD_ASSERT(rc == pid);
+        rc = ioctl(fd, KDGKBMODE, &mode);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        printf("%s, process with %s controlling terminal: "
+               "errno: %d, mode: %d, expected: %d\n",
+               path, no_ctty ? "no" : "another",
+               WEXITSTATUS(wstatus), mode, K_MEDIUMRAW);
+
+        DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+        DEVSHELL_CMD_ASSERT(mode == K_MEDIUMRAW);
+
+        rc = ioctl(fd, KDSKBMODE, saved_mode);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        rc = ioctl(fd, KDGKBMODE, &mode);
+        DEVSHELL_CMD_ASSERT(rc == 0 && mode == saved_mode);
+    }
+
+    close(fd);
+    return 0;
+}
+
 static struct dp_task_info dp_tasks[256];
 
 /* Gets the list of the tasks, as the debug panel does. Returns their number */

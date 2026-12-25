@@ -201,13 +201,8 @@ static int tty_ioctl_KDGKBMODE(struct tty *t, void *argp)
 
 static int tty_ioctl_KDSKBMODE(struct tty *t, void *argp)
 {
-    ulong mode;
+    ulong mode = (ulong) argp;
     struct process *pi = get_curr_proc();
-
-    if (t != pi->proc_tty)
-        return -EPERM; /* don't allow setting mode of other TTYs */
-
-    mode = (ulong) argp;
 
     switch (mode) {
 

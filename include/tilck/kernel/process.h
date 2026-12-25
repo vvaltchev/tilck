@@ -52,8 +52,8 @@ struct process {
      * always proc_tty, which the process can lose or change after that. It's
      * not inherited by the children.
      *
-     * NOTE: it's only the last one, for a process that changes its controlling
-     * terminal and sets the mode on both: the first one stays in raw mode.
+     * NOTE: it's only the last one, for a process that sets the mode on more
+     * than one terminal: the others stay in raw mode.
      */
     void *mediumraw_tty;
 
