@@ -35,7 +35,7 @@
 #include <tilck/kernel/debug_utils.h>     /* register_tilck_cmd */
 #include <tilck/kernel/modules.h>         /* REGISTER_MODULE */
 
-#include <tilck/mods/fb_console.h>        /* use_framebuffer + fb_* */
+#include <tilck/mods/fb_console.h>        /* the framebuffer console */
 
 #if MOD_tracing
 #include <tilck/mods/tracing.h>
@@ -583,21 +583,21 @@ tilck_sys_dp_get_runtime_info(ulong u_out, ulong _2, ulong _3, ulong _4)
     if (user_out_of_range((void *)u_out, sizeof(out)))
         return -EFAULT;
 
-    out.hypervisor      = (u8)in_hypervisor();
-    out.use_framebuffer = (u8)use_framebuffer();
-    out.tty_count       = (u32)kopt_ttys;
+    out.hypervisor = (u8)in_hypervisor();
+    out.tty_count  = (u32)kopt_ttys;
 
-    if (MOD_fb && use_framebuffer()) {
+    if (MOD_fb && is_console_on_framebuffer()) {
 
         struct fb_console_info fbi;
         fb_console_get_info(&fbi);
 
-        out.fb_opt_funcs = (u8)fb_is_using_opt_funcs();
-        out.fb_res_x     = fbi.res_x;
-        out.fb_res_y     = fbi.res_y;
-        out.fb_bpp       = fbi.bpp;
-        out.fb_font_w    = fbi.font_w;
-        out.fb_font_h    = fbi.font_h;
+        out.use_framebuffer = 1;
+        out.fb_opt_funcs    = (u8)fb_is_using_opt_funcs();
+        out.fb_res_x        = fbi.res_x;
+        out.fb_res_y        = fbi.res_y;
+        out.fb_bpp          = fbi.bpp;
+        out.fb_font_w       = fbi.font_w;
+        out.fb_font_h       = fbi.font_h;
     }
 
     out.clk_in_resync      = (u8)clock_in_resync();

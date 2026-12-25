@@ -238,14 +238,15 @@ struct dp_mtrr_info {
 /*
  * Run-time snapshot shown in the dp Options panel under the "Run-time"
  * section. Mirrors what the master kernel-side dp_opts.c had in its
- * right-hand column. All framebuffer fields are zero when MOD_fb is
- * compiled out or use_framebuffer is false — the userspace renderer
- * hides the fb_* rows in that case.
+ * right-hand column. All framebuffer fields are zero when the console
+ * is not on the framebuffer: on the serial port, for example, even if
+ * there is a framebuffer. The userspace renderer hides the fb_* rows
+ * in that case.
  */
 struct dp_runtime_info {
 
     u8   hypervisor;                       /* in_hypervisor() */
-    u8   use_framebuffer;                  /* use_framebuffer() */
+    u8   use_framebuffer;                  /* is_console_on_framebuffer() */
     u8   fb_opt_funcs;                     /* fb_is_using_opt_funcs() */
     u8   clk_in_resync;                    /* clock_in_resync() */
     u8   clk_in_full_resync;               /* clock_in_full_resync() */

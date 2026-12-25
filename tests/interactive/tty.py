@@ -7,5 +7,7 @@
 # The system tests of the terminals. The other runners give them a serial
 # terminal: here they have a video one, which does not behave in the same way.
 # The last one needs the framebuffer too.
-send_string_to_vm(r"devshell -c runall tty_setsid,tty_read,fmmap19{ret}")
-wait_for_text("Tests passed 3/3")
+send_string_to_vm(
+    r"devshell -c runall tty_setsid,tty_read,tty_dp_fb,fmmap19{ret}"
+)
+wait_for_text("Tests passed 4/4")

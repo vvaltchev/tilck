@@ -426,6 +426,39 @@ int cmd_tty_dp_tasks(int argc, char **argv)
     return 0;
 }
 
+/*
+ * Test that the debug panel says that the console is on the framebuffer, and
+ * gives its details, only when it is there. The console is on the screen if
+ * there is a tty1, and the framebuffer is there if there is an fb0. A machine
+ * with a framebuffer can have the console on the serial port: the test runner
+ * does not do that (its QEMU has no display), a run with -sercon does.
+ */
+int cmd_tty_dp_fb(int argc, char **argv)
+{
+    const bool has_fb = !access("/dev/fb0", F_OK);
+    const bool on_fb = has_fb && !access("/dev/tty1", F_OK);
+    struct dp_runtime_info ri = {0};
+    int rc;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    rc = syscall(TILCK_CMD_SYSCALL, TILCK_CMD_DP_GET_RUNTIME_INFO, (long)&ri);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("framebuffer: %d, console on it: %d\n", has_fb, on_fb);
+    printf("use_framebuffer: %u, screen: %u x %u x %u, font: %u x %u\n",
+           ri.use_framebuffer, ri.fb_res_x, ri.fb_res_y, ri.fb_bpp,
+           ri.fb_font_w, ri.fb_font_h);
+
+    DEVSHELL_CMD_ASSERT(ri.use_framebuffer == on_fb);
+    DEVSHELL_CMD_ASSERT((ri.fb_res_x && ri.fb_res_y && ri.fb_bpp) == on_fb);
+    DEVSHELL_CMD_ASSERT((ri.fb_font_w && ri.fb_font_h) == on_fb);
+    return 0;
+}
+
 /* What a program that wants to read the keys themselves does */
 static void tty_rawkill_set_raw(int fd)
 {
