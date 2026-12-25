@@ -1003,6 +1003,10 @@ run time; fbdoom itself.
   memory that is not cleared) and D-147 (page tables left in the user part
   of the kernel's directory by the 32-bit UEFI setup; read only). Review
   draft 36.
+- CI on `25514f9f9` (the fork() that shares the page tables, draft 36):
+  all 25 jobs passed (runs 51697423812 for i386, 9 of 9; 51697426665 for
+  riscv64, 15 of 15; 51697429752 for x86_64, 1 of 1), no retry in the
+  `interactive` and `coverage` jobs. `master` was not moved.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
