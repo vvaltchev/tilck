@@ -412,6 +412,73 @@ int cmd_sig_same_buf(int argc, char **argv)
     return 0;
 }
 
+#if defined(__i386__) || defined(__x86_64__)
+
+#define X86_FLAG_DF     0x400
+
+static volatile ulong sigh_flags_in_handler;
+
+static void sigh_flags_handler(int sig)
+{
+    ulong flags;
+
+    asmVolatile("pushf\n\t"
+                "pop %0\n\t"
+                : "=r" (flags));
+
+    sigh_flags_in_handler = flags;
+}
+
+/*
+ * Test that a handler starts with the direction flag clear, as any C function
+ * expects, and that the interrupted code gets its own back.
+ */
+int cmd_sigh_flags(int argc, char **argv)
+{
+    const int pid = getpid();
+    ulong flags;
+
+    sigh_install(SIGUSR1, &sigh_flags_handler);
+
+#if defined(__i386__)
+    asmVolatile("std\n\t"
+                "int $0x80\n\t"
+                "pushf\n\t"
+                "pop %0\n\t"
+                "cld\n\t"
+                : "=a" (flags)
+                : "a" (SYS_kill), "b" (pid), "c" (SIGUSR1)
+                : "memory", "cc");
+#else
+    asmVolatile("std\n\t"
+                "syscall\n\t"
+                "pushf\n\t"
+                "pop %0\n\t"
+                "cld\n\t"
+                : "=a" (flags)
+                : "a" (SYS_kill), "D" (pid), "S" (SIGUSR1)
+                : "rcx", "r11", "memory", "cc");
+#endif
+
+    printf("In the handler: %#lx, after it: %#lx\n",
+           sigh_flags_in_handler, flags);
+
+    DEVSHELL_CMD_ASSERT(sigh_flags_in_handler != 0);
+    DEVSHELL_CMD_ASSERT(!(sigh_flags_in_handler & X86_FLAG_DF));
+    DEVSHELL_CMD_ASSERT(flags & X86_FLAG_DF);
+    return 0;
+}
+
+#else
+
+int cmd_sigh_flags(int argc, char **argv)
+{
+    printf("No direction flag on this architecture: skip\n");
+    return 0;
+}
+
+#endif
+
 static jmp_buf sigh_jump_buf1;
 static sigjmp_buf sigh_jump_buf2;
 static void *volatile sigh_jump_frame;

@@ -55,6 +55,7 @@ int setup_sig_handler(regs_t *r,
         return rc;
 
     r->eip = user_func;
+    r->eflags &= ~EFLAGS_DF; /* every C function expects this flag clear */
     r->useresp -= SIG_HANDLER_ALIGN_ADJUST + sizeof(call_frame);
     rc = copy_to_user(TO_PTR(r->useresp), call_frame, sizeof(call_frame));
     if (rc)
