@@ -80,3 +80,9 @@ setup_sig_handler(struct task *ti,
 {
     NOT_IMPLEMENTED();
 }
+
+void
+restore_interrupted_regs(regs_t *r, const regs_t *saved)
+{
+    NOT_IMPLEMENTED();
+}

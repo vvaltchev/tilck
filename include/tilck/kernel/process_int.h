@@ -22,6 +22,7 @@ extern char *kernel_initial_stack[KERNEL_STACK_SIZE];
 void switch_to_initial_kernel_stack(void);
 int save_regs_on_user_stack(regs_t *r);
 void restore_regs_from_user_stack(regs_t *r);
+void restore_interrupted_regs(regs_t *r, const regs_t *saved);
 void free_common_task_allocs(struct task *ti);
 void process_free_mappings_info(struct process *pi);
 void task_info_reset_kernel_stack(struct task *ti);

@@ -88,31 +88,17 @@ int save_regs_on_user_stack(regs_t *r)
 
 void restore_regs_from_user_stack(regs_t *r)
 {
-    int rc;
-    ulong old_regs = regs_get_usersp(r);
+    regs_t saved;
 
-    /* Restore the registers we previously changed */
-    rc = copy_from_user(r, TO_PTR(old_regs), sizeof(*r));
+    if (copy_from_user(&saved, TO_PTR(regs_get_usersp(r)), sizeof(saved))) {
 
-    if (rc) {
         /* Oops, something really weird happened here */
         enable_preemption();
         terminate_process(0, SIGSEGV);
         NOT_REACHED();
     }
 
-#if defined(__i386__)
-    r->cs = X86_USER_CODE_SEL;
-    r->eflags |= EFLAGS_IF;
-#elif defined(__x86_64__)
-    NOT_IMPLEMENTED();
-#elif defined(__riscv)
-    r->sstatus |= SR_SPIE;
-#elif defined(KERNEL_TEST)
-        /* do nothing, that's OK */
-#else
-        #error Not implemented
-#endif
+    restore_interrupted_regs(r, &saved);
 }
 
 void setup_pause_trampoline(regs_t *r)

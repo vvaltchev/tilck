@@ -77,6 +77,42 @@ int setup_sig_handler(struct task *ti,
     return 0;
 }
 
+/*
+ * Put back in `r` the registers that a signal handler has interrupted. `saved`
+ * comes from the user stack: anything can be there. Therefore, take from it
+ * just what user code can change by itself:
+ *
+ *  - the general registers, the instruction pointer and the stack pointer:
+ *    with a bad value, the process gets a fault in user mode;
+ *
+ *  - the flags that the instructions set and test, and the direction flag. Not
+ *    the ones that give privileges (IOPL), nor any other.
+ *
+ * Everything else stays as it was when the task entered the kernel. For the
+ * segment registers, that's what the process has now: they are loaded in kernel
+ * mode, where a bad selector is a fault of the kernel. And custom_flags tells
+ * if the task owns the FPU registers: it does since its first FPU instruction,
+ * even if that was in the handler.
+ */
+void restore_interrupted_regs(regs_t *r, const regs_t *saved)
+{
+    const u32 fl_mask =
+        EFLAGS_CF | EFLAGS_PF | EFLAGS_AF | EFLAGS_ZF | EFLAGS_SF | EFLAGS_DF |
+        EFLAGS_OF;
+
+    r->edi = saved->edi;
+    r->esi = saved->esi;
+    r->ebp = saved->ebp;
+    r->ebx = saved->ebx;
+    r->edx = saved->edx;
+    r->ecx = saved->ecx;
+    r->eax = saved->eax;
+
+    r->eip = saved->eip;
+    r->useresp = saved->useresp;
+    r->eflags = (r->eflags & ~fl_mask) | (saved->eflags & fl_mask);
+}
+
 void
 kthread_create_init_regs_arch(regs_t *r, void *func)
 {

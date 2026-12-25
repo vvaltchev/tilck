@@ -63,6 +63,29 @@ int setup_sig_handler(struct task *ti,
     return 0;
 }
 
+/*
+ * Put back in `r` the registers that a signal handler has interrupted. `saved`
+ * comes from the user stack: anything can be there. Therefore, take from it
+ * just what user code can change by itself: the general registers and the
+ * program counter. With a bad value, the process gets a fault in user mode.
+ *
+ * Everything else stays as it was when the task entered the kernel. In sstatus
+ * there is the privilege level that the CPU returns to, and if the task owns
+ * the FPU registers: it does since its first FPU instruction, even if that was
+ * in the handler.
+ */
+void restore_interrupted_regs(regs_t *r, const regs_t *saved)
+{
+    const ulong kernel_sp = r->sp;
+
+    /* From x0, which is always zero, to x31. The user's x2 is `usersp` */
+    memcpy(r, saved, OFFSET_OF(regs_t, sepc));
+    r->sp = kernel_sp;
+
+    r->usersp = saved->usersp;
+    r->sepc = saved->sepc;
+}
+
 void
 kthread_create_init_regs_arch(regs_t *r, void *func)
 {

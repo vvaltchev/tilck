@@ -101,6 +101,7 @@ int get_syscall_num(void *func) { return -1; }
 
 void arch_add_initial_mem_regions(void) { }
 bool arch_add_final_mem_regions(void) { return false; }
+void restore_interrupted_regs(void *r, const void *saved) { NOT_REACHED(); }
 void setup_sig_handler(struct task *ti,
                        void *r,
                        ulong user_func,
