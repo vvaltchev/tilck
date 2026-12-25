@@ -1039,6 +1039,39 @@ int cmd_fcntl1(int argc, char **argv)
     return 0;
 }
 
+/*
+ * FD_CLOEXEC is the only flag of a handle: F_SETFD takes any value, and only
+ * that bit of it is what F_GETFD returns.
+ */
+int cmd_fcntl2(int argc, char **argv)
+{
+    static const int values[] = {
+        0, FD_CLOEXEC, 2, 3, 0xffff, 0xfffe, 0x10001, O_CLOEXEC, -1, -2,
+    };
+
+    int fd, rc, got, exp, wrong = 0;
+
+    fd = open("/dev/null", O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    for (int i = 0; i < ARRAY_SIZE(values); i++) {
+
+        rc = raw_fcntl(fd, F_SETFD, values[i]);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        got = raw_fcntl(fd, F_GETFD, 0);
+        exp = values[i] & FD_CLOEXEC;
+        printf("F_SETFD %#x: F_GETFD %#x, expected: %#x\n",
+               values[i], got, exp);
+
+        if (got != exp)
+            wrong++;
+    }
+
+    close(fd);
+    return wrong != 0;
+}
+
 static void
 rename1_check_file(const char *path)
 {
