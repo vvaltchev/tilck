@@ -664,6 +664,19 @@ int sys_getsid(int pid)
     return ret;
 }
 
+/*
+ * Is `parent`, the parent of `pi`, in another group of the same session? If so,
+ * it's a link: somebody who can care about the group of `pi`, as a shell does
+ * with its jobs. As on Linux, init does not count.
+ */
+static bool
+is_proc_group_link(struct process *parent, struct process *pi)
+{
+    return parent->pid != 1       &&
+           parent->sid == pi->sid &&
+           parent->pgid != pi->pgid;
+}
+
 struct proc_group_visit_ctx {
 
     int pgid;
@@ -680,19 +693,27 @@ static int proc_group_find_link(void *obj, void *arg)
     if (pi->pgid != ctx->pgid || atomic_load(&ti->state) == TASK_STATE_ZOMBIE)
         return 0;
 
-    parent = get_process(pi->parent_pid);
-
-    if (!parent || parent->pid == 1)
+    if (!(parent = get_process(pi->parent_pid)))
         return 0;
 
-    ctx->has_link = parent->sid == pi->sid && parent->pgid != pi->pgid;
+    if (atomic_load(&get_process_task(parent)->state) == TASK_STATE_ZOMBIE) {
+
+        /*
+         * A dead process cares about nobody. Only the process that is exiting
+         * can see itself as the dead parent of somebody, and just until its
+         * children get init as new parent. See hangup_orphaned_groups().
+         */
+        ASSERT(parent == get_curr_proc());
+        return 0;
+    }
+
+    ctx->has_link = is_proc_group_link(parent, pi);
     return ctx->has_link; /* stop at the first link */
 }
 
 /*
  * Is the process group orphaned? That is, there's nobody who could care about
- * its processes if they get stopped: none of them has a parent in another group
- * of the same session. As on Linux, init does not count as such a parent.
+ * its processes if they get stopped: none of them has a parent that is a link.
  */
 bool is_proc_group_orphaned(int pgid)
 {
@@ -704,6 +725,65 @@ bool is_proc_group_orphaned(int pgid)
     }
     enable_preemption();
     return !ctx.has_link;
+}
+
+/*
+ * Did the group `pgid` have a link that goes away with the exit of `pi`? That
+ * link was either the parent of `pi`, or `pi` itself for one of its children.
+ * As on Linux, a dead child that nobody has waited for counts too.
+ */
+static bool did_exit_remove_link(struct process *pi, int pgid)
+{
+    struct process *const parent = get_process(pi->parent_pid);
+    struct task *pos;
+
+    if (pi->pgid == pgid && parent && is_proc_group_link(parent, pi))
+        return true;
+
+    list_for_each_ro(pos, &pi->children, siblings_node) {
+        if (pos->pi->pgid == pgid && is_proc_group_link(pi, pos->pi))
+            return true;
+    }
+
+    return false;
+}
+
+static int hangup_group_of_stopped_task(void *obj, void *arg)
+{
+    struct task *const ti = obj;
+    struct process *const exiting = arg;
+    const int pgid = ti->pi->pgid;
+
+    /* A dying task can still have a stop pending, but it will never stop */
+    if (!is_task_stopped(ti) || is_task_dying(ti))
+        return 0;
+
+    if (did_exit_remove_link(exiting, pgid) && is_proc_group_orphaned(pgid)) {
+
+        /* After that, nobody is stopped in this group: we do it just once */
+        send_signal_to_group(pgid, SIGHUP);
+        send_signal_to_group(pgid, SIGCONT);
+    }
+
+    return 0;
+}
+
+/*
+ * The current process is exiting: did that leave any process group orphaned,
+ * with a stopped process in it? If so, nobody is left who would continue that
+ * process. Therefore, as POSIX says, all the processes of the group get SIGHUP,
+ * which tells them that they have been left alone and kills them by default,
+ * and then SIGCONT, that makes them run and act on that.
+ *
+ * Called when the process is dead already, so that it's not a link any more,
+ * but its children still have it as parent. Usually, no task is stopped and
+ * all of this is just one walk of the tasks, no matter how many children the
+ * process has.
+ */
+void hangup_orphaned_groups(void)
+{
+    ASSERT(in_currently_dying_task());
+    iterate_over_tasks(&hangup_group_of_stopped_task, get_curr_proc());
 }
 
 /*

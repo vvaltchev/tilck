@@ -284,6 +284,9 @@ void terminate_process(int exit_code, int term_sig)
 
     if (LIKELY(ti->tid != 1)) {
 
+        /* This looks at the children: they must still have us as parent */
+        hangup_orphaned_groups();
+
         /*
          * What if the dying task has any children? We have to set their parent
          * to init (pid 1) or to the nearest child subreaper, once that is
