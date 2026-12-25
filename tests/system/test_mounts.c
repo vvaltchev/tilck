@@ -186,3 +186,55 @@ int cmd_rofs1(int argc, char **argv)
 
     return mnt_check_cases(rofs1_cases, ARRAY_SIZE(rofs1_cases)) != 0;
 }
+
+#define DEV_X  "/dev/mntpt1_x"         /* nothing      */
+#define DEV_F  "/dev/null"             /* a device     */
+
+static const struct mnt_case mntpt1_cases[] =
+{
+    /* The mount point itself: a directory of its host, which is in use */
+    { T_MKDIR,     "/dev",           EEXIST    },
+    { T_MKDIR,     "/initrd",        EEXIST    },
+    { T_SYMLINK,   "/dev",           EEXIST    },
+    { T_SYMLINK,   "/initrd/",       EEXIST    },
+    { T_RMDIR,     "/dev",           EBUSY     },
+    { T_RMDIR,     "/dev//",         EBUSY     },
+    { T_RMDIR,     "/initrd",        EBUSY     },
+    { T_RMDIR,     "/dev/../dev",    EBUSY     },
+    { T_UNLINK,    "/dev",           EISDIR    },
+    { T_UNLINK,    "/dev/",          EISDIR    },
+    { T_UNLINK,    "/initrd",        EISDIR    },
+    { T_UNLINK,    "/initrd/",       EISDIR    },
+
+    /* The "." and the ".." of the root of what is mounted there */
+    { T_RMDIR,     "/dev/.",         EINVAL    },
+    { T_RMDIR,     "/dev/..",        ENOTEMPTY },
+    { T_RMDIR,     "/initrd/.",      EINVAL    },
+    { T_RMDIR,     "/initrd/..",     ENOTEMPTY },
+    { T_UNLINK,    "/dev/.",         EISDIR    },
+    { T_UNLINK,    "/dev/..",        EISDIR    },
+    { T_UNLINK,    "/initrd/.",      EISDIR    },
+    { T_UNLINK,    "/initrd/..",     EISDIR    },
+
+    /* In /dev, where on Tilck nothing can be made or removed */
+    { T_MKDIR,     DEV_F,            EEXIST    },
+    { T_SYMLINK,   DEV_F,            EEXIST    },
+    { T_SYMLINK,   DEV_X "/",        ENOENT    },
+    { T_RMDIR,     DEV_X,            ENOENT    },
+    { T_RMDIR,     DEV_X "/",        ENOENT    },
+    { T_UNLINK,    DEV_X,            ENOENT    },
+    { T_UNLINK,    DEV_X "/",        ENOENT    },
+    { T_UNLINK,    DEV_F "/",        ENOTDIR   },
+    { T_CHMOD,     DEV_X,            ENOENT    },
+};
+
+/* On a mount point, and in /dev, whose files are only the kernel's to make */
+int cmd_mntpt1(int argc, char **argv)
+{
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    return mnt_check_cases(mntpt1_cases, ARRAY_SIZE(mntpt1_cases)) != 0;
+}

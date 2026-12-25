@@ -1711,6 +1711,13 @@ static const struct {
     { INITRD_D,      INITRD_F,          EROFS,   EEXIST  },
     { INITRD_D,      INITRD_D "/x",     EROFS,   EROFS   },
     { INITRD_D "/.", INITRD_X,          EBUSY,   EROFS   },
+
+    /* Twice the same file, in a fs that has no rename operation on Tilck */
+    { "/dev/null",   "/dev/null",       0,       EEXIST  },
+    { "/dev/null",   "/dev//./null",    0,       EEXIST  },
+    { "/dev/null/",  "/dev/null",       ENOTDIR, ENOTDIR },
+    { "/dev/null",   "/dev/null/",      ENOTDIR, EEXIST  },
+    { "/dev/null",   "/dev/rn9_x/",     ENOTDIR, ENOENT  },
 };
 
 static int

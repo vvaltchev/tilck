@@ -583,17 +583,24 @@ vfs_rmdir_impl(struct mnt_fs *fs,
                struct vfs_path *p,
                ulong u1, ulong u2, ulong u3)
 {
+    const struct mnt_fs *entry_fs;
+
     /* As on Linux: the errors for "/", for "." and for ".." */
     if (!vfs_last_comp_is_name(p)) {
         const size_t len = vfs_last_comp_len(p);
         return !len ? -EBUSY : (len == 1 ? -EINVAL : -ENOTEMPTY);
     }
 
-    if (!(vfs_get_entry_fs(p)->flags & VFS_FS_RW))
+    entry_fs = vfs_get_entry_fs(p);
+
+    if (!(entry_fs->flags & VFS_FS_RW))
         return -EROFS;
 
     if (!p->fs_path.inode)
         return -ENOENT;
+
+    if (entry_fs != fs)
+        return -EBUSY; /* a mount point is in use */
 
     if (!fs->fsops->rmdir)
         return -EPERM;
@@ -617,11 +624,15 @@ vfs_unlink_impl(struct mnt_fs *fs,
                 struct vfs_path *p,
                 ulong u1, ulong u2, ulong u3)
 {
+    const struct mnt_fs *entry_fs;
+
     /* A path that ends with no name is that of a directory */
     if (!vfs_last_comp_is_name(p))
         return -EISDIR;
 
-    if (!(vfs_get_entry_fs(p)->flags & VFS_FS_RW))
+    entry_fs = vfs_get_entry_fs(p);
+
+    if (!(entry_fs->flags & VFS_FS_RW))
         return -EROFS;
 
     if (!p->fs_path.inode)
@@ -634,6 +645,9 @@ vfs_unlink_impl(struct mnt_fs *fs,
      */
     if (vfs_last_comp_has_slash(p))
         return p->fs_path.type == VFS_DIR ? -EISDIR : -ENOTDIR;
+
+    if (entry_fs != fs)
+        return -EISDIR; /* a mount point is a directory */
 
     if (!fs->fsops->unlink)
         return -EPERM;
@@ -1126,9 +1140,6 @@ vfs_rename_impl(struct mnt_fs *fs,
     if (vfs_get_entry_fs(oldp) != fs)
         return 0;
 
-    if (!fs->fsops->rename)
-        return -EPERM;
-
     /* A directory cannot be moved inside itself or one of its descendants */
     if (oldp->fs_path.type == VFS_DIR) {
         const vfs_inode_ptr_t dir = oldp->fs_path.inode;
@@ -1154,6 +1165,9 @@ vfs_rename_impl(struct mnt_fs *fs,
      */
     if (oldp->fs_path.inode == newp->fs_path.inode)
         return 0;
+
+    if (!fs->fsops->rename)
+        return -EPERM;
 
     return fs->fsops->rename(fs, oldp, newp);
 }
