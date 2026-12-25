@@ -432,6 +432,117 @@ For a probe that has to try many cases, each of which may stop the
 kernel, add one temporary devshell command taking the case's number
 and loop over the numbers with the line above, one boot per case.
 
+## Test programs never run bare on the host
+
+**A program that I or an agent wrote or changed never runs directly on
+this machine. No exception for "just once", "five seconds" or "it only
+reads".** On 2026-12-25 a stress test for job control, run bare to see
+what Linux does, got -1 from a `fork()` that failed and passed it to
+`kill()`. `kill(-1, SIGKILL)` signals every process of the user: the
+desktop, the tmux server and every Claude session died.
+
+The commands of this session run as the owner's user, next to everything
+he has open. So a test program has two places to run, and no third:
+
+- **On Tilck: in a VM**, with `scripts/dev/claude/vmrun` (see above).
+- **On Linux: in the sandbox**, with `scripts/dev/claude/sandbox`. It is
+  this repository's form of the wrapper that the global `CLAUDE.md`
+  asks for, with more layers: use it in place of that one.
+
+```bash
+scripts/dev/claude/sandbox probe p.c [args]    # check, compile, run
+scripts/dev/claude/sandbox run -- ./prog args  # any program or script
+scripts/dev/claude/sandbox run -d build/userapps -- ./devshell -c wpid6
+scripts/dev/claude/sandbox lint p.c            # the check alone
+scripts/dev/claude/sandbox selftest            # do the layers hold here?
+```
+
+**What this covers.** Every probe and test program, the stress ones
+first: anything that creates processes, sends signals, changes process
+groups, sessions or terminals, or tries a limit. Also Tilck's own
+system tests (the devshell) when they are run on Linux to compare. Not
+covered, and run as usual: the build, QEMU, the test runners, the unit
+tests, the tools of the tree.
+
+**The layers.** The first, the sixth and the seventh each stop the
+incident above alone; the others bound what a different mistake can do:
+
+1. A pid namespace: no process of the host can be named, so none can be
+   signalled. `kill(-1)` reaches the sandbox only. Its pid 1 ignores
+   the signals from inside, and when it exits the kernel kills the rest.
+2. A cgroup with hard limits: 128 tasks, 1 GB, no swap, the time of
+   four CPUs, 20 seconds. A fork bomb stops at the task limit; orphans
+   stay inside.
+3. No terminal of the host: stdin is `/dev/null`, the output is a pipe,
+   the program is in a session of its own.
+4. A read-only view of `/usr` and `/etc`, an empty `/home`, `/tmp` and
+   `/run`, no network, no capabilities, no core dumps.
+5. Pid 1 of the sandbox checks all of the above from inside before it
+   starts the program, and refuses otherwise (exit code 97).
+6. `probe.h`: a probe that includes it exits at once if it is neither
+   on Tilck nor in the sandbox, and cannot pass a bad pid to `kill()`.
+7. `sandbox lint`: a probe that calls `fork()` or `kill()` directly is
+   not compiled.
+8. The rules below, for what no tool can check.
+
+It is not a VM: it protects from mistakes, not from a program written
+to escape. **A stress test of Linux does not run in it without the
+owner's word:** say what it would do and wait. A stress test of Tilck
+runs in a VM, as any other test.
+
+### How a probe is written
+
+- **It includes `scripts/dev/claude/probe.h` and calls `probe_init()`
+  first.** It creates processes with `p_fork()` and signals them with
+  `p_kill()` or `p_kill_group()`: never `fork()`, `kill()` or their
+  relatives directly. The same source builds for Tilck.
+- **No pid that is 0 or negative reaches a signal**, unless `kill(0)` or
+  `kill(-1)` is itself what is measured: then `p_kill_raw()`, with a
+  comment that says so. A pid read from a pipe or a file is checked
+  where it is read.
+- **Every loop that creates processes is bounded by a count**, not only
+  by time, and the count is written in the source. The program reaps
+  its children, and does not leave more than a few orphans at a time.
+- **No shell `kill`, `pkill` or `killall`** with a computed argument, in
+  a probe or in a script around it.
+- It ends by itself, well inside the timeout, and says in one line what
+  it found.
+
+### How a probe is run
+
+1. **Write it in a step of its own**, with the file tools: the source is
+   then in the transcript. Never write, compile and run in one command.
+2. **Read all of it** before the first run, as someone else's code:
+   each `p_fork()`, each signal, each loop's bound.
+3. **Run it with `sandbox probe`**, with the default limits. A higher
+   limit (`-t`, `-p`, `-m`) needs a reason that can be said in a line,
+   and never goes in to make a failure go away.
+4. **A refusal is final.** If the sandbox refuses to start, `selftest`
+   fails, or the lint complains, stop and report: never run the program
+   another way, never edit the tool to let it through.
+
+A probe written before these rules (the scratch directories of older
+sessions have many) is new code: it passes the lint and a full reading
+before it runs again.
+
+### What differs from a run in a terminal
+
+- The program is the leader of a session already: its own `setsid()`
+  and `setpgid(0, 0)` fail. Fork first, and test in the child.
+- There is no controlling terminal: open a pseudo terminal and take it.
+- Orphans go to pid 1 of the sandbox, which is in another session, as
+  for the child of a daemon. The rules of the orphaned process groups
+  are the real ones.
+- No root, and no `/dev/kvm`. What needs root, or a real pid 1, needs a
+  VM with the host's kernel: ask the owner first.
+
+### Agents
+
+**Every brief for an agent that may write or run a test program says
+all of this:** it names this section, the three commands and the rule
+that nothing runs bare. An agent's stress program comes back to the
+architect to be read before its first run, wherever it would run.
+
 ## Architecture
 
 ```

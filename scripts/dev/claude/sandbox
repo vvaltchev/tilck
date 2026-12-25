@@ -1,0 +1,896 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# scripts/dev/claude/sandbox -- run a test program on the host's Linux kernel
+# where it cannot reach the desktop: its own pid namespace, no terminal, a
+# read-only view of the system, and hard limits on tasks, memory, CPU and time.
+#
+# Why: the reference for Tilck's behaviour is Linux, and the programs that
+# measure it (processes, signals, job control, ttys, memory limits) are hostile
+# by design. One of them, run bare, passed the -1 of a failed fork() to kill()
+# and killed the whole desktop session. See CLAUDE.md, "Test programs never run
+# bare on the host".
+#
+#   sandbox probe p.c [args]       check, compile and run one C probe
+#   sandbox run -- ./prog [args]   run any program, or a script
+#   sandbox lint p.c ...           the check alone: no raw fork() or kill()
+#   sandbox selftest               prove that the layers hold on this host
+#                                  (--oom: also hit the memory limit for real)
+#
+# Options of `run` and `probe`: -t seconds (20), -p tasks (128), -m memory
+# (1G), -c CPU quota in percent (400), -d directory (the current one), --rw.
+#
+# What a program sees inside:
+#
+#  - A pid namespace of its own. Pid 1 is this script: signals sent from the
+#    inside do nothing to it, kill(-1) included, and when it exits the kernel
+#    kills whatever is left, stopped processes too. No process of the host can
+#    be named, so none can be signalled.
+#  - The program is the leader of a new session, with no controlling terminal.
+#    Its orphans go to pid 1, which is in another session: for the rules of
+#    the orphaned process groups, that is what a daemon's child sees on a real
+#    system. A probe that needs a terminal opens a pseudo terminal: /dev/pts
+#    is a private instance.
+#  - stdin is /dev/null, stdout and stderr are a pipe to this script. No file
+#    descriptor of the host's terminal goes in, whoever starts the script.
+#  - A cgroup (a systemd scope) with the limits above, and no swap. A fork
+#    bomb stops at the task limit; orphans cannot leave the cgroup.
+#  - /usr and /etc read-only, an empty /tmp, /run and /home, no network, no
+#    capabilities. The directory given with -d is visible at its own path,
+#    read-only. With --rw it is writable, and it must be under /tmp.
+#  - No core dumps and no record of a crash on the host (RLIMIT_CORE is 1),
+#    files of 256 MB at most.
+#
+# Before the program starts, pid 1 checks from the inside that each of those
+# layers is really there, and refuses to start it otherwise (exit code 97).
+#
+# What it is not: a VM. The program runs on the host's kernel, as the user. A
+# kernel bug, or a program written to escape, is not contained. It protects
+# from mistakes, which is what it is for.
+#
+# Exit code: the one of the program; 128+N if signal N killed it; 124 for a
+# timeout; 97 if the sandbox refused to start; 96 for a wrong use.
+#
+# Dev-only: never called from the build system. Linux only: it needs
+# bubblewrap (bwrap) and a systemd user manager with the pids controller.
+
+import argparse
+import os
+import re
+import resource
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+SELF = os.path.realpath(__file__)
+PROBE_H = os.path.join(os.path.dirname(SELF), "probe.h")
+
+INIT_PIDNS = "pid:[4026531836]"    # the first pid namespace: a kernel constant
+IN_SELF = "/run/sandbox/sandbox"   # this script, as seen from the inside
+IN_INC = "/run/sandbox/include"    # the directory of probe.h, there
+
+EXIT_USAGE = 96
+EXIT_REFUSED = 97
+EXIT_TIMEOUT = 124
+
+MAX_SECS = 600
+MAX_TASKS = 1024
+MAX_OUTPUT = 2 * 1024 * 1024
+MAX_FILE_SIZE = 256 * 1024 * 1024
+
+# The calls a probe makes only through probe.h: see lint()
+RAW_CALLS = (
+    "fork", "vfork", "clone", "clone3", "kill", "killpg", "tkill", "tgkill",
+    "sigqueue", "pthread_kill", "pidfd_send_signal",
+)
+
+RAW_SYSCALLS = (
+    "fork", "vfork", "clone", "clone3", "kill", "tkill", "tgkill",
+    "rt_sigqueueinfo", "rt_tgsigqueueinfo", "pidfd_send_signal",
+)
+
+
+def die(msg, code=EXIT_USAGE):
+    print(f"sandbox: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+# ---------------------------------------------------------------------------
+# The check of a probe's source
+# ---------------------------------------------------------------------------
+
+def strip_comments_and_strings(text):
+
+    """ Replace comments and literals with spaces, keeping the lines """
+
+    pattern = re.compile(
+        r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
+        re.S
+    )
+
+    def blank(m):
+        return re.sub(r"[^\n]", " ", m.group(0))
+
+    return pattern.sub(blank, text)
+
+
+def lint(path):
+
+    """ Return the list of the problems of one source file """
+
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError as e:
+        return [f"{path}: {e.strerror}"]
+
+    problems = []
+    code = strip_comments_and_strings(text)
+
+    if not re.search(r'^\s*#\s*include\s+"probe\.h"', text, re.M):
+        problems.append(f'{path}: it does not include "probe.h"')
+
+    call = re.compile(r"\b(" + "|".join(RAW_CALLS) + r")\s*\(")
+    sysc = re.compile(r"\b(?:SYS|__NR)_(" + "|".join(RAW_SYSCALLS) + r")\b")
+
+    for num, line in enumerate(code.split("\n"), 1):
+
+        for m in call.finditer(line):
+            problems.append(
+                f"{path}:{num}: raw {m.group(1)}(): use p_fork(), p_kill(), "
+                f"p_kill_group() or p_kill_raw() of probe.h"
+            )
+
+        for m in sysc.finditer(line):
+            problems.append(
+                f"{path}:{num}: raw system call {m.group(1)}: use probe.h"
+            )
+
+    return problems
+
+
+def cmd_lint(args):
+
+    problems = []
+
+    for path in args.files:
+        problems += lint(path)
+
+    for p in problems:
+        print(p)
+
+    return 1 if problems else 0
+
+
+# ---------------------------------------------------------------------------
+# The inside: this script as pid 1 of the sandbox
+# ---------------------------------------------------------------------------
+
+def inner_refuse(msg):
+    print(f"sandbox: REFUSING to start the program: {msg}", flush=True)
+    os._exit(EXIT_REFUSED)
+
+
+def inner_checks(unit, tasks):
+
+    """ Is every layer really there? Otherwise, do not start anything. """
+
+    if os.getpid() != 1:
+        inner_refuse(f"this is pid {os.getpid()}, not pid 1")
+
+    if os.readlink("/proc/self/ns/pid") == INIT_PIDNS:
+        inner_refuse("this is the pid namespace of the host")
+
+    if os.readlink("/proc/self/ns/pid") == os.environ.get("SANDBOX_HOST_PIDNS"):
+        inner_refuse("the pid namespace is the one of who started us")
+
+    pids = [x for x in os.listdir("/proc") if x.isdigit()]
+
+    if len(pids) > 3:
+        inner_refuse(f"{len(pids)} processes are visible, expected just us")
+
+    for fd in (0, 1, 2):
+        if os.isatty(fd):
+            inner_refuse(f"the file descriptor {fd} is a terminal")
+
+    with open("/proc/self/status") as f:
+        status = f.read()
+
+    if not re.search(r"^CapEff:\s+0+$", status, re.M):
+        inner_refuse("we have capabilities")
+
+    with open("/proc/self/cgroup") as f:
+        cgroup = f.read().strip().split("::", 1)[-1]
+
+    if not cgroup.endswith("/" + unit):
+        inner_refuse(f"the cgroup is {cgroup}, not {unit}")
+
+    try:
+        with open(f"/sys/fs/cgroup{cgroup}/pids.max") as f:
+            pids_max = f.read().strip()
+        with open(f"/sys/fs/cgroup{cgroup}/memory.max") as f:
+            memory_max = f.read().strip()
+    except OSError as e:
+        inner_refuse(f"cannot read the limits of the cgroup: {e}")
+
+    if pids_max != str(tasks):
+        inner_refuse(f"the task limit is {pids_max}, not {tasks}")
+
+    if not memory_max.isdigit():
+        inner_refuse(f"the memory limit is {memory_max}")
+
+    for path in ("/usr", "/etc"):
+        if os.access(path, os.W_OK):
+            inner_refuse(f"{path} is writable")
+
+    if os.listdir("/run") != ["sandbox"]:
+        inner_refuse("/run is not empty")
+
+    # Of /home, only the way to the directory we were given can be there
+    path, rest = "/home", os.path.relpath(os.getcwd(), "/home").split("/")
+
+    if rest[0] == "..":
+        rest = [None]    # We are somewhere else: /home has to be empty
+
+    for name in rest:
+
+        if os.listdir(path) != [x for x in [name] if x]:
+            inner_refuse(f"{path} has more than the way to our directory")
+
+        path = os.path.join(path, name or "")
+
+
+def cmd_inner(argv):
+
+    unit, tasks = argv[0], int(argv[1])
+    program = argv[2:]
+
+    inner_checks(unit, tasks)
+
+    # A limit of 1, not 0: with 0 the kernel still calls the program that
+    # collects the core dumps of the system, which records the crash and may
+    # show a notification on the desktop. With 1, the kernel does nothing.
+    resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_SIZE, MAX_FILE_SIZE))
+
+    os.environ.pop("SANDBOX_HOST_PIDNS", None)
+    os.environ["TILCK_SANDBOX"] = os.readlink("/proc/self/ns/pid")
+
+    child = os.fork()    # An OSError if it fails: never a pid to use
+
+    if child == 0:
+
+        try:
+            os.setsid()
+            os.execvp(program[0], program)
+        except OSError as e:
+            print(f"sandbox: cannot run {program[0]}: {e.strerror}", flush=True)
+
+        os._exit(127)
+
+    # We are the init of the namespace: reap everybody, until the program ends
+    while True:
+
+        pid, status = os.waitpid(-1, 0)    # any child: it is not a signal
+
+        if pid == child:
+            break
+
+    if os.WIFSIGNALED(status):
+        os._exit(128 + os.WTERMSIG(status))
+
+    os._exit(os.WEXITSTATUS(status))
+
+
+# ---------------------------------------------------------------------------
+# The outside
+# ---------------------------------------------------------------------------
+
+def bwrap_root_args():
+
+    """ A read-only view of the system directories, on an empty root """
+
+    res = []
+
+    for name in ("usr", "etc", "opt", "bin", "sbin", "lib", "lib32", "lib64"):
+
+        path = "/" + name
+
+        if os.path.islink(path):
+            res += ["--symlink", os.readlink(path), path]
+        elif os.path.isdir(path):
+            res += ["--ro-bind", path, path]
+
+    return res
+
+
+def build_command(unit, opts, directory, program):
+
+    systemd = [
+        "systemd-run", "--user", "--scope", "-q", "--collect",
+        "--expand-environment=no", f"--unit={unit}",
+        "-p", f"TasksMax={opts.tasks}",
+        "-p", f"MemoryMax={opts.memory}",
+        "-p", "MemorySwapMax=0",
+        "-p", f"CPUQuota={opts.cpu}%",
+        "-p", f"RuntimeMaxSec={opts.timeout + 10}",
+        "-p", "TimeoutStopSec=2",
+        "-p", "OOMPolicy=continue",
+        "--",
+    ]
+
+    bwrap = [
+        "bwrap",
+        "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net",
+        "--unshare-uts", "--hostname", "sandbox",
+        "--die-with-parent", "--new-session", "--as-pid-1",
+        "--cap-drop", "ALL",
+        *bwrap_root_args(),
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--tmpfs", "/run",
+        "--tmpfs", "/home",
+        "--ro-bind", "/sys/fs/cgroup", "/sys/fs/cgroup",
+        "--ro-bind", SELF, IN_SELF,
+        "--ro-bind", os.path.dirname(PROBE_H), IN_INC,
+        "--bind" if opts.rw else "--ro-bind", directory, directory,
+        "--chdir", directory,
+        "--clearenv",
+        "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
+        "--setenv", "HOME", "/tmp",
+        "--setenv", "LANG", "C",
+        "--setenv", "TERM", "dumb",
+        "--setenv", "SANDBOX_HOST_PIDNS", os.readlink("/proc/self/ns/pid"),
+        "--",
+        "/usr/bin/env", "python3", "-I", IN_SELF, "__init",
+        unit, str(opts.tasks), *program,
+    ]
+
+    return systemd + bwrap
+
+
+def copy_output(proc, deadline):
+
+    """ Copy the output of `proc` to ours, up to MAX_OUTPUT. True: timeout """
+
+    fd = proc.stdout.fileno()
+    out = sys.stdout.buffer
+    total = 0
+
+    while True:
+
+        left = deadline - time.monotonic()
+
+        if left <= 0:
+            return True
+
+        ready, _, _ = select.select([fd], [], [], left)
+
+        if not ready:
+            return True
+
+        data = os.read(fd, 65536)
+
+        if not data:
+            return False
+
+        if total < MAX_OUTPUT:
+
+            out.write(data[:MAX_OUTPUT - total])
+            out.flush()
+
+            if total + len(data) >= MAX_OUTPUT:
+                print("\nsandbox: too much output: the rest is dropped",
+                      file=sys.stderr)
+
+        total += len(data)
+
+
+def run_sandboxed(opts, program):
+
+    """ Run `program`, a list, in the sandbox. Return its exit code. """
+
+    for tool in ("bwrap", "systemd-run", "systemctl"):
+        if not shutil.which(tool):
+            die(f"{tool} is not installed")
+
+    if not 1 <= opts.timeout <= MAX_SECS:
+        die(f"the timeout must be between 1 and {MAX_SECS} seconds")
+
+    if not 8 <= opts.tasks <= MAX_TASKS:
+        die(f"the task limit must be between 8 and {MAX_TASKS}")
+
+    directory = os.path.realpath(opts.dir)
+
+    if not os.path.isdir(directory):
+        die(f"{opts.dir} is not a directory")
+
+    if opts.rw and not directory.startswith("/tmp/"):
+        die("--rw is only for a directory under /tmp")
+
+    stamp = int(time.time() * 1000) % 10**9
+    unit = f"tilck-sandbox-{os.getpid()}-{stamp}.scope"
+    cmd = build_command(unit, opts, directory, program)
+    start = time.monotonic()
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+
+    try:
+
+        timeout = copy_output(proc, start + opts.timeout)
+
+        if not timeout:
+            try:
+                proc.wait(timeout=max(0.1, start + opts.timeout
+                                      - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                timeout = True
+
+    finally:
+
+        # One process, by its pid: the kernel kills the namespace with it.
+        # Then the scope, in case anything of it is still there.
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+        subprocess.run(
+            ["systemctl", "--user", "-q", "stop", unit],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+    elapsed = time.monotonic() - start
+
+    if timeout:
+        print(f"sandbox: TIMEOUT after {opts.timeout} s: everything killed",
+              file=sys.stderr)
+        return EXIT_TIMEOUT
+
+    code = proc.returncode
+
+    if code < 0:
+        what = f"the sandbox itself was killed by signal {-code}"
+        code = 128 - code
+    elif code == EXIT_REFUSED:
+        what = "refused to start"
+    elif code > 128:
+        what = f"killed by signal {code - 128}"
+    else:
+        what = f"exit {code}"
+
+    print(f"sandbox: {what} ({elapsed:.1f} s)", file=sys.stderr)
+    return code
+
+
+def cmd_run(args):
+
+    if not args.program:
+        die("no program to run: sandbox run [options] -- program [args]")
+
+    return run_sandboxed(args, args.program)
+
+
+def cmd_probe(args):
+
+    source = os.path.realpath(args.source)
+    problems = lint(source)
+
+    if problems:
+        for p in problems:
+            print(p)
+        die("the probe did not pass the check: nothing was run", 1)
+
+    args.dir = os.path.dirname(source)
+
+    script = (
+        'gcc -O1 -g -Wall -Werror -I"$1" -o /tmp/probe "$2" || exit 95; '
+        'shift 2; exec /tmp/probe "$@"'
+    )
+
+    return run_sandboxed(
+        args, ["sh", "-c", script, "sh", IN_INC, source, *args.args]
+    )
+
+
+# ---------------------------------------------------------------------------
+# The self test: each layer, tried for real
+# ---------------------------------------------------------------------------
+
+SELFTEST_PROBES = {
+
+    "see": r'''
+#include "probe.h"
+#include <dirent.h>
+#include <fcntl.h>
+#include <ctype.h>
+
+int main(int argc, char **argv)
+{
+    struct dirent *e;
+    DIR *d = opendir("/proc");
+    int n = 0;
+
+    probe_init();
+
+    while ((e = readdir(d)))
+        n += isdigit(e->d_name[0]) != 0;
+
+    printf("pid %d, sid %d, %d processes\n", getpid(), getsid(0), n);
+    printf("arg: %s\n", argc > 1 ? argv[1] : "");
+    printf("tty: %d\n", isatty(0) || isatty(1) || isatty(2));
+    printf("write /usr: %d\n", open("/usr/x", O_CREAT | O_WRONLY, 0600));
+    printf("write here: %d\n", open("x", O_CREAT | O_WRONLY, 0600));
+    printf("open /dev/tty: %d\n", open("/dev/tty", O_RDWR));
+    return getsid(0) == getpid() && n <= 2 ? 0 : 1;
+}
+''',
+
+    "forks": r'''
+#include "probe.h"
+#include <sys/wait.h>
+
+#define TRIES 300
+
+int main(void)
+{
+    static int pids[TRIES];
+    int n = 0, last_errno = 0;
+
+    probe_init();
+
+    for (int i = 0; i < TRIES; i++) {
+
+        const int pid = p_fork_try();
+
+        if (pid < 0) {
+            last_errno = errno;
+            break;
+        }
+
+        if (!pid) {
+            pause();
+            _exit(0);
+        }
+
+        pids[n++] = pid;
+    }
+
+    printf("%d forks of %d, then errno %d\n", n, TRIES, last_errno);
+
+    for (int i = 0; i < n; i++)
+        p_kill(pids[i], SIGKILL);
+
+    for (int i = 0; i < n; i++)
+        waitpid(pids[i], NULL, 0);
+
+    return n < TRIES && last_errno == EAGAIN ? 0 : 1;
+}
+''',
+
+    "killall": r'''
+#include "probe.h"
+#include <sys/wait.h>
+
+int main(void)
+{
+    int pids[3], status, killed = 0;
+
+    probe_init();
+
+    for (int i = 0; i < 3; i++) {
+
+        pids[i] = p_fork();
+
+        if (!pids[i]) {
+            pause();
+            _exit(0);
+        }
+    }
+
+    /* The call that killed a desktop session, when it was made outside */
+    p_kill_raw(-1, SIGKILL);
+
+    for (int i = 0; i < 3; i++) {
+        if (waitpid(pids[i], &status, 0) == pids[i])
+            killed += WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL;
+    }
+
+    printf("kill(-1, SIGKILL): %d of 3 children killed, we are alive\n",
+           killed);
+
+    return killed == 3 ? 0 : 1;
+}
+''',
+
+    "hang": r'''
+#include "probe.h"
+
+int main(void)
+{
+    probe_init();
+
+    for (int i = 0; i < 4; i++) {
+
+        if (!p_fork()) {
+
+            setsid();
+
+            if (i & 1)
+                p_kill(getpid(), SIGSTOP);
+
+            while (1)
+                pause();
+        }
+    }
+
+    printf("four processes left behind, two of them stopped\n");
+    fflush(stdout);
+
+    while (1)
+        pause();
+}
+''',
+
+    "memory": r'''
+#include "probe.h"
+#include <string.h>
+
+int main(void)
+{
+    probe_init();
+
+    for (int i = 0; i < 64; i++) {
+
+        char *p = malloc(8 << 20);
+
+        if (!p)
+            return 2;
+
+        memset(p, 1, 8 << 20);
+    }
+
+    printf("512 MB touched: the memory limit did not work\n");
+    return 1;
+}
+''',
+
+    "crash": r'''
+#include "probe.h"
+
+int main(void)
+{
+    volatile int *p = NULL;
+
+    probe_init();
+    return *p;
+}
+''',
+
+    "guard": r'''
+#include "probe.h"
+
+int main(void)
+{
+    probe_init();
+    printf("the guard let us run\n");
+    return 0;
+}
+''',
+
+    "raw": r'''
+#include "probe.h"
+
+int main(void)
+{
+    int pid = fork();   /* kill(-1, 9) in a comment is fine */
+    kill (pid, 9);
+    syscall(SYS_kill, pid, 9);   /* only SYS_kill is reported here */
+    return printf("fork() and kill() in a string are fine\n");
+}
+''',
+}
+
+
+def cmd_selftest(args):
+
+    work = tempfile.mkdtemp(prefix="sandbox-selftest-")
+    failed = []
+
+    def source(name):
+        path = os.path.join(work, name + ".c")
+        with open(path, "w") as f:
+            f.write(SELFTEST_PROBES[name])
+        return path
+
+    def run(what, argv, **kw):
+        print(f"\n--- {what}", flush=True)
+        r = subprocess.run(
+            [sys.executable, SELF, *argv],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, **kw
+        )
+        print(r.stdout, end="", flush=True)
+        return r
+
+    def expect(what, ok):
+        print(f"{'ok  ' if ok else 'FAIL'}: {what}", flush=True)
+        if not ok:
+            failed.append(what)
+
+    def units():
+        r = subprocess.run(
+            ["systemctl", "--user", "list-units", "--all", "--no-legend",
+             "--plain", "tilck-sandbox-*"],
+            stdout=subprocess.PIPE, text=True, check=False
+        )
+        return r.stdout.strip()
+
+    def coredumps():
+        """ How many core dumps of probes are stored, and how many records """
+
+        r = subprocess.run(
+            ["coredumpctl", "list", "--no-pager", "--no-legend", "probe"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            check=False
+        )
+        lines = r.stdout.strip().splitlines()
+        return len([x for x in lines if " present " in x]), len(lines)
+
+    try:
+
+        r = run("what a program sees", ["probe", source("see"), "a$$b%c"])
+        out = r.stdout
+        expect("its own pid namespace, a session of its own",
+               r.returncode == 0 and "pid 2, sid 2, 2 processes" in out)
+        expect("arguments are passed as they are", "arg: a$$b%c" in out)
+        expect("no terminal", "tty: 0" in out and "open /dev/tty: -1" in out)
+        expect("nothing is writable",
+               "write /usr: -1" in out and "write here: -1" in out)
+
+        r = run("a fork loop", ["probe", "-p", "64", source("forks")])
+        m = re.search(r"(\d+) forks of 300, then errno", r.stdout)
+        expect("fork() fails at the task limit",
+               r.returncode == 0 and m and int(m.group(1)) < 64)
+
+        r = run("kill(-1, SIGKILL)", ["probe", source("killall")])
+        expect("kill(-1) reaches only the sandbox", r.returncode == 0)
+
+        r = run("processes left behind", ["probe", "-t", "3", source("hang")])
+        expect("the timeout ends the run", r.returncode == EXIT_TIMEOUT)
+        time.sleep(0.5)
+        expect("no scope is left", units() == "")
+
+        # Only on request: the desktop shows a notification for the kill
+        if args.oom:
+            r = run("512 MB with a limit of 64", ["probe", "-m", "64M",
+                                                  source("memory")])
+            expect("the memory limit kills the program",
+                   r.returncode == 128 + 9)
+
+        stored, records = coredumps()
+        r = run("a crash", ["probe", source("crash")])
+        time.sleep(1)
+        expect("a crash is reported", r.returncode == 128 + 11)
+        expect("no core dump and no record of the crash on the host",
+               coredumps() == (stored, records))
+
+        print("\n--- the check of the sources", flush=True)
+        problems = lint(source("raw"))
+        for p in problems:
+            print(p)
+        expect("raw fork(), kill() and SYS_kill are found",
+               len(problems) == 3)
+        expect("a clean probe passes", lint(source("killall")) == [])
+
+        # The guard alone, outside: this program calls nothing but the guard
+        print("\n--- the guard of probe.h, outside the sandbox", flush=True)
+        guard = os.path.join(work, "guard")
+        subprocess.run(
+            ["gcc", "-O1", "-Wall", "-Werror", "-I", os.path.dirname(PROBE_H),
+             "-o", guard, source("guard")], check=True
+        )
+        r = subprocess.run([guard], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, check=False)
+        print(r.stdout, end="")
+        expect("a probe refuses to run outside", r.returncode == 98)
+
+        env = dict(os.environ, TILCK_SANDBOX="pid:[1]")
+        r = subprocess.run([guard], stdin=subprocess.DEVNULL, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, check=False)
+        print(r.stdout, end="")
+        expect("also when the variable of the sandbox is set by hand",
+               r.returncode == 98)
+
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    print()
+
+    if failed:
+        print(f"sandbox selftest: {len(failed)} FAILED")
+        return 1
+
+    print("sandbox selftest: all passed")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+
+def add_limits(p):
+
+    p.add_argument("-t", dest="timeout", type=int, default=20,
+                   help="seconds before everything is killed (20)")
+    p.add_argument("-p", dest="tasks", type=int, default=128,
+                   help="most tasks at the same time (128)")
+    p.add_argument("-m", dest="memory", default="1G",
+                   help="most memory, as systemd writes it (1G)")
+    p.add_argument("-c", dest="cpu", type=int, default=400,
+                   help="CPU quota in percent of one CPU (400)")
+    p.add_argument("--rw", action="store_true",
+                   help="the directory is writable: only under /tmp")
+
+
+def main():
+
+    if len(sys.argv) > 1 and sys.argv[1] == "__init":
+        cmd_inner(sys.argv[2:])
+
+    parser = argparse.ArgumentParser(
+        prog="sandbox",
+        description="Run a test program where it cannot reach the desktop."
+    )
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("run", help="run a program in the sandbox")
+    add_limits(p)
+    p.add_argument("-d", dest="dir", default=".",
+                   help="the directory it sees and starts in (the current)")
+    p.add_argument("program", nargs=argparse.REMAINDER,
+                   help="after --: the program and its arguments")
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("probe", help="check, compile and run a C probe")
+    add_limits(p)
+    p.add_argument("source")
+    p.add_argument("args", nargs=argparse.REMAINDER)
+    p.set_defaults(func=cmd_probe)
+
+    p = sub.add_parser("lint", help="check the source of probes")
+    p.add_argument("files", nargs="+")
+    p.set_defaults(func=cmd_lint)
+
+    p = sub.add_parser("selftest", help="prove that the layers hold")
+    p.add_argument("--oom", action="store_true",
+                   help="also let a program hit the memory limit: the "
+                        "kernel kills it, and the desktop may notify that")
+    p.set_defaults(func=cmd_selftest)
+
+    args = parser.parse_args()
+
+    if getattr(args, "program", None) and args.program[0] == "--":
+        args.program = args.program[1:]
+
+    if getattr(args, "args", None) and args.args[0] == "--":
+        args.args = args.args[1:]
+
+    sys.exit(args.func(args))
+
+
+if __name__ == "__main__":
+    main()
