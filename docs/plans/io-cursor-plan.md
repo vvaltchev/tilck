@@ -1041,6 +1041,19 @@ run time; fbdoom itself.
   board, macOS and FreeBSD hosts, riscv64 with GCC 12.4. Open with the
   owner: `-noacpi` in the default test mode; the toolchain workflows now
   boot riscv64 without the U-Boot that they build.
+- CI on `b87f17dce` (direct boot, on top of the fork() series; draft 37):
+  all 25 jobs passed (runs 51701374806 for i386, 9 of 9; 51701377745 for
+  riscv64, 15 of 15, with GCC 12.4 and 13.3; 51701380588 for x86_64, 1 of
+  1), no retry seen. The matrix jobs ran `run_all_tests -c` with the new
+  default, the i386 `interactive` and `coverage` jobs and the riscv64
+  `coverage` job with `--boot loader`. The test step of the matrix jobs
+  took 6% less in total on i386 and 7% less on riscv64 than in the run
+  before, on shared runners: within what two runs differ by. `master` was
+  not moved.
+- The owner decided (2026-12-24) that the toolchain workflows boot through
+  the loader: `d980cb5d8`. A round on the 24 local defects started the same
+  day, at his request: four Opus agents in the four worktrees on 23 of
+  them, and D-130 (the scheduler) for the architect.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
