@@ -7,6 +7,7 @@
 #include <tilck/common/printk.h>
 
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/process.h>
@@ -53,6 +54,7 @@ void setup_uefi_runtime_services(void)
     EFI_STATUS status;
     EFI_RUNTIME_SERVICES *RT;
     EFI_MEMORY_DESCRIPTOR *virt_map;
+    pdir_t *tmp_pdir;
     EFI_TIME t;
     u32 num_entries = 0;
 
@@ -76,7 +78,15 @@ void setup_uefi_runtime_services(void)
      * When SetVirtualAddressMap() is called, the physical
      * addresses should be directly accessible. So, identity
      * map them.
+     *
+     * Those addresses are in the user space. The kernel's page
+     * directory must have nothing there, not even an empty page
+     * table: every process starts with a clone of it. Therefore,
+     * use another one until the firmware has the new addresses.
      */
+    if (!(tmp_pdir = pdir_clone(get_kernel_pdir())))
+        panic("Failed to allocate the page directory for UEFI");
+
     for (int i = 0; i < get_mem_regions_count(); i++) {
 
         get_mem_region(i, &ma);
@@ -96,7 +106,7 @@ void setup_uefi_runtime_services(void)
         const bool rw = (ma.type == TILCK_BOOT_EFI_RUNTIME_RW);
 
         const size_t count =
-            map_pages(get_kernel_pdir(),
+            map_pages(tmp_pdir,
                       TO_PTR(pbegin),
                       pbegin,
                       page_count,
@@ -140,6 +150,8 @@ void setup_uefi_runtime_services(void)
         virt_map[num_entries++] = desc;
     }
 
+    set_curr_pdir(tmp_pdir);
+
     status =
         RT->SetVirtualAddressMap(num_entries * sizeof(EFI_MEMORY_DESCRIPTOR),
                                  sizeof(EFI_MEMORY_DESCRIPTOR),
@@ -173,11 +185,14 @@ void setup_uefi_runtime_services(void)
             (ulong)LINEAR_MAPPING_SIZE
         );
         const size_t page_count = (pend - pbegin) >> PAGE_SHIFT;
-        unmap_pages(get_kernel_pdir(),
+        unmap_pages(tmp_pdir,
                     TO_PTR(pbegin),
                     page_count,
                     false);
     }
+
+    set_curr_pdir(get_kernel_pdir());
+    pdir_destroy(tmp_pdir);
 
     /*
      * Make sure that UEFI Runtime Services

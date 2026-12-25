@@ -891,6 +891,12 @@ static bool pdir_clone_user_part(pdir_t *new_pdir, pdir_t *pdir)
         if (!e.present)
             continue;
 
+        /*
+         * The kernel's page directory has no user part. If it had one, every
+         * process would start with its page tables, which the user can't use.
+         */
+        ASSERT(pdir != __kernel_pdir);
+
         /* User-space cannot use 4-MB pages */
         ASSERT(!e.psize);
 
