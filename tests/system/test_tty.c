@@ -278,21 +278,6 @@ int cmd_tty_sctty(int argc, char **argv)
     return 0;
 }
 
-/* Is the controlling terminal of this process the first serial port? */
-static bool is_ctty_serial(void)
-{
-    const int fd = open("/dev/ttyS0", O_RDWR | O_NOCTTY);
-    bool res;
-
-    if (fd < 0)
-        return false;
-
-    /* Only a process that has the terminal as its own gets the group */
-    res = tcgetpgrp(fd) >= 0;
-    close(fd);
-    return res;
-}
-
 /*
  * Test who can read a terminal: a process that belongs to it (the terminal is
  * its controlling one) only if its group is the foreground one, and any other
@@ -313,8 +298,6 @@ int cmd_tty_read(int argc, char **argv)
         { "background group, no terminal", true,  true,  EAGAIN },
     };
 
-    /* On Tilck, a serial terminal can be read by the background groups too */
-    const bool no_job_control = running_on_tilck() && is_ctty_serial();
     int fd, pid, rc, wstatus;
     pid_t saved_pgid;
     bool failed = false;
@@ -332,7 +315,6 @@ int cmd_tty_read(int argc, char **argv)
 
     for (int i = 0; i < ARRAY_SIZE(cases); i++) {
 
-        const int err = no_job_control ? EAGAIN : cases[i].err;
         pid = fork();
         DEVSHELL_CMD_ASSERT(pid >= 0);
 
@@ -352,9 +334,9 @@ int cmd_tty_read(int argc, char **argv)
         DEVSHELL_CMD_ASSERT(rc == pid);
         DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
         printf("    %s: errno: %d, expected: %d\n",
-               cases[i].who, WEXITSTATUS(wstatus), err);
+               cases[i].who, WEXITSTATUS(wstatus), cases[i].err);
 
-        failed = failed || WEXITSTATUS(wstatus) != err;
+        failed = failed || WEXITSTATUS(wstatus) != cases[i].err;
     }
 
     /*

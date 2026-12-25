@@ -574,19 +574,16 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 
     ASSERT(is_preemption_enabled());
 
-    if (!t->serial_port_fwd && !in_panic()) {
+    if (pi->proc_tty == t && pi->pgid != t->fg_pgid && !in_panic()) {
 
-        if (pi->proc_tty == t && pi->pgid != t->fg_pgid) {
-
-            /*
-             * Cannot read from this TTY, as it's the controlling terminal of
-             * the process (and not a serial one), which is not in the
-             * terminal's foreground process group. A process that has another
-             * controlling terminal, or none, can read: the job control of a
-             * terminal is only about the processes that belong to it.
-             */
-            return -EIO;
-        }
+        /*
+         * Cannot read from this TTY, as it's the controlling terminal of the
+         * process, which is not in the terminal's foreground process group. A
+         * process that has another controlling terminal, or none, can read: the
+         * job control of a terminal is only about the processes that belong to
+         * it.
+         */
+        return -EIO;
     }
 
     if (!c->left)
