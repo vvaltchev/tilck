@@ -1955,6 +1955,47 @@ TEST_F(console_test, canon_erase_handles_caret_control_char)
    )");
 }
 
+/*
+ * Ctrl+C, Ctrl+\ and Ctrl+Z discard the input that nobody has read yet, unless
+ * NOFLSH is set. Without ISIG, they are characters as any other.
+ */
+TEST_F(console_test, signal_chars_and_pending_input)
+{
+    static const int chars[] = { VINTR, VQUIT, VSUSP };
+
+    for (int cc : chars) {
+
+        const char ctrl_char = (char)t->c_term.c_cc[cc];
+        char buf[16] = {0};
+        size_t n;
+
+        const auto type_all = [&]() {
+
+            for (char c : string("abc") + ctrl_char + "def\n")
+                feed_key((u8)c);
+
+            n = drain_tty_input(buf, sizeof(buf));
+        };
+
+        type_all();
+        ASSERT_EQ(string(buf, n), "def\n");
+        ASSERT_EQ(t->end_line_delim_count, 1);
+        tty_inbuf_reset(t);
+
+        t->c_term.c_lflag |= NOFLSH;
+        type_all();
+        ASSERT_EQ(string(buf, n), "abcdef\n");
+        tty_inbuf_reset(t);
+
+        t->c_term.c_lflag &= ~(tcflag_t)ISIG;
+        type_all();
+        ASSERT_EQ(string(buf, n), string("abc") + ctrl_char + "def\n");
+        tty_inbuf_reset(t);
+
+        tty_reset_termios(t);
+    }
+}
+
 TEST_F(console_test, canon_erase_full_arrow_key_sequence)
 {
     /*
