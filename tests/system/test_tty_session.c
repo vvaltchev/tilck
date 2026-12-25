@@ -518,3 +518,47 @@ int cmd_tty_open(int argc, char **argv)
     sess_end();
     return 0;
 }
+
+static int sess_get_sid(int fd)
+{
+    int sid = -1;
+    const int rc = ioctl(fd, TIOCGSID, &sid);
+
+    return rc < 0 ? -errno : sid;
+}
+
+static void sess_gsid_checks(void)
+{
+    const int fd = sess_open(SESS_TTY, O_RDWR | O_NOCTTY);
+    int rc, pid, wstatus;
+
+    sess_check("not its terminal", sess_get_sid(fd), -ENOTTY);
+    rc = ioctl(fd, TIOCSCTTY, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    sess_check("its terminal", sess_get_sid(fd), getpid());
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        setpgid(0, 0);
+        exit(sess_get_sid(fd) != getppid());
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid && WIFEXITED(wstatus));
+    sess_check("in a child, wrong", WEXITSTATUS(wstatus), 0);
+
+    rc = ioctl(fd, TIOCGSID, NULL);
+    sess_check("bad pointer", sess_result(rc), EFAULT);
+}
+
+/* Test that a process can ask which session has its controlling terminal */
+int cmd_tty_gsid(int argc, char **argv)
+{
+    if (!sess_have_terminals())
+        return 0;
+
+    sess_run("TIOCGSID", &sess_gsid_checks);
+    return 0;
+}

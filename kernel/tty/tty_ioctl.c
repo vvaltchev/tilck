@@ -296,6 +296,16 @@ static int tty_ioctl_TIOCNOTTY(struct tty *t)
     return 0;
 }
 
+/* get the session of the terminal */
+static int tty_ioctl_TIOCGSID(struct tty *t, int *user_sid)
+{
+    if (!tty_is_curr_proc_ctty(t))
+        return -ENOTTY;
+
+    /* It's our terminal, so its session is ours: see tty_session.c */
+    return copy_to_user(user_sid, &get_curr_proc()->sid, sizeof(int));
+}
+
 /* get foreground process group */
 static int tty_ioctl_TIOCGPGRP(struct tty *t, int *user_pgrp)
 {
@@ -426,6 +436,9 @@ tty_ioctl_int(struct tty *t, struct devfs_handle *h, ulong request, void *argp)
 
         case TIOCNOTTY:
             return tty_ioctl_TIOCNOTTY(t);
+
+        case TIOCGSID:
+            return tty_ioctl_TIOCGSID(t, argp);
 
         case TIOCGPGRP:
             return tty_ioctl_TIOCGPGRP(t, argp);
