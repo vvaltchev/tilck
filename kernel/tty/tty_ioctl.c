@@ -360,8 +360,8 @@ static int tty_ioctl_TIOCGPGRP(struct tty *t, int *user_pgrp)
 /* set foregroup process group */
 static int tty_ioctl_TIOCSPGRP(struct tty *t, const int *user_pgrp)
 {
-    int pgid;
-    int sid;
+    int pgid, sid;
+    int rc = 0;
     struct process *pi = get_curr_proc();
 
     if (!tty_is_curr_proc_ctty(t))
@@ -373,20 +373,30 @@ static int tty_ioctl_TIOCSPGRP(struct tty *t, const int *user_pgrp)
     if (pgid < 0)
         return -EINVAL;
 
-    sid = sched_get_session_of_group(pgid);
-
-    if (sid < 0)
-        return -EPERM; /* no such process group */
-
-    if (sid != pi->sid)
-        return -EPERM; /* progress group in a different session */
+    if (!pgid)
+        return -ESRCH; /* the group of the kernel: not one of the user's */
 
     disable_preemption();
     {
-        t->fg_pgid = pgid;
+        sid = sched_get_session_of_group(pgid);
+
+        if (sid == pi->sid) {
+
+            t->fg_pgid = pgid;
+
+        } else {
+
+            /*
+             * Either the group is in another session or there is no such group.
+             * In the second case, `pgid` can still be the pid of a process that
+             * leads no group: that is EPERM as well, as POSIX says. Linux takes
+             * it, but a foreground group that does not exist is of no use.
+             */
+            rc = sid >= 0 || get_process(pgid) ? -EPERM : -ESRCH;
+        }
     }
     enable_preemption();
-    return 0;
+    return rc;
 }
 
 /*

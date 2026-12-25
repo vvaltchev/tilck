@@ -475,3 +475,71 @@ int cmd_tty_sigttou(int argc, char **argv)
     jobs_end();
     return 0;
 }
+
+static void jobs_check_tcsetpgrp(const char *what, int pgid, int err)
+{
+    const int res = jobs_result(tcsetpgrp(jobs_tty, pgid));
+
+    printf("    %s: errno: %d, expected: %d\n", what, res, err);
+    DEVSHELL_CMD_ASSERT(res == err);
+}
+
+static int jobs_new_session(void)
+{
+    int pid = fork(); /* we lead a group: only a child can call setsid() */
+
+    if (pid < 0)
+        return 1;
+
+    if (!pid) {
+        setsid();
+        pid = getpid();
+        write(jobs_result_pipe[1], &pid, sizeof(pid));
+        return jobs_just_wait();
+    }
+
+    return waitpid(pid, NULL, 0) != pid;
+}
+
+/* Test which process groups can be put in the foreground */
+int cmd_tty_setpgrp(int argc, char **argv)
+{
+    int pid, rc, other_session;
+
+    jobs_begin();
+    rc = pipe(jobs_result_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    pid = jobs_start(&jobs_new_session, 0);
+    rc = read(jobs_result_pipe[0], &other_session, sizeof(other_session));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(other_session));
+    jobs_check_tcsetpgrp("a group of another session", other_session, EPERM);
+    jobs_kill(other_session, SIGKILL);
+    jobs_wait_exit("the parent of its leader", pid, 0);
+    jobs_check_tcsetpgrp("no such process", other_session, ESRCH);
+    jobs_check_tcsetpgrp("0", 0, ESRCH);
+    jobs_check_tcsetpgrp("-5", -5, EINVAL);
+
+    /* Here Linux says yes, but POSIX says EPERM */
+    pid = jobs_start(&jobs_just_wait, getpgid(0));
+    jobs_check_tcsetpgrp("a process that leads no group", pid,
+                         running_on_tilck() ? EPERM : 0);
+    jobs_end_child(pid);
+
+    /* A group is there as long as somebody has to wait for its processes */
+    pid = jobs_start(&jobs_just_wait, 0);
+    jobs_kill(pid, SIGKILL);
+    usleep(100 * 1000);
+    jobs_check_tcsetpgrp("a group with just a dead process", pid, 0);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    rc = tcgetpgrp(jobs_tty);
+    printf("    after its end, tcgetpgrp(): %d, expected: %d\n", rc, pid);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    jobs_check_tcsetpgrp("the same group again", pid, ESRCH);
+
+    close(jobs_result_pipe[0]);
+    close(jobs_result_pipe[1]);
+    jobs_end();
+    return 0;
+}
