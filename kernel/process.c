@@ -647,10 +647,21 @@ int sys_setsid(void)
     return rc;
 }
 
-/* get current session id */
 int sys_getsid(int pid)
 {
-    return get_curr_proc()->sid;
+    struct process *pi;
+    int ret = -ESRCH;
+
+    if (!pid)
+        return get_curr_proc()->sid;
+
+    disable_preemption();
+    {
+        if ((pi = get_process(pid)))
+            ret = pi->sid;
+    }
+    enable_preemption();
+    return ret;
 }
 
 struct proc_group_visit_ctx {
@@ -695,66 +706,62 @@ bool is_proc_group_orphaned(int pgid)
     return !ctx.has_link;
 }
 
+/*
+ * Can the current process change the process group of `pi`, which is itself or
+ * one of its children? Return 0 or the error that setpgid() has to fail with.
+ */
+static int setpgid_check_target(struct process *pi)
+{
+    struct process *const curr_pi = get_curr_proc();
+
+    if (pi != curr_pi) {
+
+        if (pi->parent_pid != curr_pi->pid)
+            return -ESRCH; /* not a child of ours */
+
+        if (pi->sid != curr_pi->sid)
+            return -EPERM;
+
+        if (pi->did_call_execve)
+            return -EACCES; /* it's not our program any more */
+    }
+
+    if (pi->pid == pi->sid)
+        return -EPERM; /* the leader of a session cannot leave its group */
+
+    return 0;
+}
+
 int sys_setpgid(int pid, int pgid)
 {
     struct process *pi;
-    int sid;
-    int rc = 0;
+    int rc = -ESRCH;
+
+    if (!pid)
+        pid = get_curr_pid();
+
+    if (!pgid)
+        pgid = pid;
 
     if (pgid < 0)
         return -EINVAL;
 
     disable_preemption();
-
-    if (!pid) {
-
-        pi = get_curr_proc();
-
-    } else {
-
-        pi = get_process(pid);
-
-        if (!pi) {
-            rc = -ESRCH;
-            goto out;
-        }
-
-        if (pi->did_call_execve) {
-            rc = -EACCES;
-            goto out;
-        }
-
-        /* Cannot move processes in other sessions */
-        if (pi->sid != get_curr_proc()->sid) {
-            rc = -EPERM;
-            goto out;
-        }
-    }
-
-    if (pgid) {
-
-        sid = sched_get_session_of_group(pgid);
+    {
+        if ((pi = get_process(pid)))
+            rc = setpgid_check_target(pi);
 
         /*
-        * If the process group exists (= there's at least one process with
-        * pi->pgid == pgid), it must be in the same session as `pid` and the
-        * calling process.
-        */
-        if (sid >= 0 && sid != pi->sid) {
+         * A process can always become the leader of its own group. Any other
+         * group must exist, in the same session. All the processes of a group
+         * are in one session, so it's enough to look at one of them.
+         */
+        if (!rc && pgid != pid && sched_get_session_of_group(pgid) != pi->sid)
             rc = -EPERM;
-            goto out;
-        }
 
-        /* Set process' pgid to `pgid` */
-        pi->pgid = pgid;
-
-    } else {
-
-        /* pgid is 0: make the process a group leader */
-        pi->pgid = pi->pid;
+        if (!rc)
+            pi->pgid = pgid;
     }
-
-out:
     enable_preemption();
     return rc;
 }

@@ -427,7 +427,7 @@ wpid6_test_active_child(int n, int pgid1, int pgid2)
  */
 int cmd_wpid6(int argc, char **argv)
 {
-    int pid, wstatus;
+    int pid, rc, wstatus;
     int cld[7] = {0};
     int g1_killed = 0;
     int g2_killed = 0;
@@ -437,14 +437,20 @@ int cmd_wpid6(int argc, char **argv)
 
     for (int i = 0; i < ARRAY_SIZE(cld) - 1; i++) {
 
+        const int first = i < 3 ? 0 : 3;
+
         cld[i] = fork();
         DEVSHELL_CMD_ASSERT(cld[i] >= 0);
 
-        if (!cld[i]) {
+        if (!cld[i])
+            wpid6_test_child(i, cld[first]);
 
-            int pgid = i < 3 ? cld[0] : cld[3];
-            wpid6_test_child(i, pgid);
-        }
+        /*
+         * As the child does: the next one can join only a group that exists.
+         * Whichever of us comes first, the other one changes nothing.
+         */
+        rc = setpgid(cld[i], cld[first]);
+        DEVSHELL_CMD_ASSERT(rc == 0);
     }
 
     cld[6] = fork();

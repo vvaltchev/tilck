@@ -130,7 +130,6 @@ execve_final_steps(struct task *ti,
     /* Final steps */
     pi->brk = brk;
     pi->initial_brk = brk;
-    pi->did_call_execve = true;
     ti->timer_ready = false;
 
     /*
@@ -366,8 +365,13 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
     if (UNLIKELY(rc))
         return rc;                 /* setup_process() failed */
 
-    /* From now on, we cannot fail */
+    /*
+     * From now on, we cannot fail. The flag comes first: who waits for the end
+     * of a close-on-exec pipe, to know that execve() is done, has to find it.
+     */
+    ti->pi->did_call_execve = true;
     close_cloexec_handles(ti->pi);
+
     disable_preemption();
     {
         if (UNLIKELY(ti->stop_pending))
