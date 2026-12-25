@@ -481,6 +481,31 @@ static void continue_stopped_task(struct task *ti)
     task_continue(ti);
 }
 
+/*
+ * SIGCONT and the stop signals cancel each other: the last one that is sent
+ * decides. That's an effect of the send, no matter if the signal is blocked,
+ * ignored or handled. Therefore, a stop signal and SIGCONT are never pending
+ * at the same time.
+ */
+static void discard_opposite_signals(struct task *ti, int signum)
+{
+    switch (signum) {
+
+        case SIGCONT:
+            del_pending_sig(ti, SIGTSTP);
+            del_pending_sig(ti, SIGTTIN);
+            del_pending_sig(ti, SIGTTOU);
+            break;
+
+        case SIGSTOP:
+        case SIGTSTP:
+        case SIGTTIN:
+        case SIGTTOU:
+            del_pending_sig(ti, SIGCONT);
+            break;
+    }
+}
+
 static void do_send_signal(struct task *ti, int signum, int fl)
 {
     enum sig_action action;
@@ -505,6 +530,8 @@ static void do_send_signal(struct task *ti, int signum, int fl)
 
     if (is_task_dying(ti) || is_sigkill_pending(ti))
         return; /* no signals allowed */
+
+    discard_opposite_signals(ti, signum);
 
     /* SIGCONT has this effect also when it's ignored, masked or handled */
     if (signum == SIGCONT)

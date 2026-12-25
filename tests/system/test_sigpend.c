@@ -770,3 +770,169 @@ int cmd_sigkill_stop(int argc, char **argv)
 
     return 0;
 }
+
+#define TTY_STOPS    (SIG_BIT(SIGTSTP) | SIG_BIT(SIGTTIN) | SIG_BIT(SIGTTOU))
+
+struct sigcont_canc_case {
+
+    const char *name;
+    unsigned blocked;
+    unsigned ignored;
+    unsigned handled;
+
+    int sent[4];              /* the signals sent by the parent, in order */
+    unsigned pending;         /* the pending ones, after that */
+    int handler_runs;         /* how many times, when all is unblocked */
+    int result;               /* what happens then: 0, if the child exits */
+};
+
+static const struct sigcont_canc_case sigcont_canc_cases[] = {
+
+    {
+        .name = "SIGCONT, default",
+        .blocked = TTY_STOPS,
+        .sent = { SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT },
+    },
+    {
+        .name = "SIGCONT, ignored",
+        .blocked = TTY_STOPS,
+        .ignored = SIG_BIT(SIGCONT),
+        .sent = { SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT },
+    },
+    {
+        .name = "SIGCONT, handled",
+        .blocked = TTY_STOPS,
+        .handled = SIG_BIT(SIGCONT),
+        .sent = { SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT },
+        .handler_runs = 1,
+    },
+    {
+        .name = "SIGCONT, blocked and handled",
+        .blocked = TTY_STOPS | SIG_BIT(SIGCONT),
+        .handled = SIG_BIT(SIGCONT),
+        .sent = { SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT },
+        .pending = SIG_BIT(SIGCONT),
+        .handler_runs = 1,
+    },
+    {
+        .name = "SIGCONT, after stop signals with a handler",
+        .blocked = TTY_STOPS,
+        .handled = TTY_STOPS,
+        .sent = { SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT },
+    },
+    {
+        .name = "SIGTSTP, blocked, after SIGCONT",
+        .blocked = SIG_BIT(SIGCONT) | SIG_BIT(SIGTSTP),
+        .handled = SIG_BIT(SIGCONT),
+        .sent = { SIGCONT, SIGTSTP },
+        .pending = SIG_BIT(SIGTSTP),
+        .handler_runs = 1,    /* for the SIGCONT that comes after the stop */
+        .result = SP_STOPPED(SIGTSTP),
+    },
+    {
+        .name = "SIGTSTP, ignored, after SIGCONT",
+        .blocked = SIG_BIT(SIGCONT),
+        .ignored = SIG_BIT(SIGTSTP),
+        .handled = SIG_BIT(SIGCONT),
+        .sent = { SIGCONT, SIGTSTP },
+    },
+    {
+        .name = "SIGTTIN, ignored, after SIGCONT",
+        .blocked = SIG_BIT(SIGCONT),
+        .ignored = SIG_BIT(SIGTTIN),
+        .handled = SIG_BIT(SIGCONT),
+        .sent = { SIGCONT, SIGTTIN },
+    },
+    {
+        .name = "SIGTTOU, handled, after SIGCONT",
+        .blocked = SIG_BIT(SIGCONT),
+        .handled = SIG_BIT(SIGCONT) | SIG_BIT(SIGTTOU),
+        .sent = { SIGCONT, SIGTTOU },
+        .handler_runs = 1,
+    },
+    {
+        .name = "SIGTSTP, while stopped by SIGSTOP",
+        .sent = { SIGSTOP, SIGTSTP, SIGCONT },
+    },
+    {
+        .name = "SIGTSTP, handled, while stopped by SIGSTOP",
+        .handled = SIG_BIT(SIGTSTP),
+        .sent = { SIGSTOP, SIGTSTP, SIGCONT },
+    },
+    {
+        .name = "SIGTSTP, blocked, and then SIGSTOP",
+        .blocked = SIG_BIT(SIGTSTP),
+        .sent = { SIGTSTP, SIGSTOP, SIGCONT },
+    },
+    {
+        .name = "Three stop signals unblocked together: one stop",
+        .blocked = TTY_STOPS,
+        .sent = { SIGTTOU, SIGTTIN, SIGTSTP },
+        .pending = TTY_STOPS,
+        .result = SP_STOPPED(SIGTSTP),
+    },
+};
+
+static const struct sigcont_canc_case *sigcont_canc_curr;
+
+static void sigcont_canc_child(void)
+{
+    const struct sigcont_canc_case *const c = sigcont_canc_curr;
+    unsigned pending = 0;
+
+    for (int i = 1; i < 32; i++) {
+
+        if (c->ignored & SIG_BIT(i))
+            sigh_install(i, SIG_IGN);
+
+        if (c->handled & SIG_BIT(i))
+            sigh_install(i, &sp_count_handler);
+    }
+
+    sigh_set_mask(c->blocked);
+    sp_let_parent_act();
+
+    for (int i = 1; i < 32; i++) {
+        if (sp_is_pending(i))
+            pending |= SIG_BIT(i);
+    }
+
+    if (pending != c->pending)
+        printf("Pending: %#x, expected: %#x\n", pending, c->pending);
+
+    DEVSHELL_CMD_ASSERT(pending == c->pending);
+    sigh_set_mask(0);
+
+    if (sp_count != c->handler_runs)
+        printf("Handled: %d, expected: %d\n", sp_count, c->handler_runs);
+
+    DEVSHELL_CMD_ASSERT(sp_count == c->handler_runs);
+}
+
+/* Test that SIGCONT and the stop signals discard each other, if pending */
+int cmd_sigcont_canc(int argc, char **argv)
+{
+    int pid;
+
+    for (int i = 0; i < ARRAY_SIZE(sigcont_canc_cases); i++) {
+
+        const struct sigcont_canc_case *const c = &sigcont_canc_cases[i];
+
+        printf("%s\n", c->name);
+        sigcont_canc_curr = c;
+        pid = sp_start(&sigcont_canc_child);
+
+        for (int j = 0; j < ARRAY_SIZE(c->sent) && c->sent[j]; j++)
+            kill(pid, c->sent[j]);
+
+        sp_pipe_write(sp_go_pipe);
+        sp_expect("unblocked", pid, c->result);
+
+        if (c->result) {
+            kill(pid, SIGCONT);
+            sp_expect("after SIGCONT", pid, 0);
+        }
+    }
+
+    return 0;
+}
