@@ -4,12 +4,12 @@ The plan for job control in Tilck, as on Linux. Started on 2026-12-24 at the
 owner's request, after a round on defects left several of its edges open
 (D-190 to D-193, D-195 to D-197 of `storage-stack-review.html`).
 
-**Status:** part 1 of 5 is done, and steps 2.1 and 2.2 of part 2. Linux was
-measured for all the parts: the tables are in `job-control-linux-reference.md`. The
-measurements changed the plan in several places, and found that part 2 had
-to begin with how the kernel knows that a signal handler is running. "What
-was done" has the commits, and "Found on the way" the defects that are not
-part of job control.
+**Status:** parts 1 and 2 of 5 are done. Linux was measured for all the
+parts: the tables are in `job-control-linux-reference.md`. The measurements
+changed the plan in several places, and found that part 2 had to begin with
+how the kernel knows that a signal handler is running. "What was done" has
+the commits, and "Found on the way" the defects that are not part of job
+control.
 
 ## The goal
 
@@ -191,31 +191,41 @@ So that wait takes the deliverable stops itself, and drops the ignored
 signals; only a signal with a handler, or a fatal one, ends it. One function
 does it, for that wait and for the way back to user space.
 
-#### 2.3 The other rules of the stop signals
+#### 2.3 The other rules of the stop signals: done
 
 **`SIGCONT` and the stop signals cancel each other.** `SIGCONT` discards the
 pending stop signals of the target, also when `SIGCONT` itself is blocked,
-ignored or handled. A stop signal discards a pending `SIGCONT`.
+ignored or handled. A stop signal discards a pending `SIGCONT`. It is an
+effect of the send. A signal with a handler can so be discarded after it
+woke its target up and before the target ran: a sleep with a timeout then
+goes on for the time that is left, as on Linux.
 
-**`SIGKILL` wins over a stop (D-195).** A stop signal that arrives while
+**`SIGKILL` wins over a stop (D-195).** Any signal that arrives while
 `SIGKILL` is pending does nothing. Invariant: a task with `SIGKILL` pending
-is never STOPPED and has no `stop_pending`; asserted where a task is
-stopped.
+is never STOPPED and has no `stop_pending`; asserted where a signal stops a
+task and where a task stops itself. The shutdown is the one exception: it
+stops every task.
 
 **The order.** Of the signals that become deliverable together, the lowest
 number comes first: `SIGTERM` (15) kills before `SIGTSTP` (20) stops.
 
 **No stop for an orphaned group.** `SIGTSTP`, `SIGTTIN` and `SIGTTOU` with
 the default action are discarded when the target's group is orphaned.
-`SIGSTOP` always stops.
+`SIGSTOP` always stops. Measured: Linux asks the question when the process
+takes the signal, not when it is sent. A blocked one stays pending in an
+orphaned group, and stops the process if the group is no longer orphaned
+when it is unblocked. So the rule is in the one function that stops a task
+because of a signal, not in the one that tells the action of a signal.
 
 **`SA_NOCLDSTOP`** is accepted: with it, the parent gets no `SIGCHLD` when a
 child stops or continues, only when it dies. `sigaction()` returns the flag;
-`fork()` copies it, `execve()` clears it.
+`fork()` copies it, `execve()` clears it. Measured: Linux keeps the flag for
+any signal and any action, so the process has a set of the signals that
+have it (8 bytes); only the bit of `SIGCHLD` has an effect.
 
 **Assertions.** A task with `SIGKILL` pending is not stopped. A task that is
-switched to in user mode has no deliverable stop pending. Outside
-`sigsuspend()`, nobody waits with a deliverable stop pending.
+switched to in user mode has no deliverable stop pending. Nobody waits with
+a deliverable stop pending as its first deliverable signal.
 
 **The alternatives for a blocked stop,** kept for the study of the whole
 signal handling: act where the mask changes; or take every stop at delivery,
@@ -236,6 +246,10 @@ Measured, and different from the first plan:
   send nothing: a stopped process stays stopped.
 - **The process that exits must have been a link.** A group that was
   orphaned already gets nothing.
+- **A child that is dead and not waited for still counts.** If the process
+  that exits has such a child, and a member of that child's group is
+  stopped, the group gets both signals. If the child was waited for,
+  nothing is sent.
 - It happens at the exit, not when the dead process is waited for.
 
 So one function of `kernel/process.c`, called at exit, looks at two kinds of
@@ -325,6 +339,11 @@ by itself after `fg`.
   the time of the stop, Tilck does, as Linux itself does for `poll()`.
 - **`tcsetpgrp()` with the pid of a process that leads no group:** EPERM, as
   POSIX says.
+- **A wait that a signal ended, when the signal is discarded on the way
+  out:** the program sees EINTR and no handler runs. It takes a process that
+  is stopped while it is in the wait, a stop signal with a handler that
+  ends the wait, and `SIGCONT` before the process is back in user mode.
+  Linux starts the system call again; Tilck has no restart.
 
 ### Out of scope
 
@@ -378,7 +397,7 @@ unblocking every signal.
 2. Linux measured for all the parts. Done.
 3. Part 1. Done.
 4. Part 2, in its three steps; the architect reviews each before the next.
-   Steps 2.1 and 2.2 are done.
+   Done.
 5. Parts 3, 4 and 5, one commit or more each, with their tests.
 6. BusyBox rebuilt, the interactive tests, everything run.
 7. The documents: the rows closed, what is left.
@@ -437,6 +456,25 @@ a hot path or needs a new invariant stops for a decision.
     older than this work: the lost signal of "Found on the way". Two more
     runs passed.
 
+- **2026-12-25, step 2.3,** one commit per rule, after three small fixes:
+  `b2a51a67a` (the size of the signal sets), `97ba7d0cf` (the signals above
+  32 on the 64-bit machines), `a92b25ec4` (`SIGWINCH` ignored by default).
+  - `2a6959653`: `SIGKILL` wins over a stop. Test `sigkill_stop`: nine
+    places where the process can be, three stop signals; every place failed
+    before.
+  - `0107b200f`: `SIGCONT` and the stop signals cancel each other. Test
+    `sigcont_canc`, 13 cases, 12 failed before.
+  - `1d110588d`: no stop for an orphaned group. Test `sig_orphan`.
+  - `337a591bf`: `SA_NOCLDSTOP`. Test `nocldstop`.
+  - `7d08175d4`, by the architect: a sleep with a timeout goes on when the
+    signal that woke the process is discarded before it runs. Without it,
+    the rule of `0107b200f` made `nanosleep()`, and `poll()` and `select()`
+    without files, return 0 before their time. Test `sigcont_wait`: it
+    failed in every run before, with 52 ms slept of 400.
+  - For the three fixes: tests `sig_set_size` and `sig_set_all`, and new
+    cases in `sigpend_act` and `sigpend_wait`.
+  - Every new test passes on Linux too, 20 runs of 20.
+
 ## Found on the way
 
 Defects that the work met and that are not part of job control. Reproduced
@@ -478,11 +516,35 @@ by a run, unless it says "by reading". To become rows of
   inside the task switch, with about 2 KB of kernel stack left: the least
   that `printk()` accepts. One more frame in the path of `nanosleep()` and
   the test `sigh_stack` was a panic. The message is gone: `4c7720010`.
-- **The size of the signal sets is not checked:** `rt_sigprocmask()` with a
-  large size copies kernel memory to the program (about 5 KB seen). Linux
-  wants exactly 8. To be fixed with step 2.3.
-- **`SIGWINCH` kills by default.** On Linux its default is to be ignored.
-  To be fixed with step 2.3.
+- **The size of the signal sets was not checked:** `rt_sigprocmask()` with a
+  large size copied kernel memory to the program (about 5 KB seen). Linux
+  wants exactly 8, and up to 8 in `rt_sigpending()`. Fixed: `b2a51a67a`.
+- **`SIGWINCH` killed by default.** On Linux its default is to be ignored.
+  Fixed: `a92b25ec4`.
+- **The signals above 32 were wrong on the 64-bit machines:** the functions
+  that work on a set of signals shifted a 32-bit number. On riscv64 those
+  signals could never be blocked, and `kill(getpid(), 33)` was a kernel
+  panic on a build with UBSAN. Fixed: `97ba7d0cf`.
+- **`ppoll()` reads the timeout from the program's pointer with no check:**
+  a bad pointer is a kernel panic (seen on riscv64). Open.
+- **`pselect6()`** fails with ENOSYS on i386 for what musl passes, and
+  fails when its last argument is NULL. Open.
+- **A NULL pointer with a length of zero is refused:** `poll(NULL, 0, ms)`
+  and `sigpending()` with a size of 0 fail with EFAULT; both work on Linux.
+  Open.
+- **`sigaction()` for `SIGKILL` and `SIGSTOP` fails also when it only
+  reads** the old action (Linux: 0), and it never returns `SA_RESTART`,
+  `SA_NODEFER` or `SA_RESETHAND`. Open.
+- **Note 14 of `docs/syscalls.md` is behind step 2.1:** EPERM from
+  `sigsuspend()` in a handler, the order of the signals. Open.
+- **The self-test `fairness` panicked once** in about 20 runs of the suite
+  (i386, default build): the timer interrupt nested 32 times, after two
+  seconds in which the VM printed nothing. Not explained, and not tied to a
+  commit: 25 runs of the test alone passed. Open.
+- **The timer of a wait that something else ended stays armed** (by
+  reading, not tried): a wait with a timeout that a signal or its condition
+  ends does not cancel its timer, except in `poll()` and `select()`. If the
+  next wait of the task has no timeout, that timer can end it. Open.
 - **`mmap()` of 0xfffff001 bytes** (i386): the rounded length is 0. A debug
   build panics, a release one returns an address with nothing mapped. Open.
 - **A program with a segment at a kernel address panics the kernel in
