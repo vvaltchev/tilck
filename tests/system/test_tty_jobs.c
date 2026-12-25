@@ -258,6 +258,11 @@ static int jobs_write(void)
     return rc >= 0 ? rc != 1 : errno;
 }
 
+static int jobs_write_nothing(void)
+{
+    return jobs_result(write(jobs_tty, "", 0));
+}
+
 /* What a process can do in the background as well */
 static int jobs_queries(void)
 {
@@ -281,17 +286,20 @@ static const struct jobs_change {
 
     const char *name;
     int (*func)(void);
+    bool tostop;           /* with TOSTOP set in the terminal */
     int fg_err;            /* in the foreground */
     int orphaned_err;      /* in the background, in an orphaned group */
 
 } jobs_changes[] = {
 
-    { "tcsetpgrp()",         &jobs_tcsetpgrp,           0,      ENOTTY },
-    { "tcsetpgrp(-5)",       &jobs_tcsetpgrp_bad_group, EINVAL, ENOTTY },
-    { "TCSANOW",             &jobs_tcsanow,             0,      EIO    },
-    { "TCSADRAIN",           &jobs_tcsadrain,           0,      EIO    },
-    { "TCSAFLUSH",           &jobs_tcsaflush,           0,      EIO    },
-    { "TCSETS, bad pointer", &jobs_tcsets_bad_pointer,  EFAULT, EIO    },
+    { "tcsetpgrp()",         &jobs_tcsetpgrp,           false, 0,      ENOTTY },
+    { "tcsetpgrp(-5)",       &jobs_tcsetpgrp_bad_group, false, EINVAL, ENOTTY },
+    { "TCSANOW",             &jobs_tcsanow,             false, 0,      EIO    },
+    { "TCSADRAIN",           &jobs_tcsadrain,           false, 0,      EIO    },
+    { "TCSAFLUSH",           &jobs_tcsaflush,           false, 0,      EIO    },
+    { "TCSETS, bad pointer", &jobs_tcsets_bad_pointer,  false, EFAULT, EIO    },
+    { "write(), TOSTOP",     &jobs_write,               true,  0,      EIO    },
+    { "write(0), TOSTOP",    &jobs_write_nothing,       true,  0,      EIO    },
 };
 
 enum jobs_sigttou {
@@ -389,10 +397,16 @@ jobs_check_no_stop(const char *name, enum jobs_sigttou sigttou, int err)
 
 static void jobs_check_change(const struct jobs_change *c)
 {
+    struct termios tio = jobs_termios;
     int pid, other;
 
     printf("%s\n", c->name);
     jobs_curr_change = c;
+
+    if (c->tostop)
+        tio.c_lflag |= TOSTOP;
+
+    tcsetattr(jobs_tty, TCSANOW, &tio);
 
     /* With the default action, the whole group stops */
     jobs_curr_sigttou = jobs_sigttou_default;
@@ -419,6 +433,7 @@ static void jobs_check_change(const struct jobs_change *c)
                         jobs_sigttou_handled, c->orphaned_err);
     jobs_check_orphaned("orphaned, ignored", jobs_sigttou_ignored, c->fg_err);
     jobs_set_foreground(getpgid(0));
+    tcsetattr(jobs_tty, TCSANOW, &jobs_termios);
 }
 
 static int jobs_no_ctty_changes(void)
@@ -451,7 +466,7 @@ int cmd_tty_sigttou(int argc, char **argv)
     pid = jobs_start(&jobs_queries, 0);
     jobs_wait_exit("queries", pid, 0);
     pid = jobs_start(&jobs_write, 0);
-    jobs_wait_exit("write()", pid, 0);
+    jobs_wait_exit("write(), no TOSTOP", pid, 0);
     pid = jobs_start(&jobs_no_ctty_changes, 0);
     jobs_wait_exit("changes, not its terminal", pid, 0);
 

@@ -380,6 +380,13 @@ tty_write_text(struct tty *t, struct io_cursor *c, u8 color)
 ssize_t
 tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 {
+    int rc;
+
+    if (UNLIKELY(t->c_term.c_lflag & TOSTOP)) {
+        if ((rc = tty_wait_for_foreground(t, SIGTTOU)))
+            return rc;
+    }
+
     io_cursor_limit(c, MAX_TERM_WRITE_LEN);
     return (ssize_t) tty_write_text(t, c, t->curr_color);
 }

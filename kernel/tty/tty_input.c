@@ -568,7 +568,7 @@ bool tty_read_ready_int(struct tty *t, struct devfs_handle *h)
  * The job control of the terminal: return 0 if the current process can go on
  * with what it wants to do with `t`, or the error that it has to fail with.
  * `sig` says what that is: SIGTTIN for a read, SIGTTOU for a change of the
- * terminal.
+ * terminal, and for a write if TOSTOP is set.
  *
  * Only the foreground process group can do that, among the processes that
  * belong to the terminal: the ones that have it as controlling terminal. Any
