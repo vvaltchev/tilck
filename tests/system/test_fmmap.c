@@ -854,11 +854,13 @@ int cmd_fmmap18(int argc, char **argv)
  * The child of fmmap19: a program that uses the console on the screen in
  * graphics mode, draws on the page of /dev/fb0 at `off`, and dies like that.
  * If `has_tty`, that console is also its controlling terminal; otherwise, it
- * has none.
+ * has none. If `forks`, the one that draws and dies is a child of the program.
  */
-static void fmmap19_child(int fd, int ttyfd, size_t off, bool has_tty)
+static void
+fmmap19_child(int fd, int ttyfd, size_t off, bool has_tty, bool forks)
 {
     const size_t pg = getpagesize();
+    int pid, wstatus;
     char *map;
 
     if (setsid() < 0 || (has_tty && ioctl(ttyfd, TIOCSCTTY, 0)))
@@ -866,6 +868,14 @@ static void fmmap19_child(int fd, int ttyfd, size_t off, bool has_tty)
 
     if (ioctl(ttyfd, KDSETMODE, KD_GRAPHICS))
         exit(1);
+
+    if (forks && (pid = fork())) {
+
+        if (pid < 0 || waitpid(pid, &wstatus, 0) != pid)
+            exit(1);
+
+        exit(!WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0);
+    }
 
     map = mmap(NULL, off + pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 
@@ -898,26 +908,30 @@ static char *fmmap19_map_part(int fd)
 }
 
 /*
- * When a process dies with the last mapping of /dev/fb0, the kernel puts its
- * controlling terminal back in text mode, and the console draws the screen
- * again, over what the process left there. It does not while another process
- * has the framebuffer mapped, even if just a part that is left of a mapping,
- * nor if the process has no controlling terminal.
+ * When a process dies with the last mapping of /dev/fb0, the kernel puts back
+ * in text mode the terminal that the process, or its parent before fork(), has
+ * put in graphics mode, and the console draws the screen again, over what the
+ * process left there. That terminal does not need to be the controlling one of
+ * the process. The kernel does not do that while another process has the
+ * framebuffer mapped, even if just a part that is left of a mapping.
  * Only on Tilck: see fbdev_munmap(). Skipped without a framebuffer, or without
- * a console on it, as under the test runner's QEMU, which has no display.
+ * a console on it, as under the test runner's QEMU, which has no display. The
+ * interactive test `tty` runs it with both of them.
  */
 int cmd_fmmap19(int argc, char **argv)
 {
     static const struct {
         bool has_tty;     /* the child has a controlling terminal */
+        bool forks;       /* the child makes a child of its own draw */
         bool mapped;      /* the parent has the framebuffer mapped too */
         bool part;        /* ...but only the last part of a mapping */
         bool redrawn;     /* the console draws the screen again */
     } cases[] = {
-        { true,  false, false, true  },
-        { true,  true,  false, false },
-        { true,  true,  true,  false },
-        { false, false, false, false },
+        { true,  false, false, false, true  },
+        { true,  false, true,  false, false },
+        { true,  false, true,  true,  false },
+        { false, false, false, false, true  },
+        { false, true,  false, false, true  },
     };
 
     const size_t pg = getpagesize();
@@ -958,7 +972,7 @@ int cmd_fmmap19(int argc, char **argv)
         fflush(stdout);
 
         if (!(child = fork()))
-            fmmap19_child(fd, ttyfd, off, cases[i].has_tty);
+            fmmap19_child(fd, ttyfd, off, cases[i].has_tty, cases[i].forks);
 
         DEVSHELL_CMD_ASSERT(child > 0);
         rc = waitpid(child, &wstatus, 0);
@@ -974,8 +988,9 @@ int cmd_fmmap19(int argc, char **argv)
         DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
         DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
 
-        printf("    terminal: %d, mapped by another: %d%s, redrawn: %d, "
-               "expected: %d\n", cases[i].has_tty, cases[i].mapped,
+        printf("    terminal: %d, forks: %d, also mapped: %d%s, "
+               "redrawn: %d, expected: %d\n",
+               cases[i].has_tty, cases[i].forks, cases[i].mapped,
                cases[i].part ? " (a part)" : "", redrawn, cases[i].redrawn);
 
         failed = failed || redrawn != cases[i].redrawn;

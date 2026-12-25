@@ -178,7 +178,7 @@ static bool fbdev_is_last_mapping(struct user_mapping *um)
 static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
 {
     struct fs_handle_base *hb = um->h;
-    struct tty *const tty = hb->pi->proc_tty;
+    struct tty *const tty = hb->pi->graphics_tty;
 
     ASSERT(IS_PAGE_ALIGNED(len));
     ASSERT(hb->pi->pdir == get_curr_proc()->pdir);
@@ -188,9 +188,9 @@ static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
     /*
      * [BE_NICE] In case we're in a dying task() [we've been called indirectly
      * by terminate_process()] and no other process in the system has any pages
-     * of the framebuffer mapped, then make sure that the TTY of the process,
-     * if it has one, is restored back in KD_TEXT mode, in order to give back
-     * to the user the control.
+     * of the framebuffer mapped, then make sure that the TTY that the process
+     * has put in KD_GRAPHICS mode, if any, is restored back in KD_TEXT mode, in
+     * order to give back to the user the control.
      *
      * NOTE: that's a special Tilck-only behavior: on Linux, TTY won't be
      * restored in KD_TEXT mode and, therefore, the system won't be usable by

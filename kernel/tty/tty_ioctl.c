@@ -161,15 +161,22 @@ void tty_restore_kd_text_mode(struct tty *t)
 static int tty_ioctl_kdsetmode(struct tty *t, void *argp)
 {
     ulong opt = (ulong) argp;
+    struct process *pi = get_curr_proc();
 
     if (opt == KD_TEXT) {
+
         tty_restore_kd_text_mode(t);
+
+        if (pi->graphics_tty == t)
+            pi->graphics_tty = NULL;
+
         return 0;
     }
 
     if (opt == KD_GRAPHICS) {
         t->tintf->pause_output(t->tstate);
         t->kd_gfx_mode = KD_GRAPHICS;
+        pi->graphics_tty = t;
         return 0;
     }
 
