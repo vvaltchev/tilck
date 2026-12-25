@@ -1026,12 +1026,17 @@ static int
 vfs_rename_check_entries(struct vfs_path *oldp, struct vfs_path *newp)
 {
     /* The fs of the entries: not always the ones that the two paths lead to */
-    if (vfs_get_entry_fs(oldp) != vfs_get_entry_fs(newp))
+    const struct mnt_fs *const fs = vfs_get_entry_fs(oldp);
+
+    if (vfs_get_entry_fs(newp) != fs)
         return -EXDEV;
 
-    /* Neither path can end with "." or ".." */
-    if (vfs_is_dot_or_dotdot(oldp) || vfs_is_dot_or_dotdot(newp))
+    /* Neither path can be "/", nor end with "." or ".." */
+    if (!vfs_last_comp_is_name(oldp) || !vfs_last_comp_is_name(newp))
         return -EBUSY;
+
+    if (!(fs->flags & VFS_FS_RW))
+        return -EROFS;
 
     if (!oldp->fs_path.inode)
         return -ENOENT;
@@ -1055,13 +1060,6 @@ vfs_rename_impl(struct mnt_fs *fs,
 
     if (!fs->fsops->rename)
         return -EPERM;
-
-    if (!(fs->flags & VFS_FS_RW))
-        return -EROFS;
-
-    /* Nor be the root of the file system, which has no entry to rename */
-    if (vfs_is_fs_root(oldp) || vfs_is_fs_root(newp))
-        return -EBUSY;
 
     /* A directory cannot be moved inside itself or one of its descendants */
     if (oldp->fs_path.type == VFS_DIR) {
@@ -1105,7 +1103,8 @@ vfs_rename_xdev_err(struct vfs_path *oldp, struct vfs_path *newp)
 
 /*
  * As on Linux, a rename() with no old path fails with -ENOENT only if the new
- * path can be resolved and the file systems of the two entries are the same.
+ * path can be resolved and none of the errors that come before applies: see
+ * vfs_rename_check_entries().
  */
 static int
 vfs_rename_missing_err(struct vfs_path *oldp, const char *newpath)

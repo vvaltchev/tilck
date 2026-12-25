@@ -1392,6 +1392,10 @@ int cmd_rename8(int argc, char **argv)
     return 0;
 }
 
+#define INITRD_X    "/initrd/rn9_x"       /* nothing      */
+#define INITRD_F    "/initrd/bin/init"    /* a file       */
+#define INITRD_D    "/initrd/etc"         /* a directory  */
+
 /*
  * rename() and link() where a path is a mount point, or is in a file system
  * other than the root one: as measured on Linux, with a tmpfs on "/", one on
@@ -1464,6 +1468,38 @@ static const struct {
     { "/dev/rn9_x",  "/dev/..",         EBUSY,   ENOENT  },
     { "/dev/rn9_x",  "/dev",            EXDEV,   ENOENT  },
     { "/dev/rn9_x",  "/tmp/rn9_x",      EXDEV,   ENOENT  },
+
+    /* "/" is in use: for rename(), that comes before the missing old path */
+    { "/tmp/rn9_x",  "/",               EBUSY,   ENOENT  },
+    { "/tmp/rn9_x/", "/",               EBUSY,   ENOENT  },
+    { "/rn9_x",      "/",               EBUSY,   ENOENT  },
+    { "/dev/rn9_x",  "/",               EXDEV,   ENOENT  },
+    { "/tmp/rn9_f",  "/",               EBUSY,   EEXIST  },
+    { "/tmp/rn9_d",  "//",              EBUSY,   EEXIST  },
+    { "/",           "/",               EBUSY,   EEXIST  },
+    { "/",           "/tmp/rn9_x",      EBUSY,   EPERM   },
+    { "/",           "/initrd/rn9_x",   EXDEV,   EROFS   },
+
+    /* In a read-only fs, only EXDEV and EBUSY come before EROFS */
+    { INITRD_X,      "/initrd/rn9_y",   EROFS,   ENOENT  },
+    { INITRD_X,      INITRD_X,          EROFS,   ENOENT  },
+    { INITRD_X "/",  "/initrd/rn9_y",   EROFS,   ENOENT  },
+    { INITRD_X,      INITRD_D,          EROFS,   ENOENT  },
+    { INITRD_X,      INITRD_F,          EROFS,   ENOENT  },
+    { INITRD_X,      INITRD_F "/y",     ENOTDIR, ENOENT  },
+    { INITRD_X,      "/initrd/.",       EBUSY,   ENOENT  },
+    { INITRD_X,      "/initrd",         EXDEV,   ENOENT  },
+    { INITRD_F,      INITRD_X,          EROFS,   EROFS   },
+    { INITRD_F,      INITRD_F,          EROFS,   EEXIST  },
+    { INITRD_F,      INITRD_D,          EROFS,   EEXIST  },
+    { INITRD_F "/",  INITRD_X,          EROFS,   ENOTDIR },
+    { INITRD_F,      INITRD_X "/",      EROFS,   ENOENT  },
+    { INITRD_F,      INITRD_D "/.",     EBUSY,   EEXIST  },
+    { INITRD_F,      "/tmp/rn9_x",      EXDEV,   EXDEV   },
+    { INITRD_D,      INITRD_X,          EROFS,   EROFS   },
+    { INITRD_D,      INITRD_F,          EROFS,   EEXIST  },
+    { INITRD_D,      INITRD_D "/x",     EROFS,   EROFS   },
+    { INITRD_D "/.", INITRD_X,          EBUSY,   EROFS   },
 };
 
 static int
