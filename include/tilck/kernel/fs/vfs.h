@@ -198,16 +198,19 @@ struct file_ops {
     func_handle_fault handle_fault;    /* if NULL -> false     */
 
     /*
-     * Optional, r/w/e ready funcs
+     * Optional, r/w/e ready funcs, for select() and poll()
      *
-     * NOTE[1]: implementing at least the read and write ones is essential in
-     * order to support select() and poll().
+     * NOTE[1]: a file without the read or the write one is always ready for
+     * that operation, whatever the mode it was opened with, as the regular
+     * files are on Linux. So, a file has to implement the func of an operation
+     * that can wait, or that it does not have, like the write on the read end
+     * of a pipe.
      *
      * NOTE[2]: `except` here stands for `unfetched exceptional condition`.
      */
     func_rwe_ready read_ready;         /* if NULL, return true */
     func_rwe_ready write_ready;        /* if NULL, return true */
-    func_rwe_ready except_ready;       /* if NULL, return true */
+    func_rwe_ready except_ready;       /* if NULL, return false */
 
     func_get_rwe_cond get_rready_cond; /* if NULL, return NULL */
     func_get_rwe_cond get_wready_cond; /* if NULL, return NULL */

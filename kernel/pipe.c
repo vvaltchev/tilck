@@ -543,10 +543,20 @@ static struct kcond *pipe_get_except_cond(fs_handle h)
     return &p->err_cond;
 }
 
+/*
+ * Each end of a pipe has one operation. For the other one, it is never ready:
+ * with no func at all, select() and poll() would take it as always ready.
+ */
+static int pipe_never_ready(fs_handle h)
+{
+    return false;
+}
+
 static const struct file_ops static_ops_pipe_read_end =
 {
     .read = pipe_read,
     .read_ready = pipe_read_ready,
+    .write_ready = pipe_never_ready,
     .except_ready = pipe_except_ready,
     .get_rready_cond = pipe_get_rready_cond,
     .get_except_cond = pipe_get_except_cond,
@@ -555,6 +565,7 @@ static const struct file_ops static_ops_pipe_read_end =
 static const struct file_ops static_ops_pipe_write_end =
 {
     .write = pipe_write,
+    .read_ready = pipe_never_ready,
     .except_ready = pipe_except_ready,
     .write_ready = pipe_write_ready,
     .get_wready_cond = pipe_get_wready_cond,

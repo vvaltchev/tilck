@@ -685,3 +685,91 @@ int cmd_poll5(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return failures != 0;
 }
+
+/*
+ * What poll() and select() say of a handle, asked if it is ready for both a
+ * read and a write: as events of poll(), they must be `exp`. Returns the
+ * number of the wrong results.
+ */
+static int poll6_check(const char *what, int fd, int exp)
+{
+    struct pollfd fds[1];
+    struct timeval tv = {0};
+    fd_set readfds, writefds;
+    int rc, selected = 0;
+
+    fds[0] = (struct pollfd) {
+        .fd = fd,
+        .events = POLLIN | POLLOUT,
+    };
+
+    rc = poll(fds, 1, 0);
+    DEVSHELL_CMD_ASSERT(rc == !!fds[0].revents);
+
+    FD_ZERO(&readfds);
+    FD_ZERO(&writefds);
+    FD_SET(fd, &readfds);
+    FD_SET(fd, &writefds);
+    rc = select(fd + 1, &readfds, &writefds, NULL, &tv);
+    DEVSHELL_CMD_ASSERT(rc >= 0);
+
+    if (FD_ISSET(fd, &readfds))
+        selected |= POLLIN;
+
+    if (FD_ISSET(fd, &writefds))
+        selected |= POLLOUT;
+
+    printf("%-22s poll(): %#x, select(): %#x, expected: %#x\n",
+           what, fds[0].revents, selected, exp);
+
+    return fds[0].revents != exp || selected != exp;
+}
+
+static int poll6_check_path(const char *path, int flags, const char *what)
+{
+    int fd, wrong;
+
+    fd = open(path, flags);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    wrong = poll6_check(what, fd, POLLIN | POLLOUT);
+    close(fd);
+    return wrong;
+}
+
+/*
+ * A file on which no read() and no write() ever waits is ready for both, for
+ * poll() and for select(), whatever the mode it was opened with: the call that
+ * the mode does not allow fails at once. An end of a pipe, instead, is never
+ * ready for what only the other end does. All as on Linux.
+ */
+int cmd_poll6(int argc, char **argv)
+{
+    const char *const path = "/tmp/poll6";
+    int fd, rc, pipefd[2], wrong = 0;
+
+    fd = open(path, O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    close(fd);
+
+    wrong += poll6_check_path(path, O_RDONLY, "file, O_RDONLY");
+    wrong += poll6_check_path(path, O_WRONLY, "file, O_WRONLY");
+    wrong += poll6_check_path(path, O_RDWR, "file, O_RDWR");
+    wrong += poll6_check_path("/tmp", O_RDONLY, "directory, O_RDONLY");
+    wrong += poll6_check_path("/dev/null", O_RDONLY, "/dev/null, O_RDONLY");
+    wrong += poll6_check_path("/dev/null", O_WRONLY, "/dev/null, O_WRONLY");
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += poll6_check("empty pipe, read end", pipefd[0], 0);
+    wrong += poll6_check("empty pipe, write end", pipefd[1], POLLOUT);
+
+    rc = write(pipefd[1], "x", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    wrong += poll6_check("1 byte, read end", pipefd[0], POLLIN);
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+    rc = unlink(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}

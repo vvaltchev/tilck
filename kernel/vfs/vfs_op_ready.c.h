@@ -7,7 +7,7 @@ int vfs_read_ready(fs_handle h)
     struct fs_handle_base *hb = (struct fs_handle_base *) h;
 
     if (!hb->fops->read_ready)
-        return (hb->fl_flags & O_ACCMODE) != O_WRONLY;
+        return true;
 
     return hb->fops->read_ready(h);
 }
@@ -17,7 +17,7 @@ int vfs_write_ready(fs_handle h)
     struct fs_handle_base *hb = (struct fs_handle_base *) h;
 
     if (!hb->fops->write_ready)
-        return !!(hb->fl_flags & (O_RDWR | O_WRONLY));
+        return true;
 
     return hb->fops->write_ready(h);
 }
