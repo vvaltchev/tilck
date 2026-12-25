@@ -77,7 +77,13 @@ int dp_mini_debugger_tool(void);
 static void dp_fill_task_info(struct task *ti, struct dp_task_info *out)
 {
     struct process *pi = ti->pi;
-    struct tty *const tty = pi->proc_tty;
+
+    /*
+     * The kernel's process has a tty just to give it to init, its child, and
+     * for the text that the kernel writes: it's not the controlling terminal of
+     * the kernel threads, which have none.
+     */
+    struct tty *const tty = is_kernel_thread(ti) ? NULL : pi->proc_tty;
 
     *out = (struct dp_task_info) {
         .tid          = ti->tid,

@@ -130,10 +130,6 @@ render_one_task(const struct dp_task_info *t, bool kernel_tasks)
 
     state_to_str(state_str, t->state, t->stopped, t->traced);
 
-    /* Master rendered tty=0 for kernel threads (kthreads have no
-     * controlling tty). Mirror that here. */
-    const int ttynum = t->is_kthread ? 0 : t->tty;
-
     /*
      * In selection mode, wrap the row in REVERSE_VIDEO/RESET_ATTRS so
      * the selected line is highlighted. The escapes are baked into the
@@ -151,12 +147,12 @@ render_one_task(const struct dp_task_info *t, bool kernel_tasks)
         snprintf(rev_fmt, sizeof(rev_fmt),
                  REVERSE_VIDEO "%s" RESET_ATTRS, fmt);
         dp_writeln(rev_fmt, t->tid, t->pgid, t->sid, t->parent_pid,
-                   state_str, ttynum, path);
+                   state_str, t->tty, path);
 
     } else {
 
         dp_writeln(fmt, t->tid, t->pgid, t->sid, t->parent_pid,
-                   state_str, ttynum, path);
+                   state_str, t->tty, path);
     }
 }
 

@@ -150,12 +150,8 @@ render_task_row_plain(const struct dp_task_info *t, bool kernel_tasks)
 
     state_to_str(state_str, t->state, t->stopped, t->traced);
 
-    /* Master rendered tty=0 for kernel threads (kthreads have no
-     * controlling tty). Mirror that here. */
-    const int ttynum = t->is_kthread ? 0 : t->tty;
-
     term_write(fmt, t->tid, t->pgid, t->sid, t->parent_pid,
-                 state_str, ttynum, path);
+                 state_str, t->tty, path);
     term_write("\r\n");
 }
 

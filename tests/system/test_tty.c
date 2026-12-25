@@ -331,35 +331,46 @@ int cmd_tty_kbtype(int argc, char **argv)
     return 0;
 }
 
-/* The entry of a process in the list of the tasks that the debug panel gets */
-static struct dp_task_info get_dp_task_info(int pid)
-{
-    static struct dp_task_info tasks[256];
-    int n, i;
+static struct dp_task_info dp_tasks[256];
 
-    n = syscall(TILCK_CMD_SYSCALL, TILCK_CMD_DP_GET_TASKS,
-                (long)tasks, (long)ARRAY_SIZE(tasks));
+/* Gets the list of the tasks, as the debug panel does. Returns their number */
+static int get_dp_tasks(void)
+{
+    const int n = syscall(TILCK_CMD_SYSCALL, TILCK_CMD_DP_GET_TASKS,
+                          (long)dp_tasks, (long)ARRAY_SIZE(dp_tasks));
 
     DEVSHELL_CMD_ASSERT(n > 0);
+    return n;
+}
+
+/* The entry of a process in the list of the tasks */
+static struct dp_task_info get_dp_task_info(int pid)
+{
+    const int n = get_dp_tasks();
+    int i;
 
     for (i = 0; i < n; i++) {
-        if (tasks[i].pid == pid)
+        if (dp_tasks[i].pid == pid)
             break;
     }
 
     DEVSHELL_CMD_ASSERT(i < n);
-    printf("pid: %d, sid: %d, tty: %d\n", pid, tasks[i].sid, tasks[i].tty);
-    return tasks[i];
+    printf("pid: %d, sid: %d, tty: %d\n",
+           pid, dp_tasks[i].sid, dp_tasks[i].tty);
+
+    return dp_tasks[i];
 }
 
 /*
  * Test that the tasks can be listed, as the debug panel does, while a process
- * has no controlling terminal: its tty is 0, a number that no terminal has.
+ * has no controlling terminal: its tty is 0, a number that no terminal has. A
+ * kernel thread never has one.
  */
 int cmd_tty_dp_tasks(int argc, char **argv)
 {
     struct dp_task_info parent, child;
-    int pid, rc, fds[2];
+    int pid, rc, n, fds[2];
+    int kthreads = 0, kthreads_with_tty = 0;
     char c = 0;
 
     if (!running_on_tilck()) {
@@ -391,6 +402,17 @@ int cmd_tty_dp_tasks(int argc, char **argv)
 
     parent = get_dp_task_info(getpid());
     child = get_dp_task_info(pid);
+    n = get_dp_tasks();
+
+    for (int i = 0; i < n; i++) {
+
+        if (!dp_tasks[i].is_kthread)
+            continue;
+
+        printf("%s: tty: %d\n", dp_tasks[i].name, dp_tasks[i].tty);
+        kthreads++;
+        kthreads_with_tty += dp_tasks[i].tty != 0;
+    }
 
     kill(pid, SIGKILL);
     rc = waitpid(pid, NULL, 0);
@@ -399,6 +421,8 @@ int cmd_tty_dp_tasks(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(parent.tty > 0);
     DEVSHELL_CMD_ASSERT(child.sid == pid);
     DEVSHELL_CMD_ASSERT(child.tty == 0);
+    DEVSHELL_CMD_ASSERT(kthreads > 0);
+    DEVSHELL_CMD_ASSERT(kthreads_with_tty == 0);
     return 0;
 }
 
