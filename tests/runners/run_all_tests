@@ -17,6 +17,7 @@ from typing import List, Dict, Tuple
 # Constants coming from CMake (this file gets pre-processed by CMake)
 RUNNERS_DIR = '@CMAKE_SOURCE_DIR@/tests/runners'
 SHELLCMDS_TABLE = '@CMAKE_SOURCE_DIR@/tests/system/cmds_table.h'
+MODULES_CONFIG = '@CMAKE_BINARY_DIR@/tilck_gen_headers/modules_config.h'
 KERNEL_FILE = '@KERNEL_FILE@'
 BUILD_DIR = '@CMAKE_BINARY_DIR@'
 KERNEL_FORCE_TC_ISYSTEM = '@KERNEL_FORCE_TC_ISYSTEM@'
@@ -245,9 +246,20 @@ def load_list_of_interactive_tests():
     test_runners["interactive"] = "@CMAKE_BINARY_DIR@/st/run_interactive_test"
     return result
 
+# The MOD_* flags of this build, from the header that SHELLCMDS_TABLE includes
+def load_module_flags():
+
+    with open(MODULES_CONFIG, 'r') as fh:
+        flags = re.findall(r'^#define (MOD_\w+) ([01])$', fh.read(), re.M)
+
+    return { name: val == '1' for name, val in flags }
+
 def load_list_of_shell_cmd_tests():
 
     result = []
+
+    # What the `enabled` field of a test can be
+    enabled = {'true': True, 'false': False, **load_module_flags()}
 
     with open(SHELLCMDS_TABLE, 'r') as fh:
 
@@ -256,7 +268,7 @@ def load_list_of_shell_cmd_tests():
         for line in lines:
 
             line = line.strip()
-            m = re.match(r'CMD_ENTRY\((\w+),\s*(\w+),\s*(false|true)\)', line)
+            m = re.match(r'CMD_ENTRY\((\w+),\s*(\w+),\s*(.+)\)$', line)
 
             if not m:
                 continue
@@ -265,7 +277,7 @@ def load_list_of_shell_cmd_tests():
             timeout_str = m[2].lower()
             enabled_str = m[3]
 
-            if enabled_str == 'true':
+            if enabled[enabled_str]:
                 if timeout_str.startswith("tt_"):
                     t = timeout_str[3:]
                     result.append([name, TIMEOUTS[t]])
