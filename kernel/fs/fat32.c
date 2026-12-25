@@ -218,13 +218,12 @@ fat_seek(fs_handle handle, offt off, int whence)
 
         case SEEK_CUR:
 
+            /* Before the start, or past OFFT_MAX, where the sum wraps around */
+            if (curr_pos + off < 0)
+                return -EINVAL;
+
             if (off < 0) {
-
                 off = curr_pos + off;
-
-                if (off < 0)
-                    return -EINVAL;
-
                 fat_rewind(handle);
             }
 

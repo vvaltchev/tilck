@@ -484,7 +484,7 @@ static int dirseek1_read_all(int fd, u32 *seen)
 /* Returns 1 if the result, where -1 stands for -errno, is not `exp` */
 static int dirseek1_seek(int fd, off_t off, int whence, off_t exp)
 {
-    const char *const name = whence == SEEK_SET ? "SEEK_SET" : "SEEK_CUR";
+    static const char *const names[] = { "SEEK_SET", "SEEK_CUR", "SEEK_END" };
     off_t res = lseek(fd, off, whence);
 
     if (res < 0)
@@ -494,7 +494,7 @@ static int dirseek1_seek(int fd, off_t off, int whence, off_t exp)
         return 0;
 
     printf("    lseek(%lld, %s): %lld, expected: %lld\n",
-           (long long)off, name, (long long)res, (long long)exp);
+           (long long)off, names[whence], (long long)res, (long long)exp);
     return 1;
 }
 
@@ -616,6 +616,80 @@ int cmd_dirseek1(int argc, char **argv)
         remove_test_file_expecting_success(DIRSEEK1_DIR, i);
 
     rc = rmdir(DIRSEEK1_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}
+
+#define SEEK1_FILE "/tmp/seek1"
+
+/* Returns the number of the wrong results */
+static int seek1_check(const char *path)
+{
+    off_t max = INT64_MAX;
+    struct stat st;
+    int fd, rc, wrong = 0;
+
+    printf("%s\n", path);
+    fd = open(path, O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (running_on_tilck() && lseek(fd, max, SEEK_SET) < 0)
+        max = INT32_MAX;     /* the kernel's offsets have 32 bits */
+
+    wrong += dirseek1_seek(fd, max, SEEK_SET, max);
+    wrong += dirseek1_seek(fd, 1, SEEK_CUR, -EINVAL);
+    wrong += dirseek1_seek(fd, max, SEEK_CUR, -EINVAL);
+    wrong += dirseek1_seek(fd, 0, SEEK_CUR, max);
+    wrong += dirseek1_seek(fd, -max, SEEK_CUR, 0);
+
+    wrong += dirseek1_seek(fd, 1, SEEK_CUR, 1);
+    wrong += dirseek1_seek(fd, max, SEEK_CUR, -EINVAL);
+    wrong += dirseek1_seek(fd, -max - 1, SEEK_CUR, -EINVAL);
+    wrong += dirseek1_seek(fd, max - 1, SEEK_CUR, max);
+
+    if (S_ISREG(st.st_mode)) {
+        DEVSHELL_CMD_ASSERT(st.st_size > 0);
+        wrong += dirseek1_seek(fd, 1, SEEK_SET, 1);
+        wrong += dirseek1_seek(fd, max, SEEK_END, -EINVAL);
+        wrong += dirseek1_seek(fd, -max - 1, SEEK_END, -EINVAL);
+        wrong += dirseek1_seek(fd, 0, SEEK_CUR, 1);
+    }
+
+    close(fd);
+    return wrong;
+}
+
+/*
+ * A position that would be greater than the greatest one is an invalid offset,
+ * as a negative one is, and the seek does not move. As on Linux.
+ */
+int cmd_seek1(int argc, char **argv)
+{
+    int fd, rc, wrong = 0;
+
+    fd = open(SEEK1_FILE, O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = write(fd, "0123456789", 10);
+    DEVSHELL_CMD_ASSERT(rc == 10);
+    close(fd);
+
+    wrong += seek1_check(SEEK1_FILE);
+    wrong += seek1_check("/tmp");
+    wrong += seek1_check("/dev");
+
+    if (running_on_tilck()) {
+        wrong += seek1_check("/initrd/bin/init");
+        wrong += seek1_check("/initrd/bin");
+        wrong += seek1_check("/syst/kernel/timer_hz");
+        wrong += seek1_check("/syst/kernel");
+    } else {
+        wrong += seek1_check("/sys/kernel");
+        wrong += seek1_check("/sys/kernel/uevent_seqnum");
+    }
+
+    rc = unlink(SEEK1_FILE);
     DEVSHELL_CMD_ASSERT(rc == 0);
     return wrong != 0;
 }
