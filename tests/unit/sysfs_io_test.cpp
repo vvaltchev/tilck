@@ -98,10 +98,12 @@ protected:
     ulong ulong_val;
     long long_val;
     bool bool_val;
+    char data[16];
+    struct sysfs_buffer databuf;
     struct sysobj_prop_type text_type, stream_type;
     struct sysobj_prop prop_imm, prop_unset, prop_text, prop_stream;
-    struct sysobj_prop prop_ulong, prop_long, prop_bool;
-    struct sysobj_prop *props[8];
+    struct sysobj_prop prop_ulong, prop_long, prop_bool, prop_data;
+    struct sysobj_prop *props[9];
     struct sysobj_type type;
     NoWalk no_walk;
 
@@ -116,6 +118,8 @@ protected:
         ulong_val = 0;
         long_val = 0;
         bool_val = false;
+        memset(data, '.', sizeof(data));
+        databuf = { data, sizeof(data), sizeof(data) };
         text_loads = 0;
         undelivered_calls = 0;
         undelivered_buf.clear();
@@ -139,6 +143,7 @@ protected:
         prop_ulong = { "ulong", &sysobj_ptype_rw_ulong };
         prop_long = { "long", &sysobj_ptype_rw_long };
         prop_bool = { "bool", &sysobj_ptype_rw_bool };
+        prop_data = { "data", &sysobj_ptype_databuf };
 
         props[0] = &prop_imm;
         props[1] = &prop_unset;
@@ -147,7 +152,8 @@ protected:
         props[4] = &prop_ulong;
         props[5] = &prop_long;
         props[6] = &prop_bool;
-        props[7] = nullptr;
+        props[7] = &prop_data;
+        props[8] = nullptr;
         type = { "test", props };
 
         fs = create_sysfs();
@@ -166,7 +172,8 @@ protected:
                                nullptr,                      /* `stream` */
                                &ulong_val,                   /* `ulong` */
                                &long_val,                    /* `long` */
-                               &bool_val);                   /* `bool` */
+                               &bool_val,                    /* `bool` */
+                               &databuf);                    /* `data` */
 
         ASSERT_TRUE(obj != nullptr);
         ASSERT_EQ(sysfs_register_obj(fs, root, "t", obj), 0);
@@ -350,6 +357,28 @@ TEST_F(sysfs_io, buffered_read_past_the_end_after_a_seek)
     EXPECT_EQ(vfs_seek(h, end, SEEK_SET), end);
     EXPECT_EQ(vfs_read(h, buf, sizeof(buf)), 0);
     vfs_close(h);
+}
+
+/* As on Linux, on a file of its sysfs that has a size and can be written */
+TEST_F(sysfs_io, buffered_write_up_to_the_end_and_past_it)
+{
+    const offt end = sizeof(data);
+    char buf[] = "abcd";
+    fs_handle h = nullptr;
+
+    ASSERT_EQ(vfs_open("/t/data", &h, O_RDWR, 0), 0);
+    EXPECT_EQ(vfs_seek(h, end + 1, SEEK_SET), end + 1);
+    EXPECT_EQ(vfs_write(h, buf, 4), -EFBIG);
+    EXPECT_EQ(vfs_pwrite(h, buf, 4, end), -EFBIG);
+    EXPECT_EQ(vfs_seek(h, 0, SEEK_CUR), end + 1);
+
+    /* Two bytes before the end: that is how many of them it takes */
+    EXPECT_EQ(vfs_seek(h, end - 2, SEEK_SET), end - 2);
+    EXPECT_EQ(vfs_write(h, buf, 4), 2);
+    EXPECT_EQ(vfs_write(h, buf, 4), -EFBIG);
+    vfs_close(h);
+
+    EXPECT_EQ(string(data, sizeof(data)), "..............ab");
 }
 
 TEST_F(sysfs_io, stream_copy_stopped_short_reports_the_rest)

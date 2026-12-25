@@ -396,9 +396,11 @@ sysfs_file_write(fs_handle h, struct io_cursor *c, offt *pos)
             }
 
             rem = sh->file.data_max_len - *pos;
-            ASSERT(rem >= 0);
 
-            rc = CLAMP(rem, 0, (offt)c->left);
+            if (rem <= 0)
+                return -EFBIG;   /* at the end of the buffer, or past it */
+
+            rc = MIN(rem, (offt)c->left);
             rc = (offt)io_copy_from(c, sh->file.data + *pos, (size_t)rc);
             *pos += rc;
 
