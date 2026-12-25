@@ -1116,6 +1116,12 @@ run time; fbdoom itself.
   the seven tests pass. Two new rows: D-172 (a program that does that
   leaves the first video terminal unusable) and D-173 (the order of the
   interactive tests depends on the machine). Review draft 39.
+- CI on `08dd84381` (the round with the fix of the test in place): all 25
+  jobs passed (runs 51711863680 for i386, 51711866342 for riscv64,
+  51711869434 for x86_64), no retry. It does not show the fix, though: in
+  both i386 jobs `tty` ran last this time (the order of the directory), so
+  no test followed it in the same VM. The evidence for the fix is the
+  local run with `tty` first. `master` was not moved.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose
