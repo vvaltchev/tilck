@@ -245,3 +245,33 @@ a cluster on average: 256 bytes instead of 2 KB), and enough clusters for a
 real FAT32 in a small volume. The second point mattered when the UEFI
 firmware read the ramdisk's partition; since 2020 it reads the separate boot
 partition, and the ramdisk's FAT type no longer matters to any firmware.
+
+## A study of the whole signal handling as one design
+
+**Added:** 2026-12-24, by the owner, while deciding one point of the job
+control plan (`job-control.md`): "we need to study the whole signals
+handling holistically and at that point we could reconsider this decision.
+For now, the simplest option you recommend is good enough."
+
+**What is missing.** The signal code grew one case at a time: the handlers,
+then the stop of a task (D-81), then job control. Nobody has looked at it
+as one design: where each kind of action is taken (by the sender, at
+delivery, in a wait), what a pending signal is for each of them, how the
+mask, the handlers that cannot nest and `sigsuspend()` fit together, and
+what `SA_RESTART`, `SA_SIGINFO` and nested handlers would need.
+
+**The decision to reconsider then.** A stop signal that the target blocks
+stays pending and stops the task at delivery, on the way back to user
+space, while an unblocked one is acted on by the sender, as D-81 made it.
+So a stop has two paths. The alternatives that were on the table:
+
+- act where the mask changes (`sigprocmask()`, `sigsuspend()`, the return
+  from a handler): nothing new at delivery, but the same rule in three
+  places;
+- take every stop at delivery, blocked or not, which is Linux's model and
+  has one path only: it replaces the sender-side stop of D-81, and a task
+  running in user mode stops at its next entry in the kernel (the next tick
+  at the latest) instead of at once.
+
+**Why it was put off.** Job control needed only the simplest of the three,
+and the study is a piece of design work of its own.

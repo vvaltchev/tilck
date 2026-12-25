@@ -142,6 +142,9 @@ Decisions that every area below is designed under.
   P1).
 - Details: `tty-canonical-editing-redesign.md` and `io-cursor-plan.md`; the
   debug panel's port to user space: `dp-feature-spec.md`.
+- Job control, as on Linux (stop signals, orphaned groups, the terminal's
+  rules for the background, BusyBox's shell built with it): in progress
+  since 2026-12-24, `job-control.md`.
 
 ### The toolchain and the package manager
 
