@@ -156,6 +156,22 @@ the whole run will have a single timeout from the runner's point of view.
 
 ![Tilck's test runner](http://vvaltchev.github.io/tilck_imgs/v2/runner01.png)
 
+#### The two ways the runner boots a VM
+
+By default, the runner starts the kernel *directly*, with QEMU's `-kernel`
+option, and passes the command that runs the test on the kernel's command line:
+no disk image, no bootloader and no shell. It is the fastest way. With
+`--boot loader` instead, the VM boots from the disk image, as a real machine
+does: Tilck's own bootloader (or U-Boot, on riscv64) loads the kernel, and the
+runner writes the command on the serial port when the shell shows its prompt.
+The tests are the same in both cases, but only the second one tests the
+bootloader too: after a change to a bootloader or to the layout of the kernel's
+image, run them in both ways. The option has no effect on the unit tests, which
+have no VM, and on the interactive tests, which need the framebuffer and always
+use the bootloader.
+
+    <BUILD_DIR>/st/run_all_tests -c --boot loader
+
 #### Runner's other options
 
 The runner supports a variety of other options. Check them with `--help`.

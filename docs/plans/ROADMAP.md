@@ -112,12 +112,12 @@ Decisions that every area below is designed under.
 - Today: Tilck's own BIOS and UEFI loaders on x86, U-Boot on riscv64; the
   kernel is entered by multiboot 1 on x86 and by the Linux `Image`
   convention on riscv64, and its internal boot-info format is the multiboot
-  info. QEMU's `-kernel` works on i386 only.
-- Direction: `-kernel` and `-append` on every architecture, and test runners
-  with two boot modes (decided on 2026-12-24, not started). Not decided: a
-  boot-info structure owned by the kernel, the Linux x86 protocol, Tilck as
-  an EFI application.
-- Details: `direct-boot.md` (the plan), `boot-protocols-study.md` and
+  info. QEMU's `-kernel` and `-append` work on every architecture (on
+  x86_64, as far as that port goes), and the test runners boot that way by
+  default or through the loaders.
+- Direction, not decided: a boot-info structure owned by the kernel, the
+  Linux x86 protocol, Tilck as an EFI application.
+- Details: `direct-boot.md` (the plan, done), `boot-protocols-study.md` and
   `boot-protocols.html` (the study behind it).
 
 ### Networking

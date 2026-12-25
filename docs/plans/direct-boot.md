@@ -7,7 +7,7 @@ file, the study and the repository, and nothing else.
 
 - The study behind it: `boot-protocols-study.md` (facts, sources, probes) and
   `boot-protocols.html` (the same as a page to read).
-- Status: decided, not started.
+- Status: done. What was done and where it differs from the plan: section 13.
 
 ## 1. What is decided
 
@@ -683,3 +683,96 @@ not widen a step to make it pass.
   means the default mode no longer runs ACPICA's initialization on i386; the
   loader-path jobs still do. If the owner wants it on in direct mode, it is
   one word in 4.4.
+
+## 13. What was done
+
+All the steps, on 2026-12-24, in the landing order of section 5, one commit
+each:
+
+| Step | Commit |
+|---|---|
+| K1 | `[kernel] the symbol tables before the data: bss is last` |
+| K2 | `[kernel] the kernel reads no ELF structure of its own image` |
+| K3 | `[x86] the multiboot header gives the load addresses` |
+| K4 | `[riscv64] the image starts with its boot header; the flat image` |
+| S1 | `[scripts] run_direct_qemu on every architecture` |
+| S2 | `[runners] two boot modes: direct and through the loader` |
+| S3 | `[dev] vmrun on every architecture` |
+| C1 | `[ci] direct boot by default, the loaders in one job each` |
+| D1 | `[docs] direct boot: done` |
+
+The script of 3.3 is `scripts/build_scripts/flat_image.py`, the header of K2
+is `include/tilck/kernel/kernel_image.h`, the module of 3.4 is
+`tests/runners/lib/boot_modes.py`.
+
+### Where it differs from the plan
+
+- **`.riscv` (K1) is not in the read-only segment.** It is not an allocated
+  section: no loader copies it, and next to the symbol tables it would be a
+  hole of 16 KB in the image. It has no address now.
+- **`.init_array.*` and `.fini_array.*`** (K2, K3): in a gcov build the
+  compiler makes `.init_array.00100` and `.fini_array.00100`, that no linker
+  script named. The first one is now part of `.init_array`, otherwise the
+  ranges of 3.1 would have missed the constructors of gcov. The second one is
+  dropped, as `.dtors` was: it was between `.data` and the bss.
+- **The first segment on riscv64 (K4) is aligned at 64 KB**, as the bss makes
+  the second one. Without that, the linker leaves in the file, between the two
+  segments, a gap that is not in memory, and the check of 3.3 fails. The file
+  has the same size in both cases.
+- **The kernel cuts the words of its command line at 255 characters**, which
+  4.4 does not consider. `run_all_tests -c -f` packs up to 50 names in one
+  word: the direct mode makes more words of it.
+- **`KRNL` in the memory map (K2)** is the same as before on i386. On riscv64
+  it is 12 KB larger: the bss is aligned at 64 KB, and what comes before it is
+  not the same any more.
+- **`CLAUDE.md`** (S1, D1) was not changed by these commits: it is changed
+  separately.
+
+### The numbers of section 9
+
+All on the same machine, "before" being the tree before K1.
+
+Boot on i386 with `-kernel` under TCG, the command of section 6, 20 runs each,
+old and new kernels in turns: median of the wall time, and the time stamp of the
+hello line.
+
+| Build | Before | After |
+|---|---|---|
+| default | 273.8 ms, 112 ms | 273.4 ms, 112 ms |
+| `gcc_fast_rel` | 249.7 ms, 108 ms | 249.6 ms, 108 ms |
+
+The tests, default builds, KVM on i386, wall time in seconds, without the unit
+tests. "Before" is the loader path, the only one there was.
+
+| | Before | Direct | Loader |
+|---|---|---|---|
+| i386, `run_all_tests -c` | 61 | 59 | 61 |
+| i386, `run_all_tests` (218 VMs) | | 136 | 179 |
+| riscv64, `run_all_tests -c` | 76 | 73 | 76 |
+| riscv64, `run_all_tests` (216 VMs) | | 268 | 751 |
+
+Free entries in the symbol table:
+
+| Build | Before | After |
+|---|---|---|
+| i386, default | 519 | 518 |
+| i386, `gcc_fast_rel` | 1573 | 1571 |
+| i386, `gcc_nocow` with CI's flags | | 465 |
+| riscv64, default | 2466 | 2476 |
+| x86_64, default | 673 | 672 |
+
+### What was not verified
+
+- GRUB: not installed.
+- The licheerv-nano board: it builds, and the entry of its FIT image is
+  0x80200000. Not run.
+- x86_64 beyond long mode: the port prints nothing.
+- macOS and FreeBSD hosts; GCC 12.4 for riscv64, which CI uses; the CI
+  workflows.
+
+### A consequence to know
+
+The default of `run_all_tests` is used also by the toolchain workflows
+(`ci-tc-*.yml`, through `ci_run_all_tests_wrapper`) and by the system tests of
+the package manager (`build_toolchain --system-tests`). They boot with
+`-kernel` now, so on riscv64 they do not run the U-Boot they have just built.
