@@ -40,6 +40,9 @@ tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 int
 tty_ioctl_int(struct tty *t, struct devfs_handle *h, ulong request, void *argp);
 
+int
+tty_wait_for_foreground(struct tty *t, int sig);
+
 bool
 tty_read_ready_int(struct tty *t, struct devfs_handle *h);
 

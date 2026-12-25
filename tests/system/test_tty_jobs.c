@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <termios.h>
 #include <sys/types.h>
@@ -210,5 +211,252 @@ int cmd_tty_ctrl_z(int argc, char **argv)
     close(jobs_go_pipe[1]);
     jobs_end();
     printf("tty_ctrl_z: OK\n");
+    return 0;
+}
+
+static struct termios jobs_termios;        /* what the terminal has already */
+static int jobs_result_pipe[2];
+
+static int jobs_result(int rc)
+{
+    return rc < 0 ? errno : 0;
+}
+
+static int jobs_tcsetpgrp(void)
+{
+    return jobs_result(tcsetpgrp(jobs_tty, getpgid(0)));
+}
+
+static int jobs_tcsetpgrp_bad_group(void)
+{
+    return jobs_result(tcsetpgrp(jobs_tty, -5));
+}
+
+static int jobs_tcsanow(void)
+{
+    return jobs_result(tcsetattr(jobs_tty, TCSANOW, &jobs_termios));
+}
+
+static int jobs_tcsadrain(void)
+{
+    return jobs_result(tcsetattr(jobs_tty, TCSADRAIN, &jobs_termios));
+}
+
+static int jobs_tcsaflush(void)
+{
+    return jobs_result(tcsetattr(jobs_tty, TCSAFLUSH, &jobs_termios));
+}
+
+static int jobs_tcsets_bad_pointer(void)
+{
+    return jobs_result(ioctl(jobs_tty, TCSETS, (void *)8));
+}
+
+static int jobs_write(void)
+{
+    const int rc = write(jobs_tty, "\r", 1);
+    return rc >= 0 ? rc != 1 : errno;
+}
+
+/* What a process can do in the background as well */
+static int jobs_queries(void)
+{
+    struct pollfd p = { .fd = jobs_tty, .events = POLLOUT };
+    struct termios tio;
+    struct winsize ws;
+
+    if (tcgetattr(jobs_tty, &tio) < 0)
+        return errno;
+
+    if (ioctl(jobs_tty, TIOCGWINSZ, &ws) < 0)
+        return errno;
+
+    if (tcgetpgrp(jobs_tty) <= 0)
+        return errno;
+
+    return poll(&p, 1, 0) != 1;
+}
+
+static const struct jobs_change {
+
+    const char *name;
+    int (*func)(void);
+    int fg_err;            /* in the foreground */
+    int orphaned_err;      /* in the background, in an orphaned group */
+
+} jobs_changes[] = {
+
+    { "tcsetpgrp()",         &jobs_tcsetpgrp,           0,      ENOTTY },
+    { "tcsetpgrp(-5)",       &jobs_tcsetpgrp_bad_group, EINVAL, ENOTTY },
+    { "TCSANOW",             &jobs_tcsanow,             0,      EIO    },
+    { "TCSADRAIN",           &jobs_tcsadrain,           0,      EIO    },
+    { "TCSAFLUSH",           &jobs_tcsaflush,           0,      EIO    },
+    { "TCSETS, bad pointer", &jobs_tcsets_bad_pointer,  EFAULT, EIO    },
+};
+
+enum jobs_sigttou {
+    jobs_sigttou_default,
+    jobs_sigttou_blocked,
+    jobs_sigttou_ignored,
+    jobs_sigttou_handled,
+};
+
+static const struct jobs_change *jobs_curr_change;
+static enum jobs_sigttou jobs_curr_sigttou;
+
+static void jobs_sigttou_handler(int sig)
+{
+    /* do nothing */
+}
+
+static int jobs_run_change(void)
+{
+    switch (jobs_curr_sigttou) {
+
+        case jobs_sigttou_default:
+            break;
+
+        case jobs_sigttou_blocked:
+            sigh_set_mask(SIG_BIT(SIGTTOU));
+            break;
+
+        case jobs_sigttou_ignored:
+            signal(SIGTTOU, SIG_IGN);
+            break;
+
+        case jobs_sigttou_handled:
+            sigh_install(SIGTTOU, &jobs_sigttou_handler);
+            break;
+    }
+
+    return jobs_curr_change->func();
+}
+
+/* Its parent dies: after that, the group is orphaned. The result is written */
+static int jobs_run_change_orphaned(void)
+{
+    const int parent = getpid();
+    const int pid = fork();
+    int res;
+
+    if (pid < 0)
+        return 1;
+
+    if (pid)
+        return 0;
+
+    while (getppid() == parent)
+        usleep(1000);
+
+    res = jobs_run_change();
+    write(jobs_result_pipe[1], &res, sizeof(res));
+    exit(0);
+}
+
+static void
+jobs_check_orphaned(const char *name, enum jobs_sigttou sigttou, int err)
+{
+    struct pollfd p = { .fd = jobs_result_pipe[0], .events = POLLIN };
+    int pid, rc;
+    int res = -1;
+
+    jobs_curr_sigttou = sigttou;
+    pid = jobs_start(&jobs_run_change_orphaned, 0);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    if (poll(&p, 1, 2000) == 1)
+        read(jobs_result_pipe[0], &res, sizeof(res));
+
+    printf("    %s: errno: %d, expected: %d\n", name, res, err);
+
+    if (res < 0)
+        jobs_kill_group(pid, SIGKILL);         /* is it stopped? */
+
+    DEVSHELL_CMD_ASSERT(res == err);
+}
+
+static void
+jobs_check_no_stop(const char *name, enum jobs_sigttou sigttou, int err)
+{
+    int pid;
+
+    jobs_curr_sigttou = sigttou;
+    pid = jobs_start(&jobs_run_change, 0);
+    jobs_wait_exit(name, pid, err);
+    jobs_set_foreground(getpgid(0));
+}
+
+static void jobs_check_change(const struct jobs_change *c)
+{
+    int pid, other;
+
+    printf("%s\n", c->name);
+    jobs_curr_change = c;
+
+    /* With the default action, the whole group stops */
+    jobs_curr_sigttou = jobs_sigttou_default;
+    other = jobs_start(&jobs_just_wait, 0);
+    pid = jobs_start(&jobs_run_change, other);
+    jobs_wait_stop("default", pid, SIGTTOU);
+    jobs_wait_stop("the other in its group", other, SIGTTOU);
+    jobs_kill(pid, SIGCONT);
+    jobs_wait_stop("continued in the background", pid, SIGTTOU);
+    jobs_set_foreground(other);
+    jobs_kill(pid, SIGCONT);
+    jobs_wait_exit("continued in the foreground", pid, c->fg_err);
+    jobs_end_child(other);
+    jobs_set_foreground(getpgid(0));
+
+    /* A process that cannot be stopped goes on */
+    jobs_check_no_stop("blocked", jobs_sigttou_blocked, c->fg_err);
+    jobs_check_no_stop("ignored", jobs_sigttou_ignored, c->fg_err);
+
+    jobs_check_no_stop("handled", jobs_sigttou_handled, EINTR);
+
+    jobs_check_orphaned("orphaned", jobs_sigttou_default, c->orphaned_err);
+    jobs_check_orphaned("orphaned, handled",
+                        jobs_sigttou_handled, c->orphaned_err);
+    jobs_check_orphaned("orphaned, ignored", jobs_sigttou_ignored, c->fg_err);
+    jobs_set_foreground(getpgid(0));
+}
+
+static int jobs_no_ctty_changes(void)
+{
+    if (ioctl(jobs_tty, TIOCNOTTY) < 0)
+        return errno;
+
+    return jobs_tcsanow();
+}
+
+/*
+ * Test what happens to a process that changes its terminal from the background:
+ * SIGTTOU stops it, with its whole group, until it's continued in the
+ * foreground. A process that blocks or ignores the signal goes on.
+ */
+int cmd_tty_sigttou(int argc, char **argv)
+{
+    int pid, rc;
+
+    jobs_begin();
+    rc = pipe(jobs_result_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = tcgetattr(jobs_tty, &jobs_termios);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(jobs_changes); i++)
+        jobs_check_change(&jobs_changes[i]);
+
+    printf("What is allowed in the background\n");
+    pid = jobs_start(&jobs_queries, 0);
+    jobs_wait_exit("queries", pid, 0);
+    pid = jobs_start(&jobs_write, 0);
+    jobs_wait_exit("write()", pid, 0);
+    pid = jobs_start(&jobs_no_ctty_changes, 0);
+    jobs_wait_exit("changes, not its terminal", pid, 0);
+
+    close(jobs_result_pipe[0]);
+    close(jobs_result_pipe[1]);
+    jobs_end();
     return 0;
 }

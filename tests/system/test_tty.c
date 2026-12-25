@@ -796,6 +796,7 @@ int cmd_tty_gfxmode(int argc, char **argv)
         return 0;
     }
 
+    signal(SIGTTOU, SIG_IGN); /* we change the terminal from the background */
     tty = open("/dev/tty0", O_RDWR | O_NOCTTY);  /* the one on the screen */
     DEVSHELL_CMD_ASSERT(tty >= 0);
     hidden = open("/dev/tty2", O_RDWR | O_NOCTTY);
@@ -1074,6 +1075,7 @@ int cmd_tty_rawkill(int argc, char **argv)
         return 0;
     }
 
+    signal(SIGTTOU, SIG_IGN); /* we change the terminal from the background */
     fd = open("/dev/tty", O_RDWR);
     DEVSHELL_CMD_ASSERT(fd >= 0);
     rc = tcgetattr(fd, &saved);

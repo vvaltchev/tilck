@@ -389,9 +389,42 @@ static int tty_ioctl_TIOCSPGRP(struct tty *t, const int *user_pgrp)
     return 0;
 }
 
+/*
+ * The job control of the requests that change the terminal, for all the
+ * processes that share it: see tty_wait_for_foreground(). As on Linux, the ones
+ * that are about the console and not about the terminal don't count: KDSETMODE
+ * and KDSKBMODE.
+ */
+static int tty_ioctl_check_foreground(struct tty *t, ulong request)
+{
+    int rc;
+
+    switch (request) {
+
+        case TCSETS:
+        case TCSETSW:
+        case TCSETSF:
+            return tty_wait_for_foreground(t, SIGTTOU);
+
+        case TIOCSPGRP:
+            /* As on Linux, the error is another one here */
+            rc = tty_wait_for_foreground(t, SIGTTOU);
+            return rc == -EIO ? -ENOTTY : rc;
+
+        default:
+            return 0;
+    }
+}
+
 int
 tty_ioctl_int(struct tty *t, struct devfs_handle *h, ulong request, void *argp)
 {
+    /* Before anything else: a bad argument is found only in the foreground */
+    const int rc = tty_ioctl_check_foreground(t, request);
+
+    if (rc)
+        return rc;
+
     switch (request) {
 
         case TCGETS:

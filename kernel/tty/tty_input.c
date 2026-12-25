@@ -565,28 +565,31 @@ bool tty_read_ready_int(struct tty *t, struct devfs_handle *h)
 }
 
 /*
- * The job control of read(): return 0 if the current process can read from `t`,
- * or the error that read() has to fail with.
+ * The job control of the terminal: return 0 if the current process can go on
+ * with what it wants to do with `t`, or the error that it has to fail with.
+ * `sig` says what that is: SIGTTIN for a read, SIGTTOU for a change of the
+ * terminal.
  *
- * Only the foreground process group can read a terminal, among the processes
- * that belong to it: the ones that have it as controlling terminal. Any other
- * process, with a different controlling terminal, or none, can always read.
+ * Only the foreground process group can do that, among the processes that
+ * belong to the terminal: the ones that have it as controlling terminal. Any
+ * other process, with a different controlling terminal, or none, always can.
  *
- * A process in the background gets SIGTTIN, with its whole group, and stops.
+ * A process in the background gets the signal, with its whole group, and stops.
  * After SIGCONT, it has to check again: it might be in the foreground now. It
- * gets an error instead if it cannot stop, because it ignores or blocks that
- * signal, or if nobody is expected to send SIGCONT, because its group is
- * orphaned.
+ * cannot stop if it ignores or blocks the signal: a read fails, but the rest is
+ * allowed, as that is how a shell gives the terminal to a job and takes it
+ * back. If its group is orphaned, everything fails: nobody is expected to send
+ * SIGCONT.
  */
-static int tty_wait_for_foreground(struct tty *t)
+int tty_wait_for_foreground(struct tty *t, int sig)
 {
     struct process *const pi = get_curr_proc();
     bool interrupted;
 
     while (pi->proc_tty == t && pi->pgid != t->fg_pgid && !in_panic()) {
 
-        if (!curr_task_takes_signal(SIGTTIN))
-            return -EIO; /* it cannot be stopped */
+        if (!curr_task_takes_signal(sig))
+            return sig == SIGTTIN ? -EIO : 0; /* it cannot be stopped */
 
         if (is_proc_group_orphaned(pi->pgid))
             return -EIO; /* nobody would continue it */
@@ -597,14 +600,14 @@ static int tty_wait_for_foreground(struct tty *t)
             interrupted = pending_signals();
 
             if (!interrupted)
-                send_signal_to_group(pi->pgid, SIGTTIN);
+                send_signal_to_group(pi->pgid, sig);
         }
         enable_preemption();
 
         if (interrupted)
             return -EINTR;
 
-        stop_curr_task_in_wait(); /* nothing to do, if SIGTTIN is handled */
+        stop_curr_task_in_wait(); /* nothing to do, if `sig` is handled */
     }
 
     return 0;
@@ -620,7 +623,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 
     ASSERT(is_preemption_enabled());
 
-    if ((rc = tty_wait_for_foreground(t)))
+    if ((rc = tty_wait_for_foreground(t, SIGTTIN)))
         return rc;
 
     if (!c->left)
@@ -685,7 +688,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
                 stop_curr_task_in_wait();
 
                 /* The task might have been moved to the background */
-                if ((rc = tty_wait_for_foreground(t)))
+                if ((rc = tty_wait_for_foreground(t, SIGTTIN)))
                     return rc;
 
                 continue;
