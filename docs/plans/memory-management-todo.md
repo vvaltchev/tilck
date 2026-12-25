@@ -156,7 +156,7 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
   of it. A small process writes in every one of its two or three tables at
   each fork, so the gain is for the large ones.
 - Done on 2026-12-24, on i386: `5aa2991f2`, `de183b3b0`, `d107b7674`, `5e26b933a`,
-  `b940d0be9` (the review, P12, "A fork() that shares the page tables", has
+  `18cef68f8` (the review, P12, "A fork() that shares the page tables", has
   the description and the full table).
   - Measured after: fork + exit + wait takes 14.2 us for a small process
     (+2.4%, within what a change of code layout does), 14.7 us with 16 MB

@@ -985,7 +985,7 @@ run time; fbdoom itself.
   architect's design: `5aa2991f2` (a dying address space does not give back
   its mmap() addresses one by one), `de183b3b0` (a user page table has a
   count of its users), `d107b7674` (the copy of a table is a function),
-  `5e26b933a` (the sharing, with two selftests), `b940d0be9` (nine system
+  `5e26b933a` (the sharing, with two selftests), `18cef68f8` (nine system
   tests, `forkmem1..9`). Reviewed by the architect: every writer of a user
   page table, the filesystems' changes to the tables of other processes,
   the non-preemptible step, the teardown, the failure paths. Measured,
@@ -1003,10 +1003,44 @@ run time; fbdoom itself.
   memory that is not cleared) and D-147 (page tables left in the user part
   of the kernel's directory by the 32-bit UEFI setup; read only). Review
   draft 36.
-- CI on `25514f9f9` (the fork() that shares the page tables, draft 36):
-  all 25 jobs passed (runs 51697423812 for i386, 9 of 9; 51697426665 for
-  riscv64, 15 of 15; 51697429752 for x86_64, 1 of 1), no retry in the
-  `interactive` and `coverage` jobs. `master` was not moved.
+- CI on the fork() that shares the page tables (draft 36): all 25 jobs
+  passed (runs 51697423812 for i386, 9 of 9; 51697426665 for riscv64, 15
+  of 15; 51697429752 for x86_64, 1 of 1), no retry in the `interactive`
+  and `coverage` jobs. `master` was not moved. The head was `25514f9f9`
+  then; it is `d2fc779ae` since the series was rewritten for one fix in
+  place: the test `forkmem2` made its three processes by a recursion that
+  GCC warned about (`-Winfinite-recursion`, a false alarm), now a loop, in
+  `18cef68f8`.
+- Direct boot is done (2026-12-24): QEMU's `-kernel` and `-append` on
+  every architecture, and test runners with two boot modes. Nine commits by
+  an agent, one per step of `direct-boot.md`: `4f078467e` (the symbol tables
+  before the data, so that the bss is last), `291d8b8cb` (the kernel reads no
+  ELF structure of its own image), `3867a373f` (the multiboot header gives the
+  load addresses: QEMU loads the x86_64 kernel), `c32d6e7a3` (the riscv64 image
+  starts with its boot header; `tilck.bin`), `3fde34836` (`run_direct_qemu` on
+  every architecture), `1f6f499ef` (`--boot direct|loader` in the runners,
+  direct by default), `3a9d1376c` (`vmrun` on every architecture), `d5b00651c` (CI:
+  the matrix jobs direct, the i386 `interactive` and `coverage` jobs and
+  the riscv64 `coverage` job through the loaders), `53100c964` (documents).
+  `ed44a6ef6` is the text of `CLAUDE.md` that S1 and D1 ask for: the agent left
+  it as a patch, the architect reviewed and applied it. Reviewed by the
+  architect commit by commit. Where the code differs from the plan is in
+  the plan's section 13 (`.init_array.*` of gcov builds, `.fini_array.*`
+  dropped, the 64 KB alignment of riscv64's first segment, command-line
+  words cut at 255 characters). Measured: the i386 `-kernel` boot under TCG
+  is unchanged (273 ms a run, the hello line at 112 ms); one VM per test
+  takes 136 s direct against 179 s through the loader on i386, and 268 s
+  against 751 s on riscv64. The agent ran every commit alone on the default i386 build, and the
+  final tree with CI's flags in both boot modes. On the tree merged with
+  the fork() series, a second agent ran, with no failure: the default i386
+  build and, with CI's flags, i386 gcc_fast_rel, gcc_nocow and minimal and
+  riscv64 gcc and gcc_nocow, each with the unit tests where CI has them
+  and `run_all_tests -c` in both boot modes; CI's interactive job (the
+  suite through the loader and `run_interactive_test -a`); the x86_64
+  build; the fork and mmap tests one VM each. Not verified: GRUB, the licheerv-nano
+  board, macOS and FreeBSD hosts, riscv64 with GCC 12.4. Open with the
+  owner: `-noacpi` in the default test mode; the toolchain workflows now
+  boot riscv64 without the U-Boot that they build.
 - P12, a descriptor per page frame, was written into the review on
   2026-12-23 at the owner's request, with his statements of that day: no
   swap ever; two kinds of processes (regular and hard real-time, whose

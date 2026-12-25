@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 36 for discussion &middot; 2026-12-24 &middot; branch
+Draft 37 for discussion &middot; 2026-12-24 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -370,6 +370,12 @@ of 500&nbsp;Hz that they were meant to have:
     <li><a href="#p12-fork">A <code>fork()</code> that shares the page
         tables</a>, on i386 (2026-12-24): a process with 64&nbsp;MB of
         memory forks and exits in 16&nbsp;&micro;s, not 155.</li>
+    <li>Direct boot (2026-12-24), outside the storage stack: QEMU's
+        <code>-kernel</code> and <code>-append</code> work on every
+        architecture, and the test runners boot that way by default or
+        through the loaders (<code>--boot loader</code>). The picture is in
+        <a href="boot-protocols.html"><code>boot-protocols.html</code></a>,
+        the plan and what was done in <code>direct-boot.md</code>.</li>
     <li>One hundred and eleven of the one hundred and forty-seven
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
@@ -3556,7 +3562,7 @@ commits, reviewed by the architect.
 </details>
 
 <details class="done" id="p12-fork">
-<summary>A <code>fork()</code> that shares the page tables, on i386 (<code>5aa2991f2</code>..<code>b940d0be9</code>)</summary>
+<summary>A <code>fork()</code> that shares the page tables, on i386 (<code>5aa2991f2</code>..<code>18cef68f8</code>)</summary>
 <p>
 <span class="pill done">implemented</span> on 2026-12-24 by an agent, from the
 architect's design, in five commits, reviewed by the architect. You asked for
@@ -3691,7 +3697,7 @@ Time is the median of 30 runs with KVM, from the cycle counter (one tick is
 <summary>How it was tested</summary>
 <ul>
     <li><b>Nine system tests,</b> <code>forkmem1</code> to
-        <code>forkmem9</code> (<code>b940d0be9</code>): what one process changes
+        <code>forkmem9</code> (<code>18cef68f8</code>): what one process changes
         after a fork, in every way it has, and the other must not see. They
         hold on every architecture. Two selftests: who gets a copy and who
         does not, and the lack of memory for the table or for the page.</li>

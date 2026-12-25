@@ -164,8 +164,56 @@ riscv64</b>, with the protocols Tilck already speaks: Option A of
 <a href="#options">section 7</a>. Multiboot 1 stays on x86. No
 Linux-protocol image on x86, and no framebuffer in direct boot there: VGA
 text mode on i386, the serial console elsewhere.</p>
-<p>The plan is <a href="direct-boot.md"><code>direct-boot.md</code></a>. It
-is not started.</p>
+<p>The plan is <a href="direct-boot.md"><code>direct-boot.md</code></a>.
+<span class="pill dec">implemented 2026-12-24</span> All its steps are in the
+tree (<code>4f078467e</code>..<code>53100c964</code>), one commit each.</p>
+</div>
+
+<div class="short">
+<p><b>What works now.</b></p>
+<ul>
+<li><b>i386 and riscv64</b> boot with <code>-kernel</code>,
+<code>-initrd</code> and <code>-append</code>: a command given on the
+kernel's command line runs and the machine turns off, in about 0.3&nbsp;s.
+One script does it on every architecture,
+<code>build/run_direct_qemu</code>.</li>
+<li><b>x86_64</b> is loaded by <code>-kernel</code> and reaches long mode,
+which is as far as that port goes: it prints nothing yet.</li>
+<li><b>The test runners</b> boot that way by default
+(<code>--boot direct</code>) and through the loaders with
+<code>--boot loader</code>. In CI the build-matrix jobs use the first; the
+i386 <code>interactive</code> and <code>coverage</code> jobs and the riscv64
+<code>coverage</code> job use the second.</li>
+<li><b>The loaders are unchanged</b> and still work: Tilck's BIOS and UEFI
+loaders, U-Boot, and Limine by multiboot&nbsp;1, with a framebuffer.</li>
+</ul>
+<details class="more"><summary>Details: what was measured, and what was not
+verified</summary>
+<div class="tbl"><table>
+<thead><tr><th>Whole suite, seconds</th><th>Before</th><th>Direct</th>
+<th>Loader</th></tr></thead>
+<tbody>
+<tr><td>i386, one VM for all the tests</td><td>61</td><td>59</td><td>61</td></tr>
+<tr><td>i386, one VM per test (218 VMs)</td><td></td><td>136</td><td>179</td></tr>
+<tr><td>riscv64, one VM for all the tests</td><td>76</td><td>73</td><td>76</td></tr>
+<tr><td>riscv64, one VM per test (216 VMs)</td><td></td><td>268</td><td>751</td></tr>
+</tbody></table></div>
+<ul>
+<li><b>The boot time on i386</b> with <code>-kernel</code> did not change:
+under emulation, 273&nbsp;ms for a whole run before and after, with the
+kernel's first line at 112&nbsp;ms.</li>
+<li><b>Not verified:</b> GRUB (not installed here); the licheerv-nano
+board, whose entry address changed with the image's layout and which cannot
+be run here; macOS and FreeBSD hosts; riscv64 built with GCC&nbsp;12.4,
+which CI uses.</li>
+<li><b>To know:</b> the toolchain workflows and the package manager's system
+tests take the runners' new default, so on riscv64 they no longer boot the
+U-Boot that they have just built.</li>
+<li>The plan's last section,
+<a href="direct-boot.md"><code>direct-boot.md</code></a> section 13, has
+where the code differs from the plan and all the numbers.</li>
+</ul>
+</details>
 </div>
 
 <div class="short">

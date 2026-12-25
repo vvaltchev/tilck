@@ -160,19 +160,23 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 4. The design discussion, next topic P2 (the shared open-file object), then
    P3 onward; P11 (memory commitment) after the I/O and filesystem work.
 5. A fork() that shares the page tables, on i386: done on 2026-12-24
-   (`5aa2991f2`..`b940d0be9`, five commits by an agent, reviewed and picked).
+   (`5aa2991f2`..`18cef68f8`, five commits by an agent, reviewed and picked).
    The description and the measurements are in the review (P12) and in
    `memory-management-todo.md`. Two entries of `TODO.md` come from it: the
    same on riscv64, and a fork() that reserves upfront the memory that its
    copies need (the owner's answer on the new failure points). Two defects
    found on the way are open: D-146 and D-147.
 6. Direct boot (`-kernel` and `-append` on every architecture, runners with
-   two boot modes): the study is done and the owner decided on 2026-12-24.
-   The plan is `direct-boot.md`, with `boot-protocols.html` (the picture
-   for the owner) and `boot-protocols-study.md`. One Opus agent implements
-   it in `tilck5` (branch `exp-wt5`). Two points for the owner to confirm:
-   the default test mode passes `-noacpi` (the old runner's line), and the
-   licheerv-nano board's entry constant changes without a run on the board.
+   two boot modes): done on 2026-12-24, `4f078467e`..`53100c964`, nine commits by an
+   agent, one per step of `direct-boot.md` (its section 13 has what was
+   done and the numbers), plus `ed44a6ef6` (the text of `CLAUDE.md`).
+   `boot-protocols.html` is the picture for the owner. Waiting for the
+   owner: the default test mode passes `-noacpi` (the old runner's line);
+   the licheerv-nano board's entry constant changed without a run on the
+   board; and the toolchain workflows (`ci-tc-*`) and `build_toolchain
+   --system-tests` take the runners' new default, so on riscv64 they no
+   longer boot the U-Boot that they build (the architect recommends
+   `--boot loader` there; not changed).
 7. The architecture tiers the owner set on 2026-12-24 are in `ROADMAP.md`:
    aarch64 and x86_64 first, riscv64 and i386 second for now.
 
