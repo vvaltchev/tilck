@@ -68,6 +68,14 @@ ordered_timeouts = sorted(list(INV_TIMEOUTS.keys()))
 # type at once, by an inner runner (not by this script), with single VM boot.
 ALL_TESTS_TIMEOUT   = 4 * TIMEOUTS['med']
 
+# The shell cmd tests are hundreds and their number keeps growing, so in that
+# mode their timeout follows it: this is how many seconds it has for each test.
+# The slowest machine (riscv64 in CI, without KVM) takes 0.43 seconds per test.
+#
+# NOTE: this timeout is for a kernel that hangs. When it's just a test that
+# hangs, the devshell kills it: it has a timeout for each of them.
+RUNALL_SECONDS_PER_SHELLCMD = 1
+
 load_tests_func_by_type_list = [
     'load_list_of_unit_tests',
     'load_list_of_kernel_self_tests',
@@ -811,7 +819,9 @@ def compact_pack_tests(args):
 
     if not has_filter:
 
-        tests_by_type['shellcmd'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
+        timeout = RUNALL_SECONDS_PER_SHELLCMD * len(tests_by_type['shellcmd'])
+        tests_by_type['shellcmd'] = [ ['runall', timeout] ]
+
         if is_cmake_opt_enabled(KERNEL_SELFTESTS):
             tests_by_type['selftest'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
 
