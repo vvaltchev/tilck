@@ -402,6 +402,23 @@ another content, besides logs, records and Python's bytecode.
 - Builds that run our Python write its bytecode into the installs of
   `host_python` and `host_meson`, which so change after they are recorded.
 
+**After that, the same day** (commit `9ee69b31f` and the ones before it): seven
+more defects of the same family were fixed, all of them about what a build
+takes from its host: see `pkgmgr-rebuild-triggers-review.md`, "The third
+round". What it changes for you:
+
+- **A build has `/dev/null` on its standard input by itself now**; the
+  `< /dev/null` of the script does no harm.
+- **`PYTHONDONTWRITEBYTECODE=1` is in the list.**
+- **An install that is refused comes out again, and a failed rebuild puts
+  the old install back**: before, it could leave one inside the other.
+- The recipes that changed (glibc, binutils, our Python, QEMU, a new
+  `host_zstd`) are of the host stacks, which are built on Linux only: by
+  reading, nothing becomes stale on a Mac. `--check-for-updates` says.
+- One more is coming with the next rebuild of the CI images: the host's
+  ncurses without gpm. It WILL make `host_ncurses` stale on the Mac, and
+  `host_mconf` is then installed again by hand (`-s host_mconf -f`).
+
 ## Results on macOS
 
 (yours)

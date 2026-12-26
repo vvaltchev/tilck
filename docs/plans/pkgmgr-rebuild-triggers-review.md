@@ -347,3 +347,84 @@ compared (2 or older; today's is 5), is stale too.
   that stack is rebuilt too**, since it would go on reading its copies of the
   old glibc's headers; the package manager does not ask for it, by the rule
   that a rebuilt dependency makes nothing else stale.
+
+## The third round, 2026-12-26: what a build takes from its host
+
+Found by comparing the tree rebuilt from nothing with the one before it,
+and by the sweeps that followed. All of it is in the tree in use: the
+installs it made stale were rebuilt the same day.
+
+### Fixed
+
+- **glibc built a program against the system's libgd** when the host had one.
+  `--without-gd` (`7fb62b128`).
+- **The portability audit passed that program.** It asked the loader in a way
+  that ends, with no output, at the first library that is nowhere, and read
+  the silence as nothing to check. It asks as `ldd` does now (`faf7d2f4d`): on
+  the tree of that morning it finds that one program, six times, and nothing
+  else.
+- **The standard input of a build was the one of whoever started the package
+  manager.** ncurses' configure makes one check more when it is no terminal,
+  and a program with a question would wait unseen. A build has `/dev/null`, by
+  the same owner as its environment; the menu of `-C` keeps the terminal and
+  the build after it does not (`38520042f`).
+- **An install that was refused after it was moved into place stayed there**,
+  and a rebuild put the old install back inside of the new one; gnuefi, which
+  writes its installs where they go, did it with no refusal at all. Now what a
+  build writes over goes aside through one undo of the executor's, and comes
+  back on any way out but an accepted install; the records are written last
+  (`80e4f78a6`).
+- **Builds wrote Python's bytecode into the installs of our Python and of
+  meson.** `PYTHONDONTWRITEBYTECODE=1` in the list (`c8a0cd603`).
+- **QEMU 9.2, 10.2 and 11.1 cloned dtc while they were configured, and 11.1
+  took `wheel` from PyPI with no pin.** dtc is a second source of the package
+  at the commit that QEMU names, `wheel` is one of the wheels of our Python,
+  and from 8.2 on configure is told `--disable-download`, with the libfdt of
+  its own tree (`277d77590`, `87b7399af`). QEMU 11.1 was built with no
+  network.
+- **binutils and the host GCCs took the host's zstd** when it had one, and
+  were stale at each update of it. `host_zstd` is a package of ours, static,
+  that publishes nothing, since the whole stack depends on the compiler and
+  QEMU would find it; binutils names it (`0cf2bf221`). The same commit says no
+  to debuginfod, which had brought 25 libraries of the host into readelf and
+  objdump, and to msgpack; and `9ee69b31f` to libfl. What binutils links of
+  the host went from 30 libraries to the C library alone.
+
+### Ready, and held back
+
+- **The host GCCs with our zstd** (local branch `exp-hold-gcc-zstd`): built
+  and compared for all six versions in a test tree. It waits for two decisions
+  about the same recipe, so that the six are rebuilt once: whether to remove
+  the copies of other packages' headers that GCC keeps (those of 11.5 are
+  wrong: a rule of its `fixincludes` turns `__has_include ("linux/stat.h")`
+  into a name that never exists, in five headers of glibc; fixed upstream in
+  GCC 12), and whether to build without `libcc1`, the plugin for gdb's
+  `compile`, through which each GCC still links the host's C++ runtime.
+- **The host's ncurses without gpm** (local branch `exp-hold-gpm`): it is in
+  the default set, so the images of CI have one from the old recipe and every
+  kernel job would stop at configure. It goes in with the next rebuild of the
+  images, as `other/busybox.config` does. `host_mconf` has that ncurses linked
+  in and is installed again by hand then.
+
+### Open
+
+- The dry run of `--rebuild` does not name a NEW dependency that the real run
+  installs (seen with `host_zstd`), and installs it as `pinned`.
+- `-s <pkg> -f` removes first, so a refused build leaves nothing where the old
+  install was: it is what the option says, and unlike `--rebuild`.
+- Two package managers that build different packages of one stack at the same
+  time are not safe: the sysroot has no lock.
+- More that a configure takes from the host when it is there, by reading: QEMU
+  from 8.2 compiles its device trees with the host's `dtc` program, and
+  records the host's `gdb`; fontconfig's tests find json-c through the host's
+  cmake, which the stack does not hide as it hides pkg-config; the X libraries
+  would build more documentation with `xmlto`; glibc and GCC install info
+  pages because the host has `makeinfo`; ninja would regenerate its lexers
+  with `re2c`.
+- GCC 16.2 does not give the same code twice for three functions of QEMU's
+  riscv64 translator (seen in two builds from the same sources).
+- gnuefi for i386 needs the x86_64 cross compiler and does not declare it; a
+  build that raises ends in a traceback with `-s`; after a version bump, `-u`
+  recomposes the sysroots without the old version (the last by reading).
+- `wheel` 0.45.1 has an advisory about `wheel unpack`, which nothing here
+  runs; the versions after it need a package more.
