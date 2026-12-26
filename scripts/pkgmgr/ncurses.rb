@@ -217,6 +217,12 @@ class NcursesHostPackage < Package
         "--without-cxx-binding",
         "--without-ada",
         "--without-manpages",
+        # gpm is the mouse of Linux's text console. Where the host has
+        # it, the library is loaded by name at run time, by the menus of
+        # kconfig, which are all that this ncurses is for and need no
+        # mouse. The target's configure is not told: it looks among
+        # musl's headers, where there is none to find.
+        "--without-gpm",
       ]),
 
       Run(log: "build.log", argv: ["make", "-j$PAR"]),
