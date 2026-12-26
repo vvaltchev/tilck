@@ -54,6 +54,7 @@ typedef void    (*func_fslock_t)  (struct mnt_fs *);
 typedef int     (*func_rr_inode)  (struct mnt_fs *, vfs_inode_ptr_t);
 typedef bool    (*func_can_search)(struct mnt_fs *, vfs_inode_ptr_t);
 
+/* If the tv_nsec of a time is UTIME_OMIT, that time does not change */
 typedef int     (*func_futimens)  (struct mnt_fs *,
                                    vfs_inode_ptr_t,
                                    const struct k_timespec64 times[2]);

@@ -420,14 +420,38 @@ int sys_utime32(const char *u_path, const struct k_utimbuf *u_times)
     return vfs_utimens(path, new_ts);
 }
 
+/* UTIME_OMIT stays there: just the file system knows the time to leave */
+static int
+utimensat_convert_time(struct k_timespec64 *ts,
+                       const struct k_user_timespec64 *user_ts)
+{
+    const long nsec = (long)user_ts->tv_nsec;
+
+    if (nsec == UTIME_NOW) {
+        real_time_get_timespec(ts);
+        return 0;
+    }
+
+    if (nsec != UTIME_OMIT && !IN_RANGE(nsec, 0, BILLION))
+        return -EINVAL;
+
+    *ts = (struct k_timespec64) {
+        .tv_sec = user_ts->tv_sec,
+        .tv_nsec = nsec,
+    };
+
+    return 0;
+}
+
 long sys_utimensat(int dirfd, const char *u_path,
-                   struct k_timespec64 utimes[2], int flags)
+                   const struct k_user_timespec64 u_times[2], int flags)
 {
     //TODO: Add support for fully utimensat() features
 
-    struct k_timeval ts[2];
+    struct k_user_timespec64 ts[2];
     struct k_timespec64 new_ts[2];
     char *path = get_curr_task()->args_copybuf;
+    int rc;
 
     if (flags || (dirfd != AT_FDCWD))
         return -ENOSYS;
@@ -435,10 +459,15 @@ long sys_utimensat(int dirfd, const char *u_path,
     if (copy_str_from_user(path, u_path, MAX_PATH, NULL))
         return -EFAULT;
 
-    if (utimes) {
+    if (u_times) {
 
-        if (copy_from_user(ts, utimes, sizeof(ts)))
+        if (copy_from_user(ts, u_times, sizeof(ts)))
             return -EFAULT;
+
+        for (int i = 0; i < ARRAY_SIZE(ts); i++) {
+            if ((rc = utimensat_convert_time(&new_ts[i], &ts[i])))
+                return rc;
+        }
 
     } else {
 

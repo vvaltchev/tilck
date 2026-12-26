@@ -346,7 +346,9 @@ int ramfs_futimens(struct mnt_fs *fs,
     if ((i->mode & 0200) != 0200)
         return -EACCES;
 
-    i->mtime = times[1];
+    if (times[1].tv_nsec != UTIME_OMIT)
+        i->mtime = times[1];
+
     return 0;
 }
 

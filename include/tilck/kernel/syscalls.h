@@ -488,7 +488,7 @@ int sys_utimensat_time32(int dirfd, const char *u_path,
                          const struct k_timespec32 times[2], int flags);
 
 long sys_utimensat(int dirfd, const char *u_path,
-                   struct k_timespec64 utimes[2], int flags);
+                   const struct k_user_timespec64 u_times[2], int flags);
 
 CREATE_STUB_SYSCALL_IMPL(sys_signalfd)
 CREATE_STUB_SYSCALL_IMPL(sys_timerfd_create)

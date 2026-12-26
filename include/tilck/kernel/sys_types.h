@@ -138,6 +138,17 @@ struct k_timespec64 {
     long tv_nsec;
 };
 
+/*
+ * The one that the programs pass to the system calls with a 64-bit time. On a
+ * 32-bit machine it's longer than the one above, and that matters where there's
+ * an array of them. There, the upper half of tv_nsec has no meaning.
+ */
+struct k_user_timespec64 {
+
+    s64 tv_sec;
+    s64 tv_nsec;
+};
+
 
 
 #if defined(__i386__)
