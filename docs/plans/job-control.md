@@ -628,12 +628,24 @@ by a run, unless it says "by reading". To become rows of
 - **A program with a segment at a kernel address panics the kernel in
   `execve()`** (i386). By reading, the bytes of the file go to the address
   that the file gives. Open.
-- **A user program that sets the trap flag with `popf` panics the kernel**
-  (i386): the debug fault has no handler. Open.
+- **A user program that set the trap flag with `popf` panicked the kernel**
+  (i386): the debug fault had no handler. Fixed: `08f399ee4`; the program
+  gets `SIGTRAP`.
 - **The NT flag set with `popf`, then `sysenter`: kernel panic** (i386, "Bad
-  TSS"). Open.
+  TSS"). Fixed: `8348a4f19`, where the fault lands, at no cost for the
+  system calls.
 - **A signal with a handler, delivered on the way out of a system call made
-  with `sysenter`, kills the process** (i386). Open.
+  with `sysenter`, killed the process** (i386). Fixed: `2ee8555f4`. The
+  entry saves the real user registers, with as many instructions as before.
+  The same commit closes a window before `sysexit` in which an interrupt,
+  then a signal, made the kernel run user addresses in kernel mode: with a
+  delay added there, 10 panics in 10 runs before and none after.
+- **A CPU exception that has no handler stops the kernel also when it comes
+  from a user program** (i386): the `bound` instruction and an unmasked SSE
+  exception were tried; exceptions 11 and 12 by reading. Linux kills the
+  process. Open.
+- **The sixth argument of a system call made with `sysenter` is wrong**
+  (i386): `mmap2()` with an offset fails with EINVAL. Open.
 - **No room on the stack for the frame of a handler:** the process is killed
   by `SIGKILL`; on Linux by `SIGSEGV`. Open.
 - **The frame of a handler does not hold the FPU registers** (by reading): a
