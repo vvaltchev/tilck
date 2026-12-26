@@ -9,6 +9,7 @@
     - [Toolchain layout](#toolchain-layout)
     - [Host tool tiers](#host-tool-tiers)
     - [Package lifecycle](#package-lifecycle)
+    - [The environment of a build](#the-environment-of-a-build)
   * [Dependency resolution](#dependency-resolution)
     - [Where a version comes from](#where-a-version-comes-from)
     - [A package's own version can decide its dependencies'](#a-packages-own-version-can-decide-its-dependencies)
@@ -434,6 +435,43 @@ renders it once at the end (`cflags`, `ldflags`, `env`, `kconfig_make_vars`).
 That is what makes several providers combinable: two providers each handing
 over a ready-made `HOSTCFLAGS=...` string would land as two assignments on the
 same `make` command line, where GNU make keeps only the last.
+
+### The environment of a build
+
+**Every build starts from the same environment, whatever the shell that
+started it has in its own.** A `CFLAGS`, a `MAKEFLAGS`, a `PKG_CONFIG_PATH`
+or an `ARCH` exported in the shell reaches no build: it would change what is
+built, and the record of the install, which is made of the recipe, would not
+say it. What a build starts from is a list of what is let in
+(`scripts/pkgmgr/base_env.rb`):
+
+| variable | value | why |
+|----------|-------|-----|
+| `LANG`, `LC_ALL` | `C.UTF-8` | messages, order and numbers in no user's language |
+| `TERM` | `dumb` | a step writes to a log |
+| `GIT_CEILING_DIRECTORIES` | the toolchain | a build that asks git about its own tree must not be told about Tilck's |
+| `PATH` | the shell's | where the host's tools are: Homebrew's and the ports' are in no default place |
+| `HOME` | the shell's | where rustup and cargo are by default; `brew` does not run without it |
+| `TMPDIR` | the shell's, if set | where there is room to write (macOS: one per user) |
+| `DEVELOPER_DIR` | the shell's, if set | macOS: the Xcode whose compiler builds has to be the one that was asked its version |
+
+Two kinds of work have a few more. A build with cargo, which fetches crates
+while it builds, each checked against `Cargo.lock`, has `CARGO_HOME`,
+`RUSTUP_HOME`, the proxy variables and `SSL_CERT_FILE`/`SSL_CERT_DIR`. `-C`
+draws on the user's terminal, so it has the shell's `TERM`, `TERMINFO` and
+`TERMINFO_DIRS`.
+
+Whatever else a build needs is said by the package manager: by a step of the
+recipe (`Within(env: ...)`), by a dependency (`build_env`), or by what
+builds a kind of package, which puts its compiler in the environment
+(`with_cc` for a target package, `with_stack_toolchain` for one of a stack,
+`with_cargo_env`). The fetch of a source is no part of the build: it runs in
+the shell's environment, for its proxy and its keys, and the pin says whether
+what came is right.
+
+A build step that reads the environment by itself fails the suite
+(`tests/test_lint_ambient.rb`, R5). Which compiler of the host a recipe calls
+is not inherited either: `$HOST_CC` stands for it.
 
 ## Dependency resolution
 

@@ -6,6 +6,7 @@ require_relative 'version'
 require_relative 'term'
 require_relative 'source_ref'
 require_relative 'package_manager'
+require_relative 'base_env'
 require_relative 'build_env'
 require_relative 'coords'
 require_relative 'stack_manifest'
@@ -2330,9 +2331,13 @@ class Package
       return false
     end
 
-    pkgmgr.with_cc(default_arch.name) do |arch_dir|
-      chdir_install_dir(arch_dir, ver) do
-        return config_impl
+    # What it rebuilds is an install like any other, so in the environment
+    # of a build; with the user's terminal, which menuconfig draws on.
+    BaseEnv.enter(:terminal) do
+      pkgmgr.with_cc(default_arch.name) do |arch_dir|
+        chdir_install_dir(arch_dir, ver) do
+          return config_impl
+        end
       end
     end
   end

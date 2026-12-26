@@ -3,7 +3,7 @@
 # The package manager reads its inputs through their owners, and
 # nowhere else. See tests/lint/ambient.rb for what is checked and why.
 #
-# Three lists live here, on purpose, where a reviewer sees them:
+# Four lists live here, on purpose, where a reviewer sees them:
 #
 #   ALLOW   the R1 readers that are supposed to exist, each with the
 #           reason. An entry must still name a real method, or the
@@ -11,6 +11,8 @@
 #           hole nobody remembers opening.
 #
 #   R4_ALLOW  the same for R4, the values of the machine.
+#
+#   R5_ALLOW  the same for R5, the environment of the process.
 #
 #   R2_PINNED  the partial-key comparisons the tree still has. This
 #           list SHRINKS: the identity migration behind InstallSelector
@@ -93,6 +95,50 @@ class TestLintAmbient < Minitest::Test
       "a build on macOS is another one, and its steps say so",
   }.freeze
 
+  # Who may look at the environment of the process, or change it. A new
+  # entry is either a question asked of the user before anything is built,
+  # or another door into the environment of a build (base_env.rb); a recipe
+  # is neither.
+  R5_ALLOW = {
+    # what is asked, read once, when the package manager starts
+    "early_logic.rb#getenv" =>
+      "how such a variable is read: an empty one is none",
+    "early_logic.rb#<top>" =>
+      "ARCH, BOARD and BUILD_PAR, each made a constant",
+    "early_logic.rb#get_tc_root" =>
+      "TCROOT and TCROOT_PARENT: which toolchain",
+    "early_logic.rb#get_host_cc" =>
+      "CC and CXX: which compiler of the host $HOST_CC stands for",
+    "early_logic.rb#canonical_cmd" =>
+      "PATH: where that compiler is",
+    "main.rb#set_gcc_tc_ver" => "GCC_TC_VER: which cross compiler",
+    "main.rb#main" => "QUIET: what is printed",
+    "main.rb#dump_context" => "prints them, for the user to see",
+    "main.rb#<top>" => "COVERAGE_DIR: the tests' own",
+    "coverage_reporter.rb#branch_list_limit" =>
+      "BRANCH_LIST: how long a list of the coverage report is",
+    "system_pkgs.rb#which" => "PATH: is a command there",
+    "system_pkgs.rb#in_ci?" => "CI: is there anybody to ask",
+
+    # what a build starts from
+    "base_env.rb#self.enter" => "takes the shell's away",
+    "base_env.rb#self.swapped" => "puts one in the place of the other",
+    "base_env.rb#self.from_shell" => "lets in what is on its lists",
+
+    # the doors
+    "early_logic.rb#with_saved_env" => "closes each of them",
+    "early_logic.rb#prepend_to_global_path" => "PATH, for all of them",
+    "package_manager.rb#with_cc" =>
+      "the cross compiler, for the packages of a target",
+    "package.rb#with_stack_toolchain" =>
+      "the stack's compiler, for the packages of a stack",
+    "cargo_build.rb#with_cargo_env" => "cargo, for those that use it",
+    "build_env.rb#env" =>
+      "what the dependencies publish, in front of what is there",
+    "cache.rb#<top>" =>
+      "how git behaves when it fetches a source: not in a build",
+  }.freeze
+
   R2_PINNED = [].freeze
 
   # Not identity: the listing GROUPS what it shows by the compiler that
@@ -151,10 +197,28 @@ class TestLintAmbient < Minitest::Test
                                        "any more: remove them"
   end
 
+  # --- R5 ---------------------------------------------------------------
+
+  def test_r5_the_environment_is_used_only_by_its_owners
+    left = AmbientLint.apply_allowlist(of(:R5), R5_ALLOW)
+
+    assert_empty left,
+                 "these look at the environment of the process. A build " \
+                 "starts from BaseEnv's, and what else it needs is said by " \
+                 "its recipe (env:) or published by a dependency " \
+                 "(build_env); anything else has an R5_ALLOW entry with a " \
+                 "reason:\n#{report(left)}"
+  end
+
+  def test_the_r5_allowlist_shrinks
+    assert_empty R5_ALLOW.keys - of(:R5).map(&:where),
+                 "these do not look at the environment any more: remove them"
+  end
+
   # --- the lists ----------------------------------------------------------
 
   def test_the_allowlist_names_things_that_exist
-    for key, reason in [*ALLOW, *R2_ALLOW, *R4_ALLOW] do
+    for key, reason in [*ALLOW, *R2_ALLOW, *R4_ALLOW, *R5_ALLOW] do
       file, meth = key.split("#", 2)
       path = PKGMGR / file
 
@@ -203,16 +267,20 @@ class TestLintAmbient < Minitest::Test
         end
         FLAGS = ["CXX=\#{HOST_CXX_CMD}"]
         def c = ["CC=\#{HOST_CC_CMD}", OS]
+        def d = [Write(path: "x", text: ENV["LDFLAGS"]), getenv("CFLAGS", "")]
+        def e(base = ENV) = ENV["PATH"] = base["PATH"]
       end
     RUBY
 
     found = AmbientLint.scan_source(src, file: "planted.rb")
     rules = found.map(&:rule).sort
 
-    assert_equal [:R1, :R1, :R2, :R4, :R4, :R4], rules,
+    assert_equal [:R1, :R1, :R2, :R4, :R4, :R4, :R5, :R5, :R5, :R5], rules,
                  found.map(&:to_s).join("\n")
     assert_equal ["planted.rb#a", "planted.rb#a", "planted.rb#b",
-                  "planted.rb#<top>", "planted.rb#c", "planted.rb#c"],
+                  "planted.rb#<top>", "planted.rb#c", "planted.rb#c",
+                  "planted.rb#d", "planted.rb#d", "planted.rb#e",
+                  "planted.rb#e"],
                  found.map(&:where)
   end
 

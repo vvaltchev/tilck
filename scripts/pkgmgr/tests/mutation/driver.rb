@@ -37,7 +37,7 @@ module Mutation
   # Whole files in scope.
   FILES = %w[coords.rb stack_id.rb host.rb host_abi.rb stack_manifest.rb
              record.rb table.rb source_pins.rb cache_hashes.rb lock.rb
-             system_libs.rb
+             system_libs.rb base_env.rb
              install_selector.rb dep_resolver.rb
              version_solver.rb build_inputs.rb layout.rb
              tilck_stack.rb planner.rb plan.rb request.rb].freeze
@@ -47,12 +47,14 @@ module Mutation
     "early_logic.rb" => %w[canonical_cmd binary_of host_cc_commands],
     "recipe.rb" => %w[canon spelled digest reads writes repository_files
                       strings_in],
+    "executor.rb" => %w[build],
+    "source_ref.rb" => %w[download],
     "elfhack.rb" => %w[build_steps],
     "gtest.rb" => %w[build_steps],
     "package.rb" => %w[
       host_compiler_gnu17 build_tokens host_cc record_of
       build_files patch_files patch_dirs repository_files compared_paths
-      rebuild_from_config
+      rebuild_from_config configure
       coords target_board board_bsp board_supported? arch_supported?
       host_supported? own_host_supported? supported? target? noarch?
       scope_at build_inputs_state_of build_inputs_changed?

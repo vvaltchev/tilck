@@ -30,6 +30,11 @@
 #       -- in a heredoc, whose inside the parser does not give -- is
 #       TestNoRecipeSaysTheMachine's to check; this names the line.
 #
+#   R5  a use of ENV, or of getenv, anywhere but its owners. A variable
+#       of the shell that a build step reads is a part of the build that
+#       its recipe does not say. BaseEnv is what a build starts from;
+#       each of the doors that add to it is on the list, by method.
+#
 # There was a third rule, R3, on writes to the scope variables outside
 # the methods that opened and closed them. A scope is a value now
 # (scope.rb): nothing holds one, so nothing can leave one open.
@@ -135,7 +140,11 @@ module AmbientLint
       if leaf.type == :@const
         found.call(:R1) if AMBIENT.include?(leaf.text.to_sym)
         found.call(:R4) if MACHINE.include?(leaf.text.to_sym)
+        found.call(:R5) if leaf.text == "ENV"
       end
+
+    when :fcall, :command
+      found.call(:R5) if call_name(node) == :getenv
 
     when :binary
       left, op, _right = node.children

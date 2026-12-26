@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 require_relative 'early_logic'
+require_relative 'base_env'
 require_relative 'cache'
 
 # Buildroot's backup site: every release file a Buildroot release has
@@ -133,8 +134,12 @@ class SourceRef
 
   # Fetch into the cache if not already there, and check what is
   # there against its pin either way: a source is what
-  # other/pkg_hashes says it is, or it is refused (Cache).
-  def download(ver)
+  # other/pkg_hashes says it is, or it is refused (Cache). Which is why
+  # the shell's environment may have a part in it, inside a build too:
+  # the proxy, the keys and git's configuration are the user's.
+  def download(ver) = BaseEnv.leave { fetch(ver) }
+
+  private def fetch(ver)
     ok = if fetch_via_git?
       Cache::download_git_repo(
         @url, tarname(ver), git_tag(ver), dir_name(ver),

@@ -24,6 +24,7 @@
 require 'digest'
 require 'shellwords'
 require 'set'
+require_relative 'base_env'
 
 module SystemLibs
 
@@ -66,8 +67,13 @@ module SystemLibs
   # What the loader resolves for one binary: the "=> /path" entries
   # and the loader's own line. An object the loader refuses (a
   # foreign ELF, a static binary) contributes nothing.
+  #
+  # Asked in the environment of a build, both when an install is recorded
+  # and when it is judged: with an LD_LIBRARY_PATH in one of the two
+  # shells, the same binary would resolve to other files.
   def resolved_by(path)
-    out = `ldd #{path.to_s.shellescape} 2>/dev/null`
+    out = IO.popen(BaseEnv.vars, "ldd #{path.to_s.shellescape} 2>/dev/null",
+                   unsetenv_others: true, &:read)
     libs = out.scan(/=> (\/\S+)/).flatten
     libs += out.scan(/^\s*(\/\S+) \(0x/).flatten
     return libs

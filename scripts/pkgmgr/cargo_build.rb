@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 require_relative 'early_logic'
+require_relative 'base_env'
 require_relative 'system_deps'
 
 #
@@ -90,9 +91,12 @@ module CargoBuild
     # Set outside with_stack_toolchain, which the build helpers enter:
     # that rebuilds PATH from ENV["PATH"], so what is prepended here
     # survives, behind our own compiler rather than ahead of it.
-    return with_saved_env(["PATH", "RUSTFLAGS"]) do
-      ENV["PATH"] = "#{File.dirname(cargo)}:#{ENV["PATH"]}"
-      ENV["RUSTFLAGS"] = "-C linker=#{gcc_bin}/gcc"
+    vars = BaseEnv.besides(:cargo).merge(
+      "PATH"      => "#{File.dirname(cargo)}:#{ENV["PATH"]}",
+      "RUSTFLAGS" => "-C linker=#{gcc_bin}/gcc",
+    )
+    return with_saved_env(vars.keys) do
+      vars.each { |k, v| ENV[k] = v }
       block.call
     end
   end

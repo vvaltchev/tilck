@@ -31,6 +31,8 @@
 #   O13 a link followed that is not to    File.join(d, n) ->
 #       be, or not followed that is         File.realpath(File.join(d, n));
 #                                         File.realpath(x) -> x
+#   O14 a block outside of what it is to  BaseEnv.enter { x } ->
+#       run in                              proc { x }.call
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -66,6 +68,10 @@ module Mutation
 
   # Bare calls whose replacement answers from the wrong thing.
   AMBIENT = { pkg_dirname: "name" }.freeze
+
+  # The calls that run a block in the environment of a build, or of the
+  # shell again (BaseEnv).
+  ENVIRONMENTS = %i[enter leave].freeze
 
   # What a token stands for on this machine: said in a recipe, another
   # recipe to the next shell.
@@ -247,6 +253,13 @@ module Mutation
       if recv && tree.text(recv) == "File" && name == :realpath &&
          args.length == 1
         add(out, file, tree, unit.range, "O13", tree.text(args[0]))
+      end
+
+      # O14: what the block does, in the environment that is there. Every
+      # build once ran in that of the shell.
+      if ENVIRONMENTS.include?(name) && blocked
+        block = tree.src[unit.children[0].range.end...unit.range.end]
+        add(out, file, tree, unit.range, "O14", "proc#{block}.call")
       end
 
     when :if_mod, :unless_mod

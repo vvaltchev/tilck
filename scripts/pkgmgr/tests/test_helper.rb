@@ -614,7 +614,10 @@ module TestHelper
     # takes fewer arguments than what it replaces passes every test
     # and breaks the moment production uses the argument it does not
     # know about -- which is what a stub is supposed to prevent.
+    # A command line that builds does it in the environment of a build
+    # (BaseEnv), so every one the suite drives is a check of that.
     Object.send(:define_method, :run_command) { |out, argv, env: nil|
+      raise "`#{cmd_to_s(argv)}` in the shell's environment" if !BaseEnv.open?
       cmd = argv.first.to_s
       !fail_commands.include?(cmd)
     }

@@ -30,15 +30,6 @@ end
 ENV["GIT_TERMINAL_PROMPT"] = "0"
 ENV["GIT_ADVICE"] = "0"
 
-# A build runs under the toolchain, which sits inside this checkout,
-# and an upstream build that asks git about its own tree -- a version
-# banner from `git describe` -- must not be answered by ours: a pack
-# carries no .git, so git would walk up and find Tilck's, and
-# micropython once printed our commit as its version. Discovery stops
-# at the toolchain root; a clone in the cache has its .git where it
-# starts, and is not affected.
-ENV["GIT_CEILING_DIRECTORIES"] = TC.to_s
-
 module Cache
 
   extend FileShortcuts

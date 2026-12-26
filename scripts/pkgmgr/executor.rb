@@ -18,6 +18,7 @@
 #
 #
 
+require_relative 'base_env'
 require_relative 'plan'
 require_relative 'stack_manifest'
 # InstallRecord is package.rb's, loaded by the time anything here
@@ -336,8 +337,13 @@ module Executor
   # (.install_origin), what it was built against (.install_deps), what
   # it was built from (.build_inputs, every arch the install writes),
   # the sysroot recomposed when the package contributes to it, and
-  # the portability audit for a :stack package.
+  # the portability audit for a :stack package. All of it in the
+  # environment of a build, the shell's left outside (BaseEnv).
   def build(registry, action)
+    return BaseEnv.enter { build_and_record(registry, action) }
+  end
+
+  def build_and_record(registry, action)
 
     ver = action.ver
     pkg = registry.get(action.name).at(action.scope, world: pkgmgr.world,

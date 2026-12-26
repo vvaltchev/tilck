@@ -94,9 +94,10 @@ class BuildEnv
   def cflags = @include_dirs.map { |d| "-I#{d}" }.join(" ")
   def ldflags = @lib_dirs.map { |d| "-L#{d}" }.join(" ")
 
-  # Environment for a child process. PKG_CONFIG_PATH is prepended to the
-  # inherited value so our .pc files win over the system ones without
-  # hiding them entirely.
+  # Environment for a child process. PKG_CONFIG_PATH and PATH go in front of
+  # what `base` has. In a build that is what a door around this one put
+  # there, and the shell's PATH: a PKG_CONFIG_PATH of the shell's does not
+  # get that far (BaseEnv).
   def env(base = ENV)
 
     e = @extra_env.dup
