@@ -334,14 +334,73 @@ Commit it only when the owner says so. The old tree
 - Twelve small packages built from a bare shell and from one with about 25
   hostile variables gave the same records; `tcc`, `lua` and `zlib` were
   the same files, byte by byte, as the ones built before the change.
-- The rebuild of everything on Linux (352 installs: four targets, six
-  host stacks) was started on 2026-12-26 from a shell with 229 variables.
-  **Its result is not in this page yet: ask the owner, or read the
-  section below if it has been added.**
+- The rebuild of everything on Linux is done: see the next section.
 
 ## Results on Linux
 
-(to be added when the run ends)
+**The short version: everything built, at the first try, and nothing that
+differs from the old tree is traced to a variable of the shell.**
+
+The machine: Arch-based, x86_64, system GCC 16.2.1, 24 cores. Started from
+a tmux shell with 229 variables, at commit `115c8173c`, in a fresh tree
+with the cache alone.
+
+| step | time | result |
+|------|------|--------|
+| the four targets, every target package | 4.5 min | rc=0 |
+| the newest host stack: GCC 16.2, GTK, cargo, QEMU 11.1 | 14 min | rc=0 |
+| the other five host stacks | 61 min | rc=0 |
+| two cross compilers more (prebuilt) | under 1 min | rc=0 |
+
+- **Covered:** the 352 installs that were there before, exactly; `-l -a
+  ALL` prints the same text; `--check-for-updates` is silent for the four
+  targets and with `-a ALL`.
+- **Tilck with it:** a fresh i386 build, the unit tests, the system tests
+  by `-kernel` and by the bootloader, the 24 interactive tests; riscv64
+  both ways; x86_64 and a release build. With the extra apps in the image,
+  on i386 and on riscv64: `tcc` compiles a program and the program prints
+  its line, `lua -v`, `micropython -c 'print(6*7)'`, `tree`; `vim` in the
+  interactive tests. All pass.
+
+**What differs from the old tree** (`diff -rq`, 26 GB): 603 files with
+another content, besides logs, records and Python's bytecode.
+
+- **Dates and the release of the running kernel:** `ar` archives, man
+  pages, busybox, u-boot, vim, the gzip headers; `tcc` and `vim` write
+  down `uname -r`.
+- **The six host libraries that were looked at** (libxcb, libX11, libpng,
+  expat, libXtst): code, data, symbols and build id are the same bytes;
+  the files differ by 8 bytes outside of them.
+- **Not looked at:** the QEMU programs (five versions of six differ) and
+  the image loader that cargo builds.
+- **An order that is random at every build:** the `Libs.private` line of
+  librsvg's `.pc` file is different in each of the six stacks of one run.
+- **ncurses has one define more, `HAVE_POSIX_OPENPT`:** its configure
+  makes that check only when stdin is not a terminal, and this run gave
+  every command `< /dev/null`. No code uses the define; the objects of the
+  library are the same. So a build started from a terminal and one in CI
+  have always differed in it: **give your run `< /dev/null` too.**
+- **libX11's `locale.alias`:** two names spelled in Latin-1 keep a colon
+  that the build's `sed` was to remove. GNU sed does not match a byte that
+  is not UTF-8 when the locale is UTF-8 (tried: `C` removes it, `C.UTF-8`
+  and `en_US.UTF-8` do not). The old file is the one of a `C` locale; why
+  the old build had one is not known. If the locale on the Mac comes to a
+  decision, this is the one output seen to depend on it.
+- **Because the tree was built from nothing, not because of the
+  environment:** `.git` directories that the old clones had (now a pack
+  and a `.ref` file; dtc's version string lost its commit); the host GCCs
+  have no private copy of an X11 header, which the ones rebuilt alone on
+  2026-12-20 had made from a stack that was already full.
+
+**Three defects it showed, none of them about variables** (they are in
+`pkgmgr-rebuild-triggers-review.md`):
+
+- glibc builds `memusagestat` against the libgd of the SYSTEM when one is
+  installed (it was not in September, it is now).
+- What GCC keeps as "fixed" headers depends on what its stack holds when
+  it is built.
+- Builds that run our Python write its bytecode into the installs of
+  `host_python` and `host_meson`, which so change after they are recorded.
 
 ## Results on macOS
 

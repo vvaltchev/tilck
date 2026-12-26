@@ -322,3 +322,17 @@ compared (2 or older; today's is 5), is stale too.
   `/dev/null` would make it an error), `~/.cargo/config.toml`, and the dates
   and names that some builds write into what they build. A log does not say
   which environment its step had.
+- **Everything was rebuilt with the fixed environment on 2026-12-26**, in a
+  fresh tree, from a shell with 229 variables: the four targets and the six
+  host stacks, 352 installs, about 80 minutes, no failure. Tilck built with it
+  passes its tests on i386 and riscv64. The whole of it, and the comparison
+  with the tree from before, is in `pkgmgr-build-env-macos-handoff.md`,
+  "Results on Linux".
+- **Found by comparing the two trees, and open:** glibc builds `memusagestat`
+  against the system's libgd when the host has one (`--without-gd` would say
+  no: it makes the six glibcs stale). The "fixed" headers of a host GCC depend
+  on what the stack holds when it is built: one rebuilt alone in a full stack
+  keeps a copy of an X11 header. Builds that run our Python write bytecode
+  into the installs of `host_python` and `host_meson`. And the stdin of a
+  build step decides one check of ncurses' configure (a define that no code
+  uses).
