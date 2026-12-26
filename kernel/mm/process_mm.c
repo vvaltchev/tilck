@@ -16,6 +16,13 @@
 
 #include <sys/mman.h>      // system header
 
+/*
+ * The end of a mapping, as an offset in its file, cannot be bigger than this:
+ * the offset of a mapping is a size_t, while the one in a file is an offt, and
+ * the file systems convert the first to the second.
+ */
+#define MMAP_MAX_FILE_END        ((size_t)MIN((u64)SIZE_MAX, (u64)OFFT_MAX))
+
 char page_size_buf[PAGE_SIZE] ALIGNED_AT(PAGE_SIZE);
 
 static void
@@ -290,6 +297,9 @@ sys_mmap_pgoff(void *addr, size_t len, int prot,
 
         if ((prot & PROT_WRITE) && (fl & O_ACCMODE) != O_RDWR)
             return -EACCES;
+
+        if (pgoffset > (MMAP_MAX_FILE_END - actual_len) >> PAGE_SHIFT)
+            return -EOVERFLOW;
 
         per_heap_kmalloc_flags |= KMALLOC_FL_NO_ACTUAL_ALLOC;
     }

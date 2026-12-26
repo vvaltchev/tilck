@@ -559,6 +559,70 @@ int cmd_mmap7(int argc, char **argv)
     return 0;
 }
 
+/*
+ * mmap() of a part of a file that goes past the last offset that there is: a
+ * page of it, or more, would be at the beginning of the file.
+ */
+int cmd_mmap8(int argc, char **argv)
+{
+    static const char path[] = "/tmp/mmap8_file";
+    const size_t pg = getpagesize();
+    const size_t last = (size_t)-1 / pg;    /* the last page of all */
+    const struct {
+        size_t pgoff;
+        size_t pages;
+    } cases[] = {
+        { last,     1 },
+        { last,     2 },
+        { last - 1, 2 },
+        { last - 1, 4 },
+#ifdef SYS_mmap2
+        { last + 1, 1 },    /* The offset itself, in bytes, wraps to 0 */
+        { -1ul,     1 },
+#else
+        { last / 2, 1 },    /* Up to 2^63, that an offset in a file can't be */
+#endif
+    };
+
+    int fd, rc, failures = 0;
+    long res;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = write(fd, "A", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        const size_t len = cases[i].pages * pg;
+
+        errno = 0;
+        res = raw_mmap(len, MAP_SHARED, fd, cases[i].pgoff);
+        printf("%zu pages at the page %#zx: %#lx, errno: %d, expected: %d\n",
+               cases[i].pages, cases[i].pgoff, res, errno, EOVERFLOW);
+
+        failures += res != -1 || errno != EOVERFLOW;
+    }
+
+    /* A page of the file that is there */
+    res = raw_mmap(pg, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(res != -1);
+    DEVSHELL_CMD_ASSERT(*(char *)res == 'A');
+    rc = munmap((void *)res, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    close(fd);
+    rc = unlink(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}
+
 static size_t fork_oom_alloc_size;
 
 static void fork_oom_child(void *buf)
