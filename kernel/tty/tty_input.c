@@ -608,6 +608,17 @@ int tty_wait_for_foreground(struct tty *t, int sig)
             return -EINTR;
 
         stop_curr_task_in_wait(); /* nothing to do, if `sig` is handled */
+
+        /*
+         * A signal that came while the task was stopped has to be taken before
+         * what the task was about to do, even if it's in the foreground now: a
+         * job that is stopped, then killed, must not write a byte nor change
+         * the terminal after `fg`. On Linux its system call starts over, and
+         * the signal comes first; here it fails, which is the same if the
+         * signal kills, and what a handler without SA_RESTART gets there.
+         */
+        if (pending_signals())
+            return -EINTR;
     }
 
     return 0;
