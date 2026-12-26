@@ -48,13 +48,13 @@ static void unknown_syscall_int(regs_t *r, u32 sn)
     r->a0 = (ulong) -ENOSYS;
 }
 
-static void __unknown_syscall(void)
+static long __unknown_syscall(void *u_regs)
 {
-    struct task *curr = get_curr_task();
-    regs_t *r = curr->state_regs;
+    regs_t *r = u_regs;
     const u32 sn = r->a7;
 
     unknown_syscall_int(r, sn);
+    return -ENOSYS; /* do_syscall_int() puts it in the register again */
 }
 
 static long sys_riscv_flush_icache(ulong start, ulong end, ulong flags)
@@ -68,7 +68,7 @@ static long sys_riscv_flush_icache(ulong start, ulong end, ulong flags)
 }
 
 #define DECL_SYS(func, flags) { {func}, flags }
-#define DECL_UNKNOWN_SYSCALL  DECL_SYS(__unknown_syscall, 0)
+#define DECL_UNKNOWN_SYSCALL  DECL_SYS(__unknown_syscall, SYSFL_RAW_REGS)
 
 static struct syscall syscalls[MAX_SYSCALLS] =
 {
@@ -110,6 +110,7 @@ static struct syscall syscalls[MAX_SYSCALLS] =
     [35] = DECL_SYS(sys_unlinkat, 0),
     [36] = DECL_SYS(sys_symlinkat, 0),
     [37] = DECL_SYS(sys_linkat, 0),
+    [38] = DECL_UNKNOWN_SYSCALL,
     [39] = DECL_SYS(sys_umount2, 0),
     [40] = DECL_SYS(sys_mount, 0),
     [41] = DECL_SYS(sys_pivot_root, 0),
@@ -491,6 +492,11 @@ void handle_syscall(regs_t *r)
 
 void init_syscall_interfaces(void)
 {
-    /* do nothing */
+    if (DEBUG_CHECKS) {
+
+        /* No system call checks this: every number must have a function */
+        for (int i = 0; i < ARRAY_SIZE(syscalls); i++)
+            ASSERT(syscalls[i].func != NULL);
+    }
 }
 

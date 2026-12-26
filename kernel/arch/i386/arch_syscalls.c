@@ -51,17 +51,17 @@ static void unknown_syscall_int(regs_t *r, u32 sn)
     r->eax = (ulong) -ENOSYS;
 }
 
-static void __unknown_syscall(void)
+static long __unknown_syscall(void *u_regs)
 {
-    struct task *curr = get_curr_task();
-    regs_t *r = curr->state_regs;
+    regs_t *r = u_regs;
     const u32 sn = r->eax;
 
     unknown_syscall_int(r, sn);
+    return -ENOSYS; /* do_syscall_int() puts it in the register again */
 }
 
 #define DECL_SYS(func, flags) { {func}, flags }
-#define DECL_UNKNOWN_SYSCALL  DECL_SYS(__unknown_syscall, 0)
+#define DECL_UNKNOWN_SYSCALL  DECL_SYS(__unknown_syscall, SYSFL_RAW_REGS)
 
 /*
  * The syscall numbers are ARCH-dependent
@@ -462,6 +462,7 @@ static struct syscall syscalls[MAX_SYSCALLS] =
     [384] = DECL_SYS(sys_arch_prctl, 0),
     [385] = DECL_SYS(sys_io_pgetevents_time32, 0),
     [386] = DECL_SYS(sys_rseq, 0),
+    [387 ... 392] = DECL_UNKNOWN_SYSCALL,
     [393] = DECL_SYS(sys_semget, 0),
     [394] = DECL_SYS(sys_semctl, 0),
     [395] = DECL_SYS(sys_shmget, 0),
@@ -484,6 +485,7 @@ static struct syscall syscalls[MAX_SYSCALLS] =
     [412] = DECL_SYS(sys_utimensat, 0),
     [413] = DECL_SYS(sys_pselect6, 0),
     [414] = DECL_SYS(sys_ppoll, 0),
+    [415] = DECL_UNKNOWN_SYSCALL,
     [416] = DECL_SYS(sys_io_pgetevents, 0),
     [417] = DECL_SYS(sys_recvmmsg, 0),
     [418] = DECL_SYS(sys_mq_timedsend, 0),
@@ -517,6 +519,7 @@ static struct syscall syscalls[MAX_SYSCALLS] =
     [446] = DECL_SYS(sys_landlock_restrict_self, 0),
     [447] = DECL_SYS(sys_memfd_secret, 0),
     [448] = DECL_SYS(sys_process_mrelease, 0),
+    [449 ... (TILCK_CMD_SYSCALL - 1)] = DECL_UNKNOWN_SYSCALL,
 
     [TILCK_CMD_SYSCALL] = DECL_SYS(sys_tilck_cmd, 0),
 };
@@ -627,6 +630,13 @@ void handle_syscall(regs_t *r)
 
 void init_syscall_interfaces(void)
 {
+    if (DEBUG_CHECKS) {
+
+        /* No system call checks this: every number must have a function */
+        for (int i = 0; i < ARRAY_SIZE(syscalls); i++)
+            ASSERT(syscalls[i].func != NULL);
+    }
+
     /* Set the entry for the int 0x80 syscall interface */
     idt_set_entry(SYSCALL_SOFT_INTERRUPT,
                   syscall_int80_entry,
