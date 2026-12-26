@@ -61,3 +61,15 @@ $mmd -i $dest16 ::/testdir ::/testdir/dir1 ::/testdir/manyfiles
 $mcopy -i $dest16 testdir/dir1/f1 ::/testdir/dir1/f1
 $mcopy -i $dest16 testdir/manyfiles/* ::/testdir/manyfiles
 $mcopy -i $dest16 bigfile ::/bigfile
+
+# mcopy converts the names from the charset of the locale: use one with UTF-8,
+# under the name that it has on this host.
+utf8_locale=$(locale -a | grep -i -m 1 -E '^(C|en_US)\.utf-?8$') || {
+    echo "ERROR: no UTF-8 locale, C or en_US, on this host"
+    exit 1
+}
+
+$mmd -i $dest16 ::/names
+for f in "caffè_latte.txt" "日本語.txt" "hello world!.txt"; do
+    LC_ALL=$utf8_locale $mcopy -i $dest16 testdir/dir1/f1 "::/names/$f"
+done

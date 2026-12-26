@@ -294,11 +294,17 @@ bool fat32_is_valid_filename_character(char c);
  * A long name while its parts are being collected. On disk, the parts come
  * before the entry of the file, the last one first: so, the name is written in
  * `buf` from its end to its beginning.
+ *
+ * The name is in UTF-16 on disk, and in UTF-8 here, like all the names in the
+ * kernel. A name that takes more than 255 bytes in UTF-8 cannot be in a path,
+ * so it is dropped, and the file can be reached with its short name.
  */
 struct fat_walk_long_name_ctx {
 
     char buf[256];       /* the end of the name, with the final \0 */
     u32 off;             /* where it begins, in `buf` */
+    u16 second_half;     /* the second UTF-16 unit of a character, whose first
+                            one has yet to come, or 0 */
     int next_part;       /* the part that must come next, from 1. With 0, the
                             name is complete. With -1, there is no name. */
     u8 chksum;           /* checksum of the short name: it is in every part */

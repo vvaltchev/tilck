@@ -823,6 +823,96 @@ TEST_F(fat_image, longest_long_name)
     }
 }
 
+/* Names written by mcopy. In the kernel, all the names are in UTF-8 */
+TEST_F(fat_image, long_names_of_mtools)
+{
+    vector<string> names;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+    ASSERT_EQ(list_dir("/names", names), 0);
+
+    EXPECT_EQ(names, vector<string>({
+        string("."), "..",
+        "caff\u00e8_latte.txt",
+        "\u65e5\u672c\u8a9e.txt",
+        "hello world!.txt",
+    }));
+
+    for (size_t i = 2; i < names.size(); i++) {
+
+        const string path = "/names/" + names[i];
+        struct k_stat64 st;
+
+        EXPECT_EQ(vfs_stat64(path.c_str(), &st, true), 0) << path;
+        EXPECT_EQ(read_file(path.c_str()), F1_CONTENT) << path;
+    }
+
+    /* The names are compared as they are: same letter, but another character */
+    struct k_stat64 st;
+    EXPECT_EQ(vfs_stat64("/names/caffe\u0300_latte.txt", &st, true), -ENOENT);
+    EXPECT_EQ(vfs_stat64("/names/caffe_latte.txt", &st, true), -ENOENT);
+}
+
+TEST_F(fat_image, long_names_in_utf8)
+{
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    auto list_name = [&](const u16string &name) {
+        const auto names = list_slots(long_name_slots("FILE~1  TXT", name));
+        return names.size() == 1 ? names[0] : string("<not one name>");
+    };
+
+    const string short_name = "FILE~1.TXT";
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    /* The first and the last character of each length in UTF-8 */
+    EXPECT_EQ(list_name(u"a~b"), "a~b");
+    EXPECT_EQ(list_name(u"a\u0080\u07ffb"), "a\u0080\u07ffb");
+    EXPECT_EQ(list_name(u"a\u0800\ufffdb"), "a\u0800\ufffdb");
+    EXPECT_EQ(list_name(u"a\U00010000\U0010ffffb"), "a\U00010000\U0010ffffb");
+
+    /* A pair of surrogates, half in a part and half in the next one */
+    EXPECT_EQ(list_name(u"123456789012\U0001f600.txt"),
+              "123456789012\U0001f600.txt");
+
+    /* Surrogates without the other half, or in the wrong order */
+    EXPECT_EQ(list_name({ u'a', 0xd83d }), short_name);
+    EXPECT_EQ(list_name({ u'a', 0xde00 }), short_name);
+    EXPECT_EQ(list_name({ 0xde00, u'a' }), short_name);
+    EXPECT_EQ(list_name({ 0xd83d, u'a' }), short_name);
+    EXPECT_EQ(list_name({ 0xde00, 0xd83d }), short_name);
+    EXPECT_EQ(list_name({ 0xd83d, 0xd83d, 0xde00 }), short_name);
+    EXPECT_EQ(list_name({ 0xd83d, 0xde00, 0xde00 }), short_name);
+
+    /* The limit is of 255 bytes, as for the paths: 3 bytes per character */
+    const u16string jp(84, u'\u65e5');
+    string jp_utf8;
+
+    for (size_t i = 0; i < jp.size(); i++)
+        jp_utf8 += "\u65e5";
+
+    EXPECT_EQ(list_name(jp + u"ab"), jp_utf8 + "ab");
+    EXPECT_EQ(list_name(jp + u"\u65e5\u65e5"), short_name);
+    EXPECT_EQ(list_name(jp + u"ab\u65e5"), short_name);
+
+    /* Legal in a long name, not in a short one: these and the space */
+    EXPECT_EQ(list_name(u" a !+,;=[].b"), " a !+,;=[].b");
+
+    /* Not legal, or with a meaning in a path */
+    for (char16_t c : u"\x01\x1f\"*/:<>?\\|") {
+        if (c) {
+            EXPECT_EQ(list_name({ u'a', c, u'b' }), short_name) << (int)c;
+        }
+    }
+}
+
 /* The bootloaders move the clusters of the ramdisk, to leave no free ones */
 TEST_F(fat_image, compaction)
 {

@@ -37,11 +37,13 @@ static u8 shortname_checksum(u8 *shortname)
     return sum;
 }
 
+/* The ASCII characters that a long name can have */
 static const bool fat32_valid_chars[256] =
 {
-    [0 ... 32] = 0,
+    [0 ... 31] = 0,
 
-    [33] = 0, /* ! */
+    [32] = 1, /* the space */
+    [33] = 1, /* ! */
     [34] = 0, /* " */
     [35] = 1, /* # */
     [36] = 1, /* $ */
@@ -144,17 +146,82 @@ bool fat32_is_valid_filename_character(char c)
     return fat32_valid_chars[(u8)c];
 }
 
+/* How many bytes the character `c` takes in UTF-8 */
+static u32 utf8_char_len(u32 c)
+{
+    if (c < 0x80)
+        return 1;
+
+    if (c < 0x800)
+        return 2;
+
+    return c < 0x10000 ? 3 : 4;
+}
+
+/* Writes the character `c` in UTF-8, in `len` bytes: see utf8_char_len() */
+static void utf8_write_char(char *dest, u32 c, u32 len)
+{
+    /* The first byte has the length, unless there is just one */
+    static const u8 first_byte[] = { 0, 0, 0xC0, 0xE0, 0xF0 };
+
+    for (u32 i = len - 1; i > 0; i--) {
+        dest[i] = (char)(0x80 | (c & 0x3F));
+        c >>= 6;
+    }
+
+    dest[0] = (char)(first_byte[len] | c);
+}
+
 static void fat_drop_long_name(struct fat_walk_long_name_ctx *ctx)
 {
     ctx->next_part = -1;
 }
 
 /*
+ * Adds, before what there is of a long name, the UTF-16 unit that precedes it.
+ * Returns false if the name is not valid, or if it's too long.
+ */
+static bool
+fat_long_name_prepend(struct fat_walk_long_name_ctx *ctx, u16 unit)
+{
+    u32 c = unit;
+    u32 len;
+
+    if (IN_RANGE_INC(unit, 0xDC00, 0xDFFF)) {
+
+        /* The second half of a character: the first one must come now */
+        if (ctx->second_half)
+            return false;
+
+        ctx->second_half = unit;
+        return true;
+    }
+
+    if (IN_RANGE_INC(unit, 0xD800, 0xDBFF) != !!ctx->second_half)
+        return false; /* A half of a character, without the other one */
+
+    if (ctx->second_half) {
+        c = 0x10000 + ((c - 0xD800) << 10) + (ctx->second_half - 0xDC00u);
+        ctx->second_half = 0;
+    }
+
+    if (c < 0x80 && !fat32_is_valid_filename_character((char)c))
+        return false;
+
+    len = utf8_char_len(c);
+
+    if (len > ctx->off)
+        return false;
+
+    ctx->off -= len;
+    utf8_write_char(&ctx->buf[ctx->off], c, len);
+    return true;
+}
+
+/*
  * Adds a part to the long name that is being collected. The parts are numbered
  * from 1, and the greatest number comes first. A part that is not the expected
  * one makes the whole name invalid: the file has then just its short name.
- *
- * WARNING: this implementation supports only the ASCII subset of UTF16.
  */
 static void
 fat_handle_long_dir_entry(struct fat_walk_long_name_ctx *ctx,
@@ -176,6 +243,7 @@ fat_handle_long_dir_entry(struct fat_walk_long_name_ctx *ctx,
         /* A new name begins here, whatever there was before */
         ctx->off = sizeof(ctx->buf) - 1;
         ctx->buf[ctx->off] = 0;
+        ctx->second_half = 0;
         ctx->chksum = le->LDIR_Chksum;
         ctx->next_part = part;
     }
@@ -199,21 +267,10 @@ fat_handle_long_dir_entry(struct fat_walk_long_name_ctx *ctx,
     }
 
     for (int i = len - 1; i >= 0; i--) {
-
-        const u16 c = chars[i];
-
-        if (c > 0x7F || !fat32_is_valid_filename_character((char)c)) {
+        if (!fat_long_name_prepend(ctx, chars[i])) {
             fat_drop_long_name(ctx);
             return;
         }
-
-        /* No name can be longer than the 255 characters that `buf` holds */
-        if (!ctx->off) {
-            fat_drop_long_name(ctx);
-            return;
-        }
-
-        ctx->buf[--ctx->off] = (char)c;
     }
 
     ctx->next_part--;
@@ -223,7 +280,7 @@ fat_handle_long_dir_entry(struct fat_walk_long_name_ctx *ctx,
 static const char *
 fat_get_long_name(struct fat_walk_long_name_ctx *ctx, struct fat_entry *e)
 {
-    if (ctx->next_part != 0 || !ctx->buf[ctx->off])
+    if (ctx->next_part != 0 || ctx->second_half || !ctx->buf[ctx->off])
         return NULL;
 
     if (ctx->chksum != shortname_checksum((u8 *)e->DIR_Name))
