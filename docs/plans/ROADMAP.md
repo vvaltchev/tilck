@@ -169,6 +169,8 @@ Decisions that every area below is designed under.
 - Details: `docs/package_manager.md` (the reference), `toolchain5.md`,
   `portable-host-stack.md`, `pkgmgr-schema-longevity-review.md`,
   `pkgmgr-functional-core.md`, `pkgmgr-correctness-proof.md`,
+  `pkgmgr-rebuild-triggers-review.md` (when a rebuild is asked for with no
+  need, and when one is needed and not asked for),
   `pkgmgr-ci-in-five-minutes.md`, `library-abi-stability-report.md` with
   `research/`, `gnuefi-arch-asymmetry.md`.
 

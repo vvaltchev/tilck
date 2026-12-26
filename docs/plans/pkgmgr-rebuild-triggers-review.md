@@ -1,0 +1,162 @@
+# When the package manager asks for a rebuild: a review
+
+Asked by the owner on 2026-12-25, after the check flagged 18 host installs
+(six GCC versions among them) only when clang was the host compiler: "make
+sure that we're rebuilding packages only when it's needed".
+
+**Status:** review done; nothing changed in the package manager yet.
+
+## The short version
+
+- **One confirmed bug:** four recipes contain the command of the host
+  compiler, as a path. The digest of the recipe, which decides whether an
+  install is stale, then depends on `$CC` and on where the compiler is. The
+  same installs read as current with gcc and as stale with clang, and a
+  rebuild under one makes them stale under the other.
+- **The rebuild of every host install on 2026-12-20 was most likely not
+  caused by a recipe.** The recipes of the host GCC last changed in
+  September. On 2026-12-12 a system update replaced glibc, zlib and zstd,
+  and by a rule that is there on purpose every install that links a host
+  library is stale after that: 14 installs here, six GCC versions and
+  binutils among them. That rule is the biggest source of rebuilds on a
+  rolling distribution, and whether they are needed is the owner's call.
+- **Two cases where a rebuild is needed and nothing says so:** the content
+  of `other/busybox.config` (and of u-boot's files) is not part of what an
+  install was built from; and CMake asks about the architecture of the
+  environment, not the one being configured.
+
+## What decides that an install is stale
+
+`Package#build_inputs_state_of` compares the record beside the install
+(`.build_inputs`) with what the tree says now:
+
+| Input | How it is compared |
+|---|---|
+| the recipe | a digest of the build steps, as they read at the install's coordinates |
+| the patches | a digest of each `.diff` under the package's patch directory |
+| the sources | each cache file with its pinned hash |
+| the host's libraries the binaries link | the path and the digest of the content of each file |
+
+An install with no record, or with a record of a format that cannot be
+compared (2 or older; today's is 5), is stale too.
+
+## Rebuilds that are not needed
+
+### R1. The command of the host compiler is in the recipe (confirmed)
+
+- **Where:** `Package#host_compiler_gnu17` (`CC=<command> -std=gnu17`, used
+  by the host GCC and by gmp, mpfr, mpc and isl), `elfhack.rb` and
+  `gtest.rb` (`-DCMAKE_C_COMPILER=<command>`).
+- **What the command is:** `HOST_CC_CMD`, a constant read from `$CC` and
+  made canonical with `realpath`. Here: `/usr/bin/gcc`, or
+  `/usr/bin/clang-23` with `CC=clang`. On Debian and Ubuntu the real path
+  of `gcc` has the major version in it as well.
+- **What happens:** with gcc the check is silent; with `CC=clang` it says
+  `NEEDS_REBUILD host_elfhack host_gcc host_gmp host_isl host_mpc
+  host_mpfr`, and the dry run of `--rebuild` lists 18 installs. Nothing was
+  rebuilt to try the other half; by reading, a rebuild under clang writes
+  records that are stale under gcc.
+- **Who meets it:** the build generator `clang_wconv` sets `CC=clang` for
+  CMake, CMake runs the check, and the configure stops. That configuration
+  has not configured here for that reason, also right after the rebuild of
+  2026-12-20. On a distribution where the path has a version, an upgrade of
+  the system compiler does the same to every machine.
+- **Why it is a bug and not a choice:** these installs live at coordinates
+  that do not name the host compiler (`linux-x86_64/<distro>/any`). The
+  design already says so twice: a recipe names a file of the tree as
+  `$SRC/...` and python as `$PYTHON`, "machine-independent in the digest";
+  and the digest "may depend on the sources and on nothing else". The host
+  compiler was left out of that. For gtest, whose coordinates do name the
+  compiler, the path is redundant.
+- **The fix:** two tokens, `$HOST_CC` and `$HOST_CXX`, expanded when a
+  build runs, as `$PYTHON` is. The digest then says "the host compiler",
+  not which one.
+- **Without a rebuild:** the change moves the digest of those recipes. A
+  record of today's format that matches the digest computed the old way,
+  with the command of the compiler that is checking, is proved current: it
+  is rewritten with the new digest, as records of an older spelling already
+  are. Only a record that matches neither is stale.
+
+### R2. A host library that changes makes every install that links it stale
+
+- **The rule,** from `system_libs.rb`: an install of the tiers that link
+  the distribution's libraries records each library file with the digest
+  of its content, and is stale when a file changed or is gone.
+- **What it costs here:** 14 installs record host libraries: the six host
+  GCC versions, binutils, python, ninja, gperf, ncurses, mtools, mconf and
+  elfhack. All 14 link `libc.so.6`.
+- **How often:** this machine's package log shows glibc replaced on
+  2026-10-17 and on 2026-12-12, both times a newer snapshot of the same
+  release, 2.44. The second update also moved zstd from 1.5.7 to 1.6.0.
+  Seven installs link it, and they record the file behind the name: for an
+  install built before the update that file, `libzstd.so.1.5.7`, is gone,
+  while the name it loads, `libzstd.so.1`, is still served.
+- **The rebuild of 2026-12-20:** every host install here carries that
+  date, eight days after the second update. In git, the recipes of the
+  host GCC and of its prerequisites last changed on 2026-09-13. So the
+  update is the most likely trigger; what the check printed that day was
+  not kept, so it cannot be proved.
+- **Is the rebuild needed?** For the binary to run, no: a program built
+  against an older glibc runs on a newer one, and a library that keeps its
+  name keeps its interface. It is needed only if "installed" has to mean
+  "built against exactly these files", which is what the rule says today.
+- **Options:**
+  - A. Keep the rule. Every system update that touches glibc costs six
+    GCC builds.
+  - B. Stale only when the install can no longer run: a name it loads is
+    not served any more. The content and the file behind the name may
+    change. (Recommended.)
+  - C. As B, and a flag for who wants the strict reading:
+    `--rebuild --against-host`.
+
+### R3. What was looked at and is fine
+
+- The format of the records: formats 3, 4 and 5 (today's) are compared
+  with each other; only a record of format 1 or 2 is stale by its format.
+- The other values of the machine that recipes use (the name of the host
+  architecture, of the operating system) cannot differ inside one tree.
+- The paths of the tree: recipes name them by token.
+
+## Rebuilds that are needed and not asked for
+
+### M1. The content of a configuration file
+
+- A recipe copies `other/busybox.config` with a step that names the file
+  as `$SRC/other/busybox.config`: the digest has the name, not the content.
+  The comment on `Package#build_files` says that busybox and u-boot add
+  their configuration to the inputs; no package overrides that method.
+- Seen on 2026-12-25: with a changed config, `--rebuild -d` said that
+  every install was built from the sources we have. Only CMake's own
+  comparison of the two files notices, for busybox.
+- **The fix:** those packages declare the files in `build_files`, as the
+  comment says.
+
+### M2. CMake asks about the wrong architecture
+
+- `CMakeLists.txt` runs `--check-for-updates` with the environment as it
+  is. Configured with `-DARCH=riscv64`, as `CLAUDE.md` shows, the check
+  runs for i386: a package that only riscv64 has is not looked at. The
+  u-boot of riscv64 was stale until it was rebuilt on 2026-12-25 (its
+  recipe had changed in November), and every riscv64 configure done that
+  way was silent; with `ARCH=riscv64` in the environment it stopped.
+- **The fix:** CMake passes the architecture and the board it configures
+  for. With R1 fixed, the compiler it was started with no longer matters.
+
+### M3. Not verified
+
+- Whether an install is stale when a package it was built against was
+  rebuilt from a different recipe. By reading, only a missing one is
+  reported (`NEEDS_INSTALL`).
+- Whether a variable of the environment at build time (`CFLAGS`, for
+  example) can change an install without a trace.
+
+## What is proposed
+
+1. R1, M1 and M2, by an agent, under the package manager's own rules: the
+   model says the right answer first, the exhaustive lane finds every
+   instance, and a mutant proves that the tests would notice a recurrence.
+   No install is rebuilt by the fix.
+2. R2: the owner's decision between A, B and C.
+3. M3: two questions to answer before or with step 1.
+
+Until then: do not run `--rebuild` with `CC=clang`.
