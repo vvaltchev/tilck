@@ -6,6 +6,7 @@
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/self_tests.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/process.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/kmalloc.h>
@@ -13,7 +14,7 @@
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/fs/devfs.h>
 
-/* The file /dev/tty: its handles have extra data, allocated by its driver */
+/* The file /dev/tty: its driver can refuse an open, after the handle is made */
 static void *get_dev_tty(void)
 {
     struct mnt_fs *const fs = get_devfs();
@@ -56,9 +57,26 @@ static u32 devfs_open_fail_each_alloc(void *devfile)
     return count;
 }
 
+/* Opens `devfile` as a process with no controlling terminal does */
+static void devfs_open_refused_by_driver(void *devfile)
+{
+    const size_t used_mem = debug_kmalloc_get_used_mem();
+    struct process *const pi = get_curr_proc();
+    void *const saved_tty = pi->proc_tty;
+    fs_handle h;
+    int rc;
+
+    pi->proc_tty = NULL;
+    rc = devfs_kernel_create_handle_for(devfile, &h);
+    pi->proc_tty = saved_tty;
+
+    VERIFY(rc == -ENXIO);
+    VERIFY(debug_kmalloc_get_used_mem() == used_mem);
+}
+
 /*
- * An open of a device file that runs out of memory, at any point, leaves no
- * memory allocated.
+ * An open of a device file that fails, because there is no memory or because
+ * its driver refuses it, leaves no memory allocated.
  *
  * With the interrupts disabled, as nothing else must allocate memory: neither
  * take the failure meant for the open, nor change the amount in use.
@@ -79,13 +97,14 @@ void selftest_devfs_open_oom(void)
     disable_interrupts(&var);
     {
         count = devfs_open_fail_each_alloc(devfile);
+        devfs_open_refused_by_driver(devfile);
     }
     enable_interrupts(&var);
     enable_preemption();
 
-    /* The handle and its extra data */
+    /* Just the handle */
     printk("open(): %u failures\n", count);
-    VERIFY(count == 2);
+    VERIFY(count == 1);
     se_regular_end();
 }
 

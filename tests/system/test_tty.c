@@ -727,6 +727,245 @@ out:
     return 0;
 }
 
+static struct termios tty_unread_saved_tio;
+static pid_t tty_unread_saved_pgid;
+
+/*
+ * Makes the terminal give a line without a keyboard: the answer to a request is
+ * "\033[0n", as in tty_kbflush_make_input(), and here an 'n' is the end of a
+ * line. Returns false if the terminal does not answer, as the serial ones: then
+ * there is no test to do. Otherwise, there is a line to read.
+ */
+static bool tty_unread_begin(int fd, struct termios *tio)
+{
+    int rc;
+
+    signal(SIGTTOU, SIG_IGN);
+    rc = tcgetattr(fd, &tty_unread_saved_tio);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    tty_unread_saved_pgid = tcgetpgrp(fd);
+    DEVSHELL_CMD_ASSERT(tty_unread_saved_pgid > 0);
+    rc = tcsetpgrp(fd, getpgid(0));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    *tio = tty_unread_saved_tio;
+    tio->c_lflag &= ~ECHO;
+    tio->c_lflag |= ICANON;
+    tio->c_cc[VEOL] = 'n';
+    rc = tcsetattr(fd, TCSAFLUSH, tio);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (tty_kbflush_make_input(fd))
+        return true;
+
+    printf("Not a video terminal: skipping the test\n");
+    return false;
+}
+
+/* Leaves the terminal as it was: to be called before failing */
+static void tty_unread_end(int fd)
+{
+    int rc;
+
+    tcsetattr(fd, TCSAFLUSH, &tty_unread_saved_tio);
+    rc = tcsetpgrp(fd, tty_unread_saved_pgid);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/* With a '^' for the escape character: the terminal must not see a request */
+static void tty_unread_print(const char *str)
+{
+    putchar('\'');
+
+    for (const char *p = str; *p; p++)
+        putchar(*p == '\033' ? '^' : *p);
+
+    putchar('\'');
+}
+
+static bool
+tty_unread_compare(const char *what, const char *buf, const char *expected)
+{
+    printf("    %s: ", what);
+    tty_unread_print(buf);
+    printf(", expected: ");
+    tty_unread_print(expected);
+    printf("\n");
+    return !strcmp(buf, expected);
+}
+
+/* Reads up to `n` bytes, with a non-blocking handle. "" is for nothing there */
+static bool
+tty_unread_check(const char *what, int fd, size_t n, const char *expected)
+{
+    char buf[16] = {0};
+    const int rc = read(fd, buf, n);
+    const bool ok = rc > 0 || (rc < 0 && errno == EAGAIN);
+
+    return tty_unread_compare(what, buf, expected) && ok;
+}
+
+/* Makes a line, and reads the first two of its four characters */
+static bool tty_unread_make_rest(int fd)
+{
+    return tty_kbflush_make_input(fd) &&
+           tty_unread_check("first part", fd, 2, "\033[");
+}
+
+/*
+ * Test who gets the rest of a line that a program has read in part. It is of
+ * the terminal, and not of the handle: it's for the next read of anybody, and
+ * a flush discards it. The expected values are the ones of Linux, measured with
+ * a pseudo terminal. As tty_kbflush, it runs only on a video terminal.
+ */
+int cmd_tty_unread(int argc, char **argv)
+{
+    struct termios tio, raw;
+    int fd, fd2, pid, rc, wstatus;
+    bool ok = true;
+
+    fd = open("/dev/tty", O_RDWR | O_NONBLOCK);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    fd2 = open("/dev/tty", O_RDWR | O_NONBLOCK);
+    DEVSHELL_CMD_ASSERT(fd2 >= 0);
+
+    if (!tty_unread_begin(fd, &tio))
+        goto out;
+
+    raw = tio;
+    raw.c_lflag &= ~ICANON;
+
+    printf("TCSANOW, and TCSAFLUSH\n");
+    ok &= tty_unread_check("first part", fd, 2, "\033[");
+    tcsetattr(fd, TCSANOW, &tio);
+    ok &= tty_unread_check("after TCSANOW", fd, 1, "0");
+    tcsetattr(fd, TCSAFLUSH, &tio);
+    ok &= tty_unread_check("after TCSAFLUSH", fd, 10, "");
+
+    printf("Raw mode, and back\n");
+    ok &= tty_unread_make_rest(fd);
+    tcsetattr(fd, TCSANOW, &raw);
+    tcsetattr(fd, TCSANOW, &tio);
+    ok &= tty_unread_check("the rest", fd, 10, "0n");
+
+    printf("Two handles\n");
+    ok &= tty_unread_make_rest(fd);
+    ok &= tty_unread_check("the other one", fd2, 1, "0");
+    ok &= tty_unread_check("the first one", fd, 10, "n");
+    ok &= tty_unread_check("the other one", fd2, 10, "");
+
+    printf("A child\n");
+    ok &= tty_unread_make_rest(fd);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid)
+        exit(!tty_unread_check("child", fd, 1, "0"));
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    ok &= WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0;
+    ok &= tty_unread_check("parent", fd, 10, "n");
+    ok &= tty_unread_check("parent", fd, 10, "");
+
+out:
+    tty_unread_end(fd);
+    close(fd2);
+    close(fd);
+    DEVSHELL_CMD_ASSERT(ok);
+    return 0;
+}
+
+static bool tty_poll_is_ready(int fd, bool use_select)
+{
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    struct timeval tv = {0};
+    fd_set readfds;
+
+    if (!use_select)
+        return poll(&pfd, 1, 0) == 1;
+
+    FD_ZERO(&readfds);
+    FD_SET(fd, &readfds);
+    return select(fd + 1, &readfds, NULL, NULL, &tv) == 1;
+}
+
+/* Reads up to `n` bytes, one by one, as long as there is something to read */
+static bool
+tty_poll_check(const char *who, int fd, bool sel, int n, const char *expected)
+{
+    char buf[16] = {0};
+
+    for (int i = 0; i < n && tty_poll_is_ready(fd, sel); i++) {
+        if (read(fd, &buf[i], 1) != 1)
+            break;
+    }
+
+    return tty_unread_compare(who, buf, expected);
+}
+
+/*
+ * Test that poll() and select() see what is left of a line, for a program that
+ * calls one of them before each read() of just one byte, as the `read` of a
+ * shell does. The handles are blocking: with the wrong answer, that program
+ * waits forever. The expected values are the ones of Linux, measured with a
+ * pseudo terminal. As tty_kbflush, it runs only on a video terminal.
+ */
+int cmd_tty_poll(int argc, char **argv)
+{
+    static const char line[] = "\033[0n";
+    struct termios tio;
+    int fd, fd2, pid, rc, wstatus;
+    bool ok = true;
+
+    fd = open("/dev/tty", O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    fd2 = open("/dev/tty", O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd2 >= 0);
+
+    if (!tty_unread_begin(fd, &tio))
+        goto out;
+
+    ok &= tty_poll_check("a line", fd, false, 10, line);
+
+    for (int sel = 0; sel <= 1; sel++) {
+
+        printf("%s\n", sel ? "select()" : "poll()");
+        ok &= tty_kbflush_make_input(fd);
+        ok &= tty_poll_check("a line", fd, sel, 10, line);
+
+        ok &= tty_kbflush_make_input(fd);
+        ok &= tty_kbflush_make_input(fd);
+        ok &= tty_poll_check("two lines", fd, sel, 10, "\033[0n\033[0n");
+
+        ok &= tty_kbflush_make_input(fd);
+        ok &= tty_poll_check("handle 1", fd, sel, 2, "\033[");
+        ok &= tty_poll_check("handle 2", fd2, sel, 1, "0");
+        ok &= tty_poll_check("handle 1", fd, sel, 10, "n");
+
+        ok &= tty_kbflush_make_input(fd);
+        ok &= tty_poll_check("parent", fd, sel, 2, "\033[");
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid)
+            exit(!tty_poll_check("child", fd, sel, 1, "0"));
+
+        rc = waitpid(pid, &wstatus, 0);
+        DEVSHELL_CMD_ASSERT(rc == pid);
+        ok &= WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0;
+        ok &= tty_poll_check("parent", fd, sel, 10, "n");
+        ok &= !tty_poll_is_ready(fd, sel) && !tty_poll_is_ready(fd2, sel);
+    }
+
+out:
+    tty_unread_end(fd);
+    close(fd2);
+    close(fd);
+    DEVSHELL_CMD_ASSERT(ok);
+    return 0;
+}
+
 /* What a program draws on the screen: a few pixels, in the middle */
 #define TTY_FB_PIXELS                                  0x5a
 

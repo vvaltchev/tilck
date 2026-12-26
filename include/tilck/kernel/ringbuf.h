@@ -71,6 +71,13 @@ inline bool ringbuf_write_elem1(struct ringbuf *rb, u8 val)
     return true;
 }
 
+/* The byte that is `n` bytes after the next one to read, without reading it */
+inline u8 ringbuf_peek_elem1(struct ringbuf *rb, u32 n)
+{
+    ASSERT(n < rb->elems);
+    return rb->buf[(rb->read_pos + n) % rb->max_elems];
+}
+
 inline bool ringbuf_read_elem1(struct ringbuf *rb, u8 *elem_ptr)
 {
     if (ringbuf_is_empty(rb))

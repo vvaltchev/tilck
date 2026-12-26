@@ -5,6 +5,7 @@
 #include <cassert>
 #include <iostream>
 #include <vector>
+#include <string>
 #include <random>
 #include <memory>
 
@@ -22,6 +23,9 @@ extern "C" {
     #include <tilck/kernel/term_aux.h>
     #include <tilck/kernel/ringbuf.h>
     #include <tilck/kernel/sched.h>
+    #include <tilck/kernel/errno.h>
+    #include <tilck/kernel/io_cursor.h>
+    #include <tilck/kernel/fs/devfs.h>
     #include <tilck/kernel/hal.h>
     #include <tilck/common/color_defs.h>
     #include <tilck/common/printk.h>
@@ -1994,6 +1998,175 @@ TEST_F(console_test, signal_chars_and_pending_input)
 
         tty_reset_termios(t);
     }
+}
+
+/*
+ * What programs get from the input of a terminal, with non-blocking handles.
+ * The expected values are the ones of Linux, measured with a pseudo terminal.
+ */
+class console_test_read : public console_test {
+public:
+
+    struct devfs_handle h1 = {};
+    struct devfs_handle h2 = {};
+
+    void SetUp() override {
+        console_test::SetUp();
+        t->c_term.c_lflag &= ~(tcflag_t)ECHO;
+        h1.fl_flags = O_NONBLOCK;
+        h2.fl_flags = O_NONBLOCK;
+    }
+
+    void type(const string &s) {
+        for (char c : s)
+            feed_key((u8)c);
+    }
+
+    /* read() of up to `n` bytes. An error is returned as "error: <errno>" */
+    string read_tty(struct devfs_handle *h, size_t n = 2048) {
+
+        const int saved_count = get_preempt_disable_count();
+        vector<char> buf(n);
+        struct io_cursor c;
+        ssize_t rc;
+
+        io_cursor_kernel(&c, buf.data(), n);
+        force_enable_preemption();         /* a task's context */
+        rc = tty_read_int(t, h, &c);
+
+        while (get_preempt_disable_count() < saved_count)
+            disable_preemption();
+
+        return rc < 0 ? "error: " + to_string(-rc) : string(buf.data(), rc);
+    }
+
+    const string nothing = "error: " + to_string(EAGAIN);
+};
+
+/* The rest of a line that a program has read in part is unread input as well */
+TEST_F(console_test_read, signal_chars_discard_the_rest_of_a_line)
+{
+    for (int cc : { VINTR, VQUIT, VSUSP }) {
+
+        const string ctrl_char(1, (char)t->c_term.c_cc[cc]);
+
+        type("abcdef\n");
+        EXPECT_EQ(read_tty(&h1, 2), "ab");
+        type(ctrl_char);
+        EXPECT_EQ(read_tty(&h1), nothing);
+        type("x\n");
+        EXPECT_EQ(read_tty(&h1), "x\n");
+
+        /* The same without ICANON */
+        t->c_term.c_lflag &= ~(tcflag_t)ICANON;
+        type("abc");
+        EXPECT_EQ(read_tty(&h1, 1), "a");
+        type(ctrl_char);
+        EXPECT_EQ(read_tty(&h1, 1), nothing);
+        t->c_term.c_lflag |= ICANON | NOFLSH;
+
+        type("abcdef\n");
+        EXPECT_EQ(read_tty(&h1, 2), "ab");
+        type(ctrl_char + "x\n");
+        EXPECT_EQ(read_tty(&h1), "cdef\n");
+        EXPECT_EQ(read_tty(&h1), "x\n");
+        t->c_term.c_lflag &= ~(tcflag_t)NOFLSH;
+    }
+}
+
+TEST_F(console_test_read, unread_input_is_of_the_terminal)
+{
+    type("abcdef\n");
+    EXPECT_EQ(read_tty(&h1, 2), "ab");
+    EXPECT_TRUE(tty_read_ready_int(t));
+    EXPECT_EQ(read_tty(&h2, 2), "cd");
+    EXPECT_EQ(read_tty(&h1), "ef\n");
+    EXPECT_FALSE(tty_read_ready_int(t));
+    EXPECT_EQ(read_tty(&h2), nothing);
+    EXPECT_EQ(read_tty(&h1), nothing);
+}
+
+/*
+ * A program that calls poll() or select() before each read() of just one byte,
+ * as the `read` of a shell does. The handle is a blocking one: with the wrong
+ * answer from tty_read_ready_int(), such a program waits forever.
+ */
+TEST_F(console_test_read, one_byte_at_a_time)
+{
+    string all;
+
+    h1.fl_flags = 0;
+    type("hello");
+    EXPECT_FALSE(tty_read_ready_int(t));
+    type("\nabc\n");
+
+    while (tty_read_ready_int(t))
+        all += read_tty(&h1, 1);
+
+    EXPECT_EQ(all, "hello\nabc\n");
+}
+
+TEST_F(console_test_read, lines_and_eof)
+{
+    const string eof(1, (char)t->c_term.c_cc[VEOF]);
+    const string erase(1, (char)t->c_term.c_cc[VERASE]);
+
+    type("ab\ncd\n");
+    EXPECT_EQ(read_tty(&h1), "ab\n");
+    EXPECT_EQ(read_tty(&h1, 1), "c");
+    EXPECT_EQ(read_tty(&h1), "d\n");
+    EXPECT_EQ(read_tty(&h1), nothing);
+
+    /* An EOF ends a line, and is not in what a program reads */
+    type("abc" + eof);
+    EXPECT_EQ(read_tty(&h1, 2), "ab");
+    EXPECT_EQ(read_tty(&h1), "c");
+    EXPECT_EQ(read_tty(&h1), nothing);
+
+    /* Right after the bytes that a read takes, it is not for the next one */
+    type("abc" + eof);
+    EXPECT_EQ(read_tty(&h1, 3), "abc");
+    EXPECT_EQ(read_tty(&h1), nothing);
+
+    type(eof + "x\n");
+    EXPECT_EQ(read_tty(&h1), "");
+    EXPECT_EQ(read_tty(&h1), "x\n");
+
+    type("abc\n");
+    EXPECT_EQ(read_tty(&h1, 3), "abc");
+    EXPECT_EQ(read_tty(&h1), "\n");
+
+    /* A line can be read, and is not editable anymore, only after its end */
+    type("ab\ncd");
+    EXPECT_EQ(read_tty(&h1, 1), "a");
+    EXPECT_EQ(read_tty(&h1), "b\n");
+    EXPECT_EQ(read_tty(&h1), nothing);
+    type(erase + "e\n");
+    EXPECT_EQ(read_tty(&h1), "ce\n");
+
+    type("abc\n" + erase + "x\n");
+    EXPECT_EQ(read_tty(&h1), "abc\n");
+    EXPECT_EQ(read_tty(&h1), "x\n");
+}
+
+/* There is always a place for the end of a line: what comes before is cut */
+TEST_F(console_test_read, line_longer_than_the_buffer)
+{
+    const size_t max = t->input_ringbuf.max_elems;
+
+    type(string(max + 10, 'a'));
+    EXPECT_EQ(read_tty(&h1), nothing);
+    type("\n");
+    EXPECT_EQ(read_tty(&h1), string(max - 1, 'a') + "\n");
+    EXPECT_EQ(read_tty(&h1), nothing);
+    type("x\n");
+    EXPECT_EQ(read_tty(&h1), "x\n");
+
+    /* Many lines, and the last one is the first with no place for its end */
+    type("ab\n" + string(max, 'a') + "\n");
+    EXPECT_EQ(read_tty(&h1), "ab\n");
+    EXPECT_EQ(read_tty(&h1), string(max - 4, 'a') + "\n");
+    EXPECT_EQ(read_tty(&h1), nothing);
 }
 
 TEST_F(console_test, canon_erase_full_arrow_key_sequence)

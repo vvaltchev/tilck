@@ -56,7 +56,7 @@ static struct kcond *ttyaux_get_rready_cond(fs_handle h)
 
 static int ttyaux_read_ready(fs_handle h)
 {
-    return tty_read_ready_int(ttyaux_get_tty(h), h);
+    return tty_read_ready_int(ttyaux_get_tty(h));
 }
 
 static int ttyaux_create_extra(int minor, void *extra)
@@ -68,7 +68,7 @@ static int ttyaux_create_extra(int minor, void *extra)
         return -ENXIO; /* the process has no controlling terminal */
 
     eh->tty = t;
-    return tty_create_extra(minor, extra);
+    return 0;
 }
 
 static int
@@ -88,8 +88,6 @@ ttyaux_create_device_file(int minor,
     *type = VFS_CHAR_DEV;
     nfo->fops = &static_ops_ttyaux;
     nfo->create_extra = &ttyaux_create_extra;
-    nfo->destroy_extra = &tty_destroy_extra;
-    nfo->on_dup_extra = &tty_on_dup_extra;
     return 0;
 }
 

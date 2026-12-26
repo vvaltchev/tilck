@@ -140,16 +140,26 @@ static void tty_keypress_echo(struct tty *t, char c)
     tty_echo(t, &c, 1);
 }
 
-static inline bool tty_inbuf_is_empty(struct tty *t)
+static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
 {
-    bool ret;
-    disable_preemption();
-    {
-        ret = ringbuf_is_empty(&t->input_ringbuf);
-    }
-    enable_preemption();
-    return ret;
+    return c == '\n'                 ||
+           c == t->c_term.c_cc[VEOF] ||
+           c == t->c_term.c_cc[VEOL] ||
+           c == t->c_term.c_cc[VEOL2];
 }
+
+/*
+ * The input of a terminal that nobody has read yet is all in `input_ringbuf`,
+ * also the rest of a line that was read in part: the handles have nothing. So,
+ * it is for the next read, of any process, and a flush discards all of it.
+ *
+ * With ICANON, `end_line_delim_count` is the number of line delimiters there:
+ * the lines that can be read.
+ *
+ * Any number of tasks can read, while a worker thread writes what is typed. No
+ * interrupt handler does that. So, the two fields always change together in a
+ * section with the preemption disabled, which is short and never sleeps.
+ */
 
 void tty_inbuf_reset(struct tty *t)
 {
@@ -161,27 +171,77 @@ void tty_inbuf_reset(struct tty *t)
     enable_preemption();
 }
 
-static inline u8 tty_inbuf_read_elem(struct tty *t)
+/* To be called after a change of the termios: the delimiters depend on them */
+void tty_inbuf_recount_delims(struct tty *t)
 {
-    u8 ret = 0;
-    disable_preemption();
-    {
-        ASSERT(!tty_inbuf_is_empty(t));
-        DEBUG_CHECKED_SUCCESS(ringbuf_read_elem1(&t->input_ringbuf, &ret));
-        kcond_signal_all(&t->output_cond);
+    struct ringbuf *const rb = &t->input_ringbuf;
+
+    ASSERT(!is_preemption_enabled());
+    t->end_line_delim_count = 0;
+
+    if (!(t->c_term.c_lflag & ICANON))
+        return;
+
+    for (u32 i = 0; i < ringbuf_get_elems(rb); i++) {
+        if (tty_is_line_delim_char(t, ringbuf_peek_elem1(rb, i)))
+            t->end_line_delim_count++;
     }
-    enable_preemption();
-    return ret;
+}
+
+/*
+ * Writes `c`, and returns false if there is no room for it.
+ *
+ * There is always room for the end of a line, in the place of the character
+ * before it: as on Linux, a line that is too long is cut. Without its end, no
+ * reader could ever take it, and make room. With `block`, the caller prefers to
+ * wait for the readers, when there are other lines for them.
+ */
+static bool tty_inbuf_try_write(struct tty *t, u8 c, bool block)
+{
+    struct ringbuf *const rb = &t->input_ringbuf;
+    const bool canon = !!(t->c_term.c_lflag & ICANON);
+    const bool delim = canon && tty_is_line_delim_char(t, c);
+    bool ok;
+    u8 last;
+
+    ASSERT(!is_preemption_enabled());
+    ok = ringbuf_write_elem1(rb, c);
+
+    if (!ok && delim && !(block && t->end_line_delim_count)) {
+
+        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, &last));
+
+        if (tty_is_line_delim_char(t, last))
+            t->end_line_delim_count--;
+
+        ok = ringbuf_write_elem1(rb, c);
+    }
+
+    if (ok && delim)
+        t->end_line_delim_count++;
+
+    return ok;
 }
 
 static inline bool tty_inbuf_drop_last_written_elem(struct tty *t)
 {
+    struct ringbuf *const rb = &t->input_ringbuf;
+    bool ret = false;
+    u32 elems;
     u8 c;
-    bool ret;
 
     disable_preemption();
     {
-        ret = ringbuf_unwrite_elem(&t->input_ringbuf, &c);
+        elems = (u32)ringbuf_get_elems(rb);
+
+        if (elems) {
+
+            c = ringbuf_peek_elem1(rb, elems - 1);
+
+            /* A line that has its end can't be edited anymore */
+            if (!tty_is_line_delim_char(t, c))
+                ret = ringbuf_unwrite_elem(rb, NULL);
+        }
     }
     enable_preemption();
 
@@ -212,7 +272,7 @@ tty_inbuf_write_elem(struct tty *t, u8 c, bool block)
 
         disable_preemption();
         {
-            ok = ringbuf_write_elem1(&t->input_ringbuf, c);
+            ok = tty_inbuf_try_write(t, c, block);
         }
         enable_preemption();
 
@@ -269,14 +329,6 @@ tty_handle_non_printable_key(struct kb_dev *kb,
     return kb_handler_ok_and_continue;
 }
 
-static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
-{
-    return c == '\n'                 ||
-           c == t->c_term.c_cc[VEOF] ||
-           c == t->c_term.c_cc[VEOL] ||
-           c == t->c_term.c_cc[VEOL2];
-}
-
 /*
  * The terminal's reply to a query from a program (the cursor position, the
  * device attributes): it goes in the input ring as if typed, but without the
@@ -325,10 +377,8 @@ tty_keypress_handle_canon_mode(struct tty *t, u32 key, u8 c, bool block)
 
         tty_inbuf_write_elem(t, c, block);
 
-        if (tty_is_line_delim_char(t, c)) {
-            t->end_line_delim_count++;
+        if (tty_is_line_delim_char(t, c))
             kcond_signal_one(&t->input_cond);
-        }
     }
 }
 
@@ -472,96 +522,82 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
     return tty_keypress_handler_int(t, kb, ke);
 }
 
-/*
- * Copies the handle's read buffer to the caller, as much as the cursor takes:
- * only that leaves the buffer.
- */
-static size_t
-tty_flush_read_buf(struct devfs_handle *h, struct io_cursor *c)
+/* Is there something for a read()? If not, a blocking one waits for it */
+bool tty_read_ready_int(struct tty *t)
 {
-    struct tty_handle_extra *eh = (void *)&h->extra;
-    offt rem = eh->read_buf_used - eh->read_pos;
-    size_t m;
-
-    ASSERT(rem >= 0);
-
-    m = io_copy_to(c, eh->read_buf + eh->read_pos, (size_t)rem);
-    eh->read_pos += (offt)m;
-
-    if (eh->read_pos == eh->read_buf_used) {
-        eh->read_buf_used = 0;
-        eh->read_pos = 0;
-    }
-
-    return m;
-}
-
-/*
- * Returns:
- *    - TRUE when caller's read loop should continue
- *    - FALSE when caller's read loop should STOP
- */
-static bool
-tty_internal_read_single_char_from_kb(struct tty *t,
-                                      struct devfs_handle *h,
-                                      bool *delim_break)
-{
-    struct tty_handle_extra *eh = (void *)&h->extra;
-    u8 c = tty_inbuf_read_elem(t);
-
-    eh->read_buf[eh->read_buf_used++] = (char)c;
-
-    if (t->c_term.c_lflag & ICANON) {
-
-        if (tty_is_line_delim_char(t, c)) {
-            ASSERT(t->end_line_delim_count > 0);
-            t->end_line_delim_count--;
-            *delim_break = true;
-
-            /* All line delimiters except EOF are kept */
-            if (c == t->c_term.c_cc[VEOF])
-                eh->read_buf_used--;
-        }
-
-        return !*delim_break;
-    }
-
-    /*
-     * In raw mode it makes no sense to read until a line delim is
-     * found: we should read the minimum necessary.
-     */
-    return !(eh->read_buf_used >= t->c_term.c_cc[VMIN]);
-}
-
-static inline bool
-tty_internal_should_read_return(struct tty *t,
-                                struct devfs_handle *h,
-                                size_t read_cnt,
-                                bool delim_break)
-{
-    struct tty_handle_extra *eh = (void *)&h->extra;
-
-    if (t->c_term.c_lflag & ICANON) {
-        return
-            delim_break ||
-                (t->end_line_delim_count > 0 &&
-                   (eh->read_buf_used==TTY_READ_BS || read_cnt==TTY_INPUT_BS));
-    }
-
-    /* Raw mode handling */
-    return read_cnt >= t->c_term.c_cc[VMIN];
-}
-
-bool tty_read_ready_int(struct tty *t, struct devfs_handle *h)
-{
-    struct tty_handle_extra *eh = (void *)&h->extra;
-
-    if (t->c_term.c_lflag & ICANON) {
-        return eh->read_allowed_to_return || t->end_line_delim_count > 0;
-    }
+    if (t->c_term.c_lflag & ICANON)
+        return t->end_line_delim_count > 0;
 
     /* Raw mode handling */
     return ringbuf_get_elems(&t->input_ringbuf) >= t->c_term.c_cc[VMIN];
+}
+
+/*
+ * Takes the first line, or what is left of it, up to `len` bytes. There must be
+ * one. An EOF ends the line, but it's not among the bytes, so with nothing else
+ * in the line the result is 0. If it comes right after the last byte that has a
+ * place in `buf`, it's taken too: it is not an empty line for the next read.
+ */
+static size_t tty_inbuf_take_line(struct tty *t, char *buf, size_t len)
+{
+    struct ringbuf *const rb = &t->input_ringbuf;
+    bool end_of_line = false;
+    size_t n = 0;
+
+    ASSERT(t->end_line_delim_count > 0);
+
+    while (!end_of_line) {
+
+        u8 c = ringbuf_peek_elem1(rb, 0);
+        const bool eof = c == t->c_term.c_cc[VEOF];
+
+        if (n == len && !eof)
+            break;
+
+        DEBUG_CHECKED_SUCCESS(ringbuf_read_elem1(rb, &c));
+        end_of_line = tty_is_line_delim_char(t, c);
+
+        if (!eof)
+            buf[n++] = (char)c;
+    }
+
+    if (end_of_line)
+        t->end_line_delim_count--;
+
+    return n;
+}
+
+/*
+ * Takes, from the input of the terminal, what a read() of `len` bytes has to
+ * return, and sets `count` to its length. Returns false if there is nothing to
+ * read yet. It's all in one section: no other reader takes a part of the same
+ * bytes, and no flush comes in the middle.
+ */
+static bool
+tty_inbuf_take(struct tty *t, char *buf, size_t len, size_t *count)
+{
+    bool ready;
+
+    disable_preemption();
+    {
+        ready = tty_read_ready_int(t);
+
+        if (ready && (t->c_term.c_lflag & ICANON)) {
+
+            *count = tty_inbuf_take_line(t, buf, len);
+
+        } else if (ready) {
+
+            /* In raw mode, just the minimum that the program has asked for */
+            const size_t min_len = MAX(t->c_term.c_cc[VMIN], 1u);
+
+            *count = ringbuf_read_bytes(&t->input_ringbuf,
+                                        (u8 *)buf,
+                                        MIN(len, min_len));
+        }
+    }
+    enable_preemption();
+    return ready;
 }
 
 /*
@@ -627,10 +663,9 @@ int tty_wait_for_foreground(struct tty *t, int sig)
 ssize_t
 tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 {
-    struct tty_handle_extra *eh = (void *)&h->extra;
     struct task *const curr = get_curr_task();
-    bool delim_break;
-    size_t read_count = 0;
+    char buf[TTY_INPUT_BS];
+    size_t count;
     int rc;
 
     ASSERT(is_preemption_enabled());
@@ -642,139 +677,74 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
     if (!c->left)
         return 0;
 
-    if (eh->read_buf_used) {
+    /*
+     * Wait until there is actually data to return: a completed line in
+     * canonical mode, VMIN bytes in raw mode. That is exactly when input_cond
+     * is signalled: in canonical mode only on a line delimiter, in raw mode on
+     * every byte. Until then, a line is still in the ring, where VERASE can
+     * edit it.
+     */
+    while (true) {
 
-        if (!(h->fl_flags & O_NONBLOCK))
-            return (ssize_t) tty_flush_read_buf(h, c);
+        if (UNLIKELY(curr->stop_pending || curr->was_stopped)) {
 
-        /*
-         * The file description is in NON-BLOCKING mode: this means we cannot
-         * just return the buffer to the user even if there is something left in
-         * it because the tty might be in canonical mode (and we're not sure the
-         * user pressed ENTER). Therefore, we have to check an additional flag
-         * called read_allowed_to_return that is set if the user actually
-         * pressed ENTER (precisely: a line delimiter has been written to the
-         * tty). In the BLOCKING mode case (default), we can, instead, actually
-         * flush the buffer and return because read_buf_used > 0 means just that
-         * user's buffer was just not big enough.
-         */
+            /*
+             * A stopped task takes no input. If it was woken up for some, that
+             * wake-up goes to the next reader. No lock is held here: see
+             * stop_curr_task_in_wait(). The task does not stop here if SIGCONT
+             * has come already, but the rest is the same.
+             */
+            if (tty_read_ready_int(t))
+                kcond_signal_one(&t->input_cond);
 
-        if (eh->read_allowed_to_return) {
+            stop_curr_task_in_wait();
+            curr->was_stopped = false;
 
-            ssize_t ret = (ssize_t) tty_flush_read_buf(h, c);
+            /* The task might have been moved to the background */
+            if ((rc = tty_wait_for_foreground(t, SIGTTIN)))
+                return rc;
 
-            if (!eh->read_buf_used)
-                eh->read_allowed_to_return = false;
-
-            return ret;
+            continue;
         }
-    }
 
-    eh->read_allowed_to_return = false;
+        if (tty_inbuf_take(t, buf, MIN(c->left, sizeof(buf)), &count))
+            break;
 
-    do {
-
-        if ((h->fl_flags & O_NONBLOCK) && !tty_read_ready_int(t, h))
+        if (h->fl_flags & O_NONBLOCK)
             return -EAGAIN;
 
         /*
-         * Wait until there is actually data to return: a completed line in
-         * canonical mode, VMIN bytes in raw mode. That is exactly when
-         * input_cond is signalled (canonical signals only on a line delimiter;
-         * raw on every byte), so tty_read_ready_int() is the correct predicate.
-         * A looser "ring is non-empty" check would let the periodic timeout
-         * below drain a half-typed canonical line into read_buf before ENTER,
-         * breaking VERASE/backspace line editing.
+         * Use a finite timeout instead of KCOND_WAIT_FOREVER: this loop
+         * re-checks the predicate with no lock held, so a writer (the
+         * kb_worker_thread bottom half) that signals input_cond between our
+         * predicate check and our entry into kcond_wait() will hit an empty
+         * wait_list and the wakeup is lost. The loop re-checks the predicate,
+         * so a wakeup arriving via timeout instead of signal is handled
+         * correctly; worst-case latency on a missed signal becomes the timeout.
+         *
+         * The timeout is intentionally not SCHED_LATENCY_TICKS: under the
+         * stress config (KRN_MINIMAL_TIME_SLICE) the slice collapses to 1 tick,
+         * which would make every blocked tty reader add itself to the
+         * wakeup-timer list every tick and force tick_all_timers() to walk it
+         * on each interrupt. That's enough scheduler pressure to perturb boot
+         * timing on slow emulators (riscv64 without KVM hangs at the first
+         * shell prompt at slice=1). 250ms is still imperceptible for
+         * interactive input but keeps the timer-list churn bounded.
          */
-        while (true) {
+        kcond_wait_sig(&t->input_cond, NULL, KRN_TIMER_HZ / 4);
 
-            if (UNLIKELY(curr->stop_pending || curr->was_stopped)) {
-
-                /*
-                 * A stopped task takes no input. If it was woken up for some,
-                 * that wake-up goes to the next reader. No lock is held here:
-                 * see stop_curr_task_in_wait(). The task does not stop here if
-                 * SIGCONT has come already, but the rest is the same.
-                 */
-                if (tty_read_ready_int(t, h))
-                    kcond_signal_one(&t->input_cond);
-
-                stop_curr_task_in_wait();
-                curr->was_stopped = false;
-
-                /* The task might have been moved to the background */
-                if ((rc = tty_wait_for_foreground(t, SIGTTIN)))
-                    return rc;
-
-                continue;
-            }
-
-            if (tty_read_ready_int(t, h))
-                break;
-
-            /*
-             * Use a finite timeout instead of KCOND_WAIT_FOREVER: this loop
-             * re-checks the predicate with no lock held, so a writer
-             * (the kb_worker_thread bottom half) that signals input_cond
-             * between our predicate check and our entry into kcond_wait()
-             * will hit an empty wait_list and the wakeup is lost. The
-             * outer while() re-checks the predicate, so a wakeup arriving
-             * via timeout instead of signal is handled correctly; worst-
-             * case latency on a missed signal becomes the timeout.
-             *
-             * The timeout is intentionally not SCHED_LATENCY_TICKS: under
-             * the stress config (KRN_MINIMAL_TIME_SLICE) the slice
-             * collapses to 1 tick, which would make every blocked tty
-             * reader add itself to the wakeup-timer list every tick and
-             * force tick_all_timers() to walk it on each interrupt. That's
-             * enough scheduler pressure to perturb boot timing on slow
-             * emulators (riscv64 without KVM hangs at the first shell
-             * prompt at slice=1). 250ms is still imperceptible for
-             * interactive input but keeps the timer-list churn bounded.
-             */
-            kcond_wait_sig(&t->input_cond, NULL, KRN_TIMER_HZ / 4);
-
-            if (pending_signals())
-                return -EINTR;
-        }
-
-        delim_break = false;
-
-        if (!(h->fl_flags & O_NONBLOCK)) {
-            ASSERT(eh->read_buf_used == 0);
-            ASSERT(eh->read_pos == 0);
-        }
-
-        while (!tty_inbuf_is_empty(t)                                    &&
-               eh->read_buf_used < TTY_READ_BS                           &&
-               tty_internal_read_single_char_from_kb(t, h, &delim_break)) { }
-
-        if (!(h->fl_flags & O_NONBLOCK) || !(t->c_term.c_lflag & ICANON))
-            read_count += tty_flush_read_buf(h, c);
-
-        ASSERT(t->end_line_delim_count >= 0);
-
-        /* A copy to the caller stopped short: return what reached it */
-        if (c->err)
-            return (ssize_t) read_count;
-
-    } while (!tty_internal_should_read_return(t, h, read_count, delim_break));
-
-    if (h->fl_flags & O_NONBLOCK) {
-
-        /*
-         * If we got here in NONBLOCK mode, that means we exited the loop
-         * properly with tty_internal_should_read_return() returning true. Now
-         * we have to flush the read buffer.
-         */
-
-        read_count += tty_flush_read_buf(h, c);
-
-        if (eh->read_buf_used)
-            eh->read_allowed_to_return = true;
+        if (pending_signals())
+            return -EINTR;
     }
 
-    return (ssize_t) read_count;
+    kcond_signal_all(&t->output_cond); /* there might be more room now */
+
+    /*
+     * The caller's memory was checked before the wait: see io_cursor_prepare().
+     * If it does not take all the bytes, because something has changed since
+     * then, the others are lost, as on Linux.
+     */
+    return (ssize_t)io_copy_to(c, buf, count);
 }
 
 void tty_update_ctrl_handlers(struct tty *t)

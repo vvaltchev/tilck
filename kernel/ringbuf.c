@@ -9,6 +9,7 @@
 extern inline void ringbuf_reset(struct ringbuf *rb);
 extern inline bool ringbuf_write_elem1(struct ringbuf *rb, u8 val);
 extern inline bool ringbuf_read_elem1(struct ringbuf *rb, u8 *elem_ptr);
+extern inline u8 ringbuf_peek_elem1(struct ringbuf *rb, u32 n);
 extern inline bool ringbuf_is_empty(struct ringbuf *rb);
 extern inline bool ringbuf_is_full(struct ringbuf *rb);
 extern inline size_t ringbuf_get_elems(struct ringbuf *rb);

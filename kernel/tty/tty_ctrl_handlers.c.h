@@ -63,7 +63,6 @@ static bool tty_ctrl_quit(struct tty *t, bool block)
 static bool tty_ctrl_eof(struct tty *t, bool block)
 {
     if (t->c_term.c_lflag & ICANON) {
-        t->end_line_delim_count++;
         tty_inbuf_write_elem(t, t->c_term.c_cc[VEOF], block);
         kcond_signal_one(&t->input_cond);
         return true;
@@ -75,7 +74,6 @@ static bool tty_ctrl_eof(struct tty *t, bool block)
 static bool tty_ctrl_eol(struct tty *t, bool block)
 {
     if (t->c_term.c_lflag & ICANON) {
-        t->end_line_delim_count++;
         tty_inbuf_write_elem(t, t->c_term.c_cc[VEOL], block);
         kcond_signal_one(&t->input_cond);
         return true;
@@ -86,7 +84,6 @@ static bool tty_ctrl_eol(struct tty *t, bool block)
 static bool tty_ctrl_eol2(struct tty *t, bool block)
 {
     if (t->c_term.c_lflag & ICANON) {
-        t->end_line_delim_count++;
         tty_inbuf_write_elem(t, t->c_term.c_cc[VEOL2], block);
         kcond_signal_one(&t->input_cond);
         return true;

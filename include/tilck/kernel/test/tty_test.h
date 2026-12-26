@@ -5,9 +5,16 @@
 #include <tilck/kernel/tty.h>
 #include <tilck/kernel/tty_struct.h>
 
+struct devfs_handle;
+struct io_cursor;
+
 STATIC struct tty *
 allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf);
 
+ssize_t
+tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
+
+bool tty_read_ready_int(struct tty *t);
 void tty_update_ctrl_handlers(struct tty *t);
 void tty_update_default_state_tables(struct tty *t);
 
