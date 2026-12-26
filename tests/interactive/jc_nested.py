@@ -6,7 +6,8 @@
 
 # Job control typed in the shell: a shell inside the shell, with jobs of its own
 # and without. After each of them, the first shell has the terminal again.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 run_in_shell(r"sh{ret}", ["sh"])
 cat = run_reader_in_shell(r"cat")

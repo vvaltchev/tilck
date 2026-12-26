@@ -9,6 +9,14 @@ by the `run_interactive_test` runner. That's not a detail: those files need to
 run using the same global context as the runner (because they need functions
 like send_string_to_vm(), vm_take_stable_screenshot() etc).
 
+A test that needs something that not every build has says so in its list
+REQUIRES. When the build does not have it, the runner skips the test: it does
+not boot a VM for it. What a test can ask for is in REQUIREMENTS, in the runner,
+with values that come from CMake:
+
+  job_control    the shell of the image has job control: the BusyBox in the
+                 toolchain was built with CONFIG_ASH_JOB_CONTROL=y
+
 A test in `failing/`, when that directory exists, shows a defect that is known
 and not fixed yet. The runner does not list those tests, and runs one of them
 only when it's asked for by its name. When the defect is fixed, the test moves

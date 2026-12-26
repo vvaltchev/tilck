@@ -92,8 +92,12 @@ tt_indexes = {
 tests_by_type: Dict[str, List[Tuple[str, int]]] = { k: [] for k in TEST_TYPES }
 tests_to_run:  Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
 tests_passed:  Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
+tests_skipped: Dict[str, int]                   = { k:  0 for k in TEST_TYPES }
 test_runners:  Dict[str, str]                   = { k: "" for k in TEST_TYPES }
 runner_opts:   Dict[str, List[str]]             = { k: [] for k in TEST_TYPES }
+
+# The tests that this build cannot run: name -> reason
+skip_reasons: Dict[str, Dict[str, str]] = { k: {} for k in TEST_TYPES }
 
 # Set by coverage_preflight() when host-side unit-test coverage must be
 # captured right after the unit tests run; see the host-vs-cross gcov
@@ -234,14 +238,15 @@ def load_list_of_interactive_tests():
         # Oops, something weird happened: we cannot ignore the error.
         raise
 
-    arr = output.split("\n")
+    for line in output.splitlines():
 
-    for r in arr:
+        # The name of the test and, if this build cannot run it, the reason
+        m = re.fullmatch(r'(\S+)(?: \(skipped: (.+)\))?', line)
+        name, reason = m.groups()
+        result.append([name, TIMEOUTS['medlong']])
 
-        r = r.strip()
-
-        if r:
-            result.append([r, TIMEOUTS['medlong']])
+        if reason:
+            skip_reasons["interactive"][name] = reason
 
     test_runners["interactive"] = "@CMAKE_BINARY_DIR@/st/run_interactive_test"
     return result
@@ -483,7 +488,9 @@ def list_tests(reg: str, max_timeout: int, test_type: str):
 
                 tval = x[1]
 
-                if tval != MANUAL_TEST_TIMEOUT:
+                if x[0] in skip_reasons[tt]:
+                    t = "<skipped>"
+                elif tval != MANUAL_TEST_TIMEOUT:
                     t = f"{tval}"
                 else:
                     t = "<manual>"
@@ -512,8 +519,14 @@ def run_test(test_type: str,
              x: Tuple[str, int], # test, timeout
              show_output: bool):
 
-    if get_sum(tests_to_run) == 0:
+    if get_sum(tests_to_run) + get_sum(tests_skipped) == 0:
         raw_print("")
+
+    if x[0] in skip_reasons[test_type]:
+        reason = skip_reasons[test_type][x[0]]
+        raw_print(f"[ SKIPPED ] {test_type}: '{x[0]}': {reason}\n")
+        tests_skipped[test_type] += 1
+        return
 
     tests_to_run[test_type] += 1
     ret = internal_run_test(test_type, x[0], x[1], show_output)
@@ -658,9 +671,13 @@ def dump_test_stats():
     raw_print('-' * 80)
 
     for tt in TEST_TYPES:
+
         if tests_to_run[tt]:
             raw_print(f"{tt_pretty_names[tt]} passed: "
                       f"{tests_passed[tt]}/{tests_to_run[tt]}")
+
+        if tests_skipped[tt]:
+            raw_print(f"{tt_pretty_names[tt]} skipped: {tests_skipped[tt]}")
 
 def parse_args():
 
@@ -928,7 +945,7 @@ def main():
         msg_print("KeyboardInterrupt")
         sys.exit(Fail.user_interruption.value)
 
-    if get_sum(tests_to_run) == 0:
+    if get_sum(tests_to_run) + get_sum(tests_skipped) == 0:
         exit_no_tests_matching(reg, args.test_type, found)
 
     dump_test_stats()

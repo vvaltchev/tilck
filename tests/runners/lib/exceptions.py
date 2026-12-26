@@ -32,11 +32,6 @@ class Pnm2TextFailure(Exception):
     def __init__(self, ret):
         super(Pnm2TextFailure, self).__init__(f"Return code: {ret}")
 
-# Not a failure: the test cannot run on this build
-class IntTestSkipped(Exception):
-    def __init__(self, reason):
-        super(IntTestSkipped, self).__init__(reason)
-
 class IntTestScreenTextCheckFailure(Exception):
     def __init__(self, screen_text, searched_text):
         super(IntTestScreenTextCheckFailure, self).__init__(

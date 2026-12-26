@@ -6,7 +6,8 @@
 
 # Job control typed in the shell: more than one job, and their names. `sleep` is
 # a command of the shell itself: here it's a job because of the `&`.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 run_in_shell(r"sleep 101 & sleep 102 & sleep 103 &{ret}", [
     "sleep 101 & sleep 102 & sleep 103 &",

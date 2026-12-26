@@ -9,7 +9,8 @@
 #
 # NOTE: this test is not a jc_* one because it has to run after `tracing`, that
 # looks for the first shell of the terminal at its place in a list of processes.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 # The pid of the only job, as the shell gives it
 def get_job_pid():

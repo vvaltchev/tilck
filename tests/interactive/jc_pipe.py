@@ -6,7 +6,8 @@
 
 # Job control typed in the shell: the pipelines. A pipeline is one job, with all
 # its processes in one group.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 cat2 = run_reader_in_shell(r"cat | cat")
 type_and_wait(r"{ctrl-z}", cat2 + ["^Z[1]+ Stopped cat | cat"])

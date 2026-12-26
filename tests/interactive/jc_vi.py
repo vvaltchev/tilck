@@ -8,7 +8,8 @@
 # code that handles the stop, so it's just stopped, with its screen and with its
 # settings of the terminal: a newline does not go back to the first column. When
 # it's continued, it draws nothing until Ctrl+L.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 def vi_is_on_screen(t):
     rows = screen_rows(t)

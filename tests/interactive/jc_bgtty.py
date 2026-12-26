@@ -7,7 +7,8 @@
 # Job control typed in the shell: the jobs in the background that use the
 # terminal. The ones that read it, or change it, are stopped. The ones that
 # write are not, unless the terminal has the flag `tostop`.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 run_in_shell(r"cat &{ret}", [
     "cat &",

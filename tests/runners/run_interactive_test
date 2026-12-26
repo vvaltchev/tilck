@@ -6,6 +6,7 @@
 
 import os
 import re
+import ast
 import sys
 import time
 import gzip
@@ -69,6 +70,12 @@ CMAKE_CONFIG = {
     "MOD_kb8042": ("@MOD_kb8042@", True),
 }
 
+# What a test can ask for in its list REQUIRES: if this build has it, and why
+# the test is skipped when it does not.
+REQUIREMENTS = {
+    "job_control": ("@SHELL_JOB_CONTROL@", "the shell has no job control"),
+}
+
 sys.path.append(RUNNERS_DIR)
 from lib import qemu
 from lib.qmp import *
@@ -85,6 +92,7 @@ g_timeout = None
 g_next_screenshot = 0
 g_tests = {}
 g_failing_tests = {}
+g_skip_reasons = {}
 g_test_name = None
 g_keyboard_interrupt = False
 g_qemu_died = False
@@ -493,14 +501,13 @@ def shell_has_job_control():
 
 # NOTE: utility function used by the interactive tests
 #
-# What does: ends the test here, as if it passed, if the shell has no job
-# control. Otherwise, it leaves the shell in /tmp.
+# What does: goes to the shell on the first terminal and leaves it in /tmp. The
+# test has to have "job_control" in its list REQUIRES.
 #
-def require_job_control():
+def begin_job_control_test():
 
-    if not shell_has_job_control():
-        raise IntTestSkipped("the shell has no job control")
-
+    send_string_to_vm(r"{alt-f1}")
+    wait_for_shell_prompt()
     run_in_shell(r"cd /tmp{ret}", ["cd /tmp"])
 
 # NOTE: utility function used by the interactive tests
@@ -1005,6 +1012,17 @@ def check_pnm2text():
         msg_print(f"Exception:\n{exTrace}")
         sys.exit(Fail.invalid_build_config.value)
 
+# The list REQUIRES of a test, if it has one. It's read from the source, as we
+# have to know what a test requires without running it.
+def get_test_requirements(tree):
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            if getattr(node.targets[0], "id", None) == "REQUIRES":
+                return ast.literal_eval(node.value)
+
+    return []
+
 def load_tests_from(path, tests):
 
     # The directory of the failing tests is there only when there is one
@@ -1022,10 +1040,16 @@ def load_tests_from(path, tests):
         p = os.path.join(path, f)
 
         with open(p, 'r') as fh:
-            src = fh.read()
+            tree = ast.parse(fh.read(), p)
 
-        e = compile(src, p, 'exec')
-        tests[name] = e
+        tests[name] = compile(tree, p, 'exec')
+
+        for req in get_test_requirements(tree):
+
+            opt, reason = REQUIREMENTS[req]
+
+            if not is_cmake_opt_enabled(opt):
+                g_skip_reasons[name] = reason
 
 def load_tests():
     load_tests_from(INTERACTIVE_TESTS, g_tests)
@@ -1042,14 +1066,21 @@ def compute_matching_tests_list():
 
     return list(filter(lambda x: x == g_test_name, g_tests))
 
+# Take the tests that this build cannot run out of the list, and say why
+def skip_tests():
+
+    global g_matching_list
+
+    for k in g_matching_list:
+        if k in g_skip_reasons:
+            msg_print(f"SKIPPED: {k}: {g_skip_reasons[k]}")
+
+    g_matching_list = [ k for k in g_matching_list if k not in g_skip_reasons ]
+
 def dump_list_matching_tests_and_timeout():
 
-    if not g_matching_list:
-        msg_print(f"ERROR: no such test '{g_test_name}'")
-        sys.exit(Fail.invalid_args.value)
-
     msg_print(f"Total timeout: {g_timeout}s")
-    all_tests = "(ALL) " if g_matching_list == g_tests else ""
+    all_tests = "(ALL) " if g_matching_list == list(g_tests) else ""
     msg_print(f"Tests to run: {all_tests}{' '.join(g_matching_list)}")
     raw_print("")
 
@@ -1068,19 +1099,19 @@ def run_all_tests():
 
         delete_old_screenshots()
         msg_print(f"Interactive test: {k}")
-
-        try:
-            exec(g_tests[k], globals(), {})
-        except IntTestSkipped as e:
-            msg_print(f"SKIPPED: {e}")
-
+        exec(g_tests[k], globals(), {})
         raw_stdout_write("\n\n")
         g_passed_list.append(k)
 
+# One test per line. NOTE: run_all_tests reads this list
 def dump_list_of_tests():
 
     for k in g_tests:
-        raw_print(k)
+
+        if k in g_skip_reasons:
+            raw_print(f"{k} (skipped: {g_skip_reasons[k]})")
+        else:
+            raw_print(k)
 
 def parse_args():
 
@@ -1192,6 +1223,16 @@ def main():
         sys.exit(0)
 
     g_matching_list = compute_matching_tests_list()
+
+    if not g_matching_list:
+        msg_print(f"ERROR: no such test '{g_test_name}'")
+        sys.exit(Fail.invalid_args.value)
+
+    skip_tests()
+
+    if not g_matching_list:
+        msg_print("No tests to run")
+        sys.exit(0)
 
     if not g_timeout:
         g_timeout = 60 * len(g_matching_list)

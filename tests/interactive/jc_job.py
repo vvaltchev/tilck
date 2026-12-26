@@ -8,7 +8,8 @@
 # the same BusyBox writes on Linux, on a pseudo terminal. A job is a process, or
 # more, that the shell creates: `cat`, `sh`, `yes`, and anything with `&`. The
 # commands that the shell runs by itself are not jobs: see jc_errors.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 # A job that reads the terminal
 cat = run_reader_in_shell(r"cat")

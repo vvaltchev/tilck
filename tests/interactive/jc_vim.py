@@ -7,7 +7,8 @@
 # Job control typed in the shell: vim. It handles Ctrl+Z: it gives the terminal
 # back as it was, it stops itself with its whole group (/usr/bin/vim is a script
 # that runs it), and it draws its screen again when it's continued.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 just_run_vim_and_exit()
 
 send_string_to_vm(r"{ctrl-l}vim /usr/lib/vim/samples/numbers.txt{ret}")

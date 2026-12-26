@@ -5,7 +5,8 @@
 # context as their runner (run_interactive_test).
 
 # Job control typed in the shell: what does not work, as on Linux.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 run_in_shell(r"fg; bg{ret}", [
     "fg; bg",

@@ -1366,6 +1366,35 @@ else()
     set(START_SCRIPT "")
 endif()
 
+# Does the shell in the image have job control? That was decided when BusyBox
+# was built, so the configuration of the one in the toolchain is what tells.
+# The runner of the interactive tests has to know, in order to skip the tests
+# of job control without booting a VM. The value is not an option, but it can
+# be forced with -DSHELL_JOB_CONTROL=0 (and back, with -USHELL_JOB_CONTROL), to
+# see what the runners do when it's different.
+if (NOT DEFINED SHELL_JOB_CONTROL)
+
+    set(SHELL_JOB_CONTROL OFF)
+
+    if (USERAPPS_busybox AND EXISTS ${BUSYBOX_CONFIG})
+
+        # Re-run CMake when BusyBox is built again
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            ${BUSYBOX_CONFIG})
+
+        file(STRINGS ${BUSYBOX_CONFIG} _job_control_line
+             REGEX "^CONFIG_ASH_JOB_CONTROL=y$")
+
+        if (_job_control_line)
+            set(SHELL_JOB_CONTROL ON)
+        endif()
+
+        unset(_job_control_line)
+    endif()
+endif()
+
+message(STATUS "SHELL_JOB_CONTROL: ${SHELL_JOB_CONTROL}")
+
 # Options for extra apps
 include(other/cmake/extra_apps.cmake)
 

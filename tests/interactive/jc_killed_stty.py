@@ -10,7 +10,8 @@
 # is taken first; on Tilck the call fails with EINTR, see
 # tty_wait_for_foreground(). For a signal that kills, that is the same: the job
 # does nothing after `fg`.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 run_in_shell(r"stty tostop &{ret}", [
     "stty tostop &",

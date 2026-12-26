@@ -7,7 +7,8 @@
 # Job control typed in the shell: the programs that do something about the stop,
 # and the ones that change the terminal. The jobs are scripts of the shell. They
 # don't use its command `read`: see failing/sh_read.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 def write_script(text, name="w"):
     cmd = f"echo '{text}' > {name}"

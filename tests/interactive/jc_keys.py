@@ -6,7 +6,8 @@
 
 # Job control typed in the shell: the keys that send a signal, to a job and at
 # the prompt. After each of them, the shell has to work as before.
-require_job_control()
+REQUIRES = ["job_control"]
+begin_job_control_test()
 
 cat = run_reader_in_shell(r"cat")
 type_and_wait(r"{ctrl-c}echo $?{ret}", cat + ["^C", "echo $?", "130"])
