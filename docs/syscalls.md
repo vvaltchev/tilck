@@ -23,7 +23,7 @@ considered as *not implemented yet*.
  sys_getpid                 | full
  sys_setuid16               | limited [3]
  sys_getuid16               | limited [3]
- sys_pause                  | minimal [2]
+ sys_pause                  | full
  sys_access                 | partial
  sys_brk                    | full
  sys_setgid16               | limited [3]
@@ -112,7 +112,7 @@ considered as *not implemented yet*.
  sys_rt_sigpending          | full
  sys_rt_sigreturn           | partial [14]
  sys_rt_sigaction           | partial [14]
- sys_rt_sigsuspend          | partial [14]
+ sys_rt_sigsuspend          | full
 
 
 Definitions:
@@ -138,8 +138,7 @@ Notes:
    setting and flags like O_APPEND, O_CLOEXEC, O_EXCL, O_TRUNC. All the
    "advanced" flags like O_ASYNC are not supported yet.
 
-2. Because custom signal handlers are not supported, pause() puts the process
-   to sleep until a signal actually kills it.
+2. [Limitation removed]
 
 3. Tilck does not support *by design* multiple users nor any form of
    authentication. Therefore, the following statement is always true:
@@ -167,21 +166,32 @@ Notes:
 
 13. The O_DIRECT mode is not supported.
 
-14. Tilck has a partial support for POSIX signals. SIG_IGN and SIG_DFL are
-    fully supported. Custom signal handlers are supported as well, but signal
-    handlers (even of different type) cannot interrupt each other. In other
-    words, nested custom signal handlers are not supported, yet. Also, even if
-    the modern sys_rt_sigaction() interface is implemented, SA_NOCLDSTOP is the
-    only one of its flags that is supported: SA_NODEFER, SA_ONSTACK,
-    SA_RESETHAND, SA_RESTART, SA_SIGINFO are not. The per-signal sa_mask is
-    also fixed: while a custom handler is running, all the other signals having
-    a custom handler are masked (terminating signals instead, can always we
-    delieved).
-    In addition, the order of delivery of all signals is unspecified and there
-    is no distinction between regular signals and real-time ones. Also, at the
-    moment, no syscall can be restarted if a signal interrupted it. The syscall
-    sys_rt_sigsuspend() works as expected if we're not calling it from a signal
-    handler otherwise, it returns -EPERM (not allowed according to POSIX).
+14. Tilck has a partial support for POSIX signals. SIG_IGN, SIG_DFL and the
+    custom signal handlers are fully supported, and so are the signal mask and
+    the pending signals. All the syscalls that change the mask can be called
+    from a signal handler too, sys_rt_sigsuspend() included, and a program can
+    leave a handler with longjmp(). What a pending signal does depends on its
+    action at the moment when the process takes it. When there are more of them,
+    SIGKILL comes first and then the one with the lowest number.
+
+    These are the limitations:
+
+     - While a custom handler is running, all the other signals are blocked,
+       except for SIGKILL and SIGSTOP: the sa_mask passed to sys_rt_sigaction()
+       is ignored, as if it was always full. Therefore, a handler can be
+       interrupted by another one only if it unblocks some signals by itself.
+       For the same reason, a fault in a handler kills the process, even if
+       there is a handler for that signal too.
+
+     - SA_NOCLDSTOP is the only flag of sys_rt_sigaction() that has any effect.
+       SA_NODEFER, SA_RESETHAND and SA_RESTART are accepted and ignored, while
+       with SA_NOCLDWAIT, SA_ONSTACK and SA_SIGINFO the syscall fails.
+
+     - No syscall is restarted after a signal has interrupted it: it returns
+       -EINTR.
+
+     - There is no distinction between regular signals and real-time ones: a
+       signal that is sent twice while it is blocked, is delivered once.
 
     NOTE: while the just-described limited support for POSIX reliable signals
     might seem too limited, it's worth noting that it already opened a
