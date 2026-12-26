@@ -34,6 +34,7 @@ typedef long (*syscall_raw_regs)(
 #define SYSFL_NO_TRACE                      0b00000001
 #define SYSFL_NO_PREEMPT                    0b00000010
 #define SYSFL_RAW_REGS                      0b00000100
+#define SYSFL_SIX_ARGS                      0b00001000
 
 struct syscall {
 
@@ -64,7 +65,8 @@ static long __unknown_syscall(void *u_regs)
 #define DECL_UNKNOWN_SYSCALL  DECL_SYS(__unknown_syscall, SYSFL_RAW_REGS)
 
 /*
- * The syscall numbers are ARCH-dependent
+ * The syscall numbers are ARCH-dependent. Each syscall that takes six arguments
+ * must have the flag SYSFL_SIX_ARGS: see get_sixth_arg().
  *
  * The numbers and the syscall names MUST BE in sync with the following file
  * in the Linux kernel:
@@ -267,7 +269,7 @@ static struct syscall syscalls[MAX_SYSCALLS] =
     [189] = DECL_UNKNOWN_SYSCALL,
     [190] = DECL_SYS(sys_vfork, SYSFL_RAW_REGS),
     [191] = DECL_SYS(sys_getrlimit, 0),
-    [192] = DECL_SYS(sys_mmap_pgoff, 0),
+    [192] = DECL_SYS(sys_mmap_pgoff, SYSFL_SIX_ARGS),
     [193] = DECL_SYS(sys_ia32_truncate64, 0),
     [194] = DECL_SYS(sys_ia32_ftruncate64, 0),
     [195] = DECL_SYS(sys_stat64, 0),
@@ -483,7 +485,7 @@ static struct syscall syscalls[MAX_SYSCALLS] =
     [410] = DECL_SYS(sys_timerfd_gettime, 0),
     [411] = DECL_SYS(sys_timerfd_settime, 0),
     [412] = DECL_SYS(sys_utimensat, 0),
-    [413] = DECL_SYS(sys_pselect6, 0),
+    [413] = DECL_SYS(sys_pselect6, SYSFL_SIX_ARGS),
     [414] = DECL_SYS(sys_ppoll, 0),
     [415] = DECL_UNKNOWN_SYSCALL,
     [416] = DECL_SYS(sys_io_pgetevents, 0),
@@ -555,6 +557,23 @@ do_syscall_int(syscall_type fptr, regs_t *r, bool raw_regs)
     }
 }
 
+/*
+ * The sixth argument is what the program had in ebp. With sysenter, that is not
+ * what the kernel finds there: to tell where its stack is, the program puts ESP
+ * in that register, after it has saved the old value on the stack. See the
+ * points 6 and 7 in sysenter_entry.
+ *
+ * Just the system calls with six arguments pay for this. It's fine to replace
+ * r->ebp: on the way out of sysenter, the program pops ebp from its stack.
+ */
+static int get_sixth_arg(regs_t *r)
+{
+    if (!(r->custom_flags & REGS_FL_SYSENTER))
+        return 0;
+
+    return copy_from_user(&r->ebp, TO_PTR(r->useresp), sizeof(r->ebp));
+}
+
 static void do_special_syscall(regs_t *r)
 {
     struct task *curr = get_curr_task();
@@ -564,6 +583,12 @@ static void do_special_syscall(regs_t *r)
     const bool preemptable = ~fl & SYSFL_NO_PREEMPT;
     const bool traceable = ~fl & SYSFL_NO_TRACE;
     const bool raw_regs = fl & SYSFL_RAW_REGS;
+
+    if ((fl & SYSFL_SIX_ARGS) && get_sixth_arg(r)) {
+        r->eax = (u32) -EFAULT;
+        process_signals(curr, sig_in_syscall, r);
+        return;
+    }
 
     if (preemptable)
         enable_preemption();

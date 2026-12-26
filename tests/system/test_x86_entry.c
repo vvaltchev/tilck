@@ -8,6 +8,8 @@
 #include <errno.h>
 #include <signal.h>
 #include <time.h>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
@@ -116,6 +118,80 @@ int cmd_sysenter_sig(int argc, char **argv)
     sigh_run("Registers", &sysenter_sig_regs, 0);
     sigh_run("Interrupted call", &sysenter_sig_suspend, 0);
     sigh_run("Child of fork()", &sysenter_sig_fork, 0);
+    return 0;
+}
+
+/* args: the number of the system call and its six arguments */
+static long x86_sysenter_call6(const long args[7])
+{
+    long rc;
+
+    asmVolatile("pushl %%ebp\n\t"
+                "movl 24(%%eax), %%ebp\n\t"
+                "movl (%%eax), %%eax\n\t"
+                X86_BEFORE_SYSENTER
+                X86_SYSENTER
+                "popl %%ebp\n\t"
+                : "=a" (rc)
+                : "a" (args), "b" (args[1]), "c" (args[2]), "d" (args[3]),
+                  "S" (args[4]), "D" (args[5])
+                : "memory", "cc");
+
+    return rc;
+}
+
+/* The program has nothing at the address where its stack should be */
+static void x86_sysenter_bad_stack(void)
+{
+    asmVolatile("movl $16, %%ebp\n\t"
+                "sysenter\n\t"
+                : /* no output */
+                : "a" (SYS_mmap2), "b" (0), "c" (PAGE_SIZE), "d" (PROT_READ),
+                  "S" (MAP_PRIVATE | MAP_ANONYMOUS), "D" (-1)
+                : "memory", "cc");
+}
+
+/*
+ * Test the sixth argument of a system call made with sysenter: it's in ebp, but
+ * that register is also the only way to tell where the stack is. So, it goes on
+ * the stack.
+ */
+int cmd_sysenter_6th(int argc, char **argv)
+{
+    static const char path[] = "/tmp/sysenter_6th";
+    static char page[PAGE_SIZE];
+    int fd, rc;
+
+    fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    for (int i = 0; i < 4; i++) {
+        memset(page, 'a' + i, sizeof(page));
+        rc = write(fd, page, sizeof(page));
+        DEVSHELL_CMD_ASSERT(rc == sizeof(page));
+    }
+
+    for (int i = 0; i < 4; i++) {
+
+        const long args[7] = {
+            SYS_mmap2, 0, PAGE_SIZE, PROT_READ, MAP_SHARED, fd, i,
+        };
+
+        const long res = x86_sysenter_call6(args);
+        const bool failed = (ulong)res >= -4095ul;
+        const char *const ptr = failed ? "?" : (const char *)res;
+
+        printf("mmap2() at the page %d: %#lx, '%c'\n", i, res, *ptr);
+        DEVSHELL_CMD_ASSERT(!failed);
+        DEVSHELL_CMD_ASSERT(ptr[0] == 'a' + i);
+        DEVSHELL_CMD_ASSERT(ptr[PAGE_SIZE - 1] == 'a' + i);
+        rc = munmap((void *)res, PAGE_SIZE);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+
+    close(fd);
+    unlink(path);
+    sigh_run("Bad stack", &x86_sysenter_bad_stack, -SIGSEGV);
     return 0;
 }
 
@@ -452,6 +528,12 @@ int cmd_x86_faults(int argc, char **argv)
 #else
 
 int cmd_sysenter_sig(int argc, char **argv)
+{
+    printf("No sysenter on this architecture: skip\n");
+    return 0;
+}
+
+int cmd_sysenter_6th(int argc, char **argv)
 {
     printf("No sysenter on this architecture: skip\n");
     return 0;
