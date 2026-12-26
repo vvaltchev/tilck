@@ -4,7 +4,7 @@ The plan for job control in Tilck, as on Linux. Started on 2026-12-24 at the
 owner's request, after a round on defects left several of its edges open
 (D-190 to D-193, D-195 to D-197 of `storage-stack-review.html`).
 
-**Status:** parts 1, 2 and 3 of 5 are done. Linux was measured for all the
+**Status:** parts 1 to 4 of 5 are done. Linux was measured for all the
 parts: the tables are in `job-control-linux-reference.md`. The measurements
 changed the plan in several places, and found that part 2 had to begin with
 how the kernel knows that a signal handler is running. "What was done" has
@@ -276,7 +276,7 @@ Two notes:
   On Tilck init never counts as a link. The shells that init starts lead a
   session of their own, so this takes a program that init runs directly.
 
-### 4. The terminal
+### 4. The terminal: done
 
 All in `kernel/tty/`.
 
@@ -320,6 +320,26 @@ All in `kernel/tty/`.
 - **The check on the foreground after a stop (D-197):** a reader that was
   stopped and continued while waiting for input checks again whether it is
   in the foreground.
+
+As built:
+
+- **Where the knowledge lives.** Two fields only, both older than this
+  work: the controlling terminal of each process, and the foreground group
+  of each terminal. Which session owns a terminal is not stored: it is the
+  session of the processes that have it, found by a walk of the tasks
+  (`kernel/tty/tty_session.c`). The invariant, asserted there: the
+  processes that have a terminal are all in one session, and its leader is
+  one of them.
+- **One helper for the three checks** (a read, a change, a write with
+  `TOSTOP`): `tty_wait_for_foreground()`.
+- **D-197 needed one new fact from the scheduler:** `was_stopped`, one byte
+  in the task, set where a task is stopped and not cleared by `SIGCONT`. A
+  reader clears it when it starts and, when it finds it set, checks the
+  foreground again before it takes any input. Without it, the line typed at
+  the prompt after `bg` went to the job.
+- `open()` takes a free terminal unless the file is opened only for writing
+  (measured), or with `O_NOCTTY`.
+- Not implemented: `TCFLSH`, `TCSBRK`, `TCXONC`.
 
 **New for the users of Tilck:** with a shell that has no job control, as
 today's, `cmd &` runs in the shell's own group, which is the foreground one.
@@ -416,8 +436,8 @@ unblocking every signal.
 3. Part 1. Done.
 4. Part 2, in its three steps; the architect reviews each before the next.
    Done.
-5. Parts 3, 4 and 5, one commit or more each, with their tests. Part 3 is
-   done.
+5. Parts 3, 4 and 5, one commit or more each, with their tests. Parts 3
+   and 4 are done.
 6. BusyBox rebuilt, the interactive tests, everything run.
 7. The documents: the rows closed, what is left.
 
@@ -500,6 +520,20 @@ a hot path or needs a new invariant stops for a decision.
   `orphan_zomb`: all four failed before. They pass on Linux too, in the
   sandbox. Every signal of the test file goes through one function that
   refuses a pid that is not a process.
+- **2026-12-25, part 4,** ten commits from `8215b7562` to `f97428fa1`:
+  Ctrl+Z and `NOFLSH`; D-192 with `TOSTOP`; the errors of `tcsetpgrp()`;
+  D-193 with `TIOCSCTTY`, the end of a session, `open()` and `TIOCGSID`;
+  D-196; D-197 (the last one applied by the architect, from the agent's
+  proposal).
+  - New tests: `tty_sigttou`, `tty_setpgrp`, `tty_steal`, `tty_leader`,
+    `tty_open`, `tty_gsid`, a unit test, and the interactive `tty_ctrl_z`.
+    They need a console or two serial ports, so none of them runs on
+    Linux; what they expect was measured there with pseudo terminals, in
+    the sandbox.
+  - `tty_sigttin` without its 500 ms wait failed in 5 runs of 5 before the
+    fix of D-197, and passes in 20 of 20 after.
+  - `init` gives each shell its terminal with `TIOCSCTTY` and the argument
+    1, as decided.
 - **2026-12-25, the sandbox: `424fc1036`.** A stress program for part 3,
   run directly on the development machine, killed the desktop session: it
   passed the -1 of a failed `fork()` to `kill()`. Since then a test program
@@ -573,6 +607,18 @@ by a run, unless it says "by reading". To become rows of
   (i386, default build): the timer interrupt nested 32 times, after two
   seconds in which the VM printed nothing. Not explained, and not tied to a
   commit: 25 runs of the test alone passed. Open.
+- **The function that tells how much kernel stack is left is wrong by 4 KB
+  on the stacks with a guard page** (`get_rem_stack()`): such a stack is
+  not aligned to its size. `printk()` relies on it, and refuses to print,
+  with a panic, when 2 to 4 KB are in use and 12 are free. The panic behind
+  `4c7720010` had the same message: its "about 2 KB left" was probably
+  this. Open.
+- **A stop that arrives while a process is exiting stays pending for
+  ever** (by reading): `waitpid()` with `WUNTRACED` can report a stop that
+  never happens. Open.
+- **Ctrl+C, Ctrl+\ and Ctrl+Z do not discard the rest of a line that was
+  read in part** (by reading; measured on Linux for Ctrl+C): the rest is in
+  the buffer of the file handle, not in the terminal's. Open.
 - **The timer of a wait that something else ended stays armed** (by
   reading, not tried): a wait with a timeout that a signal or its condition
   ends does not cancel its timer, except in `poll()` and `select()`. If the
