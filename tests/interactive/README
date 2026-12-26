@@ -8,3 +8,7 @@ Those source files are dynamically compiled (on-the-fly) and then executed
 by the `run_interactive_test` runner. That's not a detail: those files need to
 run using the same global context as the runner (because they need functions
 like send_string_to_vm(), vm_take_stable_screenshot() etc).
+
+The tests in `failing/` show defects that are known and not fixed yet. The
+runner does not list them, and runs one of them only when it's asked for by its
+name. When the defect is fixed, the test moves in this directory.

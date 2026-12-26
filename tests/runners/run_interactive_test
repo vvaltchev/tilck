@@ -21,6 +21,7 @@ from collections import deque
 RUNNERS_DIR = "@CMAKE_SOURCE_DIR@/tests/runners"
 INTERACTIVE_TESTS = "@CMAKE_SOURCE_DIR@/tests/interactive"
 INTERACTIVE_EXP = "@CMAKE_SOURCE_DIR@/tests/interactive/expected"
+INTERACTIVE_FAILING = "@CMAKE_SOURCE_DIR@/tests/interactive/failing"
 TILCK_IMAGE = "@IMG_FILE@"
 QEMU_BIN = "qemu-system-i386"
 TMP_DIR = "@CMAKE_BINARY_DIR@/tmp"
@@ -83,6 +84,7 @@ g_dumping_gcda_files = False
 g_timeout = None
 g_next_screenshot = 0
 g_tests = {}
+g_failing_tests = {}
 g_test_name = None
 g_keyboard_interrupt = False
 g_qemu_died = False
@@ -1003,30 +1005,36 @@ def check_pnm2text():
         msg_print(f"Exception:\n{exTrace}")
         sys.exit(Fail.invalid_build_config.value)
 
-def load_tests():
-
-    global g_tests
+def load_tests_from(path, tests):
 
     # In the order of the names, the same on every machine: the tests run one
     # after the other in the same VM, and that order can change their results.
-    for f in sorted(os.listdir(INTERACTIVE_TESTS)):
+    for f in sorted(os.listdir(path)):
 
         if not f.endswith(".py"):
             continue
 
         name = os.path.splitext(f)[0]
-        p = os.path.join(INTERACTIVE_TESTS, f)
+        p = os.path.join(path, f)
 
         with open(p, 'r') as fh:
             src = fh.read()
 
         e = compile(src, p, 'exec')
-        g_tests[name] = e
+        tests[name] = e
+
+def load_tests():
+    load_tests_from(INTERACTIVE_TESTS, g_tests)
+    load_tests_from(INTERACTIVE_FAILING, g_failing_tests)
 
 def compute_matching_tests_list():
 
     if not g_test_name or g_test_name == "runall":
         return g_tests
+
+    # A test that is known to fail runs only when it's asked for by its name
+    if g_test_name in g_failing_tests:
+        g_tests[g_test_name] = g_failing_tests[g_test_name]
 
     return list(filter(lambda x: x == g_test_name, g_tests))
 
