@@ -310,7 +310,7 @@ void set_page_rw(pdir_t *pdir, void *vaddrp, bool rw)
     const ulong vaddr = (ulong) vaddrp;
 
     pt = pdir_get_page_table(pdir, vaddr);
-    ASSERT(pt && (LIN_VA_TO_PA(pt) != 0));
+    ASSERT(pt != NULL);
 
     pt->entries[PTE_INDEX(0, vaddr)].wr = rw;
 
@@ -330,7 +330,7 @@ __unmap_page(pdir_t *pdir, void *vaddrp, bool free_pageframe, bool permissive)
 
     if (permissive) {
 
-        if (LIN_VA_TO_PA(pt) == 0)
+        if (!pt)
             return -EINVAL;
 
         if (!pt->entries[PTE_INDEX(0, vaddr)].present)
@@ -338,7 +338,7 @@ __unmap_page(pdir_t *pdir, void *vaddrp, bool free_pageframe, bool permissive)
 
     } else {
 
-        ASSERT(LIN_VA_TO_PA(pt) != 0);
+        ASSERT(pt != NULL);
         ASSERT(pt->entries[PTE_INDEX(0, vaddr)].present);
     }
 

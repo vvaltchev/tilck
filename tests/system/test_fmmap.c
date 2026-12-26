@@ -1233,3 +1233,48 @@ int cmd_fmmap22(int argc, char **argv)
 
     return 0;
 }
+
+#define FMMAP23_LEN     (12 * MB) /* more than one page table, on every arch */
+
+static void fmmap23_child(void *fd_ref)
+{
+    const int fd = *(int *)fd_ref;
+    char *map, *map2;
+    int rc;
+
+    map = mmap(NULL, FMMAP23_LEN, PROT_READ, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    map2 = mmap(NULL, FMMAP23_LEN, PROT_READ, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map2 != MAP_FAILED);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'a');
+
+    printf("- unmap one page in the middle\n");
+    rc = munmap(map + 8 * MB, PAGE_SIZE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("- unmap the last 2 MB\n");
+    rc = munmap(map + FMMAP23_LEN - 2 * MB, 2 * MB);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'a');
+
+    printf("- unmap a whole mapping that nobody has used\n");
+    rc = munmap(map2, FMMAP23_LEN);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("- exit with the rest of the other one\n");
+    _exit(0);
+}
+
+/*
+ * A mapping much longer than its file, unmapped in part and then at the exit:
+ * where nobody could read or write, there's no page and no page table either.
+ */
+int cmd_fmmap23(int argc, char **argv)
+{
+    int fd = fm_create(fm_file, "a", 1);
+    const int rc = test_sig(fmmap23_child, &fd, 0, 0, 0);
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fm_remove(fd, fm_file);
+    return 0;
+}
