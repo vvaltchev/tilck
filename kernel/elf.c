@@ -18,6 +18,8 @@
 #include <tilck/kernel/kernel_image.h>
 #include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/fs/flock.h>
+#include <tilck/kernel/user.h>
+#include <tilck/kernel/test/elf.h>
 
 #include <sys/mman.h>      // system header
 
@@ -166,6 +168,26 @@ static inline int check_segment_alignment(My_Elf_Phdr *phdr)
          */
         return -ENOEXEC;
     }
+
+    return 0;
+}
+
+/*
+ * Checks where a segment goes in memory. Its address and its size are chosen by
+ * the file, and the loader writes there through the kernel's own mapping, where
+ * nothing would stop it: all the segment must be in the user space.
+ */
+STATIC int
+check_segment_memory(My_Elf_Phdr *phdr)
+{
+    if (!phdr->p_memsz)
+        return 0; /* nothing to load, wherever it is */
+
+    if (user_out_of_range(TO_PTR(phdr->p_vaddr), phdr->p_memsz))
+        return -ENOEXEC;
+
+    if (phdr->p_vaddr < PAGE_SIZE)
+        return -ENOEXEC; /* NULL is not a user address, nor is its page */
 
     return 0;
 }
@@ -475,6 +497,11 @@ load_elf_program(const char *filepath,
             continue;
 
         rc = check_segment_alignment(phdr);
+
+        if (rc < 0)
+            goto out;
+
+        rc = check_segment_memory(phdr);
 
         if (rc < 0)
             goto out;

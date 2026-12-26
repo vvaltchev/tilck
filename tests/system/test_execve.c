@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/config_mm.h>
 #include <tilck_gen_headers/modules_config.h>
 
 #include <stdio.h>
@@ -7,6 +8,7 @@
 #include <stdbool.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <link.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -418,4 +420,187 @@ int cmd_execve3(int argc, char **argv)
     rc = rmdir(EX_DIR);
     DEVSHELL_CMD_ASSERT(rc == 0);
     return failures != 0;
+}
+
+/*
+ * A program made here, for the tests that break its ELF headers: two segments,
+ * its code and its data, a page each. The code does just exit(42).
+ */
+
+#define SMALL_ELF_PATH     "/tmp/small_elf"
+#define SMALL_ELF_CODE_VA      0x10000000ul
+#define SMALL_ELF_DATA_VA      0x10002000ul
+#define SMALL_ELF_EXIT_CODE              42
+
+struct small_elf {
+
+    union {
+
+        struct {
+            ElfW(Ehdr) eh;
+            ElfW(Phdr) code_ph;
+            ElfW(Phdr) data_ph;
+        };
+
+        char headers[4096];
+    };
+
+    unsigned char code[4096];
+    unsigned char data[4096];
+};
+
+static struct small_elf small_elf;
+
+static const unsigned char small_elf_code[] =
+{
+#if defined(__i386__)
+    0xb8, 0x01, 0x00, 0x00, 0x00,         /* mov eax, 1  */
+    0xbb, 0x2a, 0x00, 0x00, 0x00,         /* mov ebx, 42 */
+    0xcd, 0x80,                           /* int 0x80    */
+#elif defined(__x86_64__)
+    0xb8, 0x3c, 0x00, 0x00, 0x00,         /* mov eax, 60 */
+    0xbf, 0x2a, 0x00, 0x00, 0x00,         /* mov edi, 42 */
+    0x0f, 0x05,                           /* syscall     */
+#elif defined(__riscv)
+    0x93, 0x08, 0xd0, 0x05,               /* li a7, 93   */
+    0x13, 0x05, 0xa0, 0x02,               /* li a0, 42   */
+    0x73, 0x00, 0x00, 0x00,               /* ecall       */
+#else
+    #error Architecture not supported.
+#endif
+};
+
+/* Makes in `small_elf` a program with nothing wrong */
+static void
+small_elf_reset(void)
+{
+    struct small_elf *const e = &small_elf;
+    int fd, rc;
+
+    memset(e, 0, sizeof(*e));
+    memcpy(e->code, small_elf_code, sizeof(small_elf_code));
+    memset(e->data, 'D', sizeof(e->data));
+
+    /* What tells the architecture of the program is taken from a real one */
+    fd = open(get_devshell_path(), O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = read(fd, &e->eh, sizeof(e->eh));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(e->eh));
+    close(fd);
+
+    e->eh.e_entry = SMALL_ELF_CODE_VA;
+    e->eh.e_phoff = offsetof(struct small_elf, code_ph);
+    e->eh.e_phnum = 2;
+    e->eh.e_shoff = 0;
+    e->eh.e_shnum = 0;
+    e->eh.e_shstrndx = 0;
+
+    e->code_ph = (ElfW(Phdr)) {
+        .p_type = PT_LOAD,
+        .p_flags = PF_R | PF_X,
+        .p_offset = offsetof(struct small_elf, code),
+        .p_vaddr = SMALL_ELF_CODE_VA,
+        .p_filesz = sizeof(e->code),
+        .p_memsz = sizeof(e->code),
+        .p_align = 4096,
+    };
+
+    e->data_ph = (ElfW(Phdr)) {
+        .p_type = PT_LOAD,
+        .p_flags = PF_R | PF_W,
+        .p_offset = offsetof(struct small_elf, data),
+        .p_vaddr = SMALL_ELF_DATA_VA,
+        .p_filesz = sizeof(e->data),
+        .p_memsz = sizeof(e->data),
+        .p_align = 4096,
+    };
+}
+
+/* Runs the program at SMALL_ELF_PATH: its exit code, or -errno of execve() */
+static int
+small_elf_exec(void)
+{
+    char *argv[] = { SMALL_ELF_PATH, NULL };
+    int rc, wstatus;
+    const int pid = execve1_run(SMALL_ELF_PATH, argv, 0);
+
+    if (pid < 0)
+        return pid;
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+    return WEXITSTATUS(wstatus);
+}
+
+/* Writes `small_elf` in a file, runs it as small_elf_exec() and removes it */
+static int
+small_elf_run(void)
+{
+    int fd, rc, res;
+
+    fd = open(SMALL_ELF_PATH, O_CREAT | O_EXCL | O_WRONLY, 0755);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = write(fd, &small_elf, sizeof(small_elf));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(small_elf));
+    close(fd);
+
+    res = small_elf_exec();
+    rc = unlink(SMALL_ELF_PATH);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return res;
+}
+
+/*
+ * A program with a segment that is not, all of it, in the user space. Nothing
+ * of the program can be loaded: the bytes of the segment would go there.
+ */
+int cmd_elf_bad_addr(int argc, char **argv)
+{
+    static const struct {
+        const char *where;
+        ulong vaddr;
+        ulong memsz;
+    } cases[] = {
+        { "in the memory of the kernel",    BASE_VA + 16 * MB,    4096     },
+        { "in the vdso page of the kernel", USER_VDSO_VADDR,      4096     },
+        { "in the last page of all",        -4096ul,              4096     },
+        { "from the user space to its end", BASE_VA - 4096,       8192     },
+        { "all around the address space",   SMALL_ELF_DATA_VA,    -4096ul  },
+        { "in the page of NULL",            0,                    4096     },
+    };
+
+    int rc, failures = 0;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    small_elf_reset();
+    rc = small_elf_run();
+    printf("A good program: %d, expected: %d\n", rc, SMALL_ELF_EXIT_CODE);
+    DEVSHELL_CMD_ASSERT(rc == SMALL_ELF_EXIT_CODE);
+
+    for (int i = 0; i < 2 * ARRAY_SIZE(cases); i++) {
+
+        const int n = i / 2;
+        const bool writable = !(i % 2);
+
+        printf("A %s segment %s: %#lx bytes at %#lx\n",
+               writable ? "writable" : "read-only",
+               cases[n].where, cases[n].memsz, cases[n].vaddr);
+
+        small_elf_reset();
+        small_elf.data_ph.p_flags = writable ? PF_R | PF_W : PF_R;
+        small_elf.data_ph.p_vaddr = cases[n].vaddr;
+        small_elf.data_ph.p_memsz = cases[n].memsz;
+
+        rc = small_elf_run();
+        printf("    %d, expected: %d\n", rc, -ENOEXEC);
+        failures += rc != -ENOEXEC;
+    }
+
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
 }
