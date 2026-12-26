@@ -427,8 +427,16 @@ long sys_fstatat64(int dfd, const char *filename,
     if (dfd == AT_FDCWD && flag == 0)
         return sys_stat64(filename, statbuf);
 
-    if (flag == AT_EMPTY_PATH && filename[0] == 0)
-        return sys_fstat64(dfd, statbuf);
+    if (flag == AT_EMPTY_PATH) {
+
+        char first = 0; /* as on Linux, NULL is the same as an empty path */
+
+        if (filename && copy_from_user(&first, filename, sizeof(first)))
+            return -EFAULT;
+
+        if (!first)
+            return sys_fstat64(dfd, statbuf);
+    }
 
     return -ENOSYS;
 }

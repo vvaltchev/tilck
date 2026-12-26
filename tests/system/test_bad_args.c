@@ -6,6 +6,9 @@
 #include <limits.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 
 #include <tilck/common/dp_abi.h>
@@ -133,5 +136,68 @@ int cmd_bad_mtrr_num(int argc, char **argv)
         DEVSHELL_CMD_ASSERT(rc == expected);
     }
 
+    return 0;
+}
+
+/* Test fstatat() with AT_EMPTY_PATH, where the path can be any pointer */
+int cmd_bad_fstatat(int argc, char **argv)
+{
+#if defined(__i386__)
+    const int sys_n = SYS_fstatat64;
+#else
+    const int sys_n = SYS_newfstatat;
+#endif
+
+    char *const pages = mmap(NULL,
+                             2 * PAGE_SIZE,
+                             PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS,
+                             -1, 0);
+
+    const int fd = open(get_devshell_path(), O_RDONLY);
+    const int bad_fd = 77;
+    struct stat st;
+
+    const struct {
+        const char *what;
+        int fd;
+        const char *path;
+        int expected;           /* as measured on Linux */
+    } cases[] = {
+        { "empty path",            fd,     "",                    0 },
+        { "empty path, page end",  fd,     pages + PAGE_SIZE - 1, 0 },
+        { "no path",               fd,     NULL,                  0 },
+        { "unmapped address",      fd,     pages + PAGE_SIZE,     EFAULT },
+        { "address 16",            fd,     (void *)16,            EFAULT },
+        { "address of the kernel", fd,     (void *)BASE_VA,       EFAULT },
+        { "bad fd, empty path",    bad_fd, "",                    EBADF },
+        { "bad fd, bad address",   bad_fd, pages + PAGE_SIZE,     EFAULT },
+    };
+
+    DEVSHELL_CMD_ASSERT(pages != MAP_FAILED);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    DEVSHELL_CMD_ASSERT(munmap(pages + PAGE_SIZE, PAGE_SIZE) == 0);
+    pages[PAGE_SIZE - 1] = 0;
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        const int cfd = cases[i].fd;
+        const char *const path = cases[i].path;
+        long rc;
+
+        bzero(&st, sizeof(st));
+        errno = 0;
+        rc = syscall(sys_n, cfd, path, &st, AT_EMPTY_PATH);
+
+        printf("%s: rc: %ld, errno: %d, expected: %d, mode: %o\n",
+               cases[i].what, rc, errno, cases[i].expected, st.st_mode);
+
+        DEVSHELL_CMD_ASSERT(errno == cases[i].expected);
+        DEVSHELL_CMD_ASSERT(rc == (cases[i].expected ? -1 : 0));
+        DEVSHELL_CMD_ASSERT(rc || S_ISREG(st.st_mode));
+    }
+
+    close(fd);
+    munmap(pages, PAGE_SIZE);
     return 0;
 }
