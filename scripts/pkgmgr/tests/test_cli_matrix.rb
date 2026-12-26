@@ -711,6 +711,7 @@ class TestCliMatrix < Minitest::Test
     "context"           => ["-j"],
     "installable"       => ["--list-installable"],
     "check for updates" => ["--check-for-updates"],
+    "inputs"            => ["--list-inputs"],
     "layout"            => ["--print-layout"],
   }.freeze
 

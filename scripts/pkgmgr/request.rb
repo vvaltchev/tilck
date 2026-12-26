@@ -12,7 +12,7 @@
 #   mode     :install | :uninstall | :configure | :mark_manual |
 #            :mark_auto | :upgrade | :rebuild | :autoremove | :clean |
 #            :default (no mode: the Tilck stack and the upgrades) |
-#            :list | :check_updates | :installable | :layout |
+#            :list | :check_updates | :installable | :inputs | :layout |
 #            :context | :other (a mode the planner has no say in:
 #            --deps, -L, the help)
 #   targets  [[name, ver], ...] as typed: a name may be a short one

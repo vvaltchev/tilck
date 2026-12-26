@@ -112,10 +112,12 @@ module Main
   # dep_list, so the latter is pulled in automatically by the dep
   # resolver.
   def read_gcc_ver_defaults
-    conf = MAIN_DIR / "other" / "gcc_tc_conf"
+    ver = ->(name, which) {
+      Ver(File.read(ConfTables.at("gcc_tc_conf", name, which)))
+    }
     for name, arch in ALL_ARCHS do
-      arch.min_gcc_ver = Ver(File.read(conf / name / "min_ver"))
-      arch.default_gcc_ver = Ver(File.read(conf / name / "default_ver"))
+      arch.min_gcc_ver = ver.(name, "min_ver")
+      arch.default_gcc_ver = ver.(name, "default_ver")
       arch.gcc_ver = arch.default_gcc_ver
     end
   end
@@ -455,6 +457,7 @@ module Main
       run_tilck_tests: false,
       check_for_updates: false,
       clean: false,
+      list_inputs: false,
       print_layout: false,
       upgrade: false,
       rebuild: false,
@@ -484,6 +487,7 @@ module Main
     :check_for_updates,
     :clean,
     :list_stacks,
+    :list_inputs,
     :print_layout,
     :upgrade,
     :rebuild,
@@ -742,6 +746,14 @@ module Main
       'upgrades are needed. Lightweight: meant to be called directly',
       'by CMake without the bash wrapper. [MODE]'
     ) { @opts[:check_for_updates] = true }
+
+    p.on(
+      '--list-inputs',
+      'Print the files and directories of the repository that decide',
+      'what --check-for-updates answers, one per line: the answer does',
+      'not change until one of them does. Meant for CMake, which runs',
+      'again when that happens. Takes -a and -b as the check does. [MODE]'
+    ) { @opts[:list_inputs] = true }
 
     p.on(
       '--clean',
@@ -1006,6 +1018,7 @@ module Main
       elsif o[:list]              then [:list, []]
       elsif o[:check_for_updates] then [:check_updates, []]
       elsif o[:list_installable]  then [:installable, []]
+      elsif o[:list_inputs]       then [:inputs, []]
       elsif o[:print_layout]      then [:layout, []]
       elsif o[:just_context]      then [:context, []]
       elsif o[:help] || o[:self_test] || o[:list_stacks] || !o[:deps].blank?
@@ -1200,6 +1213,13 @@ module Main
       out.notes.each { |l| puts l }
       out.message&.each_line { |l| error l.chomp }
       return out.rc
+    end
+
+    if req.mode == :inputs
+      out = Planner.step(pkgmgr, pkgmgr.world, req, scope)
+      return run_outcome(out, req, scope) if out.message
+      puts pkgmgr.check_inputs(Planner.targets_of(req, scope))
+      return 0
     end
 
     pkgmgr.refresh()

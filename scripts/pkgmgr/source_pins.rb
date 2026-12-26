@@ -34,7 +34,7 @@ require_relative 'table'
 
 module SourcePins
 
-  FILE = MAIN_DIR / "other" / "pkg_hashes"
+  FILE = ConfTables.at("pkg_hashes")
 
   # The one shape of each kind's value.
   KINDS = {

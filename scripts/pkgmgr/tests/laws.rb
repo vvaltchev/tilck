@@ -134,7 +134,7 @@ module Laws
   # The modes that answer a question, as main.rb spells them.
   QUESTIONS = %w[-h --help -l --list -L --list-stacks -D --deps
                  -j --just-context --list-installable --check-for-updates
-                 --print-layout].freeze
+                 --list-inputs --print-layout].freeze
 
   # A command line that writes nothing: a question, or -d with a mode
   # that would.

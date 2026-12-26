@@ -170,6 +170,25 @@ class PackageManager
     return get_stale_installs(scope: scope).map(&:first).uniq
   end
 
+  # THE FILES OF THE REPOSITORY that decide what --check-for-updates says
+  # of `targets`: when none of them has changed, the answer has not. The
+  # package manager's own sources, whichever they are, since a recipe is
+  # code and any of it can be in a digest; the tables it works by; and
+  # what each install it looks at is compared with. For who keeps the
+  # answer, and has to know when to ask again: CMake.
+  #
+  # Not in it is what the repository has no file for: what is installed,
+  # and the libraries of the host.
+  def check_inputs(targets)
+    compared = targets.flat_map { |t|
+      world.claimed.select { |i| Planner.of_target?(i, t) }.flat_map { |i|
+        i.pkg.at(i.pkg.scope_at(i, t)).compared_paths(i.ver)
+      }
+    }
+    return (Pathname.glob(RUBY_SOURCE_DIR / "*.rb") + ConfTables.files +
+            compared).uniq.sort
+  end
+
   # Remove exactly what a forced reinstall is about to recreate.
   #
   # -f means "uninstall, then install", so the two halves have to
@@ -1457,7 +1476,7 @@ class PackageManager
   def read_config_versions(fname, prefix)
 
     result = {}
-    data = File.read(MAIN_DIR / "other" / fname)
+    data = File.read(ConfTables.at(fname))
 
     for line in data.split("\n")
       next if line.blank? || line.start_with?("#")

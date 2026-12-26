@@ -941,7 +941,7 @@ module Planner
     when :check_updates
       rc, lines = check_updates(registry, world, targets_of(req, scope))
       Outcome.new(rc: rc, world: world, acts: [], notes: lines, message: nil)
-    when :list, :installable, :layout, :context, :other
+    when :list, :installable, :inputs, :layout, :context, :other
       Outcome.ok(world)
     else
       raise ArgumentError, "unknown mode #{req.mode.inspect}"

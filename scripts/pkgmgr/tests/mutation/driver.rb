@@ -51,7 +51,7 @@ module Mutation
     "gtest.rb" => %w[build_steps],
     "package.rb" => %w[
       host_compiler_gnu17 build_tokens host_cc record_of
-      build_files patch_files patch_dirs repository_files
+      build_files patch_files patch_dirs repository_files compared_paths
       rebuild_from_config
       coords target_board board_bsp board_supported? arch_supported?
       host_supported? own_host_supported? supported? target? noarch?
@@ -69,7 +69,7 @@ module Mutation
       resolve_install_plan install resolved_versions_for
       host_world_names compute_host_world_names host_world_roots
       get_stale_packages get_stale_installs get_upgradable_packages
-      built_against deps_of_install with_resolved_versions replace
+      check_inputs built_against deps_of_install with_resolved_versions replace
       needs_of_install coords_of_install_for
       install_graph held_by held_in_stack refresh
       installs_changed!

@@ -382,13 +382,6 @@ endmacro()
 tilck_read_pkg_versions(${CMAKE_SOURCE_DIR}/other/pkg_versions)
 tilck_read_pkg_versions(${CMAKE_SOURCE_DIR}/other/host_pkg_versions)
 
-# What every source must be (other/pkg_hashes): read by the package
-# manager, not here, but a re-pinned source makes an install stale
-# exactly as a bumped version does, so the staleness check below has
-# to run again when it changes.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/other/pkg_hashes)
-
 unset(EQUAL_POS)
 unset(KEY)
 unset(LINE)
@@ -508,6 +501,31 @@ endif()
 unset(_upgrade_rc)
 unset(_upgrade_out)
 unset(_upgrade_env)
+
+# The answer above is good until something it was read from changes: a
+# recipe, a patch, a config that a recipe copies in, a pin. `make` then has
+# to run CMake again, or it goes on building against installs that the next
+# configure refuses. What those files are is the package manager's to know,
+# so it is asked: a list written here would lack the next one.
+execute_process(
+    COMMAND
+        ${CMAKE_COMMAND} -E env ${PKGMGR_ENV}
+            ${PKGMGR_RUBY} ${PKGMGR_MAIN} -q --list-inputs
+    RESULT_VARIABLE _inputs_rc
+    OUTPUT_VARIABLE _inputs_out
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+
+if (NOT _inputs_rc EQUAL 0)
+    message(FATAL_ERROR
+        "Failed to read what the toolchain check depends on: ${_inputs_out}")
+endif()
+
+string(REPLACE "\n" ";" _inputs "${_inputs_out}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_inputs})
+unset(_inputs_rc)
+unset(_inputs_out)
+unset(_inputs)
 
 # Reset the default flags
 set(CMAKE_C_FLAGS "")

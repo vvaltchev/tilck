@@ -327,7 +327,7 @@ module Exhaustive
   ABOUT = ["", "-a riscv64", "-b licheerv-nano", "-a riscv64 -b licheerv-nano",
            "-b ALL", "-a riscv64 -b ALL", "-a ALL", "-a ALL -b pc"].freeze
 
-  QUERIES = ["-l", "--list-installable", "--print-layout",
+  QUERIES = ["-l", "--list-installable", "--list-inputs", "--print-layout",
              *ABOUT.map { |t| "--check-for-updates #{t}".strip }].freeze
 
   def argv_lines(pkgs)

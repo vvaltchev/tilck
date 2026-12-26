@@ -1131,7 +1131,7 @@ module Model
     when :default   then default_install(registry, world, req, sc)
     when :check_updates
       observe_check_updates(registry, world, targets(inv, req))
-    when :list, :installable, :layout, :context
+    when :list, :installable, :inputs, :layout, :context
       Outcome.new(0, world, "")
     else raise "unknown mode #{req.mode}"
     end
@@ -1190,7 +1190,8 @@ module Model
   #   -s X[:V] (repeatable)  -u X[:V]  -S ARCH  -U ARCH  -f  -d
   #   -a ARCH|ALL  -b BOARD|ALL  -c VER  -H STACK  --upgrade  --clean
   #   -C X[:V]
-  #   -l  --check-for-updates  --list-installable  --print-layout
+  #   -l  --check-for-updates  --list-installable  --list-inputs
+  #   --print-layout
   #   (nothing)  -> the default install
   def parse(argv)
 
@@ -1241,6 +1242,7 @@ module Model
       when "-l"                  then mode = :list
       when "--check-for-updates" then mode = :check_updates
       when "--list-installable"  then mode = :installable
+      when "--list-inputs"       then mode = :inputs
       when "--print-layout"      then mode = :layout
       when "-j"                  then mode = :context
       when "--with-host-packages" then host_packages = true

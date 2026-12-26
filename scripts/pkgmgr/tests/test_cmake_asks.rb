@@ -2,12 +2,13 @@
 #
 # WHAT CMAKE ASKS THE PACKAGE MANAGER, AND ABOUT WHAT.
 #
-# CMake asks two questions at every configure: is what is installed up
-# to date (--check-for-updates), and where is it (--print-layout). Both
-# are about one target, and the package manager takes the target from
-# the environment, which in a configure is not where it is: with
-# -DARCH=riscv64 the first question was asked about i386, and a stale
-# u-boot was used without a word. So both pass PKGMGR_ENV, all of it.
+# CMake asks three questions at every configure: is what is installed up
+# to date (--check-for-updates), what decides that (--list-inputs), and
+# where is it (--print-layout). All are about one target, and the package
+# manager takes the target from the environment, which in a configure is
+# not where it is: with -DARCH=riscv64 the first question was asked about
+# i386, and a stale u-boot was used without a word. So all pass
+# PKGMGR_ENV, and all of it.
 #
 
 require_relative 'test_helper'
@@ -31,16 +32,162 @@ class TestCMakeAsks < Minitest::Test
                  .flatten.map { |c| c.split.join(" ") }
     how = "${CMAKE_COMMAND} -E env ${PKGMGR_ENV} ${PKGMGR_RUBY} " \
           "${PKGMGR_MAIN} -q "
-    assert_equal [how + "--check-for-updates", how + "--print-layout"], asked
+    assert_equal [how + "--check-for-updates", how + "--list-inputs",
+                  how + "--print-layout"], asked
 
     # ...and there is no other way it is run.
     assert_equal asked.length, cmake.scan(/COMMAND[^)]*PKGMGR_MAIN/).length
+  end
+
+  # CMake runs again when what the check was read from changes, and names
+  # none of it: only the files that it reads itself.
+  def test_cmake_keeps_no_list_of_what_the_check_reads
+    named = cmake.scan(/CMAKE_CONFIGURE_DEPENDS\s+([^)]*)\)/).flatten
+                 .flat_map(&:split)
+    assert_includes named, "${_inputs}"
+    ours = named.grep(/scripts|other/)
+    assert_equal ["${CMAKE_SOURCE_DIR}/other/toolchain_conf"], ours
   end
 
   def test_the_environment_is_the_whole_target
     env = cmake[/set\(PKGMGR_ENV\s+([^)]*)\)/, 1].split
     assert_equal ASKED_ABOUT, env.map { |v| v.split("=").first }
     assert env.all? { |v| v.match?(/\A\w+=\$\{\w+\}\z/) }, env.inspect
+  end
+end
+
+# What --list-inputs says: every file and directory of the repository a
+# change of which can make an install of the target stale, and none that
+# cannot. CMake runs again when one changes.
+class TestWhatTheCheckReads < Minitest::Test
+
+  include TestHelper
+
+  RV = ALL_ARCHS["riscv64"]
+
+  def setup = reset_pkgmgr!
+
+  # The real answer for an install of each of `names` at `arch`, as paths
+  # under the repository.
+  def inputs_of(names, arch, board: arch.default_board, flags: [])
+    with_fake_tc do
+      with_real_registry do
+        with_context(ARCH: arch, BOARD: board) do
+          for n in names do
+            fake_install(pkgmgr.get(n))
+          end
+          rc, out = run_cli("--list-inputs", *flags, "-q")
+          assert_equal 0, rc
+          lines = out.lines(chomp: true)
+          assert_equal lines.uniq.sort, lines
+          assert lines.all? { |f| File.exist?(f) }, "CMake would never stop"
+          return lines.map { |f| f.delete_prefix("#{MAIN_DIR}/") }
+        end
+      end
+    end
+  end
+
+  # With nothing installed: the package manager itself, and its tables.
+  def test_the_recipes_and_the_tables_are_always_among_them
+    got = inputs_of([], ALL_ARCHS["i386"])
+    sources, rest = got.partition { |f| f.start_with?("scripts/pkgmgr/") }
+    assert_equal Dir.glob("scripts/pkgmgr/*.rb", base: MAIN_DIR.to_s).sort,
+                 sources
+    conf = ALL_ARCHS.keys.product(%w[default_ver min_ver]).map { |a, w|
+      "other/gcc_tc_conf/#{a}/#{w}"
+    }
+    assert_equal (conf + %w[other/host_pkg_versions other/pkg_hashes
+                            other/pkg_versions other/toolchain_conf]).sort,
+                 rest
+  end
+
+  # A table read around ConfTables would be missing from the answer, and
+  # nobody would see it. What else is named under other/ is a config: a
+  # step copies it, so it is a file of the recipe.
+  def test_every_table_is_read_through_its_owner
+    named = Dir.glob("#{RUBY_SOURCE_DIR}/*.rb").sort.flat_map { |f|
+      File.readlines(f, chomp: true).grep(/MAIN_DIR.*["\/]other\b/).map { |l|
+        "#{File.basename(f)}: #{l.strip}"
+      }
+    }
+    assert_equal [
+      'busybox.rb: CONFIG_FILE = MAIN_DIR / "other" / "busybox.config"',
+      'early_logic.rb: path = MAIN_DIR.join("other", *parts)',
+      'early_logic.rb: return MAIN_DIR / "other" / "bsp" / ARCH.name / BOARD',
+      'package.rb: return MAIN_DIR / "other" / "bsp" / a.name / ' \
+        'target_board(a)',
+    ], named
+  end
+
+  # tcc has a patch per arch, busybox a config, zlib neither: each adds
+  # its own, for the target asked about.
+  def test_an_install_adds_what_it_is_compared_with
+    tcc = "scripts/patches/target_tcc"
+    ver = "#{tcc}/#{REAL_PACKAGES.find { |p| p.name == "tcc" }.default_ver}"
+    none = inputs_of([], RV)
+    more = ->(names, arch, **kw) { inputs_of(names, arch, **kw) - none }
+
+    assert_equal ["scripts/patches"], more.(%w[zlib], RV)
+    assert_equal ["other/busybox.config", "scripts/patches"],
+                 more.(%w[busybox], RV)
+    for arch in ["i386", "riscv64"] do
+      patches = Dir.glob("#{ver}/{*,#{arch}/*}.diff", base: MAIN_DIR.to_s)
+      assert_equal 2, patches.length
+      assert_equal ["scripts/patches", tcc, ver, "#{ver}/#{arch}",
+                    *patches].sort, more.(%w[tcc], ALL_ARCHS[arch])
+    end
+
+    assert_includes more.(%w[uboot], RV),
+                    "other/bsp/riscv64/qemu-virt/u-boot.config"
+
+    # Asked about another target, tcc's of this one adds nothing.
+    assert_empty more.(%w[tcc], RV, flags: %w[-a i386])
+    assert_equal more.(%w[tcc], RV), more.(%w[tcc], RV, flags: %w[-a ALL])
+  end
+
+  # A patch that was not there is in no list made before it: the time of a
+  # directory that was listed says so.
+  def test_a_patch_that_appears_is_seen
+    with_fake_tc do
+      pkg = FakePackage.new("t")
+      pkgmgr.register(pkg)
+      with_fake_patches(pkg) do |dir|
+        fake_install(pkg)
+        seen = -> {
+          pkgmgr.check_inputs([scope]).to_h { |f| [f, File.mtime(f)] }
+        }
+        # Made long ago, so that a change now is another time.
+        settle = -> {
+          Dir.glob("#{pkg.patch_root}{,/**/*}").each { |f|
+            File.utime(0, 0, f)
+          }
+          seen.call
+        }
+        for path in ["a.diff", "i386/b.diff", "i386/c.diff"] do
+          before = settle.call
+          FileUtils.mkdir_p((dir / path).dirname)
+          File.write(dir / path, "x")
+          refute_equal before, seen.call.slice(*before.keys), path
+        end
+        before = settle.call
+        root = pkg.patch_root
+        assert_equal [root, dir.parent, dir, dir / "a.diff", dir / "i386",
+                      dir / "i386" / "b.diff", dir / "i386" / "c.diff"],
+                     before.keys.select { |f| f.to_s.start_with?(root.to_s) }
+        FileUtils.mkdir_p(dir / "riscv64")
+        File.utime(0, 0, dir)
+        File.write(dir / "riscv64" / "d.diff", "x")
+        assert_equal before, seen.call, "another arch's is nothing to it"
+      end
+    end
+  end
+
+  def test_a_board_of_another_arch_is_refused
+    with_fake_tc do
+      rc, out = run_cli("--list-inputs", "-b", "licheerv-nano", "-q")
+      assert_equal [1, "ERROR: Unknown board licheerv-nano for i386\n"],
+                   [rc, out]
+    end
   end
 end
 

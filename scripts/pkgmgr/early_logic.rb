@@ -12,19 +12,38 @@ KB = 1024
 MB = 1024 * KB
 
 # Basic constants specific to this project.
-# Read from other/toolchain_conf, which the bash bootstrap sources,
-# so that the two halves cannot disagree about where the toolchain is.
-DEFAULT_TC_NAME = File.read(
-  File.join(File.dirname(File.dirname(__dir__)), "other", "toolchain_conf")
-).lines.grep(/\ATOOLCHAIN_DIR_NAME=/).first.to_s.split("=", 2).last.to_s.strip
-
-if DEFAULT_TC_NAME.empty?
-  raise "TOOLCHAIN_DIR_NAME missing from other/toolchain_conf"
-end
 OS = Etc.uname.fetch(:sysname)
 RUBY_SOURCE_DIR = Pathname.new(File.realpath(__dir__))
 MAIN_DIR = Pathname.new(RUBY_SOURCE_DIR.parent.parent)
 GITHUB = "https://github.com"
+
+# THE TABLES the package manager works by, under other/: the versions,
+# the pins, the name of the toolchain's directory. Whoever reads one
+# names it through here, and so it is among the files that decide what
+# the package manager answers, with no list for anybody to keep
+# (PackageManager#check_inputs).
+module ConfTables
+
+  @named = []
+
+  def self.at(*parts)
+    path = MAIN_DIR.join("other", *parts)
+    @named |= [path]
+    return path
+  end
+
+  # Those named so far.
+  def self.files = @named.select(&:file?)
+end
+
+# Read from other/toolchain_conf, which the bash bootstrap sources,
+# so that the two halves cannot disagree about where the toolchain is.
+DEFAULT_TC_NAME = File.read(ConfTables.at("toolchain_conf"))
+  .lines.grep(/\ATOOLCHAIN_DIR_NAME=/).first.to_s.split("=", 2).last.to_s.strip
+
+if DEFAULT_TC_NAME.empty?
+  raise "TOOLCHAIN_DIR_NAME missing from other/toolchain_conf"
+end
 
 # Generic utils
 def getenv(name, default)

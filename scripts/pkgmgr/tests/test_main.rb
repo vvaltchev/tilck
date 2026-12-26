@@ -206,6 +206,7 @@ class TestRequestOf < Minitest::Test
     assert_equal :list, request("-l").mode
     assert_equal :check_updates, request("--check-for-updates").mode
     assert_equal :installable, request("--list-installable").mode
+    assert_equal :inputs, request("--list-inputs").mode
     assert_equal :layout, request("--print-layout").mode
     assert_equal :context, request("-j").mode
     assert_equal :other, request("--deps", "foo").mode

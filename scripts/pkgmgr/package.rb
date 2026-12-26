@@ -1157,6 +1157,15 @@ class Package
     return arch ? [base, base / arch.name] : [base]
   end
 
+  # Where in the repository a change makes an install of `ver` stale,
+  # beside its recipe: the files it is built from, and the directories a
+  # patch of it can appear in, from the one of all the patches down. The
+  # time of a directory is that of its entries, so a new one shows.
+  def compared_paths(ver)
+    dirs = [patch_root, patch_root / patch_dirname, *patch_dirs(ver)]
+    return dirs.select(&:directory?) + build_files(ver).select(&:file?)
+  end
+
   # The files of the repository a build of `ver` reads, but for those
   # whose content the package says is of no consequence.
   def repository_files(ver = nil)

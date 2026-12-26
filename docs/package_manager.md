@@ -97,6 +97,10 @@ The package manager handles three categories of packages:
 ./scripts/build_toolchain --rebuild
 ./scripts/build_toolchain --rebuild -a ALL
 
+# Print the files of the repository that decide what the check answers
+# (CMake runs again when one of them changes)
+./scripts/build_toolchain --list-inputs
+
 # Print where installed packages live, as KEY=value (CMake runs this too)
 ./scripts/build_toolchain --print-layout
 
@@ -115,9 +119,10 @@ The package manager handles three categories of packages:
 
 **A question writes nothing.** With `-d`, and in the modes that only
 answer (`-l`, `-L`, `-D`, `-j`, `--list-installable`,
-`--check-for-updates`, `--print-layout`), no file and no directory of the
-toolchain is added, removed or changed, and a toolchain that is not there
-is not made by asking about it. A directory is made by what writes in it.
+`--check-for-updates`, `--list-inputs`, `--print-layout`), no file and no
+directory of the toolchain is added, removed or changed, and a toolchain
+that is not there is not made by asking about it. A directory is made by
+what writes in it.
 The one exception is the bootstrap's: on a machine with no Ruby new enough,
 the script has to fetch one before it can ask anything.
 
@@ -712,8 +717,25 @@ without writing it.
 
 CMake detects stale packages at configure time via `--check-for-updates` and
 fails the build with a clear message telling the user to run `--upgrade`.
-Both version files are `CMAKE_CONFIGURE_DEPENDS`, so `make` automatically
-re-runs CMake when versions change.
+
+That answer is good until something it was read from changes, and then
+`make` runs CMake again. What it was read from is the package manager's to
+know, so CMake asks: `--list-inputs` prints the files and directories, one
+per line, and they become `CMAKE_CONFIGURE_DEPENDS`. They are:
+
+  * the sources of the package manager, all of `scripts/pkgmgr/*.rb`: a
+    recipe is code, and any of it can be in a digest;
+  * the tables under `other/`: the versions, the pins, the versions of the
+    cross compilers (whoever reads one names it through `ConfTables`, which
+    is what puts it in the list);
+  * for each install the check looks at (`-a` and `-b` say which, as for the
+    check), the patches applied to it, the files its recipe reads from the
+    repository, and the directories where a patch of it could appear.
+
+A change that turns out to concern no install costs one run of CMake. What
+is not a file of the repository is not in the list: after an install is
+removed, or the host's libraries move, the next configure says it, not the
+next `make`.
 
 ## Build identity
 
