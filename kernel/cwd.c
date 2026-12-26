@@ -35,20 +35,23 @@ getcwd_nolock(struct process *pi, char *user_buf, size_t buf_size)
     ASSERT(kmutex_is_curr_task_holding_lock(&pi->fslock));
     const size_t cl = strlen(pi->str_cwd) + 1;
 
+    /* What the user gets, without the trailing '/' if that's not the root */
+    const size_t len = cl > 2 ? cl - 2 : cl - 1;
+
     if (!user_buf || !buf_size)
         return -EINVAL;
 
     if (buf_size < cl)
         return -ERANGE;
 
-    rc = copy_to_user(user_buf, pi->str_cwd, cl);
+    ASSERT(cl == 2 || pi->str_cwd[len] == '/');
+    rc = copy_to_user(user_buf, pi->str_cwd, len);
     if (rc < 0)
         return rc;
 
-    if (cl > 2) { /* NOTE: `cl` counts the trailing `\0` */
-        ASSERT(user_buf[cl - 2] == '/');
-        user_buf[cl - 2] = 0; /* drop the trailing '/' */
-    }
+    rc = copy_to_user(user_buf + len, "", 1);
+    if (rc < 0)
+        return rc;
 
     return (int) cl;
 }
