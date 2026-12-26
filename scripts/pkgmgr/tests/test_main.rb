@@ -636,22 +636,19 @@ class TestMainIntegration < Minitest::Test
   # An arch with no board -- aarch64, a cross compiler only so far --
   # gets no target directory: a board is the <env> of a target's
   # coordinates, and `any` there would mean "no board yet" beside
-  # its one meaning for host and noarch packages. The directory used
-  # to be created on every run.
+  # its one meaning for host and noarch packages. An install for every
+  # arch makes one for each arch it is an install for, and no other.
   def test_an_arch_without_a_board_gets_no_target_directory
     with_fake_tc do
       with_stubbed_externals do
-        run_cli("-l", "-q")
-        boardless = ALL_ARCHS.values.select { |a| a.default_board.nil? }
+        with_board, boardless = ALL_ARCHS.values.partition(&:default_board)
         refute_empty boardless, "the test needs a board-less arch"
-        for a in boardless do
-          refute (TC / Coords.target_machine(a)).exist?,
-                 "#{a.name}: a directory was created for an arch with no board"
-        end
-        assert_empty Dir.glob("#{TC}/tilck-*/any"), "an env of any on a target"
-        for a in ALL_ARCHS.values.reject { |x| x.default_board.nil? } do
-          assert (TC / Coords.target_machine(a) / a.default_board).directory?
-        end
+        pkgmgr.register(FakePackage.new("foo", arch_list: with_board))
+
+        assert_equal 0, run_cli("-s", "foo", "-a", "ALL", "-q").first
+        assert_equal with_board.map { |a|
+          "#{Coords.target_machine(a)}/#{a.default_board}"
+        }.sort, Dir.glob("tilck-*/*", base: TC.to_s).sort
       end
     end
   end

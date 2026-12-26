@@ -296,16 +296,6 @@ function setup_ruby {
     build_ruby
 }
 
-function create_base_dirs {
-
-    mkdir -p $TC
-    mkdir -p $TC/cache
-    mkdir -p $TC/noarch
-    mkdir -p $(dirname $RUBY_INSTALL_DIR)
-
-    # The rest of the directories are created by the Ruby package manager
-}
-
 # Set HOST_OS (linux|macos|freebsd) and HOST_DISTRO (e.g. ubuntu-22.04).
 # Keep this in sync with InitOnly.get_host_os / get_host_distro in
 # scripts/pkgmgr/early_logic.rb — the bash bootstrap needs to compute
@@ -439,8 +429,6 @@ for arg in "$@"; do
     esac
 done
 set -- "${new_args[@]}"
-
-create_base_dirs
 
 # Check/install system packages only when invoked with no arguments,
 # with --contrib, or with --only-system-deps. Any other explicit flag

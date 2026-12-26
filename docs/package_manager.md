@@ -110,6 +110,14 @@ The package manager handles three categories of packages:
 ./scripts/build_toolchain -t -d --system-tests --all-build-types -a ALL
 ```
 
+**A question writes nothing.** With `-d`, and in the modes that only
+answer (`-l`, `-L`, `-D`, `-j`, `--list-installable`,
+`--check-for-updates`, `--print-layout`), no file and no directory of the
+toolchain is added, removed or changed, and a toolchain that is not there
+is not made by asking about it. A directory is made by what writes in it.
+The one exception is the bootstrap's: on a machine with no Ruby new enough,
+the script has to fetch one before it can ask anything.
+
 ## Architecture
 
 ### Toolchain layout
@@ -1168,7 +1176,8 @@ the model computes (L1, asked three ways: the tree against the model,
 the planner's own answer -- `Planner.step` on the world before, its
 plans applied with `Plan#apply` -- against the model, and the tree
 against the planner's answer, so that a disagreement names its
-layer); `-d` changed nothing (L2); every installation sits where its
+layer); `-d`, or a mode that only answers, changed nothing, to the
+last empty directory (L2); every installation sits where its
 package says, judged at its own coordinates (L3); everything
 installed carries a record that reads ok (L4); what the package
 manager holds about the tree is what the tree says (L5 -- the world

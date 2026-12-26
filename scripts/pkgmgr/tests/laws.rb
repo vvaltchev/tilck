@@ -21,7 +21,9 @@
 #                  (L1_planner), and the tree against the planner's
 #                  answer (L1_executor): a plan the executor did not
 #                  carry out as written.
-#   L2  DRY-RUN    -d anywhere in argv: the world is unchanged. Checked
+#   L2  DRY-RUN    -d anywhere in argv, or a mode that answers a
+#                  question: the world is unchanged, and so is the tree,
+#                  to the last empty directory (Bridge.tree). Checked
 #                  even when L1 cannot parse the line.
 #   L3  PLACEMENT  every installation on disk sits exactly where its
 #                  package says an install of that version goes, judged
@@ -85,9 +87,13 @@ module Laws
       end
     end
 
-    if argv.include?("-d") && before.world != after.world
+    if only_asks?(argv) && before.world != after.world
       out << Violation.new(:L2_dry_run, argv,
                            worlds(before.world, after.world, before.world))
+    end
+    if only_asks?(argv) && before.tree != after.tree
+      out << Violation.new(:L2_dry_run, argv,
+                           touched(before.tree, after.tree))
     end
 
     for m in after.misplaced do
@@ -123,6 +129,24 @@ module Laws
     raise if !e.message.start_with?("model:")
     Laws.unparsed << argv
     return nil
+  end
+
+  # The modes that answer a question, as main.rb spells them.
+  QUESTIONS = %w[-h --help -l --list -L --list-stacks -D --deps
+                 -j --just-context --list-installable --check-for-updates
+                 --print-layout].freeze
+
+  # A command line that writes nothing: a question, or -d with a mode
+  # that would.
+  def only_asks?(argv) = argv.any? { |a| a == "-d" || QUESTIONS.include?(a) }
+
+  # What two readings of the tree (Bridge.tree) do not agree on.
+  def touched(before, after)
+    paths = (before.keys | after.keys).select { |p| before[p] != after[p] }
+    return paths.sort.map { |p|
+      how = !before.key?(p) ? "made" : !after.key?(p) ? "removed" : "changed"
+      "  #{how}: #{p}"
+    }.join("\n")
   end
 
   # The world the planner says the argv leaves, as keys: the command

@@ -13,6 +13,7 @@
 # package about each of its installs; it changes nothing.
 #
 
+require 'find'
 require 'set'
 require_relative 'model'
 
@@ -182,14 +183,27 @@ module Bridge
     return out
   end
 
+  # Every file and directory of the toolchain, and what a change to one
+  # would change: {path => [its type, its size, its time]}. Empty where
+  # there is no toolchain. The time of a directory is that of its
+  # entries, so one made and removed again is seen too.
+  def tree
+    return {} if !TC.directory?
+    return Find.find(TC.to_s).to_h { |p|
+      st = File.lstat(p)
+      [p.sub(TC.to_s, "$TC"), [st.ftype, st.size, st.mtime]]
+    }
+  end
+
   # Everything the laws need, at one instant. `stale` is what the
   # package manager's install lists held that the disk does not say,
   # and the reverse: the trace of a writer that moved, removed or
   # rewrote an installation and did not say installs_changed!.
   # `installs` is the same world as the product's own value, judged:
-  # what the planner is handed to answer the same command line.
+  # what the planner is handed to answer the same command line. `tree`
+  # is the disk itself, what is no installation included.
   Snapshot = Struct.new(:registry, :world, :inv, :misplaced, :stale,
-                        :installs, keyword_init: true)
+                        :installs, :tree, keyword_init: true)
 
   def snapshot
     held = world(fresh: false)
@@ -204,6 +218,6 @@ module Bridge
             end
     return Snapshot.new(registry: registry, world: fresh, inv: inv,
                         misplaced: misplaced, stale: stale,
-                        installs: judged)
+                        installs: judged, tree: tree)
   end
 end

@@ -101,8 +101,10 @@ module Executor
   # they are, and given the sources it was built from where the cache
   # can still say (sources_now). Once per run, before the actions, so
   # that a tree from before the records catches up the first time
-  # anything is written to it and never needs telling.
+  # anything is written to it and never needs telling. A tree that is
+  # not there has nothing to catch up on: the first install makes it.
   def write_missing_records(registry)
+    return if !TC.directory?
     seen = {}
     sourced = 0
     for pkg in registry.all_packages do

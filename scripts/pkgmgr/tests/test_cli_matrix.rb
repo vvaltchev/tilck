@@ -541,15 +541,38 @@ class TestCliMatrix < Minitest::Test
 
   # --- dry run touches nothing ----------------------------------------
 
-  # Every file under the toolchain, with its size and mtime. A dry run
-  # may create an empty directory -- the tree is laid out before the
-  # mode runs -- but it may not add, remove or modify a single file.
-  def file_fingerprint
-    Dir.glob("#{TC}/**/*", File::FNM_DOTMATCH)
-       .reject { |p| File.directory?(p) }
-       .sort
-       .map { |p| [p.sub("#{TC}/", ""), File.size(p), File.mtime(p).to_f] }
-  end
+  DESTRUCTIVE = {
+    "install"            => ["-s", "spread"],
+    "install forced"     => ["-s", "spread", "-f"],
+    "install all arches" => ["-s", "spread", "-a", "ALL"],
+    "uninstall"          => ["-u", "spread"],
+    "uninstall version"  => ["-u", "spread:1.0.0"],
+    "uninstall all"      => ["-u", "spread", "-a", "ALL"],
+    "clean"              => ["--clean"],
+    "upgrade"            => ["--upgrade"],
+    "rebuild"            => ["--rebuild"],
+    "mark manual"        => ["--mark-manual", "spread"],
+    "mark auto"          => ["--mark-auto", "spread"],
+    "autoremove"         => ["--autoremove"],
+    "default install"    => [],
+  }.freeze
+
+  QUESTIONS = {
+    "help"              => ["-h"],
+    "list"              => ["-l"],
+    "stacks"            => ["-L"],
+    "dependencies"      => ["-D", "spread"],
+    "context"           => ["-j"],
+    "installable"       => ["--list-installable"],
+    "check for updates" => ["--check-for-updates"],
+    "layout"            => ["--print-layout"],
+  }.freeze
+
+  # Every command line that must not write: each destructive mode with
+  # -d, and each mode that answers a question.
+  ONLY_ASKING = DESTRUCTIVE.to_h { |what, argv|
+    ["#{what} -d", argv + ["-d"]]
+  }.merge(QUESTIONS).freeze
 
   # THE rule this file exists to enforce.
   #
@@ -558,24 +581,13 @@ class TestCliMatrix < Minitest::Test
   # it outright until this test went looking; the others are checked
   # here so that the next mode to grow a write is caught by the same
   # net rather than by someone's memory.
+  #
+  # The whole tree is compared, its directories too. This used to look
+  # at the files alone and say that a dry run may create an empty
+  # directory, because every run made one for each arch before it knew
+  # what it was asked, -l and --check-for-updates included.
   def test_every_destructive_mode_touches_nothing_in_dry_run
-    modes = {
-      "install"            => ["-s", "spread"],
-      "install forced"     => ["-s", "spread", "-f"],
-      "install all arches" => ["-s", "spread", "-a", "ALL"],
-      "uninstall"          => ["-u", "spread"],
-      "uninstall version"  => ["-u", "spread:1.0.0"],
-      "uninstall all"      => ["-u", "spread", "-a", "ALL"],
-      "clean"              => ["--clean"],
-      "upgrade"            => ["--upgrade"],
-      "rebuild"            => ["--rebuild"],
-      "mark manual"        => ["--mark-manual", "spread"],
-      "mark auto"          => ["--mark-auto", "spread"],
-      "autoremove"         => ["--autoremove"],
-      "default install"    => [],
-    }
-
-    for what, argv in modes do
+    for what, argv in ONLY_ASKING do
       with_fake_tc do
         with_stubbed_externals do
           reset_pkgmgr!
@@ -585,14 +597,35 @@ class TestCliMatrix < Minitest::Test
           pkgmgr.register(FakePackage.new("stray"))
           pkgmgr.install("stray", manual: false)
           pkgmgr.refresh
-          before = file_fingerprint
+          before = Bridge.tree
+          assert_operator before.length, :>, 40
 
-          rc, _ = run_cli(*argv, "-d", "-q")
+          rc, _ = run_cli(*argv, "-q")
 
-          assert_equal 0, rc, "#{what}: -d failed"
-          assert_equal before, file_fingerprint,
-                       "#{what} -d changed the tree"
+          assert_equal 0, rc, "#{what} failed"
+          assert_equal before, Bridge.tree, "#{what} changed the tree"
         end
+      end
+    end
+  end
+
+  # A toolchain that is not there is not made by asking about it: the
+  # root Makefile takes the directory for a toolchain that was built.
+  # The first install makes all it needs.
+  def test_only_an_install_makes_the_tree
+    with_fake_tc do
+      with_stubbed_externals do
+        FileUtils.rm_rf(TC)
+        pkgmgr.register(FakePackage.new("spread"))
+        for what, argv in ONLY_ASKING do
+          rc, _ = run_cli(*argv, "-q")
+          assert_equal 0, rc, "#{what} failed"
+          refute TC.exist?, "#{what} made the toolchain"
+        end
+
+        rc, _ = run_cli("-s", "spread", "-q")
+        assert_equal 0, rc
+        assert_equal 1, snapshot.length
       end
     end
   end

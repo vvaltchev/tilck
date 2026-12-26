@@ -102,7 +102,6 @@ require 'rbconfig'
 module Main
 
   extend FileShortcuts
-  extend FileUtilsShortcuts
   module_function
 
   # Packages added on top of the normal default set when the user
@@ -354,18 +353,6 @@ module Main
       ALL_ARCHS["i386"].gcc_ver = ver
       ALL_ARCHS["x86_64"].gcc_ver = ver
     end
-
-    # Where this arch's packages live: the pkgs/ directory of its
-    # stack at its default board. None for an arch with no board --
-    # aarch64, a cross compiler only so far: a board is the <env> of
-    # a target's coordinates, and an arch without one has no place
-    # for a package. Its directory used to be created as
-    # tilck-aarch64/any/gcc-13.3.0 on every run, giving `any` a
-    # second meaning beside "no environment requirement".
-    for name, arch in ALL_ARCHS do
-      arch.target_dir = arch.default_board.nil? ? nil :
-        Coords.target(arch, arch.default_board, arch.gcc_ver).pkgs_dir
-    end
   end
 
   def check_gcc_tc_ver
@@ -445,12 +432,6 @@ module Main
     if BOARD && !board_bsp.exist?
       error "BOARD_BSP: #{board_bsp} not found!"
       exit 1
-    end
-  end
-
-  def create_toolchain_dirs
-    for name, arch in ALL_ARCHS do
-      mkdir_p(arch.target_dir) if arch.target_dir
     end
   end
 
@@ -1132,7 +1113,6 @@ module Main
     read_gcc_ver_defaults
     set_gcc_tc_ver
     check_gcc_tc_ver
-    create_toolchain_dirs
 
     # A bad option is a user error, and a user error is a message.
     # `-S notanarch` printed a Ruby backtrace ending in

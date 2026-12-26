@@ -28,7 +28,6 @@ Architecture = Struct.new(
   :min_gcc_ver,
   :default_gcc_ver,
   :gcc_ver,
-  :target_dir,
 ) do
 
   # To string conversion

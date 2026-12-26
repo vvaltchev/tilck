@@ -65,6 +65,30 @@ class TestLaws < Minitest::Test
     assert_includes broken.map(&:law), :L2_dry_run
   end
 
+  # ...and one that made a directory no installation is in, which is
+  # what every run did; so did the modes that answer a question. A line
+  # that does something may.
+  def test_l2_sees_a_question_that_made_a_directory
+    dir = ["directory", 0, Time.at(1)]
+    before = snap(Model.world, [foo])
+    before.tree = { "$TC" => dir }
+    after = snap(Model.world, [foo])
+    after.tree = { "$TC" => dir, "$TC/noarch" => dir }
+
+    for argv in [%w[-l], %w[--check-for-updates -q], %w[--clean -d]] do
+      broken = Laws.check(argv, before, after)
+      assert_equal ["L2_dry_run  #{argv.join(' ')}\n  made: $TC/noarch"],
+                   broken.map(&:to_s)
+    end
+    assert_empty Laws.check(%w[--clean], before, after)
+
+    gone = Laws.check(%w[-l], after, before)
+    assert_match(/  removed: \$TC\/noarch\z/, gone.first.to_s)
+    after.tree = { "$TC" => ["directory", 0, Time.at(2)] }
+    moved = Laws.check(%w[-l], before, after)
+    assert_match(/  changed: \$TC\z/, moved.first.to_s)
+  end
+
   # L4: something got installed without a record that reads ok.
   def test_l4_sees_an_install_without_a_record
     after = Model.world(Model.key("foo", "1.0.0", tgt, record: :missing))
