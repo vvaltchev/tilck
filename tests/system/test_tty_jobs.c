@@ -200,7 +200,6 @@ int cmd_tty_ctrl_z(int argc, char **argv)
     reader = jobs_start_reader();
     printf("Type Ctrl+Z again\n");
     jobs_wait_stop("the reader", reader, SIGTSTP);
-    usleep(500 * 1000); /* on Tilck, a waiting task takes a while to stop */
     jobs_set_foreground(getpgid(0));
     jobs_kill_group(reader, SIGCONT);
     jobs_wait_stop("continued in the background", reader, SIGTTIN);

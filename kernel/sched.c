@@ -863,6 +863,8 @@ void task_stop(struct task *ti)
 
         if (state != TASK_STATE_STOPPED && state != TASK_STATE_ZOMBIE) {
 
+            ti->was_stopped = true;
+
             if (running_in_kernel(ti))
                 ti->stop_pending = true;
             else

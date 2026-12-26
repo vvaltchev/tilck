@@ -506,7 +506,6 @@ int cmd_tty_sigttin(int argc, char **argv)
     usleep(50 * 1000);
     kill(pid, SIGSTOP);
     tty_sigttin_wait_stop("waiting for input", pid, SIGSTOP);
-    usleep(500 * 1000); /* on Tilck, a waiting task takes a while to stop */
     rc = tcsetpgrp(fd, getpgid(0));
     DEVSHELL_CMD_ASSERT(rc == 0);
     kill(pid, SIGCONT);

@@ -617,11 +617,13 @@ ssize_t
 tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 {
     struct tty_handle_extra *eh = (void *)&h->extra;
+    struct task *const curr = get_curr_task();
     bool delim_break;
     size_t read_count = 0;
     int rc;
 
     ASSERT(is_preemption_enabled());
+    curr->was_stopped = false; /* the stops that count are from here on */
 
     if ((rc = tty_wait_for_foreground(t, SIGTTIN)))
         return rc;
@@ -675,17 +677,19 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
          */
         while (true) {
 
-            if (UNLIKELY(get_curr_task()->stop_pending)) {
+            if (UNLIKELY(curr->stop_pending || curr->was_stopped)) {
 
                 /*
                  * A stopped task takes no input. If it was woken up for some,
                  * that wake-up goes to the next reader. No lock is held here:
-                 * see stop_curr_task_in_wait().
+                 * see stop_curr_task_in_wait(). The task does not stop here if
+                 * SIGCONT has come already, but the rest is the same.
                  */
                 if (tty_read_ready_int(t, h))
                     kcond_signal_one(&t->input_cond);
 
                 stop_curr_task_in_wait();
+                curr->was_stopped = false;
 
                 /* The task might have been moved to the background */
                 if ((rc = tty_wait_for_foreground(t, SIGTTIN)))

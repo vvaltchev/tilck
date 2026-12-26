@@ -131,6 +131,13 @@ struct task {
     bool stop_pending;
 
     /*
+     * Set by task_stop(). If SIGCONT comes before the task runs, this is the
+     * only trace of the stop: it's for a wait that has to check something again
+     * after a stop, as in tty_read_int(). Who needs it, clears it before.
+     */
+    bool was_stopped;
+
+    /*
      * Updated from interrupt context (see wth.c) and from regular
      * code, so the load/store must be indivisible. Stored as int
      * (enum task_state's underlying type); the wrapper API handles
