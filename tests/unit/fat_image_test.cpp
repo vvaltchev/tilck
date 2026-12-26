@@ -1023,12 +1023,53 @@ TEST_F(fat_image, inode_numbers)
         ASSERT_TRUE(mount());
         ASSERT_EQ(list_dir(MANYFILES_PATH, names), 0);
 
-        for (size_t i = 2; i < names.size(); i++) {
+        for (size_t i = 0; i < names.size(); i++) {
             const string path = MANYFILES_PATH "/" + names[i];
             ASSERT_EQ(vfs_stat64(path.c_str(), &st, true), 0);
             EXPECT_EQ(st.st_ino, inodes[names[i]]) << path;
             EXPECT_NE(st.st_ino, 0u);
         }
+    }
+}
+
+/* A directory has an entry in its parent, one in itself, one in each child */
+TEST_F(fat_image, inode_number_of_a_directory)
+{
+    struct k_stat64 st;
+    vector<string> names;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        SCOPED_TRACE(file);
+        load_image(file);
+        ASSERT_TRUE(mount());
+
+        auto ino = [&](const char *path) {
+            EXPECT_EQ(vfs_stat64(path, &st, true), 0) << path;
+            return st.st_ino;
+        };
+
+        const auto testdir = ino("/testdir");
+        const auto root = ino("/");
+
+        EXPECT_NE(testdir, root);
+        EXPECT_NE(testdir, ino("/testdir/dir1"));
+        EXPECT_EQ(testdir, ino("/testdir/."));
+        EXPECT_EQ(testdir, ino("/testdir/dir1/.."));
+        EXPECT_EQ(testdir, ino("/testdir/manyfiles/.."));
+        EXPECT_EQ(root, ino("/testdir/.."));
+
+        /* The same in the listings */
+        ASSERT_EQ(list_dir("/", names), 0);
+        EXPECT_EQ(inodes["testdir"], testdir);
+        ASSERT_EQ(list_dir("/testdir", names), 0);
+        EXPECT_EQ(inodes["."], testdir);
+        EXPECT_EQ(inodes[".."], root);
+        ASSERT_EQ(list_dir("/testdir/dir1", names), 0);
+        EXPECT_EQ(inodes[".."], testdir);
     }
 }
 

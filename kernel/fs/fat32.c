@@ -161,16 +161,28 @@ fat_datetime_to_regular_datetime(u16 date, u16 time, u8 timetenth)
 }
 
 /*
- * The number of an inode is the offset of its entry in the volume. The root has
- * no entry there: it gets a number that is not the offset of any entry.
+ * The number of an inode is the offset of its entry in the volume. A directory
+ * has many entries: the one in its parent, its own ".", and the ".." of each of
+ * its children. What they have in common is the first cluster, so the number is
+ * the offset of that one, where the "." is: no file can have the same.
+ *
+ * The root has no entry, and its cluster is 0 for the ".." of its children: it
+ * gets a number that is not the offset of any entry.
  */
 static tilck_ino_t
 fat_entry_to_inode(struct fat_fs_device_data *d, struct fat_entry *e)
 {
-    if (e == &d->root_entry)
+    struct fat_hdr *const hdr = d->vol.hdr;
+    const u32 clu = fat_get_first_cluster(e);
+
+    if (!e->directory)
+        return (tilck_ino_t)((ulong)e - (ulong)hdr);
+
+    if (!clu || clu == d->root_cluster)
         return 1;
 
-    return (tilck_ino_t)((ulong)e - (ulong)d->vol.hdr);
+    return (tilck_ino_t)fat_get_sector_for_cluster(hdr, clu) *
+           fat_get_sector_size(hdr);
 }
 
 STATIC int
