@@ -4,9 +4,10 @@ The plan for job control in Tilck, as on Linux. Started on 2026-12-24 at the
 owner's request, after a round on defects left several of its edges open
 (D-190 to D-193, D-195 to D-197 of `storage-stack-review.html`).
 
-**Status:** the five parts are done. Left: BusyBox rebuilt with job
-control in `ash`, the interactive tests typed into it, and the rows of the
-review. Linux was measured for all the parts: the tables are in
+**Status:** the five parts are done, BusyBox is rebuilt with job control in
+`ash` (locally: the config file is not committed), and job control typed in
+the shell is tested end to end: see "End to end". One defect that those
+tests found is open (`read x`). Left: that, and the rows of the review. Linux was measured for all the parts: the tables are in
 `job-control-linux-reference.md`. The measurements changed the plan in
 several places, and found that part 2 had to begin with how the kernel
 knows that a signal handler is running. "What was done" has
@@ -387,6 +388,10 @@ by itself after `fg`.
   the time of the stop, Tilck does, as Linux itself does for `poll()`.
 - **`tcsetpgrp()` with the pid of a process that leads no group:** EPERM, as
   POSIX says.
+- **A stop signal that arrives while a process is in `exit()`** stops it
+  there until `SIGCONT`, as if it had come just before the call. On Linux a
+  process that is exiting takes no signal. On Tilck the sender has told the
+  parent already that the child stopped.
 - **A wait that a signal ended, when the signal is discarded on the way
   out:** the program sees EINTR and no handler runs. It takes a process that
   is stopped while it is in the wait, a stop signal with a handler that
@@ -443,6 +448,47 @@ with `waitpid(-1, WUNTRACED [| WNOHANG])` and `sigsuspend()`, with a handler
 for `SIGCHLD`. `fg` is `tcsetpgrp()` and `SIGCONT` to the group; `bg` is
 `SIGCONT` alone. It leaves its handler of `SIGINT` with `longjmp()`, after
 unblocking every signal.
+
+## End to end
+
+Done on 2026-12-25, with the BusyBox of the toolchain rebuilt with
+`CONFIG_ASH_JOB_CONTROL=y`.
+
+- **The reference is the same BusyBox binary, run on Linux** in the sandbox
+  on a pseudo terminal. The test files themselves were run there too, with a
+  harness that replaces only the keyboard and the screen: all pass, except
+  the one for vim, whose binary is not there.
+- **Twelve interactive tests, typed in the shell on the console.** Each
+  compares the whole transcript of the screen with what Linux gives:
+  `jc_job` (one job), `jc_pipe`, `jc_many` (three jobs, `%1`, `%+`, `%-`,
+  `wait`), `jc_keys` (Ctrl+C and Ctrl+\), `jc_bgtty` (readers and writers
+  in the background, `stty tostop`), `jc_errors`, `jc_nested` (a shell in
+  the shell), `jc_progs` (programs that handle or ignore the stop), `jc_vi`,
+  `jc_vim`, `tty_shell_exit` (a shell that exits with jobs), and
+  `tty_respawn`, made right for both kinds of shell.
+- **They skip when the shell has no job control,** which is the case of CI
+  until its containers are rebuilt.
+- **Stability:** each passed 20 runs of 20 on the interactive build and 5 of
+  5 on a release build with CI's flags.
+- **A trap:** `sleep` is a builtin of `ash` in our configuration, so a
+  foreground `sleep` is not a job and Ctrl+Z does nothing to it. The same
+  BusyBox does the same on Linux. `jc_errors` has that case.
+
+What they found:
+
+- **A job stopped in the background, then killed, still did what it was
+  stopped for after `fg`:** `echo out &` under `stty tostop`, `kill %1`,
+  `fg` printed `out` and then died; with `stty -echo &` a dead job turned
+  off the echo of the terminal. After the stop, the job looked only at
+  whether it was in the foreground. Fixed: `f9b0ef091`; a
+  signal that came during the stop is taken first. Tests `jc_killed_write`
+  and `jc_killed_stty`.
+- **`read x` typed in the shell never ends.** `ash` calls `poll()` and then
+  reads one byte; the first read moves the whole line into the buffer of the
+  file handle, where `poll()` does not look. Any program that uses `poll()`
+  and small reads on a terminal has it. Open; its test is
+  `tests/interactive/failing/sh_read.py`, which the runner runs only by
+  name.
 
 ## Tests
 
@@ -639,26 +685,42 @@ by a run, unless it says "by reading". To become rows of
   `SA_NODEFER` or `SA_RESETHAND`. Open.
 - **Note 14 of `docs/syscalls.md` is behind step 2.1:** EPERM from
   `sigsuspend()` in a handler, the order of the signals. Open.
-- **The self-test `fairness` panicked once** in about 20 runs of the suite
-  (i386, default build): the timer interrupt nested 32 times, after two
-  seconds in which the VM printed nothing. Not explained, and not tied to a
-  commit: 25 runs of the test alone passed. Open.
-- **The function that tells how much kernel stack is left is wrong by 4 KB
-  on the stacks with a guard page** (`get_rem_stack()`): such a stack is
-  not aligned to its size. `printk()` relies on it, and refuses to print,
-  with a panic, when 2 to 4 KB are in use and 12 are free. The panic behind
-  `4c7720010` had the same message: its "about 2 KB left" was probably
-  this. Open.
-- **A stop that arrives while a process is exiting stays pending for
-  ever** (by reading): `waitpid()` with `WUNTRACED` can report a stop that
-  never happens. Open.
+- **The self-test `fairness` panicked once** in about 20 runs of the suite:
+  the timer interrupt nested 32 times. Explained: on x86 a nested tick
+  enabled the interrupts before it noticed that it was nested, so ticks
+  could nest with no limit; when the host does not run a VM for a while,
+  all the ticks of that time come one after the other. With the QEMU
+  process stopped for half a second, the same panic; with the assertion
+  lifted, the kernel stack overflowed. Fixed: `89b5ed810`; a tick nests
+  once at most.
+- **The function that tells how much kernel stack is left was wrong on the
+  stacks with a guard page** (`get_rem_stack()`): such a stack is not
+  aligned to its size. `printk()` relies on it, and refused to print, with
+  a panic, when 2 to 4 KB were in use and 12 were free. Fixed:
+  `cf13ed661`. Measured after that: at the point where `4c7720010`
+  removed a kernel message, about 14 KB of stack are free, not "about 2 KB"
+  as that commit says. The message stays removed: a program could cause it
+  at will. The stack trace of riscv had the same mistake:
+  `0e832ea32`.
+- **A stop that arrived while a process was exiting stayed pending for
+  ever:** `waitpid()` with `WUNTRACED` reported a stop, and then the child
+  exited with no `SIGCONT` (shown with a delay added in the window). Fixed:
+  `0dc3c568d`.
+- **`sigaction()` could not read the action of `SIGKILL` and `SIGSTOP`.**
+  Fixed: `dfeafad77`.
 - **Ctrl+C, Ctrl+\ and Ctrl+Z do not discard the rest of a line that was
   read in part** (by reading; measured on Linux for Ctrl+C): the rest is in
   the buffer of the file handle, not in the terminal's. Open.
-- **The timer of a wait that something else ended stays armed** (by
-  reading, not tried): a wait with a timeout that a signal or its condition
-  ends does not cancel its timer, except in `poll()` and `select()`. If the
-  next wait of the task has no timeout, that timer can end it. Open.
+- **The timer of a wait that something else ended stayed armed,** and it
+  ended the next wait of the task. Any program could use it: `nanosleep()`
+  ended by a signal, then `vfork()`. A debug build panicked; on a release
+  one the parent ran while its child was using the same stack. Also seen in
+  a kernel selftest: a wait with no timeout that returned "timeout", a lock
+  that returned without the mutex. Fixed:
+  `81993cc86`. The wait that arms the timer
+  cancels it when it ends; the two steps of a cancel are one section with
+  the interrupts disabled, which also closes a race that made the next
+  sleep of `poll()` and `select()` return at once.
 - **`mmap()` of 0xfffff001 bytes** (i386): the rounded length was 0. A
   debug build panicked, a release one returned an address with nothing
   mapped. Fixed: `25fedcf5f`. Met there and fixed: a file offset that wraps
@@ -735,7 +797,7 @@ by a run, unless it says "by reading". To become rows of
   Open.
 - **The sixth argument of a system call made with `sysenter` is wrong**
   (i386): `mmap2()` with an offset fails with EINVAL. Open.
-- **No room on the stack for the frame of a handler:** the process is killed
-  by `SIGKILL`; on Linux by `SIGSEGV`. Open.
+- **No room on the stack for the frame of a handler:** the process was
+  killed by `SIGKILL`; on Linux by `SIGSEGV`. Fixed: `bb21426ab`.
 - **The frame of a handler does not hold the FPU registers** (by reading): a
   handler that uses the FPU changes those of the interrupted code. Open.
