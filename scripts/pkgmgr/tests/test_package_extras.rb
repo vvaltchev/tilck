@@ -68,7 +68,7 @@ class TestApplyPatches < Minitest::Test
         pkg = FakePackage.new("foo")
         # No patches directory exists → returns true (nothing to do = success)
         Dir.mktmpdir do |dir|
-          FileUtils.cd(dir) { assert pkg.apply_patches(Ver("1.0.0")) }
+          FileUtils.cd(dir) { assert bound(pkg).apply_patches(Ver("1.0.0")) }
         end
       end
     end

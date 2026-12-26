@@ -1141,8 +1141,20 @@ class Package
   #
   def build_files(ver = nil) = patch_files(ver) + repository_files(ver)
 
+  # The patches of an install of `ver` at this scope, in the order they
+  # are applied. apply_patches applies these and the record names these,
+  # so an install says what was applied to IT: a patch for riscv64 is
+  # nothing to the tcc of i386.
   def patch_files(ver = nil)
-    return Pathname.glob(patch_base(ver) / "**" / "*.diff").sort
+    return patch_dirs(ver).flat_map { |d| Pathname.glob(d / "*.diff").sort }
+  end
+
+  # Where they are: the directory of the version, and the one of the
+  # architecture under it.
+  def patch_dirs(ver = nil)
+    base = patch_base(ver)
+    arch = default_arch
+    return arch ? [base, base / arch.name] : [base]
   end
 
   # The files of the repository a build of `ver` reads, but for those
@@ -1258,15 +1270,18 @@ class Package
   # What the record beside `inst` says, in today's terms, or nil
   # where there is none. An older record said the command of the
   # host's compiler: the ones to try are those of the compiler
-  # .install says built it. And it said nothing of the repository's
-  # files the recipe reads: the copies the install keeps do.
+  # .install says built it. It said nothing of the repository's
+  # files the recipe reads: the copies the install keeps do. And it
+  # named the patches of every architecture.
   def record_of(inst)
     path = inst.path / BuildInputs::FILE
     return nil if !path.file?
     copies = repository_files(inst.ver).to_h { |f|
       [f, kept_copy(f, inst.path)]
     }.compact
-    return BuildInputs.restate(path.read, build_steps(inst.ver), copies) {
+    return BuildInputs.restate(path.read, build_steps(inst.ver),
+                               copies: copies,
+                               patch_dirs: patch_dirs(inst.ver)) {
       InitOnly.host_cc_commands(InstallRecord.host_cc(inst.path))
     }
   end
@@ -1854,35 +1869,16 @@ class Package
 
   # Apply patch files from scripts/patches/<pkg>/<ver>/.
   # Applies common patches (*.diff in the version directory) first, then
-  # arch-specific patches from a <arch>/ subdirectory, all in sorted order.
+  # arch-specific patches from a <arch>/ subdirectory, all in sorted order
+  # (patch_files).
   # Called from install_impl after extraction, with cwd = source directory.
   #
   # Returns true on success (including "no patches to apply"), false on
   # failure. Never returns nil.
   def apply_patches(ver)
 
-    base = patch_base(ver)
-    return true if !base.directory?
-
-    arch_name = default_arch&.name
-
-    # Collect common patches (files directly in the version directory)
-    common = Pathname.glob(base / "*.diff").sort
-
-    # Collect arch-specific patches
-    arch_specific = []
-    if arch_name
-      arch_dir = base / arch_name
-      if arch_dir.directory?
-        arch_specific = Pathname.glob(arch_dir / "*.diff").sort
-      end
-    end
-
-    patches = common + arch_specific
-    return true if patches.empty?
-
-    for p in patches
-      rel = p.relative_path_from(base)
+    for p in patch_files(ver)
+      rel = p.relative_path_from(patch_base(ver))
       info "Applying patch: #{rel}"
       ok = system("patch", "-p1", "-s", in: p.to_s)
       if !ok

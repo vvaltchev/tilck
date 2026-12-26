@@ -365,12 +365,25 @@ module Model
   #
   #   steps  the build steps, whatever belongs to the machine a token
   #          in them
-  #   files  {file of the repository => its content}: the patches, and
-  #          each file a step reads -- a step has its name alone --
-  #          but one whose content the package says is of no
-  #          consequence
+  #   files  {file of the repository => its content}: the patches
+  #          applied to it, and each file a step reads -- a step has its
+  #          name alone -- but one whose content the package says is of
+  #          no consequence
   #   cc     the host's compiler: what $CC names, or gcc
   Inputs = Data.define(:steps, :files, :cc)
+
+  # SPEC: of all the patches a version has, {path under its directory
+  # => content}, the ones a build for `arch` applies: "a.diff", which is
+  # for every architecture, and its own, "riscv64/b.diff" for riscv64.
+  # The others are nothing to an install of another architecture,
+  # whatever becomes of them. The implementation applied these and
+  # recorded them all, so a patch for riscv64 made the tcc of i386
+  # stale.
+  def applied(patches, arch)
+    return patches.select { |path, _|
+      [".", arch.name].include?(File.dirname(path))
+    }
+  end
 
   # SPEC: an install is current when it was built by the steps there
   # are now, from the files as they are now. The host's compiler is no

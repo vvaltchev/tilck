@@ -719,17 +719,25 @@ sources](#pinned-sources)). The Ruby around a recipe may change freely;
 only a step it emits can move the digest.
 
 ```
-format: 6
+format: 7
 recipe: sha256:967e5ceb5671de5407942fc913c13bf4
 source: mtools-4.0.49.tar.gz sha256:2a9c8e...
 syslib: /usr/lib/ld-linux-x86-64.so.2 sha256:d011113b7054c641c8ca064f58bcc238
 syslib: /usr/lib/libc.so.6 sha256:e221b10fee9ee4776d8f0f1701253bc0
 ```
 
-The files are the patches, and every file of the repository that a step
-reads: `other/busybox.config`, which busybox's recipe copies in as
-`$SRC/other/busybox.config`, u-boot's config in its board's directory.
-Nobody declares them. They are found in the steps
+The files are the patches that were applied, and every file of the
+repository that a step reads.
+
+The patches of a package are in `scripts/patches/<package>/<version>/`,
+and the ones that only one architecture needs in a directory of its name
+under that. An install is built from the first and from its own of the
+second, and its record names those: a change to a patch of tcc for riscv64
+makes the two installs of riscv64 stale, and not i386's.
+
+The files that a step reads are `other/busybox.config`, which busybox's
+recipe copies in as `$SRC/other/busybox.config`, and u-boot's config in its
+board's directory. Nobody declares them. They are found in the steps
 (`Recipe.repository_files`: whatever a step names under `$SRC` and does
 not write), so a recipe that starts reading a file cannot forget to say
 so; a directory or a pattern is refused, since it is no one file's
@@ -828,9 +836,11 @@ and the install is current; if none is, some step has changed, and it is
 stale. Nor does such a record say what was in the files the recipe read
 other than the patches, and there the copy that the install keeps speaks
 for it (`Package#kept_copy`): busybox's `.config`, and the one u-boot's
-kconfig set aside. The record is read this way each time and never
-rewritten, so a checkout from before reads the same tree as it always
-did.
+kconfig set aside. And until format 6 a record named the patches of every
+architecture: a line about another's, as the path in it says, is passed
+over, whatever has become of that patch since. The record is read this
+way each time and never rewritten, so a checkout from before reads the same
+tree as it always did.
 
 The question is about **one target**, the arch and board of the
 invocation: a package that does not build for them is not looked at, so

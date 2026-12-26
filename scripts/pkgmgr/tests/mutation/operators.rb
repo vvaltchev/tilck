@@ -26,6 +26,8 @@
 #   O10 a value of the machine said       "$HOST_CC" -> "#{HOST_CC_CMD}"
 #       where a recipe names it
 #   O11 one half of a list left out       f(a) + g(b) -> f(a), -> g(b)
+#   O12 a pattern that reaches further    "*.diff" -> "**/*.diff"
+#       down
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -251,6 +253,14 @@ module Mutation
       if parts.length == 1 && parts[0].type == :@tstring_content &&
          parts[0].text == "ALL" && !default_value?(up)
         add(out, file, tree, node.range, "O7", "nil")
+      end
+
+      # O12: the files right in a directory, and the ones of every
+      # directory under it: the patches of an install's own arch were
+      # once those of all.
+      if parts.length == 1 && parts[0].type == :@tstring_content &&
+         parts[0].text.start_with?("*.")
+        add(out, file, tree, node.range, "O12", "\"**/#{parts[0].text}\"")
       end
 
     when :symbol_literal

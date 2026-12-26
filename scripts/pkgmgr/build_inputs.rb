@@ -47,6 +47,9 @@ module BuildInputs
   #      the few recipes that need one had it inside. And the file
   #      lines, the patches until 5, are also the files of the
   #      repository the recipe reads: a config copied in
+  #   7  the file lines name the patches applied to this install;
+  #      until 6 they named those of every architecture, which only
+  #      the installs of that one have
   #
   # Recorded but NOT compared. A record written under 1 for a package
   # whose recipe was already a step list is still valid -- the digest
@@ -57,7 +60,7 @@ module BuildInputs
   # incomparable where it cannot: "rebuild because your sources
   # changed" is the wrong thing to say about that.
   #
-  FORMAT = 6
+  FORMAT = 7
 
   # The last format whose digests this one cannot compare with.
   LAST_INCOMPARABLE = 2
@@ -65,6 +68,10 @@ module BuildInputs
   # The last format whose digests have the command of the host's
   # compiler in them, and whose file lines are the patches alone.
   LAST_SAYING_THE_COMMAND = 5
+
+  # The last format whose file lines are the patches of every
+  # architecture.
+  LAST_NAMING_EVERY_PATCH = 6
 
   # Absolute paths are rewritten to tokens before being recorded, so
   # that the file is stable across machines and still diffable by eye.
@@ -162,19 +169,51 @@ module BuildInputs
     return [kv["format"].first.to_i, LAST_SAYING_THE_COMMAND].max
   end
 
-  # A record, as text, in today's terms.
+  # A record, as text, in today's terms: as a build would have written
+  # it today, as far as the record and what else the install says can
+  # tell. What cannot be told stays as it is written, and compares equal
+  # to nothing of today.
   #
-  # Until LAST_SAYING_THE_COMMAND a recipe said the command of the
-  # host's compiler, so its digest cannot equal one computed now. But
-  # it can be computed again as it was then: the steps of today with
-  # the command where the token is. If that gives the digest in the
-  # record, the install was built by these very steps, and the record
-  # is the one a build would have written today, with today's digest
-  # of them. If no command gives it, some step was another, and the
-  # record is returned as it is: it will not compare equal, which is
-  # the truth.
+  # Nothing here writes. A record stays as the build left it, and is
+  # read this way each time: a checkout of an older commit reads the
+  # same file, in its own terms.
+  def restate(text, steps, copies:, patch_dirs:, &commands)
+    kv = read_any(text)
+    format = kv["format"].first.to_i
+    return text if format > LAST_NAMING_EVERY_PATCH
+
+    kv["file"] = kv["file"].reject { |l| foreign_patch?(l, patch_dirs) }
+    if format <= LAST_SAYING_THE_COMMAND
+      kv = with_the_token(kv, steps, copies, &commands)
+    end
+    return Record.render(pairs_of(kv, FORMAT))
+  end
+
+  # Is this file line about a patch of another architecture? Until
+  # LAST_NAMING_EVERY_PATCH a record named all there were under the
+  # directory of the version, and a build has only ever applied those
+  # that are right in one of `dirs` (Package#patch_dirs): the version's,
+  # and its own architecture's under it. So the line says nothing about
+  # this install, whatever has become of the patch since.
+  def foreign_patch?(line, dirs)
+    own = dirs.map { |d| normalize(d.to_s) }
+    path = line.split.first
+    return path.start_with?(own.first + "/") &&
+           !own.include?(File.dirname(path))
+  end
+
+  # A record from when a recipe said the command of the host's compiler
+  # (LAST_SAYING_THE_COMMAND), as one that names it.
   #
-  # So `commands`, the [cc, cxx] pairs to try, can be as many as one
+  # Its digest cannot equal one computed now. But it can be computed
+  # again as it was then: the steps of today with the command where the
+  # token is. If that gives the digest in the record, the install was
+  # built by these very steps, and the record gets today's digest of
+  # them. If no command gives it, some step was another, and the record
+  # keeps the digest it has: it will not compare equal, which is the
+  # truth.
+  #
+  # So the commands, the [cc, cxx] pairs to try, can be as many as one
   # likes: a wrong one proves nothing, and a digest that matches
   # proves every other word of the recipe. The block gives them, and
   # is asked only when the digest is not today's already.
@@ -185,25 +224,16 @@ module BuildInputs
   # would write today, with the digest of the copy, and is compared
   # with the file as any other. A copy that is gone is "missing", and
   # equal to no file. What the record does say of a file stands.
-  #
-  # Nothing here writes. A record stays as the build left it, and is
-  # read this way each time: a checkout of an older commit reads the
-  # same file, in its own terms.
-  def restate(text, steps, copies = {}, &commands)
-    kv = read_any(text)
-    return text if kv["format"].first.to_i > LAST_SAYING_THE_COMMAND
-
+  def with_the_token(kv, steps, copies, &commands)
     built = kv["recipe"].first
     today = Recipe.digest(steps)
     same = built == today || commands.call.any? { |cc, cxx|
       built == Recipe.digest(steps, { "HOST_CC" => cc, "HOST_CXX" => cxx })
     }
-    return text if !same
+    return kv if !same
     files = copies.map { |f, copy| file_line(f, digest_file(copy)) }
                   .reject { |l| kv["file"].any? { |x| same_file?(x, l) } }
-    return Record.render(pairs_of(kv.merge("recipe" => [today],
-                                           "file" => kv["file"] + files),
-                                  FORMAT))
+    return kv.merge("recipe" => [today], "file" => kv["file"] + files)
   end
 
   # A file and the digest of what was in it, as a line says them.

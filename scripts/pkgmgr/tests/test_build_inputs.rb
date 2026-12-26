@@ -704,6 +704,11 @@ class TestRecordsThatSayTheCommand < Minitest::Test
     return "format: #{format}\nrecipe: #{Recipe.digest(recipe)}\n#{rest}"
   end
 
+  def restate(text, steps, &commands)
+    return BI.restate(text, steps, copies: {},
+                      patch_dirs: [Pathname("/no/patches")], &commands)
+  end
+
   # Both compilers, each at its own token: $HOST_CC is not the start
   # of $HOST_CXX, and a token the pairs do not name stays one.
   def test_the_digest_is_computed_with_the_commands_where_the_tokens_are
@@ -714,7 +719,7 @@ class TestRecordsThatSayTheCommand < Minitest::Test
            "syslib: /lib/libc.so sha256:3\nargv: make\n"
     text = record(was, rest: rest)
 
-    out = BI.restate(text, now) {
+    out = restate(text, now) {
       [["/usr/bin/clang", "/usr/bin/clang++"], ["/usr/bin/gcc", "/usr/bin/g++"]]
     }
     assert_equal record(now, format: BI::FORMAT, rest: rest), out,
@@ -722,15 +727,15 @@ class TestRecordsThatSayTheCommand < Minitest::Test
   end
 
   # No command gives the digest: some other word is another, and the
-  # record stays what it is, for the comparison to find it different.
-  def test_a_record_of_other_steps_is_returned_as_it_is
-    text = record(steps("CC=/usr/bin/gcc", "--old-flag"))
+  # record keeps its own, for the comparison to find it different.
+  def test_a_record_of_other_steps_keeps_its_digest
+    was = steps("CC=/usr/bin/gcc", "--old-flag")
     asked = 0
-    out = BI.restate(text, steps("CC=$HOST_CC")) {
+    out = restate(record(was), steps("CC=$HOST_CC")) {
       asked += 1
       [["/usr/bin/gcc", "/usr/bin/g++"]]
     }
-    assert_same text, out
+    assert_equal record(was, format: BI::FORMAT), out
     assert_equal 1, asked
   end
 
@@ -738,17 +743,22 @@ class TestRecordsThatSayTheCommand < Minitest::Test
   # nobody has to say which commands there are.
   def test_a_digest_that_is_todays_asks_for_no_command
     s = steps("--plain")
-    out = BI.restate(record(s), s) { flunk "asked for the commands" }
+    out = restate(record(s), s) { flunk "asked for the commands" }
     assert_equal record(s, format: BI::FORMAT), out
   end
 
-  # A record of today is read as written: the command in place of the
-  # token is another recipe now, whoever's compiler it is.
-  def test_a_record_of_today_is_not_restated
-    text = record(steps("CC=/usr/bin/gcc"), format: BI::FORMAT)
-    assert_same text, BI.restate(text, steps("CC=$HOST_CC")) {
-      flunk "asked for the commands"
+  # Since the recipes name the compiler, the command in place of the
+  # token is another recipe, whoever's compiler it is. And a record of
+  # today is read as written.
+  def test_a_record_that_names_the_compiler_asks_for_no_command
+    was = steps("CC=/usr/bin/gcc")
+    ask = ->(text) {
+      restate(text, steps("CC=$HOST_CC")) { flunk "asked for the commands" }
     }
+    assert_equal record(was, format: BI::FORMAT),
+                 ask.(record(was, format: OLD + 1))
+    text = record(was, format: BI::FORMAT)
+    assert_same text, ask.(text)
   end
 
   # The compilers a record may have said: the one in effect, and the

@@ -178,6 +178,36 @@ class TestModel < Minitest::Test
     assert_equal world.(:ok), go(r, stale, "--rebuild", inv).world
   end
 
+  # A patch of tcc for riscv64 changed, and tcc was stale everywhere:
+  # the record of each install had the patches of every architecture,
+  # and i386's was rebuilt for one that is not applied to it. An
+  # install is built from its own, and the two of riscv64 are stale.
+  def test_a_patch_for_one_arch_makes_that_arch_stale_and_no_other
+    r = reg(Model::Shape.make("tcc", :target, arch_list: %w[i386 riscv64]))
+    before = { "c2str.diff" => "1", "i386/udiv.diff" => "1",
+               "riscv64/reloc.diff" => "1" }
+    at = { tgt(I386) => I386, tgt(RV, "qemu-virt") => RV,
+           tgt(RV, "licheerv-nano") => RV }
+    world = ->(after) {
+      inputs = ->(patches, arch) {
+        Model::Inputs.new(steps: "make", cc: "gcc",
+                          files: Model.applied(patches, arch))
+      }
+      Model.world(*at.map { |c, arch|
+        k("tcc", "1.0.0", c, record: Model.judge(inputs.(before, arch),
+                                                 inputs.(after, arch)))
+      })
+    }
+    stale = ->(w) { w.select { |x| x.record == :changed }.map(&:coords) }
+    i386, *riscv = at.keys
+
+    assert_empty stale.(world.(before))
+    assert_equal riscv, stale.(world.(before.merge("riscv64/reloc.diff" => "2")))
+    assert_equal riscv, stale.(world.(before.merge("riscv64/new.diff" => "1")))
+    assert_equal [i386], stale.(world.(before.except("i386/udiv.diff")))
+    assert_equal at.keys, stale.(world.(before.merge("c2str.diff" => "2")))
+  end
+
   # `-a riscv64 -f -s uboot` from an i386 shell: "requires board
   # qemu-virt" -- board_supported? read the shell's BOARD -- after -f
   # had already removed the install.

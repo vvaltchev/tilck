@@ -93,4 +93,133 @@ class TestPatchDirectoriesAreNotShared < Minitest::Test
     assert_empty found - owned.to_a,
                  "patch directories owned by no package"
   end
+
+  # ...and every patch in one is applied by a build for some target: one
+  # in a directory that is no arch's would be read by nobody.
+  def test_every_patch_is_applied_somewhere
+    applied = all_pkgs.flat_map { |p|
+      root = p.patch_root / p.patch_dirname
+      next [] if !root.directory?
+      Dir.children(root).product(ALL_ARCHS.values).flat_map { |v, a|
+        p.at(scope.with(arch: a)).patch_files(Ver(v))
+      }
+    }
+    there = Pathname.glob(MAIN_DIR / "scripts" / "patches" / "**" / "*.diff")
+    refute_empty there
+    assert_equal there.sort, applied.uniq.sort
+  end
+end
+
+
+#
+# An install is built from the patches of its own architecture, and its
+# record names those. It named the ones of every architecture: tcc has
+# one for i386 and one for riscv64, and a change to either made all four
+# of its installs stale.
+#
+class TestTheRecordHasThePatchesThatWereApplied < Minitest::Test
+
+  include TestHelper
+
+  BI = BuildInputs
+  I386 = ALL_ARCHS["i386"]
+  RV = ALL_ARCHS["riscv64"]
+
+  def setup = reset_pkgmgr!
+
+  def write(dir, *names)
+    for n in names do
+      FileUtils.mkdir_p((dir / n).dirname)
+      File.write(dir / n, "#{n}\n")
+    end
+  end
+
+  # What apply_patches hands to patch(1), in order.
+  def applied_by(pkg, sc)
+    out = []
+    b = pkg.at(sc)
+    b.define_singleton_method(:system) { |*_, **kw| out << kw.fetch(:in) }
+    assert b.apply_patches(Ver("1.0.0"))
+    return out
+  end
+
+  def test_what_is_applied_is_what_is_recorded
+    with_fake_tc do
+      host = HOST_ARCH.name
+      all = %w[b.diff a.diff i386/z.diff i386/y.diff riscv64/x.diff
+               nowhere/w.diff] + ["#{host}/v.diff"]
+      target = FakePackage.new("t")
+      noarch = FakePackage.new("n", arch_list: nil)
+      tool = FakePackage.new("host_t", on_host: true,
+                             arch_list: ALL_HOST_ARCHS.values)
+      cases = [
+        [target, I386, %w[a.diff b.diff i386/y.diff i386/z.diff]],
+        [target, RV,   %w[a.diff b.diff riscv64/x.diff]],
+        [noarch, I386, %w[a.diff b.diff]],
+        [tool,   RV,   ["a.diff", "b.diff", "#{host}/v.diff"]],
+      ]
+      for pkg, arch, want in cases do
+        with_fake_patches(pkg) do |dir|
+          write(dir, *all)
+          sc = scope.with(arch: arch)
+          want = want.map { |n| (dir / n).to_s }
+          assert_equal want, applied_by(pkg, sc), pkg.name
+          assert_equal want, pkg.at(sc).build_files(Ver("1.0.0")).map(&:to_s)
+        end
+      end
+    end
+  end
+
+  # From the command line, at the three targets of a package, whichever
+  # one asks: a new patch for riscv64 is nothing to i386's install. A
+  # record from before, which names every patch there was, says the same
+  # of the ones that were changed or removed since, and is left as it is.
+  def test_a_patch_makes_the_installs_of_its_own_arch_stale
+    with_fake_tc do
+      with_stubbed_externals do
+        pkg = FakePackage.new("t", arch_list: [I386, RV])
+        pkgmgr.register(pkg)
+        with_fake_patches(pkg) do |dir|
+          write(dir, "a.diff", "i386/y.diff", "riscv64/x.diff")
+          at = { I386 => ["pc"], RV => ["qemu-virt", "licheerv-nano"] }
+                 .flat_map { |a, bs| bs.map { |b|
+            Coords.target(a, b, FAKE_GCC_VER)
+          } }
+          files = at.map { |c| fake_install(pkg, at: c) / BI::FILE }
+          stale = -> {
+            _, out = run_cli("--rebuild", "-d", "-q")
+            out.scan(/^INFO:   t:1.0.0 at (\S+)$/).flatten
+          }
+          i386, *riscv = at.map(&:to_s)
+          assert_empty stale.call
+
+          for f in files[0, 2] do
+            kv = Record.read(f)
+            every = Dir.glob("#{dir}/**/*.diff").map { |p|
+              "#{BI.normalize(p)} #{BI.digest_file(p)}"
+            }
+            assert_equal 3, every.length
+            Record.write(f, [["format", 6], ["recipe", kv["recipe"]],
+                             ["file", every]])
+          end
+          before = files.map(&:read)
+          assert_empty stale.call
+
+          write(dir, "riscv64/new.diff")
+          assert_equal riscv, stale.call
+          FileUtils.rm(dir / "riscv64" / "new.diff")
+          File.write(dir / "riscv64" / "x.diff", "another\n")
+          assert_equal riscv, stale.call
+          FileUtils.rm_rf(dir / "riscv64")
+          assert_equal riscv, stale.call
+
+          write(dir, "riscv64/x.diff")
+          assert_empty stale.call
+          FileUtils.rm(dir / "i386" / "y.diff")
+          assert_equal [i386], stale.call
+          assert_equal before, files.map(&:read)
+        end
+      end
+    end
+  end
 end

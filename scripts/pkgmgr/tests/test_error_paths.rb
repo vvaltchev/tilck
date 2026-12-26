@@ -170,7 +170,7 @@ class TestErrorPaths < Minitest::Test
       pkg.define_singleton_method(:patch_root) {
         Pathname.new("/nonexistent-patch-root")
       }
-      assert_empty pkg.build_files(Ver("1.0.0"))
+      assert_empty bound(pkg).build_files(Ver("1.0.0"))
     end
   end
 

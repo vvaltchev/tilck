@@ -10,16 +10,17 @@
 # host compiler was in $CC then and which is now, and the format of
 # the record that says it; the question is build_inputs_state_of, and
 # the answer is Model.judge's. An install is put on disk for each,
-# since a record is a file: a few hundred cases, a tenth of a second,
-# so they all run in every `-t` (tests/test_record_lane.rb) and ahead
-# of the shapes in the full lane.
+# since a record is a file: some hundred cases, a second, so they all
+# run in every `-t` (tests/test_record_lane.rb) and ahead of the shapes
+# in the full lane.
 #
 # A record of an older format is written here the way it was written
-# then: the steps with the command of the compiler in them, digested
-# as they are, and no line for the config the recipe copies in, which
-# the install has a copy of. So the older scheme has one reader, the
-# product's (BuildInputs.restate), and one writer, this file's, and
-# neither is the other's code.
+# then. Until 6, a line for every patch there was, whichever
+# architecture it is for. Until 5, the steps with the command of the
+# compiler in them, digested as they are, and no line for the config
+# the recipe copies in, which the install has a copy of. So the older
+# schemes have one reader, the product's (BuildInputs.restate), and one
+# writer, this file's, and neither is the other's code.
 #
 
 require 'fileutils'
@@ -44,22 +45,39 @@ module Exhaustive
       Compiler.new("clang", "clang++", "clang-18.1.0", "%s-18"),
     ].freeze
 
-    FORMATS = [3, 4, 5, BuildInputs::FORMAT].freeze
+    FORMATS = [3, 4, 5, 6, BuildInputs::FORMAT].freeze
 
-    # What the steps, the patch and the config were when the install
+    # What the steps, the patches and the config were when the install
     # was made: as they are now, or as they are not.
-    Case = Struct.new(:steps, :patch, :config, :then_cc, :now_cc,
+    Case = Struct.new(:steps, :patches, :config, :then_cc, :now_cc,
                       :format) do
       def to_s
-        return "record: format #{format}, steps #{steps}, patch #{patch}, " \
-               "config #{config}, built with #{then_cc}, asked with #{now_cc}"
+        return "record: format #{format}, steps #{steps}, patches " \
+               "#{patches}, config #{config}, built with #{then_cc}, " \
+               "asked with #{now_cc}"
       end
     end
 
     SAME = :same
     OTHER = :other
 
-    PATCH = "patches/host_recorded/1.0.0/a.diff"
+    # The patches there are now: for every architecture, for the one of
+    # the install, and for another. And how one of them can have been
+    # another when the install was made, or not have been there yet.
+    PATCH_DIR = "patches/host_recorded/1.0.0"
+    COMMON = "a.diff"
+    OWN = "#{HOST_ARCH.name}/b.diff"
+    FOREIGN = "riscv64/c.diff"
+
+    PATCHES = { COMMON => SAME, OWN => SAME, FOREIGN => SAME }.freeze
+    PATCHES_THEN = {
+      SAME           => {},
+      common_other:  { COMMON => OTHER },
+      own_other:     { OWN => OTHER },
+      foreign_other: { FOREIGN => OTHER },
+      foreign_new:   { FOREIGN => nil },
+    }.freeze
+
     CONFIG = "other/recorded.config"
 
     # Read by the recipe, and never the same twice: its content is of
@@ -101,7 +119,8 @@ module Exhaustive
 
     def cases
       as_was = [SAME, OTHER]
-      return as_was.product(as_was, as_was, COMPILERS, COMPILERS, FORMATS)
+      return as_was.product(PATCHES_THEN.keys, as_was, COMPILERS, COMPILERS,
+                            FORMATS)
                    .map { |x| Case.new(*x) }
     end
 
@@ -142,11 +161,10 @@ module Exhaustive
     end
 
     def problem(h, c)
-      want = Model.judge(inputs(c.steps, c.patch, c.config, c.then_cc),
-                         inputs(SAME, SAME, SAME, c.now_cc))
+      want = judged_by_the_model(c)
       dir = built(h, c)
       got = with_cc(h, c.now_cc) {
-        write_sources(patch: SAME, config: SAME, seed: "now")
+        write_sources(patches: PATCHES, config: SAME, seed: "now")
         pkg = the_package(h, Pkg.new)
         inst = pkgmgr.world.of(pkg.name).first
         h.bound(pkg).build_inputs_state_of(inst)
@@ -157,10 +175,17 @@ module Exhaustive
       FileUtils.rm_rf(dir) if dir
     end
 
-    def inputs(steps, patch, config, cc)
-      return Model::Inputs.new(steps: steps, cc: cc.name,
-                               files: { PATCH => patch, CONFIG => config })
+    def judged_by_the_model(c)
+      return Model.judge(inputs(c.steps, patches_then(c), c.config, c.then_cc),
+                         inputs(SAME, PATCHES, SAME, c.now_cc))
     end
+
+    def inputs(steps, patches, config, cc)
+      files = Model.applied(patches, HOST_ARCH).merge(CONFIG => config)
+      return Model::Inputs.new(steps: steps, cc: cc.name, files: files)
+    end
+
+    def patches_then(c) = PATCHES.merge(PATCHES_THEN.fetch(c.patches)).compact
 
     def with_cc(h, compiler)
       cc, cxx = compiler.commands
@@ -177,9 +202,12 @@ module Exhaustive
     end
 
     # The repository, as far as a build of the package reads it.
-    def write_sources(patch:, config:, seed:)
-      for file, content in { PATCH => patch, CONFIG => config,
-                             SEED => seed } do
+    def write_sources(patches:, config:, seed:)
+      FileUtils.rm_rf(MAIN_DIR / PATCH_DIR)
+      for file, content in { CONFIG => config, SEED => seed,
+                             **patches.transform_keys { |p|
+                               "#{PATCH_DIR}/#{p}"
+                             } } do
         FileUtils.mkdir_p((MAIN_DIR / file).dirname)
         File.write(MAIN_DIR / file, "#{content}\n")
       end
@@ -190,26 +218,32 @@ module Exhaustive
     # terms of the case's format where that is not today's.
     def built(h, c)
       return with_cc(h, c.then_cc) {
-        write_sources(patch: c.patch, config: c.config, seed: "then")
+        write_sources(patches: patches_then(c), config: c.config, seed: "then")
         dir = h.fake_install(the_package(h, Pkg.new(flag: c.steps)))
         if c.format < BuildInputs::FORMAT
           FileUtils.cp(MAIN_DIR / CONFIG, dir)
-          old = Pkg.new(flag: c.steps, cc: c.then_cc.commands)
-          say_in(dir / BuildInputs::FILE, c.format,
-                 Recipe.digest(old.build_steps))
+          say_as_then(dir / BuildInputs::FILE, c)
         end
         dir
       }
     end
 
-    # The record as `format` had it: another digest of the recipe, no
-    # file but the patches, and until 3 another spelling of the lines.
-    def say_in(path, format, digest)
-      sep = format < 4 ? " " : ": "
-      patches = Record.read(path)["file"].grep(/\.diff /)
-      File.write(path, [["format", format], ["recipe", digest],
-                        *patches.map { |v| ["file", v] }]
-                         .map { |k, v| "#{k}#{sep}#{v}\n" }.join)
+    # The record as the case's format had it: a line for every patch;
+    # until 5 another digest of the recipe, and no file but the patches;
+    # and until 3 another spelling of the lines.
+    def say_as_then(path, c)
+      sep = c.format < 4 ? " " : ": "
+      said = c.format < 6 ? { cc: c.then_cc.commands } : {}
+      files = Dir.glob("#{MAIN_DIR}/#{PATCH_DIR}/**/*.diff").sort
+      files << (MAIN_DIR / CONFIG).to_s if c.format == 6
+      steps = Pkg.new(flag: c.steps, **said).build_steps
+      File.write(path, [
+        ["format", c.format], ["recipe", Recipe.digest(steps)],
+        *files.map { |f|
+          ["file", "#{f.sub(MAIN_DIR.to_s, "$SRC")} " +
+                   BuildInputs.digest_file(f)]
+        },
+      ].map { |k, v| "#{k}#{sep}#{v}\n" }.join)
     end
   end
 end

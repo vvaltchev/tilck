@@ -77,7 +77,7 @@ class TestRepositoryFilesOfTheRegistry < Minitest::Test
     pkg.define_singleton_method(:build_steps) { |v = nil|
       [Recipe::Copy.new(from: "$SRC/other", to: "x")]
     }
-    e = assert_raises(Recipe::Error) { pkg.build_files(Ver("1.0.0")) }
+    e = assert_raises(Recipe::Error) { bound(pkg).build_files(Ver("1.0.0")) }
     assert_match(/\Adirty: a step reads .*\/other, a directory/, e.message)
   end
 
@@ -112,7 +112,8 @@ class TestConfigsBeforeTheRecordSaidThem < Minitest::Test
   def file = MAIN_DIR / "other" / "a"
 
   def restated(record, copies)
-    return BI.restate("format: 5\n" + record, steps, copies) { [] }
+    return BI.restate("format: 5\n" + record, steps, copies: copies,
+                      patch_dirs: [MAIN_DIR / "none"]) { [] }
   end
 
   def test_the_copy_says_what_the_record_does_not
