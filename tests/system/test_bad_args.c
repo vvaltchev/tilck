@@ -314,3 +314,59 @@ int cmd_zero_len(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
+
+static void
+bad_getdents_check(const char *what, int fd, void *buf, size_t size, int err)
+{
+    const long rc = syscall(SYS_getdents64, fd, buf, size);
+    const int saved_errno = rc < 0 ? errno : 0;
+
+    printf("    %s: rc: %ld, errno: %d, expected: %d\n",
+           what, rc, saved_errno, err);
+
+    DEVSHELL_CMD_ASSERT(rc == (err ? -1 : 0));
+    DEVSHELL_CMD_ASSERT(saved_errno == err);
+}
+
+/*
+ * Test getdents64() with a buffer that has no space for one entry, and with one
+ * that is not in the memory of the process: they are errors, and not the end of
+ * the directory. There, the buffer is not used. The values are the ones of
+ * Linux.
+ */
+int cmd_bad_getdents(int argc, char **argv)
+{
+    static const char *const dirs[] = { "/", "/dev", "/initrd", "/syst" };
+    static char buf[4096];
+    int fd;
+
+    for (int i = 0; i < ARRAY_SIZE(dirs); i++) {
+
+        fd = open(dirs[i], O_RDONLY | O_DIRECTORY);
+
+        if (fd < 0) {
+            printf("%s: no such directory: skip\n", dirs[i]);
+            DEVSHELL_CMD_ASSERT(errno == ENOENT);
+            continue;
+        }
+
+        printf("%s\n", dirs[i]);
+        bad_getdents_check("no space", fd, buf, 0, EINVAL);
+        bad_getdents_check("little space", fd, buf, 10, EINVAL);
+        bad_getdents_check("address 16", fd, (void *)16, 4096, EFAULT);
+        close(fd);
+
+        /* After that error, Linux does not say where the directory is left */
+        fd = open(dirs[i], O_RDONLY | O_DIRECTORY);
+        DEVSHELL_CMD_ASSERT(fd >= 0);
+
+        while (syscall(SYS_getdents64, fd, buf, sizeof(buf)) > 0) { }
+
+        bad_getdents_check("at the end", fd, buf, sizeof(buf), 0);
+        bad_getdents_check("at the end, little space", fd, buf, 10, 0);
+        bad_getdents_check("at the end, address 16", fd, (void *)16, 4096, 0);
+        close(fd);
+    }
+
+    return 0;
+}

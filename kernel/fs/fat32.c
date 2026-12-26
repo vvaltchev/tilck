@@ -299,7 +299,9 @@ fat_getdents_cb(struct fat_hdr *hdr,
         .name = entname,
     };
 
-    return ctx->vfs_cb(&dent, ctx->vfs_ctx);
+    /* Any value but 0 stops the walk: it's for the VFS, not for fat_walk() */
+    ctx->rc = ctx->vfs_cb(&dent, ctx->vfs_ctx);
+    return ctx->rc;
 }
 
 static int fat_getdents(fs_handle h, get_dents_func_cb cb, void *arg)
