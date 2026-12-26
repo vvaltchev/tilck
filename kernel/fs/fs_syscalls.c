@@ -318,8 +318,8 @@ user_segs_cursor(struct io_cursor *c,
     if (u_iovcnt <= 0)
         return -EINVAL;
 
-    if (sizeof(struct iovec) * iovcnt > ARGS_COPYBUF_SIZE)
-        return -EINVAL;
+    if (iovcnt > ARGS_COPYBUF_SIZE / sizeof(struct iovec))
+        return -EINVAL; /* too many: from now on, their size cannot wrap */
 
     if (copy_from_user(iov, u_iov, sizeof(struct iovec) * iovcnt))
         return -EFAULT;

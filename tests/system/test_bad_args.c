@@ -10,6 +10,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 
 #include <tilck/common/dp_abi.h>
 
@@ -232,5 +233,45 @@ int cmd_bad_gcov_buf(int argc, char **argv)
         DEVSHELL_CMD_ASSERT(rc == -EFAULT);
     }
 
+    return 0;
+}
+
+/*
+ * Test readv() and writev() with so many segments that the size of their array
+ * wraps, on a 32-bit machine, to the size of a few of them or of none. There
+ * are too many of them, wherever they are.
+ */
+int cmd_bad_iov_num(int argc, char **argv)
+{
+    static const int counts[] = { 1 << 29, (1 << 29) + 1, 1 << 30, INT_MAX };
+    static struct iovec segs[1];
+    const struct iovec *const ptrs[] = { segs, (void *)16, (void *)BASE_VA };
+    int fd, rc, failures = 0;
+
+    fd = open("/dev/null", O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    for (int i = 0; i < ARRAY_SIZE(counts); i++) {
+
+        for (int j = 0; j < ARRAY_SIZE(ptrs); j++) {
+
+            errno = 0;
+            rc = syscall(SYS_readv, fd, ptrs[j], counts[i]);
+            printf("readv(), %#x segments at %p: %d, errno: %d\n",
+                   counts[i], ptrs[j], rc, errno);
+
+            failures += rc != -1 || errno != EINVAL;
+
+            errno = 0;
+            rc = syscall(SYS_writev, fd, ptrs[j], counts[i]);
+            printf("writev(), %#x segments at %p: %d, errno: %d\n",
+                   counts[i], ptrs[j], rc, errno);
+
+            failures += rc != -1 || errno != EINVAL;
+        }
+    }
+
+    close(fd);
+    DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
