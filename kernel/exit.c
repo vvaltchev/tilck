@@ -227,6 +227,15 @@ void terminate_process(int exit_code, int term_sig)
 
     disable_preemption();
 
+    /*
+     * If a stop signal came before this point, the parent has been told that we
+     * are stopped. Therefore, stop before going on: it's as if the signal had
+     * come just before the exit. One that comes after this critical section
+     * finds a dying task, and it does nothing.
+     */
+    if (UNLIKELY(ti->stop_pending))
+        stop_curr_task();
+
     if (ti->wobj.type != WOBJ_NONE) {
 
         /*
@@ -248,6 +257,7 @@ void terminate_process(int exit_code, int term_sig)
 
     /* Drop the any pending signals and prevent new from being enqueued */
     drop_all_pending_signals(ti);
+    ASSERT(!is_task_stopped(ti));
     ti->dying = true;
 
     /*

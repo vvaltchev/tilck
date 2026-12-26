@@ -113,9 +113,12 @@ struct task {
      * or sleeping there. The task does not become STOPPED where it is, as it
      * could own a lock, or be the next one to get it, and all the tasks that
      * need that lock would wait for SIGCONT. It stops itself, in one of the
-     * two kinds of places where it owns none:
+     * three kinds of places where it owns none:
      *
      *  - just before it returns to user space: stop_curr_task();
+     *
+     *  - before it begins to exit, as it will not return to user space: the
+     *    same function, called by terminate_process();
      *
      *  - in a wait that a signal can end and that gives the task something
      *    that others could take, like the data of a pipe or the input of a
@@ -125,8 +128,9 @@ struct task {
      * as stopped for everybody else: see is_task_stopped(). That is how the
      * classic UNIX kernels do it: no system call is interrupted or restarted.
      *
-     * Invariant: stop_pending => the task is in the kernel. Therefore, every
-     * way back to user space has to check it.
+     * Invariant: stop_pending => the task is in the kernel, and it's not dying.
+     * Therefore, every way out of the kernel has to check it: the ones back to
+     * user space, and the exit.
      */
     bool stop_pending;
 

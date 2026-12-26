@@ -777,9 +777,10 @@ static int hangup_group_of_stopped_task(void *obj, void *arg)
     struct process *const exiting = arg;
     const int pgid = ti->pi->pgid;
 
-    /* A dying task can still have a stop pending, but it will never stop */
-    if (!is_task_stopped(ti) || is_task_dying(ti))
+    if (!is_task_stopped(ti))
         return 0;
+
+    ASSERT(!is_task_dying(ti));
 
     if (did_exit_remove_link(exiting, pgid) && is_proc_group_orphaned(pgid)) {
 

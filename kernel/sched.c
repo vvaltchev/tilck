@@ -850,7 +850,7 @@ void task_change_state_idempotent(struct task *ti, enum task_state new_state)
  *    one: it ends when it would have ended, and the time of a timeout runs.
  *
  *  - STOPPED: already stopped, nothing to do.
- *  - ZOMBIE: dying, nothing to do.
+ *  - Dying, or a ZOMBIE already: it will never stop, nothing to do.
  *
  * Interrupts are disabled because the timer IRQ wakes up tasks.
  */
@@ -861,7 +861,7 @@ void task_stop(struct task *ti)
     {
         const int state = atomic_load(&ti->state);
 
-        if (state != TASK_STATE_STOPPED && state != TASK_STATE_ZOMBIE) {
+        if (state != TASK_STATE_STOPPED && !is_task_dying(ti)) {
 
             ti->was_stopped = true;
 
@@ -876,8 +876,9 @@ void task_stop(struct task *ti)
 
 /*
  * Stop the current task, if ti->stop_pending. Called on the way back to user
- * space, with the preemption disabled just once, and returns when SIGCONT or
- * SIGKILL comes, with the preemption disabled as well.
+ * space, or before the task begins to exit, with the preemption disabled just
+ * once, and returns when SIGCONT or SIGKILL comes, with the preemption disabled
+ * as well.
  *
  * The flag and the state change together, with interrupts disabled: a signal
  * sent by an interrupt handler in between would find a task that is neither
