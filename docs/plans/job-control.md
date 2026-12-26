@@ -676,8 +676,15 @@ by a run, unless it says "by reading". To become rows of
   - no program headers (`a9c0a4a43`);
   - a segment in the area that belongs to `mmap()` (`d9bac9546`): refused,
     which is a limit of Tilck that Linux does not have.
-  - What Linux answers to these files was not measured: ENOEXEC is by the
-    documented meaning of that error.
+  - Measured on Linux after that (x86_64, in the sandbox, with files made
+    by a probe): only the file with no program headers gets ENOEXEC there.
+    For a segment bigger in the file than in memory, at a kernel address,
+    with a size that wraps, at address 0, or on the page of another one,
+    `execve()` goes past the point of no return and the new program is
+    killed by `SIGSEGV`. Tilck fails before it gives up the old program,
+    with ENOEXEC: the caller goes on. Segments in descending order run on
+    Linux; Tilck refuses them, as the ELF format wants them ascending and
+    the check for the overlaps relies on that.
 - **`sys_tilck_cmd()` does not check a negative command number:** the
   kernel loads a function pointer from outside its table and calls it. A
   panic on i386 and riscv64; by reading, the program can probably choose
