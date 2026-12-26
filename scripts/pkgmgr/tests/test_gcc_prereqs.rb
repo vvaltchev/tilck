@@ -163,6 +163,22 @@ class TestGccPrereqsAreCompiledAsGnu17 < Minitest::Test
                  "a CFLAGS would replace gmp's own ABI-tuned flags"
   end
 
+  # Not said, gmp names the CPU of the machine that builds it, and takes
+  # the assembly and the -march of that one.
+  def test_gmp_is_told_the_machine_and_no_cpu
+    pkg = HostGmpPackage.new
+    pkgmgr.register(pkg)
+    for name, triple in { "x86_64"  => "x86_64-pc-linux-gnu",
+                          "aarch64" => "aarch64-pc-linux-gnu" } do
+      host = scope.host.with(arch: ALL_HOST_ARCHS[name])
+      at = pkg.at(Scope.new(**scope.to_h.merge(host: host)))
+      for v in HostGccPackage::PREREQS.values.map { |p| Ver(p[:gmp]) }.uniq do
+        assert_equal ["--build=#{triple}"],
+                     Recipe.all_argv(at.build_steps(v)).grep(/\A--build/)
+      end
+    end
+  end
+
   def test_all_four_share_that_configure_line
     # mpfr, mpc and isl add --with-gmp and friends on top of the same
     # install_impl_internal; the dialect comes from the shared base.

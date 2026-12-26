@@ -137,6 +137,28 @@ class HostGmpPackage < GccPrereqPackage
     ["install/lib/libgmp.a", false],
     ["install/include/gmp.h", false],
   ]
+
+  # Which machine it is built for: said, and with no CPU in it.
+  #
+  # gmp's config.guess asks the CPU of the machine that builds, and calls
+  # it by its name, nehalem-pc-linux-gnu. That name chooses the assembly
+  # and is a -march for the C files, and the library is inside every cc1:
+  # the same recipe made another compiler on each kind of CPU, and one
+  # that could stop at an illegal instruction on an older one. The plain
+  # name is the least that a CPU of the architecture has, which is what
+  # gmp's manual says to give when a package is built for others.
+  #
+  # Not --enable-fat, the other way it has, although its bytes are the same
+  # on every machine too. That library has the routines of each CPU and
+  # picks a set when it runs, by the model of the CPU and not by what it
+  # can do: 6.1.0 takes every Skylake for one with BMI2 and 6.3.0 every
+  # Zen, and one sold without it, or a virtual machine that hides it,
+  # stops at an illegal instruction. An Intel after Kaby Lake it does not
+  # know, and gets the plain routines. And its C files are for the CPUs
+  # that the distro's compiler is for by default, where these are told.
+  def configure_flags(ver) = [
+    "--build=#{scope.host.arch.gcc_tc}-pc-linux-gnu",
+  ]
 end
 
 class HostMpfrPackage < GccPrereqPackage
