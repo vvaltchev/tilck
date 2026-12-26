@@ -493,6 +493,72 @@ int cmd_mmap6(int argc, char **argv)
     return 0;
 }
 
+/*
+ * The system call as it is, as the libc refuses some lengths by itself. The
+ * offset is a number of pages, and the memory can be read and written.
+ */
+static long
+raw_mmap(size_t len, int flags, int fd, size_t pgoff)
+{
+    const int prot = PROT_READ | PROT_WRITE;
+
+#ifdef SYS_mmap2
+    return syscall(SYS_mmap2, NULL, len, prot, flags, fd, pgoff);
+#else
+    return syscall(SYS_mmap, NULL, len, prot, flags, fd, pgoff * 4096);
+#endif
+}
+
+/*
+ * mmap() of so many bytes that rounding them up to a page gives zero, or just
+ * less than that: it fails, for anonymous memory and for a file.
+ */
+int cmd_mmap7(int argc, char **argv)
+{
+    static const size_t lens[] = { -1ul, -4094ul, -4095ul, -4096ul, -8192ul };
+    static const char path[] = "/tmp/mmap7_file";
+    const size_t pg = getpagesize();
+    int fd, rc, failures = 0;
+    long res;
+    char *p;
+
+    fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = ftruncate(fd, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    p = mmap5_anon(pg);
+
+    for (int i = 0; i < 2 * ARRAY_SIZE(lens); i++) {
+
+        const size_t len = lens[i / 2];
+        const bool anon = !(i % 2);
+
+        errno = 0;
+        res = anon ? raw_mmap(len, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0)
+                   : raw_mmap(len, MAP_SHARED, fd, 0);
+
+        printf("mmap(), %s, %#zx bytes: %#lx, errno: %d, expected: %d\n",
+               anon ? "anonymous" : "a file", len, res, errno, ENOMEM);
+
+        failures += res != -1 || errno != ENOMEM;
+    }
+
+    /* The mapping made before is still there, and new ones can be made */
+    DEVSHELL_CMD_ASSERT(p[0] == 'a' && p[pg - 1] == 'a');
+    rc = munmap(p, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    p = mmap5_anon(pg);
+    rc = munmap(p, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    close(fd);
+    rc = unlink(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}
+
 static size_t fork_oom_alloc_size;
 
 static void fork_oom_child(void *buf)

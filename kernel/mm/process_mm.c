@@ -243,6 +243,9 @@ sys_mmap_pgoff(void *addr, size_t len, int prot,
     if (!(prot & PROT_READ))
         return -EINVAL;
 
+    if (len > USER_MMAP_MAX_SZ)
+        return -ENOMEM; /* it never fits, and rounding it up can wrap */
+
     actual_len = pow2_round_up_at(len, PAGE_SIZE);
 
     if (fd == -1) {
