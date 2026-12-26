@@ -13,10 +13,15 @@
 
 #include <elf.h>
 
+/*
+ * Can `fp` be the frame that comes after the one at `sp`? It has to be above it
+ * in the same stack. We don't know where that stack ends, as it's not aligned
+ * to its size, but its frames cannot be further from each other than that.
+ */
 static bool fp_is_valid(ulong fp, ulong sp)
 {
     ulong low = sp + 2 * sizeof(void *);
-    ulong high = (sp + (KERNEL_STACK_SIZE - 1)) & ~(KERNEL_STACK_SIZE - 1);
+    ulong high = sp + KERNEL_STACK_SIZE;
 
     if (!fp || fp < low || fp > high || fp & 0x7)
         return false;
