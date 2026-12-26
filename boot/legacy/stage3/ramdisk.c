@@ -77,7 +77,11 @@ rd_compact_clusters(void *ramdisk, u32 rd_size)
             panic("Bad ramdisk: %s", err);
         }
 
-        fat_compact_clusters(&vol);
+        if (!fat_compact_clusters(&vol)) {
+            printk("\n");
+            panic("Bad ramdisk: damaged files or directories");
+        }
+
         ff_clu_off = fat_get_first_free_cluster_off(ramdisk);
         rd_size = fat_calculate_used_bytes(ramdisk);
 

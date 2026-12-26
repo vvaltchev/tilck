@@ -321,7 +321,7 @@ fat_search_entry(const struct fat_volume *v, const char *abspath, int *err);
 size_t fat_get_file_size(struct fat_entry *entry);
 u32 fat_get_first_free_cluster_off(struct fat_hdr *hdr);
 u32 fat_calculate_used_bytes(struct fat_hdr *hdr);
-void fat_compact_clusters(const struct fat_volume *v);
+bool fat_compact_clusters(const struct fat_volume *v);
 bool fat_is_first_data_sector_aligned(struct fat_hdr *hdr, u32 page_size);
 void fat_align_first_data_sector(struct fat_hdr *hdr, u32 page_size);
 

@@ -120,7 +120,12 @@ LoadRamdisk_CompactClusters(struct load_ramdisk_ctx *ctx)
             goto end;
         }
 
-        fat_compact_clusters(&vol);
+        if (!fat_compact_clusters(&vol)) {
+            Print(L"\nBad ramdisk: damaged files or directories\n");
+            status = EFI_VOLUME_CORRUPTED;
+            goto end;
+        }
+
         ff_clu_off = fat_get_first_free_cluster_off(fat_hdr);
         ctx->tot_used_bytes = fat_calculate_used_bytes(fat_hdr);
 

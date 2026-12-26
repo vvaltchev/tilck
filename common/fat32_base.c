@@ -867,11 +867,80 @@ fat_read_whole_file(const struct fat_volume *v,
     return tot_read;
 }
 
+/*
+ * The compaction visits the directories with a recursion, in the bootloaders,
+ * where the stack is small: this is the greatest depth of a directory.
+ */
+#define FAT_COMPACT_MAX_DEPTH                  64
+
 struct compact_ctx {
 
     struct fat_walk_static_params walk_params;
     u32 ffc;                                     /* first free cluster */
+    u32 clusters_left;                           /* clusters not visited yet */
+    u32 depth;                                   /* depth of the directory */
+    bool damaged;                                /* the image is damaged */
 };
+
+/*
+ * Moves the clusters of an entry to free ones that come before them, if any.
+ * Returns false if the image is damaged.
+ */
+static bool
+fat_compact_chain(struct compact_ctx *ctx, struct fat_entry *e)
+{
+    const struct fat_volume *const v = ctx->walk_params.vol;
+    struct fat_hdr *const hdr = v->hdr;
+    const enum fat_type ft = v->type;
+    struct fat_chain chain;
+    u32 prev_clu = 0;
+    int rc;
+
+    if (!fat_chain_begin(v, &chain, fat_get_first_cluster(e)))
+        return false;
+
+    do {
+
+        const u32 clu = chain.clu;
+
+        /*
+         * A cluster is in one chain only: with more clusters in the chains than
+         * in the volume, some chains, or some directories, are not separate.
+         */
+        if (!ctx->clusters_left)
+            return false;
+
+        ctx->clusters_left--;
+
+        /* Move forward `ctx->ffc`, if necessary */
+        while (ctx->ffc < clu && fat_read_fat_entry(hdr, ft, 0, ctx->ffc))
+            ctx->ffc++;
+
+        if (ctx->ffc < clu) {
+
+            chain.clu = ctx->ffc++;
+
+            memcpy(fat_get_pointer_to_cluster_data(hdr, chain.clu),
+                   fat_get_pointer_to_cluster_data(hdr, clu),
+                   fat_get_cluster_size(hdr));
+
+            fat_write_fat_entry(hdr, ft, 0, chain.clu,
+                                fat_read_fat_entry(hdr, ft, 0, clu));
+            fat_write_fat_entry(hdr, ft, 0, clu, 0);
+
+            if (prev_clu)
+                fat_write_fat_entry(hdr, ft, 0, prev_clu, chain.clu);
+            else
+                fat_set_first_cluster(e, chain.clu);
+        }
+
+        prev_clu = chain.clu;
+        rc = fat_chain_next(v, &chain);
+
+    } while (rc > 0);
+
+    return !rc;
+}
 
 static int
 fat_compact_walk_cb(struct fat_hdr *hdr,
@@ -880,11 +949,7 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
                     const char *longname,
                     void *arg)
 {
-    const u32 first_clu = fat_get_first_cluster(e);
-    const u32 clu_size = fat_get_cluster_size(hdr);
-    u32 clu = first_clu, next_clu, last_clu = 0;
     struct compact_ctx *const ctx = arg;
-    const u32 end = ctx->walk_params.vol->end_cluster;
 
     {
         char name[16];
@@ -894,56 +959,58 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
             return 0; /* It makes no sense to visit '.' and '..' */
     }
 
-    do {
+    if (!e->directory && !fat_get_first_cluster(e))
+        return 0; /* An empty file has no clusters */
 
-        next_clu = fat_read_fat_entry(hdr, ft, 0, clu);
-
-        /* Move forward `ctx->ffc`, if necessary */
-        while (ctx->ffc < end && fat_read_fat_entry(hdr, ft, 0, ctx->ffc))
-            ctx->ffc++;
-
-        if (clu > ctx->ffc) {
-
-            void *src = fat_get_pointer_to_cluster_data(hdr, clu);
-            void *dest = fat_get_pointer_to_cluster_data(hdr, ctx->ffc);
-            memcpy(dest, src, clu_size);
-
-            if (clu == first_clu)
-                fat_set_first_cluster(e, ctx->ffc);
-            else
-                fat_write_fat_entry(hdr, ft, 0, last_clu, ctx->ffc);
-
-            fat_write_fat_entry(hdr, ft, 0, ctx->ffc, next_clu);
-            fat_write_fat_entry(hdr, ft, 0, clu, 0);
-            clu = ctx->ffc++;
-        }
-
-        last_clu = clu;
-        clu = next_clu;
-
-    } while (!fat_is_end_of_clusterchain(ft, clu));
-
-
-    if (e->directory) {
-        fat_walk(&ctx->walk_params, fat_get_first_cluster(e));
+    if (!fat_compact_chain(ctx, e)) {
+        ctx->damaged = true;
+        return -1;
     }
 
-    return 0;
+    if (e->directory) {
+
+        if (ctx->depth == FAT_COMPACT_MAX_DEPTH) {
+            ctx->damaged = true;
+            return -1;
+        }
+
+        ctx->depth++;
+
+        if (fat_walk(&ctx->walk_params, fat_get_first_cluster(e)) < 0)
+            ctx->damaged = true;
+
+        ctx->depth--;
+    }
+
+    return ctx->damaged ? -1 : 0; /* stop all the walks, if damaged */
 }
 
-void fat_compact_clusters(const struct fat_volume *v)
+/*
+ * Moves the clusters in use to the beginning of the volume. Returns false if it
+ * finds that the image is damaged: then, the image must not be used anymore.
+ *
+ * NOTE: when the FAT says that a cluster of a file is free, another file might
+ * be moved there before that one is visited. This is not detected: that would
+ * take one more visit of all the files, at boot.
+ */
+bool fat_compact_clusters(const struct fat_volume *v)
 {
     struct compact_ctx cctx;
 
-    cctx.ffc = 2;
-    cctx.walk_params = (struct fat_walk_static_params) {
-        .ctx = NULL,
-        .vol = v,
-        .cb = &fat_compact_walk_cb,
-        .arg = &cctx,
+    cctx = (struct compact_ctx) {
+        .walk_params = {
+            .ctx = NULL,
+            .vol = v,
+            .cb = &fat_compact_walk_cb,
+            .arg = &cctx,
+        },
+        .ffc = 2,
+        .clusters_left = v->end_cluster - 2,
+        .depth = 0,
+        .damaged = false,
     };
 
-    fat_walk(&cctx.walk_params, 0);
+    return !fat_walk(&cctx.walk_params, 0) && !cctx.damaged;
 }
 
 u32

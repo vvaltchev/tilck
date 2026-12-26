@@ -340,7 +340,7 @@ TEST_F(fat_image, last_clusters_count_as_the_others)
         EXPECT_EQ(fat_get_first_free_cluster_off(hdr()), end_off + bps);
 
         const vector<char> before = image;
-        fat_compact_clusters(vol());
+        EXPECT_TRUE(fat_compact_clusters(vol()));
         EXPECT_EQ(image, before) << file;
         EXPECT_EQ(read_file(F1_PATH), F1_CONTENT);
     }
@@ -594,5 +594,71 @@ TEST_F(fat_image, read_of_a_file_with_a_loop)
         EXPECT_EQ(vfs_seek(h, -1, SEEK_END), (offt)(1024 * MB - 1));
         EXPECT_EQ(vfs_read(h, buf.data(), 1), -EIO);
         vfs_close(h);
+    }
+}
+
+/* The bootloaders move the clusters of the ramdisk, to leave no free ones */
+TEST_F(fat_image, compaction)
+{
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+
+        struct fat_entry *big = find("/bigfile");
+        vector<char> before(big->DIR_FileSize), after(big->DIR_FileSize);
+
+        ASSERT_EQ(fat_read_whole_file(vol(), big, &before[0], before.size()),
+                  before.size());
+
+        /* Make a hole at the beginning: the content of that file is lost */
+        const u32 hole = fat_get_first_cluster(find(F1_PATH));
+        set_fat(hole, 0);
+        fat_set_first_cluster(find(F1_PATH), 0);
+
+        ASSERT_LT(fat_get_first_free_cluster_off(hdr()),
+                  fat_calculate_used_bytes(hdr()));
+
+        EXPECT_TRUE(fat_compact_clusters(vol())) << file;
+        EXPECT_EQ(fat_get_first_free_cluster_off(hdr()),
+                  fat_calculate_used_bytes(hdr())) << file;
+
+        big = find("/bigfile");
+        ASSERT_EQ(fat_read_whole_file(vol(), big, &after[0], after.size()),
+                  after.size());
+        EXPECT_TRUE(before == after) << file;
+    }
+}
+
+TEST_F(fat_image, compaction_of_a_damaged_image)
+{
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+
+        const u32 big_clu = fat_get_first_cluster(find("/bigfile"));
+        const u32 testdir_clu = fat_get_first_cluster(find("/testdir"));
+        vector<u32> bad_next = bad_next_clusters();
+
+        bad_next.push_back(big_clu); /* a loop */
+
+        for (u32 next : bad_next) {
+
+            load_image(file);
+            set_fat(big_clu, next);
+            const bool success = fat_compact_clusters(vol());
+
+            /*
+             * With 0, the first cluster of the file is a free one: another file
+             * might have been moved there before, and that is not detected.
+             */
+            if (next != 0) {
+                EXPECT_FALSE(success) << file << ": next cluster " << next;
+            }
+        }
+
+        /* A directory inside itself: good chains, but a tree with no end */
+        load_image(file);
+        fat_set_first_cluster(find("/testdir/dir1"), testdir_clu);
+        EXPECT_FALSE(fat_compact_clusters(vol())) << file;
     }
 }
