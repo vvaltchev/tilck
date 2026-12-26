@@ -34,12 +34,38 @@ fat_fs_walk_generic(struct fat_fs_device_data *d,
                       : fat_get_first_cluster(e));
 }
 
+/*
+ * Moves `chain`, a position in the chain of the file `h`, to the cluster number
+ * `idx` of the file, from 0. The chain can be followed only forward, so a move
+ * back starts from the first cluster. The first move starts from there too: a
+ * zeroed `chain` is at no cluster.
+ *
+ * Returns -EIO if the image is damaged and there is no way to that cluster. In
+ * that case, `chain` stays at the last good one.
+ */
+static int
+fat_goto_cluster(struct fatfs_handle *h, struct fat_chain *chain, u32 idx)
+{
+    const struct fat_fs_device_data *const d = h->fs->device_data;
+
+    if (!chain->clu || idx < chain->idx) {
+        if (!fat_chain_begin(&d->vol, chain, fat_get_first_cluster(h->e)))
+            return -EIO;
+    }
+
+    while (chain->idx < idx) {
+        if (fat_chain_next(&d->vol, chain) <= 0)
+            return -EIO;
+    }
+
+    return 0;
+}
+
 STATIC ssize_t
 fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
 {
     struct fatfs_handle *h = (struct fatfs_handle *) handle;
     struct fat_fs_device_data *d = h->fs->device_data;
-    const struct fat_volume *const v = &d->vol;
     offt fsize = (offt)h->e->DIR_FileSize;
     offt written_to_buf = 0;
 
@@ -55,126 +81,33 @@ fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
     if (h->e->directory)
         return -EISDIR;
 
-    if (*pos >= fsize) {
+    /* At the end of the file, or past it, there is nothing to read */
+    while (c->left && *pos < fsize) {
 
-        /*
-         * The cursor is at the end or past the end: nothing to read.
-         */
-
-        return 0;
-    }
-
-    do {
-
-        u32 fatval;
-        char *data = fat_get_pointer_to_cluster_data(v->hdr, h->curr_cluster);
-
-        const offt file_rem       = fsize - *pos;
-        const offt buf_rem        = (offt)c->left;
-        const offt cluster_off    = *pos % (offt)d->cluster_size;
-        const offt cluster_rem    = (offt)d->cluster_size - cluster_off;
-        const offt to_read        = MIN3(cluster_rem, buf_rem, file_rem);
+        char *data;
         size_t n;
+        const u32 file_off     = (u32)*pos;    /* the size of a file is a u32 */
+        const u32 clu_off      = file_off % d->cluster_size;
+        const size_t clu_rem   = d->cluster_size - clu_off;
+        const size_t file_rem  = (size_t)(fsize - *pos);
+        const size_t to_read   = MIN3(clu_rem, c->left, file_rem);
 
-        ASSERT(to_read >= 0);
+        if (fat_goto_cluster(h, &h->chain, file_off / d->cluster_size)) {
 
-        n = io_copy_to(c, data + cluster_off, (size_t)to_read);
+            /* The next read fails, if there is something to return now */
+            return written_to_buf ? (ssize_t)written_to_buf : -EIO;
+        }
+
+        data = fat_get_pointer_to_cluster_data(d->vol.hdr, h->chain.clu);
+        n = io_copy_to(c, data + clu_off, to_read);
         written_to_buf += (offt)n;
         *pos += (offt)n;
 
-        if (n < (size_t)to_read)
+        if (n < to_read)
             break; /* the caller's memory took fewer bytes: stop here */
-
-        if (to_read < cluster_rem) {
-
-            /*
-             * We read less than cluster_rem because the buf was not big enough
-             * or because the file was not big enough. In either case, we cannot
-             * continue.
-             */
-            break;
-        }
-
-        // find the next cluster
-        fatval = fat_read_fat_entry(v->hdr, v->type, 0, h->curr_cluster);
-
-        if (fat_is_end_of_clusterchain(v->type, fatval)) {
-            ASSERT(*pos == fsize);
-            break;
-        }
-
-        // we do not expect BAD CLUSTERS
-        ASSERT(!fat_is_bad_cluster(v->type, fatval));
-
-        h->curr_cluster = fatval; // go reading the new cluster in the chain.
-
-    } while (true);
-
-    return (ssize_t)written_to_buf;
-}
-
-
-STATIC int
-fat_rewind(fs_handle handle)
-{
-    struct fatfs_handle *h = (struct fatfs_handle *) handle;
-    h->h_fpos = 0;
-    h->curr_cluster = fat_get_first_cluster(h->e);
-    return 0;
-}
-
-STATIC offt
-fat_seek_forward(fs_handle handle, offt dist)
-{
-    struct fatfs_handle *h = (struct fatfs_handle *) handle;
-    struct fat_fs_device_data *d = h->fs->device_data;
-    const struct fat_volume *const v = &d->vol;
-    offt fsize = (offt)h->e->DIR_FileSize;
-    offt moved_distance = 0;
-
-    if (dist == 0)
-        return h->h_fpos;
-
-    if (h->h_fpos + dist > fsize) {
-        /* Allow, like Linux does, to seek past the end of a file. */
-        h->h_fpos += dist;
-        h->curr_cluster = (u32) -1; /* invalid cluster */
-        return (offt) h->h_fpos;
     }
 
-    do {
-
-        u32 fatval;
-        const offt file_rem       = fsize - h->h_fpos;
-        const offt dist_rem       = dist - moved_distance;
-        const offt cluster_off    = h->h_fpos % (offt)d->cluster_size;
-        const offt cluster_rem    = (offt)d->cluster_size - cluster_off;
-        const offt to_move        = MIN3(cluster_rem, dist_rem, file_rem);
-
-        ASSERT(to_move >= 0);
-
-        moved_distance += to_move;
-        h->h_fpos += to_move;
-
-        if (to_move < cluster_rem)
-            break;
-
-        // find the next cluster
-        fatval = fat_read_fat_entry(v->hdr, v->type, 0, h->curr_cluster);
-
-        if (fat_is_end_of_clusterchain(v->type, fatval)) {
-            ASSERT(h->h_fpos == fsize);
-            break;
-        }
-
-        // we do not expect BAD CLUSTERS
-        ASSERT(!fat_is_bad_cluster(v->type, fatval));
-
-        h->curr_cluster = fatval; // go reading the new cluster in the chain.
-
-    } while (true);
-
-    return (offt)h->h_fpos;
+    return (ssize_t)written_to_buf;
 }
 
 static offt
@@ -193,50 +126,36 @@ STATIC offt
 fat_seek(fs_handle handle, offt off, int whence)
 {
     struct fatfs_handle *fh = handle;
+    offt new_pos;
 
     if (fh->e->directory)
         return fat_seek_dir(fh, off, whence);
 
-    const offt curr_pos = fh->h_fpos;
-
     switch (whence) {
 
         case SEEK_SET:
-
-            if (off < 0)
-                return -EINVAL; /* invalid negative offset */
-
-            fat_rewind(handle);
+            new_pos = off;
             break;
 
         case SEEK_END:
-
-            off = (offt) fh->e->DIR_FileSize + off;
-
-            if (off < 0)
-                return -EINVAL;
-
-            fat_rewind(handle);
+            new_pos = (offt) fh->e->DIR_FileSize + off;
             break;
 
         case SEEK_CUR:
-
-            /* Before the start, or past OFFT_MAX, where the sum wraps around */
-            if (curr_pos + off < 0)
-                return -EINVAL;
-
-            if (off < 0) {
-                off = curr_pos + off;
-                fat_rewind(handle);
-            }
-
+            new_pos = fh->h_fpos + off;
             break;
 
         default:
             return -EINVAL;
     }
 
-    return fat_seek_forward(handle, off);
+    /* Before the start, or past OFFT_MAX, where the sum wraps around */
+    if (new_pos < 0)
+        return -EINVAL;
+
+    /* As on Linux, also past the end. The next read goes to its cluster */
+    fh->h_fpos = new_pos;
+    return new_pos;
 }
 
 struct datetime
@@ -483,7 +402,6 @@ fat_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mode)
 
     h->e = e;
     h->h_fpos = 0;
-    h->curr_cluster = fat_get_first_cluster(e);
 
     if (d->mmap_support)
         h->spec_flags = VFS_SPFL_MMAP_SUPPORTED;

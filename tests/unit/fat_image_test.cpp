@@ -503,3 +503,96 @@ TEST_F(fat_image, read_whole_file_with_a_loop)
                   in_memory) << file;
     }
 }
+
+/* A read gives what comes before the damage, and the next one fails */
+TEST_F(fat_image, read_of_a_file_with_a_damaged_chain)
+{
+    vector<char> buf(16 * KB), good(16 * KB);
+    fs_handle h;
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+        ASSERT_TRUE(mount());
+
+        struct fat_entry *e = find("/bigfile");
+        const u32 clu = fat_get_first_cluster(e);
+        const u32 next = get_fat(clu);
+        const ssize_t clu_size = fat_get_cluster_size(hdr());
+        vector<u32> bad_next = bad_next_clusters();
+
+        bad_next.push_back(end_of_chain()); /* the size is not the right one */
+        ASSERT_EQ(vfs_open("/bigfile", &h, 0, O_RDONLY), 0);
+        ASSERT_EQ(vfs_read(h, good.data(), good.size()), (ssize_t)good.size());
+
+        for (u32 bad : bad_next) {
+
+            SCOPED_TRACE(string(file) + ": next cluster " + to_string(bad));
+            set_fat(clu, bad);
+
+            ASSERT_EQ(vfs_seek(h, 10, SEEK_SET), 10);
+            EXPECT_EQ(vfs_read(h, buf.data(), buf.size()), clu_size - 10);
+            EXPECT_EQ(memcmp(buf.data(), &good[10], clu_size - 10), 0);
+            EXPECT_EQ(vfs_read(h, buf.data(), buf.size()), -EIO);
+            EXPECT_EQ(vfs_read(h, buf.data(), buf.size()), -EIO);
+            EXPECT_EQ(vfs_seek(h, 0, SEEK_CUR), clu_size);
+
+            /* As on Linux, a seek does not look for the cluster */
+            EXPECT_EQ(vfs_seek(h, 5 * clu_size, SEEK_SET), 5 * clu_size);
+            EXPECT_EQ(vfs_read(h, buf.data(), buf.size()), -EIO);
+
+            /* The first cluster is still good */
+            ASSERT_EQ(vfs_seek(h, 0, SEEK_SET), 0);
+            EXPECT_EQ(vfs_read(h, buf.data(), 100), 100);
+            EXPECT_EQ(memcmp(buf.data(), good.data(), 100), 0);
+
+            /* With the right cluster, everything works again */
+            set_fat(clu, next);
+            ASSERT_EQ(vfs_seek(h, clu_size, SEEK_SET), clu_size);
+            EXPECT_EQ(vfs_read(h, buf.data(), 100), 100);
+            EXPECT_EQ(memcmp(buf.data(), &good[clu_size], 100), 0);
+        }
+
+        vfs_close(h);
+
+        for (u32 bad : { 0u, 1u, end_cluster() - 1, end_cluster() }) {
+            fat_set_first_cluster(e, bad);
+            ASSERT_EQ(vfs_open("/bigfile", &h, 0, O_RDONLY), 0);
+            EXPECT_EQ(vfs_read(h, buf.data(), 100), -EIO) << bad;
+            vfs_close(h);
+        }
+    }
+}
+
+TEST_F(fat_image, read_of_a_file_with_a_loop)
+{
+    vector<char> buf(16 * KB);
+    fs_handle h;
+    ssize_t rc;
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+        ASSERT_TRUE(mount());
+
+        struct fat_entry *e = find("/bigfile");
+        const u32 clu = fat_get_first_cluster(e);
+        const ssize_t in_memory =
+            (vol()->end_cluster - 2) * fat_get_cluster_size(hdr());
+        ssize_t tot = 0;
+
+        e->DIR_FileSize = 1024 * MB;
+        set_fat(clu, clu);
+        ASSERT_EQ(vfs_open("/bigfile", &h, 0, O_RDONLY), 0);
+
+        while ((rc = vfs_read(h, buf.data(), buf.size())) > 0)
+            tot += rc;
+
+        EXPECT_EQ(rc, -EIO) << file;
+        EXPECT_EQ(tot, in_memory) << file;
+
+        EXPECT_EQ(vfs_seek(h, -1, SEEK_END), (offt)(1024 * MB - 1));
+        EXPECT_EQ(vfs_read(h, buf.data(), 1), -EIO);
+        vfs_close(h);
+    }
+}

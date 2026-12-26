@@ -36,7 +36,7 @@ struct fatfs_handle {
 
     /* fs-specific members */
     struct fat_entry *e;
-    u32 curr_cluster;
+    struct fat_chain chain;   /* the cluster of the last read, zeroed if none */
 };
 
 STATIC_ASSERT(sizeof(struct fatfs_handle) <= MAX_FS_HANDLE_SIZE);
