@@ -86,7 +86,7 @@ int sys_tilck_cmd(int cmd_n, ulong a1, ulong a2, ulong a3, ulong a4)
 {
     tilck_cmd_func func;
 
-    if (cmd_n >= TILCK_CMD_COUNT)
+    if (!IN_RANGE(cmd_n, 0, TILCK_CMD_COUNT))
         return -EINVAL;
 
     *(void **)(&func) = tilck_cmds[cmd_n];
