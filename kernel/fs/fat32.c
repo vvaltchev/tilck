@@ -43,7 +43,7 @@ fat_fs_walk_generic(struct fat_fs_device_data *d,
  * Returns -EIO if the image is damaged and there is no way to that cluster. In
  * that case, `chain` stays at the last good one.
  */
-static int
+int
 fat_goto_cluster(struct fatfs_handle *h, struct fat_chain *chain, u32 idx)
 {
     const struct fat_fs_device_data *const d = h->fs->device_data;

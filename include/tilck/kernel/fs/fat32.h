@@ -41,6 +41,9 @@ struct fatfs_handle {
 
 STATIC_ASSERT(sizeof(struct fatfs_handle) <= MAX_FS_HANDLE_SIZE);
 
+int
+fat_goto_cluster(struct fatfs_handle *h, struct fat_chain *chain, u32 idx);
+
 struct mnt_fs *fat_mount_ramdisk(void *vaddr, size_t rd_size, u32 flags);
 void fat_umount_ramdisk(struct mnt_fs *fs);
 

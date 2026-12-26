@@ -266,3 +266,31 @@ TEST_F(fat_mmap_big_clusters, no_page_past_the_end_of_the_file)
         unmap_pages(nullptr, TO_PTR(map_va), end - first, false);
     }
 }
+
+/* A chain that is damaged, or shorter than the file: nothing stays mapped */
+TEST_F(fat_mmap_big_clusters, damaged_chain)
+{
+    struct fat_hdr *const hdr = (struct fat_hdr *)fat_image;
+    const u32 clu = file_clusters[1];
+    const size_t good_pages = 2 * CLU_PAGES;
+
+    for (u32 next : { 0u, 1u, 100u, TOT_CLUSTERS + 2u, 0xfff7u, 0xffffu }) {
+
+        fat_write_fat_entry(hdr, fat16_type, 0, clu, next);
+
+        /* The whole file, and then only pages that cannot be reached */
+        EXPECT_EQ(map_file(0, FILE_PAGES), -EIO) << next;
+        EXPECT_EQ(map_file(good_pages + 1, 2), -EIO) << next;
+
+        for (size_t i = 0; i < FILE_PAGES; i++)
+            ASSERT_EQ(mapped_page_val(i), 0) << next;
+
+        /* What comes before the damage can be mapped */
+        ASSERT_EQ(map_file(0, good_pages), 0) << next;
+
+        for (size_t i = 0; i < good_pages; i++)
+            EXPECT_EQ(mapped_page_val(i), file_page_val(i)) << next;
+
+        unmap_pages(nullptr, TO_PTR(map_va), good_pages, false);
+    }
+}

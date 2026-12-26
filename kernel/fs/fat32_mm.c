@@ -111,11 +111,11 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     struct fat_fs_device_data *d = fh->fs->device_data;
     const size_t file_end =
         pow2_round_up_at(fat_get_file_size(fh->e), PAGE_SIZE);
-    const size_t off_begin = um->off;
-    const size_t off_end = MIN(off_begin + um->len, file_end);
-    ulong vaddr = um->vaddr, off = 0;
-    size_t mapped_cnt, tot_mapped_cnt = 0;
-    u32 clu;
+    const size_t off_end = MIN(um->off + um->len, file_end);
+    struct fat_chain chain = {0};
+    size_t off = um->off;
+    size_t tot_mapped_cnt = 0;
+    int rc = 0;
 
     if (!d->mmap_support)
         return -ENODEV; /* We do NOT support mmap for this "superblock" */
@@ -126,81 +126,49 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     if (flags & VFS_MM_DONT_MMAP)
         return 0;
 
-    // No page of the region is inside the file: nothing to map. An empty file
-    // has no clusters at all.
-    if (off_begin >= off_end)
-        return 0;
+    /*
+     * Each iteration maps the pages of the region that are in one cluster. When
+     * no page of the region is inside the file, as in an empty file, which has
+     * no clusters at all, there is nothing to map.
+     */
+    while (off < off_end) {
 
-    clu = fat_get_first_cluster(fh->e);
-
-    do {
-
+        // A cluster can be bigger than a page: the region might begin and end
+        // in the middle of one.
+        const size_t clu_off = off % d->cluster_size;
+        const size_t len = MIN(d->cluster_size - clu_off, off_end - off);
+        const size_t pg_count = len >> PAGE_SHIFT;
+        size_t mapped_cnt;
         char *data;
-        const ulong clu_end_off = off + d->cluster_size;
 
-        // Are we past the end of the mapped region?
-        if (off >= off_end)
+        if ((rc = fat_goto_cluster(fh, &chain, (u32)(off / d->cluster_size))))
             break;
 
-        // Does this cluster belong to the mapped region?
-        if (clu_end_off > off_begin) {
+        data = fat_get_pointer_to_cluster_data(d->vol.hdr, chain.clu);
+        mapped_cnt = map_pages(pdir,
+                               (void *)(um->vaddr + (off - um->off)),
+                               LIN_VA_TO_PA(data + clu_off),
+                               pg_count,
+                               PAGING_FL_US | PAGING_FL_SHARED);
 
-            // The cluster ends *after* the beginning of our region
-            data = fat_get_pointer_to_cluster_data(d->vol.hdr, clu);
+        tot_mapped_cnt += mapped_cnt;
 
-            if (off < off_begin) {
-
-                // Our region begins somewhere in the middle of this cluster.
-                // This can happen only with cluster_size > PAGE_SIZE.
-                data += off_begin - off;
-                off = off_begin;
-            }
-
-            /*
-             * Calculate the number of pages to mmap, considering that:
-             *    - we cannot mmap in this iteration further than clu_end_off
-             *    - we must not mmap further than off_end
-             */
-            size_t pg_count = (MIN(clu_end_off, off_end) - off) >> PAGE_SHIFT;
-
-            mapped_cnt = map_pages(pdir,
-                                   (void *)vaddr,
-                                   LIN_VA_TO_PA(data),
-                                   pg_count,
-                                   PAGING_FL_US | PAGING_FL_SHARED);
-
-            tot_mapped_cnt += mapped_cnt;
-
-            if (mapped_cnt != pg_count) {
-                unmap_pages_permissive(pdir,
-                                       (void *)um->vaddr,
-                                       tot_mapped_cnt,
-                                       false);
-                return -ENOMEM;
-            }
-
-            vaddr += pg_count << PAGE_SHIFT;
-            off += pg_count << PAGE_SHIFT;
-
-            // We got to the end of the cluster or to the end of our region,
-            // which can be in the middle of this cluster.
-            ASSERT(off == MIN(clu_end_off, off_end));
-
-        } else {
-
-            // We skipped the whole cluster
-            off += d->cluster_size;
+        if (mapped_cnt != pg_count) {
+            rc = -ENOMEM;
+            break;
         }
 
-        // Get the next cluster# from the File Allocation Table
-        clu = fat_read_fat_entry(d->vol.hdr, d->vol.type, 0, clu);
+        off += len;
+    }
 
-        // We do not expect BAD CLUSTERS
-        ASSERT(!fat_is_bad_cluster(d->vol.type, clu));
+    if (rc) {
+        unmap_pages_permissive(pdir,
+                               (void *)um->vaddr,
+                               tot_mapped_cnt,
+                               false);
+    }
 
-    } while (!fat_is_end_of_clusterchain(d->vol.type, clu));
-
-    return 0;
+    return rc;
 }
 
 int fat_munmap(struct user_mapping *um, void *vaddrp, size_t len)
