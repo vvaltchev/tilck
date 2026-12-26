@@ -5,8 +5,9 @@ Asked by the owner on 2026-12-25, after the check flagged 18 host installs
 sure that we're rebuilding packages only when it's needed".
 
 **Status:** review done. Decided by the owner on 2026-12-25: the rule on the
-host libraries (R2) is not a bug and stays as it is; R1, M1 and M2 are to
-be fixed, and M3 answered. Nothing changed in the package manager yet.
+host libraries (R2) is not a bug and stays as it is. R1, M1 and M2 are
+fixed (`2d6ad5c10`, `83aea2284`, `5c22fac93`), with no install rebuilt. M3
+is answered: two gaps, both waiting for a decision. See "What was done".
 
 ## The short version
 
@@ -169,4 +170,63 @@ compared (2 or older; today's is 5), is stale too.
 2. R2: the owner's decision between A, B and C.
 3. M3: two questions to answer before or with step 1.
 
-Until then: do not run `--rebuild` with `CC=clang`.
+## What was done
+
+- **R1, `2d6ad5c10`.** The recipes name the compiler as `$HOST_CC` and
+  `$HOST_CXX`, expanded when a build runs. Records get a new format, 6. A
+  record of format 5 or older is read, never rewritten: its digest is
+  computed again from today's steps with a command in place of the token,
+  trying the compiler that asks and the names of the one that built the
+  install (its `.install` says which). A match proves that every other word
+  of the steps is the same; with no match the install is stale, as before.
+  A lint rule and a test that renders every recipe as another machine would
+  keep it from coming back.
+- **M1, `83aea2284`.** The files of the repository that a recipe reads are
+  found in its steps, not declared, so no recipe can forget one: busybox,
+  u-boot and the host's `mconf` (which declares that the content of
+  busybox's config does not matter to it). For a record from before, the
+  copy that the install kept is compared with the file as it is now.
+- **M2, `5c22fac93`.** CMake passes what it is configuring (the root of the
+  toolchain, the architecture, the board, the version of the cross
+  compiler, the host compiler) to every question it asks.
+- **Seen on the real tree, with read-only runs:** the check is silent for
+  i386, x86_64 and both riscv64 boards, with gcc and with clang; the dry
+  run of a rebuild under clang says that every install was built from the
+  sources we have (it listed 18 before). With `CONFIG_ASH_JOB_CONTROL=y`
+  in a scratch copy, the check names busybox and the dry run lists its
+  four installs and nothing else. `clang_wconv` configures.
+- **Know before a rebuild:** a new build writes a record of format 6. A
+  checkout from before these commits reads such an install as stale.
+
+## M3, answered
+
+- **A package that was built against another one is not stale when that
+  one is rebuilt from a different recipe** (tried in a test tree). It
+  matters for what is linked statically: vim with ncurses, `mconf` with the
+  host's ncurses, the host GCC with gmp, mpfr, mpc and isl. A way to fix
+  it: a line per dependency with the digest of its recipe, files and
+  sources. The cost: a change in gmp's recipe rebuilds the GCCs. Open, for
+  the owner.
+- **The variables of the shell reach a build and leave no trace** (tried):
+  `CFLAGS`, `LDFLAGS`, `CPPFLAGS`, `PKG_CONFIG_PATH`, `MAKEFLAGS`. The
+  record is the same and the check is silent. An exported `MAKEFLAGS=-j20`
+  would also build tcc in parallel, which its recipe avoids on purpose (by
+  reading). A way to fix it: clear a list of such variables around a
+  build. Which ones is a decision: a user of Homebrew may need some. Open.
+
+## Also found, open
+
+- **`-a` and `-b` are accepted and ignored by `--check-for-updates` and
+  `--rebuild`** (tried), so `-a ALL` covers nothing more. The check looks
+  at every install, at any coordinates, of the packages that the
+  architecture of the call supports: from i386 the four busyboxes are
+  judged and u-boot never is.
+- Under clang, `$HOST_CXX` is the C driver: the real path of `clang++` is
+  `clang-23` (by reading). A link to ccache would resolve to ccache.
+- A patch for one architecture makes the installs of every architecture
+  stale (by reading; tcc has such patches).
+- The build of freedoom is not in its digest (by reading).
+- Every run creates the target directories, the read-only modes and the
+  dry runs too (by reading).
+- A change of a patch, a recipe or a config does not make `make` run CMake
+  again; only the version files and the pins do (by reading).
