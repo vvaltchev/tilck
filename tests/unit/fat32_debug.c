@@ -100,7 +100,8 @@ dump_dir_entry(struct fat_hdr *hdr,
     struct debug_fat_walk_ctx *ctx = arg;
     u32 clu;
 
-    fat_get_short_name(entry, shortname);
+    if (!fat_get_short_name(entry, shortname))
+        strcpy(shortname, "<bad short name>");
 
     for (int i = 0; i < 4 * ctx->level; i++)
         indentbuf[i] = ' ';

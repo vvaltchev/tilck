@@ -1397,6 +1397,80 @@ TEST_F(fat_image, short_names)
               vector<string>({ "\u03c3bc.txt" }));
 }
 
+/*
+ * Short names that cannot be the name of a file: programs do not see the file,
+ * unless it has a long name too, but its clusters are still in use.
+ */
+TEST_F(fat_image, bad_short_names)
+{
+    typedef vector<string> names_t;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    static const string bad_names[] = {
+        "A/B     TXT",
+        "/          ",
+        "ABC     T/T",
+        "\x01" "BC     TXT",
+        "A\x05" "C     TXT",
+        "A\x1f" "C     TXT",
+        "A\nC     TXT",
+        "A\x7f" "C     TXT",
+        string("A\0C     TXT", 11),
+        "           ",
+    };
+
+    const struct fat_entry good1 = short_slot("GOOD1      ");
+    const struct fat_entry good2 = short_slot("GOOD2      ");
+    struct k_stat64 st;
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    for (const string &name : bad_names) {
+
+        SCOPED_TRACE("name: '" + name + "'");
+        const struct fat_entry e = short_slot(name.c_str());
+
+        ASSERT_EQ(name.size(), 11u);
+        EXPECT_EQ(list_slots({ good1, e, good2 }), names_t({"GOOD1","GOOD2"}));
+        EXPECT_EQ(list_slots(long_name_slots(name.c_str(), u"long.txt")),
+                  names_t({ "long.txt" }));
+    }
+
+    make_dir({ short_slot("A\x01" "B        ") });
+    EXPECT_EQ(vfs_stat64("/bigfile/A\x01" "B", &st, true), -ENOENT);
+    EXPECT_TRUE(find("/bigfile/A\x01" "B") == nullptr);
+
+    /* The compaction moves such a file, as any other */
+    load_image(TEST_FATPART16_FILE);
+
+    const u32 hole = fat_get_first_cluster(find(F1_PATH));
+    struct fat_entry *const e = find("/testdir/attrs/ro_file");
+
+    fat_set_first_cluster(find(F1_PATH), 0);
+    set_fat(hole, 0);
+    memcpy(e->DIR_Name, "A/B        ", 11);
+    ASSERT_TRUE(find("/testdir/attrs/ro_file") == nullptr);
+    ASSERT_GT(fat_get_first_cluster(e), hole);
+    ASSERT_TRUE(fat_compact_clusters(vol()));
+
+    EXPECT_EQ(fat_get_first_free_cluster_off(hdr()),
+              fat_calculate_used_bytes(hdr()));
+
+    /* Its directory has been moved as well: `e` is not its entry anymore */
+    u32 clu = 0;
+
+    for (auto *s : slots_of(fat_get_first_cluster(find("/testdir/attrs")))) {
+        if (!memcmp(s->DIR_Name, "A/B        ", 11))
+            clu = fat_get_first_cluster(s);
+    }
+
+    ASSERT_NE(clu, 0u);
+    EXPECT_EQ(memcmp(cluster_data(clu), F1_CONTENT, strlen(F1_CONTENT)), 0);
+}
+
 /* The bootloaders move the clusters of the ramdisk, to leave no free ones */
 TEST_F(fat_image, compaction)
 {

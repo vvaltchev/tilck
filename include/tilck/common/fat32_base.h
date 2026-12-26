@@ -139,7 +139,7 @@ fat_get_rootdir(struct fat_hdr *hdr,
 /* 11 characters, each of up to 3 bytes in UTF-8, the dot and the final \0 */
 #define FAT_SHORT_NAME_BUF_SIZE        (11 * 3 + 2)
 
-void fat_get_short_name(struct fat_entry *entry, char *destbuf);
+bool fat_get_short_name(struct fat_entry *entry, char *destbuf);
 
 u32 fat_get_sector_for_cluster(struct fat_hdr *hdr, u32 N);
 

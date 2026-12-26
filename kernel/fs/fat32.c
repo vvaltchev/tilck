@@ -281,13 +281,14 @@ fat_getdents_cb(struct fat_hdr *hdr,
 {
     char short_name[FAT_SHORT_NAME_BUF_SIZE];
     struct vfs_dent64 dent;
-    const char *entname;
+    const char *entname = long_name;
     struct fat_getdents_ctx *ctx = arg;
 
-    if (long_name) {
-        entname = long_name;
-    } else {
-        fat_get_short_name(entry, short_name);
+    if (!long_name) {
+
+        if (!fat_get_short_name(entry, short_name))
+            return 0; /* damaged entry: skip it */
+
         entname = short_name;
     }
 

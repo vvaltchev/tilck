@@ -758,8 +758,13 @@ fat_copy_short_name_part(char *dest, const char *part, int len, bool low_case)
     return written;
 }
 
-/* `destbuf` must have space for FAT_SHORT_NAME_BUF_SIZE bytes */
-void fat_get_short_name(struct fat_entry *entry, char *destbuf)
+/*
+ * Gets the short name of an entry, in UTF-8: `destbuf` must have space for
+ * FAT_SHORT_NAME_BUF_SIZE bytes. Returns false if that cannot be the name of a
+ * file: it's empty, or it has a slash or a control character in it. Without a
+ * long name, such an entry is damaged, and programs must not see it.
+ */
+bool fat_get_short_name(struct fat_entry *entry, char *destbuf)
 {
     const bool base_low = entry->DIR_NTRes & FAT_ENTRY_NTRES_BASE_LOW_CASE;
     const bool ext_low = entry->DIR_NTRes & FAT_ENTRY_NTRES_EXT_LOW_CASE;
@@ -772,6 +777,11 @@ void fat_get_short_name(struct fat_entry *entry, char *destbuf)
     if (name[0] == 0x05)
         name[0] = (char)0xE5;
 
+    for (u32 i = 0; i < sizeof(name); i++) {
+        if ((u8)name[i] < ' ' || name[i] == '/' || name[i] == 0x7F)
+            return false;
+    }
+
     len = fat_copy_short_name_part(destbuf, name, 8, base_low);
     ext_len = fat_copy_short_name_part(destbuf + len + 1, name + 8, 3, ext_low);
 
@@ -781,6 +791,7 @@ void fat_get_short_name(struct fat_entry *entry, char *destbuf)
     }
 
     destbuf[len] = 0;
+    return len > 0;
 }
 
 static bool fat_fetch_next_component(struct fat_search_ctx *ctx)
@@ -840,7 +851,8 @@ int fat_search_entry_cb(struct fat_hdr *hdr,
          * string comparison.
          */
 
-        fat_get_short_name(entry, ctx->shortname);
+        if (!fat_get_short_name(entry, ctx->shortname))
+            return 0; // damaged entry, continue.
 
         if (stricmp(ctx->shortname, ctx->pc)) {
             // no match, continue.
