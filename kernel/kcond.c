@@ -86,6 +86,9 @@ panic_retry_hack:
 
     /* ------------------- We've been woken up ------------------- */
 
+    if (timeout_ticks != KCOND_WAIT_FOREVER)
+        task_cancel_wakeup_timer(curr);
+
     /*
      * wait_obj_reset() returns the older value of wobj.ptr: in case it was
      * NULL, we'll return true (no timeout). Note: that happens (no wobj)
@@ -215,7 +218,6 @@ kcond_signal_int(struct kcond *c, struct wait_obj *wo)
     }
 
     ASSERT(wo->type == WOBJ_KCOND);
-    task_cancel_wakeup_timer(ti);
     wait_obj_reset(wo);
     wake_up(ti);
 }

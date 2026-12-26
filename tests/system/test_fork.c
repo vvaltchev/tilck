@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
@@ -574,5 +575,63 @@ int cmd_vfork1(int argc, char **argv)
         close(v1.unblocked[i]);
     }
 
+    return 0;
+}
+
+static int vfork2_get_ms(void)
+{
+    struct timespec tp;
+    int rc = clock_gettime(CLOCK_MONOTONIC, &tp);
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return (int)(tp.tv_sec * 1000 + tp.tv_nsec / 1000000);
+}
+
+static void vfork2_handler(int sig)
+{
+    /* do nothing: the signal is here just to end the nanosleep() */
+}
+
+/*
+ * A signal ends a nanosleep(), and then the process calls vfork(): it waits for
+ * the end of its child, also if the time of the nanosleep() passes meanwhile.
+ */
+int cmd_vfork2(int argc, char **argv)
+{
+    const struct timespec sleep_time = { .tv_nsec = 300 * 1000 * 1000 };
+    const int parent_pid = getpid();
+    int rc, pid, start, elapsed, wstatus;
+
+    signal(SIGUSR1, &vfork2_handler);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        usleep(100 * 1000);
+        kill(parent_pid, SIGUSR1);
+        _exit(0);
+    }
+
+    rc = nanosleep(&sleep_time, NULL);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EINTR);
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
+    signal(SIGUSR1, SIG_DFL);
+
+    start = vfork2_get_ms();
+    pid = vfork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        usleep(400 * 1000);
+        _exit(0);
+    }
+
+    elapsed = vfork2_get_ms() - start;
+    printf(STR_PARENT "vfork() returned after %d ms\n", elapsed);
+    DEVSHELL_CMD_ASSERT(elapsed >= 380);
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
     return 0;
 }

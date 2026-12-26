@@ -219,7 +219,6 @@ sb16_write(fs_handle h, struct io_cursor *c, offt *pos)
 
             producer_is_sleeping = true;
             kernel_sleep_ms(100);
-            task_cancel_wakeup_timer(get_curr_task());
 
             if (pending_signals())
                 return -EINTR;
@@ -376,7 +375,6 @@ sb16_ioctl_wait_for_completion(void)
 
         producer_is_sleeping = true;
         kernel_sleep_ms(100);
-        task_cancel_wakeup_timer(get_curr_task());
 
         if (pending_signals())
             return -EINTR;

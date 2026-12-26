@@ -182,6 +182,9 @@ struct task {
      * task_primary_timer_fire() in kernel/timer.c. Tasks may also own
      * additional, heap-allocated ktimers for other purposes (POSIX timers,
      * deferred work, ...).
+     *
+     * Invariant: it's armed only during a wait with a timeout. The wait that
+     * arms it also cancels it when it ends, whatever ended it.
      */
     struct ktimer primary_timer;
 

@@ -239,6 +239,12 @@ void task_primary_timer_fire(struct ktimer *t, void *ctx)
 
 void task_set_wakeup_timer(struct task *ti, u64 ticks)
 {
+    /*
+     * The last wait of the task has left nothing behind: see the comment of
+     * task_cancel_wakeup_timer(). A panic can come in the middle of any wait.
+     */
+    ASSERT(in_panic() || !ktimer_is_armed(&ti->primary_timer));
+    ASSERT(in_panic() || !ti->timer_ready);
     ktimer_arm(&ti->primary_timer, ticks);
 }
 
@@ -247,17 +253,23 @@ void task_update_wakeup_timer_if_any(struct task *ti, u64 new_ticks)
     ktimer_arm_if_armed(&ti->primary_timer, new_ticks);
 }
 
+/*
+ * Called by each wait that has armed the timer, when it's over, no matter what
+ * ended it. Otherwise, the timer would end the next wait of the task.
+ *
+ * The two steps are in one critical section: if the timer fired between them,
+ * it would leave `timer_ready` set, and the next wait would not even begin.
+ */
 void task_cancel_wakeup_timer(struct task *ti)
 {
     ulong var;
 
     disable_interrupts(&var);
     {
+        ktimer_cancel(&ti->primary_timer);
         ti->timer_ready = false;
     }
     enable_interrupts(&var);
-
-    ktimer_cancel(&ti->primary_timer);
 }
 
 static void
@@ -399,6 +411,7 @@ static ALWAYS_INLINE void kernel_sleep_int(u64 ticks, bool sig)
         task_change_state(curr, TASK_STATE_SLEEPING);
         task_set_wakeup_timer(curr, ticks);
         kernel_yield_preempt_disabled();
+        task_cancel_wakeup_timer(curr);
 
         /*
          * A sleep that a signal can end has just two ways to end: its time has
