@@ -1077,26 +1077,71 @@ class TestCargoInstaller < Minitest::Test
   end
 end
 
-# The host compiler's command is the binary it names, however the
-# environment spelled it: cmake hands its children CC=/usr/bin/gcc,
-# the shell CC=gcc, and the gtest recipe that names the compiler
-# must digest the same under both, or an install made under one is
-# stale under the other -- which is what -t --system-tests found.
+# The host compiler's command, one however the environment spelled it --
+# cmake hands its children CC=/usr/bin/gcc, the shell CC=gcc -- and
+# still the command that was named: a link is not the file it leads to
+# when what the file does depends on the name. $HOST_CXX was the C
+# driver under clang, whose clang++ is a link to it.
 class TestCanonicalCommand < Minitest::Test
 
-  def test_every_spelling_of_one_compiler_is_one_command
-    gcc = InitOnly.canonical_cmd("gcc")
-    skip "no gcc on PATH" if gcc == "gcc"
-    assert gcc.start_with?("/"), "resolved through PATH: #{gcc}"
-    assert_equal gcc, InitOnly.canonical_cmd(gcc)
-    assert_equal gcc, InitOnly.canonical_cmd(File.join("/usr/bin", "gcc")) \
-      if File.exist?("/usr/bin/gcc") && File.realpath("/usr/bin/gcc") == gcc
-    assert_equal gcc, InitOnly.canonical_cmd("cc") \
-      if File.exist?("/usr/bin/cc") && File.realpath("/usr/bin/cc") == gcc
+  include TestHelper
+
+  # A machine as the distros make one: clang++ a link to clang, clang a
+  # link to the file; ccache with a directory of links to it; /bin a
+  # link to /usr/bin; and on PATH before it all, a gcc that is no
+  # program and a clang that is a directory.
+  def with_machine
+    Dir.mktmpdir("pkgmgr-compilers-") do |d|
+      d = File.realpath(d)
+      %w[usr/bin usr/lib/ccache opt opt/clang].each { |x|
+        FileUtils.mkdir_p(File.join(d, x))
+      }
+      for file in %w[clang-18 gcc ccache] do
+        FileUtils.touch(File.join(d, "usr/bin", file))
+        FileUtils.chmod(0755, File.join(d, "usr/bin", file))
+      end
+      FileUtils.touch(File.join(d, "opt", "gcc"))
+      { "usr/bin/clang" => "clang-18", "usr/bin/clang++" => "clang",
+        "usr/lib/ccache/gcc" => "../../bin/ccache",
+        "bin" => "usr/bin" }.each { |at, to| File.symlink(to, File.join(d, at)) }
+      with_saved_env(["PATH"]) do
+        ENV["PATH"] = "#{d}/opt:#{d}/bin"
+        yield d
+      end
+    end
+  end
+
+  def test_every_spelling_of_a_command_is_one
+    with_machine do |d|
+      gcc = "#{d}/usr/bin/gcc"
+      for cmd in ["gcc", "#{d}/bin/gcc", gcc] do
+        assert_equal gcc, InitOnly.canonical_cmd(cmd)
+      end
+      Dir.chdir("#{d}/usr") do
+        assert_equal gcc, InitOnly.canonical_cmd("bin/gcc")
+      end
+    end
+  end
+
+  def test_the_name_is_kept
+    with_machine do |d|
+      for name in %w[clang clang++] do
+        assert_equal "#{d}/usr/bin/#{name}", InitOnly.canonical_cmd(name)
+        assert_equal "#{d}/usr/bin/clang-18", InitOnly.binary_of(name)
+      end
+      ENV["PATH"] = "#{d}/usr/lib/ccache:" + ENV["PATH"]
+      assert_equal "#{d}/usr/lib/ccache/gcc", InitOnly.canonical_cmd("gcc")
+      assert_equal "#{d}/usr/bin/ccache", InitOnly.binary_of("gcc")
+    end
   end
 
   def test_a_command_that_is_not_there_is_returned_as_typed
-    assert_equal "no-such-compiler", InitOnly.canonical_cmd("no-such-compiler")
-    assert_equal "/no/such/dir/cc", InitOnly.canonical_cmd("/no/such/dir/cc")
+    with_machine do |d|
+      for cmd in ["no-such-compiler", "/no/such/dir/cc", "#{d}/usr/bin/cc",
+                  "#{d}/opt/gcc"] do
+        assert_equal cmd, InitOnly.canonical_cmd(cmd)
+      end
+      assert_equal "no-such-compiler", InitOnly.binary_of("no-such-compiler")
+    end
   end
 end

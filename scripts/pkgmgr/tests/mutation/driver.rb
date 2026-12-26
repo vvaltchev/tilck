@@ -44,7 +44,7 @@ module Mutation
 
   # Files where only these methods are in scope.
   METHODS = {
-    "early_logic.rb" => %w[host_cc_commands],
+    "early_logic.rb" => %w[canonical_cmd binary_of host_cc_commands],
     "recipe.rb" => %w[canon spelled digest reads writes repository_files
                       strings_in],
     "elfhack.rb" => %w[build_steps],

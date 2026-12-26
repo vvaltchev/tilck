@@ -32,19 +32,23 @@ module Exhaustive
 
   module Records
 
-    # A host compiler, as the machine has it: the name $CC says, the
-    # version it answers with, and the file behind the name. One is
-    # Debian's spelling of the default and one of an older gcc beside
-    # it, one is clang's.
-    Compiler = Struct.new(:name, :cxx, :id, :file) do
+    # A host compiler, as the machine has it: the names $CC and $CXX
+    # say, the version it answers with, and the files behind the names.
+    # One is Debian's spelling of the default and one of an older gcc
+    # beside it, one is clang's, which is one file with two names.
+    # `commands` is what a build is given; `binaries`, the files, is
+    # what a recipe of old said.
+    Compiler = Struct.new(:name, :cxx, :id, :files) do
       def to_s = name
-      def commands = [name, cxx].map { |c| InitOnly.canonical_cmd(c) }
+      def names = [name, cxx]
+      def commands = names.map { |c| InitOnly.canonical_cmd(c) }
+      def binaries = commands.map { |c| File.realpath(c) }
     end
 
     COMPILERS = [
-      Compiler.new("gcc", "g++", "gcc-13.3.0", "linux-gnu-%s-13"),
-      Compiler.new("gcc-12", "g++-12", "gcc-12.4.0", "linux-gnu-%s"),
-      Compiler.new("clang", "clang++", "clang-18.1.0", "%s-18"),
+      Compiler.new("gcc", "g++", "gcc-13.3.0", %w[gnu-gcc-13 gnu-g++-13]),
+      Compiler.new("gcc-12", "g++-12", "gcc-12.4.0", %w[gnu-gcc gnu-g++]),
+      Compiler.new("clang", "clang++", "clang-18.1.0", %w[clang-18 clang-18]),
     ].freeze
 
     FORMATS = [3, 4, 5, 6, BuildInputs::FORMAT].freeze
@@ -162,8 +166,7 @@ module Exhaustive
     def with_compilers
       Dir.mktmpdir("pkgmgr-compilers-") do |dir|
         for c in COMPILERS do
-          for cmd in [c.name, c.cxx] do
-            file = format(c.file, cmd)
+          for cmd, file in c.names.zip(c.files) do
             FileUtils.touch(File.join(dir, file))
             FileUtils.chmod(0755, File.join(dir, file))
             File.symlink(file, File.join(dir, cmd))
@@ -250,7 +253,7 @@ module Exhaustive
     # that of an empty recipe where it was silent.
     def say_as_then(path, c)
       sep = c.format < 4 ? " " : ": "
-      said = c.format < 6 ? { cc: c.then_cc.commands } : {}
+      said = c.format < 6 ? { cc: c.then_cc.binaries } : {}
       patches = patches_then(c)
       patches = Model.applied(patches, HOST_ARCH) if c.format > 6
       files = patches.keys.map { |p| "#{MAIN_DIR}/#{PATCH_DIR}/#{p}" }

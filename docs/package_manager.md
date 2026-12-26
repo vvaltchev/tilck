@@ -822,7 +822,11 @@ invents work is one people learn to ignore.
 So a recipe never says a value of the machine it is read on, or of the
 shell that reads it: it names it by a **token**, which a build expands
 when it runs (`Package#build_tokens`). `$SRC` and `$PYTHON` are two, and
-`$HOST_CC` and `$HOST_CXX` are the host's own compiler. Which compiler
+`$HOST_CC` and `$HOST_CXX` are the host's own compiler: the command that
+`$CC` and `$CXX` name, or gcc's, at its full path and by the name it was
+given. A link there is not followed, since what a compiler does depends on
+the name it is called by: `clang++` is a link to the C driver, and the `gcc`
+in ccache's directory one to `ccache`. Which compiler
 that is does not make an install stale: a package that depends on it
 declares the `:compiler` tier, and has it in its coordinates. Two tests
 hold every recipe to this: one reads the sources for a value of the

@@ -454,12 +454,11 @@ class TestNoCompilerPackageAmbiguity < Minitest::Test
 end
 
 # HOST_CC_CMD is the command behind HOST_CC: what $CC named, or gcc,
-# as the binary it resolves to (InitOnly.canonical_cmd), so that the
-# recipe naming it reads the same however the environment spelled it.
+# where it is and by its own name (InitOnly.canonical_cmd).
 # A recipe that must hand the compiler on (gcc_prereqs.rb passes it
-# with the C dialect its sources are written in) reads this rather
-# than guessing "cc" or "gcc" for itself. Computed at load from the
-# environment, so it is observed from a fresh interpreter.
+# with the C dialect its sources are written in) names this, $HOST_CC,
+# rather than guessing "cc" or "gcc" for itself. Computed at load from
+# the environment, so it is observed from a fresh interpreter.
 class TestHostCcCommand < Minitest::Test
 
   EARLY = File.expand_path("../early_logic.rb", __dir__)
@@ -490,13 +489,60 @@ class TestHostCcCommand < Minitest::Test
                  host_cc_cmds_with({ "CC" => "cc", "CXX" => "c++" })
   end
 
-  # ...and the spelling does not reach the recipe: /usr/bin/gcc, as
-  # cmake hands it on, is the same command as gcc.
-  def test_the_spelling_of_the_command_does_not_reach_the_recipe
+  # ...and is one however it is spelled: /usr/bin/gcc, as cmake hands
+  # it on, is the same command as gcc.
+  def test_the_spelling_of_the_command_makes_no_difference
     skip "no /usr/bin/gcc" if !File.exist?("/usr/bin/gcc")
-    plain = host_cc_cmds_with({ "CC" => "gcc", "CXX" => nil })
-    full = host_cc_cmds_with({ "CC" => "/usr/bin/gcc", "CXX" => nil })
-    assert_equal plain, full
+    with_saved_env(["PATH"]) do
+      ENV["PATH"] = "/usr/bin:" + ENV["PATH"]
+      plain = host_cc_cmds_with({ "CC" => "gcc", "CXX" => nil })
+      full = host_cc_cmds_with({ "CC" => "/usr/bin/gcc", "CXX" => nil })
+      assert_equal plain, full
+    end
+  end
+
+  # One file that is two drivers, by the name it is called by, as clang
+  # is; and one that is the compiler whose name it has, as ccache is.
+  # What the tokens stand for has to be each of the two, called.
+  DRIVERS = {
+    "clang-18" => <<~SH,
+      #!/bin/sh
+      [ "$1" = -v ] && echo "clang version 18.1.0" && exit
+      case "$0" in *++) echo "links C++";; *) echo "links C";; esac
+    SH
+    "ccache" => <<~SH,
+      #!/bin/sh
+      case "$0" in */ccache) echo "ccache: usage"; exit 1;; esac
+      [ "$1" = -v ] && echo "gcc version 13.3.0" && exit
+      case "$0" in *++) echo "links C++";; *) echo "links C";; esac
+    SH
+  }.freeze
+
+  LINKS = { "clang" => "clang-18", "clang++" => "clang",
+            "gcc" => "ccache", "g++" => "ccache" }.freeze
+
+  def test_the_commands_are_what_was_named_and_not_what_is_behind
+    Dir.mktmpdir("pkgmgr-drivers-") do |d|
+      d = File.realpath(d)
+      for file, text in DRIVERS do
+        File.write(File.join(d, file), text)
+        FileUtils.chmod(0755, File.join(d, file))
+      end
+      LINKS.each { |at, to| File.symlink(to, File.join(d, at)) }
+      path = "#{d}:#{ENV["PATH"]}"
+
+      for env, names in {
+        { "CC" => nil, "CXX" => nil }             => %w[gcc g++],
+        { "CC" => "clang", "CXX" => nil }         => %w[clang clang++],
+        { "CC" => "clang", "CXX" => "clang++" }   => %w[clang clang++],
+        { "CC" => "#{d}/clang", "CXX" => "#{d}/clang++" } => %w[clang clang++],
+      } do
+        got = host_cc_cmds_with(env.merge("PATH" => path))
+        assert_equal names.map { |n| File.join(d, n) }, got
+        assert_equal ["links C\n", "links C++\n"],
+                     got.map { |c| IO.popen([c, "x.o"], &:read) }
+      end
+    end
   end
 end
 

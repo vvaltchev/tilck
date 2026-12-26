@@ -92,6 +92,22 @@ class TestSystemLibsRecorded < Minitest::Test
     end
   end
 
+  # A library behind its soname link is the file: an update that puts
+  # another file there leaves the link's name as it was.
+  def test_a_library_is_recorded_by_its_file_and_not_by_the_link
+    Dir.mktmpdir do |d|
+      d = File.realpath(d)
+      FileUtils.mkdir_p("#{d}/install")
+      File.binwrite("#{d}/install/prog", "\x7fELF")
+      File.write("#{d}/libx.so.1.2", "x")
+      File.symlink("libx.so.1.2", "#{d}/libx.so.1")
+      SystemLibs.stub(:resolved_by, ["#{d}/libx.so.1"]) do
+        assert_equal ["#{d}/libx.so.1.2"],
+                     SystemLibs.of_install(Pathname("#{d}/install")).keys
+      end
+    end
+  end
+
   def test_a_text_file_or_a_static_tree_contributes_nothing
     Dir.mktmpdir do |d|
       File.write("#{d}/script", "#!/bin/sh\n")

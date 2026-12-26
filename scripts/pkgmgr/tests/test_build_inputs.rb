@@ -779,8 +779,8 @@ class TestRecordsThatSayTheCommand < Minitest::Test
   end
 
   # The compilers a record may have said: the one in effect, and the
-  # one that built the install by every name it has here, followed to
-  # the file as get_host_cc does.
+  # one that built the install by every name it has here, each followed
+  # to the file, as the command was when a recipe said it.
   def test_the_commands_of_a_compiler
     Dir.mktmpdir do |d|
       d = File.realpath(d)
@@ -794,18 +794,21 @@ class TestRecordsThatSayTheCommand < Minitest::Test
         File.symlink(to, File.join(d, n)) if to
       }
       at = ->(*names) { names.map { |n| File.join(d, n) } }
-      mine = [HOST_CC_CMD, HOST_CXX_CMD]
+      mine = at.("gnu-gcc-12", "gnu-g++-12")
 
-      with_saved_env(["PATH"]) do
-        ENV["PATH"] = d
-        assert_equal [mine, at.("gnu-gcc-13", "gnu-g++-13"),
-                      at.("gnu-gcc-12", "gnu-g++-12"), at.("gcc12", "g++12")],
-                     InitOnly.host_cc_commands("gcc-12.4.0")
-        assert_equal [mine, at.("clang-18", "clang-18"),
-                      ["clang-9", "clang++-9"], ["clang9", "clang++9"]],
-                     InitOnly.host_cc_commands("clang-9.0.1")
-        assert_equal [mine, at.("gnu-gcc-13", "gnu-g++-13")],
-                     InitOnly.host_cc_commands(nil), "unsaid: the default"
+      with_context(HOST_CC_CMD: File.join(d, "gcc-12"),
+                   HOST_CXX_CMD: File.join(d, "g++-12")) do
+        with_saved_env(["PATH"]) do
+          ENV["PATH"] = d
+          assert_equal [mine, at.("gnu-gcc-13", "gnu-g++-13"),
+                        mine, at.("gcc12", "g++12")],
+                       InitOnly.host_cc_commands("gcc-12.4.0")
+          assert_equal [mine, at.("clang-18", "clang-18"),
+                        ["clang-9", "clang++-9"], ["clang9", "clang++9"]],
+                       InitOnly.host_cc_commands("clang-9.0.1")
+          assert_equal [mine, at.("gnu-gcc-13", "gnu-g++-13")],
+                       InitOnly.host_cc_commands(nil), "unsaid: the default"
+        end
       end
     end
   end
@@ -840,7 +843,8 @@ class TestRecordsThatSayTheCommand < Minitest::Test
         pkgmgr.register(pkg)
         dir = with_context(HOST_CC: "gcc-9.9.9") { fake_install(pkg) }
         gcc = InitOnly.canonical_cmd("gcc")
-        said = [Recipe::Run.new(argv: ["fake-build", "CC=#{gcc}"])]
+        said = [Recipe::Run.new(argv: ["fake-build",
+                                       "CC=#{InitOnly.binary_of("gcc")}"])]
         File.write(dir / BI::FILE, record(said))
 
         ask = ->(cc, cxx) {

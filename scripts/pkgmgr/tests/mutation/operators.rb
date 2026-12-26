@@ -28,6 +28,9 @@
 #   O11 one half of a list left out       f(a) + g(b) -> f(a), -> g(b)
 #   O12 a pattern that reaches further    "*.diff" -> "**/*.diff"
 #       down
+#   O13 a link followed that is not to    File.join(d, n) ->
+#       be, or not followed that is         File.realpath(File.join(d, n));
+#                                         File.realpath(x) -> x
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -233,6 +236,17 @@ module Mutation
 
       if name == :coords && recv.nil? && args.length == 1
         add(out, file, tree, unit.range, "O9", "coords()")
+      end
+
+      # O13: a file by its name, and what the name leads to. The command
+      # of the C++ compiler was once followed to the C driver.
+      if recv && tree.text(recv) == "File" && name == :join
+        add(out, file, tree, unit.range, "O13",
+            "File.realpath(#{tree.text(unit)})")
+      end
+      if recv && tree.text(recv) == "File" && name == :realpath &&
+         args.length == 1
+        add(out, file, tree, unit.range, "O13", tree.text(args[0]))
       end
 
     when :if_mod, :unless_mod

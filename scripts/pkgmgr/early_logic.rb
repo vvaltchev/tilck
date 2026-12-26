@@ -324,24 +324,32 @@ module InitOnly
     exit 1
   end
 
-  # A command as the shell would run it, named by the binary it is:
-  # found on PATH when bare, then followed through every link. "gcc",
-  # "/usr/bin/gcc" and "cc" are one compiler on a machine where they
-  # resolve to one file, and it has one name however the environment
-  # spelled it: cmake hands its children CC=/usr/bin/gcc, the shell
-  # hands them CC=gcc. A command that is not found is returned as
+  # A command as the shell would run it, spelled one way however the
+  # environment spelled it: the directory it is in, found on PATH for a
+  # bare one and with its links followed, and its name there. cmake
+  # hands its children CC=/usr/bin/gcc, the shell hands them CC=gcc.
+  #
+  # The name is kept, and a link behind it is not followed, because a
+  # program can be another one by another name. clang++ is a link to
+  # clang, and in the end to clang-23, which is the C driver: it
+  # compiles C++ and cannot link it. ccache is the compiler whose name
+  # the link to it has. A command that is not found is returned as
   # typed, for detect_cc_info to report.
   def canonical_cmd(cmd)
-    path = if cmd.include?("/")
-      cmd
-    else
-      dir = ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).find { |d|
-        f = File.join(d, cmd)
-        File.file?(f) && File.executable?(f)
-      }
-      dir ? File.join(dir, cmd) : cmd
-    end
-    return File.realpath(path)
+    name = File.basename(cmd)
+    dirs = cmd.include?("/") ? [File.dirname(cmd)]
+                             : ENV.fetch("PATH", "").split(File::PATH_SEPARATOR)
+    dir = dirs.find { |d|
+      f = File.join(d, name)
+      File.file?(f) && File.executable?(f)
+    }
+    return dir ? File.join(File.realpath(dir), name) : cmd
+  end
+
+  # The file a command is in the end, every link followed; the command
+  # as typed where it is not found. Not what to call it by: see above.
+  def binary_of(cmd)
+    return File.realpath(canonical_cmd(cmd))
   rescue SystemCallError
     return cmd
   end
@@ -389,23 +397,25 @@ module InitOnly
   end
 
   # The commands the host's compiler `id` ("gcc-13.3.0") answers to on
-  # this machine, as the [cc, cxx] pairs get_host_cc would have made of
-  # them: the family's own name, and the ones with the major version
-  # in them, gcc-13 (Debian) and gcc13 (FreeBSD). First of all the
-  # compiler in effect, which may be on no PATH. An id nobody wrote
-  # down is the compiler get_host_cc takes when nobody names one.
+  # this machine, as the [cc, cxx] pairs a recipe said of them: the
+  # family's own name, and the ones with the major version in them,
+  # gcc-13 (Debian) and gcc13 (FreeBSD). First of all the compiler in
+  # effect, which may be on no PATH. An id nobody wrote down is the
+  # compiler get_host_cc takes when nobody names one.
   #
   # For the records of the installs whose recipe said the command
   # (BuildInputs.restate): this answers which commands it may have
-  # said, and the digest in the record says which it was.
+  # said, and the digest in the record says which it was. What it said
+  # is the file behind the command (binary_of), for clang++ too: that
+  # is what the command of the host's compiler was then.
   def host_cc_commands(id)
     family, ver = (id || "gcc").split("-", 2)
     cxx = family == "clang" ? "clang++" : "g++"
     major = ver&.split(".")&.first
     suffixes = major ? ["", "-#{major}", major] : [""]
-    return [[HOST_CC_CMD, HOST_CXX_CMD]] + suffixes.map { |s|
-      [canonical_cmd(family + s), canonical_cmd(cxx + s)]
-    }
+    pairs = [[HOST_CC_CMD, HOST_CXX_CMD]] +
+            suffixes.map { |s| [family + s, cxx + s] }
+    return pairs.map { |pair| pair.map { |c| binary_of(c) } }
   end
 
 end
@@ -422,8 +432,9 @@ HOST_ARCH = InitOnly.get_host_arch(Etc.uname[:machine])
 # HOST_DISTRO  = "ubuntu-22.04" | "macos-14.3" | "freebsd-14.0" | ...
 # HOST_CC      = "gcc-13.3.0" | "clang-14.0.0" | ...
 # HOST_CC_CMD  = "/usr/bin/gcc" | whatever $CC named: the command
-#                behind HOST_CC. A recipe that must pass it on names
-#                it, $HOST_CC, and never says it.
+#                behind HOST_CC, by the name to call it by
+#                (InitOnly.canonical_cmd). A recipe that must pass it
+#                on names it, $HOST_CC, and never says it.
 # HOST_CXX_CMD = its C++ counterpart, $HOST_CXX: $CXX, or the family's
 #                own.
 #
