@@ -4,7 +4,9 @@ A study of the FAT code as it is on 2026-12-25, asked by the owner, and the
 direction he set for it the same day. Nothing here is implemented yet, and
 the design part is a first cut to be discussed one topic at a time.
 
-**Status:** study done; no decision taken; no code changed.
+**Status:** study done. The defects that needed no new design were fixed on
+2026-12-25, in twenty commits from `ad9fbc3ec` to `613e157fe`: see "What was
+fixed". The design part is not started.
 
 ## The short version
 
@@ -101,6 +103,47 @@ tried.
 | B2 | The loops over the clusters stop two short, so the used size is computed wrong when the last two clusters are in use; one of them has no bound at all on a full volume. | read |
 | B3 | Only the first copy of the FAT is written, and for FAT32 the summary sector and the backup header are not kept up to date. Our images have one copy. | read |
 
+## What was fixed
+
+Every fix has a unit test that failed before it, most of them in
+`tests/unit/fat_image_test.cpp`, on images made by mtools at build time or
+damaged in memory by the test.
+
+| Defect | Result |
+|---|---|
+| T1 | The header is checked once, by one function of the shared file, before anything else is used. A bad one fails the mount with a message. |
+| T2, T3, T4 | No cluster number is used without a check, and a chain cannot be longer than the volume: directories, lookups, reads, seeks, `mmap()`, the compaction. The kernel returns EIO. |
+| N1 | Long names are converted to UTF-8. `caffè_latte.txt` and `日本語.txt` are listed and found by those names. A space or a `!` also made a long name invalid, which the study had missed: fixed. Short names with bytes above 127 are read with code page 437, as Linux does by default (a table of 16 lines). |
+| N2, N3, N4 | A long name is put together as the specification says: parts in descending order from the one marked as last, one checksum, nothing from a deleted entry, 255 characters at most. |
+| N5, N7 | Fixed. For N7 only the function of the bootloaders was wrong: programs already got ENOTDIR from the VFS. |
+| N6 | The length of a name in a directory entry of the VFS is now 16 bits. |
+| D1 | All the root directory of a FAT16 volume is read. Before, 7 of 153 entries were listed on the test image. |
+| D2 | The root directory has an entry of its own, kept with the volume. |
+| D3 | A directory has one inode number. The VFS still identifies a directory by a pointer, so a mount on `/initrd/a` is not seen through `/initrd/a/.` (by reading): left for the design work. |
+| D4 | Left for the design work. |
+| S1 | `pread()` works. |
+| S2, S3 | The times are right; a read-only file has no write bits; the blocks are counted by cluster. |
+| S4 | Left for the design work. |
+| B1 | The compaction updates `.` and `..`. It mattered more than the study said: the kernel does follow `..`, and after a move a path through it was not found. |
+| B2 | The last two clusters count. On the test image, 1.3 MB were reported in use where 36.7 MB were. |
+| B3 | The other copies of the FAT follow the first. Not done: the summary sector of FAT32 and the backup header. |
+
+Checked on the final commit: the suites on i386 (debug and two release
+builds) and riscv64, in both boot modes; the interactive tests; the boot
+time of a release build, 0.108 s before and after.
+
+Left open by this work:
+
+- **A lookup in a damaged directory gives ENOENT, not EIO:** the function
+  of a filesystem that looks a name up cannot return an error to the VFS.
+- **A failed mount of the initrd is still a panic** in `main.c`.
+- **The legacy bootloader is close to its limit of 64 KB:** 60588 bytes in
+  a debug build, and nothing in the build checks it.
+- The compaction does not move the clusters of the root directory of a
+  FAT32 volume; an entry with a first cluster of 0 is taken for the root;
+  the root lists no `.` and `..`; a `/` or a control character in a short
+  name is not filtered; `getdents()` loses the error of its callback.
+
 ## The limits that are design, not defects
 
 - The whole volume must be in memory, as one piece.
@@ -180,9 +223,7 @@ Three more pieces follow from the direction:
 
 ## A possible order
 
-1. **A round on the defects that need no new design** (N1 to N7 as far as
-   the conversion goes, D1, T1 to T4, S2, S3, B1, B2), each with a unit
-   test, on images made by mtools. By the owner's rule defects come first.
+1. **A round on the defects that need no new design.** Done on 2026-12-25.
 2. **The block access** above, with the memory device only, and the FAT
    code moved onto it. No change in behaviour; the unit tests are the
    proof.
@@ -200,9 +241,7 @@ plans; this file gives them their first user.
 
 ## Open
 
-- Whether the round of step 1 starts now.
 - The shape of the block access: the first design topic, when the owner
   opens it.
-- The short names with bytes above 127.
 - What a no-MMU build means for the rest of the kernel is not studied here:
   only that the storage path must not be what prevents it.
