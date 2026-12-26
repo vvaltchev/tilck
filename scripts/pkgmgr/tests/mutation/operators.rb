@@ -23,6 +23,8 @@
 #   O8  a filter inverted                 select/reject, any?/all?
 #   O9  a scope not passed                pkg_dirname -> name;
 #                                         coords(v) -> coords()
+#   O10 a value of the machine said       "$HOST_CC" -> "#{HOST_CC_CMD}"
+#       where a recipe names it
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -58,6 +60,11 @@ module Mutation
 
   # Bare calls whose replacement answers from the wrong thing.
   AMBIENT = { pkg_dirname: "name" }.freeze
+
+  # What a token stands for on this machine: said in a recipe, another
+  # recipe to the next shell.
+  SAID = { "$HOST_CC" => '#{HOST_CC_CMD}', "$HOST_CXX" => '#{HOST_CXX_CMD}',
+           "$PAR" => '#{BUILD_PAR}' }.freeze
 
   module_function
 
@@ -238,6 +245,15 @@ module Mutation
       end
 
     when :@tstring_content
+      # O10: each token in the text, where the text is a string's.
+      if up[1]&.type == :string_literal
+        node.text.scan(/\$\w+/) { |tok|
+          at = node.range.begin + $~.begin(0)
+          add(out, file, tree, at...at + tok.length, "O10",
+              SAID.fetch(tok, tok))
+        }
+      end
+
       # A word of %w[] is a string and one of %i[] a symbol.
       words = up[1]&.type == :array ? up[1].opener : nil
       if %i[on_qwords_beg on_words_beg].include?(words) && node.text == "ALL"

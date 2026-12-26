@@ -10,7 +10,7 @@
 #           test fails -- an allowlist that outlives its subject is a
 #           hole nobody remembers opening.
 #
-#   SCOPE_SETTERS  the only methods that may write a scope variable.
+#   R4_ALLOW  the same for R4, the values of the machine.
 #
 #   R2_PINNED  the partial-key comparisons the tree still has. This
 #           list SHRINKS: the identity migration behind InstallSelector
@@ -46,6 +46,51 @@ class TestLintAmbient < Minitest::Test
     "layout.rb#vars" =>
       "REPORTS the invocation's ARCH/BOARD to CMake, which compares " \
       "them against its own",
+  }.freeze
+
+  # A recipe on this list gives another digest on another kind of
+  # machine, which is right where the machine is in the coordinates of
+  # the install, or where the build is another one.
+  R4_ALLOW = {
+    "early_logic.rb" =>
+      "defines them, and finds the host's compiler",
+    "host.rb#self.env" =>
+      "builds the environment's Host: the one place they become a value",
+    "package.rb#build_tokens" =>
+      "what $HOST_CC and $HOST_CXX stand for while a build runs",
+
+    "cache.rb#extract_verified" =>
+      "how this host's tar is called: no step",
+    "gcc.rb#<top>" =>
+      "the versions upstream has for this host: a source, not a step",
+    "gcc.rb#get_installable_list" =>
+      "a listing: the arch an installable cross compiler would run on",
+    "gcc.rb#self.build_tarname" =>
+      "the name of the upstream's file for this host: a source, not a step",
+    "host_python.rb#python_triple" =>
+      "the name of the upstream's file for this host: a source, not a step",
+    "host_python.rb#python_asset" =>
+      "the refusal, when upstream has no file for this host",
+    "system_deps.rb#extra_bin_dirs" =>
+      "where this host's installers put commands: a check, not a step",
+    "system_pkgs.rb#detect" =>
+      "which package manager this host has: a check, not a step",
+
+    "cargo_build.rb#cargo_triple" =>
+      "Rust's name of the machine a :stack package runs on, which is " \
+      "the first of its coordinates",
+    "ncurses.rb#build_steps" =>
+      "--build, the kind of machine a cross build runs on: one tree's " \
+      "packages are built on one kind",
+    "vim.rb#build_steps" =>
+      "--build, as for ncurses; and what a build on macOS has to be told",
+    "mtools.rb#build_steps" =>
+      "a build on FreeBSD or macOS is another one, and a :distro package " \
+      "has the machine in its coordinates",
+    "micropython.rb#build_steps" =>
+      "a build on macOS is another one, and its steps say so",
+    "tcc.rb#build_steps" =>
+      "a build on macOS is another one, and its steps say so",
   }.freeze
 
   R2_PINNED = [].freeze
@@ -86,14 +131,36 @@ class TestLintAmbient < Minitest::Test
                  "or add an ALLOW entry with a reason:\n#{report(left)}"
   end
 
+  # --- R4 ---------------------------------------------------------------
+
+  def test_r4_the_machine_is_read_only_by_its_owners
+    left = AmbientLint.apply_allowlist(of(:R4), R4_ALLOW)
+
+    assert_empty left,
+                 "these read a value of this machine. A recipe names it " \
+                 "by a token ($HOST_CC, Package#build_tokens); anything " \
+                 "else asks scope.host, or has an R4_ALLOW entry with a " \
+                 "reason:\n#{report(left)}"
+  end
+
+  # Every entry is still needed: a recipe that reads the machine no
+  # more is held to that.
+  def test_the_r4_allowlist_shrinks
+    seen = of(:R4).flat_map { |v| [v.file, v.where] }
+    assert_empty R4_ALLOW.keys - seen, "these read nothing of the machine " \
+                                       "any more: remove them"
+  end
+
+  # --- the lists ----------------------------------------------------------
+
   def test_the_allowlist_names_things_that_exist
-    for key, reason in ALLOW.merge(R2_ALLOW) do
+    for key, reason in [*ALLOW, *R2_ALLOW, *R4_ALLOW] do
       file, meth = key.split("#", 2)
       path = PKGMGR / file
 
       assert path.file?, "ALLOW names #{file}, which is gone"
       refute reason.to_s.strip.empty?, "ALLOW[#{key}] has no reason"
-      next if meth.nil?
+      next if meth.nil? || meth == "<top>"
 
       assert_includes AmbientLint.methods_of(path), meth,
                       "ALLOW names #{key}, which no longer exists"
@@ -134,16 +201,19 @@ class TestLintAmbient < Minitest::Test
         def b(list, cc)
           list.select { |e| e.compiler == cc }
         end
+        FLAGS = ["CXX=\#{HOST_CXX_CMD}"]
+        def c = ["CC=\#{HOST_CC_CMD}", OS]
       end
     RUBY
 
     found = AmbientLint.scan_source(src, file: "planted.rb")
     rules = found.map(&:rule).sort
 
-    assert_equal [:R1, :R1, :R2], rules, found.map(&:to_s).join("\n")
-    assert_equal ["planted.rb#a", "planted.rb#a", "planted.rb#b"],
+    assert_equal [:R1, :R1, :R2, :R4, :R4, :R4], rules,
+                 found.map(&:to_s).join("\n")
+    assert_equal ["planted.rb#a", "planted.rb#a", "planted.rb#b",
+                  "planted.rb#<top>", "planted.rb#c", "planted.rb#c"],
                  found.map(&:where)
-
   end
 
   # A string is not a read, and a comment is not a read. A grep would

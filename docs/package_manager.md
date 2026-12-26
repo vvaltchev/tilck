@@ -711,7 +711,7 @@ sources](#pinned-sources)). The Ruby around a recipe may change freely;
 only a step it emits can move the digest.
 
 ```
-format: 5
+format: 6
 recipe: sha256:967e5ceb5671de5407942fc913c13bf4
 source: mtools-4.0.49.tar.gz sha256:2a9c8e...
 syslib: /usr/lib/ld-linux-x86-64.so.2 sha256:d011113b7054c641c8ca064f58bcc238
@@ -786,6 +786,28 @@ and on nothing else. A flag naming an absolute path built from the
 current working directory once made the same tree report as stale from a
 build directory and fresh from the repository root — an instrument that
 invents work is one people learn to ignore.
+
+So a recipe never says a value of the machine it is read on, or of the
+shell that reads it: it names it by a **token**, which a build expands
+when it runs (`Package#build_tokens`). `$SRC` and `$PYTHON` are two, and
+`$HOST_CC` and `$HOST_CXX` are the host's own compiler. Which compiler
+that is does not make an install stale: a package that depends on it
+declares the `:compiler` tier, and has it in its coordinates. Two tests
+hold every recipe to this: one reads the sources for a value of the
+machine (`tests/test_lint_ambient.rb`, R4), and one renders every recipe
+as another machine and another shell would, and compares the digests
+(`tests/test_recipe_stability.rb`).
+
+Until format 5 of the record, a recipe said the command of the host's
+compiler, `/usr/bin/gcc`, so its digest cannot equal one computed today.
+Such a record is **judged in its own terms**: the digest is computed once
+more from today's steps, with the command in place of the token, for
+each command the compiler that built the install answers to here
+(`.install` names it, `host:`) and for the one in effect. If one of those
+digests is the recorded one, every other word of the steps is the same,
+and the install is current; if none is, some step has changed, and it is
+stale. The record is read this way each time and never rewritten, so a
+checkout from before reads the same tree as it always did.
 
 ## How the build system finds the toolchain
 
@@ -1097,7 +1119,9 @@ to whoever asks a scoped question, and a package asked one unbound
 raises (`Package::Unbound`) -- there is no block to open and nothing
 to leave open. Every logic bug the package manager has had was one
 of those shapes, and this is what makes the class unwritable rather
-than merely caught. The
+than merely caught. It also fails the suite if anything but the owners
+reads a value of the machine, the command of the host's compiler first
+(R4): a recipe names one by a token. The
 allowlist lives in the test, each entry with a reason, and an entry
 that no longer names a real method fails the test.
 
@@ -1148,7 +1172,13 @@ a planted disagreement is seen) and refuses to run otherwise. A
 failure prints its id, the world, the argv and both worlds; `--case
 ID` replays it. What the executor makes of a plan is judged on disk,
 once per kind of action, in `tests/test_executor.rb`: the tree it
-leaves must equal the world the plan says it leaves.
+leaves must equal the world the plan says it leaves. The worlds of the
+lane carry the verdicts of their records, `:ok` or `:changed`; that a
+verdict is right is asked first, over every way a record can have come
+to be -- what the install was built from, what there is now, the host's
+compiler then and now, the format that says it
+(`tests/exhaustive/records.rb`), against `Model.judge` -- and all of
+those run in every `-t`.
 
 **Mutation** (`-t --mutation`, or `scripts/dev/claude/pmmutate` to
 run a subset) is the certificate that the above is enough. Each of ~450 sites in the logic core is

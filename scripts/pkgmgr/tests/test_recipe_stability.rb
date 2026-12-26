@@ -81,40 +81,161 @@ end
 
 
 #
-# No recipe names this machine. A token stands in for every path that
-# is a property of where the tree happens to be -- the toolchain, the
-# repository, the cache, a dependency's install -- so the digest is a
-# function of the sources and the coordinates and nothing else. This
-# was a probe run by hand during the conversion, and found forty
-# absolute paths; it is a test so that the count stays at zero.
+# No recipe says what is only true of this machine, or of the shell
+# that asks. A token stands in for every such value -- where the
+# toolchain, the repository, the cache or a dependency is, the host's
+# compiler, how many jobs a build may run -- so the digest is a
+# function of the sources and the coordinates and nothing else.
 #
-class TestNoRecipeNamesTheMachine < Minitest::Test
+# Two checks, over every recipe of the registry at every target and
+# version it has: no step holds one of this machine's values, and the
+# digest is the same when the machine is another one. The second is
+# blind to a value read when the class was loaded, and the first to
+# one it does not know to look for. A probe run by hand during the
+# conversion of the recipes found forty absolute paths; the command
+# of the host's compiler was not a path under the tree, so nothing
+# looked for it, and six GCCs were stale to a shell with CC=clang.
+#
+class TestNoRecipeSaysTheMachine < Minitest::Test
 
   include TestHelper
 
-  def test_no_converted_recipe_names_an_absolute_path
-    tc, src = TC.to_s, MAIN_DIR.to_s
-    bad = []
+  # The values of this machine that are paths, and so cannot be in a
+  # step by coincidence. The number of jobs can, and a distro called
+  # "arch": those are the other check's.
+  VALUES = {
+    "TC"           => TC.to_s,
+    "MAIN_DIR"     => MAIN_DIR.to_s,
+    "HOST_CC_CMD"  => HOST_CC_CMD,
+    "HOST_CXX_CMD" => HOST_CXX_CMD,
+  }.freeze
 
-    # The real recipes, in the real registry -- a recipe asks its
-    # dependencies for their interfaces -- whatever fakes an earlier
-    # test left registered.
-    with_real_registry do
-      for p in REAL_PACKAGES do
-        b = p.at(scope)
-        # A recipe is only a recipe where its package builds: u-boot
-        # for an arch with no board has no configuration to name.
-        next if !b.supported?
-        steps = b.build_steps(b.default_ver)
-        for a in Recipe.all_argv(steps) do
-          s = a.to_s
-          bad << "#{p.name}: #{s}" if s.include?(tc) || s.include?(src)
+  # Another machine of the same kind, and another shell on it. The
+  # variables are the ones a build system or a recipe may look at.
+  # What a recipe reads of the KIND of machine, its arch and its OS,
+  # is the ambient lint's to hold (R4).
+  ANOTHER = {
+    TC: Pathname("/elsewhere/toolchain"),
+    TC_CACHE: Pathname("/elsewhere/toolchain/cache"),
+    TC_STAGING: Pathname("/elsewhere/toolchain/staging"),
+    HOST_CC_CMD: "/elsewhere/bin/cc-1",
+    HOST_CXX_CMD: "/elsewhere/bin/c++-1",
+    HOST_CC: "elsewhere-1.2.3",
+    HOST_DISTRO: "elsewhere-9",
+    BUILD_PAR: "987",
+  }.freeze
+
+  VARIABLES = %w[CC CXX AR LD CFLAGS CXXFLAGS CPPFLAGS LDFLAGS MAKEFLAGS
+                 PKG_CONFIG_PATH PKG_CONFIG_LIBDIR HOME USER BUILD_PAR
+                 CARGO_HOME RUSTFLAGS].freeze
+
+  # The recipe of every package at every target it has one at -- a
+  # recipe is only a recipe where its package builds: u-boot for an
+  # arch with no board has no configuration to name -- and at every
+  # version it can install, as {where => steps}.
+  def recipes(packages)
+    out = {}
+    for arch in ALL_ARCHS.values do
+      for board in arch.all_boards do
+        for p in packages do
+          b = p.at(scope.with(arch: arch, board: board))
+          next if !b.supported?
+          vers = b.installable_versions
+          for v in vers.empty? ? [b.default_ver] : vers do
+            out["#{p.name}:#{v} for #{arch.name}/#{board}"] = b.build_steps(v)
+          end
         end
       end
     end
-
-    assert_empty bad, "these recipes record where this tree lives:\n  " +
-                      bad.join("\n  ")
+    return out
   end
 
+  def elsewhere
+    with_context(**ANOTHER) do
+      with_saved_env(VARIABLES) do
+        VARIABLES.each { |v| ENV[v] = "/elsewhere/#{v}" }
+        Dir.mktmpdir("pkgmgr-cwd-") { |d| Dir.chdir(d) { yield } }
+      end
+    end
+  end
+
+  # What is wrong with the recipes of `packages`, as words.
+  def said(packages)
+    here = recipes(packages)
+    there = elsewhere { recipes(packages) }
+    return here.flat_map { |where, steps|
+      text = Recipe.canon(steps)
+      out = VALUES.select { |_, v| text.include?(v.b) }.map { |name, v|
+        "#{where}: says #{name}, #{v}"
+      }
+      if Recipe.digest(steps) != Recipe.digest(there.fetch(where))
+        out << "#{where}: another recipe on another machine"
+      end
+      out
+    }
+  end
+
+  # The real recipes, in the real registry -- a recipe asks its
+  # dependencies for their interfaces -- whatever fakes an earlier
+  # test left registered.
+  def test_no_recipe_says_a_value_of_the_machine
+    with_real_registry do
+      assert recipes(REAL_PACKAGES).length > REAL_PACKAGES.length
+      assert_empty said(REAL_PACKAGES)
+    end
+  end
+
+  # What a recipe names, a build gets: the compiler in effect, in the
+  # words each configure wants it in.
+  def test_a_build_gets_the_compiler_its_recipe_names
+    gnu17 = ["CC=#{HOST_CC_CMD} -std=gnu17", "CXX=#{HOST_CXX_CMD} -std=gnu++17"]
+    cmake = ["-DCMAKE_C_COMPILER=#{HOST_CC_CMD}",
+             "-DCMAKE_CXX_COMPILER=#{HOST_CXX_CMD}"]
+    want = { "host_gcc" => gnu17, "host_gmp" => gnu17, "host_mpfr" => gnu17,
+             "host_mpc" => gnu17, "host_isl" => gnu17, "host_gtest" => cmake,
+             "host_elfhack" => cmake.first(1) }
+    with_real_registry do
+      real = REAL_PACKAGES.map { |p| p.at(scope) }.select(&:supported?)
+      got = real.to_h { |b|
+        named = Recipe.all_argv(b.build_steps).grep(/\$HOST_CC|\$HOST_CXX/)
+        [b.name, Package::BuildCtx.new(b, Pathname("/x/1.0.0"))
+                                  .expand_all(named)]
+      }.reject { |_, argv| argv.empty? }
+      assert_equal want.slice(*got.keys), got
+      assert_includes got.keys, "host_elfhack"
+    end
+  end
+
+  class SaysTheCompiler < TestHelper::FakePackage
+    AT_LOAD = "CXX=#{HOST_CXX_CMD}"
+    def build_flags(ver = nil) = ["CC=#{HOST_CC_CMD}"]
+    def build_steps(ver = default_ver) =
+      super + [Within(env: { "X" => AT_LOAD }, steps: [])]
+  end
+
+  class SaysTheJobs < TestHelper::FakePackage
+    def build_flags(ver = nil) = ["-j#{BUILD_PAR}"]
+  end
+
+  class SaysAVariable < TestHelper::FakePackage
+    def build_steps(ver = default_ver) =
+      super + [Write(path: "x", text: ENV["LDFLAGS"].to_s)]
+  end
+
+  # A check that cannot see a planted value reports nothing.
+  def test_a_planted_value_is_seen
+    reset_pkgmgr!
+    found = ->(klass) {
+      said([klass.new("planted", arch_list: [ALL_ARCHS["i386"]])])
+        .map { |w| w.delete_prefix("planted:1.0.0 for i386/pc: ") }
+    }
+    assert_equal [
+      "says HOST_CC_CMD, #{HOST_CC_CMD}", "says HOST_CXX_CMD, #{HOST_CXX_CMD}",
+      "another recipe on another machine",
+    ], found.call(SaysTheCompiler)
+    assert_equal ["another recipe on another machine"], found.call(SaysTheJobs)
+    assert_equal ["another recipe on another machine"],
+                 found.call(SaysAVariable)
+    assert_empty found.call(FakePackage)
+  end
 end

@@ -127,6 +127,31 @@ class TestModel < Minitest::Test
     assert_equal 0, go(r, fresh, "--check-for-updates", inv(stack: B)).rc
   end
 
+  # The host GCC and its maths libraries were built with gcc. With
+  # CC=clang the same installs were NEEDS_REBUILD, six GCCs among them:
+  # their recipe said the command of the compiler, and so did its
+  # digest. The install is one, so its verdict is one, whoever asks;
+  # and an install whose steps did change is stale to both.
+  def test_the_compiler_of_who_asks_is_no_part_of_the_verdict
+    r = reg(Model::Shape.make("host_gcc", :stack_cc, versions: %w[14.4.0]))
+    built = Model::Inputs.new(steps: "configure CC=$HOST_CC", files: {},
+                              cc: "/usr/bin/gcc")
+
+    for asking in ["/usr/bin/gcc", "/usr/bin/clang-23"] do
+      now = built.with(cc: asking)
+      w = Model.world(k("host_gcc", "14.4.0", distro,
+                        record: Model.judge(built, now)))
+      o = go(r, w, "--check-for-updates", inv)
+      assert_equal [0, ""], [o.rc, o.out], asking
+
+      now = now.with(steps: "configure --with-more CC=$HOST_CC")
+      w = Model.world(k("host_gcc", "14.4.0", distro,
+                        record: Model.judge(built, now)))
+      o = go(r, w, "--check-for-updates", inv)
+      assert_equal [2, "NEEDS_REBUILD host_gcc"], [o.rc, o.out], asking
+    end
+  end
+
   # `-a riscv64 -f -s uboot` from an i386 shell: "requires board
   # qemu-virt" -- board_supported? read the shell's BOARD -- after -f
   # had already removed the install.

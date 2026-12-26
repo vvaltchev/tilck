@@ -22,6 +22,13 @@
 #       object that IS the identity. An arch is two thirds of a
 #       coordinate; matching on it took both boards of riscv64.
 #
+#   R4  a read of what is only true of this machine -- the command of
+#       its compiler, its arch, its OS -- anywhere but the definitions
+#       and the owners. A recipe names such a value by a token
+#       (Package#build_tokens): one that says it is another recipe to
+#       another shell. That no recipe holds one, however it got there
+#       -- in a heredoc, whose inside the parser does not give -- is
+#       TestNoRecipeSaysTheMachine's to check; this names the line.
 #
 # There was a third rule, R3, on writes to the scope variables outside
 # the methods that opened and closed them. A scope is a value now
@@ -44,6 +51,7 @@ module AmbientLint
 
   AMBIENT      = %i[ARCH BOARD DEFAULT_BOARD HOST_VER_GCC
                     HOST_OS_ARCH HOST_DISTRO HOST_CC].freeze
+  MACHINE      = %i[HOST_CC_CMD HOST_CXX_CMD HOST_ARCH HOST_OS OS].freeze
   COMPARISONS  = %i[== != eql?].freeze
 
   # `arch` and `compiler` are each a part of a coordinate, and an
@@ -124,8 +132,9 @@ module AmbientLint
     case node.type
     when :var_ref
       leaf = node.children[0]
-      if leaf.type == :@const && AMBIENT.include?(leaf.text.to_sym)
-        found.call(:R1)
+      if leaf.type == :@const
+        found.call(:R1) if AMBIENT.include?(leaf.text.to_sym)
+        found.call(:R4) if MACHINE.include?(leaf.text.to_sym)
       end
 
     when :binary

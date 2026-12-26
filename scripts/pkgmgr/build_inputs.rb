@@ -2,6 +2,7 @@
 
 require 'digest'
 require_relative 'record'
+require_relative 'recipe'
 
 #
 # What a package was built FROM, recorded beside what was built.
@@ -41,20 +42,27 @@ module BuildInputs
   #   5  the sources the install was built from are recorded (source
   #      lines): each cache file by name, with what other/pkg_hashes
   #      pinned it to
+  #   6  the recipe names the host's compiler ($HOST_CC, $HOST_CXX);
+  #      until 5 it said the command, /usr/bin/gcc, and the digest of
+  #      the few recipes that need one had it inside
   #
   # Recorded but NOT compared. A record written under 1 for a package
   # whose recipe was already a step list is still valid -- the digest
   # has not moved -- and comparing the number would call every such
-  # install stale for no reason. It is read only to explain a
-  # mismatch: a digest computed one way cannot disagree with one
-  # computed the other, it can only be incomparable, and "rebuild
-  # because your sources changed" is the wrong thing to say about
-  # that.
+  # install stale for no reason. It is read for what a digest cannot
+  # say of itself: that it was computed another way. Such a digest is
+  # put in today's terms where that can be done (restate), and is
+  # incomparable where it cannot: "rebuild because your sources
+  # changed" is the wrong thing to say about that.
   #
-  FORMAT = 5
+  FORMAT = 6
 
   # The last format whose digests this one cannot compare with.
   LAST_INCOMPARABLE = 2
+
+  # The last format whose digests have the command of the host's
+  # compiler in them.
+  LAST_SAYING_THE_COMMAND = 5
 
   # Absolute paths are rewritten to tokens before being recorded, so
   # that the file is stable across machines and still diffable by eye.
@@ -132,16 +140,57 @@ module BuildInputs
     # anew it would read as a disagreement about the recipe, and
     # :old_format is the true answer.
     return false if kv["format"].first.to_i <= LAST_INCOMPARABLE
-    out = [["format", FORMAT]]
-    out << ["recipe", kv["recipe"].first] if kv["recipe"].first
-    kv["file"].each { |v| out << ["file", v] }
-    for name, pin in sources.sort_by { |n, _| n.to_s } do
-      out << ["source", "#{name} #{pin}"]
-    end
-    kv["syslib"].each { |v| out << ["syslib", v] }
-    kv["argv"].each { |v| out << ["argv", v] }
-    Record.write(path, out)
+    kv["source"] = sources.sort_by { |n, _| n.to_s }.map { |n, p| "#{n} #{p}" }
+    Record.write(path, pairs_of(kv, format_kept(kv)))
     return true
+  end
+
+  # A record's lines in the order every record has them, under
+  # `format`.
+  def pairs_of(kv, format)
+    return [["format", format]] +
+           %w[recipe file source syslib argv].map { |k| [k, kv[k]] }
+  end
+
+  # The format of a record rewritten with its digests as they are: its
+  # own, or the last that has every line and still computes a digest
+  # as the older ones did. Never today's by the mere rewriting: that
+  # would claim a digest nobody computed.
+  def format_kept(kv)
+    return [kv["format"].first.to_i, LAST_SAYING_THE_COMMAND].max
+  end
+
+  # A record, as text, in today's terms.
+  #
+  # Until LAST_SAYING_THE_COMMAND a recipe said the command of the
+  # host's compiler, so its digest cannot equal one computed now. But
+  # it can be computed again as it was then: the steps of today with
+  # the command where the token is. If that gives the digest in the
+  # record, the install was built by these very steps, and the record
+  # is the one a build would have written today, with today's digest
+  # of them. If no command gives it, some step was another, and the
+  # record is returned as it is: it will not compare equal, which is
+  # the truth.
+  #
+  # So `commands`, the [cc, cxx] pairs to try, can be as many as one
+  # likes: a wrong one proves nothing, and a digest that matches
+  # proves every other word of the recipe. The block gives them, and
+  # is asked only when the digest is not today's already.
+  #
+  # Nothing here writes. A record stays as the build left it, and is
+  # read this way each time: a checkout of an older commit reads the
+  # same file, in its own terms.
+  def restate(text, steps, &commands)
+    kv = read_any(text)
+    return text if kv["format"].first.to_i > LAST_SAYING_THE_COMMAND
+
+    built = kv["recipe"].first
+    today = Recipe.digest(steps)
+    same = built == today || commands.call.any? { |cc, cxx|
+      built == Recipe.digest(steps, { "HOST_CC" => cc, "HOST_CXX" => cxx })
+    }
+    return text if !same
+    return Record.render(pairs_of(kv.merge("recipe" => [today]), FORMAT))
   end
 
   # The system libraries a record names, as {path => digest then}.
@@ -236,13 +285,7 @@ module BuildInputs
     return false if text.start_with?("format: ")
     kv = read_any(text)
     return false if kv["format"].first.to_i <= LAST_INCOMPARABLE
-    out = [["format", FORMAT]]
-    out << ["recipe", kv["recipe"].first] if kv["recipe"].first
-    kv["file"].each { |v| out << ["file", v] }
-    kv["source"].each { |v| out << ["source", v] }
-    kv["syslib"].each { |v| out << ["syslib", v] }
-    kv["argv"].each { |v| out << ["argv", v] }
-    Record.write(path, out)
+    Record.write(path, pairs_of(kv, format_kept(kv)))
     return true
   end
 end

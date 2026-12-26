@@ -866,7 +866,14 @@ module Recipe
   # Pathname stringifies to an absolute path, which would put this
   # machine's toolchain directory into the identity of the build.
   #
-  def canon(x)
+  # `values` spells tokens as what they stood for, {name => value}:
+  # the encoding of the same steps from when a recipe said the value
+  # itself. Only a record from then has a use for it (BuildInputs.
+  # restate); the identity of a recipe is the encoding with none.
+  #
+  def canon(x, values = {})
+
+    enc = ->(e) { canon(e, values) }
 
     case x
     when nil     then "n;"
@@ -874,12 +881,12 @@ module Recipe
     when false   then "f;"
     when Integer then "i#{x};"
     when Symbol  then s = x.to_s.b; "y#{s.bytesize}:#{s}"
-    when String  then s = x.b;      "s#{s.bytesize}:#{s}"
-    when Array   then "a#{x.length}:" + x.map { |e| canon(e) }.join
-    when Regexp  then "x" + canon(x.source) + canon(x.options)
-    when Step    then "S" + canon(x.class.tag) + canon(x.digest_map)
+    when String  then s = spelled(x, values).b; "s#{s.bytesize}:#{s}"
+    when Array   then "a#{x.length}:" + x.map(&enc).join
+    when Regexp  then "x" + enc.(x.source) + enc.(x.options)
+    when Step    then "S" + enc.(x.class.tag) + enc.(x.digest_map)
     when Hash
-      pairs = x.map { |k, v| [canon(k), canon(v)] }.sort_by(&:first)
+      pairs = x.map { |k, v| [enc.(k), enc.(v)] }.sort_by(&:first)
       "h#{x.size}:" + pairs.map(&:join).join
     else
       raise Error, "canon: cannot hash a #{x.class}: #{x.inspect}. Use a " \
@@ -899,10 +906,16 @@ module Recipe
     return lines.join("\n") + "\n"
   end
 
+  # A string with the tokens `values` names replaced by their values,
+  # and every other token as it is.
+  def spelled(str, values)
+    return str.gsub(Ctx::TOKEN) { values.fetch($1, $&) }
+  end
+
   # The recipe's identity. FORMAT is NOT mixed in: it is recorded
   # beside this, so that a model change reports as a model change.
-  def digest(steps)
-    return "sha256:" + Digest::SHA256.hexdigest(canon(steps))[0, 32]
+  def digest(steps, values = {})
+    return "sha256:" + Digest::SHA256.hexdigest(canon(steps, values))[0, 32]
   end
 
   def run(steps, ctx)

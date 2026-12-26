@@ -193,7 +193,7 @@ class TestInstallRecord < Minitest::Test
           assert_equal [pkg.name], kv["name"]
           assert_equal ["dep 1.0.0"], kv["against"], "the pair's deps kept"
           assert_equal [], kv["host"], "nobody wrote the host down"
-          assert_match(/\Aformat: #{BuildInputs::FORMAT}/,
+          assert_match(/\Aformat: #{BuildInputs::LAST_SAYING_THE_COMMAND}$/,
                        (dir / BuildInputs::FILE).read)
         end
         assert_equal ["gcc-#{ARCH.gcc_ver}"],

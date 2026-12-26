@@ -47,7 +47,8 @@ module Model
 
   # One installation, entire. `record` is what .build_inputs says about
   # it (:ok built from the sources we have, :changed built from
-  # something else, :missing no record); `origin` and `mark` are what
+  # something else -- judge says which -- :missing no record); `origin`
+  # and `mark` are what
   # .install_origin says: how the version was chosen (:default
   # installed as the default version, :pinned asked for by name), and
   # why it is here (:manual asked for by name, :auto pulled in as a
@@ -353,6 +354,33 @@ module Model
     end
 
     return [bound, pinned]
+  end
+
+  # --- the record -----------------------------------------------------------
+
+  # What a build reads: the steps it runs, the files it applies, and
+  # the command that $HOST_CC stands for while it runs. As the record
+  # of an install says it was, and as it is now for whoever asks.
+  #
+  #   steps  the build steps, whatever belongs to the machine a token
+  #          in them
+  #   files  {file of the repository => its content}: the patches
+  #   cc     the host's compiler: what $CC names, or gcc
+  Inputs = Data.define(:steps, :files, :cc)
+
+  # SPEC: an install is current when it was built by the steps there
+  # are now, from the files as they are now. The host's compiler is no
+  # part of that: neither the one that built it nor the one in $CC of
+  # the shell that asks. Where it does matter, it is a coordinate, and
+  # an install made with another one is another install. The
+  # implementation had the command in the steps, and read six GCCs
+  # as current with gcc in $CC and stale with clang in it.
+  #
+  # In what terms the record says it -- which format wrote it -- is
+  # the implementation's business: the verdict is the same.
+  def judge(built, now)
+    same = built.steps == now.steps && built.files == now.files
+    return same ? :ok : :changed
   end
 
   # --- the plan -------------------------------------------------------------

@@ -574,8 +574,9 @@ class TestRecordFormat < Minitest::Test
   end
 
   # ...and is rewritten in the current spelling on request, its
-  # digests as they are; a record already current, or one whose
-  # digests cannot be compared, is left alone.
+  # digests as they are, and so under the last format that computed
+  # them that way; a record already current, or one whose digests
+  # cannot be compared, is left alone.
   def test_an_older_spelling_is_rewritten_in_place
     with_fake_tc do
       with_stubbed_externals do
@@ -585,7 +586,9 @@ class TestRecordFormat < Minitest::Test
 
         rewrite(inst, format: 3)
         assert BuildInputs.rewrite_in_place(inst.path)
-        assert_equal current, File.read(inst.path / BuildInputs::FILE)
+        kept = BuildInputs::LAST_SAYING_THE_COMMAND
+        assert_equal current.sub(/^format: \d+$/, "format: #{kept}"),
+                     File.read(inst.path / BuildInputs::FILE)
         assert_equal :ok, bound(pkg).build_inputs_state_of(inst)
 
         rewrite(inst, format: 2)
@@ -670,6 +673,164 @@ class TestRecordFormat < Minitest::Test
 
         assert_match(/older recipe format/, out)
         assert_match(/not because\ntheir sources changed/, out)
+      end
+    end
+  end
+end
+
+
+#
+# A record from when a recipe said the command of the host's compiler,
+# in today's terms: the digest is computed again with the command
+# where the token is, and it is the same digest only if every other
+# word of the steps is the same. Every way such a record can have come
+# to be is in tests/exhaustive/records.rb; here is what the pieces do.
+#
+class TestRecordsThatSayTheCommand < Minitest::Test
+
+  include TestHelper
+
+  BI = BuildInputs
+  OLD = BI::LAST_SAYING_THE_COMMAND
+
+  def setup
+    reset_pkgmgr!
+    FakePackage.clear_log!
+  end
+
+  def steps(*argv) = [Recipe::Run.new(argv: ["./configure", *argv])]
+
+  def record(recipe, format: OLD, rest: "")
+    return "format: #{format}\nrecipe: #{Recipe.digest(recipe)}\n#{rest}"
+  end
+
+  # Both compilers, each at its own token: $HOST_CC is not the start
+  # of $HOST_CXX, and a token the pairs do not name stays one.
+  def test_the_digest_is_computed_with_the_commands_where_the_tokens_are
+    now = steps("CC=$HOST_CC -std=c99", "CXX=$HOST_CXX", "-j$PAR", "$$HOST_CC")
+    was = steps("CC=/usr/bin/gcc -std=c99", "CXX=/usr/bin/g++", "-j$PAR",
+                "$$HOST_CC")
+    rest = "file: $SRC/a.diff sha256:1\nsource: a.tgz git:2\n" \
+           "syslib: /lib/libc.so sha256:3\nargv: make\n"
+    text = record(was, rest: rest)
+
+    out = BI.restate(text, now) {
+      [["/usr/bin/clang", "/usr/bin/clang++"], ["/usr/bin/gcc", "/usr/bin/g++"]]
+    }
+    assert_equal record(now, format: BI::FORMAT, rest: rest), out,
+                 "today's digest, and every other line as it was"
+  end
+
+  # No command gives the digest: some other word is another, and the
+  # record stays what it is, for the comparison to find it different.
+  def test_a_record_of_other_steps_is_returned_as_it_is
+    text = record(steps("CC=/usr/bin/gcc", "--old-flag"))
+    asked = 0
+    out = BI.restate(text, steps("CC=$HOST_CC")) {
+      asked += 1
+      [["/usr/bin/gcc", "/usr/bin/g++"]]
+    }
+    assert_same text, out
+    assert_equal 1, asked
+  end
+
+  # A recipe that names no compiler has one digest in every format:
+  # nobody has to say which commands there are.
+  def test_a_digest_that_is_todays_asks_for_no_command
+    s = steps("--plain")
+    out = BI.restate(record(s), s) { flunk "asked for the commands" }
+    assert_equal record(s, format: BI::FORMAT), out
+  end
+
+  # A record of today is read as written: the command in place of the
+  # token is another recipe now, whoever's compiler it is.
+  def test_a_record_of_today_is_not_restated
+    text = record(steps("CC=/usr/bin/gcc"), format: BI::FORMAT)
+    assert_same text, BI.restate(text, steps("CC=$HOST_CC")) {
+      flunk "asked for the commands"
+    }
+  end
+
+  # The compilers a record may have said: the one in effect, and the
+  # one that built the install by every name it has here, followed to
+  # the file as get_host_cc does.
+  def test_the_commands_of_a_compiler
+    Dir.mktmpdir do |d|
+      d = File.realpath(d)
+      { "gcc" => "gnu-gcc-13", "g++" => "gnu-g++-13",
+        "gcc-12" => "gnu-gcc-12", "g++-12" => "gnu-g++-12",
+        "gcc12" => nil, "g++12" => nil,
+        "clang" => "clang-18", "clang++" => "clang-18" }.each { |n, to|
+        file = File.join(d, to || n)
+        FileUtils.touch(file)
+        FileUtils.chmod(0755, file)
+        File.symlink(to, File.join(d, n)) if to
+      }
+      at = ->(*names) { names.map { |n| File.join(d, n) } }
+      mine = [HOST_CC_CMD, HOST_CXX_CMD]
+
+      with_saved_env(["PATH"]) do
+        ENV["PATH"] = d
+        assert_equal [mine, at.("gnu-gcc-13", "gnu-g++-13"),
+                      at.("gnu-gcc-12", "gnu-g++-12"), at.("gcc12", "g++12")],
+                     InitOnly.host_cc_commands("gcc-12.4.0")
+        assert_equal [mine, at.("clang-18", "clang-18"),
+                      ["clang-9", "clang++-9"], ["clang9", "clang++9"]],
+                     InitOnly.host_cc_commands("clang-9.0.1")
+        assert_equal [mine, at.("gnu-gcc-13", "gnu-g++-13")],
+                     InitOnly.host_cc_commands(nil), "unsaid: the default"
+      end
+    end
+  end
+
+  # .install says which compiler built it, and says nothing where the
+  # host was never written down.
+  def test_the_compiler_that_built_an_install
+    Dir.mktmpdir do |d|
+      dir = Pathname(d)
+      assert_nil InstallRecord.host_cc(dir)
+      File.write(dir / InstallRecord::FILE, "format: 1\nname: x\n")
+      assert_nil InstallRecord.host_cc(dir)
+      File.write(dir / InstallRecord::FILE,
+                 "format: 1\nhost: linux-x86_64 debian-12 gcc-12.2.0\n")
+      assert_equal "gcc-12.2.0", InstallRecord.host_cc(dir)
+    end
+  end
+
+  # The bug as it was, from the command line: an install of the
+  # :distro tier, its record of format 5 with the command of gcc in
+  # the digest. --check-for-updates has one answer whoever is in $CC,
+  # says NEEDS_REBUILD once a flag changes, and leaves the record as
+  # it found it.
+  def test_the_command_line_has_one_answer_for_gcc_and_for_clang
+    with_fake_tc do
+      with_stubbed_externals do
+        pkg = FakePackage.new("host_cc_user", on_host: true,
+                              host_tier: :distro,
+                              arch_list: ALL_HOST_ARCHS.values)
+        flags = ["CC=$HOST_CC"]
+        pkg.define_singleton_method(:build_flags) { |v = nil| flags }
+        pkgmgr.register(pkg)
+        dir = with_context(HOST_CC: "gcc-9.9.9") { fake_install(pkg) }
+        gcc = InitOnly.canonical_cmd("gcc")
+        said = [Recipe::Run.new(argv: ["fake-build", "CC=#{gcc}"])]
+        File.write(dir / BI::FILE, record(said))
+
+        ask = ->(cc, cxx) {
+          with_context(HOST_CC_CMD: cc, HOST_CXX_CMD: cxx) {
+            run_cli("--check-for-updates", "-q")
+          }
+        }
+        askers = [[gcc, "/no/g++"], ["/no/clang", "/no/clang++"]]
+
+        for a in askers do
+          assert_equal [0, ""], ask.(*a), a.first
+        end
+        flags = ["CC=$HOST_CC", "--new-flag"]
+        for a in askers do
+          assert_equal [2, "NEEDS_REBUILD host_cc_user\n"], ask.(*a), a.first
+        end
+        assert_equal record(said), File.read(dir / BI::FILE)
       end
     end
   end

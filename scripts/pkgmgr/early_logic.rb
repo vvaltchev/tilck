@@ -327,12 +327,10 @@ module InitOnly
   # A command as the shell would run it, named by the binary it is:
   # found on PATH when bare, then followed through every link. "gcc",
   # "/usr/bin/gcc" and "cc" are one compiler on a machine where they
-  # resolve to one file, and the recipe that names the compiler must
-  # read the same however the environment spelled it: cmake hands
-  # its children CC=/usr/bin/gcc, the shell hands them CC=gcc, and a
-  # record made under one read as stale under the other. A command
-  # that is not found is returned as typed, for detect_cc_info to
-  # report.
+  # resolve to one file, and it has one name however the environment
+  # spelled it: cmake hands its children CC=/usr/bin/gcc, the shell
+  # hands them CC=gcc. A command that is not found is returned as
+  # typed, for detect_cc_info to report.
   def canonical_cmd(cmd)
     path = if cmd.include?("/")
       cmd
@@ -351,11 +349,11 @@ module InitOnly
   # Determine the host compiler from $CC (defaults to "gcc"): the
   # command itself, canonical, and its family+version. Both are
   # published, because a recipe that has to tell the compiler which
-  # C its sources are written in needs the command -- and a recipe
-  # that guessed "cc" or "gcc" for itself would be a second answer to
-  # a question with one owner. If $CXX is also set, require that it
-  # points to the same family+version. If only $CXX is set, fail with
-  # a clear message.
+  # C its sources are written in needs the command, as the token
+  # $HOST_CC (Package#build_tokens) -- and a recipe that guessed "cc"
+  # or "gcc" for itself would be a second answer to a question with
+  # one owner. If $CXX is also set, require that it points to the same
+  # family+version. If only $CXX is set, fail with a clear message.
   def get_host_cc
     cc  = ENV["CC"].to_s
     cxx = ENV["CXX"].to_s
@@ -390,6 +388,26 @@ module InitOnly
     return [cc, cxx, "#{cc_family}-#{cc_ver}"]
   end
 
+  # The commands the host's compiler `id` ("gcc-13.3.0") answers to on
+  # this machine, as the [cc, cxx] pairs get_host_cc would have made of
+  # them: the family's own name, and the ones with the major version
+  # in them, gcc-13 (Debian) and gcc13 (FreeBSD). First of all the
+  # compiler in effect, which may be on no PATH. An id nobody wrote
+  # down is the compiler get_host_cc takes when nobody names one.
+  #
+  # For the records of the installs whose recipe said the command
+  # (BuildInputs.restate): this answers which commands it may have
+  # said, and the digest in the record says which it was.
+  def host_cc_commands(id)
+    family, ver = (id || "gcc").split("-", 2)
+    cxx = family == "clang" ? "clang++" : "g++"
+    major = ver&.split(".")&.first
+    suffixes = major ? ["", "-#{major}", major] : [""]
+    return [[HOST_CC_CMD, HOST_CXX_CMD]] + suffixes.map { |s|
+      [canonical_cmd(family + s), canonical_cmd(cxx + s)]
+    }
+  end
+
 end
 
 TC = InitOnly.get_tc_root()
@@ -403,9 +421,11 @@ HOST_ARCH = InitOnly.get_host_arch(Etc.uname[:machine])
 # HOST_OS      = "linux" | "macos" | "freebsd"
 # HOST_DISTRO  = "ubuntu-22.04" | "macos-14.3" | "freebsd-14.0" | ...
 # HOST_CC      = "gcc-13.3.0" | "clang-14.0.0" | ...
-# HOST_CC_CMD  = "gcc" | "clang" | whatever $CC named: the command
-#                behind HOST_CC, for a recipe that must pass it on.
-# HOST_CXX_CMD = its C++ counterpart: $CXX, or the family's own.
+# HOST_CC_CMD  = "/usr/bin/gcc" | whatever $CC named: the command
+#                behind HOST_CC. A recipe that must pass it on names
+#                it, $HOST_CC, and never says it.
+# HOST_CXX_CMD = its C++ counterpart, $HOST_CXX: $CXX, or the family's
+#                own.
 #
 # Every installed package sits at exactly three coordinates:
 #

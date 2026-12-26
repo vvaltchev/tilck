@@ -149,6 +149,11 @@ module InstallRecord
   def default_install?(dir) = Record.one(read(dir), "origin") != "pinned"
   def manual?(dir) = Record.one(read(dir), "mark") != "auto"
 
+  # The host's compiler as it was when the install was made -- the
+  # last word of its host (Host#to_s), "gcc-16.2.1" -- or nil where
+  # nobody wrote the host down.
+  def host_cc(dir) = Record.one(read(dir), "host")&.split&.last
+
   # {name => Version}; empty for an install from before the record.
   def against(dir)
     kv = read(dir)
@@ -803,8 +808,8 @@ class Package
   # On CC and CXX rather than CFLAGS: gmp replaces its ABI-tuned flags
   # with a CFLAGS it is handed, and keeps them beside a CC.
   def host_compiler_gnu17 = [
-    "CC=#{HOST_CC_CMD} -std=gnu17",
-    "CXX=#{HOST_CXX_CMD} -std=gnu++17",
+    "CC=$HOST_CC -std=gnu17",
+    "CXX=$HOST_CXX -std=gnu++17",
   ]
 
   # Clean build artifacts from a staging directory, keeping the
@@ -887,6 +892,8 @@ class Package
   #   $STACK_GCC        the bin dir of the compiler that names the stack
   #   $STACK_BINUTILS   ...and of its binutils
   #   $PAR       the build parallelism
+  #   $HOST_CC   the host's own C compiler: what $CC names, or gcc
+  #   $HOST_CXX  ...and its C++ counterpart
   #   $PYTHON    the interpreter host_python installed
   #   $SRC_REF   the short git ref the source was fetched at
   #
@@ -912,6 +919,13 @@ class Package
   # "$SRC_REF" in the digest, which is the honest thing to record: the
   # value is a property of the pinned source, and the version already
   # identifies that.
+  #
+  # $HOST_CC is a token for the same reason: which compiler is in $CC
+  # of the shell that asks is no part of how a package was built. The
+  # recipes used to say the command, /usr/bin/gcc, and six GCCs built
+  # with it were stale to every build directory configured with clang.
+  # Where the compiler does matter, it is in the install's coordinates
+  # (host_tier :compiler).
   #
   # Empty means there is nothing to build -- a metapackage, or a
   # source-only package; see nothing_to_build?.
@@ -969,6 +983,8 @@ class Package
       "STACK_GCC"      => -> { stack_toolchain_bins[0].to_s },
       "STACK_BINUTILS" => -> { stack_toolchain_bins[1].to_s },
       "PAR"     => BUILD_PAR.to_s,
+      "HOST_CC" => HOST_CC_CMD,
+      "HOST_CXX" => HOST_CXX_CMD,
       "PYTHON"  => -> { python_interpreter.to_s },
       "SRC_REF" => -> { source_ref_short(install_dir) },
       **dependency_tokens,
@@ -1214,6 +1230,18 @@ class Package
                                  SystemLibs.of_install(inst.path) : {})
   end
 
+  # What the record beside `inst` says, in today's terms, or nil
+  # where there is none. An older record said the command of the
+  # host's compiler: the ones to try are those of the compiler
+  # .install says built it.
+  def record_of(inst)
+    path = inst.path / BuildInputs::FILE
+    return nil if !path.file?
+    return BuildInputs.restate(path.read, build_steps(inst.ver)) {
+      InitOnly.host_cc_commands(InstallRecord.host_cc(inst.path))
+    }
+  end
+
   # The cache files a build of `ver` reads, each with what
   # other/pkg_hashes pins it to: {name => pin}. A file the table does
   # not pin is not named -- the registry cannot say what it is, so
@@ -1281,18 +1309,20 @@ class Package
 
     return :not_installed if inst.nil?
 
-    recorded = BuildInputs.comparable(inst.path)
-    return :unknown if recorded.nil?
-
-    # Judged as the recipe reads AT the install's own coordinates, on
-    # the keys the record has: a record from before sources were
-    # written is judged without them.
+    # Judged as the recipe reads AT the install's own coordinates.
     me = at(scope_at(inst))
+    record = me.record_of(inst)
+    return :unknown if record.nil?
+
+    # On the keys the record has: a record from before sources were
+    # written is judged without them.
+    keys = BuildInputs.judged_keys(record)
+    recorded = BuildInputs.comparable_lines(record, keys: keys)
     current = BuildInputs.comparable_lines(
       BuildInputs.render(recipe: me.build_recipe_digest(inst.ver),
                          files: me.build_files(inst.ver),
                          sources: me.build_sources(inst.ver)),
-      keys: BuildInputs.judged_keys(File.read(inst.path / BuildInputs::FILE))
+      keys: keys
     )
 
     if recorded == current

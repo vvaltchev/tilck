@@ -32,6 +32,7 @@ require 'stringio'
 require 'tmpdir'
 require 'etc'
 require_relative 'domain'
+require_relative 'records'
 require_relative '../laws'
 require_relative '../model/bridge'
 require_relative '../../main'
@@ -430,6 +431,13 @@ module Exhaustive
       return false
     end
 
+    # The records first (records.rb): the shapes take their verdicts
+    # for granted.
+    misjudged = Records.problems
+    printf("  %-14s %7d cases  %4d failed\n", "records",
+           Records.cases.length, misjudged.length)
+    misjudged.each { |r| puts; puts r }
+
     units = shapes.sort_by { |sh| -count(sh) }.flat_map { |sh|
       (0...parts_of(sh)).map { |part| [sh, part] }
     }
@@ -440,7 +448,7 @@ module Exhaustive
     queue = units
     running = {}
     died = {}                 # [shape, part] => how its process ended
-    all_ok = true
+    all_ok = misjudged.empty?
 
     # A shape's result, from the parts that published one; a part that
     # died has none to read, and is named instead.
