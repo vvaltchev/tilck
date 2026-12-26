@@ -324,6 +324,8 @@ long sys_ppoll(struct pollfd *ufds, unsigned int nfds,
 {
     // TODO: Add full support for ppoll()
 
+    struct k_timespec64 ts;
+    int timeout = -1;
     int rc = 0;
 
     if (!ufds && !nfds && !tsp && !sigmask && !sigsetsize) {
@@ -335,8 +337,15 @@ long sys_ppoll(struct pollfd *ufds, unsigned int nfds,
 
     } else if (!sigmask && (sigsetsize == _NSIG/8)) {
 
-        return sys_poll(ufds, nfds,
-                 tsp ? (int)(tsp->tv_sec*1000 + tsp->tv_nsec/1000000) : -1);
+        if (tsp) {
+
+            if (copy_from_user(&ts, tsp, sizeof(ts)))
+                return -EFAULT;
+
+            timeout = (int)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+        }
+
+        return sys_poll(ufds, nfds, timeout);
 
     } else
         return -ENOSYS;

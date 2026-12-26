@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <poll.h>
 
 #include "devshell.h"
@@ -772,4 +773,61 @@ int cmd_poll6(int argc, char **argv)
     rc = unlink(path);
     DEVSHELL_CMD_ASSERT(rc == 0);
     return wrong != 0;
+}
+
+/* The system call as it is, with a timeout in 64 bits on every machine */
+static int
+raw_ppoll(struct pollfd *fds, unsigned nfds, const void *timeout)
+{
+#ifdef SYS_ppoll_time64
+    return syscall(SYS_ppoll_time64, fds, nfds, timeout, NULL, 8);
+#else
+    return syscall(SYS_ppoll, fds, nfds, timeout, NULL, 8);
+#endif
+}
+
+/*
+ * ppoll() with a timeout at an address that is not of the user: EFAULT, also if
+ * there is no need to wait.
+ */
+int cmd_ppoll1(int argc, char **argv)
+{
+    static const s64 no_wait[2] = { 0, 0 };
+    const ulong bad_ptrs[] = {
+        BASE_VA + 16 * MB, BASE_VA, BASE_VA - 8, 8, -16ul, -8ul,
+    };
+
+    struct pollfd fds[1];
+    int rc, pipefd[2], failures = 0;
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    fds[0] = (struct pollfd) {
+        .fd = pipefd[1],
+        .events = POLLOUT,
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(bad_ptrs); i++) {
+
+        errno = 0;
+        rc = raw_ppoll(fds, 1, (void *)bad_ptrs[i]);
+        printf("timeout at %#lx: %d, errno: %d, expected: %d\n",
+               bad_ptrs[i], rc, errno, EFAULT);
+
+        failures += rc != -1 || errno != EFAULT;
+    }
+
+    rc = raw_ppoll(fds, 1, no_wait);
+    printf("a good timeout: %d, expected: 1\n", rc);
+    failures += rc != 1 || fds[0].revents != POLLOUT;
+
+    rc = raw_ppoll(fds, 1, NULL);
+    printf("no timeout: %d, expected: 1\n", rc);
+    failures += rc != 1 || fds[0].revents != POLLOUT;
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
 }
