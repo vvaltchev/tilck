@@ -116,6 +116,29 @@ static void free_kernel_stack(struct task *ti)
     }
 }
 
+/*
+ * How many bytes are left on the kernel stack in use? That's the stack of the
+ * current task or, during the boot and in the last steps of a task that exits,
+ * the initial one. The stack pointer alone is not enough to know that, because
+ * a stack is not aligned to its size: an isolated one begins one page after the
+ * beginning of its block, and the initial one is just aligned to a page.
+ */
+ulong get_rem_stack(void)
+{
+    const ulong sp = get_stack_ptr();
+    const ulong init_stack = (ulong)kernel_initial_stack;
+    struct task *const curr = get_curr_task();
+
+    /* In the first steps of the boot there is no task yet: printk() is used */
+    const ulong task_stack = curr ? (ulong)curr->kernel_stack : 0;
+
+    if (task_stack && IN_RANGE(sp, task_stack, task_stack + KERNEL_STACK_SIZE))
+        return sp - task_stack;
+
+    ASSERT(IN_RANGE(sp, init_stack, init_stack + KERNEL_STACK_SIZE));
+    return sp - init_stack;
+}
+
 static bool do_common_task_allocs(struct task *ti, bool alloc_bufs)
 {
     alloc_kernel_stack(ti);

@@ -9,6 +9,7 @@ set(
     not_implemented
     tilck_vprintk
     printk_end_drawing
+    get_rem_stack
     kmutex_lock
     kmutex_unlock
     fat_ramdisk_prepare_for_mmap

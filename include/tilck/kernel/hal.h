@@ -243,18 +243,6 @@
     {
         __tilck_test_irqs_disabled--;
     }
-
-    /*
-     * The gtests run on a host stack: its address says nothing about a kernel
-     * stack, and masking it with KERNEL_STACK_SIZE - 1, as the arch versions
-     * do, gives a value that changes with the host's address-space layout
-     * (printk() panicked on "No stack space" in some runs). There is no
-     * kernel stack to measure: report it all as free.
-     */
-    static ALWAYS_INLINE ulong get_rem_stack(void)
-    {
-        return KERNEL_STACK_SIZE;
-    }
 #endif
 
 STATIC_ASSERT(ARCH_TASK_MEMBERS_SIZE == sizeof(arch_task_members_t));

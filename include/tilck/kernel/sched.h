@@ -501,6 +501,7 @@ void sched_account_ticks(void);
 int create_new_pid(void);
 int create_new_kernel_tid(void);
 void task_info_reset_kernel_stack(struct task *ti);
+ulong get_rem_stack(void);
 void add_task(struct task *ti);
 void remove_task(struct task *ti);
 void init_task_lists(struct task *ti);

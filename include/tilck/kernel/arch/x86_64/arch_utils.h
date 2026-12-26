@@ -61,17 +61,6 @@ NORETURN static ALWAYS_INLINE void context_switch(regs_t *r)
     NOT_IMPLEMENTED();
 }
 
-/*
- * Not under UNIT_TEST_ENVIRONMENT: the gtests run on a host stack, not on a
- * kernel stack, so the cross-arch test version in hal.h takes over.
- */
-#ifndef UNIT_TEST_ENVIRONMENT
-static ALWAYS_INLINE ulong get_rem_stack(void)
-{
-    return (get_stack_ptr() & ((ulong)KERNEL_STACK_SIZE - 1));
-}
-#endif
-
 static ALWAYS_INLINE void *regs_get_stack_ptr(regs_t *r)
 {
     return TO_PTR(r->rsp);

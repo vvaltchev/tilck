@@ -90,6 +90,15 @@ void __wrap_printk_end_drawing(void)
     __real_printk_end_drawing();
 }
 
+/*
+ * The gtests run on a stack of the host, not on a kernel stack: there is
+ * nothing to measure. As it's all free, the real tilck_vprintk() can run.
+ */
+ulong __wrap_get_rem_stack(void)
+{
+    return KERNEL_STACK_SIZE;
+}
+
 void __wrap_assert_failed(const char *expr, const char *file, int line)
 {
     printf("Kernel assertion '%s' FAILED in %s:%d\n", expr, file, line);
