@@ -11,6 +11,7 @@
 # both be sourced into the same shell (or read into the same CMake
 # scope) without one silently overwriting the other.
 #
+HOST_VER_ZSTD=1.6.0
 HOST_VER_BINUTILS=2.43
 # The stack everything asked for on its own is built into, and the
 # compiler that builds it. It MUST be the compiler the default QEMU

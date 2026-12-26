@@ -193,7 +193,8 @@ class TestNoRecipeSaysTheMachine < Minitest::Test
              "-DCMAKE_CXX_COMPILER=#{HOST_CXX_CMD}"]
     want = { "host_gcc" => gnu17, "host_gmp" => gnu17, "host_mpfr" => gnu17,
              "host_mpc" => gnu17, "host_isl" => gnu17, "host_gtest" => cmake,
-             "host_elfhack" => cmake.first(1) }
+             "host_elfhack" => cmake.first(1),
+             "host_zstd" => ["CC=#{HOST_CC_CMD}"] }
     with_real_registry do
       real = REAL_PACKAGES.map { |p| p.at(scope) }.select(&:supported?)
       got = real.to_h { |b|

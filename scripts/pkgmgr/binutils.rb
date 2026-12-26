@@ -51,7 +51,7 @@ class HostBinutilsPackage < Package
       is_compiler: false,
       host_tier: :distro,
       arch_list: ALL_HOST_ARCHS.values,
-      dep_list: [],
+      dep_list: [Dep('host_zstd', true)],
       default: false,
     )
   end
@@ -82,7 +82,21 @@ class HostBinutilsPackage < Package
     # Binutils insists on being configured outside its source tree.
     Mkdir(path: "build"),
 
-    Within(dir: "build", steps: [
+    # Our zstd. bfd, gas, ld and binutils each look for one on their own,
+    # and what they ask is pkg-config, which would name the host's. These
+    # two variables are what their configure takes in place of asking. In
+    # the environment of all three steps and not on the configure line:
+    # it is make that runs those configures, and the one at the top drops
+    # the variables it is given instead of passing them down, so there
+    # they would be ignored and nothing would say it.
+    #
+    # -L and -l, not the name of the archive, which libtool does not hand
+    # on to the programs that link libbfd. The directory has no other
+    # library in it.
+    Within(dir: "build", env: {
+      "ZSTD_CFLAGS" => "-I$host_zstd/install/include",
+      "ZSTD_LIBS"   => "-L$host_zstd/install/lib -lzstd",
+    }, steps: [
 
       # MAKEINFO=true: the docs need texinfo, which is not worth
       # requiring on the host for a tool nobody reads the info pages
@@ -107,6 +121,20 @@ class HostBinutilsPackage < Package
         # Byte-identical archives across rebuilds: no timestamps, uids or
         # gids recorded. Cheap, and it keeps rebuild comparisons honest.
         "--enable-deterministic-archives",
+
+        # Debug sections compressed with zstd. Said, so that not finding
+        # it is an error, and not a linker that can do less.
+        "--with-zstd",
+
+        # Two of the host's libraries that would be taken where there is
+        # one. debuginfod: readelf and objdump would ask a server for the
+        # debug information that a file does not have. Nothing of ours
+        # does that, and the library is a client of HTTP: on Arch 25 others
+        # came with it, curl, OpenSSL and Kerberos among them. msgpack:
+        # readelf would print the metadata in the notes of programs for
+        # AMD's GPUs.
+        "--without-debuginfod",
+        "--without-msgpack",
 
         # gprofng is a profiler, and not why this package exists:
         # this is the assembler and linker the host stack is built

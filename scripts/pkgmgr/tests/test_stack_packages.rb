@@ -5,6 +5,7 @@
 #
 
 require_relative 'test_helper'
+require_relative '../zstd'
 require_relative '../binutils'
 require_relative '../linux_headers'
 require_relative '../glibc'
@@ -17,6 +18,7 @@ class TestPortablePackageDefs < Minitest::Test
   # registry before this one runs.
   def setup
     reset_pkgmgr!
+    pkgmgr.register(HostZstdPackage.new)
     pkgmgr.register(HostBinutilsPackage.new)
     pkgmgr.register(HostLinuxHeadersPackage.new)
     pkgmgr.register(HostGlibcPackage.new)
@@ -71,9 +73,14 @@ class TestPortablePackageDefs < Minitest::Test
     assert_includes deps, "host_linux_headers"
   end
 
-  def test_headers_and_binutils_depend_on_nothing
+  def test_the_headers_depend_on_nothing
     assert_empty pkg("host_linux_headers").dep_list
-    assert_empty pkg("host_binutils").dep_list
+  end
+
+  # ...which depends on nothing itself: the bootstrap starts there.
+  def test_binutils_depends_on_our_zstd_alone
+    assert_equal ["host_zstd"], pkg("host_binutils").dep_list.map(&:name)
+    assert_empty pkg("host_zstd").dep_list
   end
 
   def test_the_bootstrap_graph_has_no_cycle
@@ -111,5 +118,45 @@ class TestPortablePackageDefs < Minitest::Test
 
   def test_glibc_minimum_kernel_is_declared
     assert_equal "4.19", GLIBC_MIN_KERNEL
+  end
+end
+
+#
+# The zstd of our binutils and GCCs is in them, and nowhere else.
+#
+class TestOurZstd < Minitest::Test
+  include TestHelper
+
+  # What a package publishes reaches all that depends on it, and every
+  # package of a stack depends on the compiler: with a pkg-config
+  # directory published here, QEMU would find this library and link code
+  # built against the distro's libc.
+  def test_no_package_of_a_stack_is_offered_it
+    with_real_registry do
+      above = REAL_PACKAGES.select { |p| p.host_tier == :stack }
+                           .select { |p|
+        pkgmgr.dep_closure(p.name).include?("host_zstd")
+      }
+      assert_includes above.map(&:name), "host_qemu"
+      for p in above do
+        be = p.at(scope).deps_build_env
+        said = [be.cflags, be.ldflags, *be.env({}).values].join(" ")
+        refute_includes said, "host_zstd", p.name
+      end
+    end
+  end
+
+  # make runs the configures that look for a zstd, and the one at the top
+  # does not pass on a variable it is given: said anywhere but around both,
+  # it would be ignored, and the host's taken.
+  def test_binutils_is_told_where_it_is_when_make_configures_it
+    with_real_registry do
+      told = pkgmgr.get("host_binutils").at(scope).build_steps
+                   .find { |s| s.is_a?(Recipe::Within) }
+      assert_equal %w[ZSTD_CFLAGS ZSTD_LIBS], told.env.keys
+      told.env.each_value { |v| assert_includes v, "$host_zstd/install" }
+      assert_equal %w[configure.log build.log install.log],
+                   told.steps.map(&:log)
+    end
   end
 end
