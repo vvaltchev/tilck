@@ -27,13 +27,14 @@ protected:
         base_va = saved_base_va;
     }
 
-    int check(ulong vaddr, ulong memsz) {
+    int check(ulong vaddr, ulong memsz, ulong filesz = 0) {
 
         My_Elf_Phdr phdr = {};
 
         phdr.p_type = PT_LOAD;
         phdr.p_vaddr = vaddr;
         phdr.p_memsz = memsz;
+        phdr.p_filesz = filesz;
         return check_segment_memory(&phdr);
     }
 };
@@ -76,4 +77,15 @@ TEST_F(elf_segment, empty)
     EXPECT_EQ(check(0, 0), 0);
     EXPECT_EQ(check(0x08048000, 0), 0);
     EXPECT_EQ(check(-1ul, 0), 0);
+}
+
+TEST_F(elf_segment, size_in_the_file)
+{
+    const ulong va = 0x08048000;
+
+    EXPECT_EQ(check(va, 100, 99), 0);
+    EXPECT_EQ(check(va, 100, 100), 0);
+    EXPECT_EQ(check(va, 100, 101), -ENOEXEC);
+    EXPECT_EQ(check(va, PAGE_SIZE, -1ul), -ENOEXEC);
+    EXPECT_EQ(check(va, 0, 1), -ENOEXEC);
 }

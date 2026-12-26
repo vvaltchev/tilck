@@ -604,3 +604,47 @@ int cmd_elf_bad_addr(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
+
+/* A program with a segment that has more bytes in the file than in memory */
+int cmd_elf_bad_size(int argc, char **argv)
+{
+    static const struct {
+        ulong filesz;
+        ulong memsz;
+        int res;
+    } cases[] = {
+        {     0,  8192, SMALL_ELF_EXIT_CODE },
+        {   100,  8192, SMALL_ELF_EXIT_CODE },
+        {  4096,  4096, SMALL_ELF_EXIT_CODE },
+        {   101,   100, -ENOEXEC            },
+        {  4096,  4095, -ENOEXEC            },
+        {  4096,     0, -ENOEXEC            },
+        {  4097,  4096, -ENOEXEC            },
+        {  8192,  4096, -ENOEXEC            },
+        {  -1ul,  4096, -ENOEXEC            },
+    };
+
+    int rc, failures = 0;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        printf("%#lx bytes in the file, %#lx in memory\n",
+               cases[i].filesz, cases[i].memsz);
+
+        small_elf_reset();
+        small_elf.data_ph.p_filesz = cases[i].filesz;
+        small_elf.data_ph.p_memsz = cases[i].memsz;
+
+        rc = small_elf_run();
+        printf("    %d, expected: %d\n", rc, cases[i].res);
+        failures += rc != cases[i].res;
+    }
+
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}

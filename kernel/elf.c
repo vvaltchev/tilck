@@ -180,6 +180,9 @@ static inline int check_segment_alignment(My_Elf_Phdr *phdr)
 STATIC int
 check_segment_memory(My_Elf_Phdr *phdr)
 {
+    if (phdr->p_filesz > phdr->p_memsz)
+        return -ENOEXEC; /* there is no room for all of its bytes */
+
     if (!phdr->p_memsz)
         return 0; /* nothing to load, wherever it is */
 
