@@ -1089,8 +1089,8 @@ TEST_F(fat_image, big_root_directory_of_a_fat16)
     ASSERT_TRUE(mount());
     ASSERT_EQ(list_dir("/", names), 0);
 
-    /* The 150 files, and what the other tests use */
-    EXPECT_EQ(names.size(), 153u);
+    /* The 150 files, what the other tests use, "." and ".." */
+    EXPECT_EQ(names.size(), 155u);
 
     for (int i = 1; i <= 150; i++) {
 
@@ -1118,7 +1118,7 @@ TEST_F(fat_image, big_root_directory_of_a_fat16)
 
     ASSERT_GT(added, 0u);
     ASSERT_EQ(list_dir("/", names), 0);
-    EXPECT_EQ(names.size(), 153u + added);
+    EXPECT_EQ(names.size(), 155u + added);
     EXPECT_EQ(vfs_stat64("/nonexistent", &st, true), -ENOENT);
 }
 
@@ -1159,8 +1159,56 @@ TEST_F(fat_image, volume_without_a_label)
         EXPECT_NE(st.st_ino, root.st_ino);
 
         ASSERT_EQ(list_dir("/", names), 0);
-        EXPECT_EQ(names[0], "FIRST.TXT");
+        EXPECT_EQ(names[2], "FIRST.TXT"); /* after "." and ".." */
         EXPECT_EQ(list_dir("/first.txt", names), -ENOTDIR);
+    }
+}
+
+/* The root directory has no "." and ".." on the disk: programs see them */
+TEST_F(fat_image, dot_entries_of_the_root)
+{
+    vector<string> names, one_by_one;
+    struct k_stat64 st;
+    fs_handle h;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        SCOPED_TRACE(file);
+        load_image(file);
+        ASSERT_TRUE(mount());
+        ASSERT_EQ(vfs_stat64("/", &st, true), 0);
+        ASSERT_EQ(list_dir("/", names), 0);
+        ASSERT_GT(names.size(), 3u);
+
+        EXPECT_EQ(names[0], ".");
+        EXPECT_EQ(names[1], "..");
+        EXPECT_EQ(inodes["."], st.st_ino);
+        EXPECT_EQ(inodes[".."], st.st_ino);
+        EXPECT_EQ(count(names.begin(), names.end(), "."), 1);
+        EXPECT_EQ(count(names.begin(), names.end(), ".."), 1);
+
+        /* With space for one entry only: the longest name takes 20 bytes */
+        auto *const de = (struct linux_dirent64 *)dents_buf;
+        const u32 size = sizeof(struct linux_dirent64) + 20;
+        one_by_one.clear();
+        ASSERT_EQ(vfs_open("/", &h, O_RDONLY, 0), 0);
+
+        while (vfs_getdents64(h, de, size) > 0)
+            one_by_one.push_back(de->d_name);
+
+        EXPECT_EQ(one_by_one, names);
+
+        /* The positions are the same as in the other directories */
+        ASSERT_EQ(vfs_seek(h, 1, SEEK_SET), 1);
+        ASSERT_GT(vfs_getdents64(h, de, size), 0);
+        EXPECT_STREQ(de->d_name, "..");
+        ASSERT_EQ(vfs_seek(h, 2, SEEK_SET), 2);
+        ASSERT_GT(vfs_getdents64(h, de, size), 0);
+        EXPECT_EQ(de->d_name, names[2]);
+        vfs_close(h);
     }
 }
 

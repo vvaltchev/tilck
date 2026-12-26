@@ -335,6 +335,15 @@ static int fat_getdents(fs_handle h, get_dents_func_cb cb, void *arg)
         .arg = &ctx,
     };
 
+    /* The root is the only directory with no "." and ".." on the disk */
+    if (!clu) {
+        if (fat_getdents_cb(d->vol.hdr, d->vol.type, fh->e, ".", &ctx)  ||
+            fat_getdents_cb(d->vol.hdr, d->vol.type, fh->e, "..", &ctx))
+        {
+            return ctx.rc;
+        }
+    }
+
     rc = fat_walk(&walk_params, clu);
 
     /*
