@@ -93,9 +93,15 @@ class HostBinutilsPackage < Package
     # -L and -l, not the name of the archive, which libtool does not hand
     # on to the programs that link libbfd. The directory has no other
     # library in it.
+    #
+    # And no library of lex. Where the host has flex, the check for it
+    # finds libfl and puts it on the link line of ar and ranlib, which take
+    # no symbol from it: one more library of the host that the install
+    # would depend on, for nothing. Empty is the answer "none is needed".
     Within(dir: "build", env: {
       "ZSTD_CFLAGS" => "-I$host_zstd/install/include",
       "ZSTD_LIBS"   => "-L$host_zstd/install/lib -lzstd",
+      "LEXLIB"      => "",
     }, steps: [
 
       # MAKEINFO=true: the docs need texinfo, which is not worth

@@ -153,8 +153,14 @@ class TestOurZstd < Minitest::Test
     with_real_registry do
       told = pkgmgr.get("host_binutils").at(scope).build_steps
                    .find { |s| s.is_a?(Recipe::Within) }
-      assert_equal %w[ZSTD_CFLAGS ZSTD_LIBS], told.env.keys
-      told.env.each_value { |v| assert_includes v, "$host_zstd/install" }
+      assert_equal %w[ZSTD_CFLAGS ZSTD_LIBS LEXLIB], told.env.keys
+      for name in %w[ZSTD_CFLAGS ZSTD_LIBS] do
+        assert_includes told.env[name], "$host_zstd/install"
+      end
+
+      # ...and that no library of lex is needed: the host's libfl was on
+      # the link line of ar and ranlib, which use nothing of it.
+      assert_equal "", told.env["LEXLIB"]
       assert_equal %w[configure.log build.log install.log],
                    told.steps.map(&:log)
     end
