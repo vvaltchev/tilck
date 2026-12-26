@@ -107,6 +107,16 @@ module Recipe
       @fields ||= superclass.respond_to?(:fields) ? superclass.fields.dup : {}
     end
 
+    # Declare the fields that say where the step WRITES. What any
+    # other field names, the step reads; and a file of the repository
+    # that a step reads is an input of the build, whose content is
+    # recorded (Recipe.repository_files). So a kind that declares
+    # nothing here reads all it names, which is the safe mistake.
+    def self.writes(*names)
+      @writes = names if !names.empty?
+      return @writes || []
+    end
+
     # A short, stable string. Explicit, and NOT the class name: the
     # class may be renamed without rebuilding anything.
     def self.tag
@@ -152,6 +162,12 @@ module Recipe
         next if !default.equal?(REQUIRED) && v == default
         [name.to_s, v]
       }.to_h
+    end
+
+    # What the step reads, or may read: the values of all its fields
+    # but those that say where it writes.
+    def reads
+      return (self.class.fields.keys - self.class.writes).map { |f| send(f) }
     end
 
     def run(ctx)
@@ -239,6 +255,7 @@ module Recipe
     def self.tag = "mkdir"
 
     field :path
+    writes :path
 
     def run(ctx) = FileUtils.mkdir_p(ctx.path_of(path))
     def describe = "mkdir #{path}"
@@ -254,6 +271,7 @@ module Recipe
     field :from
     field :to
     field :except, []
+    writes :to
 
     def run(ctx) = Recipe.transfer(ctx, :cp_r, "copy", from, to, except)
     def describe = "copy #{from} -> #{to}"
@@ -265,6 +283,7 @@ module Recipe
     field :from
     field :to
     field :except, []
+    writes :to
 
     def run(ctx) = Recipe.transfer(ctx, :mv, "move", from, to, except)
     def describe = "move #{from} -> #{to}"
@@ -279,6 +298,7 @@ module Recipe
     def self.tag = "remove"
 
     field :paths
+    writes :paths
 
     def check
       @paths = Array(@paths)
@@ -299,6 +319,7 @@ module Recipe
 
     field :target
     field :link
+    writes :link
 
     # Replacing a symlink is the point -- the same build run twice
     # must work. Replacing anything ELSE is not: the link often points
@@ -325,6 +346,7 @@ module Recipe
 
     field :path
     field :mode
+    writes :path
 
     def check
       raise Error, "chmod: mode must be an Integer (0755, not \"755\")" if
@@ -354,6 +376,7 @@ module Recipe
     # and a tarball may or may not ship -- glycin's po/LINGUAS -- so
     # that one shipped is never overwritten with the placeholder.
     field :if_absent, false
+    writes :path
 
     def run(ctx)
       at = ctx.path_of(path)
@@ -930,6 +953,42 @@ module Recipe
     for s in steps do
       block.call(s)
       walk(s.steps, &block) if s.is_a?(Within) || s.is_a?(ForEach)
+    end
+  end
+
+  # The files of the repository a recipe reads, as paths under it: the
+  # "other/x" of every "$SRC/other/x" a step names and does not write.
+  #
+  # Such a file is as much what the install was built from as a patch
+  # is, and the digest of the steps has its name and not its content:
+  # busybox read as current with any other/busybox.config. Found here,
+  # from the steps, and not declared by the package, so that no recipe
+  # can forget one. A name that is not one file's -- the repository, a
+  # pattern, a path with a token in it -- is refused, since nobody
+  # could say whose content to record.
+  def repository_files(steps)
+    out = []
+    walk(steps) { |s|
+      strings_in(s.reads) { |str|
+        str.scan(/\$SRC\b(?:\/([^\s'":;,]*))?/) { |(path)|
+          if path.to_s.empty? || path.match?(/[*?\[{$]/)
+            raise Error, "#{s.class.tag}: #{str}: a step can read a file " \
+                         "of the repository, named in full, and no more"
+          end
+          out << path
+        }
+      }
+    }
+    return out.uniq
+  end
+
+  # Every string in a field's value. The steps in one are not: walk
+  # reaches those.
+  def strings_in(x, &block)
+    case x
+    when String then block.call(x)
+    when Array  then x.each { |e| strings_in(e, &block) }
+    when Hash   then strings_in(x.to_a, &block)
     end
   end
 

@@ -704,8 +704,8 @@ to come from.
 So each install records what it was built FROM, in a hidden
 `.build_inputs` beside what was built: a digest of the *recipe* -- the
 build steps, which are data (`scripts/pkgmgr/recipe.rb`), so that what
-is hashed is exactly what runs -- plus a digest of every patch file
-that applies to it, and the *sources* it was built from: each cache
+is hashed is exactly what runs -- plus a digest of every *file* of the
+repository it takes in, and the *sources* it was built from: each cache
 file by name with what `other/pkg_hashes` pinned it to (see [Pinned
 sources](#pinned-sources)). The Ruby around a recipe may change freely;
 only a step it emits can move the digest.
@@ -717,6 +717,17 @@ source: mtools-4.0.49.tar.gz sha256:2a9c8e...
 syslib: /usr/lib/ld-linux-x86-64.so.2 sha256:d011113b7054c641c8ca064f58bcc238
 syslib: /usr/lib/libc.so.6 sha256:e221b10fee9ee4776d8f0f1701253bc0
 ```
+
+The files are the patches, and every file of the repository that a step
+reads: `other/busybox.config`, which busybox's recipe copies in as
+`$SRC/other/busybox.config`, u-boot's config in its board's directory.
+Nobody declares them. They are found in the steps
+(`Recipe.repository_files`: whatever a step names under `$SRC` and does
+not write), so a recipe that starts reading a file cannot forget to say
+so; a directory or a pattern is refused, since it is no one file's
+content. A package can say that the content of one is of no consequence
+(`incidental_files`): host_mconf copies busybox's config only because
+kconfig wants one to be there.
 
 A record from before sources were written is judged on what it says,
 not called stale for a line it could not have; the first run that writes
@@ -806,8 +817,12 @@ each command the compiler that built the install answers to here
 (`.install` names it, `host:`) and for the one in effect. If one of those
 digests is the recorded one, every other word of the steps is the same,
 and the install is current; if none is, some step has changed, and it is
-stale. The record is read this way each time and never rewritten, so a
-checkout from before reads the same tree as it always did.
+stale. Nor does such a record say what was in the files the recipe read
+other than the patches, and there the copy that the install keeps speaks
+for it (`Package#kept_copy`): busybox's `.config`, and the one u-boot's
+kconfig set aside. The record is read this way each time and never
+rewritten, so a checkout from before reads the same tree as it always
+did.
 
 ## How the build system finds the toolchain
 
@@ -1028,7 +1043,10 @@ reconfigured with `-C`:
 ```
 
 This runs `make menuconfig` in the installed package's source tree, then offers
-to update the base config file (e.g. `other/busybox.config`) and rebuild.
+to update the base config file (e.g. `other/busybox.config`) and rebuild. The
+install's record is made to say which config it is built from now: with the base
+file updated the install is current, without it the install needs a rebuild,
+since what is installed is not what the sources say.
 
 ## Test infrastructure
 

@@ -6,7 +6,7 @@ require_relative 'version'
 require_relative 'package'
 require_relative 'cache'
 require_relative 'package_manager'
-require_relative 'busybox'  # for BUSYBOX_SOURCE
+require_relative 'busybox'  # for BUSYBOX_SOURCE and its config
 
 #
 # host_mconf: the Linux-kernel-style `mconf`, `conf` and `lxdialog`
@@ -55,6 +55,11 @@ class HostMconfPackage < Package
     ["install/bin/lxdialog", false],
   ]
 
+  # The tools built here are kconfig's own programs, compiled from
+  # scripts/kconfig with the host's compiler, whatever busybox is
+  # configured to be: another busybox.config makes the same three.
+  def incidental_files = [BusyBoxPackage::CONFIG_FILE]
+
   def build_steps(ver = default_ver)
 
     # What host_ncurses publishes -- include and lib dirs, its
@@ -77,11 +82,10 @@ class HostMconfPackage < Package
       Remove(paths: ["INSTALL"]),
 
       # Seed .config from the one busybox.rb uses for its own build.
-      # Its content does not matter; silentoldconfig just needs a
-      # file to read, or conf errors out with "You have not yet
-      # configured busybox".
-      Copy(from: src_path(MAIN_DIR / "other" / "busybox.config"),
-           to: ".config"),
+      # Its content does not matter (incidental_files); silentoldconfig
+      # just needs a file to read, or conf errors out with "You have
+      # not yet configured busybox".
+      Copy(from: src_path(BusyBoxPackage::CONFIG_FILE), to: ".config"),
 
       # silentoldconfig: compiles `conf` and runs `conf -s Config.in`,
       # which exits cleanly with a valid .config present.

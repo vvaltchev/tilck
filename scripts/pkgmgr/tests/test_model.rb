@@ -152,6 +152,32 @@ class TestModel < Minitest::Test
     end
   end
 
+  # A symbol changed in other/busybox.config, and --rebuild said that
+  # every install was built from the sources we have: the recipe names
+  # the file, and nothing had its content. busybox is built from it at
+  # every target, so every install of it is stale, and is rebuilt
+  # where it is.
+  def test_a_changed_config_makes_every_install_built_from_it_stale
+    r = reg(Model::Shape.make("busybox", :target, arch_list: %w[i386 riscv64]),
+            Model::Shape.make("zlib", :target, arch_list: %w[i386 riscv64]))
+    built = Model::Inputs.new(steps: "copy busybox.config, make",
+                              files: { "busybox.config" => "JOBS is not set" },
+                              cc: "gcc")
+    now = built.with(files: { "busybox.config" => "JOBS=y" })
+    at = [tgt(I386), tgt(RV, "qemu-virt"), tgt(RV, "licheerv-nano")]
+    world = ->(verdict) {
+      Model.world(*at.map { |c| k("busybox", "1.0.0", c, record: verdict) },
+                  k("zlib", "1.0.0", tgt(I386)))
+    }
+
+    assert_equal 0, go(r, world.(Model.judge(built, built)),
+                       "--check-for-updates", inv).rc
+    stale = world.(Model.judge(built, now))
+    assert_equal "NEEDS_REBUILD busybox",
+                 go(r, stale, "--check-for-updates", inv).out
+    assert_equal world.(:ok), go(r, stale, "--rebuild", inv).world
+  end
+
   # `-a riscv64 -f -s uboot` from an i386 shell: "requires board
   # qemu-virt" -- board_supported? read the shell's BOARD -- after -f
   # had already removed the install.

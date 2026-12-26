@@ -745,6 +745,8 @@ class TestPlanner < Minitest::Test
       assert_equal ["host_gcc", Ver("7.7.7")],
                    [p.actions.first.name, p.actions.first.ver]
       assert_equal Ver("8.8.8"), p.replaces.first.build.scope.stack
+      assert_equal %w[host_gcc host_s], p.builds.map(&:name),
+                   "what is replaced is built too"
     end
   end
 

@@ -51,6 +51,11 @@ class BusyBoxPackage < Package
     Normalize(path: ".config", form: "kconfig"),
   ]
 
+  # The build leaves .config in the normal form the source's copy is
+  # kept in, so an install built from that file has it, byte for byte:
+  # what userapps/CMakeLists.txt compares, too.
+  def kept_copy(file, dir) = dir / ".config"
+
   def configurable? = true
 
   def config_impl
@@ -72,7 +77,9 @@ class BusyBoxPackage < Package
 
     # Rebuild with the new configuration
     info "Rebuilding #{name}..."
-    ok = run_command("build.log", [ "make", "V=1", "-j#{BUILD_PAR}" ])
+    ok = rebuild_from_config(CONFIG_FILE) {
+      run_command("build.log", [ "make", "V=1", "-j#{BUILD_PAR}" ])
+    }
     return false if !ok
 
     fix_config_file

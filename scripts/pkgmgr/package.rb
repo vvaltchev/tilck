@@ -1134,19 +1134,44 @@ class Package
   def build_flags(ver = nil) = []
 
   #
-  # Input FILES whose content decides the artifact.
+  # Input FILES whose content decides the artifact: the patches, which
+  # the base class applies and so knows, and the files of the
+  # repository the recipe reads -- busybox's config, u-boot's -- which
+  # the recipe itself says.
   #
-  # The patch set by default, because the base class is what applies
-  # patches and therefore already owns that knowledge. A package with
-  # other inputs -- busybox's .config, u-boot's -- adds them.
-  #
-  def build_files(ver = nil)
+  def build_files(ver = nil) = patch_files(ver) + repository_files(ver)
 
-    base = patch_base(ver)
-    return [] if !base.directory?
-
-    return Pathname.glob(base / "**" / "*.diff").sort
+  def patch_files(ver = nil)
+    return Pathname.glob(patch_base(ver) / "**" / "*.diff").sort
   end
+
+  # The files of the repository a build of `ver` reads, but for those
+  # whose content the package says is of no consequence.
+  def repository_files(ver = nil)
+
+    read = Recipe.repository_files(build_steps(ver || default_ver))
+                 .map { |f| MAIN_DIR / f }
+
+    if (dir = read.find(&:directory?))
+      raise Recipe::Error, "#{name}: a step reads #{dir}, a directory: " \
+                           "only a file's content can be recorded"
+    end
+
+    return read - incidental_files
+  end
+
+  # The repository's files the recipe reads and whose content does not
+  # reach what is installed: a file that only has to be there. A
+  # change to one makes no install stale, so a package that names one
+  # says why.
+  def incidental_files = []
+
+  # Where the install in `dir` keeps the copy it was built from of
+  # `file`, a file of the repository its recipe reads, or nil when it
+  # keeps none. It is what is left to say what an install was built
+  # from when its record is from before the record said it
+  # (BuildInputs.restate).
+  def kept_copy(file, dir) = nil
 
   # Programs a build must not reach for on the machine. See
   # scripts/pkgmgr/shims/python3.
@@ -1233,11 +1258,15 @@ class Package
   # What the record beside `inst` says, in today's terms, or nil
   # where there is none. An older record said the command of the
   # host's compiler: the ones to try are those of the compiler
-  # .install says built it.
+  # .install says built it. And it said nothing of the repository's
+  # files the recipe reads: the copies the install keeps do.
   def record_of(inst)
     path = inst.path / BuildInputs::FILE
     return nil if !path.file?
-    return BuildInputs.restate(path.read, build_steps(inst.ver)) {
+    copies = repository_files(inst.ver).to_h { |f|
+      [f, kept_copy(f, inst.path)]
+    }.compact
+    return BuildInputs.restate(path.read, build_steps(inst.ver), copies) {
       InitOnly.host_cc_commands(InstallRecord.host_cc(inst.path))
     }
   end
@@ -2268,6 +2297,19 @@ class Package
   # override inside the installed version's directory with the cross-
   # compiler in PATH.
   def configurable? = false
+
+  # The end of a config_impl: the install in the current directory
+  # built again by the block from the .config that is there now, and its
+  # record made to say so. `file` is the file of the repository the
+  # recipe copies there. The install is then current if that file was
+  # updated with the new config, and stale if it was not: what is
+  # installed is not what the sources say.
+  def rebuild_from_config(file)
+    read = BuildInputs.digest_file(".config")
+    return false if !yield
+    BuildInputs.record_file(Pathname.pwd, file, read)
+    return true
+  end
 
   def configure(ver = nil)
     ver ||= default_ver

@@ -22,8 +22,8 @@ class TestRecordLane < Minitest::Test
   # that built them and with another.
   def test_every_format_has_both_answers_from_both_askers
     seen = RECORDS.cases.map { |c|
-      then_, now = [[c.steps, c.patch, c.then_cc],
-                    [:same, :same, c.now_cc]].map { |x| RECORDS.inputs(*x) }
+      then_ = RECORDS.inputs(c.steps, c.patch, c.config, c.then_cc)
+      now = RECORDS.inputs(:same, :same, :same, c.now_cc)
       [c.format, c.then_cc == c.now_cc, Model.judge(then_, now)]
     }.uniq
     want = RECORDS::FORMATS.product([true, false], [:ok, :changed])

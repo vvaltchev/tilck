@@ -233,6 +233,75 @@ class TestRecipeIdentity < Minitest::Test
 end
 
 #
+# The files of the repository a recipe reads, found in its steps: what
+# is recorded of a build beside the steps, which have the name alone.
+#
+class TestRepositoryFiles < Minitest::Test
+
+  include Recipe::DSL
+
+  def files(*steps) = Recipe.repository_files(steps)
+
+  # Each kind's fields that say where it writes. A field missing here
+  # is one the step reads, so a slip is a file recorded for nothing,
+  # and a field here by mistake is an input nobody sees.
+  WRITES = {
+    "chmod" => [:path], "copy" => [:to], "mkdir" => [:path],
+    "move" => [:to], "remove" => [:paths], "symlink" => [:link],
+    "write" => [:path],
+  }.freeze
+
+  def test_what_each_kind_writes
+    writes = Recipe::KINDS.to_h { |k| [k.tag, k.writes] }
+    assert_equal WRITES, writes.reject { |_, w| w.empty? }
+    for k in Recipe::KINDS do
+      assert_empty k.writes - k.fields.keys, k.tag
+    end
+  end
+
+  def test_a_file_a_step_reads_is_found_wherever_it_is_named
+    assert_equal ["other/a.config"],
+                 files(Copy(from: "$SRC/other/a.config", to: ".config"))
+    assert_equal ["x/a", "x/b", "x/c", "x/d"],
+                 files(Run(argv: ["sh", "$SRC/x/a", "--in=$SRC/x/b:$SRC/x/c"],
+                           stdin: "'$SRC/x/d'"))
+    assert_equal ["x/env", "x/deep", "x/value"],
+                 files(Within(env: { "CONF" => "$SRC/x/env" }, steps: [
+                         ForEach(glob: "*", as: "e", steps: [
+                           Read(bind: "t", path: "$SRC/x/deep"),
+                           Set(bind: "u", value: "$SRC/x/value"),
+                         ]),
+                       ]))
+  end
+
+  def test_each_file_is_found_once
+    c = Copy(from: "$SRC/other/a", to: "a")
+    assert_equal ["other/a"], files(c, c)
+  end
+
+  # tfblib's link INTO the repository is not a file it reads.
+  def test_where_a_step_writes_is_no_input
+    assert_empty files(Symlink(target: "$FINAL", link: "$SRC/userapps/tfblib"),
+                       Copy(from: "a", to: "$SRC/x"), Remove(paths: "$SRC/y"),
+                       Write(path: "$SRC/z", text: "t"))
+    assert_empty files(Run(argv: ["tcc", "$SRC_REF/x", "$INSTALL/src"]))
+  end
+
+  # A name that is not one file's cannot be recorded, and is refused:
+  # passed over, it would be the input nobody sees.
+  def test_a_name_that_is_not_one_file_s_is_refused
+    for named in ["$SRC", "-C$SRC/", "$SRC/other/*.config", "$SRC/x/[ab]",
+                  "$SRC/{a,b}", "$SRC/x/a?", "$SRC/x/$board/a"] do
+      e = assert_raises(Recipe::Error, named) {
+        files(Copy(from: named, to: "x"))
+      }
+      assert_match(/\Acopy: #{Regexp.escape(named)}: a step can read a file/,
+                   e.message)
+    end
+  end
+end
+
+#
 # THE EVOLUTION CONTRACT, as a test. These are the edits the model
 # must absorb for years without rebuilding the world.
 #

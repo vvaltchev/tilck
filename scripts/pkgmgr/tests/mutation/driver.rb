@@ -45,11 +45,13 @@ module Mutation
   # Files where only these methods are in scope.
   METHODS = {
     "early_logic.rb" => %w[host_cc_commands],
-    "recipe.rb" => %w[canon spelled digest],
+    "recipe.rb" => %w[canon spelled digest reads writes repository_files
+                      strings_in],
     "elfhack.rb" => %w[build_steps],
     "gtest.rb" => %w[build_steps],
     "package.rb" => %w[
       host_compiler_gnu17 build_tokens host_cc record_of
+      build_files patch_files repository_files rebuild_from_config
       coords target_board board_bsp board_supported? arch_supported?
       host_supported? own_host_supported? supported? target? noarch?
       scope_at build_inputs_state_of build_inputs_changed?

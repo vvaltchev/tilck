@@ -53,6 +53,15 @@ class UbootPackage < Package
     Run(log: "build.log", argv: make_argv),
   ]
 
+  # The build makes a .config of its own out of the one the recipe put
+  # there -- the compiler and its version are lines in it -- and kconfig
+  # sets the one it was given aside, as .config.old, unless it had
+  # nothing to change in it.
+  def kept_copy(file, dir)
+    given = dir / ".config.old"
+    return given.file? ? given : dir / ".config"
+  end
+
   def configurable? = true
 
   def config_impl
@@ -77,10 +86,9 @@ class UbootPackage < Package
     # its tokens resolved here since this is not a recipe run.
     # ncurses is only needed for menuconfig itself.
     info "Rebuilding #{name}..."
-    ok = run_command("build.log", ctx.expand_all(make_argv))
-    return false if !ok
-
-    return true
+    return rebuild_from_config(uboot_config) {
+      run_command("build.log", ctx.expand_all(make_argv))
+    }
   end
 
   private

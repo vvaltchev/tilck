@@ -25,6 +25,7 @@
 #                                         coords(v) -> coords()
 #   O10 a value of the machine said       "$HOST_CC" -> "#{HOST_CC_CMD}"
 #       where a recipe names it
+#   O11 one half of a list left out       f(a) + g(b) -> f(a), -> g(b)
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -100,6 +101,12 @@ module Mutation
   WRAPPERS = %i[method_add_arg method_add_block].freeze
 
   def leaf?(x) = x.is_a?(RubyTree::Node) && x.leaf?
+
+  # Is this a call, whatever it is wrapped in?
+  def called?(x)
+    return x.is_a?(RubyTree::Node) &&
+           (CALL_KINDS + WRAPPERS).include?(x.type)
+  end
 
   # The name leaf of a call node.
   def name_leaf(node)
@@ -188,6 +195,14 @@ module Mutation
       if op == :"||" || op == :or
         add(out, file, tree, node.op_range, "O2", "&&")
         add(out, file, tree, node.range, "O6", tree.text(left))
+      end
+
+      # O11: a sum of what two calls answer. A list of what decides
+      # something, made of two, was once made of one: the inputs of a
+      # build were its patches, and not the files its recipe reads.
+      if op == :+ && called?(left) && called?(right)
+        add(out, file, tree, node.range, "O11", tree.text(left))
+        add(out, file, tree, node.range, "O11", tree.text(right))
       end
 
     when :unary

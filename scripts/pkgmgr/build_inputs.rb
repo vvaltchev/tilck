@@ -44,7 +44,9 @@ module BuildInputs
   #      pinned it to
   #   6  the recipe names the host's compiler ($HOST_CC, $HOST_CXX);
   #      until 5 it said the command, /usr/bin/gcc, and the digest of
-  #      the few recipes that need one had it inside
+  #      the few recipes that need one had it inside. And the file
+  #      lines, the patches until 5, are also the files of the
+  #      repository the recipe reads: a config copied in
   #
   # Recorded but NOT compared. A record written under 1 for a package
   # whose recipe was already a step list is still valid -- the digest
@@ -61,7 +63,7 @@ module BuildInputs
   LAST_INCOMPARABLE = 2
 
   # The last format whose digests have the command of the host's
-  # compiler in them.
+  # compiler in them, and whose file lines are the patches alone.
   LAST_SAYING_THE_COMMAND = 5
 
   # Absolute paths are rewritten to tokens before being recorded, so
@@ -100,7 +102,7 @@ module BuildInputs
   def pairs(recipe:, files:, argv: nil, sources: {}, syslibs: {})
     out = [["format", FORMAT], ["recipe", recipe]]
     for path in files.sort_by(&:to_s) do
-      out << ["file", "#{normalize(path.to_s)} #{digest_file(path)}"]
+      out << ["file", file_line(path, digest_file(path))]
     end
     for name, pin in sources.sort_by { |n, _| n.to_s } do
       out << ["source", "#{name} #{pin}"]
@@ -177,10 +179,17 @@ module BuildInputs
   # proves every other word of the recipe. The block gives them, and
   # is asked only when the digest is not today's already.
   #
+  # Nor did such a record say what was in the files of the repository
+  # its recipe read. `copies` does, {file => the copy the install was
+  # built from, which it still has}: the record gets the line a build
+  # would write today, with the digest of the copy, and is compared
+  # with the file as any other. A copy that is gone is "missing", and
+  # equal to no file. What the record does say of a file stands.
+  #
   # Nothing here writes. A record stays as the build left it, and is
   # read this way each time: a checkout of an older commit reads the
   # same file, in its own terms.
-  def restate(text, steps, &commands)
+  def restate(text, steps, copies = {}, &commands)
     kv = read_any(text)
     return text if kv["format"].first.to_i > LAST_SAYING_THE_COMMAND
 
@@ -190,7 +199,31 @@ module BuildInputs
       built == Recipe.digest(steps, { "HOST_CC" => cc, "HOST_CXX" => cxx })
     }
     return text if !same
-    return Record.render(pairs_of(kv.merge("recipe" => [today]), FORMAT))
+    files = copies.map { |f, copy| file_line(f, digest_file(copy)) }
+                  .reject { |l| kv["file"].any? { |x| same_file?(x, l) } }
+    return Record.render(pairs_of(kv.merge("recipe" => [today],
+                                           "file" => kv["file"] + files),
+                                  FORMAT))
+  end
+
+  # A file and the digest of what was in it, as a line says them.
+  def file_line(path, digest) = "#{normalize(path.to_s)} #{digest}"
+
+  # Are two such lines about one file?
+  def same_file?(a, b) = a.split.first == b.split.first
+
+  # The record in `dir` made to say that what was in the file `path`
+  # when the install was built has `digest`: for an install built again
+  # in place, from another content of that one file. Its other lines
+  # are as true as they were, and the format is what says how to read
+  # them. An install with no record has nothing to correct.
+  def record_file(dir, path, digest)
+    at = dir / FILE
+    return if !at.file?
+    kv = read_any(File.read(at))
+    line = file_line(path, digest)
+    kv["file"] = kv["file"].reject { |l| same_file?(l, line) } + [line]
+    Record.write(at, pairs_of(kv, kv["format"].first.to_i))
   end
 
   # The system libraries a record names, as {path => digest then}.
@@ -255,9 +288,12 @@ module BuildInputs
   # install look stale. Only the recorded side was filtered, and the
   # `format` line -- the first informational line that is always
   # written -- promptly made eight healthy installs read changed.
+  #
+  # The order of a key's lines says nothing: two sides that name the
+  # same files with the same digests are the same.
   def comparable_lines(text, keys: COMPARABLE)
     kv = read_any(text)
-    return keys.flat_map { |k| kv[k].map { |v| "#{k}: #{v}" } }
+    return keys.flat_map { |k| kv[k].sort.map { |v| "#{k}: #{v}" } }
                .join("\n")
   end
 

@@ -358,13 +358,17 @@ module Model
 
   # --- the record -----------------------------------------------------------
 
-  # What a build reads: the steps it runs, the files it applies, and
-  # the command that $HOST_CC stands for while it runs. As the record
-  # of an install says it was, and as it is now for whoever asks.
+  # What a build reads: the steps it runs, the files of the repository
+  # it takes in, and the command that $HOST_CC stands for while it
+  # runs. As the record of an install says it was, and as it is now
+  # for whoever asks.
   #
   #   steps  the build steps, whatever belongs to the machine a token
   #          in them
-  #   files  {file of the repository => its content}: the patches
+  #   files  {file of the repository => its content}: the patches, and
+  #          each file a step reads -- a step has its name alone --
+  #          but one whose content the package says is of no
+  #          consequence
   #   cc     the host's compiler: what $CC names, or gcc
   Inputs = Data.define(:steps, :files, :cc)
 
@@ -374,7 +378,9 @@ module Model
   # the shell that asks. Where it does matter, it is a coordinate, and
   # an install made with another one is another install. The
   # implementation had the command in the steps, and read six GCCs
-  # as current with gcc in $CC and stale with clang in it.
+  # as current with gcc in $CC and stale with clang in it; and it knew
+  # no file but the patches, and read busybox as current whatever its
+  # config.
   #
   # In what terms the record says it -- which format wrote it -- is
   # the implementation's business: the verdict is the same.
