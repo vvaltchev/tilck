@@ -18,7 +18,7 @@
 #include <tilck/common/syscalls.h>
 #include "sysenter.h"
 
-typedef u64 ull_t;
+typedef ulonglong ull_t;
 
 /* configuration */
 #define MAX_ARGS                  16
