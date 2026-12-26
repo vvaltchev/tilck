@@ -59,6 +59,11 @@ int cmd_bad_sys_num(int argc, char **argv)
         { 387, 392 },
         { 415, 415 },
         { 449, 452, true },
+
+        /* The old interface of the signals, which Tilck does not support */
+        { SYS_signal, SYS_signal, true },
+        { SYS_sigaction, SYS_sigaction, true },
+        { SYS_sigprocmask, SYS_sigprocmask, true },
 #elif defined(__riscv)
         { 38, 38, true },
         { 244, 258, true },

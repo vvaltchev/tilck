@@ -97,7 +97,7 @@ void *sys_brk(void *vaddr);
 int sys_setgid16(ulong gid);
 int sys_getgid16(void);
 
-__sighandler_t sys_signal(int signum, __sighandler_t handler); // deprecated
+CREATE_STUB_SYSCALL_IMPL(sys_signal) // deprecated interface
 
 int sys_geteuid16(void);
 int sys_getegid16(void);
@@ -126,7 +126,7 @@ int sys_getppid(void);
 int sys_getpgrp(void);
 int sys_setsid(void);
 
-int sys_sigaction(ulong a1, ulong a2, ulong a3); // deprecated interface
+CREATE_STUB_SYSCALL_IMPL(sys_sigaction) // deprecated interface
 
 CREATE_STUB_SYSCALL_IMPL(sys_sgetmask)
 CREATE_STUB_SYSCALL_IMPL(sys_ssetmask)
@@ -208,7 +208,7 @@ CREATE_STUB_SYSCALL_IMPL(sys_adjtimex_time32)
 CREATE_STUB_SYSCALL_IMPL(sys_adjtimex)
 CREATE_STUB_SYSCALL_IMPL(sys_mprotect)
 
-int sys_sigprocmask(ulong a1, ulong a2, ulong a3); // deprecated interface
+CREATE_STUB_SYSCALL_IMPL(sys_sigprocmask) // deprecated interface
 
 CREATE_STUB_SYSCALL_IMPL(sys_init_module)
 CREATE_STUB_SYSCALL_IMPL(sys_delete_module)

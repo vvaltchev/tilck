@@ -1000,21 +1000,6 @@ int sys_pause(void)
     return -EINTR;
 }
 
-int sys_sigprocmask(ulong a1, ulong a2, ulong a3)
-{
-    NOT_IMPLEMENTED(); // deprecated interface
-}
-
-int sys_sigaction(ulong a1, ulong a2, ulong a3)
-{
-    NOT_IMPLEMENTED(); // deprecated interface
-}
-
-__sighandler_t sys_signal(int signum, __sighandler_t handler)
-{
-    NOT_IMPLEMENTED(); // deprecated interface
-}
-
 /*
  * Called by the code that a signal handler returns to, in the vdso, with the
  * user stack as setup_sig_handler() left it. Any program can do the same at any
