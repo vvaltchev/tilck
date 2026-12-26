@@ -173,6 +173,20 @@ class TestQemuStack < Minitest::Test
                  "3.11 is what has tomllib AND still has distutils"
   end
 
+  # What a QEMU's configure expects of that Python and would get from
+  # PyPI: installed with it, each a file of the cache with a pin, and
+  # no step of the recipe can reach an index.
+  def test_our_python_has_what_configure_would_fetch
+    py = pkg("host_python")
+    files = py.source.extra_files.map { |e| e[:file] }
+    assert_equal ["distlib", "wheel"], files.map { |f| f[/\A[a-z]+/] }
+    assert_empty files.reject { |f| pkgmgr.pins.key?(f) }, "with no pin"
+
+    pip = py.build_steps.grep(Recipe::Run).map(&:argv)
+    assert_equal files.map { |f| "$CACHE/#{f}" }, pip.map(&:last)
+    assert pip.all? { |argv| (["--no-index", "--no-deps"] - argv).empty? }
+  end
+
   # Everything that runs Python runs OURS, not just QEMU. meson is
   # the one that matters most: it is a Python program, twenty-odd
   # packages configure through it, and its wrapper used to exec a

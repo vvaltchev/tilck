@@ -46,11 +46,24 @@ end
 # is the stable one and redirects to the hashed asset, which our
 # downloader follows -- so a rebuild works offline like every other
 # source in the tree.
+#
+# They are what a QEMU's configure expects of the Python it runs.
+# Without distlib one from 8 on stops; without wheel 11.1 gets it from
+# PyPI, at whatever version is there that day.
+#
+# wheel 0.45.1 is the last one that needs nothing else. Those after it
+# import `packaging`, which --no-deps would not install, and 11.1 asks
+# for no more than 0.34.2.
 PYTHON_WHEELS = {
   "distlib" => {
     ver: "0.3.9",
     file: "distlib-0.3.9-py2.py3-none-any.whl",
     url: "https://files.pythonhosted.org/packages/py2.py3/d/distlib",
+  },
+  "wheel" => {
+    ver: "0.45.1",
+    file: "wheel-0.45.1-py3-none-any.whl",
+    url: "https://files.pythonhosted.org/packages/py3/w/wheel",
   },
 }.freeze
 
@@ -153,13 +166,22 @@ class HostPythonPackage < Package
   # --no-index and --no-deps: everything comes from the cache, and a
   # wheel quietly pulling a dependency off PyPI would be exactly the
   # reach outside the toolchain this package exists to stop.
-  def build_steps(ver = default_ver) = PYTHON_WHEELS.map { |name, w|
-    Run(log: "pip-#{name}.log", argv: [
-      "$INSTALL/bin/python3", "-m", "pip", "install",
-      "--no-index", "--no-deps", "--no-warn-script-location",
-      "$CACHE/#{w[:file]}",
-    ])
-  }
+  def build_steps(ver = default_ver) = [
+    *PYTHON_WHEELS.map { |name, w|
+      Run(log: "pip-#{name}.log", argv: [
+        "$INSTALL/bin/python3", "-m", "pip", "install",
+        "--no-index", "--no-deps", "--no-warn-script-location",
+        "$CACHE/#{w[:file]}",
+      ])
+    },
+
+    # The program that comes with the module names, in its first line,
+    # the interpreter that installed it: where it was staged, which is
+    # nowhere once the install is in place. It would be on the PATH of
+    # every build that runs this Python, and could not start. What it
+    # does is still there, as `python3 -m wheel`.
+    Remove(paths: "$INSTALL/bin/wheel"),
+  ]
 end
 
 pkgmgr.register(HostPythonPackage.new())
