@@ -200,7 +200,7 @@ run_child(int argc,
 
     child_pid = fork();
 
-    if (child_pid < -1) {
+    if (child_pid < 0) {
         perror("fork failed");
         exit(1);
     }
