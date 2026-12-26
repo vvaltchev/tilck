@@ -317,7 +317,7 @@ static int sigh_wait_end(int pid)
 }
 
 /* Runs `func` in a child and checks how it ends: see sigh_wait_end() */
-static void sigh_run(const char *what, void (*func)(void), int expected)
+void sigh_run(const char *what, void (*func)(void), int expected)
 {
     int pid, res;
 

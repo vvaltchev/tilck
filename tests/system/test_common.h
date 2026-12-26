@@ -20,6 +20,7 @@ void sigh_install(int sig, void (*handler)(int));
 unsigned sigh_get_mask(void);
 void sigh_set_mask(unsigned mask);
 void sigh_check_mask(const char *when, unsigned expected);
+void sigh_run(const char *what, void (*func)(void), int expected);
 
 int test_sig(void (*child_func)(void *),
              void *arg,

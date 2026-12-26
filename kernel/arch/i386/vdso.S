@@ -40,9 +40,10 @@ int 0x80
 .space 4096-(.-vdso_begin), 0
 vdso_end:
 
+# This one is a constant, not a variable: sysenter_entry pushes it.
 .global sysexit_user_code_user_vaddr
-sysexit_user_code_user_vaddr:
-.long USER_VDSO_VADDR + (offset .sysexit_user_code - vdso_begin)
+.set sysexit_user_code_user_vaddr, \
+     USER_VDSO_VADDR + (.sysexit_user_code - vdso_begin)
 
 .global post_sig_handler_user_vaddr
 post_sig_handler_user_vaddr:

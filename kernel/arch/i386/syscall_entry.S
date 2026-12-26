@@ -40,11 +40,16 @@ FUNC(sysenter_entry):
      * to work.
      */
 
-    push 0xcafecafe   # SS: unused for sysenter context regs
-    push 0xcafecafe   # ESP: unused for sysenter context regs
-    pushf
-    push 0xcafecafe   # CS: unused for sysenter context regs
-    push 0xcafecafe   # EIP: unused for sysenter context regs
+    /*
+     * Sysenter does not save anything. Push here what `int 0x80` does, so that
+     * regs_t has the user registers in this case too: a signal handler gets its
+     * frame below that ESP, and returns to that EIP.
+     */
+    push X86_USER_DATA_SEL                      # SS
+    push ebp                                    # ESP: see the point 7 above
+    pushf                                       # EFLAGS
+    push X86_USER_CODE_SEL                      # CS
+    push offset sysexit_user_code_user_vaddr    # EIP
 
     push 0            # unused "err_code"
     push 0x80
@@ -65,12 +70,23 @@ FUNC(sysenter_entry):
     pop_custom_flags
     resume_base_regs
 
-    add esp, 16   # skip err_code and int_num, eip, cs
+    /*
+     * Sysexit takes the user EIP from edx and the user ESP from ecx. The values
+     * of these two registers in regs_t are lost: the user code that sysexit
+     * returns to pops them from the stack, and a signal handler does not need
+     * them. Just rt_sigreturn() does: it has to be called with `int 0x80`, as
+     * the code in the vdso does.
+     *
+     * The interrupts have to stay disabled until sysexit, and `sti` has effect
+     * only after the instruction that follows it. An interrupt here would save
+     * the registers of the kernel for a task that is already in user mode, and
+     * a signal would then change them to run its handler: in kernel mode.
+     */
+    mov edx, [esp + 8]    # skip int_num, err_code: edx = eip
+    mov ecx, [esp + 20]   # skip also eip, cs, eflags: ecx = useresp
+    add esp, 16           # skip int_num, err_code, eip, cs
+    and dword ptr [esp], ~EFLAGS_IF
     popf
-    add esp, 8    # skip esp, SS
-
-    mov ecx, ebp  # ecx = user esp (which is saved in ebp)
-    mov edx, [sysexit_user_code_user_vaddr]
     sti
     sysexit
 
