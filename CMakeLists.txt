@@ -2015,6 +2015,7 @@ add_custom_command(
 
     OUTPUT
         test_fatpart
+        test_fatpart16
 
     COMMAND
         ${BUILD_TEST_FATPART}
@@ -2022,9 +2023,13 @@ add_custom_command(
     COMMAND
         ${BUILD_APPS}/fathack --truncate test_fatpart
 
+    COMMAND
+        ${BUILD_APPS}/fathack --truncate test_fatpart16
+
     DEPENDS
         fathack
         ${CMAKE_BINARY_DIR}/scripts/build_apps/fathack
+        ${BUILD_TEST_FATPART}
 )
 
 add_custom_target(
@@ -2033,6 +2038,7 @@ add_custom_target(
 
     DEPENDS
         test_fatpart
+        test_fatpart16
 )
 
 if (EXISTS ${GTEST_INSTALL_DIR})

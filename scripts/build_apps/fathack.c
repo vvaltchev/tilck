@@ -221,7 +221,7 @@ parse_opts(int argc, char **argv, struct action **a_ref, const char **file_ref)
 int main(int argc, char **argv)
 {
     int failed;
-    const char *file;
+    const char *file, *err;
     struct action *a;
     struct action_ctx ctx = {0};
 
@@ -250,6 +250,12 @@ int main(int argc, char **argv)
             goto out;
 
     if (action_mmap(&ctx) < 0) {
+        failed = 1;
+        goto out;
+    }
+
+    if ((err = fat_check_header(ctx.vaddr, ctx.statbuf.st_size))) {
+        fprintf(stderr, "Not a valid FAT partition: %s\n", err);
         failed = 1;
         goto out;
     }

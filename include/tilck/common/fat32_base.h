@@ -237,6 +237,7 @@ fat_get_dir_entries_per_cluster(struct fat_hdr *h)
 
 // PUBLIC interface ------------------------------------------------------------
 
+const char *fat_check_header(struct fat_hdr *hdr, size_t size);
 bool fat32_is_valid_filename_character(char c);
 
 struct fat_walk_long_name_ctx {

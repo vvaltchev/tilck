@@ -7,6 +7,7 @@ set -e
 maindir="@CMAKE_SOURCE_DIR@"
 bdir="@CMAKE_BINARY_DIR@"
 dest="@CMAKE_BINARY_DIR@/test_fatpart"
+dest16="@CMAKE_BINARY_DIR@/test_fatpart16"
 tc="@TCROOT@"
 host_arch="@HOST_ARCH@"
 host_arch_dir_sys="@HOST_DIR_DISTRO@"
@@ -50,3 +51,12 @@ done
 for f in $(find * -type f); do
     $mcopy -i $dest $f ::/$f
 done
+
+# A FAT16 volume of 4 MB: its root directory is not a chain of clusters
+dd status=none if=/dev/zero of=$dest16 bs=1M count=4
+$mformat -i $dest16 -d 1 -c 1 -T 8192 ::
+$mlabel -i $dest16 ::TILCK16
+
+$mmd -i $dest16 ::/testdir ::/testdir/dir1
+$mcopy -i $dest16 testdir/dir1/f1 ::/testdir/dir1/f1
+$mcopy -i $dest16 bigfile ::/bigfile

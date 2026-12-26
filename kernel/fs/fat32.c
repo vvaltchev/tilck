@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/printk.h>
 #include <tilck/common/string_util.h>
 
 #include <tilck/kernel/fs/fat32.h>
@@ -596,9 +597,15 @@ struct mnt_fs *fat_mount_ramdisk(void *vaddr, size_t rd_size, u32 flags)
 {
     struct fat_fs_device_data *d;
     struct mnt_fs *fs;
+    const char *err;
 
     if (flags & VFS_FS_RW)
         panic("fat_mount_ramdisk: r/w mode is NOT currently supported");
+
+    if ((err = fat_check_header(vaddr, rd_size))) {
+        printk("ERROR: cannot mount a FAT ramdisk: %s\n", err);
+        return NULL;
+    }
 
     d = kzalloc_obj(struct fat_fs_device_data);
 

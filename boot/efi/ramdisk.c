@@ -31,6 +31,7 @@ LoadRamdisk_GetTotFatSize(struct load_ramdisk_ctx *ctx)
     EFI_STATUS status;
     UINT32 fat_sec_sz;
     void *fat_hdr;
+    const char *err;
     EFI_PHYSICAL_ADDRESS paddr = 0;
 
     status = BS->AllocatePages(AllocateAnyPages,
@@ -42,6 +43,12 @@ LoadRamdisk_GetTotFatSize(struct load_ramdisk_ctx *ctx)
 
     status = ReadAlignedBlock(ctx->blockio, initrd_off, PAGE_SIZE, fat_hdr);
     HANDLE_EFI_ERROR("ReadAlignedBlock");
+
+    if ((err = fat_check_header(fat_hdr, 0))) {
+        Print(L"FAT header corrupted: %a\n", err);
+        status = EFI_VOLUME_CORRUPTED;
+        goto end;
+    }
 
     fat_sec_sz = fat_get_sector_size(fat_hdr);
     ctx->total_fat_size = (fat_get_first_data_sector(fat_hdr) + 1) * fat_sec_sz;

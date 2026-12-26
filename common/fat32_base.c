@@ -373,6 +373,64 @@ enum fat_type fat_get_type(struct fat_hdr *hdr)
     }
 }
 
+/*
+ * Checks the header of a volume: nothing else in an image can be used before
+ * this. Returns NULL, or what is wrong with it.
+ *
+ * `size` is how much memory the image takes, or 0 if it's not known, because
+ * only the header has been read. It can be less than what the header says, as
+ * the free clusters at the end of the volume might have been left out.
+ */
+const char *fat_check_header(struct fat_hdr *hdr, size_t size)
+{
+    const u32 bps = hdr->BPB_BytsPerSec;
+    const u32 spc = hdr->BPB_SecPerClus;
+    u64 meta_sectors;
+
+    if (bps != 512 && bps != 1024 && bps != 2048 && bps != 4096)
+        return "bad sector size";
+
+    if (!spc || (spc & (spc - 1)))
+        return "bad cluster size";
+
+    if (!hdr->BPB_RsvdSecCnt || !hdr->BPB_NumFATs || !fat_get_FATSz(hdr))
+        return "no reserved sectors or no FAT";
+
+    meta_sectors = (u64)hdr->BPB_NumFATs * fat_get_FATSz(hdr);
+    meta_sectors += hdr->BPB_RsvdSecCnt + fat_get_root_dir_sectors(hdr);
+
+    if (meta_sectors >= fat_get_TotSec(hdr))
+        return "no space for the data";
+
+    /* The offsets in the image are 32-bit integers */
+    if (!size || size > UINT32_MAX)
+        size = UINT32_MAX;
+
+    /* With no cluster in use, one sector of the data area is still there */
+    if ((meta_sectors + 1) * bps > size)
+        return "the image is too short";
+
+    switch (fat_get_type(hdr)) {
+
+        case fat16_type:
+
+            if (!hdr->BPB_FATSz16)
+                return "too few clusters for a FAT32";
+
+            return hdr->BPB_RootEntCnt ? NULL : "no root directory";
+
+        case fat32_type:
+
+            if (hdr->BPB_FATSz16 || hdr->BPB_RootEntCnt)
+                return "too many clusters for a FAT16";
+
+            return NULL;
+
+        default:
+            return "FAT12 is not supported";
+    }
+}
+
 static void *
 fat_get_entry_ptr(struct fat_hdr *h, enum fat_type ft, u32 fatN, u32 clu)
 {
