@@ -120,6 +120,10 @@ class HostGlibcPackage < Package
         # Neither is wanted, and both would add host dependencies.
         "--disable-nscd",
         "--without-selinux",
+
+        # Nor is memusagestat, which draws the graphs of `memusage`:
+        # configure builds it when the HOST has libgd, against that one.
+        "--without-gd",
       ]),
       Run(log: "build.log", argv: ["make", "-j$PAR"]),
       Run(log: "install.log",

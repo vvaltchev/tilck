@@ -97,6 +97,18 @@ class TestPortablePackageDefs < Minitest::Test
            "build host (Ubuntu 22.04, GCC 11.4) does not have"
   end
 
+  # What its configure looks for on the host and would link when it is
+  # there, each answered with a no. With libgd in the host and no answer,
+  # six stacks once got a program that ran against the system's.
+  def test_glibc_takes_no_library_of_the_host
+    configure = pkg("host_glibc").build_steps.flat_map { |s|
+      s.is_a?(Recipe::Within) ? s.steps : [s]
+    }.find { |s| s.is_a?(Recipe::Run) && s.argv.include?("../configure") }
+    for no in ["--disable-nscd", "--without-selinux", "--without-gd"] do
+      assert_includes configure.argv, no
+    end
+  end
+
   def test_glibc_minimum_kernel_is_declared
     assert_equal "4.19", GLIBC_MIN_KERNEL
   end
