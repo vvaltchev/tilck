@@ -73,25 +73,17 @@ load_segment_by_copy(fs_handle *elf_h,
 
     for (u32 j = 0; j < page_count; j++, vaddr += PAGE_SIZE) {
 
-        void *p;
+        void *const p = kzmalloc(PAGE_SIZE);
 
-        if (!is_mapped(pdir, vaddr)) {
+        if (!p)
+            return -ENOMEM;
 
-            if (!(p = kzmalloc(PAGE_SIZE)))
-                return -ENOMEM;
-
-            if ((rc = map_page(pdir, vaddr, LIN_VA_TO_PA(p), PAGING_FL_RWUS))) {
-                kfree2(p, PAGE_SIZE);
-                return (int)rc;
-            }
-
-            pf_set_kind(LIN_VA_TO_PA(p), PF_USER);
-
-        } else {
-
-            /* Get user's vaddr as a kernel vaddr */
-            p = PA_TO_LIN_VA(get_mapping(pdir, vaddr));
+        if ((rc = map_page(pdir, vaddr, LIN_VA_TO_PA(p), PAGING_FL_RWUS))) {
+            kfree2(p, PAGE_SIZE);
+            return (int)rc;
         }
+
+        pf_set_kind(LIN_VA_TO_PA(p), PF_USER);
 
         if (filesz_rem) {
 
@@ -176,9 +168,14 @@ static inline int check_segment_alignment(My_Elf_Phdr *phdr)
  * Checks where a segment goes in memory. Its address and its size are chosen by
  * the file, and the loader writes there through the kernel's own mapping, where
  * nothing would stop it: all the segment must be in the user space.
+ *
+ * `prev_end` is the end of the segments before it, at a page boundary. The ELF
+ * format wants the segments in the order of their addresses. Two of them cannot
+ * have a page in common either: the page of a read-only segment belongs to the
+ * file (see load_segment_by_mmap()), or it is the zero page.
  */
 STATIC int
-check_segment_memory(My_Elf_Phdr *phdr)
+check_segment_memory(My_Elf_Phdr *phdr, ulong prev_end)
 {
     if (phdr->p_filesz > phdr->p_memsz)
         return -ENOEXEC; /* there is no room for all of its bytes */
@@ -191,6 +188,9 @@ check_segment_memory(My_Elf_Phdr *phdr)
 
     if (phdr->p_vaddr < PAGE_SIZE)
         return -ENOEXEC; /* NULL is not a user address, nor is its page */
+
+    if ((phdr->p_vaddr & PAGE_MASK) < prev_end)
+        return -ENOEXEC; /* over another segment, or before it */
 
     return 0;
 }
@@ -504,7 +504,7 @@ load_elf_program(const char *filepath,
         if (rc < 0)
             goto out;
 
-        rc = check_segment_memory(phdr);
+        rc = check_segment_memory(phdr, brk);
 
         if (rc < 0)
             goto out;

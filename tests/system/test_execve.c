@@ -516,7 +516,10 @@ small_elf_reset(void)
     };
 }
 
-/* Runs the program at SMALL_ELF_PATH: its exit code, or -errno of execve() */
+/*
+ * Runs the program at SMALL_ELF_PATH. Returns its exit code, 128 + N if it was
+ * killed by the signal N, or -errno if execve() failed.
+ */
 static int
 small_elf_exec(void)
 {
@@ -529,7 +532,10 @@ small_elf_exec(void)
 
     rc = waitpid(pid, &wstatus, 0);
     DEVSHELL_CMD_ASSERT(rc == pid);
-    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+
+    if (WIFSIGNALED(wstatus))
+        return 128 + WTERMSIG(wstatus);
+
     return WEXITSTATUS(wstatus);
 }
 
@@ -645,6 +651,100 @@ int cmd_elf_bad_size(int argc, char **argv)
         failures += rc != cases[i].res;
     }
 
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}
+
+/*
+ * Runs `small_elf` from a file that nobody can write, where the page of the
+ * code is a hole if `hole` is set. That page of the file must stay as it was,
+ * and execve() must fail. Returns the failures.
+ */
+static int
+elf_overlap_run(bool hole)
+{
+    static unsigned char page[4096];
+    const off_t code_off = offsetof(struct small_elf, code);
+    const off_t data_off = offsetof(struct small_elf, data);
+    int fd, rc, failures = 0;
+
+    if (hole)
+        memset(small_elf.code, 0, sizeof(small_elf.code));
+
+    fd = open(SMALL_ELF_PATH, O_CREAT | O_EXCL | O_RDWR, 0755);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = write(fd, small_elf.headers, sizeof(small_elf.headers));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(small_elf.headers));
+
+    if (!hole) {
+        rc = pwrite(fd, small_elf.code, sizeof(small_elf.code), code_off);
+        DEVSHELL_CMD_ASSERT(rc == sizeof(small_elf.code));
+    }
+
+    rc = pwrite(fd, small_elf.data, sizeof(small_elf.data), data_off);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(small_elf.data));
+    close(fd);
+    rc = chmod(SMALL_ELF_PATH, 0555);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = small_elf_exec();
+    printf("    %d, expected: %d\n", rc, -ENOEXEC);
+    failures += rc != -ENOEXEC;
+
+    fd = open(SMALL_ELF_PATH, O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = pread(fd, page, sizeof(page), code_off);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(page));
+    close(fd);
+
+    if (memcmp(page, small_elf.code, sizeof(page))) {
+        printf("    The file has changed, with no permission to write it\n");
+        failures++;
+    }
+
+    rc = unlink(SMALL_ELF_PATH);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return failures;
+}
+
+/*
+ * A program with two segments in the same page. A read-only segment can be the
+ * very pages of the file, or the zero page of the kernel for a hole of it: the
+ * bytes of a writable segment must not go there.
+ */
+int cmd_elf_overlap(int argc, char **argv)
+{
+    bool damaged;
+    int failures = 0;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    printf("The data over the code\n");
+    small_elf_reset();
+    small_elf.data_ph.p_vaddr = SMALL_ELF_CODE_VA;
+    failures += elf_overlap_run(false);
+
+    printf("The data over a hole of the file\n");
+    failures += elf_overlap_run(true);
+    damaged = kernel_zeros_damaged();
+
+    printf("The code ends in the page where the data begins\n");
+    small_elf_reset();
+    small_elf.data_ph.p_vaddr = SMALL_ELF_CODE_VA + 4096;
+    small_elf.code_ph.p_memsz = 4097;
+    failures += elf_overlap_run(false);
+
+    printf("The code over the data, that comes first\n");
+    small_elf_reset();
+    small_elf.data_ph.p_vaddr = SMALL_ELF_CODE_VA;
+    small_elf.code_ph.p_flags = PF_R | PF_W;
+    small_elf.data_ph.p_flags = PF_R | PF_X;
+    failures += elf_overlap_run(false);
+
+    DEVSHELL_CMD_ASSERT(!damaged);
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
