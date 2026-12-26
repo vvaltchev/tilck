@@ -1633,6 +1633,66 @@ TEST_F(fat_image, compaction_with_two_fats)
     }
 }
 
+/*
+ * A FAT32 has a copy of its header, which has to follow the changes. The other
+ * sector outside the FAT with something about the clusters has the number of
+ * the free ones, which never changes: not even when they are moved.
+ */
+TEST_F(fat_image, copy_of_the_header)
+{
+    load_image(TEST_FATPART_FILE);
+    untruncate_image();
+
+    const size_t copy_off = hdr32()->BPB_BkBootSec * 512;
+    const size_t info_off = hdr32()->BPB_FSInfo * 512;
+
+    auto check = [&](const char *when) {
+
+        u32 count, free_count = 0;
+
+        for (u32 clu = 2; clu < end_cluster(); clu++)
+            free_count += !get_fat(clu);
+
+        memcpy(&count, &image[info_off + 488], sizeof(count));
+        EXPECT_EQ(count, free_count) << when;
+        EXPECT_EQ(memcmp(&image[0], &image[copy_off], 512), 0) << when;
+    };
+
+    ASSERT_EQ(copy_off, 6u * 512);
+    ASSERT_EQ(info_off, 1u * 512);
+    check("as made by mformat");
+
+    ASSERT_FALSE(fat_is_first_data_sector_aligned(hdr(), PAGE_SIZE));
+    fat_align_first_data_sector(hdr(), PAGE_SIZE);
+    check("after the alignment");
+
+    /* Move the root directory after a hole: the header has its cluster */
+    const u32 old_clu = hdr32()->BPB_RootClus;
+    const u32 clu = end_cluster() - 3;
+
+    memcpy(cluster_data(clu), cluster_data(old_clu), 512);
+    set_fat(clu, get_fat(old_clu));
+    set_fat(old_clu, 0);
+    hdr32()->BPB_RootClus = clu;
+
+    ASSERT_TRUE(fat_compact_clusters(vol()));
+    ASSERT_LT(hdr32()->BPB_RootClus, clu);
+    check("after the compaction");
+
+    /* There might be no copy: with 0, or with a sector that is not reserved */
+    for (u32 sec : { 0u, 0xffffu }) {
+
+        load_image(TEST_FATPART_FILE);
+        untruncate_image();
+        hdr32()->BPB_BkBootSec = (u16)sec;
+
+        const vector<char> before(&image[512], &image[16 * KB]);
+        fat_align_first_data_sector(hdr(), PAGE_SIZE);
+        EXPECT_TRUE(before == vector<char>(&image[512], &image[16 * KB]));
+        EXPECT_EQ(read_file(F1_PATH), F1_CONTENT);
+    }
+}
+
 TEST_F(fat_image, compaction_of_a_damaged_image)
 {
     for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {

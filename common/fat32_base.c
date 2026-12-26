@@ -1146,6 +1146,22 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
     return ctx->damaged ? -1 : 0; /* stop all the walks, if damaged */
 }
 
+/*
+ * A FAT32 can have a copy of the header, in one of the reserved sectors: to be
+ * called after each change in the header. In a FAT16, there is no copy.
+ */
+static void fat_update_header_copy(struct fat_hdr *hdr)
+{
+    const u32 bps = hdr->BPB_BytsPerSec;
+    const struct fat32_header2 *const h32 = (struct fat32_header2 *)(hdr + 1);
+
+    if (fat_get_type(hdr) != fat32_type)
+        return;
+
+    if (IN_RANGE(h32->BPB_BkBootSec, 1, hdr->BPB_RsvdSecCnt))
+        memcpy((char *)hdr + h32->BPB_BkBootSec * bps, hdr, bps);
+}
+
 /* The root directory of a FAT32 is a chain too: only the header leads to it */
 static bool
 fat_compact_root_dir(struct compact_ctx *ctx)
@@ -1158,6 +1174,7 @@ fat_compact_root_dir(struct compact_ctx *ctx)
         return false;
 
     h32->BPB_RootClus = clu;
+    fat_update_header_copy(hdr);
     return true;
 }
 
@@ -1296,4 +1313,5 @@ void fat_align_first_data_sector(struct fat_hdr *hdr, u32 page_size)
 
     /* Finally, zero the data now part of the reserved sectors */
     bzero(data, rem);
+    fat_update_header_copy(hdr);
 }
