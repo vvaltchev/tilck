@@ -4,11 +4,12 @@
 # NOTE: this file, as all the others in this directory, run in the same global
 # context as their runner (run_interactive_test).
 
-# A job in the background is stopped as it writes to the terminal. Then it's killed: the
-# signal waits until the job is continued, and it comes before what the job was
-# about to do. On Linux its system call starts over and the signal is taken
-# first; on Tilck the call fails with EINTR, see tty_wait_for_foreground(). For
-# a signal that kills, that is the same: the job does nothing after `fg`.
+# A job in the background is stopped as it writes to the terminal. Then it's
+# killed: the signal waits until the job is continued, and it comes before what
+# the job was about to do. On Linux its system call starts over and the signal
+# is taken first; on Tilck the call fails with EINTR, see
+# tty_wait_for_foreground(). For a signal that kills, that is the same: the job
+# does nothing after `fg`.
 require_job_control()
 
 run_in_shell(r"stty tostop{ret}", ["stty tostop"])
