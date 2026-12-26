@@ -57,6 +57,22 @@ class TestHostGccVersionDecisions < Minitest::Test
                     "--disable-libsanitizer"
   end
 
+  # The step that copies headers is off in each of the six, by the option
+  # where configure has one and by a patch where it does not: a version
+  # with neither would keep copies, and one with both says it twice.
+  def test_every_version_copies_no_header_of_its_stack
+    said = ->(v) {
+      @pkg.version_conf_args(v).include?("--disable-fixincludes")
+    }
+    patched = ->(v) { bound(@pkg).patch_files(v).any? }
+    by_option, by_patch =
+      HostGccPackage::SUPPORTED.partition { |v| said.call(v) }
+
+    assert_equal %w[11.5.0 12.5.0], by_patch.map(&:to_s)
+    assert by_patch.all?(&patched)
+    refute by_option.any?(&patched)
+  end
+
   def test_supported_versions_are_recognised
     for v in ["11.5.0", "12.5.0", "13.4.0", "14.4.0", "15.3.0", "16.2.0"]
       assert @pkg.supported_version?(Ver(v)), v
@@ -259,5 +275,70 @@ class TestHostGccRecipe < Minitest::Test
       }
       assert_match(/ld-linux-x86-64.so.2.*matches nothing/m, err.message)
     end
+  end
+end
+
+#
+# What the install is asked about the headers it keeps. The files are what
+# the six versions have in include-fixed/, with the copies and without.
+#
+class TestHostGccKeepsNoCopiedHeaders < Minitest::Test
+
+  include TestHelper
+
+  def setup
+    reset_pkgmgr!
+    @pkg = HostGccPackage.new
+    pkgmgr.register(@pkg)
+  end
+
+  # The verdict on an install of `ver` with these files, and what it said.
+  def judged(ver, *files)
+    Dir.mktmpdir do |d|
+      dir = Pathname(d) / ver
+      at = dir / "install/lib/gcc/x86_64-pc-linux-gnu" / ver / "include-fixed"
+      FileUtils.mkdir_p(at)
+      for f in files do
+        FileUtils.mkdir_p((at / f).dirname)
+        FileUtils.touch(at / f)
+      end
+      ok = nil
+      out, = capture_io {
+        ok = HostGccPackage::NoCopiedHeaders.new.check(bound(@pkg), dir)
+      }
+      return [ok, out]
+    end
+  end
+
+  def test_what_gcc_keeps_of_its_own_is_no_copy
+    for v in %w[11.5.0 12.5.0] do
+      assert_equal [true, ""], judged(v, "README", "limits.h", "syslimits.h")
+    end
+    for v in %w[13.4.0 14.4.0 15.3.0 16.2.0] do
+      assert_equal [true, ""], judged(v)
+    end
+  end
+
+  def test_a_copy_is_refused_and_named
+    own = %w[README limits.h syslimits.h]
+    ok, out = judged("11.5.0", *own, "pthread.h", "bits/statx.h")
+    refute ok
+    assert_match(/gcc 11.5.0 keeps copies.*: bits\/statx.h, pthread.h$/, out)
+
+    ok, out = judged("16.2.0", "X11/Xw32defs.h")
+    refute ok
+    assert_match(/gcc 16.2.0 keeps copies.*: X11\/Xw32defs.h$/, out)
+  end
+
+  # From 13 on GCC's limits.h is in include/, so one in here is glibc's.
+  def test_a_limits_h_is_gccs_own_only_where_gcc_puts_it_there
+    ok, out = judged("13.4.0", "limits.h")
+    refute ok
+    assert_match(/: limits.h$/, out)
+  end
+
+  def test_an_install_is_asked
+    kinds = @pkg.postconditions(Ver("11.5.0")).map(&:class)
+    assert_includes kinds, HostGccPackage::NoCopiedHeaders
   end
 end

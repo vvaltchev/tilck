@@ -1,0 +1,27 @@
+Copy no header of the system into the compiler.
+
+GCC corrects the headers that it knows to be wrong, and keeps the corrected
+copies in include-fixed/, which it reads before the real ones. The table is
+about systems of long ago, and glibc's headers need none of it; but some of
+its rules match them. GCC 11.5 keeps copies of six, and one of the rules
+damages five: it takes the "linux" in `__has_include ("linux/stat.h")` for
+the macro and writes `("__linux__/stat.h")`, a name that is never there.
+And which copies there are depends on what the stack holds when the compiler
+is built.
+
+A script with nothing in it is what GCC itself makes for the targets that
+need no correction, the musl ones among them. Ours is one more. What this
+step writes of GCC's own, limits.h and syslimits.h, is written as before.
+
+From GCC 13 on, configure has an option for this.
+
+--- a/fixincludes/mkfixinc.sh
++++ b/fixincludes/mkfixinc.sh
+@@ -20,6 +20,7 @@
+     powerpcle-*-eabisim* | \
+     powerpcle-*-eabi* | \
+     *-*-vxworks7* | \
++    *-linux-gnu* | \
+     *-musl* )
+ 	#  IF there is no include fixing,
+ 	#  THEN create a no-op fixer and exit

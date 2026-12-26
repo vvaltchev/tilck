@@ -758,6 +758,12 @@ module TestHelper
     def installable_versions = @fake_versions
     def host_world_root? = @fake_world_root
 
+    # The patches of the repository are for the real packages. A fake
+    # that has the name of one, host_gcc, and is built at a version of
+    # it, has an empty tree to apply them to. with_fake_patches gives it
+    # some.
+    def patch_root = Pathname("/nonexistent/patches")
+
     # The shape every real recipe has: the declared flags reach a
     # command. Only a step can move the digest, so a fixture that
     # varies build_flags to make an install read stale needs one

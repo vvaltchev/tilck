@@ -301,11 +301,29 @@ class HostGccPackage < Package
   # unconditionally from libsanitizer and cannot be built against a
   # glibc that new. The boundary is measured, not assumed: against
   # glibc 2.41, 11.5.0/12.5.0/13.4.0 fail and 14.4.0 builds.
+  #
+  # And no copies of the stack's headers. GCC corrects the headers it
+  # knows to be wrong, and keeps the corrected copies in include-fixed/,
+  # which it reads before the real ones. glibc's need none of it, but some
+  # of them match: which ones depends on the version of GCC and on what
+  # the stack holds when it is built, and a new glibc in the stack would
+  # be read with pieces of the old one. From 13 on configure has an option,
+  # which its --help does not name. 11 and 12 do not have it, and stop for
+  # a file that it leaves out: there a patch of ours does the same
+  # (scripts/patches/host_gcc). NoCopiedHeaders holds the install to it,
+  # whichever way it was done.
   def version_conf_args(ver)
 
     args = []
     args << "--disable-libsanitizer" if ver < Ver("14.0.0")
+    args << "--disable-fixincludes" if ver >= Ver("13.0.0")
     return args
+  end
+
+  # What GCC keeps of its own in include-fixed/, where it has not moved it
+  # to include/ yet.
+  def own_fixed_headers(ver)
+    return ver < Ver("13.0.0") ? %w[README limits.h syslimits.h] : []
   end
 
   # A version nobody supports is refused before this is asked:
@@ -446,9 +464,35 @@ class HostGccPackage < Package
   # the only check that observes what it actually produces -- and a
   # toolchain quietly emitting system-linked binaries would poison
   # every package built after it.
-  def postconditions(ver = default_ver) = [PortableBinaries.new]
+  def postconditions(ver = default_ver) = [NoCopiedHeaders.new,
+                                           PortableBinaries.new]
 
   private
+
+  #
+  # The installed gcc has no copy of a header of its stack: what it keeps
+  # in include-fixed/ is its own. The option that turns the copies off is
+  # not documented, so a new version can drop it and say nothing: it is
+  # the install that is asked.
+  #
+  class NoCopiedHeaders < Postcondition::Base
+
+    def check(pkg, dir)
+
+      ver = pkg.installing_ver(dir)
+      kept = Dir.glob("#{dir}/install/lib/gcc/*/#{ver}/include-fixed/**/*")
+                .select { |f| File.file?(f) }
+                .map { |f| f[/include-fixed\/(.*)/, 1] }
+      copies = kept - pkg.own_fixed_headers(ver)
+      return true if copies.empty?
+
+      error "gcc #{ver} keeps copies of headers that are not its own, and " \
+            "would read them before the real ones: #{copies.sort.join(", ")}"
+      return false
+    end
+
+    def describe = "the installed gcc has no copy of a header of its stack"
+  end
 
   #
   # The installed gcc produces portable binaries: compile a trivial
