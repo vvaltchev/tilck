@@ -105,3 +105,18 @@ TEST_F(elf_segment, after_the_ones_before_it)
     /* An empty one is not loaded */
     EXPECT_EQ(check(0, 0, 0, prev_end), 0);
 }
+
+TEST_F(elf_segment, area_for_the_mappings)
+{
+    const ulong area = USER_MMAP_BEGIN;
+    const ulong area_end = area + USER_MMAP_MAX_SZ;
+
+    EXPECT_EQ(check(area - 1, 1), 0);
+    EXPECT_EQ(check(area_end, 1), 0);
+
+    EXPECT_EQ(check(area - 1, 2), -ENOEXEC);
+    EXPECT_EQ(check(area, 1), -ENOEXEC);
+    EXPECT_EQ(check(area_end - 1, 1), -ENOEXEC);
+    EXPECT_EQ(check(area_end - 1, 2), -ENOEXEC);
+    EXPECT_EQ(check(PAGE_SIZE, top - PAGE_SIZE), -ENOEXEC);
+}

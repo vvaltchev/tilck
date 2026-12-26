@@ -173,10 +173,15 @@ static inline int check_segment_alignment(My_Elf_Phdr *phdr)
  * format wants the segments in the order of their addresses. Two of them cannot
  * have a page in common either: the page of a read-only segment belongs to the
  * file (see load_segment_by_mmap()), or it is the zero page.
+ *
+ * The area for the mappings belongs to mmap() and munmap(): they assume that
+ * nothing else is there.
  */
 STATIC int
 check_segment_memory(My_Elf_Phdr *phdr, ulong prev_end)
 {
+    const ulong mmap_end = USER_MMAP_BEGIN + USER_MMAP_MAX_SZ;
+
     if (phdr->p_filesz > phdr->p_memsz)
         return -ENOEXEC; /* there is no room for all of its bytes */
 
@@ -191,6 +196,12 @@ check_segment_memory(My_Elf_Phdr *phdr, ulong prev_end)
 
     if ((phdr->p_vaddr & PAGE_MASK) < prev_end)
         return -ENOEXEC; /* over another segment, or before it */
+
+    /* The segment is in the user space: this sum cannot wrap */
+    const ulong end = phdr->p_vaddr + phdr->p_memsz;
+
+    if (phdr->p_vaddr < mmap_end && end > USER_MMAP_BEGIN)
+        return -ENOEXEC; /* over the area for the mappings */
 
     return 0;
 }
