@@ -8,6 +8,8 @@
 #include <errno.h>
 #include <sys/syscall.h>
 
+#include <tilck/common/dp_abi.h>
+
 #include "devshell.h"
 #include "test_common.h"
 
@@ -95,6 +97,40 @@ int cmd_bad_sys_num(int argc, char **argv)
 
             DEVSHELL_CMD_ASSERT(rc == -1 && err == ENOSYS);
         }
+    }
+
+    return 0;
+}
+
+/* Test the MTRRs command with counts whose size in bytes wraps around */
+int cmd_bad_mtrr_num(int argc, char **argv)
+{
+    static struct dp_mtrr_entry buf[256];
+    static const ulong counts[] =
+    {
+        1000 * 1000,                                 /* 24 MB */
+        ULONG_MAX / sizeof(buf[0]) + 1,              /* a few bytes */
+        ULONG_MAX / 8 + 1,                           /* zero bytes */
+        ULONG_MAX,
+    };
+
+    const int cmd = TILCK_CMD_DP_GET_MTRRS;
+    long rc, expected;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    expected = syscall(TILCK_CMD_SYSCALL, cmd, buf, ARRAY_SIZE(buf), NULL);
+    printf("MTRRs: %ld, errno: %d\n", expected, errno);
+    DEVSHELL_CMD_ASSERT(expected >= 0 || errno == EOPNOTSUPP);
+
+    for (int i = 0; i < ARRAY_SIZE(counts); i++) {
+
+        rc = syscall(TILCK_CMD_SYSCALL, cmd, buf, counts[i], NULL);
+        printf("With a count of %#lx: %ld, errno: %d\n", counts[i], rc, errno);
+        DEVSHELL_CMD_ASSERT(rc == expected);
     }
 
     return 0;

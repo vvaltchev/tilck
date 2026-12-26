@@ -477,6 +477,9 @@ tilck_sys_dp_get_mtrrs(ulong u_buf, ulong max_count, ulong u_info, ulong _4)
     if (u_info && user_out_of_range((void *)u_info, sizeof(info)))
         return -EFAULT;
 
+    if (max_count > n)
+        max_count = n;
+
     if (max_count > 0) {
         if (user_out_of_range((void *)u_buf,
                               max_count * sizeof(struct dp_mtrr_entry)))
