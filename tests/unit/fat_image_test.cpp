@@ -6,6 +6,10 @@
 
 #include "vfs_test.h"
 
+extern "C" {
+    #include <tilck/common/page_size.h>
+}
+
 using namespace std;
 
 /*
@@ -15,6 +19,10 @@ using namespace std;
  */
 
 #define TEST_FATPART16_FILE   PROJ_BUILD_DIR "/test_fatpart16"
+
+/* In both the images: a file with one cluster, and what it contains */
+#define F1_PATH               "/testdir/dir1/f1"
+#define F1_CONTENT            "hello world!\n"
 
 class fat_image : public vfs_test_base {
 
@@ -55,6 +63,63 @@ protected:
             mp_init(fs);
 
         return !!fs;
+    }
+
+    /* Gives back to the image the free clusters that it does not have */
+    void untruncate_image() {
+
+        const u32 end = fat_get_TotSec(hdr()) * fat_get_sector_size(hdr());
+
+        umount();
+        image.resize(end + PAGE_SIZE);
+    }
+
+    struct fat_entry *find(const char *path) {
+        return fat_search_entry(hdr(), fat_unknown, path, nullptr);
+    }
+
+    u32 end_of_chain() {
+        return fat_get_type(hdr()) == fat16_type ? 0xffff : 0x0fffffff;
+    }
+
+    u32 get_fat(u32 clu) {
+        return fat_read_fat_entry(hdr(), fat_get_type(hdr()), 0, clu);
+    }
+
+    void set_fat(u32 clu, u32 val) {
+        fat_write_fat_entry(hdr(), fat_get_type(hdr()), 0, clu, val);
+    }
+
+    void *cluster_data(u32 clu) {
+        return fat_get_pointer_to_cluster_data(hdr(), clu);
+    }
+
+    /* Moves the only cluster of a file to the cluster `clu` */
+    void move_file(const char *path, u32 clu) {
+
+        struct fat_entry *e = find(path);
+        const u32 old_clu = fat_get_first_cluster(e);
+
+        ASSERT_EQ(get_fat(old_clu), end_of_chain());
+        memcpy(cluster_data(clu),
+               cluster_data(old_clu),
+               fat_get_cluster_size(hdr()));
+
+        set_fat(old_clu, 0);
+        set_fat(clu, end_of_chain());
+        fat_set_first_cluster(e, clu);
+    }
+
+    string read_file(const char *path) {
+
+        string res(100, 0);
+        struct fat_entry *e = find(path);
+
+        if (!e)
+            return "<not found>";
+
+        res.resize(fat_read_whole_file(hdr(), e, &res[0], res.size()));
+        return res;
     }
 
     void umount() {
@@ -167,5 +232,46 @@ TEST_F(fat_image, image_without_all_the_metadata_is_refused)
         EXPECT_FALSE(mount(data_off / 2)) << file;
         EXPECT_FALSE(mount(data_off)) << file;
         EXPECT_TRUE(mount(data_off + fat_get_sector_size(hdr()))) << file;
+    }
+}
+
+/* The clusters go from 2 to the count of them plus 1 */
+TEST_F(fat_image, last_clusters_count_as_the_others)
+{
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+        untruncate_image();
+
+        const u32 bps = fat_get_sector_size(hdr());
+        const u32 end = fat_get_cluster_count(hdr()) + 2;
+        const u32 end_off = fat_get_sector_for_cluster(hdr(), end) * bps;
+
+        for (u32 clu : { end - 1, end - 2, end - 3 }) {
+
+            move_file(F1_PATH, clu);
+            EXPECT_EQ(fat_calculate_used_bytes(hdr()),
+                      end_off - (end - clu - 1) * bps + bps)
+                << file << ": the last cluster in use is " << clu
+                << ", the end is " << end;
+        }
+
+        /* No free cluster but the last one */
+        for (u32 clu = 2; clu < end - 1; clu++) {
+            if (!get_fat(clu))
+                set_fat(clu, end_of_chain());
+        }
+
+        EXPECT_EQ(fat_get_first_free_cluster_off(hdr()), end_off) << file;
+
+        /* No free cluster at all: there is nothing to do for the compaction */
+        move_file(F1_PATH, end - 1);
+        set_fat(end - 3, end_of_chain());
+        EXPECT_EQ(fat_get_first_free_cluster_off(hdr()), end_off + bps);
+
+        const vector<char> before = image;
+        fat_compact_clusters(hdr());
+        EXPECT_EQ(image, before) << file;
+        EXPECT_EQ(read_file(F1_PATH), F1_CONTENT);
     }
 }

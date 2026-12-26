@@ -374,6 +374,19 @@ enum fat_type fat_get_type(struct fat_hdr *hdr)
 }
 
 /*
+ * The clusters of a volume are numbered from 2. Returns the number after the
+ * last one: all the clusters have an entry in the FAT, so a FAT that is too
+ * small for the space of the volume limits their number.
+ */
+u32 fat_get_end_cluster(struct fat_hdr *hdr)
+{
+    const u32 fat_bytes = fat_get_FATSz(hdr) * hdr->BPB_BytsPerSec;
+    const u32 fat_entries = fat_bytes / fat_get_type(hdr);
+
+    return MIN(fat_get_cluster_count(hdr) + 2, fat_entries);
+}
+
+/*
  * Checks the header of a volume: nothing else in an image can be used before
  * this. Returns NULL, or what is wrong with it.
  *
@@ -813,6 +826,7 @@ struct compact_ctx {
 
     struct fat_walk_static_params walk_params;
     u32 ffc;                                     /* first free cluster */
+    u32 end;                                     /* end of the clusters */
 };
 
 static int
@@ -840,9 +854,8 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
         next_clu = fat_read_fat_entry(hdr, ft, 0, clu);
 
         /* Move forward `ctx->ffc`, if necessary */
-        while (fat_read_fat_entry(hdr, ft, 0, ctx->ffc)) {
+        while (ctx->ffc < ctx->end && fat_read_fat_entry(hdr, ft, 0, ctx->ffc))
             ctx->ffc++;
-        }
 
         if (clu > ctx->ffc) {
 
@@ -875,15 +888,11 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
 
 void fat_compact_clusters(struct fat_hdr *hdr)
 {
-    const u32 count = fat_get_cluster_count(hdr);
     const enum fat_type ft = fat_get_type(hdr);
     struct compact_ctx cctx;
 
-    for (cctx.ffc = 0; cctx.ffc < count; cctx.ffc++) {
-        if (!fat_read_fat_entry(hdr, ft, 0, cctx.ffc))
-            break;
-    }
-
+    cctx.ffc = 2;
+    cctx.end = fat_get_end_cluster(hdr);
     cctx.walk_params = (struct fat_walk_static_params) {
         .ctx = NULL,
         .h = hdr,
@@ -898,11 +907,11 @@ void fat_compact_clusters(struct fat_hdr *hdr)
 u32
 fat_get_first_free_cluster_off(struct fat_hdr *hdr)
 {
-    const u32 cluster_count = fat_get_cluster_count(hdr);
+    const u32 end = fat_get_end_cluster(hdr);
     const enum fat_type ft = fat_get_type(hdr);
     u32 clu, ff_sector;
 
-    for (clu = 0; clu < cluster_count; clu++) {
+    for (clu = 2; clu < end; clu++) {
         if (!fat_read_fat_entry(hdr, ft, 0, clu))
             break;
     }
@@ -914,20 +923,16 @@ fat_get_first_free_cluster_off(struct fat_hdr *hdr)
 u32
 fat_calculate_used_bytes(struct fat_hdr *hdr)
 {
-    const u32 cluster_count = fat_get_cluster_count(hdr);
     const enum fat_type ft = fat_get_type(hdr);
     u32 val, clu, ff_sector;
 
-    for (clu = cluster_count; clu > 0; clu--) {
+    for (clu = fat_get_end_cluster(hdr); clu > 2; clu--) {
 
         val = fat_read_fat_entry(hdr, ft, 0, clu-1);
 
         if (val && !fat_is_bad_cluster(ft, val))
             break;
     }
-
-    if (!clu)
-        return 0; /* fat partition completely corrupt */
 
     ff_sector = fat_get_sector_for_cluster(hdr, clu);
     return (ff_sector + 1) * hdr->BPB_BytsPerSec;

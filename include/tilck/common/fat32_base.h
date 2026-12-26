@@ -147,6 +147,7 @@ fat_write_fat_entry(struct fat_hdr *h,
 
 u32 fat_get_first_data_sector(struct fat_hdr *hdr);
 u32 fat_get_cluster_count(struct fat_hdr *hdr);
+u32 fat_get_end_cluster(struct fat_hdr *hdr);
 
 static inline u32 fat_get_reserved_sectors_count(struct fat_hdr *hdr)
 {
