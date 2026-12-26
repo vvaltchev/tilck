@@ -107,6 +107,10 @@ class HostGccPackage < Package
         Dep('host_binutils', true),
         Dep('host_glibc', true),
 
+        # The same for all six, and so not in PREREQS: no GCC asks for a
+        # version of it.
+        Dep('host_zstd', true),
+
         # Named here without a version, because this list is the
         # STRUCTURE the dependency graph is built from and the graph
         # has no version in hand. Which version belongs to which GCC
@@ -337,6 +341,11 @@ class HostGccPackage < Package
         # THIS GCC asks for, rather than tarballs it downloads for
         # itself mid-build. See PREREQS.
         *prereq_flags,
+
+        # What the sections of an object made with -flto are compressed
+        # with. Not said, configure takes the host's if there is one and
+        # makes a compiler that can only use zlib if there is none.
+        "--with-zstd=$host_zstd/install",
 
         "--enable-languages=c,c++",
 

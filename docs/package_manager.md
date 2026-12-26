@@ -283,6 +283,31 @@ rebuilds too — which is the honest reading of a distro that ships no
 tested set; the research behind the choice is in
 `docs/plans/library-abi-stability-report.md`.
 
+So a library of the host's in one of these installs costs a rebuild at each
+update of it. An optional one costs more: a configure takes it where there is
+one and goes without where there is none, and what the tool can do then
+depends on the machine. So the recipe answers. A library that the tool has a
+use for is a package of ours, static and named by the recipe: gmp, mpfr, mpc
+and isl for the GCCs, and `host_zstd` for them and for binutils (the sections
+of an object made with `-flto`, and compressed debug sections). One that
+nothing of ours uses is refused: libdebuginfod, with curl and all that curl
+links, and msgpack by binutils, gpm by the host's ncurses. What the compiler
+and the linker of the stacks still have of the host:
+
+| install | links | in |
+|---------|-------|----|
+| both | the C library | every program |
+| `host_gcc` | libstdc++, libgcc_s | `libcc1` and its two plugins, for gdb: C++ built by the host's compiler |
+| `host_binutils` | libfl, where the host has flex; nothing is taken from it | `ar`, `ranlib` |
+
+The packages that are linked into the compiler publish no [build
+interface](#build-interfaces). What a package publishes reaches all that
+depends on it, however far, and every package of a stack depends on the
+compiler: a pkg-config directory of `host_zstd` would be offered to QEMU,
+which looks for one, and a portable package would link code compiled against
+the distro's libc. So GCC and binutils name what they use by its token,
+`$host_zstd/install`.
+
 A stack says what it is made of in a manifest at its own root,
 `<machine>/<env>/<stack>/stack.conf` (`scripts/pkgmgr/stack_manifest.rb`),
 one format for host stacks and Tilck stacks alike:

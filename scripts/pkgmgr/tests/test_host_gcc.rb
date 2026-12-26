@@ -172,6 +172,16 @@ class TestHostGccRecipe < Minitest::Test
     end
   end
 
+  # Not said, each would take the host's zstd or go without.
+  def test_every_version_is_told_which_zstd_is_its_own
+    with_fake_tc do
+      for v in HostGccPackage::SUPPORTED do
+        assert_includes configure_argv(v), "--with-zstd=$host_zstd/install"
+        assert_includes @pkg.dep_list_for(v).map(&:name), "host_zstd"
+      end
+    end
+  end
+
   # A compiler is configured against the stack it DEFINES, which is
   # not the sysroot at its own :distro coordinates. The same token,
   # asked through a staging directory for 11.5.0 and for 14.4.0,
