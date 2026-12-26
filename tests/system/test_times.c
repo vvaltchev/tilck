@@ -6,11 +6,46 @@
 #include <fcntl.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
 #include "devshell.h"
 #include "test_common.h"
+
+/*
+ * Test that nanosleep() reads only the timespec that it is given, which is of
+ * two longs on every architecture: here, there's no memory after it.
+ */
+int cmd_nanosleep1(int argc, char **argv)
+{
+    char *const pages = mmap(NULL,
+                             2 * PAGE_SIZE,
+                             PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS,
+                             -1, 0);
+
+    long *const ts = (void *)(pages + PAGE_SIZE - 2 * sizeof(long));
+    int rc;
+
+    DEVSHELL_CMD_ASSERT(pages != MAP_FAILED);
+    rc = munmap(pages + PAGE_SIZE, PAGE_SIZE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    ts[0] = 0;                      /* seconds */
+    ts[1] = 10 * 1000 * 1000;       /* nanoseconds */
+
+    rc = syscall(SYS_nanosleep, ts, NULL);
+    printf("nanosleep(): %d, errno: %d\n", rc, errno);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = syscall(SYS_nanosleep, ts, ts);
+    printf("nanosleep(), with the remaining time: %d, errno: %d\n", rc, errno);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    munmap(pages, PAGE_SIZE);
+    return 0;
+}
 
 #define UT_FILE     "/tmp/utimens1"
 #define UT_SEC      1200000000

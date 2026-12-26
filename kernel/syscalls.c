@@ -72,7 +72,7 @@ sys_nanosleep_time32(const struct k_timespec32 *user_req,
     struct k_timespec64 rem;
     int rc, copy_rc;
 
-    if (copy_from_user(&req32, user_req, sizeof(req)))
+    if (copy_from_user(&req32, user_req, sizeof(req32)))
         return -EFAULT;
 
     req = (struct k_timespec64) {
