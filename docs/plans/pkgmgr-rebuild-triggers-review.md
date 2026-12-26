@@ -336,3 +336,14 @@ compared (2 or older; today's is 5), is stale too.
   into the installs of `host_python` and `host_meson`. And the stdin of a
   build step decides one check of ncurses' configure (a define that no code
   uses).
+- **The "fixed" headers of a host GCC: left as they are, the owner's decision
+  of 2026-12-26.** GCC keeps a corrected copy of some headers of its stack and
+  reads it before the real one: GCC 11 to 15 have copies of glibc's
+  (`pthread.h`; 11.5 also files under `bits/` and `sys/`), and one built alone
+  into a full stack also has one X11 header that nothing on Linux includes.
+  Turning that step off would change what five compilers compile against, and
+  on GCC 11 its own `limits.h` is installed by the same step. What follows
+  from leaving it: **when the version of glibc changes in a stack, the GCC of
+  that stack is rebuilt too**, since it would go on reading its copies of the
+  old glibc's headers; the package manager does not ask for it, by the rule
+  that a rebuilt dependency makes nothing else stale.
