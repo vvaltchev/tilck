@@ -363,8 +363,8 @@ module Model
   # runs. As the record of an install says it was, and as it is now
   # for whoever asks.
   #
-  #   steps  the build steps, whatever belongs to the machine a token
-  #          in them
+  #   steps  the build steps, all that run, whatever belongs to the
+  #          machine a token in them
   #   files  {file of the repository => its content}: the patches
   #          applied to it, and each file a step reads -- a step has its
   #          name alone -- but one whose content the package says is of
@@ -391,9 +391,10 @@ module Model
   # the shell that asks. Where it does matter, it is a coordinate, and
   # an install made with another one is another install. The
   # implementation had the command in the steps, and read six GCCs
-  # as current with gcc in $CC and stale with clang in it; and it knew
+  # as current with gcc in $CC and stale with clang in it; it knew
   # no file but the patches, and read busybox as current whatever its
-  # config.
+  # config; and freedoom ran its steps outside its recipe, and would
+  # have read as current whatever they became.
   #
   # In what terms the record says it -- which format wrote it -- is
   # the implementation's business: the verdict is the same.

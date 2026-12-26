@@ -106,7 +106,7 @@ class TestOrchestration < Minitest::Test
   # What the build produced is what the install contains, and the
   # staging tree is gone. Nothing is left half-moved.
   # A package that installs itself whole -- its own install_impl,
-  # not the base's atomic move (freedoom, gnuefi) -- is recorded like
+  # not the base's atomic move (gnuefi) -- is recorded like
   # any other: the executor announces the change, and the install it
   # reads back gets its origin, its dependencies and its record.
   # Without that, the world the executor read was the one before

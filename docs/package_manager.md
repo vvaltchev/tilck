@@ -357,7 +357,12 @@ registers itself with `pkgmgr.register(MyPackage.new())` at file load time.
 
 Key methods:
   * `initialize` — declares name, URL, arch_list, dep_list, host_tier, default, etc.
-  * `install_impl_internal(dir)` — build logic (configure + make + make install)
+  * `build_steps(ver)` — the recipe: the steps that build the package
+    (configure + make + make install), as data, all of them. What is around
+    them, from the download to the move into place, is the base class's; a
+    package with a flow of its own would build in a way that its digest does
+    not have (see [Build identity](#build-identity)), and a test refuses it.
+    A package that is its sources says `nothing_to_build?` instead
   * `expected_files(ver)` — files/dirs that must exist after a successful build.
   * `postconditions(ver)` — the behavioural half of that: checks run once,
     after the atomic move, against the install where it lives (e.g.
@@ -842,6 +847,13 @@ over, whatever has become of that patch since. The record is read this
 way each time and never rewritten, so a checkout from before reads the same
 tree as it always did.
 
+One package, freedoom, was built around a recipe that was empty, by code of
+its own, and the records of the time have the digest of that. It is a
+recipe now, and says what the empty one stood for: the steps that ran, as
+they were then (`Package#former_recipes`). An install made then is read as
+built by those, so it is current for as long as they are the steps of today,
+and stale with the first one that changes.
+
 The question is about **one target**, the arch and board of the
 invocation: a package that does not build for them is not looked at, so
 from an i386 shell nothing is said of a stale u-boot, which only riscv64
@@ -1297,12 +1309,10 @@ class MyPackage < Package
     ["mybin", false],             # file that must exist after build
   ]
 
-  def install_impl_internal(install_dir)
-    ok = run_command("configure.log", ["./configure", "--prefix=#{install_dir}"])
-    return false if !ok
-    ok = run_command("build.log", ["make", "-j#{BUILD_PAR}"])
-    return ok
-  end
+  def build_steps(ver = default_ver) = [
+    Run(log: "configure.log", argv: ["./configure", "--prefix=$INSTALL"]),
+    Run(log: "build.log", argv: ["make", "-j$PAR"]),
+  ]
 end
 
 pkgmgr.register(MyPackage.new())

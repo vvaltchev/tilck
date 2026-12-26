@@ -589,6 +589,16 @@ module Cache
     return ok
   end
 
+  # What unpacks an archive of each kind into the current directory,
+  # given the file last.
+  UNPACK = {
+    ".gz"  => ["tar", "xfz"],
+    ".tgz" => ["tar", "xfz"],
+    ".bz2" => ["tar", "xfj"],
+    ".xz"  => ["tar", "xfJ"],
+    ".zip" => ["unzip", "-q"],
+  }.freeze
+
   # The archive extracted into the current directory, its top-level
   # directory renamed to newDirName -- once it has been checked to be
   # what `pin` names, bytes and all: an archive is read right before
@@ -596,32 +606,26 @@ module Cache
   # refused.
   def extract_file(tarfile, newDirName = nil, pin:)
 
-    extToOpt = {
-      ".gz" => "xfz",
-      ".tgz" => "xfz",
-      ".bz2" => "xfj",
-      ".xz" => "xfJ",
-    }
     # Our own packs are extracted here too: a change of pack format
     # (Pack) is a change of this table.
-    assert { extToOpt.key?(Pack::EXT) }
+    assert { UNPACK.key?(Pack::EXT) }
 
     filepath = (TC_CACHE / tarfile).to_s()
     assert { exist? filepath }
 
-    opt = extToOpt[extname(tarfile)]
-    assert { !opt.nil? }
+    unpack = UNPACK[extname(tarfile)]
+    assert { !unpack.nil? }
 
     # Read under a shared lock: a writer setting the file aside waits
     # for every reader, and readers do not wait on each other.
     holding(tarfile, shared: true, what: "the reading of #{tarfile}") do
       kind = pin&.kind == :git ? :git : :sha256
       return false if !verified?(tarfile, pin, kind: kind)
-      return extract_verified(filepath, tarfile, opt, newDirName)
+      return extract_verified(filepath, tarfile, unpack, newDirName)
     end
   end
 
-  def extract_verified(filepath, tarfile, opt, newDirName)
+  def extract_verified(filepath, tarfile, unpack, newDirName)
     tmp = tmp_dir
     rm_rf(tmp) if exist?(tmp)
     mkdir(tmp)
@@ -634,18 +638,18 @@ module Cache
     end
 
     chdir(tmp) do
-      tar_argv = ["tar", opt, filepath]
+      argv = [*unpack, filepath]
 
       # macOS: archives built by libarchive (macOS /usr/bin/tar) embed
       # pax extended headers for Apple-specific xattrs such as
       # com.apple.provenance. GNU tar doesn't recognise them and
       # prints a warning per entry. Silence those.
-      if OS == "Darwin"
-        tar_argv << "--warning=no-unknown-keyword"
+      if OS == "Darwin" && argv.first == "tar"
+        argv << "--warning=no-unknown-keyword"
       end
 
-      ok = system(*tar_argv)
-      raise LocalError, "Tar extract failed" if !ok
+      ok = system(*argv)
+      raise LocalError, "Extracting #{tarfile} failed" if !ok
 
       contents = Dir.children(".")
 

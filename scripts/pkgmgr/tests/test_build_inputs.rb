@@ -704,8 +704,8 @@ class TestRecordsThatSayTheCommand < Minitest::Test
     return "format: #{format}\nrecipe: #{Recipe.digest(recipe)}\n#{rest}"
   end
 
-  def restate(text, steps, &commands)
-    return BI.restate(text, steps, copies: {},
+  def restate(text, steps, former: {}, &commands)
+    return BI.restate(text, steps, former: former, copies: {},
                       patch_dirs: [Pathname("/no/patches")], &commands)
   end
 
@@ -748,17 +748,34 @@ class TestRecordsThatSayTheCommand < Minitest::Test
   end
 
   # Since the recipes name the compiler, the command in place of the
-  # token is another recipe, whoever's compiler it is. And a record of
-  # today is read as written.
+  # token is another recipe, whoever's compiler it is.
   def test_a_record_that_names_the_compiler_asks_for_no_command
     was = steps("CC=/usr/bin/gcc")
-    ask = ->(text) {
-      restate(text, steps("CC=$HOST_CC")) { flunk "asked for the commands" }
-    }
-    assert_equal record(was, format: BI::FORMAT),
-                 ask.(record(was, format: OLD + 1))
-    text = record(was, format: BI::FORMAT)
-    assert_same text, ask.(text)
+    for format in OLD + 1..BI::FORMAT do
+      out = restate(record(was, format: format), steps("CC=$HOST_CC")) {
+        flunk "asked for the commands"
+      }
+      assert_equal record(was, format: BI::FORMAT), out
+    end
+  end
+
+  # A recipe that did not say what ran: its digest means the steps that
+  # did, in whichever format, and those are today's only until a step
+  # changes. Any other digest is what it says.
+  def test_a_recipe_that_did_not_say_what_ran_means_what_ran
+    ran = steps("--plain")
+    former = { [] => ran, steps("--half") => steps("--both") }
+    for format in 3..BI::FORMAT do
+      for now in [ran, steps("--changed-since")] do
+        ask = ->(text) { restate(text, now, former: former) { [] } }
+        assert_equal record(ran, format: BI::FORMAT),
+                     ask.(record([], format: format))
+        assert_equal record(steps("--both"), format: BI::FORMAT),
+                     ask.(record(steps("--half"), format: format))
+        assert_equal record(steps("--other"), format: BI::FORMAT),
+                     ask.(record(steps("--other"), format: format))
+      end
+    end
   end
 
   # The compilers a record may have said: the one in effect, and the

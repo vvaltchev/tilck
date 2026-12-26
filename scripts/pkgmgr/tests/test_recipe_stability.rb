@@ -239,3 +239,49 @@ class TestNoRecipeSaysTheMachine < Minitest::Test
     assert_empty found.call(FakePackage)
   end
 end
+
+
+#
+# What runs is the recipe, all of it, and what is applied before is the
+# patches the record names. A package that builds in a method of its own
+# has a digest that says nothing of it: freedoom's was that of an empty
+# recipe, and no change to how it was built could make an install stale.
+# So the flow is the base class's, for every package.
+#
+class TestABuildIsItsRecipe < Minitest::Test
+
+  include TestHelper
+
+  # The methods between "install this" and the steps, and between the
+  # steps and their digest.
+  FLOW = %i[install_impl install_held holding_the_build apply_patches
+            patch_files patch_dirs build_files install_impl_internal
+            run_build_steps build_recipe_digest].freeze
+
+  ITS_OWN = {
+    ["gnuefi", :install_impl] =>
+      "builds for each arch it installs, by the recipe as it reads there",
+  }.freeze
+
+  def test_no_package_has_a_flow_of_its_own
+    own = REAL_PACKAGES.flat_map { |p|
+      FLOW.select { |m| p.class.instance_method(m).owner != Package }
+          .map { |m| [p.name, m] }
+    }
+    assert_equal ITS_OWN.keys, own
+  end
+
+  # Nothing to build, or a recipe: one or the other, and said.
+  def test_an_empty_recipe_is_of_a_package_with_nothing_to_build
+    with_real_registry do
+      for arch in %w[i386 riscv64] do
+        a = ALL_ARCHS.fetch(arch)
+        for p in REAL_PACKAGES do
+          b = p.at(scope.with(arch: a, board: a.default_board))
+          next if !b.supported?
+          assert_equal b.nothing_to_build?, b.build_steps.empty?, p.name
+        end
+      end
+    end
+  end
+end

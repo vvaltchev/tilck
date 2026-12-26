@@ -117,3 +117,131 @@ class TestFbDoomPackage < Minitest::Test
     assert_equal "freedoom-0.12.1.zip", src.tarname(Ver("0.12.1"))
   end
 end
+
+
+#
+# freedoom had an install_impl of its own: it unzipped, compressed and
+# threw away around a recipe that was empty, so nothing in its record
+# said how it was built, and no change to that could make an install
+# stale. It is built as every other package now, from a zip.
+#
+class TestFreedoomIsBuiltByItsRecipe < Minitest::Test
+
+  include TestHelper
+  include Recipe::DSL
+
+  BI = BuildInputs
+  ZIP = "freedoom-0.12.1.zip"
+  WAD = "IWAD, and what is in it\n"
+
+  def setup
+    reset_pkgmgr!
+    @held = pkgmgr.pins
+  end
+
+  def teardown
+    pkgmgr.pins = @held
+  end
+
+  # A zip of `files`, {name => content}, each stored as it is: written
+  # here because zip(1) is on no list of what a host must have, and
+  # unzip(1) is.
+  def zip_of(files)
+    body = "".b
+    index = "".b
+    for name, content in files do
+      fields = [20, 0, 0, 0, 0x21, Zlib.crc32(content), content.bytesize,
+                content.bytesize, name.bytesize, 0].pack("v5V3v2")
+      index << ["PK\x01\x02", 20].pack("a4v") << fields <<
+               [0, 0, 0, 0, body.bytesize].pack("v3V2") << name
+      body << "PK\x03\x04" << fields << name << content
+    end
+    n = files.length
+    return body + index + ["PK\x05\x06", 0, 0, n, n, index.bytesize,
+                           body.bytesize, 0].pack("a4v4V2v")
+  end
+
+  # The registry of an i386 shell with its cross compiler installed, and
+  # the zip in the cache, pinned: all that the real package needs.
+  def with_the_zip(files)
+    with_fake_tc do
+      cc = FakePackage.new("gcc-i386-musl", on_host: true, is_compiler: true,
+                           host_tier: :portable, target_arch: ARCH,
+                           arch_list: ALL_HOST_ARCHS.values,
+                           versions: [FAKE_GCC_VER])
+      cc.define_singleton_method(:default_ver) { FAKE_GCC_VER }
+      cc.define_singleton_method(:expected_files) { |v = nil| [["bin", true]] }
+      pkgmgr.register(cc)
+      fake_install(cc)
+
+      bytes = zip_of(files)
+      File.binwrite(TC_CACHE / ZIP, bytes)
+      pkgmgr.pins = { ZIP => pin_of(bytes) }
+      pkg = FreedoomPackage.new
+      pkgmgr.register(pkg)
+      yield pkg, bound(pkg).install_dir(Ver("0.12.1"))
+    end
+  end
+
+  UPSTREAM = {
+    "freedoom-0.12.1/COPYING.txt"   => "BSD\n",
+    "freedoom-0.12.1/freedoom1.wad" => WAD,
+    "freedoom-0.12.1/freedoom2.wad" => "the other game\n",
+  }.freeze
+
+  # The real thing, end to end: unzip(1), gzip(1), and what is left.
+  def test_the_install_is_the_wad_compressed_and_no_more
+    with_the_zip(UPSTREAM) do |pkg, dir|
+      rc, out = run_cli("-s", "freedoom", "-q")
+      assert_equal 0, rc, out
+      assert_equal [".build_inputs", ".install", "freedoom1.wad.gz"],
+                   Dir.children(dir).sort
+      assert_equal WAD, Zlib::GzipReader.open(dir / "freedoom1.wad.gz", &:read)
+
+      kv = Record.read(dir / BI::FILE)
+      assert_equal [Recipe.digest(bound(pkg).build_steps)], kv["recipe"]
+      refute_equal [Recipe.digest([])], kv["recipe"]
+      assert_equal ["#{ZIP} #{pkgmgr.pins[ZIP]}"], kv["source"]
+      refute (TC_STAGING / "freedoom").exist?
+    end
+  end
+
+  # An interrupted build has compressed the wad already, or thrown it
+  # away: what it left is not a source to build from.
+  def test_what_an_interrupted_build_left_is_extracted_again
+    with_the_zip(UPSTREAM) do |_, dir|
+      left = TC_STAGING / "freedoom" / "0.12.1"
+      FileUtils.mkdir_p(left)
+      File.write(left / "freedoom1.wad.gz", "half of it")
+      assert_equal 0, run_cli("-s", "freedoom", "-q").first
+      assert_equal WAD, Zlib::GzipReader.open(dir / "freedoom1.wad.gz", &:read)
+    end
+  end
+
+  # The installs there are: made by these commands, their records with
+  # the digest of an empty recipe. They are current, and stale with the
+  # first change to a step, as any other.
+  def test_an_install_from_before_the_recipe_is_current_until_a_step_changes
+    with_the_zip(UPSTREAM) do |pkg, dir|
+      ran = [Run(argv: ["gzip", "-f", "freedoom1.wad"]),
+             Prune(keep: ["freedoom1.wad.gz"])]
+      assert_equal({ [] => ran }, pkg.former_recipes)
+
+      fake_install(pkg)
+      for format in 5..BI::FORMAT do
+        old = [["format", format], ["recipe", Recipe.digest([])],
+               ["source", "#{ZIP} #{pkgmgr.pins[ZIP]}"]]
+        Record.write(dir / BI::FILE, old)
+        assert_equal [0, ""], run_cli("--check-for-updates", "-q")
+
+        pkg.define_singleton_method(:build_steps) { |v = nil|
+          [Recipe::Run.new(argv: ["gzip", "-9f", "freedoom1.wad"]), *ran[1..]]
+        }
+        assert_equal [2, "NEEDS_REBUILD freedoom\n"],
+                     run_cli("--check-for-updates", "-q")
+        pkg.singleton_class.send(:remove_method, :build_steps)
+        assert_equal Record.render(old), File.read(dir / BI::FILE)
+      end
+    end
+  end
+end

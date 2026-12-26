@@ -18,9 +18,11 @@
 # then. Until 6, a line for every patch there was, whichever
 # architecture it is for. Until 5, the steps with the command of the
 # compiler in them, digested as they are, and no line for the config
-# the recipe copies in, which the install has a copy of. So the older
-# schemes have one reader, the product's (BuildInputs.restate), and one
-# writer, this file's, and neither is the other's code.
+# the recipe copies in, which the install has a copy of. And in any of
+# them, for a package that built around its recipe, the digest of an
+# empty one. So the older schemes have one reader, the product's
+# (BuildInputs.restate), and one writer, this file's, and neither is the
+# other's code.
 #
 
 require 'fileutils'
@@ -48,9 +50,14 @@ module Exhaustive
     FORMATS = [3, 4, 5, 6, BuildInputs::FORMAT].freeze
 
     # What the steps, the patches and the config were when the install
-    # was made: as they are now, or as they are not.
+    # was made: as they are now, or as they are not. And the steps, said
+    # by the recipe or silent: what ran, ran around a recipe that was
+    # empty (Package#former_recipes).
     Case = Struct.new(:steps, :patches, :config, :then_cc, :now_cc,
                       :format) do
+      def silent? = steps.start_with?("silent_")
+      def ran = steps.to_s.delete_prefix("silent_").to_sym
+
       def to_s
         return "record: format #{format}, steps #{steps}, patches " \
                "#{patches}, config #{config}, built with #{then_cc}, " \
@@ -88,14 +95,20 @@ module Exhaustive
     # install, with a recipe that passes it on, as the host GCC's, and
     # that copies a config in from the repository, as busybox's.
     # `flag` is what makes its steps others; `cc` is what they call
-    # the compiler, and is a command in the recipes of old.
+    # the compiler, and is a command in the recipes of old. `silent` is
+    # the flag of the steps that ran while the recipe was empty.
     class Pkg < TestHelper::FakePackage
 
-      def initialize(flag: SAME, cc: ["$HOST_CC", "$HOST_CXX"])
+      def initialize(flag: SAME, cc: ["$HOST_CC", "$HOST_CXX"], silent: nil)
         super("host_recorded", on_host: true, host_tier: :distro,
               arch_list: ALL_HOST_ARCHS.values)
         @flag = flag
         @cc = cc
+        @silent = silent
+      end
+
+      def former_recipes
+        return @silent ? { [] => Pkg.new(flag: @silent).build_steps } : {}
       end
 
       def patch_root = MAIN_DIR / "patches"
@@ -119,9 +132,12 @@ module Exhaustive
 
     def cases
       as_was = [SAME, OTHER]
-      return as_was.product(PATCHES_THEN.keys, as_was, COMPILERS, COMPILERS,
-                            FORMATS)
-                   .map { |x| Case.new(*x) }
+      patches = PATCHES_THEN.keys
+      one = COMPILERS.first(1)
+      said = as_was.product(patches, as_was, COMPILERS, COMPILERS, FORMATS)
+      silent = %i[silent_same silent_other].product(patches, as_was, one, one,
+                                                    FORMATS)
+      return (said + silent).map { |x| Case.new(*x) }
     end
 
     # The cases the implementation answers otherwise than the model,
@@ -165,7 +181,7 @@ module Exhaustive
       dir = built(h, c)
       got = with_cc(h, c.now_cc) {
         write_sources(patches: PATCHES, config: SAME, seed: "now")
-        pkg = the_package(h, Pkg.new)
+        pkg = the_package(h, Pkg.new(silent: c.silent? ? c.ran : nil))
         inst = pkgmgr.world.of(pkg.name).first
         h.bound(pkg).build_inputs_state_of(inst)
       }
@@ -176,7 +192,7 @@ module Exhaustive
     end
 
     def judged_by_the_model(c)
-      return Model.judge(inputs(c.steps, patches_then(c), c.config, c.then_cc),
+      return Model.judge(inputs(c.ran, patches_then(c), c.config, c.then_cc),
                          inputs(SAME, PATCHES, SAME, c.now_cc))
     end
 
@@ -215,12 +231,12 @@ module Exhaustive
 
     # The install, made when the world was as the case says it was:
     # by the product's own writer, and its record then said in the
-    # terms of the case's format where that is not today's.
+    # terms of the case where those are not what it writes today.
     def built(h, c)
       return with_cc(h, c.then_cc) {
         write_sources(patches: patches_then(c), config: c.config, seed: "then")
-        dir = h.fake_install(the_package(h, Pkg.new(flag: c.steps)))
-        if c.format < BuildInputs::FORMAT
+        dir = h.fake_install(the_package(h, Pkg.new(flag: c.ran)))
+        if c.format < BuildInputs::FORMAT || c.silent?
           FileUtils.cp(MAIN_DIR / CONFIG, dir)
           say_as_then(dir / BuildInputs::FILE, c)
         end
@@ -228,15 +244,18 @@ module Exhaustive
       }
     end
 
-    # The record as the case's format had it: a line for every patch;
-    # until 5 another digest of the recipe, and no file but the patches;
-    # and until 3 another spelling of the lines.
+    # The record as the case's format had it: until 6 a line for every
+    # patch; until 5 another digest of the recipe, and no file but the
+    # patches; and until 3 another spelling of the lines. The digest is
+    # that of an empty recipe where it was silent.
     def say_as_then(path, c)
       sep = c.format < 4 ? " " : ": "
       said = c.format < 6 ? { cc: c.then_cc.commands } : {}
-      files = Dir.glob("#{MAIN_DIR}/#{PATCH_DIR}/**/*.diff").sort
-      files << (MAIN_DIR / CONFIG).to_s if c.format == 6
-      steps = Pkg.new(flag: c.steps, **said).build_steps
+      patches = patches_then(c)
+      patches = Model.applied(patches, HOST_ARCH) if c.format > 6
+      files = patches.keys.map { |p| "#{MAIN_DIR}/#{PATCH_DIR}/#{p}" }
+      files << (MAIN_DIR / CONFIG).to_s if c.format > 5
+      steps = c.silent? ? [] : Pkg.new(flag: c.ran, **said).build_steps
       File.write(path, [
         ["format", c.format], ["recipe", Recipe.digest(steps)],
         *files.map { |f|

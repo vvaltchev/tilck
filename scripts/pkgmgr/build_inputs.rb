@@ -177,12 +177,20 @@ module BuildInputs
   # Nothing here writes. A record stays as the build left it, and is
   # read this way each time: a checkout of an older commit reads the
   # same file, in its own terms.
-  def restate(text, steps, copies:, patch_dirs:, &commands)
+  #
+  # `former` is {what the recipe was => the steps that ran}, for a
+  # package whose recipe did not say all of them (Package#former_recipes).
+  # A digest of the first is made the one of the second, whichever format
+  # it is recorded in: no build since then writes it.
+  def restate(text, steps, former:, copies:, patch_dirs:, &commands)
     kv = read_any(text)
     format = kv["format"].first.to_i
-    return text if format > LAST_NAMING_EVERY_PATCH
 
-    kv["file"] = kv["file"].reject { |l| foreign_patch?(l, patch_dirs) }
+    _, ran = former.find { |said, _| kv["recipe"] == [Recipe.digest(said)] }
+    kv["recipe"] = [Recipe.digest(ran)] if ran
+    if format <= LAST_NAMING_EVERY_PATCH
+      kv["file"] = kv["file"].reject { |l| foreign_patch?(l, patch_dirs) }
+    end
     if format <= LAST_SAYING_THE_COMMAND
       kv = with_the_token(kv, steps, copies, &commands)
     end

@@ -349,7 +349,7 @@ module Executor
 
     # The tree changed, whoever wrote it: the base install_impl says
     # so after its atomic move, but a package that installs itself
-    # whole (freedoom, gnuefi) does not, and read through the world
+    # whole (gnuefi) does not, and read through the world
     # as it was, the install it just made was not there -- and got no
     # origin, no dependencies and no record. Said here, once, for
     # every kind of install.

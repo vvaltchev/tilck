@@ -112,7 +112,7 @@ class TestConfigsBeforeTheRecordSaidThem < Minitest::Test
   def file = MAIN_DIR / "other" / "a"
 
   def restated(record, copies)
-    return BI.restate("format: 5\n" + record, steps, copies: copies,
+    return BI.restate("format: 5\n" + record, steps, former: {}, copies: copies,
                       patch_dirs: [MAIN_DIR / "none"]) { [] }
   end
 

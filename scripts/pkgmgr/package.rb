@@ -1197,6 +1197,13 @@ class Package
   #
   def build_recipe_digest(ver = nil) = Recipe.digest(build_steps(ver))
 
+  # For a package whose recipe did not always say all that runs: {what
+  # the recipe was => the steps that ran}. The record of an install made
+  # then has the digest of the first, and means the second. The second is
+  # written out and never build_steps: a step changed since makes such an
+  # install stale, as it does any other.
+  def former_recipes = {}
+
   # A meta-package, in APT's sense: it builds nothing and installs an
   # empty tree -- a directory with the records every install carries
   # -- and exists for its dependencies. The Tilck stacks are the ones
@@ -1280,7 +1287,7 @@ class Package
       [f, kept_copy(f, inst.path)]
     }.compact
     return BuildInputs.restate(path.read, build_steps(inst.ver),
-                               copies: copies,
+                               former: former_recipes, copies: copies,
                                patch_dirs: patch_dirs(inst.ver)) {
       InitOnly.host_cc_commands(InstallRecord.host_cc(inst.path))
     }
