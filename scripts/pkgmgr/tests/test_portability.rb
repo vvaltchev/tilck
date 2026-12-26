@@ -158,23 +158,14 @@ class TestPortabilityElfDetection < Minitest::Test
 end
 
 #
-# Parsing the loader's --list output. The first version of this read
+# Parsing the loader's list. The first version of this read
 # the loader's own line — a bare absolute path with a load address and
 # no "=>" — as an unresolved dependency, and reported every one of
 # glibc's ~250 gconv modules as a violation.
 #
 class TestPortabilityLoaderOutput < Minitest::Test
 
-  def parse(text)
-    fake = File.join(Dir.tmpdir, "fake-loader-#{$$}")
-    File.write(fake, "#!/bin/sh\ncat <<'EOT'\n#{text}\nEOT\n")
-    File.chmod(0755, fake)
-    begin
-      return Portability.resolve_libs("/tc/bin/x", loader: fake, abi: ABI)
-    ensure
-      File.unlink(fake)
-    end
-  end
+  def parse(text) = Portability.listed(text)
 
   def test_resolved_library_is_captured
     got = parse("\tlibc.so.6 => /tc/lib/libc.so.6 (0x00007f0000000000)")
@@ -220,6 +211,56 @@ class TestPortabilityLoaderOutput < Minitest::Test
                                resolved: got, allowed: ["/tc"])
     assert_equal 1, v.length
     assert_match(/libz\.so\.1/, v.first.detail)
+  end
+end
+
+#
+# What the loader is asked, of the one this host has. glibc's memusagestat,
+# linked to the libgd of the host, passed the audit of six stacks: the
+# question was --list, which ends at the first library that is nowhere,
+# prints nothing, and so read as an object with nothing to check.
+#
+class TestPortabilityLoaderQuestion < Minitest::Test
+
+  def setup
+    @ld = Host.env.abi&.system_loader
+    skip "no glibc here" if @ld.nil? || !File.exist?(@ld)
+  end
+
+  def ask(path, libdirs: [], **kw)
+    return Portability.resolve_libs(path, loader: @ld,
+                                    abi: ABI.with(libdirs: libdirs), **kw)
+  end
+
+  # A program of this host's, whose libc is spelled as one nobody has.
+  def test_a_library_that_is_nowhere_is_said_to_be
+    Dir.mktmpdir do |d|
+      text = File.binread("/bin/true")
+      File.binwrite("#{d}/x", text.gsub("libc.so.6\0", "libQ.so.6\0"))
+      for hostile in [true, false] do
+        got = ask("#{d}/x", hostile: hostile)
+        assert got&.key?("libQ.so.6"), "not said: #{got.inspect}"
+        assert_nil got["libQ.so.6"]
+      end
+    end
+  end
+
+  # The directories a hostile environment names come first, unless the
+  # question is asked without one.
+  def test_the_hostile_directories_are_in_the_question
+    libc = ask("/bin/true", hostile: false).fetch("libc.so.6")
+    Dir.mktmpdir do |d|
+      FileUtils.cp(libc, "#{d}/libc.so.6")
+      from = ->(**kw) {
+        ask("/bin/true", libdirs: ["/nowhere", d], **kw)["libc.so.6"]
+      }
+      assert_equal "#{d}/libc.so.6", from.call
+      assert_equal libc, from.call(hostile: false)
+    end
+  end
+
+  def test_an_object_the_loader_refuses_has_nothing_to_check
+    assert_nil ask(__FILE__)
   end
 end
 

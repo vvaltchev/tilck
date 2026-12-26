@@ -49,6 +49,7 @@ module Mutation
                       strings_in],
     "executor.rb" => %w[build],
     "source_ref.rb" => %w[download],
+    "portability.rb" => %w[resolve_libs listed],
     "elfhack.rb" => %w[build_steps],
     "gtest.rb" => %w[build_steps],
     "package.rb" => %w[

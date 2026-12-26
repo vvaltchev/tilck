@@ -174,29 +174,43 @@ module Portability
   # where its libraries live — and a binary that passes this passes the
   # clean case too, since DT_RPATH outranks LD_LIBRARY_PATH.
   #
-  # Returns nil when the file cannot be inspected this way (a static
-  # binary, or a loader that refuses it), which the caller treats as
-  # "nothing to check" rather than as a pass. The hostile directories
-  # are the host's (HostABI#libdirs).
+  # Asked as ldd asks it, with LD_TRACE_LOADED_OBJECTS, which goes on
+  # past a library that is nowhere and says so. The loader's --list ends
+  # at the first of those with an error and no output, which is also what
+  # it answers about an object it refuses: a program of glibc's linked to
+  # a library of the host's alone, and audited with no hostile
+  # environment, passed for having nothing to check.
+  #
+  # Returns nil when the file cannot be inspected this way (an object
+  # the loader refuses), which the caller treats as "nothing to check"
+  # rather than as a pass. The hostile directories are the host's
+  # (HostABI#libdirs).
   def resolve_libs(path, loader:, abi:, hostile: true)
 
-    env = hostile ? "LD_LIBRARY_PATH=#{abi.libdirs.join(":")} " : ""
-    cmd = "#{env}#{loader.to_s.shellescape} --list #{path.to_s.shellescape}"
-    out = `#{cmd} 2>/dev/null`
-    return nil if out.strip.empty?
+    env = "LD_TRACE_LOADED_OBJECTS=1 "
+    env += "LD_LIBRARY_PATH=#{abi.libdirs.join(":")} " if hostile
+    cmd = "#{env}#{loader.to_s.shellescape} #{path.to_s.shellescape}"
+    return listed(`#{cmd} 2>/dev/null`)
+  end
+
+  # The loader's list, read: { soname => path, or nil for "not found" },
+  # and nil when it said nothing.
+  def listed(text)
+
+    return nil if text.strip.empty?
 
     resolved = {}
 
-    for line in out.lines
+    for line in text.lines
       if (m = line.match(/^\s*(\S+)\s+=>\s+(\S+)/))
         resolved[m[1]] = (m[2] == "not" ? nil : m[2])
       elsif (m = line.match(/^\s*(\S+)\s+\(0x[0-9a-f]+\)/))
         name = m[1]
-        next if name == VDSO
 
         # A bare entry with a load address and no "=>" is already an
         # absolute path — the loader listing itself. It resolved to
-        # where it is; only a "=> not found" is unresolved.
+        # where it is; only a "=> not found" is unresolved. Or it is
+        # the vDSO, which has no path.
         resolved[name] = name if name.start_with?("/")
       end
     end
