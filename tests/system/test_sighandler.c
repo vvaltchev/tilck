@@ -1171,8 +1171,47 @@ static void sigh_stack_loop(void)
 #endif
 }
 
-/* Runs a handler with the stack pointer `sp`: true if it runs, and returns */
-static bool sigh_stack_run(void *sp)
+/* What the process does with SIGSEGV, when it gets another signal */
+static void sigh_stack_segv_handled(void)
+{
+    sigh_install(SIGSEGV, &sigh_exit_handler);
+}
+
+static void sigh_stack_segv_ignored(void)
+{
+    signal(SIGSEGV, SIG_IGN);
+}
+
+static void sigh_stack_segv_blocked(void)
+{
+    sigh_set_mask(SIG_BIT(SIGSEGV));
+}
+
+static void sigh_stack_segv_blocked_handled(void)
+{
+    sigh_install(SIGSEGV, &sigh_exit_handler);
+    sigh_set_mask(SIG_BIT(SIGSEGV));
+}
+
+static const struct {
+
+    const char *name;
+    void (*setup)(void);
+
+} sigh_stack_segv[] = {
+
+    { "SIGSEGV: default",          NULL                             },
+    { "SIGSEGV: handled",          &sigh_stack_segv_handled         },
+    { "SIGSEGV: ignored",          &sigh_stack_segv_ignored         },
+    { "SIGSEGV: blocked",          &sigh_stack_segv_blocked         },
+    { "SIGSEGV: blocked, handled", &sigh_stack_segv_blocked_handled },
+};
+
+/*
+ * Runs a handler of `sig` with the stack pointer `sp`: true if it runs, and
+ * returns. Otherwise, the process must have been killed by SIGSEGV.
+ */
+static bool sigh_stack_run(int sig, void *sp, void (*setup)(void))
 {
     int pid, res;
 
@@ -1180,44 +1219,58 @@ static bool sigh_stack_run(void *sp)
     DEVSHELL_CMD_ASSERT(pid >= 0);
 
     if (!pid) {
-        sigh_syscall_on_stack(SYS_kill, getpid(), SIGUSR1, sp);
+
+        if (setup)
+            setup();
+
+        sigh_syscall_on_stack(SYS_kill, getpid(), sig, sp);
         _exit(sigh_count != 1);
     }
 
     res = sigh_wait_end(pid);
 
     if (res)
-        DEVSHELL_CMD_ASSERT(res == -SIGSEGV || res == -SIGKILL);
+        printf("The child ended with: %d, expected: %d\n", res, -SIGSEGV);
 
+    DEVSHELL_CMD_ASSERT(res == 0 || res == -SIGSEGV);
     return res == 0;
 }
 
-/*
- * Test what happens if there is no room on the stack for a signal handler: the
- * process is killed.
- */
-int cmd_sigh_stack(int argc, char **argv)
+/* The same, but the signal comes while the process is in user mode */
+static void sigh_stack_run_in_loop(void (*setup)(void))
 {
-    const size_t page_size = getpagesize();
-    int rc, pid, runs = 0;
-    bool res;
-    char *p;
-
-    sigh_install(SIGUSR1, &sigh_count_handler);
-    res = sigh_stack_run((void *)64);
-    DEVSHELL_CMD_ASSERT(!res);
+    int pid, res;
 
     pid = fork();
     DEVSHELL_CMD_ASSERT(pid >= 0);
 
-    if (!pid)
+    if (!pid) {
+
+        if (setup)
+            setup();
+
         sigh_stack_loop();
+    }
 
     usleep(50 * 1000);
     kill(pid, SIGUSR1);
-    rc = sigh_wait_end(pid);
-    printf("In user mode: %d\n", rc);
-    DEVSHELL_CMD_ASSERT(rc == -SIGSEGV || rc == -SIGKILL);
+    res = sigh_wait_end(pid);
+    printf("In user mode: %d, expected: %d\n", res, -SIGSEGV);
+    DEVSHELL_CMD_ASSERT(res == -SIGSEGV);
+}
+
+/*
+ * Test what happens if there is no room on the stack for a signal handler: the
+ * process is killed by SIGSEGV, no matter what it does with that signal.
+ */
+int cmd_sigh_stack(int argc, char **argv)
+{
+    const size_t page_size = getpagesize();
+    int rc, runs = 0;
+    bool res;
+    char *p;
+
+    sigh_install(SIGUSR1, &sigh_count_handler);
 
     /* The stack begins after a page that is not there */
     p = mmap(NULL,
@@ -1233,11 +1286,25 @@ int cmd_sigh_stack(int argc, char **argv)
     p += page_size;
     memset(p, 0, 2 * page_size);
 
+    for (int i = 0; i < ARRAY_SIZE(sigh_stack_segv); i++) {
+
+        printf("%s\n", sigh_stack_segv[i].name);
+        res = sigh_stack_run(SIGUSR1, (void *)64, sigh_stack_segv[i].setup);
+        DEVSHELL_CMD_ASSERT(!res);
+        res = sigh_stack_run(SIGUSR1, p + 32, sigh_stack_segv[i].setup);
+        DEVSHELL_CMD_ASSERT(!res);
+        sigh_stack_run_in_loop(sigh_stack_segv[i].setup);
+    }
+
+    printf("No room for the handler of SIGSEGV\n");
+    res = sigh_stack_run(SIGSEGV, (void *)64, &sigh_stack_segv_handled);
+    DEVSHELL_CMD_ASSERT(!res);
+
     for (int off = 0; off < 1024; off += 16)
-        runs += sigh_stack_run(p + off);
+        runs += sigh_stack_run(SIGUSR1, p + off, NULL);
 
     printf("The handler has run %d times\n", runs);
-    res = sigh_stack_run(p + 2 * page_size - 16);
+    res = sigh_stack_run(SIGUSR1, p + 2 * page_size - 16, NULL);
     DEVSHELL_CMD_ASSERT(res);
     return 0;
 }

@@ -314,6 +314,22 @@ int take_ignored_and_stop_signals(void *__ti)
     return SIGKILL;
 }
 
+/*
+ * The process cannot go on, and `signum` has to kill it: from now on, it's not
+ * blocked, nor ignored, nor handled. Return the signal to use: init ignores all
+ * the signals that it does not handle, but SIGKILL.
+ */
+static int make_signal_deadly(struct task *ti, int signum)
+{
+    if (ti->tid == 1)
+        return SIGKILL;
+
+    ti->pi->sa_handlers[signum - 1] = SIG_DFL;
+    __del_sig(ti->sa_mask, signum);
+    ASSERT(get_sig_action(ti, signum) == sig_action_terminate);
+    return signum;
+}
+
 static void
 kill_task_now_or_later(struct task *ti, void *regs, int signum)
 {
@@ -433,11 +449,14 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
         if (setup_sig_handler(regs, ti->sa_mask, (ulong)handler, sig) < 0) {
 
             /*
-             * We got a FAULT while trying to setup the user stack. No message
-             * for that: a user program can do it at will, and here we can be
-             * deep in a task switch, with little room on the kernel stack.
+             * We got a FAULT while trying to setup the user stack. As on Linux,
+             * SIGSEGV kills the process, even if it has a handler: there would
+             * be no room for that one either. No message for that: a user
+             * program can do it at will, and here we can be deep in a task
+             * switch, with little room on the kernel stack.
              */
-            kill_task_now_or_later(ti, regs, SIGKILL);
+            sig = make_signal_deadly(ti, SIGSEGV);
+            kill_task_now_or_later(ti, regs, sig);
             return true;
         }
 
@@ -571,19 +590,12 @@ static void do_send_signal(struct task *ti, int signum, int fl)
              * same instruction would fault again, forever. As on Linux, in this
              * case it kills the process, even if there is a handler.
              */
-            ti->pi->sa_handlers[signum - 1] = SIG_DFL;
-            __del_sig(ti->sa_mask, signum);
-
             if (ti->tid == 1) {
-
-                /* It ignores any signal by default, even this one: force it */
                 printk("Fault in init: %s[%d]\n",
                        get_signal_name(signum), signum);
-
-                signum = SIGKILL;
             }
 
-            add_pending_sig(ti, signum);
+            add_pending_sig(ti, make_signal_deadly(ti, signum));
             return;
         }
     }
