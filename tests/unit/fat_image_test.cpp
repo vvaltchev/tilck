@@ -1416,6 +1416,52 @@ TEST_F(fat_image, compaction_moves_directories)
     }
 }
 
+/* On FAT32, the root directory is in the clusters too, anywhere in them */
+TEST_F(fat_image, compaction_moves_the_root_directory)
+{
+    load_image(TEST_FATPART_FILE);
+    untruncate_image();
+
+    const u32 old_clu = hdr32()->BPB_RootClus;
+    const u32 clu1 = end_cluster() - 3;
+    const u32 clu2 = end_cluster() - 5;
+    const u32 per_cluster = fat_get_dir_entries_per_cluster(hdr());
+
+    /* Two clusters, not in order, and a file in the slots of the second one */
+    ASSERT_EQ(get_fat(old_clu), end_of_chain());
+    memcpy(cluster_data(clu1), cluster_data(old_clu), 512);
+    set_fat(clu1, clu2);
+    set_fat(clu2, end_of_chain());
+    set_fat(old_clu, 0);
+    hdr32()->BPB_RootClus = clu1;
+
+    for (struct fat_entry *e : slots_of(0)) {
+        if (!e->DIR_Name[0])
+            *e = deleted(short_slot("SOMETHING  "));
+    }
+
+    memset(cluster_data(clu2), 0, 512);
+    *slots_of(0)[per_cluster] = short_slot("LAST    TXT");
+
+    ASSERT_TRUE(find("/last.txt"));
+    ASSERT_EQ(read_file(F1_PATH), F1_CONTENT);
+
+    /* The bootloaders stop if the two are not the same, after the compaction */
+    ASSERT_TRUE(fat_compact_clusters(vol()));
+    EXPECT_EQ(fat_get_first_free_cluster_off(hdr()),
+              fat_calculate_used_bytes(hdr()));
+
+    EXPECT_LT(hdr32()->BPB_RootClus, clu2);
+    EXPECT_TRUE(find("/last.txt"));
+    EXPECT_EQ(read_file(F1_PATH), F1_CONTENT);
+    check_dot_entries();
+
+    /* What a program sees */
+    struct k_stat64 st;
+    ASSERT_TRUE(mount());
+    EXPECT_EQ(vfs_stat64("/testdir/../last.txt", &st, true), 0);
+}
+
 /* A volume can have more copies of the FAT, and each of them must be good */
 TEST_F(fat_image, compaction_with_two_fats)
 {

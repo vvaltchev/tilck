@@ -978,11 +978,12 @@ struct compact_ctx {
 };
 
 /*
- * Moves the clusters of an entry to free ones that come before them, if any.
- * Returns false if the image is damaged.
+ * Moves the clusters of a chain to free ones that come before them, if any.
+ * `first_clu` is its first cluster: the caller writes back the new value where
+ * that number is stored. Returns false if the image is damaged.
  */
 static bool
-fat_compact_chain(struct compact_ctx *ctx, struct fat_entry *e)
+fat_compact_chain(struct compact_ctx *ctx, u32 *first_clu)
 {
     const struct fat_volume *const v = ctx->walk_params.vol;
     struct fat_hdr *const hdr = v->hdr;
@@ -991,7 +992,7 @@ fat_compact_chain(struct compact_ctx *ctx, struct fat_entry *e)
     u32 prev_clu = 0;
     int rc;
 
-    if (!fat_chain_begin(v, &chain, fat_get_first_cluster(e)))
+    if (!fat_chain_begin(v, &chain, *first_clu))
         return false;
 
     do {
@@ -1026,7 +1027,7 @@ fat_compact_chain(struct compact_ctx *ctx, struct fat_entry *e)
             if (prev_clu)
                 fat_write_fat_entry(hdr, ft, 0, prev_clu, chain.clu);
             else
-                fat_set_first_cluster(e, chain.clu);
+                *first_clu = chain.clu;
         }
 
         prev_clu = chain.clu;
@@ -1045,6 +1046,7 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
                     void *arg)
 {
     struct compact_ctx *const ctx = arg;
+    u32 clu = fat_get_first_cluster(e);
 
     /*
      * It makes no sense to visit '.' and '..', but the directories that they
@@ -1061,13 +1063,15 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
         return 0;
     }
 
-    if (!e->directory && !fat_get_first_cluster(e))
+    if (!e->directory && !clu)
         return 0; /* An empty file has no clusters */
 
-    if (!fat_compact_chain(ctx, e)) {
+    if (!fat_compact_chain(ctx, &clu)) {
         ctx->damaged = true;
         return -1;
     }
+
+    fat_set_first_cluster(e, clu);
 
     if (e->directory) {
 
@@ -1080,7 +1084,7 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
 
         ctx->depth++;
         ctx->parent_clu = ctx->dir_clu;
-        ctx->dir_clu = fat_get_first_cluster(e);
+        ctx->dir_clu = clu;
 
         if (fat_walk(&ctx->walk_params, ctx->dir_clu) < 0)
             ctx->damaged = true;
@@ -1091,6 +1095,21 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
     }
 
     return ctx->damaged ? -1 : 0; /* stop all the walks, if damaged */
+}
+
+/* The root directory of a FAT32 is a chain too: only the header leads to it */
+static bool
+fat_compact_root_dir(struct compact_ctx *ctx)
+{
+    struct fat_hdr *const hdr = ctx->walk_params.vol->hdr;
+    struct fat32_header2 *const h32 = (struct fat32_header2 *)(hdr + 1);
+    u32 clu = h32->BPB_RootClus;
+
+    if (!fat_compact_chain(ctx, &clu))
+        return false;
+
+    h32->BPB_RootClus = clu;
+    return true;
 }
 
 /*
@@ -1119,6 +1138,9 @@ bool fat_compact_clusters(const struct fat_volume *v)
         .parent_clu = 0,
         .damaged = false,
     };
+
+    if (v->type == fat32_type && !fat_compact_root_dir(&cctx))
+        return false;
 
     if (fat_walk(&cctx.walk_params, 0) < 0 || cctx.damaged)
         return false;
