@@ -564,6 +564,9 @@ static bool wpid7_run_case(const char *steps, const char *reports, bool busy)
             pause();
     }
 
+    /* Our group can be orphaned: SIGTSTP would not stop the child there */
+    rc = setpgid(pid, pid);
+    DEVSHELL_CMD_ASSERT(rc == 0);
     usleep(10 * 1000); /* let the child start */
 
     for (const char *s = steps; *s; s++) {
