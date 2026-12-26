@@ -27,6 +27,10 @@ is answered: two gaps, both waiting for a decision. See "What was done".
   of `other/busybox.config` (and of u-boot's files) is not part of what an
   install was built from; and CMake asks about the architecture of the
   environment, not the one being configured.
+- **Where it stands, 2026-12-26:** all of the above is fixed, but the rule
+  of the host libraries, which the owner keeps. A second round fixed seven
+  more defects found on the way, the environment of a build among them.
+  What is open is in the last section.
 
 ## What decides that an install is stale
 
@@ -216,21 +220,78 @@ compared (2 or older; today's is 5), is stale too.
   the same env and had a rock solid way to expose new env variables to a
   build." So this is a defect against the intended contract, not a choice:
   a build starts from a fixed environment, and everything else comes in
-  through what a recipe and its dependencies declare. Being fixed.
+  through what a recipe and its dependencies declare. Fixed in
+  `fa8818245`: see below.
 
-## Also found, open
+## Found after the review, and fixed
 
-- **`-a` and `-b` are accepted and ignored by `--check-for-updates` and
-  `--rebuild`** (tried), so `-a ALL` covers nothing more. The check looks
-  at every install, at any coordinates, of the packages that the
-  architecture of the call supports: from i386 the four busyboxes are
-  judged and u-boot never is.
-- Under clang, `$HOST_CXX` is the C driver: the real path of `clang++` is
-  `clang-23` (by reading). A link to ccache would resolve to ccache.
-- A patch for one architecture makes the installs of every architecture
-  stale (by reading; tcc has such patches).
-- The build of freedoom is not in its digest (by reading).
-- Every run creates the target directories, the read-only modes and the
-  dry runs too (by reading).
-- A change of a patch, a recipe or a config does not make `make` run CMake
-  again; only the version files and the pins do (by reading).
+- **`-a` and `-b` were accepted and ignored by `--check-for-updates`,
+  `--rebuild` and `--upgrade`.** Fixed in `4730a3c18`. The three look at the
+  installs of the target: the arch and board of the call, with `-a` and `-b`
+  in their place; `-b ALL` is every board of the arch, `-a ALL` every arch at
+  every board. An install is of a target when its package builds for it and,
+  for a target package, when it is at the coordinates that an install made now
+  would take. So an i386 configure does not stop for a busybox of riscv64, and
+  `--rebuild` no longer takes away an install made by another version of the
+  cross compiler.
+- **Under clang, `$HOST_CXX` was the C driver.** Fixed in `a1a721765`: a
+  command keeps its name, and only its directory is made canonical. `clang-23
+  hello.cpp` does not link; `clang++` does (tried in the sandbox). Older
+  records are read as before: what they said was the file behind the command.
+- **A patch for one architecture made the installs of every architecture
+  stale.** Fixed in `f424e2ced`: a record names the patches applied to that
+  install (format 7). In a record of format 6 or older, the lines about the
+  patches of another architecture are passed over. No record is rewritten.
+- **The build of freedoom was not in its digest.** Fixed in `b0cdd92c2`: it
+  has a recipe as every other package. The installs made before are current:
+  the empty recipe they recorded stands for the steps that ran then
+  (`former_recipes`). A real install in a test tree is the same file, byte by
+  byte, as the ones in use.
+- **Every run created directories in the toolchain.** Fixed in `9912e33bf`: a
+  question and a dry run create nothing, and a law of the test suite compares
+  the whole tree around every question.
+- **A change of a recipe, a patch or a config did not make `make` run CMake
+  again.** Fixed in `dcd4eda12`: CMake asks the package manager which files
+  its answer depends on (`--list-inputs`, 0.2 s) and makes them its configure
+  dependencies. Tried in a real build directory: nothing changed, no
+  configure; a recipe touched, one.
+- **The variables of the shell reached a build.** Fixed in `fa8818245`:
+  `BaseEnv` (`scripts/pkgmgr/base_env.rb`) is the list of what a build starts
+  from, each variable with its reason: `LANG` and `LC_ALL` (`C.UTF-8`), `TERM`
+  (`dumb`), `GIT_CEILING_DIRECTORIES`, and from the shell `PATH`, `HOME`,
+  `TMPDIR`, `DEVELOPER_DIR`. Cargo also gets its own directories and the
+  proxy; `-C` also gets the terminal. A lint rule refuses a read of the
+  environment outside its owners. Tried with real builds of twelve small
+  packages in a test tree, from a bare shell and from one with about 25
+  hostile variables: the same records, and no program of a build saw one of
+  the variables.
+
+## Still open
+
+- **The fixed environment was not tried with the big builds**: the host GCC,
+  glibc, QEMU, the GTK stack, and anything built with cargo or meson. That
+  part is by reading. A variable that one of them needs and no longer gets
+  fails the build, loudly.
+- **`C.UTF-8` on macOS is not verified**: where the locale does not exist,
+  programs should fall back to `C`, some with a warning. To try on a Mac and
+  on FreeBSD.
+- **What the stack's toolchain adds to a build is not in the digest**: what a
+  dependency publishes through `with_stack_toolchain` (ninja's variables), and
+  the variables of `with_cc`. What a recipe names of a dependency is. Open,
+  for the owner.
+- The bootstrap's own build of Ruby, in bash, still runs in the shell's
+  environment (by reading).
+- `-C busybox` fails on this host, before these changes too: its ncurses probe
+  no longer compiles, and only `host_mconf` has the patch (tried). `-C`
+  ignores `-a` (tried), and for the second board of riscv64 it seems to act on
+  the install of the first (by reading).
+- After a version bump, `--upgrade` leaves the old install and the check keeps
+  answering 2 until it is uninstalled (tried).
+- A package of more than one architecture, like gnuefi, is in no shape of the
+  exhaustive lane: planner and model disagree on its marks and on its rebuild
+  (tried).
+- `--autoremove` and `--clean` accept `-a` and `-b` and ignore them;
+  `--contrib -d` runs the bash `install_packages` in a dry run; a malformed
+  record ends in a NoMethodError; `scripts/dev/claude/restamp` calls a method
+  that no longer exists; the example of a new package in the reference passes
+  `url:` where `source:` is taken (all by reading).
