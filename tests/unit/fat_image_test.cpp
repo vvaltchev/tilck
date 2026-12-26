@@ -913,6 +913,59 @@ TEST_F(fat_image, long_names_in_utf8)
     }
 }
 
+/* A short name is padded with spaces, and in the code page 437 */
+TEST_F(fat_image, short_names)
+{
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    static const struct { const char *on_disk, *expected; } cases[] = {
+
+        { "FILE    TXT", "FILE.TXT" },
+        { "FILE       ", "FILE" },
+        { "LONGNAMEEXT", "LONGNAME.EXT" },
+
+        /* The spaces at the end are not part of the name, the others are */
+        { "A B C   T X", "A B C.T X" },
+
+        /* The first byte cannot be 0xe5, a free slot: it's 0x05 instead */
+        { "\x05" "BC     TXT", "\u03c3BC.TXT" },
+
+        /* The characters from 0x80 on, in UTF-8 */
+        { "\x90T\x90     TXT", "\u00c9T\u00c9.TXT" },
+        { "\x80\xff      \x9e  ", "\u00c7\u00a0.\u20a7" },
+        { "\xb0\xb0\xb0\xb0\xb0\xb0\xb0\xb0\xb0\xb0\xb0",
+          "\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591."
+          "\u2591\u2591\u2591" },
+    };
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    for (const auto &c : cases) {
+
+        struct k_stat64 st;
+        const string path = string("/bigfile/") + c.expected;
+
+        EXPECT_EQ(list_slots({ short_slot(c.on_disk) }),
+                  vector<string>({ c.expected }));
+        EXPECT_EQ(vfs_stat64(path.c_str(), &st, true), 0) << path;
+    }
+
+    /* The two flags for the lower case, and the lookup without case: ASCII */
+    struct fat_entry e = short_slot("AB\x90     TXT");
+    struct k_stat64 st;
+
+    e.DIR_NTRes = FAT_ENTRY_NTRES_BASE_LOW_CASE | FAT_ENTRY_NTRES_EXT_LOW_CASE;
+    EXPECT_EQ(list_slots({ e }), vector<string>({ "ab\u00c9.txt" }));
+    EXPECT_EQ(vfs_stat64("/bigfile/aB\u00c9.tXt", &st, true), 0);
+    EXPECT_EQ(vfs_stat64("/bigfile/ab\u00e9.txt", &st, true), -ENOENT);
+
+    /* The checksum in a long name is of the short one as it is on disk */
+    EXPECT_EQ(list_slots(long_name_slots("\x05" "BC~1   TXT", u"\u03c3bc.txt")),
+              vector<string>({ "\u03c3bc.txt" }));
+}
+
 /* The bootloaders move the clusters of the ramdisk, to leave no free ones */
 TEST_F(fat_image, compaction)
 {

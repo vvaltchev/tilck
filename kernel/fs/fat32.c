@@ -249,7 +249,7 @@ fat_getdents_cb(struct fat_hdr *hdr,
                 const char *long_name,
                 void *arg)
 {
-    char short_name[16];
+    char short_name[FAT_SHORT_NAME_BUF_SIZE];
     struct vfs_dent64 dent;
     const char *entname;
     struct fat_getdents_ctx *ctx = arg;

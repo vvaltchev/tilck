@@ -671,39 +671,83 @@ fat_get_rootdir(struct fat_hdr *hdr, enum fat_type ft, u32 *cluster /* out */)
     return (struct fat_entry *)((u8 *)hdr + (hdr->BPB_BytsPerSec * sector));
 }
 
+/*
+ * The characters from 0x80 on, in the DOS code page 437: a FAT volume does not
+ * say which code page its short names are in, and this is the usual default.
+ */
+static const u16 code_page_437[128] =
+{
+    0x00C7, 0x00FC, 0x00E9, 0x00E2, 0x00E4, 0x00E0, 0x00E5, 0x00E7,
+    0x00EA, 0x00EB, 0x00E8, 0x00EF, 0x00EE, 0x00EC, 0x00C4, 0x00C5,
+    0x00C9, 0x00E6, 0x00C6, 0x00F4, 0x00F6, 0x00F2, 0x00FB, 0x00F9,
+    0x00FF, 0x00D6, 0x00DC, 0x00A2, 0x00A3, 0x00A5, 0x20A7, 0x0192,
+    0x00E1, 0x00ED, 0x00F3, 0x00FA, 0x00F1, 0x00D1, 0x00AA, 0x00BA,
+    0x00BF, 0x2310, 0x00AC, 0x00BD, 0x00BC, 0x00A1, 0x00AB, 0x00BB,
+    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556,
+    0x2555, 0x2563, 0x2551, 0x2557, 0x255D, 0x255C, 0x255B, 0x2510,
+    0x2514, 0x2534, 0x252C, 0x251C, 0x2500, 0x253C, 0x255E, 0x255F,
+    0x255A, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256C, 0x2567,
+    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256B,
+    0x256A, 0x2518, 0x250C, 0x2588, 0x2584, 0x258C, 0x2590, 0x2580,
+    0x03B1, 0x00DF, 0x0393, 0x03C0, 0x03A3, 0x03C3, 0x00B5, 0x03C4,
+    0x03A6, 0x0398, 0x03A9, 0x03B4, 0x221E, 0x03C6, 0x03B5, 0x2229,
+    0x2261, 0x00B1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00F7, 0x2248,
+    0x00B0, 0x2219, 0x00B7, 0x221A, 0x207F, 0x00B2, 0x25A0, 0x00A0,
+};
+
+/*
+ * Copies a part of a short name, the base or the extension, converting it to
+ * UTF-8, without the spaces at its end. Returns how many bytes it has written.
+ */
+static u32
+fat_copy_short_name_part(char *dest, const char *part, int len, bool low_case)
+{
+    u32 written = 0;
+
+    while (len > 0 && part[len - 1] == ' ')
+        len--;
+
+    for (int i = 0; i < len; i++) {
+
+        u32 c = (u8)part[i];
+        u32 char_len;
+
+        if (c >= 0x80)
+            c = code_page_437[c - 0x80];
+        else if (low_case)
+            c = (u32)tolower((int)c);
+
+        char_len = utf8_char_len(c);
+        utf8_write_char(dest + written, c, char_len);
+        written += char_len;
+    }
+
+    return written;
+}
+
+/* `destbuf` must have space for FAT_SHORT_NAME_BUF_SIZE bytes */
 void fat_get_short_name(struct fat_entry *entry, char *destbuf)
 {
-    u32 i = 0;
-    u32 d = 0;
+    const bool base_low = entry->DIR_NTRes & FAT_ENTRY_NTRES_BASE_LOW_CASE;
+    const bool ext_low = entry->DIR_NTRes & FAT_ENTRY_NTRES_EXT_LOW_CASE;
+    char name[sizeof(entry->DIR_Name)];
+    u32 len, ext_len;
 
-    for (i = 0; i < 8 && entry->DIR_Name[i] != ' '; i++) {
+    memcpy(name, entry->DIR_Name, sizeof(name));
 
-        char c = entry->DIR_Name[i];
+    /* A name cannot begin with 0xE5, which means a free slot: see the spec */
+    if (name[0] == 0x05)
+        name[0] = (char)0xE5;
 
-        destbuf[d++] =
-            (entry->DIR_NTRes & FAT_ENTRY_NTRES_BASE_LOW_CASE)
-                ? (char)tolower(c)
-                : c;
+    len = fat_copy_short_name_part(destbuf, name, 8, base_low);
+    ext_len = fat_copy_short_name_part(destbuf + len + 1, name + 8, 3, ext_low);
+
+    if (ext_len) {
+        destbuf[len] = '.';
+        len += 1 + ext_len;
     }
 
-    i = 8; // beginning of the extension part.
-
-    if (entry->DIR_Name[i] != ' ') {
-
-        destbuf[d++] = '.';
-
-        for (; i < 11 && entry->DIR_Name[i] != ' '; i++) {
-
-            char c = entry->DIR_Name[i];
-
-            destbuf[d++] =
-                (entry->DIR_NTRes & FAT_ENTRY_NTRES_EXT_LOW_CASE)
-                    ? (char)tolower(c)
-                    : c;
-        }
-    }
-
-    destbuf[d] = 0;
+    destbuf[len] = 0;
 }
 
 static bool fat_fetch_next_component(struct fat_search_ctx *ctx)
@@ -998,7 +1042,7 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
     struct compact_ctx *const ctx = arg;
 
     {
-        char name[16];
+        char name[FAT_SHORT_NAME_BUF_SIZE];
         fat_get_short_name(e, name);
 
         if (is_dot_or_dotdot(name, (int)strlen(name)))

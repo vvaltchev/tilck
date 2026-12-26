@@ -95,7 +95,7 @@ dump_dir_entry(struct fat_hdr *hdr,
                const char *long_name,
                void *arg)
 {
-    char shortname[16];
+    char shortname[FAT_SHORT_NAME_BUF_SIZE];
     char indentbuf[4*16] = {0};
     struct debug_fat_walk_ctx *ctx = arg;
 

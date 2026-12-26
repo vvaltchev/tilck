@@ -136,6 +136,9 @@ fat_get_rootdir(struct fat_hdr *hdr,
                 enum fat_type ft,
                 u32 *cluster /*out*/);
 
+/* 11 characters, each of up to 3 bytes in UTF-8, the dot and the final \0 */
+#define FAT_SHORT_NAME_BUF_SIZE        (11 * 3 + 2)
+
 void fat_get_short_name(struct fat_entry *entry, char *destbuf);
 
 u32 fat_get_sector_for_cluster(struct fat_hdr *hdr, u32 N);
@@ -366,7 +369,7 @@ struct fat_search_ctx {
     // Internal fields
     char pc[256];              // path component
     size_t pcl;                // path component's length
-    char shortname[16];        // short name of the current entry
+    char shortname[FAT_SHORT_NAME_BUF_SIZE];  // the one of the current entry
     struct fat_walk_long_name_ctx walk_ctx; // walk context: contains long names
 };
 
