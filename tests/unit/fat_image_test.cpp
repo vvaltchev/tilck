@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,7 @@ class fat_image : public vfs_test_base {
 protected:
 
     vector<char> image;
+    map<string, u64> inodes;
     struct fat_volume volume;
     struct mnt_fs *fs = nullptr;
 
@@ -149,7 +151,8 @@ protected:
 
     /*
      * Lists a directory of the mounted volume with calls of getdents64(), until
-     * one returns 0 (the end) or an error, which is returned.
+     * one returns 0 (the end) or an error, which is returned. The numbers of
+     * the inodes go in `inodes`, by name.
      */
     int list_dir(const char *path, vector<string> &names) {
 
@@ -157,6 +160,7 @@ protected:
         int rc;
 
         names.clear();
+        inodes.clear();
 
         if ((rc = vfs_open(path, &h, O_RDONLY, 0)))
             return rc;
@@ -173,6 +177,7 @@ protected:
             for (int off = 0; off < rc; ) {
                 auto *de = (struct linux_dirent64 *)(dents_buf + off);
                 names.push_back(de->d_name);
+                inodes[de->d_name] = de->d_ino;
                 off += de->d_reclen;
             }
         }
@@ -958,6 +963,73 @@ TEST_F(fat_image, big_root_directory_of_a_fat16)
     ASSERT_EQ(list_dir("/", names), 0);
     EXPECT_EQ(names.size(), 153u + added);
     EXPECT_EQ(vfs_stat64("/nonexistent", &st, true), -ENOENT);
+}
+
+/*
+ * The first slot of the root directory is the label of the volume, but only if
+ * the volume has one: here, a file takes its place.
+ */
+TEST_F(fat_image, volume_without_a_label)
+{
+    vector<string> names;
+    struct k_stat64 root, st;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        SCOPED_TRACE(file);
+        load_image(file);
+
+        u32 unused;
+        struct fat_entry *slot =
+            fat_get_rootdir(hdr(), fat_get_type(hdr()), &unused);
+
+        ASSERT_TRUE(slot->volume_id);
+        *slot = short_slot("FIRST   TXT");
+        slot->DIR_FileSize = strlen(F1_CONTENT);
+        fat_set_first_cluster(slot, fat_get_first_cluster(find(F1_PATH)));
+        ASSERT_TRUE(mount());
+
+        ASSERT_EQ(vfs_stat64("/", &root, true), 0);
+        EXPECT_TRUE(S_ISDIR(root.st_mode));
+        EXPECT_EQ(root.st_size, 0);
+
+        ASSERT_EQ(vfs_stat64("/first.txt", &st, true), 0);
+        EXPECT_TRUE(S_ISREG(st.st_mode));
+        EXPECT_EQ(st.st_size, (offt)strlen(F1_CONTENT));
+        EXPECT_NE(st.st_ino, root.st_ino);
+
+        ASSERT_EQ(list_dir("/", names), 0);
+        EXPECT_EQ(names[0], "FIRST.TXT");
+        EXPECT_EQ(list_dir("/first.txt", names), -ENOTDIR);
+    }
+}
+
+/* The number of an inode is one, in a listing and from stat() */
+TEST_F(fat_image, inode_numbers)
+{
+    vector<string> names;
+    struct k_stat64 st;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        SCOPED_TRACE(file);
+        load_image(file);
+        ASSERT_TRUE(mount());
+        ASSERT_EQ(list_dir(MANYFILES_PATH, names), 0);
+
+        for (size_t i = 2; i < names.size(); i++) {
+            const string path = MANYFILES_PATH "/" + names[i];
+            ASSERT_EQ(vfs_stat64(path.c_str(), &st, true), 0);
+            EXPECT_EQ(st.st_ino, inodes[names[i]]) << path;
+            EXPECT_NE(st.st_ino, 0u);
+        }
+    }
 }
 
 /* A path that goes on after a file */

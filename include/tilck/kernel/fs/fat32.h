@@ -17,16 +17,13 @@ struct fat_fs_device_data {
     bool mmap_support;
 
     /*
-     * A pointer to root directory's entries. Notice that this isn't a random
-     * choice: the first entry in the root directory the is "Volume ID" entry,
-     * which has some of the traits of regular dir entries, but it doesn't have
-     * the cluster information (we cannot pass it to fat_get_first_cluster()),
-     * so it still requires to be treated in a special way. That's the main
-     * reason for calling this member `root_dir_entries` and not `root_entry`
-     * as in the past: because it does not complain a 100% with the idea of a
-     * regular fat_entry.
+     * An entry for the root directory, made by the mount: any other directory
+     * has one in its parent, but the root has none in the volume. As a file is
+     * identified by the address of its entry, this makes the root different
+     * from all the files. In particular, from the one in the first slot of the
+     * root directory, when the volume does not have a label there.
      */
-    struct fat_entry *root_dir_entries;
+    struct fat_entry root_entry;
 };
 
 struct fatfs_handle {
