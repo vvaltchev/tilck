@@ -129,7 +129,7 @@ is_waiting_on_multiple_children(struct task *ti, int *tid)
         return false;
 
     *tid = (int)wait_obj_get_data(wobj);
-    return *tid < 0;
+    return *tid <= 0; /* see waitpid_should_skip_child() */
 }
 
 static bool

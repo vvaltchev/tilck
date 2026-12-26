@@ -703,6 +703,7 @@ struct wpid8_report {
     int wstatus;
 };
 
+static bool wpid8_no_handler;          /* SIGCHLD has the default action */
 static const struct wpid8_case *wpid8_curr;
 static enum wpid8_target wpid8_curr_target;
 
@@ -758,7 +759,9 @@ static void wpid8_waiter(int pids_fd, int report_fd)
         DEVSHELL_CMD_ASSERT(rc == pids[0]);
     }
 
-    sigh_install(SIGCHLD, &wpid8_handler);
+    if (!wpid8_no_handler)
+        sigh_install(SIGCHLD, &wpid8_handler);
+
     sigh_install(SIGUSR1, &wpid8_handler);
 
     if (wpid8_curr->event == wpid8_x_dead_already) {
@@ -908,6 +911,16 @@ int cmd_wpid8(int argc, char **argv)
             wpid8_curr_target = j;
             failed += !wpid8_run_case();
         }
+    }
+
+    /* Without a handler, nothing but the child itself ends the wait */
+    printf("x dies, SIGCHLD has no handler\n");
+    wpid8_no_handler = true;
+    wpid8_curr = &wpid8_cases[0];
+
+    for (int j = 0; j < wpid8_targets_count; j++) {
+        wpid8_curr_target = j;
+        failed += !wpid8_run_case();
     }
 
     printf("failed: %d\n", failed);
