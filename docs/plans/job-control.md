@@ -437,7 +437,10 @@ Prepared on 2026-12-25, nothing rebuilt yet:
 - **`tty_respawn`, an interactive test, will have to change:** it relies on
   the shell being left in the background and exiting; with job control the
   shell takes the terminal back.
-- **How a typed test skips:** it types `type fg` and reads the answer.
+- **How a typed test skips:** the build reads `CONFIG_ASH_JOB_CONTROL` from
+  the configuration of the installed BusyBox, and a test says what it needs
+  (`REQUIRES = ["job_control"]`): the runners skip it without booting a VM
+  (`fc9417b08`). At first each test typed `type fg`.
 
 What `ash` 1.36.1 asks of the kernel is a table of the reference file. In
 short: it opens `/dev/tty`, waits until it is in the foreground, makes its
@@ -464,7 +467,7 @@ Done on 2026-12-25, with the BusyBox of the toolchain rebuilt with
   `wait`), `jc_keys` (Ctrl+C and Ctrl+\), `jc_bgtty` (readers and writers
   in the background, `stty tostop`), `jc_errors`, `jc_nested` (a shell in
   the shell), `jc_progs` (programs that handle or ignore the stop), `jc_vi`,
-  `jc_vim`, `tty_shell_exit` (a shell that exits with jobs), and
+  `jc_vim`, `jc_shell_exit` (a shell that exits with jobs), and
   `tty_respawn`, made right for both kinds of shell.
 - **They skip when the shell has no job control,** which is the case of CI
   until its containers are rebuilt.
@@ -487,11 +490,12 @@ What they found:
   reads one byte; the first read moved the whole line into the buffer of the
   file handle, where `poll()` did not look. Any program that uses `poll()`
   and small reads on a terminal had it. Fixed: `784fb1580`, with the next
-  one. Test `tty_sh_read`.
-- **One fragile test, not fixed:** `tracing` wants on one screen of 30 rows
-  all the system calls that the shell makes for a command, and with this
-  shell it has no row to spare. It failed when the test of `read` ran right
-  before it; that one is named so that it runs after.
+  one. Test `sh_read`.
+- **One fragile test, fixed after that:** `tracing` wanted on one screen of
+  30 rows all the system calls that the shell makes for a command, and it
+  failed when the test of `read` ran right before it. Now it asks the tracer
+  for one system call at a time and finds the shell by its pid
+  (`336bb83e7`); the tests run in any order.
 
 ## Tests
 
