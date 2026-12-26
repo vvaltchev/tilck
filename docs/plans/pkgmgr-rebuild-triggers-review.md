@@ -4,7 +4,9 @@ Asked by the owner on 2026-12-25, after the check flagged 18 host installs
 (six GCC versions among them) only when clang was the host compiler: "make
 sure that we're rebuilding packages only when it's needed".
 
-**Status:** review done; nothing changed in the package manager yet.
+**Status:** review done. Decided by the owner on 2026-12-25: the rule on the
+host libraries (R2) is not a bug and stays as it is; R1, M1 and M2 are to
+be fixed, and M3 answered. Nothing changed in the package manager yet.
 
 ## The short version
 
@@ -61,6 +63,14 @@ compared (2 or older; today's is 5), is stale too.
   has not configured here for that reason, also right after the rebuild of
   2026-12-20. On a distribution where the path has a version, an upgrade of
   the system compiler does the same to every machine.
+- **The host compiler is in the path only for the tier that says so.**
+  Building one host tool with two host compilers is supported: a package
+  of the `:compiler` tier (gtest, for the C++ ABI) installs under
+  `<distro>/<host-cc>`, here `omarchy/gcc-16.2.1`, and clang would get a
+  directory of its own. The host GCC, its four prerequisites and elfhack
+  declare the `:distro` tier, which says that the compiler does not matter:
+  one install under `omarchy/any`, whoever built it. Their recipes then
+  contradict their own tier by hashing the compiler's path.
 - **Why it is a bug and not a choice:** these installs live at coordinates
   that do not name the host compiler (`linux-x86_64/<distro>/any`). The
   design already says so twice: a recipe names a file of the tree as
@@ -100,12 +110,12 @@ compared (2 or older; today's is 5), is stale too.
   against an older glibc runs on a newer one, and a library that keeps its
   name keeps its interface. It is needed only if "installed" has to mean
   "built against exactly these files", which is what the rule says today.
-- **Options:**
+- **Decided: A.** The options were:
   - A. Keep the rule. Every system update that touches glibc costs six
     GCC builds.
   - B. Stale only when the install can no longer run: a name it loads is
     not served any more. The content and the file behind the name may
-    change. (Recommended.)
+    change.
   - C. As B, and a flag for who wants the strict reading:
     `--rebuild --against-host`.
 
