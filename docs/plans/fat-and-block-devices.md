@@ -132,17 +132,29 @@ Checked on the final commit: the suites on i386 (debug and two release
 builds) and riscv64, in both boot modes; the interactive tests; the boot
 time of a release build, 0.108 s before and after.
 
-Left open by this work:
+Left open by this work, and fixed in a second round (`fa2131346` to
+`eeb4363b0`):
+
+- **The legacy bootloader had a limit of 64 KB that nothing checked.** The
+  build now fails when a stage does not fit. **It has 656 bytes left** in a
+  debug build (64880 of 65536). Measured ways out: stripping its symbol
+  table gives 10.9 KB (not booted); a limit of 72 KB boots.
+- The bootloader loaded the kernel file over the boot partition on a
+  machine with very little memory (`07127763a`).
+- The compaction moves the root directory of a FAT32 volume; only a `..`
+  can lead to the root; an entry with a bad short name is not shown;
+  `getdents()` reports the errors about its buffer; the copy of the header
+  of a FAT32 follows the header; the FAT in use is the one that the header
+  says; the root lists `.` and `..`.
+
+Still open:
 
 - **A lookup in a damaged directory gives ENOENT, not EIO:** the function
   of a filesystem that looks a name up cannot return an error to the VFS.
-- **A failed mount of the initrd is still a panic** in `main.c`.
-- **The legacy bootloader is close to its limit of 64 KB:** 60588 bytes in
-  a debug build, and nothing in the build checks it.
-- The compaction does not move the clusters of the root directory of a
-  FAT32 volume; an entry with a first cluster of 0 is taken for the root;
-  the root lists no `.` and `..`; a `/` or a control character in a short
-  name is not filtered; `getdents()` loses the error of its callback.
+- **A failed mount of the initrd is still a panic** in `main.c`; the line
+  before it says why.
+- The summary sector of FAT32 is not written (its count stays right; the
+  other field is a hint). The root of devfs lists no `.` and `..`.
 
 ## The limits that are design, not defects
 

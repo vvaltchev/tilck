@@ -6,8 +6,8 @@ owner's request, after a round on defects left several of its edges open
 
 **Status:** the five parts are done, BusyBox is rebuilt with job control in
 `ash` (locally: the config file is not committed), and job control typed in
-the shell is tested end to end: see "End to end". One defect that those
-tests found is open (`read x`). Left: that, and the rows of the review.
+the shell is tested end to end: see "End to end". The two defects that
+those tests found are fixed. Left: the rows of the review.
 Linux was measured for all the parts: the tables are in
 `job-control-linux-reference.md`. The measurements changed the plan in
 several places, and found that part 2 had to begin with how the kernel knows
@@ -483,12 +483,15 @@ What they found:
   whether it was in the foreground. Fixed: `f9b0ef091`; a
   signal that came during the stop is taken first. Tests `jc_killed_write`
   and `jc_killed_stty`.
-- **`read x` typed in the shell never ends.** `ash` calls `poll()` and then
-  reads one byte; the first read moves the whole line into the buffer of the
-  file handle, where `poll()` does not look. Any program that uses `poll()`
-  and small reads on a terminal has it. Open; its test is
-  `tests/interactive/failing/sh_read.py`, which the runner runs only by
-  name.
+- **`read x` typed in the shell never ended.** `ash` calls `poll()` and then
+  reads one byte; the first read moved the whole line into the buffer of the
+  file handle, where `poll()` did not look. Any program that uses `poll()`
+  and small reads on a terminal had it. Fixed: `784fb1580`, with the next
+  one. Test `tty_sh_read`.
+- **One fragile test, not fixed:** `tracing` wants on one screen of 30 rows
+  all the system calls that the shell makes for a command, and with this
+  shell it has no row to spare. It failed when the test of `read` ran right
+  before it; that one is named so that it runs after.
 
 ## Tests
 
@@ -675,16 +678,22 @@ by a run, unless it says "by reading". To become rows of
   a bad pointer was a kernel panic, on i386 too. Fixed: `0d91f2710`. Met
   there and fixed: `poll()` of 2^29 files on i386 made the kernel write
   zeroes over its own memory (`b38705f5c`).
-- **`pselect6()`** fails with ENOSYS on i386 for what musl passes, and
-  fails when its last argument is NULL. Open.
-- **A NULL pointer with a length of zero is refused:** `poll(NULL, 0, ms)`
-  and `sigpending()` with a size of 0 fail with EFAULT; both work on Linux.
-  Open.
+- **`ppoll()` and `pselect6()` were less than partial:** on i386 the ones
+  of musl always failed with ENOSYS, and no signal mask was supported.
+  Fixed: `7b0a7c6aa` (both formats of the time, its range, the time left,
+  the mask by the mechanism of `sigsuspend()`), after `8ad773187`: `poll()`
+  and `select()` with no files and no timeout returned at once instead of
+  waiting for a signal.
+- **A NULL pointer with a length of zero was refused:** `poll(NULL, 0, ms)`
+  and `sigpending()` with a size of 0 failed with EFAULT. Fixed:
+  `16e66581f`; a copy of no bytes never fails.
+- **`readv()` and `writev()` with 2^29 segments** read about 23 KB past a
+  buffer of the kernel on i386. Fixed: `39cf05e32`.
 - **`sigaction()` for `SIGKILL` and `SIGSTOP` fails also when it only
   reads** the old action (Linux: 0), and it never returns `SA_RESTART`,
   `SA_NODEFER` or `SA_RESETHAND`. Open.
-- **Note 14 of `docs/syscalls.md` is behind step 2.1:** EPERM from
-  `sigsuspend()` in a handler, the order of the signals. Open.
+- **Note 14 of `docs/syscalls.md` was behind step 2.1.** Rewritten:
+  `cc36720b1`.
 - **The self-test `fairness` panicked once** in about 20 runs of the suite:
   the timer interrupt nested 32 times. Explained: on x86 a nested tick
   enabled the interrupts before it noticed that it was nested, so ticks
@@ -708,9 +717,21 @@ by a run, unless it says "by reading". To become rows of
   `0dc3c568d`.
 - **`sigaction()` could not read the action of `SIGKILL` and `SIGSTOP`.**
   Fixed: `dfeafad77`.
-- **Ctrl+C, Ctrl+\ and Ctrl+Z do not discard the rest of a line that was
-  read in part** (by reading; measured on Linux for Ctrl+C): the rest is in
-  the buffer of the file handle, not in the terminal's. Open.
+- **Ctrl+C, Ctrl+\ and Ctrl+Z did not discard the rest of a line that was
+  read in part:** the rest was in a buffer of the file handle, not in the
+  terminal's. Measured on Linux with a pseudo terminal: unread input belongs
+  to the terminal; a second handle, a `dup()` or a child gets the rest of a
+  line; `poll()` sees every byte that a read would return. Fixed:
+  `784fb1580`. The handles have no buffer any more (4 KB less each), and a
+  read takes its bytes from the terminal in one section with the preemption
+  disabled, 1 KB at most, on the kernel stack. Two hangs of the kernel went
+  away with it: a reader that spun for ever after a backspace typed past a
+  finished line, or after a line longer than 1024 characters.
+- **Open, from that work:** on a serial console a line longer than 1024
+  characters blocks the thread that takes the input, and Ctrl+C no longer
+  works (older than the fix); the serial terminal always adds `\r`,
+  whatever the output flags say; in raw mode a read returns only VMIN bytes
+  when more are waiting.
 - **The timer of a wait that something else ended stayed armed,** and it
   ended the next wait of the task. Any program could use it: `nanosleep()`
   ended by a signal, then `vfork()`. A debug build panicked; on a release
@@ -791,12 +812,18 @@ by a run, unless it says "by reading". To become rows of
   From user mode the process gets the signal that Linux sends, from one
   table; from kernel mode it is still a panic. Tested with `bound` and
   `into` only.
-- **A program that unmasks an SSE or x87 exception loses that setting**
-  when the kernel uses the FPU in between (seen only when the framebuffer
-  console is in use): the exception then does not come. Not looked into.
-  Open.
-- **The sixth argument of a system call made with `sysenter` is wrong**
-  (i386): `mmap2()` with an offset fails with EINVAL. Open.
+- **The FPU registers of a program were not kept.** Three causes, on i386
+  and riscv64: a task asleep in a system call was not saved at a switch;
+  the child of `fork()` was never saved; a new program found the registers,
+  the rounding and the unmasked exceptions of the one before, so it could
+  read them, or get a `SIGFPE` that it never asked for. Fixed: `5a198e35a`
+  and `e6bc46ee8`. The cost: about 500 cycles more per task switch, for the
+  tasks that use the FPU only (measured; the others pay nothing). Saving
+  only when another task needs the FPU would cost less and needs a new
+  invariant: not done, the owner's call.
+- **The sixth argument of a system call made with `sysenter` was wrong**
+  (i386). Fixed: `271618df7`; it is read from the user stack, only for the
+  calls that have six.
 - **No room on the stack for the frame of a handler:** the process was
   killed by `SIGKILL`; on Linux by `SIGSEGV`. Fixed: `bb21426ab`.
 - **The frame of a handler does not hold the FPU registers** (by reading): a
