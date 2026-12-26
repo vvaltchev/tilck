@@ -94,6 +94,12 @@ static ALWAYS_INLINE void *regs_get_ip(regs_t *r)
     return TO_PTR(r->eip);
 }
 
+/* Was the CPU in user mode when these registers were saved? */
+static ALWAYS_INLINE bool regs_in_usermode(regs_t *r)
+{
+    return (r->cs & 3) == 3;
+}
+
 static ALWAYS_INLINE void regs_set_ip(regs_t *r, ulong value)
 {
     r->eip = value;

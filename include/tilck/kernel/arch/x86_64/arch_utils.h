@@ -87,6 +87,12 @@ static ALWAYS_INLINE void *regs_get_ip(regs_t *r)
     return TO_PTR(r->rip);
 }
 
+/* STUB: x86_64 exception handling is not implemented yet */
+static ALWAYS_INLINE bool regs_in_usermode(regs_t *r)
+{
+    return false;
+}
+
 static ALWAYS_INLINE void regs_set_ip(regs_t *r, ulong value)
 {
     r->rip = value;

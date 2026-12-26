@@ -7,8 +7,27 @@
 #include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/process.h>
+#include <tilck/kernel/signal.h>
 
 soft_int_handler_t fault_handlers[32];
+
+/*
+ * The signal for a CPU exception raised in user mode that has no handler of its
+ * own in `fault_handlers`, as Linux sends it (measured). A 0 means SIGSEGV: the
+ * default, for the exceptions that a program is not expected to raise. The ones
+ * with a handler are not here: the handler is where their signal is. The same
+ * exception raised in kernel mode is a kernel bug and panics instead, whatever
+ * this says: see handle_fault().
+ */
+static const int x86_fault_user_signals[32] =
+{
+    [FAULT_INTO_DEC_OVERFLOW]  = SIGSEGV,
+    [FAULT_OUT_OF_BOUNDS]      = SIGSEGV,
+    [FAULT_SEG_NOT_PRESENT]    = SIGBUS,
+    [FAULT_STACK_FAULT]        = SIGBUS,
+    [FAULT_ALIGN_FAULT]        = SIGBUS,
+    [FAULT_SIMD_FAULT]         = SIGFPE,
+};
 
 const char *x86_exception_names[32] =
 {
@@ -119,6 +138,18 @@ void handle_fault(regs_t *r)
     if (LIKELY(fault_handlers[int_num] != NULL)) {
 
         fault_handlers[int_num](r);
+
+    } else if (regs_in_usermode(r)) {
+
+        /*
+         * The fault comes from user mode and nobody handled it: end the
+         * process with the signal that Linux sends, SIGSEGV by default.
+         */
+        const int sig = x86_fault_user_signals[int_num]
+                            ? x86_fault_user_signals[int_num]
+                            : SIGSEGV;
+
+        send_signal(get_curr_tid(), sig, SIG_FL_PROCESS | SIG_FL_FAULT);
 
     } else {
 

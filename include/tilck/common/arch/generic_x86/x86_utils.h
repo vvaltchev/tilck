@@ -64,6 +64,7 @@
 #define FAULT_COPROC_FAULT         16
 #define FAULT_ALIGN_FAULT          17
 #define FAULT_MACHINE_CHECK        18
+#define FAULT_SIMD_FAULT           19
 
 #define SYSCALL_SOFT_INTERRUPT   0x80
 

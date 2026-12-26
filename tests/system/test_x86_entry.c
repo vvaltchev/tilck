@@ -408,6 +408,47 @@ int cmd_x86_trap(int argc, char **argv)
     return 0;
 }
 
+/*
+ * Exceptions that a program raises and that no fault handler of the kernel
+ * claims. Each of them used to stop the kernel; now the process gets a signal,
+ * the one that Linux sends (measured). The ones the kernel already handled
+ * (division by zero, invalid opcode, general protection) have their own tests:
+ * sigfpe, sigill, sigsegv*.
+ *
+ * The SSE and the x87 exceptions (both SIGFPE) are not here: to raise one, a
+ * program unmasks it and then divides by zero, and that unmasked state does not
+ * survive the kernel using the FPU in between (the framebuffer console does),
+ * so the test would be flaky. The signal for them is in the fault table all the
+ * same, measured on Linux.
+ */
+
+/* Out of bounds (#BR, 5): the index is below the lower bound */
+static void x86_fault_bound(void)
+{
+    volatile int bounds[2] = { 10, 20 };
+    int idx = 0;
+
+    asmVolatile("bound %1, %0" : : "m" (bounds), "r" (idx) : "cc");
+}
+
+/* Overflow (#OF, 4): `into` after an add that sets the overflow flag */
+static void x86_fault_into(void)
+{
+    asmVolatile("movl $0x7fffffff, %%eax\n\t"
+                "addl $1, %%eax\n\t"
+                "into\n\t"
+                : /* no output */
+                : /* no input */
+                : "eax", "cc");
+}
+
+int cmd_x86_faults(int argc, char **argv)
+{
+    sigh_run("Out of bounds (bound)", &x86_fault_bound, -SIGSEGV);
+    sigh_run("Overflow (into)", &x86_fault_into, -SIGSEGV);
+    return 0;
+}
+
 #else
 
 int cmd_sysenter_sig(int argc, char **argv)
@@ -423,6 +464,12 @@ int cmd_x86_flags(int argc, char **argv)
 }
 
 int cmd_x86_trap(int argc, char **argv)
+{
+    printf("Not on x86 (32 bit): skip\n");
+    return 0;
+}
+
+int cmd_x86_faults(int argc, char **argv)
 {
     printf("Not on x86 (32 bit): skip\n");
     return 0;
