@@ -514,6 +514,9 @@ const char *fat_check_header(struct fat_hdr *hdr, size_t size)
             if (hdr->BPB_FATSz16 || hdr->BPB_RootEntCnt)
                 return "too many clusters for a FAT16";
 
+            if (fat_get_active_fat(hdr) >= hdr->BPB_NumFATs)
+                return "the active FAT is not there";
+
             return NULL;
 
         default:
@@ -541,6 +544,7 @@ fat_open_volume(struct fat_volume *v, struct fat_hdr *hdr, size_t size)
     *v = (struct fat_volume) {
         .hdr = hdr,
         .type = fat_get_type(hdr),
+        .fat = fat_get_active_fat(hdr),
         .end_cluster = MIN(fat_get_end_cluster(hdr),
                            data_size / fat_get_cluster_size(hdr) + 2),
     };
@@ -639,7 +643,7 @@ fat_chain_begin(const struct fat_volume *v, struct fat_chain *c, u32 first_clu)
  */
 int fat_chain_next(const struct fat_volume *v, struct fat_chain *c)
 {
-    const u32 val = fat_read_fat_entry(v->hdr, v->type, 0, c->clu);
+    const u32 val = fat_read_fat_entry(v->hdr, v->type, v->fat, c->clu);
 
     if (fat_is_end_of_clusterchain(v->type, val))
         return 0;
@@ -1037,6 +1041,7 @@ fat_compact_chain(struct compact_ctx *ctx, u32 *first_clu)
     const struct fat_volume *const v = ctx->walk_params.vol;
     struct fat_hdr *const hdr = v->hdr;
     const enum fat_type ft = v->type;
+    const u32 fat = v->fat;
     struct fat_chain chain;
     u32 prev_clu = 0;
     int rc;
@@ -1058,7 +1063,7 @@ fat_compact_chain(struct compact_ctx *ctx, u32 *first_clu)
         ctx->clusters_left--;
 
         /* Move forward `ctx->ffc`, if necessary */
-        while (ctx->ffc < clu && fat_read_fat_entry(hdr, ft, 0, ctx->ffc))
+        while (ctx->ffc < clu && fat_read_fat_entry(hdr, ft, fat, ctx->ffc))
             ctx->ffc++;
 
         if (ctx->ffc < clu) {
@@ -1069,12 +1074,12 @@ fat_compact_chain(struct compact_ctx *ctx, u32 *first_clu)
                    fat_get_pointer_to_cluster_data(hdr, clu),
                    fat_get_cluster_size(hdr));
 
-            fat_write_fat_entry(hdr, ft, 0, chain.clu,
-                                fat_read_fat_entry(hdr, ft, 0, clu));
-            fat_write_fat_entry(hdr, ft, 0, clu, 0);
+            fat_write_fat_entry(hdr, ft, fat, chain.clu,
+                                fat_read_fat_entry(hdr, ft, fat, clu));
+            fat_write_fat_entry(hdr, ft, fat, clu, 0);
 
             if (prev_clu)
-                fat_write_fat_entry(hdr, ft, 0, prev_clu, chain.clu);
+                fat_write_fat_entry(hdr, ft, fat, prev_clu, chain.clu);
             else
                 *first_clu = chain.clu;
         }
@@ -1211,10 +1216,14 @@ bool fat_compact_clusters(const struct fat_volume *v)
     if (fat_walk(&cctx.walk_params, 0) < 0 || cctx.damaged)
         return false;
 
-    /* Only the first FAT has changed: the others, if any, are copies of it */
-    for (u32 i = 1; i < v->hdr->BPB_NumFATs; i++) {
+    /* Only the active FAT has changed: make the others, if any, copies of it */
+    for (u32 i = 0; i < v->hdr->BPB_NumFATs; i++) {
+
+        if (i == v->fat)
+            continue;
+
         memcpy(fat_get_entry_ptr(v->hdr, v->type, i, 0),
-               fat_get_entry_ptr(v->hdr, v->type, 0, 0),
+               fat_get_entry_ptr(v->hdr, v->type, v->fat, 0),
                fat_get_FATSz(v->hdr) * v->hdr->BPB_BytsPerSec);
     }
 
@@ -1226,10 +1235,11 @@ fat_get_first_free_cluster_off(struct fat_hdr *hdr)
 {
     const u32 end = fat_get_end_cluster(hdr);
     const enum fat_type ft = fat_get_type(hdr);
+    const u32 fat = fat_get_active_fat(hdr);
     u32 clu, ff_sector;
 
     for (clu = 2; clu < end; clu++) {
-        if (!fat_read_fat_entry(hdr, ft, 0, clu))
+        if (!fat_read_fat_entry(hdr, ft, fat, clu))
             break;
     }
 
@@ -1241,11 +1251,12 @@ u32
 fat_calculate_used_bytes(struct fat_hdr *hdr)
 {
     const enum fat_type ft = fat_get_type(hdr);
+    const u32 fat = fat_get_active_fat(hdr);
     u32 val, clu, ff_sector;
 
     for (clu = fat_get_end_cluster(hdr); clu > 2; clu--) {
 
-        val = fat_read_fat_entry(hdr, ft, 0, clu-1);
+        val = fat_read_fat_entry(hdr, ft, fat, clu-1);
 
         if (val && !fat_is_bad_cluster(ft, val))
             break;

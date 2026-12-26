@@ -93,6 +93,29 @@ protected:
         image.resize(end + PAGE_SIZE);
     }
 
+    /* Adds a FAT after the only one that there is: the rest moves forward */
+    void add_second_fat() {
+
+        const vector<char> fat = fat_content(0);
+        const size_t end = hdr()->BPB_RsvdSecCnt * 512 + fat.size();
+
+        image.insert(image.begin() + end, fat.begin(), fat.end());
+        hdr()->BPB_NumFATs = 2;
+
+        if (hdr()->BPB_TotSec16)
+            hdr()->BPB_TotSec16 += fat_get_FATSz(hdr());
+        else
+            hdr()->BPB_TotSec32 += fat_get_FATSz(hdr());
+    }
+
+    vector<char> fat_content(int n) {
+
+        const size_t size = fat_get_FATSz(hdr()) * 512;
+        const char *const fat = &image[hdr()->BPB_RsvdSecCnt * 512 + n * size];
+
+        return vector<char>(fat, fat + size);
+    }
+
     const struct fat_volume *vol() {
         EXPECT_STREQ(fat_open_volume(&volume, hdr(), image.size()), nullptr);
         return &volume;
@@ -453,6 +476,8 @@ TEST_F(fat_image, bad_header_is_refused)
               h->BPB_TotSec16 = 0;
               h->BPB_TotSec32 = fat_get_first_data_sector(h) + 65524;
           } },
+        { "the active FAT is not there",
+          [](hdr_t *h, hdr32_t *h2) { h2->BPB_ExtFlags = 0x81; } },
         { "the size of the FATs is over 32 bits",
           [](hdr_t *h, hdr32_t *h2) {
               h->BPB_NumFATs = 2;
@@ -1598,22 +1623,11 @@ TEST_F(fat_image, compaction_with_two_fats)
 
         SCOPED_TRACE(file);
         load_image(file);
-
-        const size_t fat_size = fat_get_FATSz(hdr()) * 512;
-        const size_t fat1 = hdr()->BPB_RsvdSecCnt * 512;
-        const size_t fat2 = fat1 + fat_size;
-        const vector<char> fat(&image[fat1], &image[fat2]);
-
-        /* Add the second one after the first: the rest moves forward */
-        image.insert(image.begin() + fat2, fat.begin(), fat.end());
-        hdr()->BPB_NumFATs = 2;
-
-        if (hdr()->BPB_TotSec16)
-            hdr()->BPB_TotSec16 += fat_get_FATSz(hdr());
-        else
-            hdr()->BPB_TotSec32 += fat_get_FATSz(hdr());
-
+        add_second_fat();
         ASSERT_EQ(read_file(F1_PATH), F1_CONTENT);
+
+        const vector<char> fat = fat_content(0);
+        ASSERT_TRUE(fat_content(1) == fat);
 
         /* Make a hole, in both of them */
         const u32 hole = fat_get_first_cluster(find(F1_PATH));
@@ -1626,11 +1640,67 @@ TEST_F(fat_image, compaction_with_two_fats)
         EXPECT_EQ(fat_get_first_free_cluster_off(hdr()),
                   fat_calculate_used_bytes(hdr()));
 
-        const vector<char> new_fat1(&image[fat1], &image[fat2]);
-        const vector<char> new_fat2(&image[fat2], &image[fat2 + fat_size]);
-        EXPECT_TRUE(new_fat1 != fat);
-        EXPECT_TRUE(new_fat2 == new_fat1);
+        EXPECT_TRUE(fat_content(0) != fat);
+        EXPECT_TRUE(fat_content(1) == fat_content(0));
     }
+}
+
+/*
+ * The header of a FAT32 can say that only one of the FATs is up to date: here,
+ * it's the second one, and there is just garbage in the first.
+ */
+TEST_F(fat_image, only_one_fat_is_active)
+{
+    vector<string> names;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    load_image(TEST_FATPART_FILE);
+    add_second_fat();
+
+    const u32 used = fat_calculate_used_bytes(hdr());
+    const u32 first_free = fat_get_first_free_cluster_off(hdr());
+    char *const fat1 = &image[hdr()->BPB_RsvdSecCnt * 512];
+
+    memset(fat1, 0xff, fat_content(0).size());
+    hdr32()->BPB_ExtFlags = 0x81;
+
+    EXPECT_EQ(fat_calculate_used_bytes(hdr()), used);
+    EXPECT_EQ(fat_get_first_free_cluster_off(hdr()), first_free);
+
+    /* A directory and a file with many clusters */
+    ASSERT_TRUE(mount());
+    EXPECT_EQ(list_dir(MANYFILES_PATH, names), 0);
+    EXPECT_EQ(names.size(), 22u);
+
+    struct fat_entry *big = find("/bigfile");
+    vector<char> before(big->DIR_FileSize), after(big->DIR_FileSize);
+    EXPECT_EQ(fat_read_whole_file(vol(), big, &before[0], before.size()),
+              before.size());
+
+    /* The compaction uses the active one. At the end, both of them are good */
+    const u32 hole = fat_get_first_cluster(find(F1_PATH));
+    fat_write_fat_entry(hdr(), fat32_type, 1, hole, 0);
+    fat_set_first_cluster(find(F1_PATH), 0);
+
+    ASSERT_TRUE(fat_compact_clusters(vol()));
+    EXPECT_EQ(fat_get_first_free_cluster_off(hdr()),
+              fat_calculate_used_bytes(hdr()));
+    EXPECT_LT(fat_calculate_used_bytes(hdr()), used);
+    EXPECT_TRUE(fat_content(0) == fat_content(1));
+
+    big = find("/bigfile");
+    EXPECT_EQ(fat_read_whole_file(vol(), big, &after[0], after.size()),
+              after.size());
+    EXPECT_TRUE(before == after);
+
+    /* Without the flag 0x80, the number of the FAT means nothing */
+    memset(fat1 + fat_content(0).size(), 0xff, fat_content(0).size());
+    hdr32()->BPB_ExtFlags = 0x01;
+    ASSERT_TRUE(mount());
+    EXPECT_EQ(list_dir(MANYFILES_PATH, names), 0);
+    EXPECT_EQ(names.size(), 22u);
 }
 
 /*

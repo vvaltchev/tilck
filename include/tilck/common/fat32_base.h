@@ -61,6 +61,10 @@ struct fat32_header2 {
 
 } PACKED;
 
+/* BPB_ExtFlags: is only one FAT up to date, and which one */
+#define FAT32_ONE_ACTIVE_FAT           0x80
+#define FAT32_ACTIVE_FAT_MASK          0x0F
+
 /*
  * Special flags in DIR_NTRes telling us if the base part or the extention of
  * a short name is entirely in lower case.
@@ -184,6 +188,20 @@ static inline u32 fat_get_FATSz(struct fat_hdr *hdr)
     return h2->BPB_FATSz32;
 }
 
+/*
+ * The number of the FAT to use, from 0. The FATs are all the same, unless the
+ * header of a FAT32 says that just one of them is kept up to date.
+ */
+static inline u32 fat_get_active_fat(struct fat_hdr *hdr)
+{
+    struct fat32_header2 *const h2 = (struct fat32_header2 *)(hdr + 1);
+
+    if (hdr->BPB_FATSz16 || !(h2->BPB_ExtFlags & FAT32_ONE_ACTIVE_FAT))
+        return 0;
+
+    return h2->BPB_ExtFlags & FAT32_ACTIVE_FAT_MASK;
+}
+
 static inline u32 fat_get_TotSec(struct fat_hdr *hdr)
 {
     return hdr->BPB_TotSec16 != 0 ? hdr->BPB_TotSec16 : hdr->BPB_TotSec32;
@@ -257,6 +275,7 @@ struct fat_volume {
 
     struct fat_hdr *hdr;
     enum fat_type type;
+    u32 fat;                   /* the FAT to use: see fat_get_active_fat() */
     u32 end_cluster;
 };
 
