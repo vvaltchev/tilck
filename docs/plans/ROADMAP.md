@@ -74,8 +74,15 @@ Decisions that every area below is designed under.
   on a real device, mounting, file locks. From `README.md`: a few
   filesystems in the kernel (FAT32, maybe ext2), not every kind of block
   device, FUSE to be considered. A network filesystem may be supported.
+- Direction, added on 2026-12-25: FAT16/32 with create and write, tested on
+  Linux through a tool of our own; block devices in memory that are
+  created, partitioned, formatted and mounted from Tilck, before any real
+  disk; and filesystems that reach their blocks through an interface that
+  works with no page cache at all, for a device or for a whole build.
 - Details: `storage-stack-review.html` (findings, proposals P1 to P12, the
   open defects, the order of the phases, the open questions).
+  `fat-and-block-devices.md` is the study of the FAT code and the first
+  shape of that interface.
   `io-cursor-plan.md` is P1's plan and the log of that work;
   `session-handoff.md` says where it stands.
 
@@ -102,9 +109,16 @@ Decisions that every area below is designed under.
 - What it means for a design: it has to fit aarch64 and x86_64 first. An
   optimization may be done on x86 only and left as a TODO for riscv64 (the
   fork() that shares the page tables is the first case).
-- Direction beyond that: possibly CPUs without an MMU (`README.md`). A
-  milestone named there: networking and storage on one specific board, such
-  as a Raspberry Pi 3 or 4, after the port to ARM64.
+- Direction beyond that: CPUs without an MMU (`README.md`; restated by the
+  owner on 2026-12-25). Tilck is to scale from the Cortex-R kind, with a
+  few MB of RAM and no virtual memory, up to the Cortex-A kind with a few
+  GB. The CPUs with an MMU are the first class for now; the others come
+  later. What it means for a design today: virtual memory is not to be an
+  assumption that can never be removed. Without it there is no memory
+  mapping of files, and a filesystem works with its block equal to the
+  device's block, always with direct I/O.
+- A milestone named in `README.md`: networking and storage on one specific
+  board, such as a Raspberry Pi 3 or 4, after the port to ARM64.
 - Details: no plan file yet.
 
 ### Booting
