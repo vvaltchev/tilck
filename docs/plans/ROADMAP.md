@@ -171,6 +171,8 @@ Decisions that every area below is designed under.
   `pkgmgr-functional-core.md`, `pkgmgr-correctness-proof.md`,
   `pkgmgr-rebuild-triggers-review.md` (when a rebuild is asked for with no
   need, and when one is needed and not asked for),
+  `pkgmgr-build-env-macos-handoff.md` (how the fixed environment of a
+  build is validated on a Mac),
   `pkgmgr-ci-in-five-minutes.md`, `library-abi-stability-report.md` with
   `research/`, `gnuefi-arch-asymmetry.md`.
 
