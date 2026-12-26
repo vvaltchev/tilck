@@ -1906,6 +1906,11 @@ class Package
     return true
   end
 
+  # Build `ver` and move it into place: true once it is there, false when
+  # it failed, nil when it was there already. Called by the executor
+  # (Executor.build), which holds the build, has set aside what is where
+  # the install goes, and takes the install back out if it is refused: in
+  # place is not yet installed.
   def install_impl(ver)
 
     if !host_supported?
@@ -1930,33 +1935,24 @@ class Package
             "#{name}: no source declared and no custom install_impl"
     end
 
-    return holding_the_build(ver) { install_held(ver) }
+    return install_held(ver)
   end
 
   #
   # THE BUILD OF ONE VERSION IS ONE PROCESS'S AT A TIME: its staging
-  # directory, from the fetch through the extraction, the build and
-  # the move into place, is held for the whole of it (Lock), and a
-  # second package manager asked for the same build waits. What it
-  # finds once it holds the lock is what the first one left: the
-  # install in place, and nothing to do -- nil, as for a package that
-  # was installed all along, since to this process it was. Named by
-  # the staging directory, which two packages may share (ncurses and
-  # host_ncurses build the same sources), so the lock is theirs
-  # together, as the directory is.
+  # directory, from the fetch through the extraction, the build, the
+  # move into place and the checks of what is there, is held for the
+  # whole of it (Lock), and a second package manager asked for the same
+  # build waits. What it finds once it holds the lock is what the first
+  # one left: the install in place and accepted, or none. The block is
+  # told whether it waited. Named by the staging directory, which two
+  # packages may share (ncurses and host_ncurses build the same
+  # sources), so the lock is theirs together, as the directory is.
   #
-  def holding_the_build(ver)
+  def holding_the_build(ver, &block)
     lock = "build-#{pkg_dirname}-#{ver_dirname(ver)}"
-    Lock.held(Cache.locks_dir, lock,
-              what: "the build of #{name}:#{ver}") do |waited|
-      final = final_install_root / pkg_dirname / ver_dirname(ver)
-      if waited && final.exist? && check_install_dir(final, ver)
-        info "Installed by another package manager while waiting: skip"
-        pkgmgr.installs_changed!
-        return nil
-      end
-      return yield
-    end
+    return Lock.held(Cache.locks_dir, lock,
+                     what: "the build of #{name}:#{ver}", &block)
   end
 
   def install_held(ver)
@@ -2066,49 +2062,24 @@ class Package
     # Guard against Ruby's FileUtils.mv falling back to POSIX "mv src
     # existing_dir/" semantics, which silently nests staging INSIDE
     # final_ver_dir (→ final_ver_dir/<ver>/...) instead of replacing
-    # it. We only reach this point if `installed?` returned false,
-    # so if final_ver_dir is present it's either:
-    #
-    #   - broken (failed check_install_dir — e.g. user ran
-    #     `make distclean` inside the install tree, or a partial
-    #     uninstall left dangling files). Self-heal: remove it and
-    #     proceed. A WARNING is emitted so the user knows the prior
-    #     install was clobbered.
-    #
-    #   - not broken — an inconsistent state that should not normally
-    #     happen (installed? should have caught it). Refuse rather
-    #     than silently overwrite a valid install. The user can clear
-    #     the ambiguity with `-f` (which pre-uninstalls through the
-    #     main CLI flow) or `-u <pkg>`.
+    # it. What the build writes over, a broken install included, has
+    # been set aside by the executor; so what is here is an install
+    # that looks complete and was not detected as one, which should
+    # not happen (installed? should have caught it). Refuse rather
+    # than silently overwrite a valid install. The user can clear the
+    # ambiguity with `-f` (which pre-uninstalls through the main CLI
+    # flow) or `-u <pkg>`.
     if final_ver_dir.exist?
-      if check_install_dir(final_ver_dir, ver)
-        error "#{name}: final install dir #{final_ver_dir} already " \
-              "exists and looks complete, but the package was not " \
-              "detected as installed. Refusing to overwrite. " \
-              "Use `-u #{name}` to remove it, or `-s #{name} -f` " \
-              "to force-reinstall."
-        return false
-      else
-        warning "#{name}: final install dir #{final_ver_dir} exists " \
-                "but is broken (expected files missing). Removing " \
-                "it before installing the fresh build."
-        FileUtils.rm_rf(final_ver_dir)
-      end
+      error "#{name}: final install dir #{final_ver_dir} already " \
+            "exists and looks complete, but the package was not " \
+            "detected as installed. Refusing to overwrite. " \
+            "Use `-u #{name}` to remove it, or `-s #{name} -f` " \
+            "to force-reinstall."
+      return false
     end
 
     FileUtils.mv(staging.to_s, final_ver_dir.to_s)
     pkgmgr.installs_changed!
-
-    # Everything the build produced is in place, and now it can be
-    # asked whether it works. If it does not, take it back out: a
-    # failed install installs nothing, and this one has only just
-    # stopped being a failed build.
-    if !verify_postconditions(final_ver_dir, ver)
-      error "#{name}: the install does not pass its own checks; removed"
-      FileUtils.rm_rf(final_ver_dir)
-      pkgmgr.installs_changed!
-      return false
-    end
 
     # Clean up the empty staging/pkg_dirname/ directory
     staging_pkg = TC_STAGING / pkg_dirname

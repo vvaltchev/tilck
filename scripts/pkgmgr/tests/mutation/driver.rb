@@ -47,7 +47,8 @@ module Mutation
     "early_logic.rb" => %w[canonical_cmd binary_of host_cc_commands],
     "recipe.rb" => %w[canon spelled digest reads writes repository_files
                       strings_in],
-    "executor.rb" => %w[build],
+    "executor.rb" => %w[build replace undoing bound per_install put_in_place
+                        accept remove take_out keep put_back drop],
     "source_ref.rb" => %w[download],
     "portability.rb" => %w[resolve_libs listed],
     "elfhack.rb" => %w[build_steps],

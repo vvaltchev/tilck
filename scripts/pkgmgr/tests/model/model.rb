@@ -27,6 +27,10 @@
 # ALL_ARCHS (the harness sets every gcc_ver). Nothing that decides
 # anything.
 #
+# No build fails here: that one does is nothing a command line or a world
+# can say. What a run leaves then is what the actions before the failed one
+# leave, and it is asked of the tree (tests/test_executor.rb).
+#
 # Validated two ways before it is trusted (tests/test_model.rb): every
 # historical bug is a case with the hand-written correct answer, and
 # select() is total -- it never names an installation the world does

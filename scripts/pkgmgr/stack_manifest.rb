@@ -50,10 +50,13 @@ class StackManifest
   FILE = "stack.conf"
   FORMAT = 2
 
+  # Where the manifest of the stack at `coords` is.
+  def self.path(coords) = coords.root / FILE
+
   # The manifest at `coords`, or nil where there is none, or one of a
   # format this reader does not know.
   def self.read(coords)
-    kv = Record.read(coords.root / FILE)
+    kv = Record.read(path(coords))
     return nil if Record.format_of(kv) != FORMAT
 
     comp = Record.one(kv, "compiler").to_s.split
@@ -67,7 +70,7 @@ class StackManifest
   end
 
   def self.write(coords, manifest)
-    Record.write(coords.root / FILE, manifest.pairs)
+    Record.write(path(coords), manifest.pairs)
   end
 
   def pairs

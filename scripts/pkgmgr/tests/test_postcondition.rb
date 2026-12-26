@@ -68,7 +68,8 @@ class TestPostconditions < Minitest::Test
         pkgmgr.refresh
 
         assert_empty p.get_install_list.map { |i| i.path.to_s }
-        assert_match(/does not pass its own checks; removed/, out)
+        assert_match(/does not pass its own checks/, out)
+        assert_match(/host_dud 1.0.0: built, and refused/, out)
       end
     end
   end

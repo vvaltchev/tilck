@@ -33,6 +33,8 @@
 #                                         File.realpath(x) -> x
 #   O14 a block outside of what it is to  BaseEnv.enter { x } ->
 #       run in                              proc { x }.call
+#   O15 what is at a path left there,     take_out(p) -> nil;
+#       with something else to go there     undo.keep(p) -> nil
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -72,6 +74,9 @@ module Mutation
   # The calls that run a block in the environment of a build, or of the
   # shell again (BaseEnv).
   ENVIRONMENTS = %i[enter leave].freeze
+
+  # The calls that make a path free: what is there goes, or goes aside.
+  FREES = %i[take_out keep rm_rf].freeze
 
   # What a token stands for on this machine: said in a recipe, another
   # recipe to the next shell.
@@ -260,6 +265,12 @@ module Mutation
       if ENVIRONMENTS.include?(name) && blocked
         block = tree.src[unit.children[0].range.end...unit.range.end]
         add(out, file, tree, unit.range, "O14", "proc#{block}.call")
+      end
+
+      # O15: what is there, left there. An install that was refused once
+      # stayed, and the old one was put back inside of it.
+      if FREES.include?(name) && !args.empty?
+        add(out, file, tree, unit.range, "O15", "nil")
       end
 
     when :if_mod, :unless_mod

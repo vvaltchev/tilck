@@ -60,13 +60,13 @@ class TestParallelPackageManagers < Minitest::Test
   # inherit it, and TCROOT_PARENT alone yields to it -- the first run
   # of this test inside the suite installed its fakes into the real
   # tree. The worker refuses a tree outside `parent` as well.
-  def worker(parent, name, file, pin, delay)
+  def worker(parent, name, file, pin, delay, marker = nil)
     log = File.join(parent, "#{name}-#{rand(1 << 30)}.log")
     env = { "TCROOT_PARENT" => parent,
             "TCROOT" => File.join(parent, TC.basename.to_s),
             "ARCH" => "i386" }
     pid = Process.spawn(env, RbConfig.ruby, WORKER, name, @server.url,
-                        file, pin.to_s, delay.to_s,
+                        file, pin.to_s, delay.to_s, *marker,
                         out: log, err: [:child, :out])
     return [pid, log]
   end
@@ -141,6 +141,33 @@ class TestParallelPackageManagers < Minitest::Test
       assert_equal ["partial"], left
       assert_empty Dir.children(tc / "cache" / "partial")
       assert_empty Dir.glob("#{tc}/staging/*/")
+    end
+  end
+
+  # An install that is in place and can still be refused is not one for
+  # the others either: who waits for the build waits for the checks, and
+  # then builds it, since the first one was refused.
+  def test_an_install_that_is_refused_was_never_there_for_the_others
+    pin = serve("same-1.0.tar.gz", tarball("same"))
+    @server.start
+
+    Dir.mktmpdir("pkgmgr-parallel-") do |parent|
+      FileUtils.mkdir_p(Pathname(parent) / TC.basename / "cache")
+      jobs = (1..2).map {
+        worker(parent, "host_same", "same-1.0.tar.gz", pin, 1.0,
+               File.join(parent, "refused"))
+      }
+      results = jobs.map { |pid, log|
+        Process.wait(pid)
+        [$?.exitstatus, pid, File.read(log)]
+      }.sort_by(&:first)
+      all = results.map(&:last).join("\n----\n")
+
+      assert_equal [0, 1], results.map(&:first), all
+      assert_match(/built, and refused/, results[1].last)
+      assert_match(/Installed package host_same/, results[0].last, all)
+      by = Dir.glob("#{parent}/*/*/any/any/pkgs/same/1.0/built-by")
+      assert_equal ["#{results[0][1]}\n"], by.map { |f| File.read(f) }
     end
   end
 

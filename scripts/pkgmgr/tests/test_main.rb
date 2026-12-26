@@ -1509,8 +1509,49 @@ class TestMainRebuildKeepsTheOldTreeOnFailure < Minitest::Test
         assert_equal before.path, after.path
         assert_equal :changed, bound(pkg).build_inputs_state_of(after),
                      "the old install came back as something else"
-        refute (TC_STAGING / "replaced" / "once").exist?,
+        refute (TC_STAGING / "replaced").exist?,
                "the tree set aside was left under staging"
+      end
+    end
+  end
+
+  # ...nor of one that builds, and is refused when it is in place already.
+  # test_executor.rb has all that can refuse one; this is what the user is
+  # told, and that the run ends there.
+  def test_a_build_refused_in_place_is_no_install_and_no_rebuild
+    why = "a build that is refused is outside the model, which has no " \
+          "failing builds"
+    with_fake_tc do
+      with_stubbed_externals do
+        pkg = FakePackage.new("dud")
+        later = FakePackage.new("later", dep_list: [Dep("dud", false)])
+        [pkg, later].each { |p| pkgmgr.register(p) }
+        good = false
+        pkg.define_singleton_method(:verify_postconditions) { |_d, _v| good }
+
+        rc, out = run_cli("-s", "later", laws: false, because: why)
+        assert_equal 1, rc
+        assert_match(/dud 1.0.0: built, and refused/, out)
+        assert_match(/Could not install: dud/, out)
+        refute_match(/Installed package/, out)
+        assert_empty pkgmgr.world.installs
+
+        good = true
+        assert_equal 0, run_cli("-s", "dud").first
+        dir = pkgmgr.world.of("dud").first.path
+        File.write(dir / "old", "")
+        pkg.define_singleton_method(:build_flags) { |v = nil| ["--changed"] }
+        assert_equal 2, run_cli("--check-for-updates").first
+
+        good = false
+        rc, out = run_cli("--rebuild", laws: false, because: why)
+        assert_equal 1, rc
+        assert_match(/dud 1.0.0: built, and refused/, out)
+        assert_match(/Could not rebuild: dud/, out)
+        refute_match(/Installed package/, out)
+        assert_equal [".build_inputs", ".install", "old"],
+                     Dir.children(dir).sort
+        assert_equal 2, run_cli("--check-for-updates").first
       end
     end
   end

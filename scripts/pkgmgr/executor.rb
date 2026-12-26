@@ -253,48 +253,24 @@ module Executor
 
   # --- the actions ----------------------------------------------------------
 
-  # An install rebuilt where it is. The old tree is set aside first
-  # -- under staging, where nothing looks for installs -- so that the
-  # build sees no install and the move finds no directory; then the
-  # new tree is built and moved in; and if the build does not finish
-  # -- returns false OR raises, as a recipe does on a dependency it
-  # cannot find -- the old tree comes back. A rebuild that removed
-  # first and built second left holes exactly where the build failed.
+  # An install rebuilt where it is: a build that is not skipped because
+  # there is one already. The old one goes aside first, as anything does
+  # that a build writes over, so that the build sees no install; and it is
+  # back if the new one is not accepted, whatever stopped it.
   def replace(registry, action)
-
-    inst = action.install
-    aside = TC_STAGING / "replaced" / inst.pkg.pkg_dirname /
-            File.basename(inst.path)
-    FileUtils.rm_rf(aside)
-    FileUtils.mkdir_p(aside.dirname)
-    FileUtils.mv(inst.path, aside)
-    pkgmgr.installs_changed!
-
-    ok = false
-    begin
-      ok = build(registry, action.build)
-    ensure
-      if ok
-        FileUtils.rm_rf(aside)
-      else
-        FileUtils.mv(aside, inst.path)
-        pkgmgr.installs_changed!
-      end
-
-      # Nothing of this stays under staging: the package's directory,
-      # then replaced/ itself -- each once empty, because a tree
-      # stranded there by an interrupted run is not ours to take.
-      [aside.dirname, aside.dirname.dirname].each { |d|
-        FileUtils.rmdir(d) if Dir.empty?(d)
-      }
-    end
-
-    return ok
+    return build(registry, action.build, again: true)
   end
 
-  # One installation gone, and the empty parents it leaves (the
-  # package's directory, the arch's) with it, so that stale empty
-  # trees do not confuse the listing.
+  # One installation gone.
+  def remove(action)
+    take_out(action.install.path)
+    pkgmgr.installs_changed!
+    return true
+  end
+
+  # What is at `path` gone, and the empty parents it leaves (the
+  # package's directory, the arch's) with it, up to `root`, so that
+  # stale empty trees do not confuse the listing.
   #
   # Nothing is removed that is not under the toolchain. The climb
   # below is the one loop in the package manager whose end is set by
@@ -302,8 +278,7 @@ module Executor
   # stop at / -- and take every empty directory on the way. An
   # install whose path is elsewhere is a bug of ours (a Coords built
   # wrong, a test's tree), and refused before anything is touched.
-  def remove(action)
-    path = action.install.path
+  def take_out(path, root = TC)
 
     if !path.to_s.start_with?(TC.to_s + "/")
       raise "INTERNAL ERROR (a bug in the package manager): refusing to " \
@@ -313,14 +288,10 @@ module Executor
     FileUtils.rm_rf(path)
 
     parent = path.parent
-    # mutation: equivalent -- the root holds cache/, never empty
-    while parent != TC && parent.directory? && Dir.empty?(parent)
+    while parent != root && parent.directory? && Dir.empty?(parent)
       FileUtils.rmdir(parent)
       parent = parent.parent
     end
-
-    pkgmgr.installs_changed!
-    return true
   end
 
   # Silent: what a mark is FOR is the caller's to say (a claim, a
@@ -332,58 +303,156 @@ module Executor
     return true
   end
 
-  # One build, and everything an install carries beside what was
-  # built: how the version was chosen and why it is here
-  # (.install_origin), what it was built against (.install_deps), what
-  # it was built from (.build_inputs, every arch the install writes),
-  # the sysroot recomposed when the package contributes to it, and
-  # the portability audit for a :stack package. All of it in the
-  # environment of a build, the shell's left outside (BaseEnv).
-  def build(registry, action)
-    return BaseEnv.enter { build_and_record(registry, action) }
+  #
+  # AN INSTALL THAT CAN STILL BE REFUSED IS NOT INSTALLED YET, and this is
+  # where it is said to be.
+  #
+  # What refuses a build last has to look at it where it lives: a program
+  # has its final paths baked in, and finds its loader and its libraries in
+  # a sysroot that is composed with it. So a build is moved into place,
+  # looked at there, and taken back out if it is refused; and what was
+  # there before comes back.
+  #
+  # That is the executor's, for whatever stops a build, because it is the
+  # one that sees all of what a build changes: the package moves its
+  # installs into place, and does not know of the manifest and the sysroot
+  # of the stack, nor of the old install; the audit knows of no install but
+  # the one it looks at. Each path goes through one Undo before anything
+  # else is written there, and there is one place where the Undo is told
+  # how it ended.
+  #
+  # All of it in the environment of a build, the shell's left outside
+  # (BaseEnv), and with the build held, checks included: another package
+  # manager that waits for the same build finds one that was accepted, or
+  # none.
+  #
+  def build(registry, action, again: false)
+    return BaseEnv.enter {
+      registry.get(action.name).at(action.scope)
+              .holding_the_build(action.ver) { |waited|
+        # What was done until now by somebody else is in the tree, and not
+        # in the world that was read before.
+        pkgmgr.installs_changed!
+        if waited && !again && bound(registry, action).installed?(action.ver)
+          info "Installed by another package manager while waiting: skip"
+          next true
+        end
+        undoing { |undo| put_in_place(registry, action, again, undo) }
+      }
+    }
   end
 
-  def build_and_record(registry, action)
+  # The block's answer, once the tree is what it says: true, and what the
+  # block wrote over is dropped; anything else -- false, nil for nothing
+  # done, or an exception on its way out -- and it is put back.
+  def undoing
+    undo = Undo.new
+    done = nil
+    begin
+      done = yield(undo)
+    ensure
+      done ? undo.drop : undo.put_back
+      pkgmgr.installs_changed!
+    end
+    return done != false
+  end
+
+  # The package of a build, bound to its plan and to the world as it is.
+  def bound(registry, action)
+    return registry.get(action.name).at(action.scope, world: pkgmgr.world,
+                                        versions: action.bound)
+  end
+
+  # The package once per install that a build of `ver` writes, bound to the
+  # arch of each: gnuefi builds for i386, x86_64 AND noarch from one call.
+  def per_install(pkg, ver)
+    return pkg.install_archs(ver).map { |a|
+      sc = a ? pkg.scope.with(arch: a) : pkg.scope
+      pkg.at(sc, world: pkg.world, versions: pkg.versions)
+    }
+  end
+
+  # One build, and everything an install carries beside what was
+  # built: the manifest of the stack it defines, if any, the sysroot
+  # recomposed when the package contributes to it, how the version was
+  # chosen and why it is here, what it was built against (.install), and
+  # what it was built from (.build_inputs, every arch the install writes).
+  # True once it is installed, false when the build failed or was refused,
+  # nil when there was nothing to do.
+  def put_in_place(registry, action, again, undo)
 
     ver = action.ver
-    pkg = registry.get(action.name).at(action.scope, world: pkgmgr.world,
-                                       versions: action.bound)
+    pkg = bound(registry, action)
+
+    # What a build writes over goes aside, all of it: a package that is
+    # there for one of its two archs is built for both. A package that is
+    # whole is left alone, and says so itself.
+    wanted = per_install(pkg, ver)
+    if again || !wanted.all? { |p| p.find_install(ver) }
+      for p in wanted do
+        dir = p.install_dir(ver)
+        if dir.exist? && !p.find_install(ver)
+          warning "#{p.name}: the install at #{dir} is broken (expected " \
+                  "files missing): it is replaced"
+        end
+        undo.keep(dir)
+      end
+      pkgmgr.installs_changed!
+      pkg = bound(registry, action)
+    end
 
     ok = pkg.install_impl(ver)
-    return false if ok == false
-    return true if ok.nil?          # already installed: nothing to record
+    return ok if !ok                # failed, or already installed
 
-    # The tree changed, whoever wrote it: the base install_impl says
-    # so after its atomic move, but a package that installs itself
-    # whole (gnuefi) does not, and read through the world
-    # as it was, the install it just made was not there -- and got no
-    # origin, no dependencies and no record. Said here, once, for
-    # every kind of install.
+    # The tree changed, whoever wrote it: the package that moved one
+    # install there, or one that installs itself whole (gnuefi). Said here,
+    # once, for every kind of install, and the world read again.
     pkgmgr.installs_changed!
+    pkg = bound(registry, action)
 
-    # Read the world again: this build changed it. Every install of
-    # this version, not just the first: gnuefi builds for i386, x86_64
-    # AND noarch from one call, and recording only what find_install
-    # happened to return left two thirds of it unverifiable -- and
-    # an install with no origin reads as the default, manual, which
-    # is right only by chance.
-    pkg = pkg.at(action.scope, world: pkgmgr.world, versions: action.bound)
-    for a in pkg.install_archs(ver)
-      sc = a ? action.scope.with(arch: a) : action.scope
-      i = pkg.at(sc, world: pkgmgr.world, versions: action.bound)
-             .find_install(ver)
-      next if i.nil?
-      write_install_record(pkg, i, default_install: action.origin == :default,
+    if !accept(pkg, action, undo)
+      error "#{pkg.name} #{ver}: built, and refused: it is not installed"
+      return false
+    end
+
+    # The records come last: they are what says that an install is one of
+    # ours and from which sources, and a run that is killed before this
+    # leaves one to build again. Every install that was written, not just
+    # the first: recording only what find_install happened to return left
+    # two thirds of gnuefi unverifiable -- and an install with no origin
+    # reads as the default, manual, which is right only by chance.
+    for p in per_install(pkg, ver) do
+      i = p.find_install(ver)
+      write_install_record(p, i, default_install: action.origin == :default,
                            manual: action.mark == :manual,
                            against: action.against)
-      pkg.at(sc, versions: action.bound).write_build_inputs(i)
+      p.write_build_inputs(i)
     end
-    pkgmgr.installs_changed!
+
+    info "Installed package #{pkg.name} at version #{ver}"
+    return true
+  end
+
+  # All that can refuse an install that is in place, in the order in which
+  # each finds what it needs: the package's own checks, the sysroot, what
+  # only the sysroot lets the package check, and the portability audit.
+  # A new one goes here, and needs nothing else.
+  def accept(pkg, action, undo)
+
+    ver = action.ver
+
+    for p in per_install(pkg, ver) do
+      if !p.verify_postconditions(p.install_dir(ver), ver)
+        error "#{p.name}: the install does not pass its own checks"
+        return false
+      end
+    end
 
     # The stacks this install defines, if any -- a compiler's -- said
     # where they live, so that nothing has to guess a stack's compiler
-    # from its name.
+    # from its name. Before the sysroot, which asks where the compiler is.
     for c, m in pkg.stacks_defined(ver, action.against) do
+      undo.keep(StackManifest.path(c))
       StackManifest.write(c, m)
     end
 
@@ -392,24 +461,81 @@ module Executor
     # to it -- host_gcc is :distro and still contributes its target
     # runtime -- for the stack this install belongs to, which for
     # host_gcc is its own version rather than the current default.
+    #
+    # The one there was is kept, and not composed again if it comes to
+    # that: it is a view over the versions that the version file names,
+    # and after a refused upgrade that would be neither the old one nor
+    # the new one.
     stack = pkg.stack_gcc_ver(ver)
 
     if !pkg.sysroot_fragments(stack).empty?
-      pkgmgr.compose_stack_sysroot(stack)
+      undo.keep(pkgmgr.stack_sysroot(stack))
+      begin
+        pkgmgr.compose_stack_sysroot(stack)
+      rescue Sysroot::ConflictError => e
+        error "#{pkg.name}: #{e.message}"
+        return false
+      end
       # Now that the sysroot includes this package, let it check
       # whatever it could not check before.
-      ok = false if !pkg.post_sysroot_check(stack)
+      return false if !pkg.post_sysroot_check(stack)
     end
 
     # Audited on being portable, not on contributing to the sysroot:
     # an application is exactly the thing whose linkage matters most.
     # After any composition, since a package whose paths name the
     # sysroot cannot be inspected until the sysroot is real.
-    if pkg.host_tier == :stack
-      ok = false if !pkgmgr.audit_portability(pkg, ver)
+    return pkg.host_tier != :stack || pkgmgr.audit_portability(pkg, ver)
+  end
+
+  #
+  # WHAT A BUILD WRITES OVER, KEPT UNTIL IT IS KNOWN HOW THE BUILD ENDS.
+  #
+  # Each path is given to it before anything else is written there. What is
+  # there goes under staging, where nothing looks for installs, at the path
+  # that it has in the toolchain; and if nothing is, that is what is
+  # remembered. A rename each way: what comes back is the same tree, with
+  # its records, and not one like it.
+  #
+  class Undo
+
+    DIR = "replaced"
+
+    def initialize
+      @kept = []
     end
 
-    info "Installed package #{pkg.name} at version #{ver}"
-    return ok != false
+    # A tree that an interrupted run left there, of this same path, is
+    # older than the one that is in place now.
+    def keep(path)
+      aside = nil
+      if path.exist?
+        aside = TC_STAGING / DIR / path.relative_path_from(TC)
+        FileUtils.rm_rf(aside)
+        FileUtils.mkdir_p(aside.dirname)
+        FileUtils.mv(path, aside)
+      end
+      @kept << [path, aside]
+    end
+
+    # Every path as it was: what is there now goes, first, since a
+    # directory moved onto another lands inside of it.
+    def put_back
+      for path, aside in @kept.reverse do
+        Executor.take_out(path)
+        next if aside.nil?
+        FileUtils.mkdir_p(path.dirname)
+        FileUtils.mv(aside, path)
+      end
+      drop
+    end
+
+    # Nothing of this stays under staging, the empty directories included;
+    # what another run left there is not ours to take.
+    def drop
+      for _, aside in @kept do
+        Executor.take_out(aside, TC_STAGING) if aside
+      end
+    end
   end
 end

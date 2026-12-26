@@ -11,6 +11,7 @@
 # makes those values mean the tree.
 #
 
+require 'find'
 require_relative 'test_helper'
 require_relative 'model/bridge'
 
@@ -183,6 +184,537 @@ class TestExecutor < Minitest::Test
       plan = Plan.new(actions: [], scope: scope, bound: {}, notes: [])
       assert_nil run_plan(plan)
       assert_same_world(before, tree, "empty plan")
+    end
+  end
+end
+
+#
+# A BUILD THAT FAILS LEAVES THE TREE AS IT WAS.
+#
+# The plan says what a run leaves when every action is done. When one is
+# not, the world is what the actions before it leave: a failed install
+# installs nothing, and a failed rebuild leaves the old install, with its
+# files, its records and its place in the sysroot. The hard half is a build
+# that is refused when it is in place already: by a check that has to look
+# at it where it lives, or by the sysroot, or because its record cannot be
+# written. That used to leave a refused install there, recorded as a good
+# one; and, after a rebuild, with the old install moved inside of it.
+#
+class TestARefusedInstall < Minitest::Test
+
+  include TestHelper
+
+  I386 = ALL_ARCHS["i386"]
+  X64  = ALL_ARCHS["x86_64"]
+
+  # A postcondition that answers what it is told to.
+  class Says < Postcondition::Base
+    def initialize(&answer) = @answer = answer
+    def check(pkg, dir) = @answer.call
+  end
+
+  # A library of a stack. `now` is what a build of it makes, which every
+  # copy that is bound for a build shares: another text is another recipe.
+  class Lib < TestHelper::FakePackage
+
+    attr_reader :now
+
+    def initialize(name, **kw)
+      @now = { text: "first", files: ["lib#{name}.so"] }
+      super(name, on_host: true, host_tier: :stack,
+            arch_list: ALL_HOST_ARCHS.values, **kw)
+    end
+
+    def expected_files(ver = nil) = [["install/usr/lib/lib#{name}.so", false]]
+    def build_flags(ver = nil) = [now[:text]]
+
+    def install_impl_internal(install_dir)
+      lib = install_dir / "install" / "usr" / "lib"
+      FileUtils.mkdir_p(lib)
+      now[:files].each { |f| File.write(lib / f, now[:text]) }
+      super
+    end
+  end
+
+  # The same, and it names a stack, as a compiler does.
+  class Compiler < Lib
+    def stacks_defined(ver, against, compiler_at: nil)
+      m = StackManifest.new(kind: :host, compiler_name: name,
+                            compiler_ver: ver, compiler_at: coords(ver).to_s,
+                            libc: nil, libc_ver: nil, host: now[:text])
+      return [[pkgmgr.stack_coords(scope.stack), m]]
+    end
+  end
+
+  # gnuefi's shape: one build writes an install for each of two archs, right
+  # where they go, and fails after the first when it is told to.
+  class ForTwoArchs < TestHelper::FakePackage
+
+    attr_reader :now
+
+    def initialize(name)
+      @now = { text: "first", fails: false }
+      super(name, arch_list: [I386, X64])
+    end
+
+    def expected_files(ver = nil) = [["efi.a", false]]
+    def build_flags(ver = nil) = [now[:text]]
+    def install_archs(ver = nil) = [default_arch, X64].uniq
+
+    def installed?(ver)
+      return install_archs.all? { |a|
+        at(scope.with(arch: a)).find_install(ver)
+      }
+    end
+
+    def install_impl(ver)
+      return nil if installed?(ver)
+      install_archs.each_with_index { |a, i|
+        return false if i == 1 && now[:fails]
+        dir = at(scope.with(arch: a)).install_dir(ver)
+        # Not over what is there: an archive extracted onto a tree lands
+        # inside of it.
+        raise "#{dir} is there" if dir.exist?
+        FileUtils.mkdir_p(dir)
+        File.write(dir / "efi.a", now[:text])
+      }
+      return true
+    end
+  end
+
+  # All that can refuse an install when it is in place.
+  REFUSALS = {
+    "a_postcondition" => ->(p) {
+      p.define_singleton_method(:postconditions) { |v = nil|
+        [Says.new { false }]
+      }
+    },
+    "a_postcondition_that_raises" => ->(p) {
+      p.define_singleton_method(:postconditions) { |v = nil|
+        [Says.new { raise "host_x is not installed" }]
+      }
+    },
+    "a_file_that_another_package_has" => ->(p) {
+      p.now[:files] += ["libhost_other.so"]
+    },
+    "the_check_after_the_sysroot" => ->(p) {
+      p.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+    },
+    "the_portability_audit" => ->(_) {
+      pkgmgr.define_singleton_method(:audit_portability) { |_p, _v| false }
+    },
+    "a_record_that_cannot_be_written" => ->(p) {
+      p.define_singleton_method(:write_build_inputs) { |*| raise "disk full" }
+    },
+  }.freeze
+
+  def setup
+    reset_pkgmgr!
+  end
+
+  def teardown
+    sc = pkgmgr.singleton_class
+    sc.send(:remove_method, :audit_portability) if
+      sc.method_defined?(:audit_portability, false)
+  end
+
+  # --- what is there -------------------------------------------------------
+
+  def tree = World.scan(pkgmgr.all_packages).judged(pkgmgr, scope)
+
+  # Every file of the toolchain with what is in it, but for the sources
+  # that were fetched and the build that can be resumed.
+  def contents
+    root = TC.to_s
+    skip = [TC_CACHE.to_s, TC_STAGING.to_s]
+    out = {}
+    Find.find(root) do |p|
+      Find.prune if skip.include?(p)
+      is = if File.symlink?(p) then "-> #{File.readlink(p)}"
+           elsif File.file?(p) then File.binread(p)
+           else :directory
+           end
+      out[p.sub(root, "$TC")] = is
+    end
+    return out
+  end
+
+  # --- running one ---------------------------------------------------------
+
+  def build(plan) = with_stubbed_externals { Executor.run(pkgmgr, plan) }
+
+  def installing(name, **kw)
+    world = World.of(tree.installs)
+    return Planner.plan_install(pkgmgr, world, [[name, nil]], scope, **kw)
+  end
+
+  def rebuilding
+    return Planner.plan_rebuild(pkgmgr, World.of(tree.installs), [scope])
+  end
+
+  # A run of `plan` that fails at its first action, which is of `name`: it
+  # says what failed, and the tree is the one there was.
+  def assert_changes_nothing(name, plan)
+    before = tree
+    was = contents
+    failed = nil
+    out = capture_output {
+      failed = begin
+        build(plan)
+      rescue Executor::Failed => e
+        e.name.split(":").first
+      end
+    }
+    assert_equal name, failed, out
+    assert_empty Laws.touched(was, contents), out
+    assert_equal before.installs.to_set, tree.installs.to_set
+    assert_equal Bridge.keys_of_world(before), Bridge.keys_of_world(tree)
+
+    held = pkgmgr.world.installs.to_set
+    assert_equal World.scan(pkgmgr.all_packages).installs.to_set, held,
+                 "the package manager holds another world than there is"
+    refute_match(/Installed package/, out)
+    refute (TC_STAGING / "replaced").exist?, "something was left set aside"
+    return out
+  end
+
+  # A stack with a package in it, and one more that is known.
+  def with_a_stack(lib = Lib.new("host_lib"))
+    with_fake_tc do
+      other = Lib.new("host_other")
+      [other, lib].each { |p| pkgmgr.register(p) }
+      capture_output { assert_nil build(installing("host_other")) }
+      yield lib
+    end
+  end
+
+  def install(lib) = capture_output { assert_nil build(installing(lib.name)) }
+
+  def in_sysroot(lib)
+    return pkgmgr.stack_sysroot / "usr" / "lib" / "lib#{lib.name}.so"
+  end
+
+  REFUSALS.each do |what, arrange|
+
+    define_method("test_nothing_is_installed_when_refused_by_#{what}") do
+      with_a_stack do |lib|
+        arrange.call(lib)
+        plan = installing("host_lib")
+        assert_equal [Build], plan.actions.map(&:class)
+        assert_changes_nothing("host_lib", plan)
+      end
+    end
+
+    define_method("test_the_old_install_is_back_when_refused_by_#{what}") do
+      with_a_stack do |lib|
+        install(lib)
+        lib.now[:text] = "second"
+        arrange.call(lib)
+        plan = rebuilding
+        assert_equal [Replace], plan.actions.map(&:class)
+        assert_changes_nothing("host_lib", plan)
+        assert_equal "first", File.read(in_sysroot(lib))
+      end
+    end
+  end
+
+  # ...and when it is not refused, it is the new one that is there.
+  def test_an_accepted_rebuild_is_the_new_install
+    with_a_stack do |lib|
+      install(lib)
+      lib.now[:text] = "second"
+      plan = rebuilding
+      want = plan.apply(pkgmgr, World.of(tree.installs))
+      out = capture_output { assert_nil build(plan) }
+      assert_equal Bridge.keys_of_world(want), Bridge.keys_of_world(tree)
+      assert_equal "second", File.read(in_sysroot(lib))
+      assert_match(/Installed package host_lib/, out)
+      refute_match(/is broken/, out)
+      assert_empty Dir.children(TC_STAGING)
+    end
+  end
+
+  # A run that is killed can put nothing back. What it leaves in place was
+  # not accepted by all that could refuse it, and does not read as if it was.
+  def test_an_install_has_no_record_until_it_is_accepted
+    with_a_stack do |lib|
+      seen = nil
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil|
+        seen = build_inputs_state_of(find_install(default_ver))
+        true
+      }
+      install(lib)
+      assert_equal :unknown, seen
+      assert_equal [:ok, :ok], tree.installs.map(&:record)
+    end
+  end
+
+  # What was built before the one that is refused stays.
+  def test_the_builds_before_the_refused_one_stay
+    lib = Lib.new("host_lib", dep_list: [Dep("host_dep", true)])
+    with_a_stack(lib) do
+      pkgmgr.register(Lib.new("host_dep"))
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+      plan = installing("host_lib")
+      assert_equal %w[host_dep host_lib], plan.builds.map(&:name)
+      done = plan.with(actions: plan.actions.take(1))
+      want = done.apply(pkgmgr, World.of(tree.installs))
+
+      capture_output { assert_equal "host_lib", build(plan) }
+      assert_equal want.installs.to_set, tree.installs.to_set
+      assert_equal ["libhost_dep.so", "libhost_other.so"],
+                   Dir.children(in_sysroot(lib).dirname).sort
+    end
+  end
+
+  # The first install of a stack: refused, there is no stack.
+  def test_a_stack_whose_first_install_is_refused_is_not_there
+    with_fake_tc do
+      lib = Lib.new("host_lib")
+      pkgmgr.register(lib)
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+      assert_changes_nothing("host_lib", installing("host_lib"))
+      assert_empty pkgmgr.host_stacks
+    end
+  end
+
+  # The version file names a new version, and the sysroot is a view over the
+  # versions it names: composed again without the refused one, it would have
+  # neither, and nothing in the stack would start.
+  def test_a_refused_upgrade_leaves_the_old_version_in_the_sysroot
+    with_a_stack do |lib|
+      install(lib)
+      lib.define_singleton_method(:default_ver) { Ver("2.0.0") }
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+      plan = Planner.plan_upgrade(pkgmgr, World.of(tree.installs), scope)
+      assert_equal [Ver("2.0.0")], plan.builds.map(&:ver)
+      assert_changes_nothing("host_lib", plan)
+      assert_equal "first", File.read(in_sysroot(lib))
+    end
+  end
+
+  # A forced install takes the old one away first, and says so: refused,
+  # there is none.
+  def test_a_forced_install_that_is_refused_leaves_none
+    with_a_stack do |lib|
+      was = contents
+      install(lib)
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+      plan = installing("host_lib", force: true)
+      assert_equal [Remove, Build], plan.actions.map(&:class)
+      capture_output { assert_equal "host_lib", build(plan) }
+      assert_empty Laws.touched(was, contents)
+    end
+  end
+
+  # What a compiler says of the stack it names goes with it.
+  def test_the_manifest_of_a_refused_compiler_is_as_it_was
+    with_a_stack(Compiler.new("host_cc")) do |cc|
+      cc.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+      assert_changes_nothing("host_cc", installing("host_cc"))
+      assert_nil StackManifest.read(pkgmgr.stack_coords)
+
+      cc.singleton_class.send(:remove_method, :post_sysroot_check)
+      install(cc)
+      assert_equal "first", StackManifest.read(pkgmgr.stack_coords).host
+
+      cc.now[:text] = "second"
+      cc.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+      assert_changes_nothing("host_cc", rebuilding)
+      assert_equal "first", StackManifest.read(pkgmgr.stack_coords).host
+    end
+  end
+
+  # Ctrl-C in the middle of a check is one more way of not finishing.
+  def test_an_interrupted_check_leaves_the_old_install
+    with_a_stack do |lib|
+      install(lib)
+      was = contents
+      lib.now[:text] = "second"
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil|
+        raise Interrupt
+      }
+      capture_output { assert_raises(Interrupt) { build(rebuilding) } }
+      assert_empty Laws.touched(was, contents)
+      refute (TC_STAGING / "replaced").exist?
+    end
+  end
+
+  # An install that lost a file is replaced by the build, and is not made
+  # better by one that is refused.
+  def test_a_broken_install_is_replaced_and_only_by_a_good_one
+    with_a_stack do |lib|
+      install(lib)
+      dir = bound(lib).install_dir(lib.default_ver)
+      FileUtils.rm(dir / "install/usr/lib/libhost_lib.so")
+      File.write(dir / "mine", "")
+      pkgmgr.installs_changed!
+      assert_equal [true], pkgmgr.world.of("host_lib").map(&:broken)
+
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+      assert_changes_nothing("host_lib", installing("host_lib"))
+      assert (dir / "mine").file?
+
+      lib.singleton_class.send(:remove_method, :post_sysroot_check)
+      out = install(lib)
+      assert_match(/#{dir} is broken/, out)
+      refute (dir / "mine").exist?
+      assert_equal [false], pkgmgr.world.of("host_lib").map(&:broken)
+    end
+  end
+
+  # What an interrupted run left aside is older than what is in place, and
+  # is in the way of nothing; and what it left of another install is not
+  # ours to take.
+  def test_what_an_interrupted_run_left_aside
+    with_a_stack do |lib|
+      install(lib)
+      dir = bound(lib).install_dir(lib.default_ver)
+      left = TC_STAGING / "replaced" / dir.relative_path_from(TC)
+      FileUtils.mkdir_p(left / "install")
+      File.write(left / "stranded", "")
+      others = TC_STAGING / "replaced" / "noarch" / "x"
+      FileUtils.mkdir_p(others)
+
+      was = contents
+      lib.now[:text] = "second"
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
+      capture_output { assert_equal "host_lib", build(rebuilding) }
+      assert_empty Laws.touched(was, contents)
+      assert_equal ["noarch"], Dir.children(TC_STAGING / "replaced")
+
+      FileUtils.mkdir_p(left)
+      File.write(left / "stranded", "")
+      lib.singleton_class.send(:remove_method, :post_sysroot_check)
+      capture_output { assert_nil build(rebuilding) }
+      assert_equal %w[.build_inputs .install install], Dir.children(dir).sort
+      assert_equal "second", File.read(in_sysroot(lib))
+      assert_equal ["noarch"], Dir.children(TC_STAGING / "replaced")
+      assert others.directory?
+    end
+  end
+
+  # --- with another package manager ------------------------------------------
+
+  def waiting?
+    return $stdout.is_a?(StringIO) && $stdout.string.include?("Waiting for")
+  end
+
+  # The block, while somebody else holds the build of `lib`, and once the
+  # block says that it waits, does `work` and lets go. Ten seconds is for a
+  # block that does not wait: it fails by what it says.
+  def while_held(lib, work)
+    held = Queue.new
+    t = Thread.new {
+      bound(lib).holding_the_build(lib.default_ver) {
+        held << true
+        1000.times { break if waiting?; sleep 0.01 }
+        work.call
+      }
+    }
+    held.pop
+    return capture_output { yield }
+  ensure
+    t&.join
+  end
+
+  # What it finds is what the other one left, whatever it read before.
+  def test_a_build_that_waited_and_finds_it_installed
+    with_a_stack do |lib|
+      plan = installing("host_lib")
+      install(lib)
+      dir = bound(lib).install_dir(lib.default_ver)
+      FileUtils.mv(dir, TC / "theirs")
+      pkgmgr.refresh
+      lib.now[:text] = "second"
+      out = while_held(lib, -> { FileUtils.mv(TC / "theirs", dir) }) {
+        assert_nil build(plan)
+      }
+      assert_match(/Waiting for another package manager/, out)
+      assert_match(/Installed by another package manager while waiting/, out)
+      refute_match(/Install host_lib/, out)
+      assert_equal "first", File.read(in_sysroot(lib))
+      assert_equal 2, pkgmgr.world.installs.length
+    end
+  end
+
+  # A rebuild is one all the same: what the other one left can well be the
+  # old install.
+  def test_a_rebuild_that_waited
+    with_a_stack do |lib|
+      install(lib)
+      lib.now[:text] = "second"
+      plan = rebuilding
+      out = while_held(lib, -> {}) { assert_nil build(plan) }
+      assert_match(/Waiting for another package manager/, out)
+      refute_match(/Installed by another/, out)
+      assert_equal "second", File.read(in_sysroot(lib))
+    end
+  end
+
+  # Not waited for, it was installed all along.
+  def test_a_build_of_what_is_installed_is_nothing
+    with_a_stack do |lib|
+      plan = installing("host_lib")
+      refute_match(/is broken/, install(lib))
+      was = contents
+      out = capture_output { assert_nil build(plan) }
+      assert_match(/Package already installed, skip/, out)
+      refute_match(/another package manager/, out)
+      assert_empty Laws.touched(was, contents)
+    end
+  end
+
+  # --- a build that writes two installs, where they go -----------------------
+
+  def with_two_archs
+    with_fake_tc do
+      two = ForTwoArchs.new("two")
+      pkgmgr.register(two)
+      yield two
+    end
+  end
+
+  def test_a_build_for_two_archs_that_fails_leaves_neither
+    with_two_archs do |two|
+      two.now[:fails] = true
+      assert_changes_nothing("two", installing("two"))
+    end
+  end
+
+  # The one that is there is built again beside the one that is missing.
+  def test_a_build_for_two_archs_with_one_of_them_there
+    with_two_archs do |two|
+      fake_install(two, at: two.at(scope.with(arch: X64)).coords)
+      two.now[:fails] = true
+      assert_changes_nothing("two", installing("two"))
+
+      two.now[:fails] = false
+      plan = installing("two")
+      want = plan.apply(pkgmgr, World.of(tree.installs))
+      capture_output { assert_nil build(plan) }
+      assert_equal want.installs.to_set, tree.installs.to_set
+      assert_equal 2, tree.installs.length
+    end
+  end
+
+  # A rebuild of one is a build of both.
+  def test_a_rebuild_for_two_archs
+    with_two_archs do |two|
+      install(two)
+      two.now.merge!(text: "second", fails: true)
+      plan = rebuilding
+      assert_equal [Replace, Replace], plan.actions.map(&:class)
+      assert_changes_nothing("two", plan)
+
+      two.now[:fails] = false
+      plan = rebuilding
+      want = plan.apply(pkgmgr, World.of(tree.installs))
+      capture_output { assert_nil build(plan) }
+      assert_equal want.installs.to_set, tree.installs.to_set
+      assert_equal %w[second second],
+                   tree.installs.map { |i| File.read(i.path / "efi.a") }
+      assert_equal [:ok, :ok], tree.installs.map(&:record)
     end
   end
 end

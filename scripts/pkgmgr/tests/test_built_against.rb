@@ -131,7 +131,7 @@ class TestReplaceWithNothingThere < Minitest::Test
         assert pkgmgr.replace(pkg, pkg.default_ver, default_install: true)
 
         assert (stranded / "keep").file?, "the stranded tree was taken"
-        refute (TC_STAGING / "replaced" / "fresh").exist?
+        assert_equal ["other"], Dir.children(TC_STAGING / "replaced")
       end
     end
   end

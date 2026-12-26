@@ -19,6 +19,7 @@
     - [Which installs a question is about](#which-installs-a-question-is-about)
   * [How the build system finds the toolchain](#how-the-build-system-finds-the-toolchain)
   * [Atomic installs and signal safety](#atomic-installs-and-signal-safety)
+    - [An install can be refused when it is in place](#an-install-can-be-refused-when-it-is-in-place)
   * [Pinned sources](#pinned-sources)
   * [One package manager at a time](#one-package-manager-at-a-time)
   * [Resumable downloads](#resumable-downloads)
@@ -378,7 +379,8 @@ Key methods:
   * `postconditions(ver)` — the behavioural half of that: checks run once,
     after the atomic move, against the install where it lives (e.g.
     `Runs(argv: ["install/bin/meson", "--version"])`). Never on a scan,
-    never in the recipe digest; a failing one removes the install.
+    never in the recipe digest; one that fails [refuses the
+    install](#an-install-can-be-refused-when-it-is-in-place).
     Most packages ignore `ver`; it is there so a package whose install layout
     changed between versions can return a different list
   * `clean_build(dir)` — remove build artifacts (for recovery after interruption).
@@ -1028,9 +1030,41 @@ The flow:
 The final install directory is **never** in a partial state. Either it doesn't
 exist (package not installed) or it was atomically moved after full verification.
 
-After the move, the package's `postconditions` run against the final
-directory. An install that fails one is removed again: a failed install
-installs nothing, and this one has only just stopped being a failed build.
+### An install can be refused when it is in place
+
+Some checks have to look at an install where it lives. A program has its final
+paths baked in, and finds its loader and its libraries in the stack's sysroot,
+which is composed with the install in it. So after the move come, in this order:
+
+  1. the package's `postconditions`;
+  2. the composition of the sysroot, which refuses a file that two packages have;
+  3. what the package can check only with that sysroot (`post_sysroot_check`:
+     that g++ makes portable programs);
+  4. the portability audit, for a `:stack` package.
+
+An install that can still be refused is not installed yet. Its records
+(`.install` and `.build_inputs`) are written last, and until then **a build that
+is refused, that fails in any other way or that is interrupted leaves what is
+installed as it was**:
+
+  * a package that was not there is not there: no directory, no record, nothing
+    in the sysroot, and no stack if it was the first install of one;
+  * with `--rebuild`, the old install is back where it was, the same files with
+    the same records, and so is the sysroot;
+  * what was installed before it in the same run stays.
+
+The run ends there, says why, and exits with 1.
+
+This is the work of the executor (`Executor.build`), the one that sees all of
+what a build changes: the installs, the manifest of the stack and its sysroot.
+Whatever a build is about to write over is moved to `staging/replaced/` first,
+at the path that it has in the toolchain; it is moved back, or removed once the
+new install is accepted. A run that is killed (`SIGKILL`, a power cut) can do
+neither: the old install is then still under `staging/replaced/`, and a new one
+that was not accepted yet has no `.build_inputs` and reads as one to rebuild.
+
+`-s <pkg> -f` is not a rebuild: it uninstalls and then installs. When that
+install fails, there is none.
 
 On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` during the build step: a signal
 handler cleans build artifacts from the staging dir (preserving extracted source),
@@ -1126,9 +1160,10 @@ call on Linux, FreeBSD and macOS, and on NFS v4.
   back under its own lock, so two processes recording at once keep both
   entries.
 - **A build** holds its staging directory from the fetch through the
-  extraction, the build and the move into place. A second package manager
-  asked for the same build waits, prints who it is waiting for, and then
-  finds the install in place and nothing to do. Two packages that build
+  extraction, the build, the move into place and the checks of what is in
+  place. A second package manager asked for the same build waits, prints
+  who it is waiting for, and then finds the install accepted and nothing
+  to do; or refused, and builds it. Two packages that build
   the same sources (ncurses and host_ncurses) share the directory and
   therefore the lock.
 - **The temporary directory** under the cache is one per process,
@@ -1345,7 +1380,10 @@ a planted disagreement is seen) and refuses to run otherwise. A
 failure prints its id, the world, the argv and both worlds; `--case
 ID` replays it. What the executor makes of a plan is judged on disk,
 once per kind of action, in `tests/test_executor.rb`: the tree it
-leaves must equal the world the plan says it leaves. The worlds of the
+leaves must equal the world the plan says it leaves. No build fails in
+the model, nor in the lane: what a run leaves that ends at a build that
+failed is what the actions before it leave, and that is judged there too,
+once per thing that can refuse an install. The worlds of the
 lane carry the verdicts of their records, `:ok` or `:changed`; that a
 verdict is right is asked first, over every way a record can have come
 to be -- what the install was built from, what there is now, the host's
