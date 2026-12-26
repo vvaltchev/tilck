@@ -192,6 +192,44 @@ protected:
         return res;
     }
 
+    /* Makes /bigfile a directory with these slots in it, as they are */
+    void make_dir(const vector<struct fat_entry> &slots) {
+
+        struct fat_entry *e = find("/bigfile");
+        const u32 per_cluster = fat_get_dir_entries_per_cluster(hdr());
+        struct fat_chain chain;
+
+        e->directory = 1;
+        e->DIR_FileSize = 0;
+        ASSERT_TRUE(fat_chain_begin(vol(), &chain, fat_get_first_cluster(e)));
+
+        /* One more slot: the mark of the end, which is a zeroed slot */
+        for (size_t i = 0; i <= slots.size(); i++) {
+
+            struct fat_entry slot = {};
+
+            if (i > 0 && i % per_cluster == 0) {
+                ASSERT_EQ(fat_chain_next(vol(), &chain), 1);
+            }
+
+            if (i < slots.size())
+                slot = slots[i];
+
+            ((struct fat_entry *)cluster_data(chain.clu))[i % per_cluster] =
+                slot;
+        }
+    }
+
+    /* The names in the directory made by make_dir(), as a program sees them */
+    vector<string> list_slots(const vector<struct fat_entry> &slots) {
+
+        vector<string> names;
+
+        make_dir(slots);
+        EXPECT_EQ(list_dir("/bigfile", names), 0);
+        return names;
+    }
+
     void umount() {
 
         if (fs)
@@ -200,6 +238,74 @@ protected:
         fs = nullptr;
     }
 };
+
+/* The slot of an empty file, without a long name. `name` is as on disk */
+static struct fat_entry short_slot(const char *name)
+{
+    struct fat_entry e = {};
+    memcpy(e.DIR_Name, name, sizeof(e.DIR_Name));
+    return e;
+}
+
+/* The number that ties the parts of a long name to the short name */
+static u8 checksum_of(const struct fat_entry &e)
+{
+    u8 sum = 0;
+
+    for (char c : e.DIR_Name)
+        sum = (u8)((sum << 7) | (sum >> 1)) + (u8)c;
+
+    return sum;
+}
+
+/* The n-th part, from 1, of a long name: its 13 characters are in `text` */
+static struct fat_entry
+long_slot(int n, bool last, u8 checksum, const u16string &text)
+{
+    struct fat_long_entry le = {};
+    struct fat_entry e;
+    u16 units[13];
+
+    /* The text ends with a zero, if there is space for it, and then 0xffff */
+    for (size_t i = 0; i < 13; i++)
+        units[i] = i < text.size() ? text[i] : (i == text.size() ? 0 : 0xffff);
+
+    le.LDIR_Ord = (u8)(n | (last ? 0x40 : 0));
+    le.LDIR_Attr = 0x0f;
+    le.LDIR_Chksum = checksum;
+    memcpy(le.LDIR_Name1, &units[0], sizeof(le.LDIR_Name1));
+    memcpy(le.LDIR_Name2, &units[5], sizeof(le.LDIR_Name2));
+    memcpy(le.LDIR_Name3, &units[11], sizeof(le.LDIR_Name3));
+
+    static_assert(sizeof(le) == sizeof(e), "the slots have one size");
+    memcpy(&e, &le, sizeof(e));
+    return e;
+}
+
+/* All the slots of a file with a long name: the last part of it comes first */
+static vector<struct fat_entry>
+long_name_slots(const char *short_name, const u16string &name)
+{
+    const struct fat_entry e = short_slot(short_name);
+    const int parts = (int)(name.size() + 12) / 13;
+    vector<struct fat_entry> res;
+
+    for (int n = parts; n > 0; n--) {
+        res.push_back(long_slot(n,
+                                n == parts,
+                                checksum_of(e),
+                                name.substr((n - 1) * 13, 13)));
+    }
+
+    res.push_back(e);
+    return res;
+}
+
+static struct fat_entry deleted(struct fat_entry e)
+{
+    e.DIR_Name[0] = (char)0xe5;
+    return e;
+}
 
 TEST_F(fat_image, bad_header_is_refused)
 {
@@ -594,6 +700,126 @@ TEST_F(fat_image, read_of_a_file_with_a_loop)
         EXPECT_EQ(vfs_seek(h, -1, SEEK_END), (offt)(1024 * MB - 1));
         EXPECT_EQ(vfs_read(h, buf.data(), 1), -EIO);
         vfs_close(h);
+    }
+}
+
+/*
+ * A long name is good only if all its parts are there, in the right order, all
+ * for the file that follows. If not, the file has just its short name.
+ */
+TEST_F(fat_image, parts_of_a_long_name)
+{
+    typedef vector<string> names_t;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    const struct fat_entry e = short_slot("FILE~1  TXT");
+    const u8 sum = checksum_of(e);
+    const u16string part1 = u"first-part-13";
+    const u16string part2 = u"-the-second-1";
+    const u16string part3 = u".txt";
+    const string full = "first-part-13-the-second-1.txt";
+    const names_t short_only = { "FILE~1.TXT" };
+
+    const struct fat_entry p1 = long_slot(1, false, sum, part1);
+    const struct fat_entry p2 = long_slot(2, false, sum, part2);
+    const struct fat_entry p3 = long_slot(3, true, sum, part3);
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    EXPECT_EQ(list_slots({ p3, p2, p1, e }), names_t({ full }));
+    EXPECT_EQ(list_slots(long_name_slots("FILE~1  TXT", part1 + part2 + part3)),
+              names_t({ full }));
+
+    /* No space for the end of the name: 13 characters, or 26 */
+    EXPECT_EQ(list_slots(long_name_slots("FILE~1  TXT", part1)),
+              names_t({ "first-part-13" }));
+    EXPECT_EQ(list_slots(long_name_slots("FILE~1  TXT", part1 + part2)),
+              names_t({ "first-part-13-the-second-1" }));
+
+    /* The parts are not in order, or some are missing, or there twice */
+    EXPECT_EQ(list_slots({ p1, p2, p3, e }), short_only);
+    EXPECT_EQ(list_slots({ p3, p1, p2, e }), short_only);
+    EXPECT_EQ(list_slots({ p3, p2, e }), short_only);
+    EXPECT_EQ(list_slots({ p3, p1, e }), short_only);
+    EXPECT_EQ(list_slots({ p2, p1, e }), short_only);
+    EXPECT_EQ(list_slots({ p3, p2, p2, p1, e }), short_only);
+    EXPECT_EQ(list_slots({ p3, p2, p1, p1, e }), short_only);
+    EXPECT_EQ(list_slots({ long_slot(0, true, sum, part1), e }), short_only);
+
+    /* A part of another file, and a part that ends before the last one */
+    EXPECT_EQ(list_slots({ p3, long_slot(2, false, sum + 1, part2), p1, e }),
+              short_only);
+    EXPECT_EQ(list_slots({ p3, long_slot(2, false, sum, u"short"), p1, e }),
+              short_only);
+
+    /* The whole name of another file */
+    EXPECT_EQ(list_slots({ p3, p2, p1, short_slot("OTHER   TXT") }),
+              names_t({ "OTHER.TXT" }));
+
+    /* A new name can start at any point: what comes before is forgotten */
+    EXPECT_EQ(list_slots({ p3, p2, p3, p2, p1, e }), names_t({ full }));
+
+    /* A name does not outlive the file that it was for */
+    EXPECT_EQ(list_slots({ p3, p2, p1, e, e }),
+              names_t({ full, "FILE~1.TXT" }));
+}
+
+/* What is left of a deleted file is not for the next one with its short name */
+TEST_F(fat_image, parts_of_a_deleted_long_name)
+{
+    typedef vector<string> names_t;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    const struct fat_entry e = short_slot("FILE~1  TXT");
+    const u8 sum = checksum_of(e);
+    const struct fat_entry p1 = long_slot(1, false, sum, u"old-name-of-1");
+    const struct fat_entry p2 = long_slot(2, true, sum, u"3.txt");
+    const struct fat_entry new_p1 = long_slot(1, true, sum, u"new.txt");
+    struct fat_entry label = short_slot("A LABEL    ");
+
+    label.volume_id = 1;
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    EXPECT_EQ(list_slots({ deleted(p2), deleted(p1), deleted(e), e }),
+              names_t({ "FILE~1.TXT" }));
+    EXPECT_EQ(list_slots({ deleted(p2), deleted(p1), e }),
+              names_t({ "FILE~1.TXT" }));
+    EXPECT_EQ(list_slots({ deleted(p2), deleted(p1), new_p1, e }),
+              names_t({ "new.txt" }));
+
+    /* The parts are not deleted, but something is between them and the file */
+    EXPECT_EQ(list_slots({ p2, p1, deleted(e), e }),
+              names_t({ "FILE~1.TXT" }));
+    EXPECT_EQ(list_slots({ p2, p1, label, e }), names_t({ "FILE~1.TXT" }));
+    EXPECT_EQ(list_slots({ p2, deleted(e), p1, e }),
+              names_t({ "FILE~1.TXT" }));
+}
+
+/* The longest name has 255 characters, in 20 parts with space for 260 */
+TEST_F(fat_image, longest_long_name)
+{
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    for (size_t len : { 1, 12, 13, 14, 253, 254 }) {
+        EXPECT_EQ(list_slots(long_name_slots("FILE~1  TXT",
+                                             u16string(len, u'x'))),
+                  vector<string>({ string(len, 'x') }));
+    }
+
+    for (size_t len : { 256, 257, 259, 260, 273, 63 * 13 }) {
+        EXPECT_EQ(list_slots(long_name_slots("FILE~1  TXT",
+                                             u16string(len, u'x'))),
+                  vector<string>({ "FILE~1.TXT" })) << len;
     }
 }
 

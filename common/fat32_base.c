@@ -144,102 +144,92 @@ bool fat32_is_valid_filename_character(char c)
     return fat32_valid_chars[(u8)c];
 }
 
+static void fat_drop_long_name(struct fat_walk_long_name_ctx *ctx)
+{
+    ctx->next_part = -1;
+}
+
 /*
+ * Adds a part to the long name that is being collected. The parts are numbered
+ * from 1, and the greatest number comes first. A part that is not the expected
+ * one makes the whole name invalid: the file has then just its short name.
+ *
  * WARNING: this implementation supports only the ASCII subset of UTF16.
  */
 static void
 fat_handle_long_dir_entry(struct fat_walk_long_name_ctx *ctx,
                           struct fat_long_entry *le)
 {
-    int ebuf_size=0;
-    char entrybuf[13] = {0};
+    const bool is_last = !!(le->LDIR_Ord & FAT_LONG_ENTRY_LAST);
+    const int part = le->LDIR_Ord & FAT_LONG_ENTRY_ORD_MASK;
+    u16 chars[FAT_LONG_ENTRY_CHARS];
+    int len = 0;
 
-    if (ctx->lname_chksum != le->LDIR_Chksum) {
-        bzero(ctx->lname_buf, sizeof(ctx->lname_chksum));
-        ctx->lname_sz = 0;
-        ctx->lname_chksum = le->LDIR_Chksum;
-        ctx->is_valid = true;
+    STATIC_ASSERT(
+        sizeof(chars) == sizeof(le->LDIR_Name1) +
+                         sizeof(le->LDIR_Name2) +
+                         sizeof(le->LDIR_Name3)
+    );
+
+    if (is_last) {
+
+        /* A new name begins here, whatever there was before */
+        ctx->off = sizeof(ctx->buf) - 1;
+        ctx->buf[ctx->off] = 0;
+        ctx->chksum = le->LDIR_Chksum;
+        ctx->next_part = part;
     }
 
-    if (!ctx->is_valid)
+    if (!part || part != ctx->next_part || le->LDIR_Chksum != ctx->chksum) {
+        fat_drop_long_name(ctx);
         return;
+    }
 
-    for (int i = 0; i < 10; i += 2) {
+    memcpy(chars, le->LDIR_Name1, sizeof(le->LDIR_Name1));
+    memcpy(chars + 5, le->LDIR_Name2, sizeof(le->LDIR_Name2));
+    memcpy(chars + 11, le->LDIR_Name3, sizeof(le->LDIR_Name3));
 
-        u8 c = le->LDIR_Name1[i];
+    while (len < FAT_LONG_ENTRY_CHARS && chars[len])
+        len++;
 
-        /* NON-ASCII characters are NOT supported */
-        if (le->LDIR_Name1[i+1] != 0) {
-            ctx->is_valid = false;
+    /* Only the last part can have fewer characters */
+    if (len < FAT_LONG_ENTRY_CHARS && !is_last) {
+        fat_drop_long_name(ctx);
+        return;
+    }
+
+    for (int i = len - 1; i >= 0; i--) {
+
+        const u16 c = chars[i];
+
+        if (c > 0x7F || !fat32_is_valid_filename_character((char)c)) {
+            fat_drop_long_name(ctx);
             return;
         }
 
-        if (c == 0 || c == 0xFF)
-            goto end;
-
-        entrybuf[ebuf_size++] = (char)c;
-    }
-
-    for (int i = 0; i < 12; i += 2) {
-
-        u8 c = le->LDIR_Name2[i];
-
-        /* NON-ASCII characters are NOT supported */
-        if (le->LDIR_Name2[i+1] != 0) {
-            ctx->is_valid = false;
+        /* No name can be longer than the 255 characters that `buf` holds */
+        if (!ctx->off) {
+            fat_drop_long_name(ctx);
             return;
         }
 
-        if (c == 0 || c == 0xFF)
-            goto end;
-
-        entrybuf[ebuf_size++] = (char)c;
+        ctx->buf[--ctx->off] = (char)c;
     }
 
-    for (int i = 0; i < 4; i += 2) {
-
-        u8 c = le->LDIR_Name3[i];
-
-        /* NON-ASCII characters are NOT supported */
-        if (le->LDIR_Name3[i+1] != 0) {
-            ctx->is_valid = false;
-            return;
-        }
-
-        if (c == 0 || c == 0xFF)
-            goto end;
-
-        entrybuf[ebuf_size++] = (char)c;
-    }
-
-    end:
-
-    for (int i = ebuf_size-1; i >= 0; i--) {
-
-        char c = entrybuf[i];
-
-        if (!fat32_is_valid_filename_character(c)) {
-            ctx->is_valid = false;
-            break;
-        }
-
-        ctx->lname_buf[ctx->lname_sz++] = (u8) c;
-    }
+    ctx->next_part--;
 }
 
+/* The long name of the entry `e`, which follows its parts, or NULL */
 static const char *
-finalize_long_name(struct fat_walk_long_name_ctx *ctx,
-                   struct fat_entry *e)
+fat_get_long_name(struct fat_walk_long_name_ctx *ctx, struct fat_entry *e)
 {
-    const s16 e_checksum = shortname_checksum((u8 *)e->DIR_Name);
+    if (ctx->next_part != 0 || !ctx->buf[ctx->off])
+        return NULL;
 
-    if (ctx->lname_chksum == e_checksum) {
-        ctx->lname_buf[ctx->lname_sz] = 0;
-        str_reverse((char *)ctx->lname_buf, (size_t)ctx->lname_sz);
-        return (const char *) ctx->lname_buf;
-    }
+    if (ctx->chksum != shortname_checksum((u8 *)e->DIR_Name))
+        return NULL;
 
-    return NULL;
+    return &ctx->buf[ctx->off];
 }
 
 int
@@ -258,12 +248,8 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
     if (cluster != 0 && !fat_chain_begin(v, &chain, cluster))
         return -1;
 
-    if (ctx) {
-        bzero(ctx->lname_buf, sizeof(ctx->lname_buf));
-        ctx->lname_sz = 0;
-        ctx->lname_chksum = -1;
-        ctx->is_valid = false;
-    }
+    if (ctx)
+        fat_drop_long_name(ctx);
 
     do {
 
@@ -282,35 +268,38 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
 
         for (u32 i = 0; i < entries_per_cluster; i++) {
 
-            if (ctx && is_long_name_entry(&dentries[i])) {
-                fat_handle_long_dir_entry(ctx, (void *)&dentries[i]);
+            struct fat_entry *const e = &dentries[i];
+            const char *long_name = NULL;
+            int ret = 0;
+
+            // that means all the rest of the entries are free.
+            if (e->DIR_Name[0] == FAT_ENTRY_LAST)
+                return 0;
+
+            // an entry that was used, but now is free, can also be a part of
+            // the long name of a deleted file: check this first.
+            const bool is_free = e->DIR_Name[0] == FAT_ENTRY_AVAILABLE;
+
+            if (!is_free && is_long_name_entry(e)) {
+
+                if (ctx)
+                    fat_handle_long_dir_entry(ctx, (void *)e);
+
                 continue;
             }
 
             // the first "file" is the volume ID. Skip it.
-            if (dentries[i].volume_id)
-                continue;
+            if (!is_free && !e->volume_id) {
 
-            // the entry was used, but now is free
-            if (dentries[i].DIR_Name[0] == FAT_ENTRY_AVAILABLE)
-                continue;
+                if (ctx)
+                    long_name = fat_get_long_name(ctx, e);
 
-            // that means all the rest of the entries are free.
-            if (dentries[i].DIR_Name[0] == FAT_ENTRY_LAST)
-                return 0;
-
-            const char *long_name_ptr = NULL;
-
-            if (ctx && ctx->lname_sz > 0 && ctx->is_valid)
-                long_name_ptr = finalize_long_name(ctx, &dentries[i]);
-
-            const int ret = p->cb(v->hdr, v->type, dentries + i,
-                                  long_name_ptr, p->arg);
-
-            if (ctx) {
-                ctx->lname_sz = 0;
-                ctx->lname_chksum = -1;
+                ret = p->cb(v->hdr, v->type, e, long_name, p->arg);
             }
+
+            // the parts before this entry are not for the ones after it
+            if (ctx)
+                fat_drop_long_name(ctx);
 
             if (ret) {
                 /* the callback returns a value != 0 to request a walk STOP. */

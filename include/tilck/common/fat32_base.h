@@ -101,6 +101,13 @@ struct fat_entry {
 
 } PACKED;
 
+/* LDIR_Ord: the number of the part, from 1, with a flag in the last one */
+#define FAT_LONG_ENTRY_LAST            0x40
+#define FAT_LONG_ENTRY_ORD_MASK        0x3F
+
+/* The characters in each part of a long name */
+#define FAT_LONG_ENTRY_CHARS             13
+
 struct fat_long_entry {
 
     u8 LDIR_Ord;
@@ -283,12 +290,18 @@ fat_open_volume(struct fat_volume *v, struct fat_hdr *hdr, size_t size);
 
 bool fat32_is_valid_filename_character(char c);
 
+/*
+ * A long name while its parts are being collected. On disk, the parts come
+ * before the entry of the file, the last one first: so, the name is written in
+ * `buf` from its end to its beginning.
+ */
 struct fat_walk_long_name_ctx {
 
-    bool is_valid;       /* long name valid ? */
-    u8 lname_buf[256];   /* long name buffer */
-    s16 lname_sz;        /* long name size */
-    s16 lname_chksum;    /* long name checksum */
+    char buf[256];       /* the end of the name, with the final \0 */
+    u32 off;             /* where it begins, in `buf` */
+    int next_part;       /* the part that must come next, from 1. With 0, the
+                            name is complete. With -1, there is no name. */
+    u8 chksum;           /* checksum of the short name: it is in every part */
 };
 
 typedef int (*fat_dentry_cb)(struct fat_hdr *,
