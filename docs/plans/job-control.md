@@ -4,10 +4,12 @@ The plan for job control in Tilck, as on Linux. Started on 2026-12-24 at the
 owner's request, after a round on defects left several of its edges open
 (D-190 to D-193, D-195 to D-197 of `storage-stack-review.html`).
 
-**Status:** parts 1 to 4 of 5 are done. Linux was measured for all the
-parts: the tables are in `job-control-linux-reference.md`. The measurements
-changed the plan in several places, and found that part 2 had to begin with
-how the kernel knows that a signal handler is running. "What was done" has
+**Status:** the five parts are done. Left: BusyBox rebuilt with job
+control in `ash`, the interactive tests typed into it, and the rows of the
+review. Linux was measured for all the parts: the tables are in
+`job-control-linux-reference.md`. The measurements changed the plan in
+several places, and found that part 2 had to begin with how the kernel
+knows that a signal handler is running. "What was done" has
 the commits, and "Found on the way" the defects that are not part of job
 control.
 
@@ -345,7 +347,7 @@ As built:
 today's, `cmd &` runs in the shell's own group, which is the foreground one.
 It gets `SIGHUP` when the shell exits, as on Linux.
 
-### 5. `wait`
+### 5. `wait`: done
 
 Two differences were found:
 
@@ -353,6 +355,14 @@ Two differences were found:
   and `SIGCHLD` has a handler. Linux returns the child, and the handler runs
   after.
 - options that `wait4()` does not know are ignored. Linux says EINVAL.
+
+As built: the check of the signals after the wake-up is gone. The loop
+looks at the children first and at the signals after them, right before it
+sleeps, all in one section with the preemption disabled. So a change of a
+child is reported even with a signal pending, and EINTR is only for when
+there is nothing to report. Left out, as each needs a special case:
+`__WCLONE` alone has no effect (Linux: ECHILD), and a pid of INT_MIN gives
+ECHILD (Linux: ESRCH).
 
 ### What is not needed
 
@@ -405,6 +415,25 @@ signal waits).
   - CI proves the kernel side with the C tests below, and nothing about
     `ash`.
 
+Prepared on 2026-12-25, nothing rebuilt yet:
+
+- **One option is enough:** `CONFIG_ASH_JOB_CONTROL=y`; it depends only on
+  `ash` itself. Optional: `CONFIG_FEATURE_VI_USE_SIGNALS`, without which
+  Ctrl+Z does nothing in BusyBox's `vi`.
+- **The package manager does not see a change of the config file:** the
+  file is not among the inputs that the recipe declares, so `--rebuild` and
+  `--check-for-updates` say that everything is up to date. The rebuild has
+  to be forced, one install at a time. The recipe of u-boot has the same
+  gap. Only CMake notices: it stops on a local machine and warns in CI.
+- **The toolchain is shared by the worktrees:** after the rebuild, each one
+  that builds needs the new config file.
+- **By reading `ash`, the kernel misses nothing.** No `ash` with job
+  control has run yet.
+- **`tty_respawn`, an interactive test, will have to change:** it relies on
+  the shell being left in the background and exiting; with job control the
+  shell takes the terminal back.
+- **How a typed test skips:** it types `type fg` and reads the answer.
+
 What `ash` 1.36.1 asks of the kernel is a table of the reference file. In
 short: it opens `/dev/tty`, waits until it is in the foreground, makes its
 own group, takes the terminal, and ignores `SIGTSTP` and `SIGTTOU` (not
@@ -436,8 +465,7 @@ unblocking every signal.
 3. Part 1. Done.
 4. Part 2, in its three steps; the architect reviews each before the next.
    Done.
-5. Parts 3, 4 and 5, one commit or more each, with their tests. Parts 3
-   and 4 are done.
+5. Parts 3, 4 and 5, one commit or more each, with their tests. Done.
 6. BusyBox rebuilt, the interactive tests, everything run.
 7. The documents: the rows closed, what is left.
 
@@ -534,6 +562,12 @@ a hot path or needs a new invariant stops for a decision.
     fix of D-197, and passes in 20 of 20 after.
   - `init` gives each shell its terminal with `TIOCSCTTY` and the argument
     1, as decided.
+- **2026-12-25, part 5:** `47523ea75` (`waitpid()` reports the child even
+  if a signal is pending; test `wpid8`, 15 of its 32 cases failed before)
+  and `052d59d22` (the options; test `wpid9`). Two more fixes met there:
+  `5096925c8`, `waitpid(0)` was never woken up by a child and waited for
+  ever without a handler for `SIGCHLD`; `37d3275b6`, the test `wpid7`
+  failed when it ran alone since step 2.3, as its group was orphaned then.
 - **2026-12-25, the sandbox: `424fc1036`.** A stress program for part 3,
   run directly on the development machine, killed the desktop session: it
   passed the -1 of a failed `fork()` to `kill()`. Since then a test program
@@ -591,8 +625,10 @@ by a run, unless it says "by reading". To become rows of
   that work on a set of signals shifted a 32-bit number. On riscv64 those
   signals could never be blocked, and `kill(getpid(), 33)` was a kernel
   panic on a build with UBSAN. Fixed: `97ba7d0cf`.
-- **`ppoll()` reads the timeout from the program's pointer with no check:**
-  a bad pointer is a kernel panic (seen on riscv64). Open.
+- **`ppoll()` read the timeout from the program's pointer with no check:**
+  a bad pointer was a kernel panic, on i386 too. Fixed: `0d91f2710`. Met
+  there and fixed: `poll()` of 2^29 files on i386 made the kernel write
+  zeroes over its own memory (`b38705f5c`).
 - **`pselect6()`** fails with ENOSYS on i386 for what musl passes, and
   fails when its last argument is NULL. Open.
 - **A NULL pointer with a length of zero is refused:** `poll(NULL, 0, ms)`
@@ -623,11 +659,35 @@ by a run, unless it says "by reading". To become rows of
   reading, not tried): a wait with a timeout that a signal or its condition
   ends does not cancel its timer, except in `poll()` and `select()`. If the
   next wait of the task has no timeout, that timer can end it. Open.
-- **`mmap()` of 0xfffff001 bytes** (i386): the rounded length is 0. A debug
-  build panics, a release one returns an address with nothing mapped. Open.
-- **A program with a segment at a kernel address panics the kernel in
-  `execve()`** (i386). By reading, the bytes of the file go to the address
-  that the file gives. Open.
+- **`mmap()` of 0xfffff001 bytes** (i386): the rounded length was 0. A
+  debug build panicked, a release one returned an address with nothing
+  mapped. Fixed: `25fedcf5f`. Met there and fixed: a file offset that wraps
+  with the length let a program read kernel memory through a file of sysfs
+  (`76a89c381`).
+- **A program with a segment at a kernel address** panicked the kernel in
+  `execve()`. Measured after that: the file chose the bytes. A segment over
+  the kernel's vdso page replaced it, and `execve()` succeeded, on i386 and
+  riscv64. Fixed: `332397c80`. Every segment is now checked before it is
+  loaded. Met there and fixed:
+  - a segment bigger in the file than in memory (`cc67d5986`);
+  - segments that overlap (`758c01fcd`): a writable one over a read-only
+    one was written into the file itself, or into the kernel's page of
+    zeroes, which new memory and `/dev/zero` then showed;
+  - no program headers (`a9c0a4a43`);
+  - a segment in the area that belongs to `mmap()` (`d9bac9546`): refused,
+    which is a limit of Tilck that Linux does not have.
+  - What Linux answers to these files was not measured: ENOEXEC is by the
+    documented meaning of that error.
+- **`sys_tilck_cmd()` does not check a negative command number:** the
+  kernel loads a function pointer from outside its table and calls it. A
+  panic on i386 and riscv64; by reading, the program can probably choose
+  what is called. Open.
+- **`fstatat()` with `AT_EMPTY_PATH` reads the program's pointer with no
+  check:** a panic on both. Open.
+- **`munmap()` of a file page past the end of the file panics on
+  riscv64,** when no page table is there. Open.
+- **`nanosleep()`, in its form with a 32-bit time, copies 12 bytes from
+  the program into 8 on the kernel stack** (by reading). Open.
 - **A user program that set the trap flag with `popf` panicked the kernel**
   (i386): the debug fault had no handler. Fixed: `08f399ee4`; the program
   gets `SIGTRAP`.
