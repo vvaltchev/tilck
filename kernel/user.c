@@ -23,7 +23,7 @@ int copy_from_user(void *dest, const void *user_ptr, size_t n)
     int rc;
 
     if (user_out_of_range(user_ptr, n))
-        return -EFAULT;
+        return n ? -EFAULT : 0; /* no bytes: any pointer is good */
 
     ASSERT(!curr->user_access_fixup);    /* user copies never nest */
     curr->user_access_fixup = asm_user_copy_fault;
@@ -40,7 +40,7 @@ int copy_to_user(void *user_ptr, const void *src, size_t n)
     int rc;
 
     if (user_out_of_range(user_ptr, n))
-        return -EFAULT;
+        return n ? -EFAULT : 0; /* no bytes: any pointer is good */
 
     ASSERT(!curr->user_access_fixup);    /* user copies never nest */
     curr->user_access_fixup = asm_user_copy_fault;

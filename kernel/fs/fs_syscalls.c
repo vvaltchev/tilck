@@ -493,6 +493,9 @@ int sys_readlink(const char *u_pathname, char *u_buf, size_t u_bufsize)
 
     STATIC_ASSERT(ARGS_COPYBUF_SIZE / 4 >= MAX_PATH);
 
+    if (!u_bufsize)
+        return -EINVAL;
+
     rc = copy_str_from_user(path, u_pathname, MAX_PATH, NULL);
 
     if (rc < 0)

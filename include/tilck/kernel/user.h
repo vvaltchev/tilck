@@ -20,6 +20,10 @@ static inline bool user_out_of_range(const void *user_ptr, size_t n)
  * pointer, and -ENOMEM from copy_to_user() when servicing a copy-on-write page
  * mid-copy runs out of memory. Callers should propagate the result rather than
  * coarsen it back to -EFAULT.
+ *
+ * A copy of 0 bytes never fails, as on Linux: nothing goes through the pointer,
+ * so it can be anything, NULL included. This says nothing about the pointer: a
+ * caller for which a NULL is an error has to check that by itself.
  */
 int copy_from_user(void *dest, const void *user_ptr, size_t n);
 int copy_to_user(void *user_ptr, const void *src, size_t n);

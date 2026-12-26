@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <limits.h>
+#include <poll.h>
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -272,6 +273,44 @@ int cmd_bad_iov_num(int argc, char **argv)
     }
 
     close(fd);
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}
+
+/*
+ * Test the calls with a length of zero: nothing is read or written through the
+ * pointer, so any pointer is good. poll(NULL, 0, ms) is a way to sleep.
+ */
+int cmd_zero_len(int argc, char **argv)
+{
+    static const char link_path[] = "/tmp/zero_len_link";
+    void *const ptrs[] = { NULL, (void *)16, (void *)BASE_VA, (void *)-8ul };
+    int rc, failures = 0;
+
+    unlink(link_path);
+    rc = symlink("target", link_path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(ptrs); i++) {
+
+        errno = 0;
+        rc = poll(ptrs[i], 0, 1);
+        printf("poll(%p, 0, 1): %d, errno: %d\n", ptrs[i], rc, errno);
+        failures += rc != 0;
+
+        errno = 0;
+        rc = syscall(SYS_rt_sigpending, ptrs[i], 0);
+        printf("rt_sigpending(%p, 0): %d, errno: %d\n", ptrs[i], rc, errno);
+        failures += rc != 0;
+
+        /* This one has a rule of its own: there is always something to write */
+        errno = 0;
+        rc = syscall(SYS_readlinkat, AT_FDCWD, link_path, ptrs[i], 0);
+        printf("readlinkat(%p, 0): %d, errno: %d\n", ptrs[i], rc, errno);
+        failures += rc != -1 || errno != EINVAL;
+    }
+
+    unlink(link_path);
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }

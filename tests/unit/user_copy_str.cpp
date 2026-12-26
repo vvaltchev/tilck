@@ -15,9 +15,10 @@ extern "C" {
     /*
      * copy_str_from_user() is gmock-wrapped in this build, so call the real one
      * via __real_; copy_str_array_from_user() is not wrapped (call
-     * it directly).
+     * it directly). The same for copy_from_user() and copy_to_user().
      */
     int __real_copy_str_from_user(void *, const void *, size_t, size_t *);
+    int __real_copy_from_user(void *, const void *, size_t);
 
     /* Fault-injection knob of the arch_user_copy() fake (asm_fake_funcs.c). */
     void set_user_copy_fault(ulong lo, ulong hi, int fault_after);
@@ -280,4 +281,34 @@ TEST_F(user_copy_str, range_check_wraps)
     EXPECT_TRUE(user_out_of_range((void *)top, -top + 16));
     EXPECT_TRUE(user_out_of_range((void *)-1ul, 1));
     EXPECT_TRUE(user_out_of_range((void *)-8ul, 16));
+}
+
+/* Nothing goes through the pointer of an empty copy: any pointer is good */
+TEST_F(user_copy_str, empty_copy)
+{
+    const ulong top = (ulong)base_va;
+    const ulong ptrs[] = { 0, 1, top - 1, top, top + 1, -1ul };
+    char buf[4] = "abc";
+
+    for (ulong ptr : ptrs) {
+        EXPECT_EQ(__real_copy_from_user(buf, (void *)ptr, 0), 0) << ptr;
+        EXPECT_EQ(copy_to_user((void *)ptr, buf, 0), 0) << ptr;
+    }
+
+    EXPECT_STREQ(buf, "abc");
+    EXPECT_EQ(tsk.user_access_fixup, nullptr);
+}
+
+TEST_F(user_copy_str, copy_bad_ptr)
+{
+    const ulong top = (ulong)base_va;
+    const ulong ptrs[] = { 0, top, top + 1, -1ul };
+    char buf[4] = "abc";
+
+    for (ulong ptr : ptrs) {
+        EXPECT_EQ(__real_copy_from_user(buf, (void *)ptr, 1), -EFAULT) << ptr;
+        EXPECT_EQ(copy_to_user((void *)ptr, buf, 1), -EFAULT) << ptr;
+    }
+
+    EXPECT_STREQ(buf, "abc");
 }
