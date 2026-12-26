@@ -55,7 +55,9 @@ int setup_sig_handler(regs_t *r,
         return rc;
 
     r->eip = user_func;
-    r->eflags &= ~EFLAGS_DF; /* every C function expects this flag clear */
+
+    /* Every C function expects DF clear, and no trap comes in a handler */
+    r->eflags &= ~(EFLAGS_DF | EFLAGS_TF);
     r->useresp -= SIG_HANDLER_ALIGN_ADJUST + sizeof(call_frame);
     rc = copy_to_user(TO_PTR(r->useresp), call_frame, sizeof(call_frame));
     if (rc)
@@ -85,8 +87,8 @@ int setup_sig_handler(regs_t *r,
  *  - the general registers, the instruction pointer and the stack pointer:
  *    with a bad value, the process gets a fault in user mode;
  *
- *  - the flags that the instructions set and test, and the direction flag. Not
- *    the ones that give privileges (IOPL), nor any other.
+ *  - the flags that the instructions set and test, the direction flag and the
+ *    trap flag. Not the ones that give privileges (IOPL), nor any other.
  *
  * Everything else stays as it was when the task entered the kernel. For the
  * segment registers, that's what the process has now: they are loaded in kernel
@@ -97,8 +99,8 @@ int setup_sig_handler(regs_t *r,
 void restore_interrupted_regs(regs_t *r, const regs_t *saved)
 {
     const u32 fl_mask =
-        EFLAGS_CF | EFLAGS_PF | EFLAGS_AF | EFLAGS_ZF | EFLAGS_SF | EFLAGS_DF |
-        EFLAGS_OF;
+        EFLAGS_CF | EFLAGS_PF | EFLAGS_AF | EFLAGS_ZF | EFLAGS_SF | EFLAGS_TF |
+        EFLAGS_DF | EFLAGS_OF;
 
     r->edi = saved->edi;
     r->esi = saved->esi;
@@ -309,6 +311,15 @@ void handle_cpf(regs_t *r)
 static inline bool is_fault_in_user_mode(regs_t *r)
 {
     return (r->cs & 3) == 3;
+}
+
+/* Debug fault handler: a program has the trap flag set, or it ran `int1` */
+void handle_debug(regs_t *r)
+{
+    if (!is_fault_in_user_mode(r))
+        panic("Debug fault in kernel mode. EIP: %p\n", TO_PTR(r->eip));
+
+    handle_fatal_error(r, SIGTRAP);
 }
 
 /* Bad TSS fault handler: a program ran `iret` with the NT flag set */

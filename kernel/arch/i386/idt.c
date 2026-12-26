@@ -14,6 +14,7 @@ void handle_gpf(regs_t *r);
 void handle_ill(regs_t *r);
 void handle_div0(regs_t *r);
 void handle_cpf(regs_t *r);
+void handle_debug(regs_t *r);
 void handle_bad_tss(regs_t *r);
 
 extern void (*fault_entry_points[32])(void);
@@ -91,6 +92,7 @@ void init_cpu_exception_handling(void)
     set_fault_handler(FAULT_DIVISION_BY_ZERO, handle_div0);
     set_fault_handler(FAULT_COPROC_FAULT, handle_cpf);
     set_fault_handler(FAULT_BREAKPOINT, handle_debugbreak);
+    set_fault_handler(FAULT_DEBUG, handle_debug);
     set_fault_handler(FAULT_BAD_TSS, handle_bad_tss);
 }
 

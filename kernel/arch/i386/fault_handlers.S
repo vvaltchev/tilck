@@ -9,6 +9,7 @@
 .section .text
 .global fault_entry_points
 .global double_fault_handler_asm
+.global asm_fault_entry
 
 .macro fault number
     FUNC(fault\number):
@@ -26,7 +27,19 @@
 .endm
 
 fault 0 # Divide By Zero Exception
-fault 1 # Debug Exception
+
+# Debug Exception
+FUNC(fault1):
+
+    test byte ptr [esp + 4], 3            # cs: was the CPU in kernel mode?
+    jz debug_fault_in_kernel              # see syscall_entry.S
+
+    push 0
+    push 1
+    jmp asm_fault_entry
+
+END_FUNC(fault1)
+
 fault 2 # Non Maskable Interrupt Exception
 fault 3 # Int 3 Exception
 fault 4 # INTO Exception

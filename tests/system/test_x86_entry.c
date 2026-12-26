@@ -119,6 +119,7 @@ int cmd_sysenter_sig(int argc, char **argv)
     return 0;
 }
 
+#define X86_FLAG_TF             0x100
 #define X86_FLAG_DF             0x400
 #define X86_FLAG_NT            0x4000
 #define X86_FLAG_AC           0x40000
@@ -242,6 +243,149 @@ int cmd_x86_flags(int argc, char **argv)
     return 0;
 }
 
+#define X86_TRAPS_MAX           16
+
+#define X86_SET_TF              "pushf\n\t"                           \
+                                "orl $0x100, (%%esp)\n\t"             \
+                                "popf\n\t"
+
+#define X86_CLEAR_TF            "pushf\n\t"                           \
+                                "andl $~0x100, (%%esp)\n\t"           \
+                                "popf\n\t"
+
+/* How far the traced code was, at each trap */
+static volatile int x86_step;
+static volatile int x86_traps[X86_TRAPS_MAX];
+static volatile int x86_traps_count;
+static volatile ulong x86_flags_in_trap;
+
+static void x86_trap_handler(int sig)
+{
+    ulong flags;
+
+    asmVolatile("pushf\n\t"
+                "pop %0\n\t"
+                : "=r" (flags));
+
+    if (x86_traps_count == X86_TRAPS_MAX)
+        _exit(1);
+
+    x86_flags_in_trap |= flags;
+    x86_traps[x86_traps_count++] = x86_step;
+}
+
+static void x86_check_traps(const int *expected, int count)
+{
+    printf("Traps: %d, expected: %d. Steps:", x86_traps_count, count);
+
+    for (int i = 0; i < x86_traps_count; i++)
+        printf(" %d", x86_traps[i]);
+
+    printf("\n");
+    DEVSHELL_CMD_ASSERT(!(x86_flags_in_trap & X86_FLAG_TF));
+    DEVSHELL_CMD_ASSERT(x86_traps_count == count);
+
+    for (int i = 0; i < count; i++)
+        DEVSHELL_CMD_ASSERT(x86_traps[i] == expected[i]);
+}
+
+static void x86_trace_code(void)
+{
+    asmVolatile(X86_SET_TF
+                "incl %0\n\t"
+                "incl %0\n\t"
+                X86_CLEAR_TF
+                "incl %0\n\t"
+                : "+m" (x86_step)
+                : /* no other input */
+                : "memory", "cc");
+}
+
+static void x86_trap_ignored(void)
+{
+    signal(SIGTRAP, SIG_IGN);
+    x86_trace_code();
+}
+
+static void x86_trap_blocked(void)
+{
+    sigh_install(SIGTRAP, &x86_trap_handler);
+    sigh_set_mask(SIG_BIT(SIGTRAP));
+    x86_trace_code();
+}
+
+/* A trap after each instruction, from the second one after `popf` */
+static void x86_trap_handled(void)
+{
+    static const int expected[] = { 1, 2, 2, 2, 2 };
+
+    sigh_install(SIGTRAP, &x86_trap_handler);
+    x86_trace_code();
+    x86_check_traps(expected, ARRAY_SIZE(expected));
+}
+
+/* No trap in the system call, nor right after it */
+static void x86_trap_int80(void)
+{
+    static const int expected[] = { 1, 2, 2, 2, 2 };
+    long rc = SYS_getpid;
+
+    sigh_install(SIGTRAP, &x86_trap_handler);
+
+    asmVolatile(X86_SET_TF
+                "int $0x80\n\t"
+                "incl %1\n\t"
+                "incl %1\n\t"
+                X86_CLEAR_TF
+                : "+a" (rc), "+m" (x86_step)
+                : /* no other input */
+                : "memory", "cc");
+
+    DEVSHELL_CMD_ASSERT(rc == getpid());
+    x86_check_traps(expected, ARRAY_SIZE(expected));
+}
+
+/* The four traps at the step 0 are in the vdso, that sysexit returns to */
+static void x86_trap_sysenter(void)
+{
+    static const int expected[] = { 0, 0, 0, 0, 1, 2, 2, 2, 2 };
+    long rc = SYS_getpid;
+
+    sigh_install(SIGTRAP, &x86_trap_handler);
+
+    asmVolatile(X86_BEFORE_SYSENTER
+                X86_SET_TF
+                X86_SYSENTER
+                "incl %1\n\t"
+                "incl %1\n\t"
+                X86_CLEAR_TF
+                : "+a" (rc), "+m" (x86_step)
+                : /* no other input */
+                : "memory", "cc");
+
+    DEVSHELL_CMD_ASSERT(rc == getpid());
+    x86_check_traps(expected, ARRAY_SIZE(expected));
+}
+
+/* The instruction that raises the debug exception by itself: `int1` */
+static void x86_trap_int1(void)
+{
+    asmVolatile(".byte 0xf1\n\t");
+}
+
+/* Test the trap flag: the CPU raises an exception after each instruction */
+int cmd_x86_trap(int argc, char **argv)
+{
+    sigh_run("Trap flag, no handler", &x86_trace_code, -SIGTRAP);
+    sigh_run("Trap flag, SIGTRAP ignored", &x86_trap_ignored, -SIGTRAP);
+    sigh_run("Trap flag, SIGTRAP blocked", &x86_trap_blocked, -SIGTRAP);
+    sigh_run("Trap flag, with a handler", &x86_trap_handled, 0);
+    sigh_run("Trap flag and int 0x80", &x86_trap_int80, 0);
+    sigh_run("Trap flag and sysenter", &x86_trap_sysenter, 0);
+    sigh_run("The instruction int1", &x86_trap_int1, -SIGTRAP);
+    return 0;
+}
+
 #else
 
 int cmd_sysenter_sig(int argc, char **argv)
@@ -251,6 +395,12 @@ int cmd_sysenter_sig(int argc, char **argv)
 }
 
 int cmd_x86_flags(int argc, char **argv)
+{
+    printf("Not on x86 (32 bit): skip\n");
+    return 0;
+}
+
+int cmd_x86_trap(int argc, char **argv)
 {
     printf("Not on x86 (32 bit): skip\n");
     return 0;

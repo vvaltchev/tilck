@@ -16,6 +16,7 @@
 
 .global syscall_int80_entry
 .global sysenter_entry
+.global debug_fault_in_kernel
 .global context_switch
 .global soft_interrupt_resume
 
@@ -48,6 +49,7 @@ FUNC(sysenter_entry):
     push X86_USER_DATA_SEL                      # SS
     push ebp                                    # ESP: see the point 7 above
     pushf                                       # EFLAGS
+.sysenter_eflags_saved:
     push X86_USER_CODE_SEL                      # CS
     push offset sysexit_user_code_user_vaddr    # EIP
 
@@ -88,9 +90,64 @@ FUNC(sysenter_entry):
     and dword ptr [esp], ~EFLAGS_IF
     popf
     sti
+.sysexit:                 # one instruction after `popf`: see below
     sysexit
 
 END_FUNC(sysenter_entry)
+
+/*
+ * The Debug Exception, raised in kernel mode: fault1 jumps here.
+ *
+ * With the trap flag set, a program gets this exception after each instruction.
+ * Sysenter does not clear the flag. So, in that case, the exception comes in
+ * the kernel, in two places: at the first instruction of sysenter_entry and, as
+ * `popf` sets the flag again, after the instruction that follows it. Handling
+ * them here costs nothing to the other system calls.
+ *
+ * On the stack: eip, cs, eflags. Note: fault1 has to check cs first, because
+ * in user mode a program can get this exception with any eip: it just has to
+ * jump there.
+ */
+FUNC(debug_fault_in_kernel):
+
+    cmp dword ptr [esp], offset sysenter_entry
+    je .sysenter_with_trap_flag
+
+    cmp dword ptr [esp], offset .sysexit
+    je .sysexit_with_trap_flag
+
+    push 0
+    push 1
+    jmp asm_fault_entry     # A bug in the kernel: let it panic
+
+.sysenter_with_trap_flag:
+
+    /*
+     * Go on from the `pushf` of sysenter_entry, with the same stack that it
+     * leaves: eflags, ESP, SS. The CPU has cleared the trap flag, that remains
+     * in the eflags to restore at the end.
+     */
+    push eax
+    mov eax, [esp + 12]
+    mov [esp + 4], eax                          # EFLAGS, in place of eip
+    pop eax
+    mov [esp + 4], ebp                          # ESP, in place of cs
+    mov dword ptr [esp + 8], X86_USER_DATA_SEL  # SS, in place of eflags
+    jmp .sysenter_eflags_saved
+
+.sysexit_with_trap_flag:
+
+    /*
+     * Return to user mode with `iret`: it can set the trap flag and the first
+     * exception comes after one user instruction, not here. As `popf` has left
+     * the stack at the user ESP and SS, the CPU has just completed the frame of
+     * `iret`: only the first two values are the ones of the kernel.
+     */
+    mov [esp], edx                              # EIP
+    mov dword ptr [esp + 4], X86_USER_CODE_SEL  # CS
+    iret
+
+END_FUNC(debug_fault_in_kernel)
 
 FUNC(syscall_int80_entry):
 
