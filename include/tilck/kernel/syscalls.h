@@ -467,11 +467,11 @@ long sys_faccessat(int dfd, const char *u_path, int mode);
 
 long sys_pselect6(int nfds, fd_set *readfds,
                   fd_set *writefds, fd_set *exceptfds,
-                  struct k_timespec64 *u_timeout, sigset_t *u_sig);
+                  struct k_user_timespec64 *u_limit, const void *u_sig);
 
 long sys_ppoll(struct pollfd *ufds, unsigned int nfds,
-               struct k_timespec64 *tsp, const sigset_t *sigmask,
-               size_t sigsetsize);
+               struct k_user_timespec64 *u_limit, const sigset_t *u_mask,
+               size_t mask_size);
 
 CREATE_STUB_SYSCALL_IMPL(sys_unshare)
 CREATE_STUB_SYSCALL_IMPL(sys_set_robust_list)
@@ -591,8 +591,15 @@ CREATE_STUB_SYSCALL_IMPL(sys_timer_gettime)
 CREATE_STUB_SYSCALL_IMPL(sys_timer_settime)
 CREATE_STUB_SYSCALL_IMPL(sys_timerfd_gettime)
 CREATE_STUB_SYSCALL_IMPL(sys_timerfd_settime)
-CREATE_STUB_SYSCALL_IMPL(sys_pselect6_time32)
-CREATE_STUB_SYSCALL_IMPL(sys_ppoll_time32)
+
+long sys_pselect6_time32(int nfds, fd_set *readfds,
+                         fd_set *writefds, fd_set *exceptfds,
+                         struct k_timespec32 *u_limit, const void *u_sig);
+
+long sys_ppoll_time32(struct pollfd *ufds, unsigned int nfds,
+                      struct k_timespec32 *u_limit, const sigset_t *u_mask,
+                      size_t mask_size);
+
 CREATE_STUB_SYSCALL_IMPL(sys_io_pgetevents)
 CREATE_STUB_SYSCALL_IMPL(sys_recvmmsg)
 CREATE_STUB_SYSCALL_IMPL(sys_mq_timedsend)

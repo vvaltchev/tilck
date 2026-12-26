@@ -1419,3 +1419,100 @@ int cmd_sigcont_wait(int argc, char **argv)
 
     return 0;
 }
+
+#define SIGPEND_POLL_MS             300
+
+static bool sigpend_poll_select;       /* pselect(), instead of ppoll() */
+static bool sigpend_poll_blocks;       /* SIGTSTP blocked just by the call */
+static int sigpend_poll_rc;            /* what the call has to return */
+
+static void sigpend_poll_child(void)
+{
+    const struct timespec limit = { .tv_nsec = SIGPEND_POLL_MS * 1000000 };
+    const unsigned mask = sigpend_poll_blocks ? 0 : SIG_BIT(SIGTSTP);
+    int rc, saved_errno, start, elapsed;
+    sigset_t set;
+
+    sigh_install(SIGUSR1, &sp_count_handler);
+    sigh_set_mask(mask);
+    sp_let_parent_act();
+
+    sigemptyset(&set);
+
+    if (sigpend_poll_blocks)
+        sigaddset(&set, SIGTSTP);
+
+    start = sigcont_wait_get_ms();
+
+    if (sigpend_poll_select)
+        rc = pselect(0, NULL, NULL, NULL, &limit, &set);
+    else
+        rc = ppoll(NULL, 0, &limit, &set);
+
+    saved_errno = rc < 0 ? errno : 0;
+    elapsed = sigcont_wait_get_ms() - start;
+    printf("    rc: %d, errno: %d, elapsed: %d ms, handler runs: %d\n",
+           rc, saved_errno, elapsed, sp_count);
+
+    DEVSHELL_CMD_ASSERT(rc == sigpend_poll_rc);
+    DEVSHELL_CMD_ASSERT(sp_count == (rc < 0));
+    DEVSHELL_CMD_ASSERT(saved_errno == (rc < 0 ? EINTR : 0));
+    DEVSHELL_CMD_ASSERT(rc < 0 || elapsed >= SIGPEND_POLL_MS - 20);
+    DEVSHELL_CMD_ASSERT(!sp_is_pending(SIGTSTP));
+    sigh_check_mask("After the call", mask);
+}
+
+static int sigpend_poll_start(bool blocks, int rc)
+{
+    sigpend_poll_blocks = blocks;
+    sigpend_poll_rc = rc;
+    return sp_start(&sigpend_poll_child);
+}
+
+/*
+ * Test SIGTSTP with the signal mask of ppoll() and pselect(). If that unblocks
+ * it, the process stops inside the call, and then it goes on waiting. If that
+ * blocks it, the process stops when the call is over.
+ */
+int cmd_sigpend_poll(int argc, char **argv)
+{
+    int pid;
+
+    for (int i = 0; i < 2; i++) {
+
+        sigpend_poll_select = i == 1;
+        printf("%s\n", i == 1 ? "pselect()" : "ppoll()");
+
+        printf("  SIGTSTP pending, unblocked by the call\n");
+        pid = sigpend_poll_start(false, 0);
+        kill(pid, SIGTSTP);
+        sp_expect("sent", pid, SP_NOTHING);
+        sp_pipe_write(sp_go_pipe);
+        sp_expect("in the call", pid, SP_STOPPED(SIGTSTP));
+        kill(pid, SIGCONT);
+        sp_expect("after SIGCONT, it waits", pid, SP_NOTHING);
+        sp_expect("at the end", pid, 0);
+
+        printf("  SIGTSTP during the call, blocked by it\n");
+        pid = sigpend_poll_start(true, 0);
+        sp_pipe_write(sp_go_pipe);
+        usleep(50 * 1000);
+        kill(pid, SIGTSTP);
+        sp_expect("in the call", pid, SP_NOTHING);
+        sp_expect("at the end", pid, SP_STOPPED(SIGTSTP));
+        kill(pid, SIGCONT);
+        sp_expect("after SIGCONT", pid, 0);
+
+        printf("  SIGTSTP during the call, blocked by it, then SIGUSR1\n");
+        pid = sigpend_poll_start(true, -1);
+        sp_pipe_write(sp_go_pipe);
+        usleep(50 * 1000);
+        kill(pid, SIGTSTP);
+        kill(pid, SIGUSR1);
+        sp_expect("at the end", pid, SP_STOPPED(SIGTSTP));
+        kill(pid, SIGCONT);
+        sp_expect("after SIGCONT", pid, 0);
+    }
+
+    return 0;
+}

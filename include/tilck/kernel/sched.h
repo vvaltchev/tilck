@@ -211,10 +211,10 @@ struct task {
     bool dying;
 
     /*
-     * sigsuspend() has replaced sa_mask, and sa_old_mask is what the task has
-     * to find there when it goes back to user space. Invariant: true only from
-     * the first moment to the second one, in the same system call. See
-     * process_signals().
+     * A system call like sigsuspend() has replaced sa_mask, and sa_old_mask is
+     * what the task has to find there when it goes back to user space.
+     * Invariant: true only from the first moment to the second one, in the same
+     * system call. See set_temp_sig_mask() and process_signals().
      */
     bool restore_old_mask;
 

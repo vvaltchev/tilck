@@ -195,6 +195,42 @@ static void set_sig_mask(struct task *ti, const ulong *mask)
     __del_sig(ti->sa_mask, SIGSTOP);
 }
 
+/*
+ * For a system call that waits with a signal mask of its own: use `mask` until
+ * the end of the call. The old mask is put back by process_signals(), after it
+ * has chosen with this one the signal to deliver, or by drop_temp_sig_mask().
+ *
+ * As any system call that unblocks signals, the caller has to take the ones it
+ * finds pending, before the preemption is enabled: see pending_signals().
+ */
+void set_temp_sig_mask(const ulong *mask)
+{
+    struct task *const curr = get_curr_task();
+
+    ASSERT(!is_preemption_enabled());
+    ASSERT(!curr->restore_old_mask);
+
+    memcpy(curr->sa_old_mask, curr->sa_mask, sizeof(curr->sa_old_mask));
+    curr->restore_old_mask = true;
+    set_sig_mask(curr, mask);
+}
+
+/*
+ * Put back the old mask before the end of the system call. That one can let in
+ * other signals: the preemption has to stay disabled until process_signals(),
+ * which takes them.
+ */
+void drop_temp_sig_mask(void)
+{
+    struct task *const curr = get_curr_task();
+
+    ASSERT(!is_preemption_enabled());
+    ASSERT(curr->restore_old_mask);
+
+    set_sig_mask(curr, curr->sa_old_mask);
+    curr->restore_old_mask = false;
+}
+
 static void block_all_signals(struct task *ti)
 {
     memset(ti->sa_mask, 0xff, sizeof(ti->sa_mask));
@@ -423,9 +459,10 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
     if (UNLIKELY(ti->restore_old_mask)) {
 
         /*
-         * The way out of sigsuspend(). Its mask was there to choose the signal
-         * above. From now on, the mask is the one that the task had before, no
-         * matter what we do: a new sigframe gets that one.
+         * The way out of sigsuspend(), or of another call that has a mask: see
+         * set_temp_sig_mask(). That was there to choose the signal above. From
+         * now on, the mask is the one that the task had before, no matter what
+         * we do: a new sigframe gets that one.
          */
         ASSERT(sig_state == sig_in_syscall);
         set_sig_mask(ti, ti->sa_old_mask);
@@ -967,7 +1004,6 @@ sys_rt_sigpending(sigset_t *u_set, size_t sigsetsize)
 
 int sys_rt_sigsuspend(sigset_t *u_mask, size_t sigsetsize)
 {
-    struct task *curr = get_curr_task();
     ulong mask[K_SIGACTION_MASK_WORDS];
 
     ASSERT(!is_preemption_enabled()); /* Thanks to SYSFL_NO_PREEMPT */
@@ -979,10 +1015,7 @@ int sys_rt_sigsuspend(sigset_t *u_mask, size_t sigsetsize)
         return -EFAULT;
 
     /* From here on, the way out is process_signals(): it restores the mask */
-    ASSERT(!curr->restore_old_mask);
-    memcpy(curr->sa_old_mask, curr->sa_mask, sizeof(curr->sa_old_mask));
-    curr->restore_old_mask = true;
-    set_sig_mask(curr, mask);
+    set_temp_sig_mask(mask);
 
     /* OK, now go to sleep, behaving like sys_pause() */
     return sys_pause();

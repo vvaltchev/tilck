@@ -71,6 +71,10 @@ considered as *not implemented yet*.
  sys_clock_getres_time32    | compliant [10]
  sys_select                 | full
  sys_poll                   | full
+ sys_pselect6               | full
+ sys_pselect6_time32        | full
+ sys_ppoll                  | full
+ sys_ppoll_time32           | full
  sys_readlink               | full
  sys_creat                  | full
  sys_unlink                 | full

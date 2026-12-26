@@ -8,6 +8,7 @@
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/fs/vfs.h>
+#include <tilck/kernel/pwait.h>
 #include <tilck/kernel/timer.h>
 
 static int
@@ -323,36 +324,37 @@ int sys_poll(struct pollfd *user_fds, nfds_t nfds, int timeout)
     return do_poll(user_fds, nfds, ticks);
 }
 
-long sys_ppoll(struct pollfd *ufds, unsigned int nfds,
-               struct k_timespec64 *tsp, const sigset_t *sigmask,
-               size_t sigsetsize)
+static long
+do_ppoll(struct pollfd *user_fds,
+         nfds_t nfds,
+         void *u_limit,
+         enum pwait_time_fmt fmt,
+         const sigset_t *u_mask,
+         size_t mask_size)
 {
-    // TODO: Add full support for ppoll()
+    struct pwait w;
+    int rc;
 
-    struct k_timespec64 ts;
-    int timeout = -1;
-    int rc = 0;
-
-    if (!ufds && !nfds && !tsp && !sigmask && !sigsetsize) {
-
-        disable_preemption();
-        rc = sys_pause();
-        enable_preemption();
+    if ((rc = pwait_begin(&w, u_limit, fmt, u_mask, mask_size)))
         return rc;
 
-    } else if (!sigmask && (sigsetsize == _NSIG/8)) {
-
-        if (tsp) {
-
-            if (copy_from_user(&ts, tsp, sizeof(ts)))
-                return -EFAULT;
-
-            timeout = (int)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
-        }
-
-        return sys_poll(ufds, nfds, timeout);
-
-    } else
-        return -ENOSYS;
+    return pwait_end(&w, do_poll(user_fds, nfds, w.ticks));
 }
 
+long sys_ppoll(struct pollfd *user_fds,
+               unsigned int nfds,
+               struct k_user_timespec64 *u_limit,
+               const sigset_t *u_mask,
+               size_t mask_size)
+{
+    return do_ppoll(user_fds, nfds, u_limit, pwait_time64, u_mask, mask_size);
+}
+
+long sys_ppoll_time32(struct pollfd *user_fds,
+                      unsigned int nfds,
+                      struct k_timespec32 *u_limit,
+                      const sigset_t *u_mask,
+                      size_t mask_size)
+{
+    return do_ppoll(user_fds, nfds, u_limit, pwait_time32, u_mask, mask_size);
+}

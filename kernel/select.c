@@ -7,6 +7,7 @@
 #include <tilck/kernel/user.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/fs/vfs.h>
+#include <tilck/kernel/pwait.h>
 #include <tilck/kernel/timer.h>
 
 struct select_ctx {
@@ -453,59 +454,68 @@ int sys_select(int user_nfds,
     return rc;
 }
 
-long sys_pselect6(int user_nfds,
+/* The signal mask of pselect6() and its size: see sys_pselect6() */
+struct pselect_mask {
+    const sigset_t *mask;
+    size_t size;
+};
+
+static long
+do_pselect6(int nfds,
+            fd_set *user_rfds,
+            fd_set *user_wfds,
+            fd_set *user_efds,
+            void *u_limit,
+            enum pwait_time_fmt fmt,
+            const void *u_sig)
+{
+    struct pselect_mask sig = { 0 };
+    struct pwait w;
+    int rc;
+
+    if (u_sig && copy_from_user(&sig, u_sig, sizeof(sig)))
+        return -EFAULT;
+
+    if ((rc = pwait_begin(&w, u_limit, fmt, sig.mask, sig.size)))
+        return rc;
+
+    rc = do_select(nfds, user_rfds, user_wfds, user_efds, w.ticks);
+    return pwait_end(&w, rc);
+}
+
+/*
+ * No system call has more than six arguments. So, the last one of pselect6() is
+ * a pointer to both the pointer to the mask and its size. Any of the pointers
+ * can be NULL.
+ */
+long sys_pselect6(int nfds,
                   fd_set *user_rfds,
                   fd_set *user_wfds,
                   fd_set *user_efds,
-                  struct k_timespec64 *u_timeout,
-                  sigset_t *u_sig)
+                  struct k_user_timespec64 *u_limit,
+                  const void *u_sig)
 {
-    // TODO: Add full support for pselect6()
+    return do_pselect6(nfds,
+                       user_rfds,
+                       user_wfds,
+                       user_efds,
+                       u_limit,
+                       pwait_time64,
+                       u_sig);
+}
 
-    ulong sigmask[K_SIGACTION_MASK_WORDS];
-    struct k_timespec64 k_timeout;
-    long rc;
-    int copy_rc;
-
-    if (copy_from_user(sigmask, u_sig, sizeof(sigmask)))
-        return -EFAULT;
-
-    for (int i = 0; i < K_SIGACTION_MASK_WORDS; i++) {
-
-        if (sigmask[i]) {
-            /* We don't support signal masks here yet. */
-            return -ENOSYS;
-        }
-    }
-
-    if (u_timeout) {
-        if (copy_from_user(&k_timeout, u_timeout, sizeof(* u_timeout)))
-            return -EFAULT;
-
-        k_timeout.tv_nsec = k_timeout.tv_nsec / 1000;
-
-        /* separate var: `rc` below must keep sys_select()'s result */
-        copy_rc = copy_to_user(u_timeout, &k_timeout, sizeof(* u_timeout));
-        if (copy_rc)
-            return copy_rc;
-    }
-
-    rc = sys_select(user_nfds,
-                    user_rfds,
-                    user_wfds,
-                    user_efds,
-                    (struct k_timeval *)u_timeout);
-
-    if (u_timeout) {
-        if (copy_from_user(&k_timeout, u_timeout, sizeof(* u_timeout)))
-            return -EFAULT;
-
-        k_timeout.tv_nsec = k_timeout.tv_nsec * 1000;
-
-        copy_rc = copy_to_user(u_timeout, &k_timeout, sizeof(* u_timeout));
-        if (copy_rc)
-            return copy_rc;
-    }
-
-    return rc;
+long sys_pselect6_time32(int nfds,
+                         fd_set *user_rfds,
+                         fd_set *user_wfds,
+                         fd_set *user_efds,
+                         struct k_timespec32 *u_limit,
+                         const void *u_sig)
+{
+    return do_pselect6(nfds,
+                       user_rfds,
+                       user_wfds,
+                       user_efds,
+                       u_limit,
+                       pwait_time32,
+                       u_sig);
 }
