@@ -685,16 +685,32 @@ by a run, unless it says "by reading". To become rows of
     with ENOEXEC: the caller goes on. Segments in descending order run on
     Linux; Tilck refuses them, as the ELF format wants them ascending and
     the check for the overlaps relies on that.
-- **`sys_tilck_cmd()` does not check a negative command number:** the
-  kernel loads a function pointer from outside its table and calls it. A
-  panic on i386 and riscv64; by reading, the program can probably choose
-  what is called. Open.
-- **`fstatat()` with `AT_EMPTY_PATH` reads the program's pointer with no
-  check:** a panic on both. Open.
-- **`munmap()` of a file page past the end of the file panics on
-  riscv64,** when no page table is there. Open.
-- **`nanosleep()`, in its form with a 32-bit time, copies 12 bytes from
-  the program into 8 on the kernel stack** (by reading). Open.
+- **`sys_tilck_cmd()` did not check a negative command number:** the
+  kernel loaded a function pointer from outside its table and called it.
+  Tried: a program chose the address that the kernel called, on i386 and
+  riscv64. Fixed: `b0a4da6d5`. Met in the sweep and fixed:
+  - the numbers with no system call called address 0 (i386: 387 to 392,
+    415, 449 to 498; riscv64: 38): `7fc826100`;
+  - the three old signal calls of i386 stopped the kernel:
+    `b0d3a880d`;
+  - a count taken from the program in a command of the debug panel:
+    `0e010c558`.
+- **`fstatat()` with `AT_EMPTY_PATH` read the program's pointer with no
+  check:** a panic on both. Fixed: `d3c5234fb`. Met in the sweep
+  and fixed:
+  - `getcwd()` read and wrote the buffer of the program directly after
+    the copy (`e0e0d8d64`);
+  - `utimensat()` set the time of a file from a variable that nobody had
+    written: a piece of the kernel stack, read back with `stat()`
+    (`80d051451`);
+  - the first line of a script was read past its buffer in `execve()`
+    (`a1cbdde66`);
+  - the buffer for the coverage data was not checked (`28bd4b937`).
+- **`munmap()` of a file page past the end of the file panicked on
+  riscv64,** when no page table was there. Fixed: `a3e165cff`.
+- **`nanosleep()`, in its form with a 32-bit time, copied 12 bytes from
+  the program into 8 on the kernel stack:** four bytes chosen by the
+  program, shown with a canary. Fixed: `d4e3b23a2`.
 - **A user program that set the trap flag with `popf` panicked the kernel**
   (i386): the debug fault had no handler. Fixed: `08f399ee4`; the program
   gets `SIGTRAP`.
@@ -707,10 +723,16 @@ by a run, unless it says "by reading". To become rows of
   The same commit closes a window before `sysexit` in which an interrupt,
   then a signal, made the kernel run user addresses in kernel mode: with a
   delay added there, 10 panics in 10 runs before and none after.
-- **A CPU exception that has no handler stops the kernel also when it comes
-  from a user program** (i386): the `bound` instruction and an unmasked SSE
-  exception were tried; exceptions 11 and 12 by reading. Linux kills the
-  process. Open.
+- **A CPU exception that has no handler stopped the kernel also when it
+  came from a user program** (i386): the `bound` instruction and an
+  unmasked SSE exception were tried. Fixed as a class: `53550e6c3`.
+  From user mode the process gets the signal that Linux sends, from one
+  table; from kernel mode it is still a panic. Tested with `bound` and
+  `into` only.
+- **A program that unmasks an SSE or x87 exception loses that setting**
+  when the kernel uses the FPU in between (seen only when the framebuffer
+  console is in use): the exception then does not come. Not looked into.
+  Open.
 - **The sixth argument of a system call made with `sysenter` is wrong**
   (i386): `mmap2()` with an offset fails with EINVAL. Open.
 - **No room on the stack for the frame of a handler:** the process is killed
