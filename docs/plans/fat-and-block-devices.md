@@ -136,9 +136,10 @@ Left open by this work, and fixed in a second round (`fa2131346` to
 `eeb4363b0`):
 
 - **The legacy bootloader had a limit of 64 KB that nothing checked.** The
-  build now fails when a stage does not fit. **It has 656 bytes left** in a
-  debug build (64880 of 65536). Measured ways out: stripping its symbol
-  table gives 10.9 KB (not booted); a limit of 72 KB boots.
+  build now fails when a stage does not fit. It had 656 bytes left in a
+  debug build (64880 of 65536); since `395f28fe3` its file has no symbol table
+  and takes 54660 bytes, with 10876 free. The limit is the place where the
+  boot partition begins (`MAX_BOOTLOADER_BIN_SZ_KB`).
 - The bootloader loaded the kernel file over the boot partition on a
   machine with very little memory (`07127763a`).
 - The compaction moves the root directory of a FAT32 volume; only a `..`
