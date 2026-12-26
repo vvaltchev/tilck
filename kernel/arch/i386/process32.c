@@ -185,11 +185,20 @@ setup_usermode_task_regs(regs_t *r, void *entry, void *stack_addr)
  * Sched functions that are here because of arch-specific statements.
  */
 
+/*
+ * Does `ti` use the FPU? It does since its first FPU instruction, or since its
+ * creation if its parent did, until it calls execve(). If so, the FPU registers
+ * are a part of its state as the other ones: they have to be saved and restored
+ * at each switch, also if it was in a system call. The kernel does not change
+ * them there, but the task that runs next can.
+ *
+ * Note: that's not what REGS_FL_FPU_ENABLED in ti->state_regs says. If the task
+ * was in the kernel, those are the registers of the kernel.
+ */
 static inline bool
 is_fpu_enabled_for_task(struct task *ti)
 {
-    return get_task_arch_fields(ti)->fpu_regs &&
-           (ti->state_regs->custom_flags & REGS_FL_FPU_ENABLED);
+    return get_task_arch_fields(ti)->fpu_in_use;
 }
 
 void
@@ -218,6 +227,8 @@ arch_usermode_task_switch(struct task *ti)
     }
 
     if (!ti->running_in_kernel) {
+        ASSERT(!(state->custom_flags & REGS_FL_FPU_ENABLED) ==
+               !is_fpu_enabled_for_task(ti));
         process_signals(ti, sig_in_usermode, state);
     }
 

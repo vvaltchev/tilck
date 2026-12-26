@@ -283,9 +283,13 @@ bool allocate_fpu_regs(arch_task_members_t *arch_fields)
     return true;
 }
 
+/* The first FPU instruction of a task, since the last execve() */
 static void
 handle_no_coproc_fault(regs_t *r)
 {
+    arch_task_members_t *const arch_fields =
+        get_task_arch_fields(get_curr_task());
+
     if (is_kernel_thread(get_curr_task())) {
         panic("FPU instructions used in kernel outside an fpu_context!");
     }
@@ -305,11 +309,13 @@ handle_no_coproc_fault(regs_t *r)
         panic("x87 FPU instructions not supported on CPUs without SSE");
     }
 
+    ASSERT(!is_preemption_enabled()); /* Thanks to fault_entry() */
     ASSERT(!(r->custom_flags & REGS_FL_FPU_ENABLED));
+    ASSERT(!arch_fields->fpu_in_use);
 
 #if FORK_NO_COW
 
-    ASSERT(get_task_arch_fields(get_curr_task())->fpu_regs != NULL);
+    ASSERT(arch_fields->fpu_regs != NULL);
 
     /*
      * With the current implementation, even when the fpu_regs are
@@ -327,9 +333,6 @@ handle_no_coproc_fault(regs_t *r)
 
 #else
 
-    arch_task_members_t *const arch_fields =
-        get_task_arch_fields(get_curr_task());
-
     /*
      * We can hit this fault at MOST once in the lifetime of a task. These
      * sanity checks ensures that, in no case, we allocated the fpu_regs
@@ -344,6 +347,7 @@ handle_no_coproc_fault(regs_t *r)
 
 #endif
 
+    arch_fields->fpu_in_use = true;
     r->custom_flags |= REGS_FL_FPU_ENABLED;
 }
 

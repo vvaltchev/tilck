@@ -20,10 +20,12 @@ struct riscv_fpu_regs {
     u32 fcsr;
 };
 
+/* Among the others, the first FPU instruction of a task, since execve() */
 static void handle_inst_illegal_fpu_fault(regs_t *r)
 {
     const int int_num = r->int_num;
     struct task *curr = get_curr_task();
+    arch_task_members_t *const arch_fields = get_task_arch_fields(curr);
 
     if (is_kernel_thread(curr) || in_syscall(curr))
         goto normal_illegal_fault;
@@ -36,9 +38,12 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
         !riscv_cpu_features.isa_exts.q)
         goto normal_illegal_fault;
 
+    ASSERT(!is_preemption_enabled()); /* Thanks to fault_entry() */
+    ASSERT(!arch_fields->fpu_in_use);
+
 #if FORK_NO_COW
 
-    ASSERT(get_task_arch_fields(curr)->fpu_regs != NULL);
+    ASSERT(arch_fields->fpu_regs != NULL);
 
     /*
      * With the current implementation, even when the fpu_regs are
@@ -56,8 +61,6 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
 
 #else
 
-    arch_task_members_t *const arch_fields = get_task_arch_fields(curr);
-
     /*
      * We can hit this fault at MOST once in the lifetime of a task. These
      * sanity checks ensures that, in no case, we allocated the fpu_regs
@@ -73,6 +76,7 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
 
 #endif
 
+    arch_fields->fpu_in_use = true;
     r->sstatus |= SR_FS;
     return;
 

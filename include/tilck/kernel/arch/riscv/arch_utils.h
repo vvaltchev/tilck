@@ -67,7 +67,8 @@ struct riscv_arch_proc_members {
 };
 
 struct riscv_arch_task_members {
-    u64 fpu_regs_size;
+    u32 fpu_regs_size;
+    bool fpu_in_use;         /* see is_fpu_enabled_for_task() */
     void *fpu_regs;
 };
 

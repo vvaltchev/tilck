@@ -490,12 +490,6 @@ int cmd_x86_trap(int argc, char **argv)
  * the one that Linux sends (measured). The ones the kernel already handled
  * (division by zero, invalid opcode, general protection) have their own tests:
  * sigfpe, sigill, sigsegv*.
- *
- * The SSE and the x87 exceptions (both SIGFPE) are not here: to raise one, a
- * program unmasks it and then divides by zero, and that unmasked state does not
- * survive the kernel using the FPU in between (the framebuffer console does),
- * so the test would be flaky. The signal for them is in the fault table all the
- * same, measured on Linux.
  */
 
 /* Out of bounds (#BR, 5): the index is below the lower bound */
@@ -518,10 +512,104 @@ static void x86_fault_into(void)
                 : "eax", "cc");
 }
 
+#define X86_MXCSR_DEFAULT           0x1f80
+#define X86_MXCSR_ZE                (1u << 2)      /* it has happened */
+#define X86_MXCSR_ZM                (1u << 9)      /* it's masked */
+
+/*
+ * Let the others use the FPU: the kernel, that draws the text with it when the
+ * console is on the framebuffer, and another process, that masks everything.
+ */
+static void x86_let_others_use_fpu(void)
+{
+    static const u32 mxcsr = X86_MXCSR_DEFAULT;
+    static const char lines[100] = { [0 ... 99] = '\n' };
+    int fd, pid, rc;
+
+    fd = open("/dev/tty1", O_WRONLY | O_NOCTTY);
+
+    if (fd >= 0) {
+        rc = write(fd, lines, sizeof(lines));
+        DEVSHELL_CMD_ASSERT(rc == sizeof(lines));
+        close(fd);
+    }
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        asmVolatile("fninit\n\t"
+                    "ldmxcsr %0\n\t"
+                    : /* no output */
+                    : "m" (mxcsr));
+        _exit(0);
+    }
+
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+}
+
+/*
+ * A division by zero with SSE (#XM, 19), after that exception is unmasked.
+ *
+ * The CPU that QEMU emulates when there is no KVM, as in CI, never raises this
+ * exception: it just sets the bit that says that it has happened. In that case,
+ * check that it was still unmasked: that's what the kernel has to take care of.
+ */
+static void x86_fault_sse(void)
+{
+    u32 mxcsr = X86_MXCSR_DEFAULT & ~X86_MXCSR_ZM;
+    int pid, wstatus, rc;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        asmVolatile("ldmxcsr %0" : : "m" (mxcsr));
+        x86_let_others_use_fpu();
+
+        asmVolatile("movl $0x3f800000, %%eax\n\t"
+                    "movd %%eax, %%xmm0\n\t"
+                    "xorps %%xmm1, %%xmm1\n\t"
+                    "divss %%xmm1, %%xmm0\n\t"
+                    "stmxcsr %0\n\t"
+                    : "=m" (mxcsr)
+                    : /* no input */
+                    : "eax");
+
+        printf("No signal, mxcsr: %#x\n", mxcsr);
+        exit(!(mxcsr & X86_MXCSR_ZE) || (mxcsr & X86_MXCSR_ZM));
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    rc = WIFSIGNALED(wstatus) ? -WTERMSIG(wstatus) : WEXITSTATUS(wstatus);
+    printf("Division by zero (SSE): %d, expected: %d\n", rc, -SIGFPE);
+    DEVSHELL_CMD_ASSERT(rc == -SIGFPE || rc == 0);
+}
+
+/* The same with the x87 FPU (#MF, 16) */
+static void x86_fault_x87(void)
+{
+    static const u16 fcw = 0x37f & ~(1u << 2);
+
+    asmVolatile("fldcw %0" : : "m" (fcw));
+    x86_let_others_use_fpu();
+
+    asmVolatile("fld1\n\t"
+                "fldz\n\t"
+                "fdivrp\n\t"
+                "fwait\n\t");
+}
+
 int cmd_x86_faults(int argc, char **argv)
 {
     sigh_run("Out of bounds (bound)", &x86_fault_bound, -SIGSEGV);
     sigh_run("Overflow (into)", &x86_fault_into, -SIGSEGV);
+    x86_fault_sse();
+    sigh_run("Division by zero (x87)", &x86_fault_x87, -SIGFPE);
     return 0;
 }
 

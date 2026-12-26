@@ -246,6 +246,29 @@ sys_set_tid_address(int *tidptr)
  */
 #if defined(arch_x86_family) || defined(__riscv)
 
+/*
+ * The child of fork() goes on with a copy of the FPU registers of its parent,
+ * as it does with the other registers. The parent is running, so its registers
+ * are in the FPU.
+ */
+static bool
+fork_fpu_regs(struct task *child, struct task *parent)
+{
+    arch_task_members_t *const arch = get_task_arch_fields(child);
+    arch_task_members_t *const parent_arch = get_task_arch_fields(parent);
+
+    ASSERT(!is_preemption_enabled());
+    ASSERT(parent == get_curr_task());
+
+    if (!arch->fpu_regs && !allocate_fpu_regs(arch))
+        return false; // out-of-memory
+
+    save_curr_fpu_ctx_if_enabled();
+    memcpy(arch->fpu_regs, parent_arch->fpu_regs, arch->fpu_regs_size);
+    arch->fpu_in_use = true;
+    return true;
+}
+
 bool
 arch_specific_new_task_setup(struct task *ti, struct task *parent)
 {
@@ -272,6 +295,7 @@ arch_specific_new_task_setup(struct task *ti, struct task *parent)
              * We already have an FPU regs buffer: just clear its contents and
              * keep it allocated.
              */
+            arch->fpu_in_use = false;
             bzero(arch->fpu_regs, arch->fpu_regs_size);
 
         } else {
@@ -298,6 +322,9 @@ arch_specific_new_task_setup(struct task *ti, struct task *parent)
         }
     }
 
+    if (parent && get_task_arch_fields(parent)->fpu_in_use)
+        return fork_fpu_regs(ti, parent);
+
     return true;
 }
 
@@ -305,6 +332,7 @@ void
 arch_specific_free_task(struct task *ti)
 {
     arch_task_members_t *arch = get_task_arch_fields(ti);
+    arch->fpu_in_use = false;
     kfree2(arch->fpu_regs, arch->fpu_regs_size);
     arch->fpu_regs = NULL;
     arch->fpu_regs_size = 0;
@@ -324,7 +352,7 @@ arch_specific_free_task(struct task *ti)
     /* nothing to do */
 }
 
-#endif
+#endif /* defined(arch_x86_family) || defined(__riscv) */
 
 NORETURN void
 switch_to_task(struct task *ti)
