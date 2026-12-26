@@ -178,6 +178,12 @@ module Exhaustive
       out << "rc  #{argv.join(' ')}\n  planner: #{got.rc}\n" \
              "  model:   #{want.rc}"
     end
+    # What the check says, and not only that it says something.
+    if argv.include?("--check-for-updates") && got.message.nil? &&
+       got.notes.join("\n") != want.out
+      out << "says  #{argv.join(' ')}\n  planner: #{got.notes}\n" \
+             "  model:   #{want.out.lines(chomp: true)}"
+    end
     return out
   end
 

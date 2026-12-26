@@ -469,9 +469,7 @@ class TestPlanner < Minitest::Test
       FileUtils.rm_rf(bound(t).install_dir(Ver("1.0.0")))
       fake_install(t, Ver("1.0.0"), origin: :pinned)
       assert_empty Planner.upgradable(pkgmgr, world_now, scope)
-      p = Planner.plan_upgrade(pkgmgr, world_now, scope)
-      assert_empty p.builds
-      assert_match(/up to date/, p.notes.join("\n"))
+      assert Planner.plan_upgrade(pkgmgr, world_now, scope).empty?
     end
   end
 
@@ -488,7 +486,7 @@ class TestPlanner < Minitest::Test
                    %w[c b a].map { |n| w.of(n).first.record }
       stale = Planner.stale_installs(pkgmgr, w, scope)
       assert_equal %w[c a], stale.map { |p, _| p.name }
-      rc, lines = Planner.check_updates(pkgmgr, w, scope)
+      rc, lines = Planner.check_updates(pkgmgr, w, [scope])
       assert_equal 2, rc
       assert_equal ["NEEDS_REBUILD a c"], lines
     end
@@ -503,7 +501,7 @@ class TestPlanner < Minitest::Test
       a, b, _ = chain
       fake_install(a)
       fake_install(b)
-      rc, lines = Planner.check_updates(pkgmgr, judged, scope)
+      rc, lines = Planner.check_updates(pkgmgr, judged, [scope])
       assert_equal 2, rc
       assert_equal ["NEEDS_INSTALL c"], lines
       assert_equal ["c"], Planner.missing_dependencies(pkgmgr, judged, scope)
@@ -524,17 +522,17 @@ class TestPlanner < Minitest::Test
       pkgmgr.register(cc)
       fake_install(cc, Ver("1.0.0"))
       fake_install(cc, Ver("2.0.0"))
-      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, scope)
+      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope])
       assert_empty Planner.upgradable(pkgmgr, judged, scope)
 
       # One asked for by name at a version no longer offered is the
       # user's, and left alone; the same version installed as a
       # default is behind.
       fake_install(cc, Ver("0.9.0"), origin: :pinned)
-      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, scope)
+      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope])
       fake_install(cc, Ver("0.8.0"))
       assert_equal [2, ["NEEDS_UPGRADE gcc-i386-musl"]],
-                   Planner.check_updates(pkgmgr, judged, scope)
+                   Planner.check_updates(pkgmgr, judged, [scope])
     end
   end
 
@@ -548,7 +546,7 @@ class TestPlanner < Minitest::Test
       fake_install(t, Ver("1.0.0"))
       fake_install(t, Ver("0.9.0"), at: t.at(scope.with(arch: RV)).coords)
       refute bound(t).needs_upgrade?
-      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, scope)
+      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope])
       assert t.at(scope.with(arch: RV), world: judged).needs_upgrade?
     end
   end
@@ -563,31 +561,80 @@ class TestPlanner < Minitest::Test
                            target_arch: ALL_ARCHS["i386"])
       pkgmgr.register(cc)
       fake_install(cc, Ver("7.7.7"))
-      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, scope)
+      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope])
     end
   end
 
-  # ...for the installs supported where they are. An install is judged
-  # at its own coordinates, so one for another arch still reports
-  # what it misses; one at a board its package no longer builds for
-  # (the board was dropped from board_list) is nobody's to complete,
-  # and is left out.
-  def test_a_missing_dependency_is_judged_at_the_installs_own_place
+  # ...for the installs of the target. One for another arch reports what
+  # it misses when that arch is asked about; one at a board its package
+  # no longer builds for (the board was dropped from board_list) is
+  # nobody's to complete, and is left out.
+  def test_a_missing_dependency_is_reported_for_the_target_that_misses_it
     with_fake_tc do
-      rv = ALL_ARCHS["riscv64"]
-      d = FakePackage.new("d", arch_list: [rv])
-      u = FakePackage.new("u", arch_list: [rv], dep_list: [Dep("d", false)])
+      d = FakePackage.new("d", arch_list: [RV])
+      u = FakePackage.new("u", arch_list: [RV], dep_list: [Dep("d", false)])
       [d, u].each { |p| pkgmgr.register(p) }
-      fake_install(u, at: u.at(scope.with(arch: rv)).coords)
+      rv = scope.with(arch: RV)
+      fake_install(u, at: u.at(rv).coords)
 
-      # From an i386 invocation: the riscv64 install still misses d.
-      assert_equal ["d"], Planner.missing_dependencies(pkgmgr, judged, scope)
-
-      # The package stops building for that board: its install there
-      # is not this tree's to complete.
-      u.instance_variable_set(:@board_list, ["licheerv-nano"])
       assert_equal [], Planner.missing_dependencies(pkgmgr, judged, scope)
-      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, scope)
+      assert_equal ["d"], Planner.missing_dependencies(pkgmgr, judged, rv)
+      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope])
+      assert_equal [2, ["NEEDS_INSTALL d"]],
+                   Planner.check_updates(pkgmgr, judged, [scope, rv])
+
+      u.instance_variable_set(:@board_list, ["licheerv-nano"])
+      assert_equal [], Planner.missing_dependencies(pkgmgr, judged, rv)
+      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope, rv])
+    end
+  end
+
+  # -a and -b, as targets: every board of an arch, every arch, an arch
+  # that has no board and a stack that is the invocation's in all.
+  def test_the_targets_a_request_is_about
+    with_fake_tc do
+      sc = scope.with(stack: Ver("8.8.8"))
+      of = ->(**kw) {
+        ts = Planner.targets_of(req(:rebuild, **kw), sc)
+        assert_equal [Ver("8.8.8")], ts.map(&:stack).uniq
+        ts.map(&:target)
+      }
+      nano, virt = "riscv64/licheerv-nano", "riscv64/qemu-virt"
+      assert_equal ["i386/pc"], of.()
+      assert_equal ["i386/pc"], of.(board: :all)
+      assert_equal [virt], of.(arch: RV)
+      assert_equal [nano], of.(arch: RV, board: "licheerv-nano")
+      assert_equal [virt, nano], of.(arch: RV, board: :all)
+      assert_equal ["aarch64"], of.(arch: ALL_ARCHS["aarch64"], board: :all)
+      assert_equal ["i386/pc", "x86_64/pc", virt, nano, "aarch64"],
+                   of.(arch: :all)
+      # The shell's BOARD, where the arch is the shell's.
+      sc = Scope.new(**sc.to_h, arch: RV, board: "licheerv-nano", env_arch: RV,
+                     env_board: "licheerv-nano")
+      assert_equal [nano], of.()
+    end
+  end
+
+  # gnuefi, the one package an install of which is for two archs: i386's
+  # needs both, x86_64's its own.
+  def test_the_gnuefi_of_x86_64_is_of_i386_too
+    with_fake_tc do
+      gnuefi = REAL_PACKAGES.find { |p| p.name == "gnuefi" }
+      src = REAL_PACKAGES.find { |p| p.name == "gnuefi_src" }
+      [src, gnuefi].each { |p| pkgmgr.register(p) }
+      x64 = scope.with(arch: ALL_ARCHS["x86_64"])
+      fake_install(src)
+      fake_install(gnuefi)
+      fake_install(gnuefi, at: gnuefi.at(x64).coords, record: :changed)
+      stale = ->(sc) { Planner.stale_installs(pkgmgr, judged, sc)
+                              .map { |_, i| i.coords.machine } }
+      assert_equal ["tilck-x86_64"], stale.(scope)
+      assert_equal ["tilck-x86_64"], stale.(x64)
+      assert_empty stale.(scope.with(arch: RV))
+
+      fake_install(gnuefi, record: :changed)
+      assert_equal ["tilck-x86_64"], stale.(x64)
+      assert_equal 2, stale.(scope).length
     end
   end
 
@@ -611,7 +658,7 @@ class TestPlanner < Minitest::Test
       fake_install(t, record: :changed, origin: :pinned, mark: :auto)
       t.define_singleton_method(:dep_list) { [Dep("grown", false)] }
 
-      p = Planner.plan_rebuild(pkgmgr, judged, scope)
+      p = Planner.plan_rebuild(pkgmgr, judged, [scope])
       assert_equal %w[grown], p.actions.grep(Build).map(&:name)
       r = p.replaces.first
       assert_equal "t", r.install.pkgname
@@ -630,29 +677,50 @@ class TestPlanner < Minitest::Test
       fake_install(d, Ver("1.0.0"))
       fake_install(d, Ver("2.0.0"))
       fake_install(u, record: :changed)      # a fake install has no record
-      r = Planner.plan_rebuild(pkgmgr, judged, scope)
+      r = Planner.plan_rebuild(pkgmgr, judged, [scope])
       assert_kind_of Refusal, r
       assert_match(/host_u:1.0.0 has no record of which host_d/, r.message)
     end
   end
 
-  # ...at a board the package no longer builds for, while it still
-  # builds for the invocation's.
-  def test_rebuild_leaves_an_install_its_package_cannot_build_here
+  # An install at a board the package no longer builds for is no
+  # target's: nobody can rebuild it, and the check does not ask to, not
+  # even about that board.
+  def test_an_install_its_package_cannot_build_is_nobody_s_to_rebuild
     with_fake_tc do
       with_context(ARCH: RV, BOARD: "qemu-virt") do   # inside: the fake
         t = FakePackage.new("t", arch_list: [RV])     # tc sets ARCH too
         pkgmgr.register(t)
         nano = scope.with(arch: RV, board: "licheerv-nano")
         fake_install(t, at: t.at(nano).coords, record: :changed)
+        both = [scope, nano]
+        assert_equal 1, Planner.plan_rebuild(pkgmgr, judged, both).actions.length
+
         t.instance_variable_set(:@board_list, ["qemu-virt"])  # dropped
-        p = Planner.plan_rebuild(pkgmgr, judged, scope)
+        p = Planner.plan_rebuild(pkgmgr, judged, both)
         assert_empty p.actions
-        assert_match(/Left as it is: t:1.0.0 .*does not build for board/,
-                     p.notes.join("\n"))
-        refute_match(/Installs to rebuild/, p.notes.join("\n"),
-                     "nothing is rebuilt, and the plan does not say so")
+        assert_equal ["Every install for riscv64/qemu-virt, " \
+                      "riscv64/licheerv-nano was built from the sources " \
+                      "we have"], p.notes
+        assert_equal [0, []], Planner.check_updates(pkgmgr, judged, both)
       end
+    end
+  end
+
+  # A host tool for one board is built for that board, whichever targets
+  # are asked about before it; and one two targets share, once.
+  def test_rebuild_builds_a_host_tool_for_the_board_that_has_it
+    with_fake_tc do
+      nano = scope.with(arch: RV, board: "licheerv-nano")
+      tool = FakePackage.new("host_nano", **HOST,
+                             board_list: ["licheerv-nano"])
+      any = FakePackage.new("host_any", **HOST)
+      [tool, any].each { |p| pkgmgr.register(p) }
+      [tool, any].each { |p| fake_install(p, record: :changed) }
+      p = Planner.plan_rebuild(pkgmgr, judged, [scope, nano])
+      assert_equal [["host_any", "i386/pc"],
+                    ["host_nano", "riscv64/licheerv-nano"]],
+                   p.replaces.map { |r| [r.build.name, r.build.scope.target] }
     end
   end
 
@@ -667,7 +735,7 @@ class TestPlanner < Minitest::Test
       [a, b].each { |p|
         p.define_singleton_method(:dep_list) { [Dep("grown", false)] }
       }
-      p = Planner.plan_rebuild(pkgmgr, judged, scope)
+      p = Planner.plan_rebuild(pkgmgr, judged, [scope])
       assert_equal ["grown"], p.actions.grep(Build).map(&:name)
       assert_equal %w[a b], p.replaces.map { |r| r.install.pkgname }.sort
     end
@@ -684,7 +752,7 @@ class TestPlanner < Minitest::Test
       fake_install(d, Ver("1.0.0"))
       inst = fake_install(u, record: :changed)
       InstallRecord.remark_against(inst, { "host_d" => Ver("1.0.0") })
-      r = Planner.plan_rebuild(pkgmgr, judged, scope)
+      r = Planner.plan_rebuild(pkgmgr, judged, [scope])
       assert_kind_of Refusal, r
       assert_match(/Version conflict/, r.message)
     end
@@ -712,7 +780,7 @@ class TestPlanner < Minitest::Test
       fake_install(s, at: pkgmgr.stack_coords(Ver("8.8.8")),
                    record: :changed, mark: :auto)
 
-      p = Planner.plan_rebuild(pkgmgr, judged, scope)
+      p = Planner.plan_rebuild(pkgmgr, judged, [scope])
       assert_equal [Replace], p.actions.map(&:class)
       b = p.replaces.first.build
       assert_equal Ver("8.8.8"), b.scope.stack
@@ -740,7 +808,7 @@ class TestPlanner < Minitest::Test
       fake_install(s, at: pkgmgr.stack_coords(Ver("8.8.8")),
                    record: :changed)
 
-      p = Planner.plan_rebuild(pkgmgr, judged, scope)
+      p = Planner.plan_rebuild(pkgmgr, judged, [scope])
       assert_equal [Build, Replace], p.actions.map(&:class)
       assert_equal ["host_gcc", Ver("7.7.7")],
                    [p.actions.first.name, p.actions.first.ver]

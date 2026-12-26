@@ -494,7 +494,7 @@ if (_upgrade_rc EQUAL 2)
     #                gone -> -s <pkg>, or the plain default install
     #
     # The remedy is about the same target as the question: --rebuild from
-    # an i386 shell looks at no package that only riscv64 has.
+    # an i386 shell looks at no install of riscv64.
     string(REPLACE ";" " " _upgrade_env "${PKGMGR_ENV}")
     message(FATAL_ERROR
         "\nSome installed toolchain packages are out of date:\n"

@@ -171,11 +171,11 @@ class TestModel < Minitest::Test
     }
 
     assert_equal 0, go(r, world.(Model.judge(built, built)),
-                       "--check-for-updates", inv).rc
+                       "--check-for-updates -a ALL", inv).rc
     stale = world.(Model.judge(built, now))
     assert_equal "NEEDS_REBUILD busybox",
                  go(r, stale, "--check-for-updates", inv).out
-    assert_equal world.(:ok), go(r, stale, "--rebuild", inv).world
+    assert_equal world.(:ok), go(r, stale, "--rebuild -a ALL", inv).world
   end
 
   # A patch of tcc for riscv64 changed, and tcc was stale everywhere:
@@ -243,6 +243,105 @@ class TestModel < Minitest::Test
     assert_equal [2, "NEEDS_REBUILD uboot"], [o.rc, o.out]
     assert_equal Model.world(k("uboot", "1.0.0", tgt(RV, "qemu-virt"))),
                  go(r, w, "--rebuild", target).world
+  end
+
+  # -a and -b say for what, from any shell, and were taken and ignored:
+  # --rebuild -a riscv64 rebuilt i386's too, and -a ALL covered nothing
+  # more than no flag did. Busybox is stale at every target it has, and
+  # each question is about the installs of its own.
+  def test_a_and_b_say_for_what
+    r = reg(Model::Shape.make("busybox", :target, arch_list: %w[i386 riscv64]),
+            Model::Shape.make("uboot", :target, arch_list: %w[riscv64],
+                              board_list: %w[qemu-virt]))
+    i386, virt, nano = tgt(I386), tgt(RV, "qemu-virt"), tgt(RV, "licheerv-nano")
+    w = Model.world(*[i386, virt, nano].map { |c|
+      k("busybox", "1.0.0", c, record: :changed)
+    }, k("uboot", "1.0.0", virt, record: :changed))
+    said = ->(world, argv) { go(r, world, argv, inv).out }
+    rebuilt = ->(argv) {
+      after = go(r, w, argv, inv).world
+      after.select { |x| x.record == :ok }.map { |x| [x.name, x.coords] }.to_set
+    }
+    bb = ->(*at) { at.map { |c| ["busybox", c] } }
+    ub = [["uboot", virt]]
+
+    { "" => bb.(i386), "-a riscv64" => bb.(virt) + ub,
+      "-a riscv64 -b licheerv-nano" => bb.(nano),
+      "-a riscv64 -b ALL" => bb.(virt, nano) + ub,
+      "-b ALL" => bb.(i386),
+      "-a ALL" => bb.(i386, virt, nano) + ub }.each do |flags, want|
+      assert_equal want.to_set, rebuilt.("--rebuild #{flags}"), flags
+      names = want.map(&:first).uniq.sort.join(" ")
+      assert_equal "NEEDS_REBUILD #{names}",
+                   said.(w, "--check-for-updates #{flags}"), flags
+    end
+
+    # What i386 needs is no more than its own: a configure for it does
+    # not stop for riscv64.
+    ours = go(r, w, "--rebuild", inv).world
+    assert_equal "", said.(ours, "--check-for-updates")
+    assert_equal "NEEDS_REBUILD busybox uboot",
+                 said.(ours, "--check-for-updates -a ALL")
+  end
+
+  # An upgrade is of one target too, and two targets can need two
+  # different things of one package.
+  def test_an_upgrade_is_of_the_target_it_is_asked_for
+    r = reg(Model::Shape.make("t", :target, versions: %w[2.0.0 1.0.0],
+                              arch_list: %w[i386 riscv64]))
+    i386, rv = tgt(I386), tgt(RV, "qemu-virt")
+    w = Model.world(k("t", "1.0.0", i386), k("t", "1.0.0", rv))
+    new_at = ->(argv) {
+      go(r, w, argv, inv).world.select { |x| x.ver == Ver("2.0.0") }
+                         .map(&:coords).to_set
+    }
+    assert_equal [i386].to_set, new_at.("--upgrade")
+    assert_equal [rv].to_set, new_at.("--upgrade -a riscv64")
+    assert_equal [i386, rv].to_set, new_at.("--upgrade -a ALL")
+    assert_empty new_at.("--upgrade -a ALL -d")
+
+    w = Model.world(k("t", "1.0.0", i386), k("t", "2.0.0", rv, record: :changed))
+    assert_equal "NEEDS_UPGRADE t\nNEEDS_REBUILD t",
+                 go(r, w, "--check-for-updates -a ALL", inv).out
+  end
+
+  # An install made with GCC_TC_VER=12.4.0 beside the one of 13.3.0, both
+  # stale. A run is in one version of the cross compiler: --rebuild took
+  # the first away, found the second in the place it would have built in,
+  # and said that all went well.
+  def test_an_install_of_another_cross_compiler_is_nobody_s_here
+    r = reg(Model::Shape.make("t", :target, arch_list: %w[i386]))
+    old = Coords.new("tilck-i386", "pc", "gcc-12.4.0")
+    w = Model.world(k("t", "1.0.0", old, record: :changed),
+                    k("t", "1.0.0", tgt(I386), record: :changed))
+    after = Model.world(k("t", "1.0.0", old, record: :changed),
+                        k("t", "1.0.0", tgt(I386)))
+    for flags in ["", "-a ALL"] do
+      assert_equal after, go(r, w, "--rebuild #{flags}", inv).world
+      assert_equal 0, go(r, after, "--check-for-updates #{flags}", inv).rc
+    end
+  end
+
+  # What is of no arch or board, or is of two: a host tool is every
+  # target's, one for a board is that board's, and gnuefi's install for
+  # x86_64 is i386's as well, whose UEFI loader is built with it.
+  def test_the_installs_of_a_target_that_do_not_have_its_name
+    r = reg(Model::Shape.make("host_t", :distro),
+            Model::Shape.make("host_nano", :portable,
+                              board_list: %w[licheerv-nano]),
+            Model::Shape.make("gnuefi", :target, arch_list: %w[i386 x86_64],
+                              install_archs: %w[i386 x86_64]))
+    port = Coords.new(HOST_OS_ARCH, nil, nil)
+    w = Model.world(k("host_t", "1.0.0", distro, record: :changed),
+                    k("host_nano", "1.0.0", port, record: :changed),
+                    k("gnuefi", "1.0.0", tgt(I386)),
+                    k("gnuefi", "1.0.0", tgt(X64), record: :changed))
+    { "" => "gnuefi host_t", "-a riscv64" => "host_t",
+      "-a riscv64 -b licheerv-nano" => "host_nano host_t",
+      "-a ALL" => "gnuefi host_nano host_t" }.each do |flags, names|
+      assert_equal "NEEDS_REBUILD #{names}",
+                   go(r, w, "--check-for-updates #{flags}", inv).out, flags
+    end
   end
 
   # ...and where the board really is unsupported, nothing is removed

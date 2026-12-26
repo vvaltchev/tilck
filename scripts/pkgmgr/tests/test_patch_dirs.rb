@@ -187,7 +187,7 @@ class TestTheRecordHasThePatchesThatWereApplied < Minitest::Test
           } }
           files = at.map { |c| fake_install(pkg, at: c) / BI::FILE }
           stale = -> {
-            _, out = run_cli("--rebuild", "-d", "-q")
+            _, out = run_cli("--rebuild", "-a", "ALL", "-d", "-q")
             out.scan(/^INFO:   t:1.0.0 at (\S+)$/).flatten
           }
           i386, *riscv = at.map(&:to_s)

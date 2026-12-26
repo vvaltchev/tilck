@@ -50,5 +50,9 @@ Scope = Data.define(:arch, :board, :stack, :env_arch, :env_board, :host) do
                      env_arch: env_arch, env_board: env_board, host: host)
   end
 
-  def to_s = "#{arch.name}/#{board} #{Coords.stack_name(stack)}"
+  # What is built for, in the words of the command line: "riscv64/qemu-virt",
+  # and the arch alone where it has no board.
+  def target = [arch.name, board].compact.join("/")
+
+  def to_s = "#{target} #{Coords.stack_name(stack)}"
 end

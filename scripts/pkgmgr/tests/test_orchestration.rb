@@ -134,7 +134,7 @@ class TestOrchestration < Minitest::Test
         assert_equal [0, []],
                      Planner.check_updates(pkgmgr, pkgmgr.world.judged(pkgmgr,
                                                                       scope),
-                                           scope)
+                                           [scope])
       end
     end
   end

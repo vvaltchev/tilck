@@ -15,6 +15,7 @@
   * [System dependencies](#system-dependencies)
   * [Default packages and upgrades](#default-packages-and-upgrades)
   * [Build identity](#build-identity)
+    - [Which installs a question is about](#which-installs-a-question-is-about)
   * [How the build system finds the toolchain](#how-the-build-system-finds-the-toolchain)
   * [Atomic installs and signal safety](#atomic-installs-and-signal-safety)
   * [Pinned sources](#pinned-sources)
@@ -91,8 +92,10 @@ The package manager handles three categories of packages:
 ./scripts/build_toolchain --check-for-updates
 
 # Rebuild every install whose recipe or patches changed since it was built,
-# each where it is and at its own version
+# each where it is and at its own version: those of the current ARCH and
+# BOARD, or all there are
 ./scripts/build_toolchain --rebuild
+./scripts/build_toolchain --rebuild -a ALL
 
 # Print where installed packages live, as KEY=value (CMake runs this too)
 ./scripts/build_toolchain --print-layout
@@ -208,7 +211,9 @@ The board is named the way the arch is: `BOARD=` in the environment, or
 build (`-s`, the default install) and a filter for `-u` and the marks,
 and `-b ALL` means every board of the arch — `-s zlib -a riscv64 -b ALL`
 builds zlib for qemu-virt and for licheerv-nano, `-u zlib -b ALL` takes
-both. A board belongs to one arch, so a name is refused for an arch
+both. For `--check-for-updates`, `--rebuild` and `--upgrade` the two say
+[which installs](#which-installs-a-question-is-about) they look at. A
+board belongs to one arch, so a name is refused for an arch
 that does not have it, and refused beside `-a ALL` (use `-b ALL`).
 
 **New axes become values, never levels.** A fourth coordinate would put
@@ -667,6 +672,9 @@ with the stacks, built or not, and how many packages each holds.
 `build_toolchain --upgrade` (or just `build_toolchain` with no arguments)
 installs the new version alongside the old one. The old version is NOT deleted.
 
+It looks at the installs of one target, or of those that `-a` and `-b` name
+(see [Which installs a question is
+about](#which-installs-a-question-is-about)).
 Only installs that used the *default* version are upgraded. A version someone
 asked for by name is deliberate and is left alone however old it is. The two
 are indistinguishable from the directory tree alone — both are just
@@ -858,12 +866,37 @@ they were then (`Package#former_recipes`). An install made then is read as
 built by those, so it is current for as long as they are the steps of today,
 and stale with the first one that changes.
 
-The question is about **one target**, the arch and board of the
-invocation: a package that does not build for them is not looked at, so
-from an i386 shell nothing is said of a stale u-boot, which only riscv64
-has. An install is judged at its own coordinates all the same, and a
-package that does build for the target is looked at in every install it
-has. CMake asks about what it is configuring, whatever the environment
+### Which installs a question is about
+
+`--check-for-updates`, `--rebuild` and `--upgrade` are about **one target**
+unless told otherwise, and look at the installs of that target and no other
+(`Planner.targets_of`, `Planner.of_target?`):
+
+| command line | targets |
+|--------------|---------|
+| nothing | `ARCH` and `BOARD` of the environment, or their defaults |
+| `-a <arch>`, `-b <board>` | that arch, that board |
+| `-b ALL` | every board of the arch |
+| `-a ALL` | every arch, at every board |
+
+The installs of a target are those of the packages that build for it:
+
+  * of a **target package**, the installs where one made now for this target
+    would go: its arch, its board, and the version of the cross compiler in
+    effect (`GCC_TC_VER`). The x86_64 gnuefi is i386's as well, since an
+    install for i386 makes both;
+  * of a **host tool** or a **source-only** package, every install, in
+    whichever stack it is: every target is built with those. A host tool
+    for one board belongs to that board.
+
+So an i386 configure does not stop for a busybox of riscv64, nor for a
+u-boot, which only riscv64 has; and `-a ALL` sees all of them. An install
+made by another version of the cross compiler is no target's, with `-a ALL`
+too: a run is in one `GCC_TC_VER`, and could not rebuild it where it is.
+Each install is judged at its own coordinates, and the answer about several
+targets is what the answer about each comes to, together.
+
+CMake asks about what it is configuring, whatever the environment
 says (`PKGMGR_ENV` in `CMakeLists.txt`: the tree, the arch, the board,
 the cross compiler's version and the host's compiler), and prints the
 same words beside the remedy, which has to be run for the same target.
@@ -1213,15 +1246,16 @@ test that `-l` changed nothing. The runner prints how many lines were
 judged and how many fell outside the model's grammar.
 
 **The exhaustive lane** (`tests/exhaustive/`) is the theorem. For
-seventeen registry shapes -- one feature each -- it enumerates every
+twenty registry shapes -- one feature each -- it enumerates every
 world of at most three installations, every invocation context, and
 every command line in the grammar, and asks the planner and the model
 the same question: the world is built in memory (`World.of` the
 installs the case names), the command line is parsed by main's own
 parser into a `Request`, and `Planner.step` and `Model.step` each say
-what world it leaves and with what exit code. Nothing is written and
+what world it leaves and with what exit code, and what
+`--check-for-updates` says. Nothing is written and
 nothing is scanned: a case is a value, and costs a fraction of a
-millisecond. About 2.2 million cases; `-t --exhaustive` runs them
+millisecond. About 3.2 million cases; `-t --exhaustive` runs them
 all -- each shape cut into parts of forty thousand cases, the parts
 spread over every core, what the cases of a shape share built once --
 in half a minute on a desktop and a few minutes on a CI runner, in

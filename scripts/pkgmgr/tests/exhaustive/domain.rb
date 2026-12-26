@@ -35,12 +35,22 @@ module Exhaustive
   STACK_A = Ver("7.7.7")
   STACK_B = Ver("8.8.8")
 
-  # A fake with a version list: the first is the default.
+  # The version of the cross compiler the lane runs with, and another
+  # one: what an install made under GCC_TC_VER=12.4.0 is of.
+  CROSS = TestHelper::FAKE_GCC_VER
+  OTHER_CROSS = Ver("12.4.0")
+
+  # A fake with a version list: the first is the default. And, for the
+  # shape that is about it, one that can have been installed by another
+  # cross compiler too.
   class Pkg < TestHelper::FakePackage
 
-    def initialize(name, versions: ["1.0.0"], **kw)
+    attr_reader :cross
+
+    def initialize(name, versions: ["1.0.0"], cross: [CROSS], **kw)
       super(name, **kw)
       @versions = versions.map { |v| Ver(v) }
+      @cross = cross
     end
 
     def default_ver = @versions.first
@@ -89,6 +99,9 @@ module Exhaustive
     "target_rv"    => -> { [Pkg.new("rv", arch_list: [RV])] },
     "target_board" => -> { [Pkg.new("ub", arch_list: [RV],
                                     board_list: ["qemu-virt"])] },
+    # Installs made by two versions of the cross compiler, side by side.
+    "target_cross" => -> { [Pkg.new("t", arch_list: [I386],
+                                    cross: [CROSS, OTHER_CROSS])] },
     # A host tool for one board (the SOPHGO toolchain): offered at
     # that board, whatever arch the tool itself runs on.
     "host_board"   => -> { [host("host_hb", :portable,
@@ -156,8 +169,8 @@ module Exhaustive
 
   # --- where an installation of a package could be ---------------------------
 
-  def tgt(arch, board)
-    Coords.new("tilck-#{arch.name}", board, "gcc-#{TestHelper::FAKE_GCC_VER}")
+  def tgt(arch, board, cross = CROSS)
+    Coords.new("tilck-#{arch.name}", board, "gcc-#{cross}")
   end
 
   def stack(v) = Coords.new(HOST_OS_ARCH, nil, Coords.stack_name(v))
@@ -166,12 +179,13 @@ module Exhaustive
     if !pkg.on_host && pkg.arch_list.nil?
       [pkg.coords]
     elsif !pkg.on_host
-      out = []
-      out << tgt(I386, "pc") if pkg.arch_list.include?(I386)
+      at = []
+      at << [I386, "pc"] if pkg.arch_list.include?(I386)
       if pkg.arch_list.include?(RV)
-        out << tgt(RV, "qemu-virt") << tgt(RV, "licheerv-nano")
+        at << [RV, "qemu-virt"] << [RV, "licheerv-nano"]
       end
-      out
+      cross = pkg.is_a?(Pkg) ? pkg.cross : [CROSS]
+      at.product(cross).map { |(arch, board), v| tgt(arch, board, v) }
     elsif pkg.host_tier == :stack
       [stack(STACK_A), stack(STACK_B)]
     else
@@ -277,10 +291,24 @@ module Exhaustive
   # the two to equality), its record as the candidate says.
   def install_of(cand, pkg, scope)
     sc = scope_of_coords(pkg, cand.coords, scope)
-    return pkg.at(sc).future_install(
-      cand.ver, default_install: cand.origin == :default,
-      manual: cand.mark == :manual
-    ).with_record(cand.record)
+    return with_the_cross_compiler_of(cand.coords) {
+      pkg.at(sc).future_install(
+        cand.ver, default_install: cand.origin == :default,
+        manual: cand.mark == :manual
+      ).with_record(cand.record)
+    }
+  end
+
+  # The block run in the GCC_TC_VER an install at `c` was made in, which
+  # is an arch's and not a scope's.
+  def with_the_cross_compiler_of(c)
+    arch = Coords.target_arch_of(c.machine)
+    return yield if arch.nil?
+    held = arch.gcc_ver
+    arch.gcc_ver = c.stack_ver
+    return yield
+  ensure
+    arch.gcc_ver = held if arch
   end
 
   # A case's world, as the product's own value, with no tree behind
@@ -293,8 +321,14 @@ module Exhaustive
 
   # --- the grammar ----------------------------------------------------------
 
-  QUERIES = ["--check-for-updates", "-l", "--list-installable",
-             "--print-layout"].freeze
+  # The targets --check-for-updates, --rebuild and --upgrade can be asked
+  # about: the shell's, another, every board of an arch, and all of
+  # them; and the two that name no target.
+  ABOUT = ["", "-a riscv64", "-b licheerv-nano", "-a riscv64 -b licheerv-nano",
+           "-b ALL", "-a riscv64 -b ALL", "-a ALL", "-a ALL -b pc"].freeze
+
+  QUERIES = ["-l", "--list-installable", "--print-layout",
+             *ABOUT.map { |t| "--check-for-updates #{t}".strip }].freeze
 
   def argv_lines(pkgs)
 
@@ -352,14 +386,14 @@ module Exhaustive
           << "-s ALL:ALL --with-host-packages" \
           << "--mark-auto ALL --with-host-packages" \
           << "-s t --with-host-packages" \
-          << "-u ALL -c #{TestHelper::FAKE_GCC_VER}" << "--upgrade" \
-          << "--rebuild" << "--autoremove" << "--mark-auto ALL" \
+          << "-u ALL -c #{TestHelper::FAKE_GCC_VER}" \
+          << "--autoremove" << "--mark-auto ALL" \
           << "--mark-manual ALL" << "--mark-auto ALL -f" << "--clean" \
           << "--clean -f" << "" << "-u ALL -b ALL" \
           << "-u ALL -a riscv64 -b licheerv-nano" \
           << "-a riscv64" << "-b licheerv-nano" \
           << "-a riscv64 -b licheerv-nano"
-
+    lines += %w[--upgrade --rebuild].product(ABOUT).map { |x| x.join(" ").strip }
 
     lines = lines.uniq
     lines += lines.map { |l| "#{l} -d".strip }

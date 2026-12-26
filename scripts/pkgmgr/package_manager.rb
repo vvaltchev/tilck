@@ -158,12 +158,10 @@ class PackageManager
   # whose version was bumped is left to --upgrade, which rebuilds it
   # anyway, at the new version.
   #
-  # Every install, each judged against the recipe as it reads at ITS
-  # coordinates -- not the current one's recipe applied to all of
-  # them, which reported the whole set as stale from whichever arch
-  # happened not to be selected. [package, install] pairs, with the
-  # dependencies first: a stale glibc is rebuilt before the gcc that
-  # links it.
+  # The installs of the scope's target (Planner.of_target?), each judged
+  # against the recipe as it reads at ITS coordinates. [package, install]
+  # pairs, with the dependencies first: a stale glibc is rebuilt before
+  # the gcc that links it.
   def get_stale_installs(scope: env_scope)
     return Planner.stale_installs(self, world.judged(self, scope), scope)
   end

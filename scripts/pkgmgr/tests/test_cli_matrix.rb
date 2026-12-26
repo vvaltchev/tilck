@@ -539,6 +539,152 @@ class TestCliMatrix < Minitest::Test
     end
   end
 
+  # --- -a and -b of the modes about what is installed ------------------
+
+  # The records of the installs a pattern matches, made to say other
+  # sources; and the installs whose record still says so.
+  def make_stale(pattern)
+    for f in Dir.glob("#{TC}/#{pattern}/#{BuildInputs::FILE}") do
+      Record.write(f, [["format", BuildInputs::FORMAT],
+                       ["recipe", "sha256:other"]])
+    end
+    pkgmgr.installs_changed!
+  end
+
+  def still_stale
+    return Dir.glob("#{TC}/*/*/*/pkgs/*/*/#{BuildInputs::FILE}")
+              .select { |f| File.read(f).include?("sha256:other") }
+              .map { |f| f.delete_prefix("#{TC}/").split("/")[0, 2].join("/") }
+              .sort
+  end
+
+  # All four installs of a package are stale, and each command line is
+  # about its own: what it says, what it rebuilds, and what it leaves.
+  def test_check_and_rebuild_are_about_the_target_that_a_and_b_name
+    i386, x64 = "tilck-i386/pc", "tilck-x86_64/pc"
+    virt, nano = "tilck-riscv64/qemu-virt", "tilck-riscv64/licheerv-nano"
+    all = [i386, nano, virt, x64]
+    lines = {
+      []                                      => [i386],
+      ["-a", "x86_64"]                        => [x64],
+      ["-a", RV]                              => [virt],
+      ["-a", RV, "-b", "licheerv-nano"]       => [nano],
+      ["-a", RV, "-b", "ALL"]                 => [virt, nano],
+      ["-a", "ALL"]                           => all,
+    }
+    for flags, about in lines do
+      with_fake_tc do
+        with_stubbed_externals do
+          reset_pkgmgr!
+          install_target_spread
+          make_stale("*/*/*/pkgs/*/*")
+          assert_equal all, still_stale
+
+          assert_equal [2, "NEEDS_REBUILD spread\n"],
+                       run_cli("--check-for-updates", *flags, "-q")
+          _, out = run_cli("--rebuild", *flags, "-d", "-q")
+          assert_equal about, out.scan(/ at (tilck-\S+)\/gcc-/).flatten
+                                 .sort_by { |c| about.index(c) || 9 }
+
+          assert_equal 0, run_cli("--rebuild", *flags, "-q").first
+          assert_equal all - about, still_stale, flags.join(" ")
+          assert_equal [0, ""], run_cli("--check-for-updates", *flags, "-q")
+          rc, = run_cli("--check-for-updates", "-a", "ALL", "-q")
+          assert_equal about == all ? 0 : 2, rc
+        end
+      end
+    end
+  end
+
+  # A board the arch does not have is refused, and said: an exit code
+  # alone would read as a check that broke.
+  def test_check_for_a_board_of_another_arch_is_refused_in_words
+    with_fake_tc do
+      assert_equal [1, "ERROR: Unknown board licheerv-nano for i386\n"],
+                   run_cli("--check-for-updates", "-b", "licheerv-nano", "-q")
+    end
+  end
+
+  # Two installs of i386's, by two versions of the cross compiler. The
+  # one that GCC_TC_VER does not name is left where it is: it was taken
+  # away, and nothing put in its place.
+  def test_rebuild_leaves_the_installs_of_another_cross_compiler
+    with_fake_tc do
+      with_stubbed_externals do
+        pkg = FakePackage.new("t")
+        pkgmgr.register(pkg)
+        old = Coords.target(ARCH, "pc", Ver("12.4.0"))
+        here = fake_install(pkg, record: :changed)
+        there = fake_install(pkg, at: old, record: :changed)
+        for flags in [[], ["-a", "ALL"]] do
+          rc, out = run_cli("--rebuild", *flags, "-q")
+          assert_equal 0, rc, out
+          assert here.directory? && there.directory?, out
+          assert_equal [0, ""], run_cli("--check-for-updates", *flags, "-q")
+        end
+        assert_match(/sha256:not-what/, File.read(there / BuildInputs::FILE))
+      end
+    end
+  end
+
+  # A host tool for one board, rebuilt from the shell of another arch:
+  # built for its own board, or it would refuse.
+  def test_rebuild_of_a_host_tool_for_one_board
+    with_fake_tc do
+      with_stubbed_externals do
+        tool = FakePackage.new("host_nano", on_host: true, host_tier: :portable,
+                               arch_list: ALL_HOST_ARCHS.values,
+                               board_list: ["licheerv-nano"])
+        pkgmgr.register(tool)
+        dir = fake_install(tool, record: :changed)
+        assert_equal [0, ""], run_cli("--check-for-updates", "-q")
+        rc, out = run_cli("--rebuild", "-a", "ALL", "-q")
+        assert_equal 0, rc, out
+        refute_match(/sha256:not-what/, File.read(dir / BuildInputs::FILE))
+      end
+    end
+  end
+
+  # An upgrade of every target says which, and what is behind for none
+  # is not said; a host tool is upgraded once, in the dry run as well.
+  def test_upgrade_is_about_the_target_that_a_and_b_name
+    with_fake_tc do
+      with_stubbed_externals do
+        t = FakePackage.new("t")
+        h = FakePackage.new("host_h", on_host: true, host_tier: :portable,
+                            arch_list: ALL_HOST_ARCHS.values)
+        [t, h].each { |p| pkgmgr.register(p) }
+        at = ->(arch, board) {
+          Coords.target(ALL_ARCHS[arch], board, FAKE_GCC_VER)
+        }
+        behind = [at["i386", "pc"], at[RV, "licheerv-nano"]]
+        behind.each { |c| fake_install(t, Ver("0.9.0"), at: c) }
+        fake_install(h, Ver("0.9.0"))
+        new = -> { Dir.glob("#{TC}/*/*/*/pkgs/*/1.0.0").length }
+
+        _, out = run_cli("--upgrade", "-a", RV, "-d", "-q")
+        assert_match(/Packages to upgrade: host_h$/, out)
+        _, out = run_cli("--upgrade", "-a", "ALL", "-d", "-q")
+        assert_equal ["Architecture: i386, board: pc",
+                      "Packages to upgrade: host_h, t",
+                      "Architecture: riscv64, board: licheerv-nano",
+                      "Packages to upgrade: t"],
+                     out.scan(/^INFO: ((?:Arch|Pack).*)$/).flatten
+        assert_equal 0, new.call
+
+        rc, out = run_cli("--upgrade", "-q")
+        assert_equal 0, rc
+        refute_match(/Architecture:/, out, "one target needs no label")
+        assert_equal 2, new.call
+        assert_equal 0, run_cli("--upgrade", "-a", "ALL", "-q").first
+        assert_equal 3, new.call
+        _, out = run_cli("--upgrade", "-a", RV, "-q")
+        assert_match(%r{All packages installed for riscv64/qemu-virt are up},
+                     out)
+      end
+    end
+  end
+
   # --- dry run touches nothing ----------------------------------------
 
   DESTRUCTIVE = {

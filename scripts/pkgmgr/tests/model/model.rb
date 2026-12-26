@@ -871,15 +871,22 @@ module Model
     }.map(&:name)
   end
 
-  def upgrade(registry, world, req, scope)
-    roots = upgradable(registry, world, scope).map { |n| [n, nil] }
-    return Outcome.new(0, world, "up to date") if roots.empty?
-    plain = Request.new(mode: :install, targets: roots, force: false,
-                        dry: req.dry, arch: nil, board: nil, cc: nil,
-                        stack: nil, contrib: false, host_packages: false)
-    # An upgrade claims nothing: the new version is the user's exactly
-    # as much as the old was.
-    return install(registry, world, plain, scope, claimed: [])
+  # SPEC: --upgrade does it for each target the request is about, one
+  # after the other.
+  def upgrade(registry, world, req, targets)
+    for t in targets do
+      roots = upgradable(registry, world, t).map { |n| [n, nil] }
+      next if roots.empty?
+      plain = Request.new(mode: :install, targets: roots, force: false,
+                          dry: req.dry, arch: nil, board: nil, cc: nil,
+                          stack: nil, contrib: false, host_packages: false)
+      # An upgrade claims nothing: the new version is the user's exactly
+      # as much as the old was.
+      o = install(registry, world, plain, t, claimed: [])
+      return o if o.rc != 0
+      world = o.world
+    end
+    return Outcome.new(0, world, "upgraded")
   end
 
   # The mark an upgrade inherits: :manual if any default install of
@@ -892,11 +899,44 @@ module Model
     return manual ? :manual : :auto
   end
 
-  # SPEC: every install whose record does not read :ok is rebuilt
-  # where it is, at its version, as it was asked for, and its record
-  # then reads :ok. Exactly what --check-for-updates lists as
-  # NEEDS_REBUILD: a package whose version was bumped is --upgrade's.
-  # Nothing else moves, and -d moves nothing.
+  # SPEC: what --check-for-updates, --rebuild and --upgrade are about is
+  # one target, the arch and board of the invocation, with -a and -b in
+  # place of the shell's; every board of the arch with -b ALL; and with
+  # -a ALL every arch at every board. The implementation took -a and -b
+  # and ignored them.
+  def targets(inv, req)
+    here = scope(inv, req, arch_is_scope: true)
+    at_every_board = ->(a) {
+      (a.boards || [nil]).map { |b| here.with(arch: a, board: b) }
+    }
+    return ALL_ARCHS.values.flat_map(&at_every_board) if req.arch == :all
+    return at_every_board.(here.arch) if req.board == :all
+    return [here]
+  end
+
+  # SPEC: ...and the installs they look at are the target's: of the
+  # packages that build for it, the host's and the source-only ones
+  # wherever they are, and of the target packages those that an install
+  # made now for this target would write. The implementation looked at
+  # all the installs of such packages, so i386 stopped for a busybox of
+  # riscv64; and an install of another cross compiler's was taken away
+  # by --rebuild, which built it where the one of this compiler was.
+  def of_target?(registry, key, scope)
+    s = registry[key.name]
+    return false if s.nil? || !supported?(s, scope, registry)
+    return !s.target? || install_coords(s, scope).include?(key.coords)
+  end
+
+  # Those that were built from something else. A package whose version
+  # was bumped is --upgrade's.
+  def stale(registry, world, scope)
+    bumped = upgradable(registry, world, scope)
+    return world.select { |k|
+      of_target?(registry, k, scope) && !bumped.include?(k.name) &&
+        state_of(k) != :ok
+    }
+  end
+
   # The scope an install's own coordinates describe: its arch and its
   # board for a target install, the invocation's otherwise.
   def scope_at(registry, key, scope)
@@ -909,9 +949,6 @@ module Model
     return Scope.new(**scope.to_h.merge(arch: a, board: key.coords.env))
   end
 
-  # SPEC: ...and only where the package can build it. An install at a
-  # board the package does not build for is stale and stays as it is:
-  # the implementation used to remove it first and find out second.
   # What a stale install was built against, as far as anyone can know
   # without its record: the dependency's pin, else the one version of
   # it present, else its default. Two present and no pin is unknowable,
@@ -925,31 +962,29 @@ module Model
     }
   end
 
-  # SPEC: ...planned as the install itself was, with what it was built
+  # SPEC: --rebuild builds again every stale install of its targets,
+  # where it is, at its version, as it was asked for, and its record then
+  # reads :ok. Exactly what --check-for-updates lists as NEEDS_REBUILD.
+  # Nothing else moves, and -d moves nothing.
+  #
+  # Planned as the install itself was, with what it was built
   # against asked for by name: a dependency the recipe has grown since
   # the install was made is put in first, and nothing already there
   # moves. An install whose dependencies cannot be known refuses the
   # whole run, before anything moves.
-  def rebuild(registry, world, req, scope)
-    bumped = upgradable(registry, world, scope)
-    stale = world.select { |k|
-      s = registry[k.name]
-      !s.nil? && supported?(s, scope, registry) &&
-        !bumped.include?(k.name) && state_of(k) != :ok &&
-        supported?(s, scope_at(registry, k, scope), registry)
-    }
-    return Outcome.new(0, world, "nothing stale") if stale.empty?
+  def rebuild(registry, world, req, targets)
+    found = targets.flat_map { |t|
+      stale(registry, world, t).map { |k| [k, scope_at(registry, k, t)] }
+    }.uniq(&:first)
+    return Outcome.new(0, world, "nothing stale") if found.empty?
 
-    against = stale.map { |k|
-      built_against(registry, world, k, scope_at(registry, k, scope))
-    }
+    against = found.map { |k, sc| built_against(registry, world, k, sc) }
     if (i = against.index(nil))
-      return Outcome.new(1, world, "#{stale[i].name}: built against what?")
+      return Outcome.new(1, world, "#{found[i][0].name}: built against what?")
     end
     return Outcome.new(0, world, "dry run") if req.dry
 
-    stale.zip(against).each do |k, deps|
-      sc = scope_at(registry, k, scope)
+    found.zip(against).each do |(k, sc), deps|
       begin
         entries, sc = plan(registry, world, [[k.name, k.ver], *deps], sc)
       rescue Conflict => e
@@ -1006,32 +1041,34 @@ module Model
     return world.map { |k| [k.name, k.ver, k.coords, state_of(k)] }.to_set
   end
 
-  def observe_check_updates(registry, world, scope)
-    upgrades = upgradable(registry, world, scope).sort
-    stale = registry.shapes.select { |s|
-      supported?(s, scope, registry) &&
-        keys_of(world, s.name).any? { |k| state_of(k) != :ok }
-    }.map(&:name).sort - upgrades
-    gone = missing_dependencies(registry, world, scope).sort - upgrades - stale
+  # SPEC: about several targets, what each needs, together: a package can
+  # need an upgrade for one and a rebuild for another, and is then said
+  # under both.
+  def observe_check_updates(registry, world, targets)
+    needs = { "UPGRADE" => [], "REBUILD" => [], "INSTALL" => [] }
+    for t in targets do
+      bumped = upgradable(registry, world, t)
+      old = stale(registry, world, t).map(&:name)
+      gone = missing_dependencies(registry, world, t) - bumped - old
+      needs["UPGRADE"] |= bumped
+      needs["REBUILD"] |= old
+      needs["INSTALL"] |= gone
+    end
 
-    rc = (upgrades.empty? && stale.empty? && gone.empty?) ? 0 : 2
-    out = []
-    out << "NEEDS_UPGRADE #{upgrades.join(' ')}" if !upgrades.empty?
-    out << "NEEDS_REBUILD #{stale.join(' ')}" if !stale.empty?
-    out << "NEEDS_INSTALL #{gone.join(' ')}" if !gone.empty?
-    return Outcome.new(rc, world, out.join("\n"))
+    out = needs.reject { |_, names| names.empty? }
+               .map { |what, names| "NEEDS_#{what} #{names.sort.join(' ')}" }
+    return Outcome.new(out.empty? ? 0 : 2, world, out.join("\n"))
   end
 
   # SPEC: a dependency an installed package was built against that has
   # no install at the version and coordinates it would be found at is
   # missing, and --check-for-updates says so: an installed package
-  # nothing can build with is not a tree that is up to date. Judged
-  # for the installs supported here, as the rest of the report is.
+  # nothing can build with is not a tree that is up to date. Asked of
+  # the installs of the target, as the rest of the report is.
   def missing_dependencies(registry, world, scope)
     return world.flat_map { |k|
-      s = registry[k.name]
+      next [] if !of_target?(registry, k, scope)
       sc = scope_at(registry, k, scope)
-      next [] if s.nil? || !supported?(s, sc, registry)
       registry.deps_of(k.name, sc).filter_map { |d, pin|
         next nil if registry[d].nil?
         present = keys_of(world, d).map(&:ver).uniq
@@ -1084,15 +1121,16 @@ module Model
         install_rounds(registry, world, req, sc)
       end
     when :uninstall then uninstall(registry, world, req, sc)
-    when :upgrade   then upgrade(registry, world, req, sc)
-    when :rebuild   then rebuild(registry, world, req, sc)
+    when :upgrade   then upgrade(registry, world, req, targets(inv, req))
+    when :rebuild   then rebuild(registry, world, req, targets(inv, req))
     when :mark_manual then mark(registry, world, req, sc, :manual)
     when :mark_auto   then mark(registry, world, req, sc, :auto)
     when :autoremove  then autoremove(registry, world, req, sc)
     when :clean     then clean(registry, world, req, sc)
     when :configure then configure(registry, world, req, sc)
     when :default   then default_install(registry, world, req, sc)
-    when :check_updates then observe_check_updates(registry, world, sc)
+    when :check_updates
+      observe_check_updates(registry, world, targets(inv, req))
     when :list, :installable, :layout, :context
       Outcome.new(0, world, "")
     else raise "unknown mode #{req.mode}"

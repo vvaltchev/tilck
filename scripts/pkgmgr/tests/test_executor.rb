@@ -139,7 +139,7 @@ class TestExecutor < Minitest::Test
       fake_install(t, record: :changed, origin: :pinned, mark: :auto)
       before = world_now
       assert_equal [:changed], before.installs.map(&:record)
-      plan = Planner.plan_rebuild(pkgmgr, before, scope)
+      plan = Planner.plan_rebuild(pkgmgr, before, [scope])
       assert_equal [Replace], plan.actions.map(&:class)
       assert_nil run_plan(plan)
       assert_same_world(plan.apply(pkgmgr, before), tree, "replace")

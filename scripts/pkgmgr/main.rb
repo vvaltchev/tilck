@@ -847,8 +847,10 @@ module Main
       'Target architecture for the current operation. In install mode',
       '(-s), sets the architecture to build packages for (overrides',
       'ARCH=). In uninstall mode (-u), filters to installations of',
-      'that architecture. The special value ALL means all architectures.',
-      '[OPTION]'
+      'that architecture. With --check-for-updates, --rebuild and',
+      'also --upgrade, names the architecture whose installs they look',
+      'at. The special value ALL means all architectures, for those',
+      'three with all their boards. [OPTION]'
     ) do |value|
 
       if value != "ALL"
@@ -864,9 +866,10 @@ module Main
       '-b', '--board BOARD',
       'Board of the target arch for the current operation, the way -a',
       'names the arch: a scope for the modes that build (-s and the',
-      'default install), a filter for -u and the marks. A board belongs',
-      'to one arch, so a name is refused with -a ALL. The special value',
-      'ALL means every board of the arch. [OPTION]'
+      'default install), a filter for -u and the marks, and the board',
+      'whose installs --check-for-updates, --rebuild and --upgrade look',
+      'at. A board belongs to one arch, so a name is refused with -a ALL.',
+      'The special value ALL means every board of the arch. [OPTION]'
     ) do |value|
 
       known = ALL_ARCHS.values.any? { |a| a.all_boards.include?(value) }
@@ -1195,6 +1198,7 @@ module Main
       judged = pkgmgr.world.judged(pkgmgr, scope)
       out = Planner.step(pkgmgr, judged, req, scope)
       out.notes.each { |l| puts l }
+      out.message&.each_line { |l| error l.chomp }
       return out.rc
     end
 
@@ -1411,7 +1415,6 @@ module Main
 
     when :upgrade
       plan.notes.each { |n| info n }
-      return 0 if plan.builds.empty?
       info "Packages to upgrade: #{plan.builds.map(&:name).join(', ')}"
       if dry
         info "Dry run (-d): nothing upgraded"

@@ -227,6 +227,46 @@ module Planner
     return manual ? :manual : :auto
   end
 
+  # --- what a question about the installs is about ----------------------------
+
+  # THE TARGETS of --check-for-updates, --rebuild and --upgrade, each as
+  # the scope that names it: the arch and board of the invocation, with
+  # -a and -b in place of the shell's; every board of the arch for -b
+  # ALL; every board of every arch for -a ALL. What they answer about
+  # several targets is what they answer about each, together.
+  def targets_of(req, scope)
+    return ALL_ARCHS.values.flat_map { |a| boards_of(a, scope) } \
+      if req.every_arch?
+    arch = req.arch || scope.arch
+    return boards_of(arch, scope) if req.every_board?
+    return [scope.with(arch: arch, board: req.board)]
+  end
+
+  # An arch with no board, which is one with no target packages so far,
+  # is still one the host's tools can be for.
+  def boards_of(arch, scope)
+    return (arch.boards || [nil]).map { |b| scope.with(arch: arch, board: b) }
+  end
+
+  # THE INSTALLS OF ONE TARGET: what a build for it uses, and what an
+  # install made for it would write again.
+  #
+  # The package has to build for the target. A host tool or a source-only
+  # package is then every target's, wherever it is: a tool built in
+  # another stack is judged, and rebuilt, where it is. The install of a
+  # target package is the target's when it is at the coordinates that
+  # one made now would take -- gnuefi's for i386 is two, since the one
+  # loader is 64-bit. So the installs for another arch, for another board,
+  # or made by another version of the cross compiler are not: the build
+  # at hand does not link them, and a run is in one GCC_TC_VER and can
+  # build none of another.
+  def of_target?(inst, scope)
+    pkg = inst.pkg
+    return false if !pkg.at(scope).supported?
+    return true if !pkg.target?
+    return coords_of_install_for(pkg, inst.ver, scope).include?(inst.coords)
+  end
+
   # --- upgrades, staleness, rebuilds ---------------------------------------
 
   # Packages with an install at the scope's coordinates that was made
@@ -244,27 +284,23 @@ module Planner
   # old was, and inherits its mark.
   def plan_upgrade(registry, world, scope)
     roots = upgradable(registry, world, scope).map { |p| [p.name, nil] }
-    if roots.empty?
-      return Plan.new(actions: [], scope: scope, bound: {},
-                      notes: ["All installed packages are up to date"])
-    end
     return plan_install(registry, world, roots, scope, claimed: [])
   end
 
-  # Installed, but not from the sources we have now: a patch was
-  # added, a flag changed, or the recipe did. Read off a JUDGED world
-  # (World#judged): every install carries its record's verdict, made
-  # at ITS coordinates. [package, install] pairs, dependencies first:
-  # a stale glibc is rebuilt before the gcc that links it. A package
-  # whose version was bumped is --upgrade's and is left out.
+  # The installs of the scope's target that are not from the sources we
+  # have now: a patch was added, a flag changed, or the recipe did. Read
+  # off a JUDGED world (World#judged): every install carries its record's
+  # verdict, made at ITS coordinates. [package, install] pairs,
+  # dependencies first: a stale glibc is rebuilt before the gcc that
+  # links it. A package whose version was bumped is --upgrade's and is
+  # left out.
   def stale_installs(registry, world, scope)
 
     pairs = registry.all_packages.flat_map { |p|
-      b = p.at(scope, world: world)
-      next [] if !b.supported? || b.needs_upgrade?
+      next [] if p.at(scope, world: world).needs_upgrade?
       world.of(p.name).select { |i|
         raise ArgumentError, "#{p.name}: an unjudged world" if i.record.nil?
-        !i.broken && i.record != :ok
+        !i.broken && i.record != :ok && of_target?(i, scope)
       }.map { |i| [p, i] }
     }
 
@@ -292,44 +328,36 @@ module Planner
     return nil
   end
 
-  # --rebuild: every stale install rebuilt where it is, at its version,
-  # against what it was built against, as it was asked for. Planned
-  # as the install itself was, with what it was built against asked
-  # for by name, so that a dependency the recipe has grown since (QEMU
-  # learned libslirp) is put in first and nothing already there moves.
-  # An install at a board its package does not build for is left as
-  # it is, and said. An install whose dependencies cannot be known --
-  # no record, two present -- refuses the whole run before anything
-  # moves.
-  def plan_rebuild(registry, world, scope)
+  # --rebuild: every stale install of the targets rebuilt where it is, at
+  # its version, against what it was built against, as it was asked for.
+  # Planned as the install itself was, with what it was built against
+  # asked for by name, so that a dependency the recipe has grown since
+  # (QEMU learned libslirp) is put in first and nothing already there
+  # moves. An install whose dependencies cannot be known -- no record,
+  # two present -- refuses the whole run before anything moves.
+  def plan_rebuild(registry, world, targets)
 
-    stale = stale_installs(registry, world, scope)
+    # Each once, and with the first target it is of: a host tool for one
+    # board is built for that board, which its coordinates do not say.
+    stale = targets.flat_map { |t|
+      stale_installs(registry, world, t).map { |pkg, inst| [pkg, inst, t] }
+    }.uniq { |_, inst, _| inst }
+
     if stale.empty?
-      return Plan.new(actions: [], scope: scope, bound: {},
-                      notes: ["Every install was built from the sources " \
-                              "we have"])
+      where = targets.map(&:target).join(", ")
+      return Plan.new(actions: [], scope: targets.first, bound: {},
+                      notes: ["Every install for #{where} was built from " \
+                              "the sources we have"])
     end
 
-    notes = []
-    stale, elsewhere = stale.partition { |pkg, inst|
-      pkg.at(pkg.scope_at(inst, scope)).supported?
-    }
-    for pkg, inst in elsewhere do
-      where = unsupported_reason(registry, pkg, pkg.scope_at(inst, scope))
-      notes << "Left as it is: #{pkg.name}:#{inst.ver} at #{inst.coords} " \
-               "(#{pkg.name} does not build for #{where})"
-    end
-    return Plan.new(actions: [], scope: scope, bound: {}, notes: notes) \
-      if stale.empty?
-
-    notes << "Installs to rebuild, dependencies first:"
+    notes = ["Installs to rebuild, dependencies first:"]
     stale.each { |pkg, inst|
       notes << "  #{pkg.name}:#{inst.ver} at #{inst.coords}"
     }
 
     # What each was built against, all of it settled before anything
     # is planned around it.
-    against = stale.map { |pkg, inst|
+    against = stale.map { |pkg, inst, scope|
       versions, ambiguous = deps_of_install(registry, world, pkg, inst,
                                             scope)
       if !ambiguous.empty?
@@ -345,7 +373,7 @@ module Planner
     actions = []
     seen = Set.new
 
-    stale.zip(against).each do |(pkg, inst), versions|
+    stale.zip(against).each do |(pkg, inst, scope), versions|
       sc = pkg.scope_at(inst, scope)
       sub = plan_install(registry, world, [[pkg.name, inst.ver],
                                            *versions.to_a], sc, claimed: [])
@@ -371,7 +399,8 @@ module Planner
       ))
     end
 
-    return Plan.new(actions: actions, scope: scope, bound: {}, notes: notes)
+    return Plan.new(actions: actions, scope: targets.first, bound: {},
+                    notes: notes)
   end
 
   # --- the observations -------------------------------------------------------
@@ -384,29 +413,34 @@ module Planner
   # its distro env, the case a tree that reads "not installed" for a
   # missing package could never say -- needs installing again (-s).
   # 0 when nothing is needed, 2 otherwise.
-  def check_updates(registry, world, scope)
-    upgrades = upgradable(registry, world, scope).map(&:name).sort
+  def check_updates(registry, world, targets)
+    needs = targets.map { |t| needs_of_target(registry, world, t) }.transpose
+    names = needs.map { |of_each| of_each.flatten.uniq.sort.join(" ") }
+    lines = %w[UPGRADE REBUILD INSTALL].zip(names)
+                                       .reject { |_, n| n.empty? }
+                                       .map { |what, n| "NEEDS_#{what} #{n}" }
+    return [lines.empty? ? 0 : 2, lines]
+  end
+
+  # The names under each of the three, for one target. A package is said
+  # once, under the first that has it: its upgrade rebuilds it, and
+  # either puts it there.
+  def needs_of_target(registry, world, scope)
+    upgrades = upgradable(registry, world, scope).map(&:name)
     stale = stale_installs(registry, world, scope).map { |p, _| p.name }
-                                                  .uniq.sort - upgrades
-    gone = missing_dependencies(registry, world, scope).sort - upgrades - stale
-    return [0, []] if upgrades.empty? && stale.empty? && gone.empty?
-    lines = []
-    lines << "NEEDS_UPGRADE #{upgrades.join(' ')}" if !upgrades.empty?
-    lines << "NEEDS_REBUILD #{stale.join(' ')}" if !stale.empty?
-    lines << "NEEDS_INSTALL #{gone.join(' ')}" if !gone.empty?
-    return [2, lines]
+    gone = missing_dependencies(registry, world, scope)
+    return [upgrades, stale, gone - upgrades - stale]
   end
 
   # The packages some installed package was built against and that
   # are not there: the names install_graph finds missing, for the
-  # installs supported here. An install for another target is not
-  # this invocation's to complete.
+  # installs of the scope's target.
   def missing_dependencies(registry, world, scope)
     _, _, missing = install_graph(registry, world, scope)
     return missing.flat_map { |i, gone|
       # mutation: equivalent -- an empty list maps to an empty list
       next [] if gone.empty?
-      next [] if !i.pkg.at(i.pkg.scope_at(i, scope)).supported?
+      next [] if !of_target?(i, scope)
       gone.map(&:first)
     }.uniq
   end
@@ -905,7 +939,7 @@ module Planner
     when :clean         then step_clean(registry, world, req, scope)
     when :configure     then step_configure(registry, world, req, scope)
     when :check_updates
-      rc, lines = check_updates(registry, world, scope)
+      rc, lines = check_updates(registry, world, targets_of(req, scope))
       Outcome.new(rc: rc, world: world, acts: [], notes: lines, message: nil)
     when :list, :installable, :layout, :context, :other
       Outcome.ok(world)
@@ -1168,17 +1202,31 @@ module Planner
     return Outcome.ok(world, acts: [act], notes: notes)
   end
 
+  # `--upgrade`: once per target that has something behind, each planned
+  # from the world the one before it leaves, in a dry run too, so that a
+  # host tool two of them need is said once.
   def step_upgrade(registry, world, req, scope)
-    plan = plan_upgrade(registry, world, scope)
-    return Outcome.refused(world, plan.message) if plan.is_a?(Refusal)
-    act = Act.make(plan, roots: plan.builds.map(&:name),
-                   upgrades: plan.builds.map(&:name))
-    world = plan.apply(registry, world) if !req.dry
-    return Outcome.ok(world, acts: [act])
+    targets = targets_of(req, scope)
+    acts = []
+    after = world
+    for t in targets do
+      plan = plan_upgrade(registry, after, t)
+      return Outcome.refused(req.dry ? world : after, plan.message,
+                             acts: acts) if plan.is_a?(Refusal)
+      next if plan.empty?
+      names = plan.builds.map(&:name)
+      label = targets.length > 1 ? { arch: t.arch, board: t.board } : {}
+      acts << Act.make(plan, roots: names, upgrades: names, **label)
+      after = plan.apply(registry, after)
+    end
+    notes = acts.empty? ? ["All packages installed for " \
+                           "#{targets.map(&:target).join(", ")} are up to " \
+                           "date"] : []
+    return Outcome.ok(req.dry ? world : after, acts: acts, notes: notes)
   end
 
   def step_rebuild(registry, world, req, scope)
-    plan = plan_rebuild(registry, world, scope)
+    plan = plan_rebuild(registry, world, targets_of(req, scope))
     return Outcome.refused(world, plan.message) if plan.is_a?(Refusal)
     world = plan.apply(registry, world) if !req.dry
     return Outcome.ok(world, acts: [Act.make(plan)])

@@ -391,8 +391,7 @@ class TestSurvivors < Minitest::Test
       p = FakePackage.new("t")
       pkgmgr.register(p)
       fake_install(p, V1, record: :ok)
-      other = Coords.new("tilck-riscv64", "qemu-virt", "gcc-#{FAKE_GCC_VER}")
-      fake_install(p, V1, at: other, record: :changed)
+      fake_install(p, V2, origin: :pinned, record: :changed)
       assert_equal ["t"], pkgmgr.get_stale_packages.map(&:name)
     end
   end

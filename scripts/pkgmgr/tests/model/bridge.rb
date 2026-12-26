@@ -175,6 +175,10 @@ module Bridge
         # Such an install is identified by its coordinates alone.
         next if i.coords&.stack_id && !i.coords.stack_id.plain?
         want = p.at(p.scope_at(i, env)).coords(i.ver)
+        # A target install can be of another version of the cross
+        # compiler, which is the run's (GCC_TC_VER) and in no scope: it
+        # is where it says it is, at the machine and board it should be.
+        want = Coords.new(want.machine, want.env, i.coords.stack) if p.target?
         next if want == i.coords
         out << "#{p.name}@#{i.ver} is at #{i.coords}, its package says #{want}"
       end
