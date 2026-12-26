@@ -51,6 +51,10 @@ SCREEN_WAIT_TIMEOUT = 10
 # writes it: the user, the host and the working directory.
 SHELL_PROMPT = re.compile(r"root@tilck:\S*#")
 
+# The prompts that a row of the screen begins with: more than one, if the
+# prompt was written again with nothing typed after it.
+SHELL_PROMPTS = re.compile(r"(root@tilck:\S*# ?)+")
+
 CMAKE_CONFIG = {
     "EXTRA_VIM": ("@EXTRA_VIM@", True),
     "KRN_FB_CONSOLE_BANNER": ("@KRN_FB_CONSOLE_BANNER@", False),
@@ -346,7 +350,10 @@ def send_to_vm_and_find_text(cmd, dump, patterns):
 # be lost: dp and the tracer discard the input they have not read when they
 # take the terminal and when they give it back (tcsetattr(TCSAFLUSH)), and
 # a program that exits drops what it has read and not used.
-def wait_for_screen(what, check):
+#
+# With `keys`, it types them before each new screenshot. Returns the text of the
+# screen that passed the check.
+def wait_for_screen(what, check, keys=None):
 
     deadline = time.time() + SCREEN_WAIT_TIMEOUT
 
@@ -358,19 +365,22 @@ def wait_for_screen(what, check):
             raise KernelPanicFailure(t)
 
         if check(t):
-            return
+            return t
 
         if time.time() >= deadline:
             raise IntTestScreenTextCheckFailure(t, what)
 
-# The last row of a screen with text on it, out of the frame that pnm2text
-# draws around the screen.
+        if keys:
+            send_string_to_vm(keys)
+
+# The rows of a screen, out of the frame that pnm2text draws around it.
+def screen_rows(t):
+    return [ row[1:-1].rstrip() for row in t.splitlines()[1:-1] ]
+
+# The last row of a screen with text on it.
 def screen_last_line(t):
 
-    for row in reversed(t.splitlines()[1:-1]):
-
-        line = row[1:-1].rstrip()
-
+    for line in reversed(screen_rows(t)):
         if line:
             return line
 
@@ -391,6 +401,113 @@ def wait_for_text(text):
 def wait_for_shell_prompt():
     wait_for_screen("the shell prompt",
                     lambda t: SHELL_PROMPT.fullmatch(screen_last_line(t)))
+
+# What the user has typed in the shell, and what the shell and its jobs have
+# written: the rows of the screen without the prompts and the empty rows, and
+# with just one space where there are more.
+#
+# Reason: when a job changes its state, the shell writes that at once and then
+# the prompt again. How many prompts and empty rows there are depends on what
+# comes first, the change or the prompt. All the rest does not.
+def shell_transcript(t):
+
+    rows = [ SHELL_PROMPTS.sub("", row) for row in screen_rows(t) ]
+    return [ " ".join(row.split()) for row in rows if row.strip() ]
+
+# NOTE: utility function used by the interactive tests
+#
+# What does: types `keys` and waits until the transcript of the shell, see
+# above, is made of the rows in `expected`. There, `<pid>` stands for any number
+# and `<sh>` for the name of the shell, as in its messages. The shell has to be
+# at its prompt, or not to be there if `at_prompt` is False. None is for a job
+# that writes in the background: its text can come after the prompt.
+#
+# With `job_notice`, it types Enter too, as many times as necessary. That is for
+# a command that makes a job in the background change its state: the shell says
+# that by itself, but only if the change comes when it's already waiting for a
+# key. If it comes just before that, the shell says it at the next Enter.
+#
+def type_and_wait(keys, expected, at_prompt=True, job_notice=False):
+
+    exp = re.escape("\n".join(expected))
+    exp = exp.replace("<pid>", r"\d+").replace("<sh>", r"\S*sh")
+    regex = re.compile(exp)
+
+    def check(t):
+
+        if not regex.fullmatch("\n".join(shell_transcript(t))):
+            return False
+
+        prompt = SHELL_PROMPT.fullmatch(screen_last_line(t))
+        return at_prompt is None or bool(prompt) == at_prompt
+
+    send_string_to_vm(keys)
+    return wait_for_screen("\n" + "\n".join(expected) + "\n", check,
+                           r"{ret}" if job_notice else None)
+
+# NOTE: utility function used by the interactive tests
+#
+# What does: as type_and_wait(), but it clears the screen first. The shell has
+# to be at its prompt.
+#
+# Reason: Ctrl+L is a key of the shell's line editor. The command `clear` would
+# be one more job in the foreground, while the keys that follow are typed.
+#
+def run_in_shell(keys, expected, at_prompt=True, job_notice=False):
+    return type_and_wait(r"{ctrl-l}" + keys, expected, at_prompt, job_notice)
+
+# NOTE: utility function used by the interactive tests
+#
+# What does: runs a job that copies to the terminal the lines that it reads from
+# there, as `cat` does, and types the line "one" for it. When this returns, the
+# job is in the foreground, waiting for another line. Returns the transcript.
+#
+def run_reader_in_shell(cmd):
+
+    transcript = [cmd, "one", "one"]
+
+    run_in_shell(cmd + r"{ret}", [cmd], at_prompt=False)
+    type_and_wait(r"one{ret}", transcript, at_prompt=False)
+    return transcript
+
+# NOTE: utility function used by the interactive tests
+#
+# What does: goes to the shell on the first terminal and tells if it has job
+# control. BusyBox can be built without it: then it has no `fg`.
+#
+def shell_has_job_control():
+
+    send_string_to_vm(r"{alt-f1}")
+    wait_for_shell_prompt()
+    send_string_to_vm(r"{ctrl-l}type fg{ret}")
+
+    t = wait_for_screen(
+        "the answer of `type fg`",
+        lambda t: re.search("fg is a shell builtin|fg: not found", t)
+    )
+
+    wait_for_shell_prompt()
+    return t.find("fg: not found") == -1
+
+# NOTE: utility function used by the interactive tests
+#
+# What does: ends the test here, as if it passed, if the shell has no job
+# control. Otherwise, it leaves the shell in /tmp.
+#
+def require_job_control():
+
+    if not shell_has_job_control():
+        raise IntTestSkipped("the shell has no job control")
+
+    run_in_shell(r"cd /tmp{ret}", ["cd /tmp"])
+
+# NOTE: utility function used by the interactive tests
+#
+# What does: checks that no job is left, for the tests that come next, and goes
+# back to the root directory: the prompt has to be the usual one for them.
+#
+def end_job_control_test():
+    run_in_shell(r"jobs; cd /{ret}", ["jobs; cd /"])
 
 # NOTE: utility function used by the interactive tests
 #
@@ -939,7 +1056,12 @@ def run_all_tests():
 
         delete_old_screenshots()
         msg_print(f"Interactive test: {k}")
-        exec(g_tests[k], globals(), {})
+
+        try:
+            exec(g_tests[k], globals(), {})
+        except IntTestSkipped as e:
+            msg_print(f"SKIPPED: {e}")
+
         raw_stdout_write("\n\n")
         g_passed_list.append(k)
 
