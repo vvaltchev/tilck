@@ -39,6 +39,7 @@ set_target_properties(
 )
 
 set(dd_opts1 "status=none" "conv=notrunc" "oflag=append")
+set(CHECK_SIZE_SCRIPT ${PROJ_ROOT}/boot/legacy/check_size.cmake)
 
 
 add_custom_command(
@@ -61,8 +62,13 @@ add_custom_command(
         cp early_boot ${BOOTLOADER_BIN_FILE}
     COMMAND
         ${DD} ${dd_opts1} if=elf_stage3 of=${BOOTLOADER_BIN_FILE}
+    COMMAND
+        ${CMAKE_COMMAND}
+            -DFILE=${BOOTLOADER_BIN_FILE}
+            -DMAX_SIZE_KB=${MAX_BOOTLOADER_BIN_SZ_KB}
+            -P ${CHECK_SIZE_SCRIPT}
     DEPENDS
-        early_boot elf_stage3
+        early_boot elf_stage3 ${CHECK_SIZE_SCRIPT}
     COMMENT
         "Linking the legacy BIOS bootloader"
 )

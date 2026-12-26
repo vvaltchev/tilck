@@ -19,8 +19,15 @@ _start:
 
 jmp reloc
 
+/*
+ * The BIOS, and who writes in the disk image, want some parts of this sector at
+ * fixed offsets. What comes before each of them must end there or earlier: with
+ * .org it is an error if it does not, while .space with a negative size is just
+ * a warning, and everything after it moves forward.
+ */
+
 /* Fill the gap with nops since bios_parameter_pack has to be at offset +0x0B */
-.space 0x0B - (.-_start)
+.org 0x0B
 
 bios_parameter_pack:
 .space 32 /* Leave just enough space for a DOS EBPB 3.2 */
@@ -151,12 +158,12 @@ error_end:
 
 # MBR data
 
-.space 218 - (.-_start), 0x00 # Pad for disk time stamp
+.org 218, 0x00   # Pad for disk time stamp
 
 .space 6, 0x00  # Disk Time Stamp (aka "mistery bytes")
                 # See http://thestarman.pcministry.com/asm/mbr/mystery.htm
 
-.space 224 - (.-_start), 0x00 # Pad for the beginning of the 2nd code area.
+.org 224, 0x00   # Pad for the beginning of the 2nd code area.
 
 #
 #
@@ -246,7 +253,7 @@ print_string:
 ########################################################################
 
 
-.space 436 - (.-_start), 0x90    # Pad for MBR Partition Table
+.org 436, 0x90                   # Pad for MBR Partition Table
 
 .byte 0x00, 0x00, 0x00, 0x00     # Unknown
 .long DISK_UUID                  # Unique Disk ID (UUID)
@@ -257,7 +264,7 @@ PT2: .space 16, 0x00             # 2nd Partition Entry
 PT3: .space 16, 0x00             # 3rd Partition Entry
 PT4: .space 16, 0x00             # 4th Partition Entry
 
-.space 510-(.-_start), 0         # Pad remainder of boot sector with 0s
+.org 510, 0x00                   # Pad remainder of boot sector with 0s
 .word 0xAA55                     # Standard PC boot signature
 
 

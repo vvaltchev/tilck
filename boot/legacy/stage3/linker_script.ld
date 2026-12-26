@@ -58,6 +58,15 @@ SECTIONS
 
     _end = .;
 
+    /*
+     * The real-mode code uses 16-bit offsets from BL_BASE_ADDR, also for the
+     * variables in .bss: see rm_calls.S. It would write over the code with the
+     * ones after the first 64 KB. The file has another limit: see
+     * check_size.cmake.
+     */
+    ASSERT(_end - @BL_BASE_ADDR@ <= 64K,
+           "The 3rd stage of the bootloader takes more than 64 KB in memory")
+
     /* Completely drop out from the file the following sections */
     /DISCARD/ : { *(.eh_frame*) }
 }
