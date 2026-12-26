@@ -441,8 +441,35 @@ if (NOT PKGMGR_RUBY OR NOT EXISTS ${PKGMGR_MAIN})
         "run ${BTC_SCRIPT_REL} first.")
 endif()
 
+# What every question below is about: what this build is configured for.
+#
+# The package manager takes it from the environment, and here it is in
+# variables: -DARCH=riscv64 puts nothing in the environment, and a sticky
+# variable or a compiler is only there in the run that chose it, not in
+# the one that `make` starts later. So all of it is passed, each time. The
+# check used to be asked with the environment as it was, and with
+# -DARCH=riscv64 it answered for i386: a riscv64 package built from other
+# sources was used, and nobody said so.
+#
+# BOARD is never empty here: an empty one would override the package
+# manager's default with nothing -- which is how the i386 packages once
+# came back as tilck-i386/gcc-13.3.0, one coordinate short. The host's
+# compiler makes no install stale, but the packages that depend on its
+# C++ ABI (gtest) are installed once per compiler, and the ones to look
+# at are the ones this build will link.
+set(PKGMGR_ENV
+    TCROOT=${TCROOT}
+    ARCH=${ARCH}
+    BOARD=${BOARD}
+    GCC_TC_VER=${GCC_TC_VER}
+    CC=${CMAKE_C_COMPILER}
+    CXX=${CMAKE_CXX_COMPILER}
+)
+
 execute_process(
-    COMMAND ${PKGMGR_RUBY} ${PKGMGR_MAIN} -q --check-for-updates
+    COMMAND
+        ${CMAKE_COMMAND} -E env ${PKGMGR_ENV}
+            ${PKGMGR_RUBY} ${PKGMGR_MAIN} -q --check-for-updates
     RESULT_VARIABLE _upgrade_rc
     OUTPUT_VARIABLE _upgrade_out
     OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -465,15 +492,22 @@ if (_upgrade_rc EQUAL 2)
     #                -> --rebuild
     # NEEDS_INSTALL: a package an installed one was built against is
     #                gone -> -s <pkg>, or the plain default install
+    #
+    # The remedy is about the same target as the question: --rebuild from
+    # an i386 shell looks at no package that only riscv64 has.
+    string(REPLACE ";" " " _upgrade_env "${PKGMGR_ENV}")
     message(FATAL_ERROR
         "\nSome installed toolchain packages are out of date:\n"
         "   ${_upgrade_out}\n\n"
         "For NEEDS_UPGRADE run: ${BTC_SCRIPT_REL} --upgrade\n"
         "For NEEDS_REBUILD run: ${BTC_SCRIPT_REL} --rebuild\n"
-        "For NEEDS_INSTALL run: ${BTC_SCRIPT_REL} -s <pkg>\n")
+        "For NEEDS_INSTALL run: ${BTC_SCRIPT_REL} -s <pkg>\n\n"
+        "each with what this build is configured for in the environment:\n"
+        "   ${_upgrade_env}\n")
 endif()
 unset(_upgrade_rc)
 unset(_upgrade_out)
+unset(_upgrade_env)
 
 # Reset the default flags
 set(CMAKE_C_FLAGS "")
@@ -1023,17 +1057,9 @@ message(STATUS "GCC_TC_VER: ${GCC_TC_VER}")
 # the layout changed: CMake went on describing the previous generation
 # while every install had moved, and the build looked for directories
 # nothing creates. So ask instead -- one call, at configure time only.
-#
-# ARCH, BOARD and GCC_TC_VER go through the environment, which is how
-# the package manager takes them everywhere else. BOARD is never
-# empty here: an empty one would override the package manager's
-# default with nothing -- which is how the i386 packages once came
-# back as tilck-i386/gcc-13.3.0, one coordinate short.
-set(_layout_env ARCH=${ARCH} BOARD=${BOARD} GCC_TC_VER=${GCC_TC_VER})
-
 execute_process(
     COMMAND
-        ${CMAKE_COMMAND} -E env ${_layout_env}
+        ${CMAKE_COMMAND} -E env ${PKGMGR_ENV}
             ${PKGMGR_RUBY} ${PKGMGR_MAIN} -q --print-layout
     RESULT_VARIABLE _layout_rc
     OUTPUT_VARIABLE _layout_out

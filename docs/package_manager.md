@@ -824,6 +824,16 @@ kconfig set aside. The record is read this way each time and never
 rewritten, so a checkout from before reads the same tree as it always
 did.
 
+The question is about **one target**, the arch and board of the
+invocation: a package that does not build for them is not looked at, so
+from an i386 shell nothing is said of a stale u-boot, which only riscv64
+has. An install is judged at its own coordinates all the same, and a
+package that does build for the target is looked at in every install it
+has. CMake asks about what it is configuring, whatever the environment
+says (`PKGMGR_ENV` in `CMakeLists.txt`: the tree, the arch, the board,
+the cross compiler's version and the host's compiler), and prints the
+same words beside the remedy, which has to be run for the same target.
+
 ## How the build system finds the toolchain
 
 CMake does not construct install paths. It asks:

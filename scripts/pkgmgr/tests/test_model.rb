@@ -193,6 +193,28 @@ class TestModel < Minitest::Test
                  o.world
   end
 
+  # A stale u-boot, which only riscv64 has: asked from an i386 shell,
+  # the check has nothing to say, and nothing to rebuild either, and
+  # both are right about what they were asked. CMake asked from the
+  # shell's environment, with riscv64 in its own -DARCH, and every such
+  # build used the stale one in silence. Who asks says for what.
+  def test_the_check_is_about_the_target_it_is_asked_for
+    r = reg(Model::Shape.make("uboot", :target, arch_list: %w[riscv64],
+                              board_list: %w[qemu-virt]))
+    w = Model.world(k("uboot", "1.0.0", tgt(RV, "qemu-virt"),
+                      record: :changed))
+
+    shell = inv(arch: I386, board: "pc")
+    assert_equal 0, go(r, w, "--check-for-updates", shell).rc
+    assert_equal w, go(r, w, "--rebuild", shell).world
+
+    target = inv(arch: RV, board: "qemu-virt")
+    o = go(r, w, "--check-for-updates", target)
+    assert_equal [2, "NEEDS_REBUILD uboot"], [o.rc, o.out]
+    assert_equal Model.world(k("uboot", "1.0.0", tgt(RV, "qemu-virt"))),
+                 go(r, w, "--rebuild", target).world
+  end
+
   # ...and where the board really is unsupported, nothing is removed
   # first. SPEC: support is checked before -f touches the tree.
   def test_an_unsupported_board_removes_nothing
