@@ -14,10 +14,8 @@ struct select_ctx {
     fd_set *sets[3];
     fd_set *rsets[3];
     fd_set *u_sets[3];
-    struct k_timeval *tv;
-    struct k_timeval *user_tv;
     int cond_cnt;
-    u32 timeout_ticks;
+    u64 ticks;               /* what to wait: it can be 0 or WAIT_FOREVER */
 };
 
 /*
@@ -197,54 +195,24 @@ select_read_user_sets(fd_set *sets[3],
 }
 
 static int
-select_read_user_tv(struct k_timeval *user_tv,
-                    struct k_timeval **tv_ref,
-                    u32 *timeout)
-{
-    struct k_timeval *tv = NULL;
-    struct task *curr = get_curr_task();
-
-    if (user_tv) {
-
-        u64 tmp = 0;
-
-        tv = (void *) ((fd_set *)curr->args_copybuf + 3);
-
-        if (copy_from_user(tv, user_tv, sizeof(struct k_timeval)))
-            return -EFAULT;
-
-        tmp += (u64)tv->tv_sec * KRN_TIMER_HZ;
-        tmp += (u64)tv->tv_usec / (1000000 / KRN_TIMER_HZ);
-
-        /* NOTE: select() can't sleep for more than UINT32_MAX ticks */
-        *timeout = (u32) CLAMP(tmp, 1u, UINT32_MAX);
-    }
-
-    *tv_ref = tv;
-    return 0;
-}
-
-static int
 select_compute_cond_cnt(struct select_ctx *c)
 {
     const struct select_wait *sw;
     int rc;
 
-    if (!c->tv || c->timeout_ticks > 0) {
-        for (int i = 0; i < ARRAY_SIZE(select_waits); i++) {
+    for (int i = 0; i < ARRAY_SIZE(select_waits); i++) {
 
-            sw = &select_waits[i];
-            rc = select_count_cond_per_set(c, c->sets[sw->set], sw->get_cond);
+        sw = &select_waits[i];
+        rc = select_count_cond_per_set(c, c->sets[sw->set], sw->get_cond);
 
-            if (rc)
-                return rc;
-        }
+        if (rc)
+            return rc;
     }
 
     return 0;
 }
 
-/* Copy the already-sampled result sets (and the timeout) back to user */
+/* Copy the already-sampled result sets back to user */
 static int
 select_write_user_sets(struct select_ctx *c)
 {
@@ -260,18 +228,13 @@ select_write_user_sets(struct select_ctx *c)
             return rc;
     }
 
-    if (c->tv) {
-        rc = copy_to_user(c->user_tv, c->tv, sizeof(struct k_timeval));
-        if (rc)
-            return rc;
-    }
-
     return 0;
 }
 
 static int
 select_wait_on_cond(struct select_ctx *c)
 {
+    const bool time_limit = c->ticks != WAIT_FOREVER;
     struct multi_obj_waiter *waiter = NULL;
     const struct select_wait *sw;
     fd_set *set;
@@ -292,7 +255,7 @@ select_wait_on_cond(struct select_ctx *c)
             goto out;
     }
 
-    if (c->tv)
+    if (time_limit)
         start_ticks = get_ticks();
 
     while (true) {
@@ -303,23 +266,8 @@ select_wait_on_cond(struct select_ctx *c)
          */
         rc = select_eval_ready(c);
 
-        if (rc > 0) {
-
-            if (c->tv) {
-
-                const u64 el = get_ticks() - start_ticks;
-                u32 rem = 0;
-
-                if (el < c->timeout_ticks)
-                    rem = (u32)(c->timeout_ticks - el);
-
-                c->tv->tv_sec = rem / KRN_TIMER_HZ;
-                c->tv->tv_usec =
-                    (rem % KRN_TIMER_HZ) * (1000000 / KRN_TIMER_HZ);
-            }
-
+        if (rc > 0)
             break;
-        }
 
         disable_preemption();
 
@@ -339,18 +287,16 @@ select_wait_on_cond(struct select_ctx *c)
          * Arm the timer inside the preempt-disabled section — see
          * poll_wait_on_cond() for the rationale.
          */
-        if (c->tv) {
+        if (time_limit) {
 
             const u64 elapsed = get_ticks() - start_ticks;
 
-            if (elapsed >= c->timeout_ticks) {
-                c->tv->tv_sec = 0;
-                c->tv->tv_usec = 0;
+            if (elapsed >= c->ticks) {
                 enable_preemption();
                 break;
             }
 
-            task_set_wakeup_timer(curr, c->timeout_ticks - elapsed);
+            task_set_wakeup_timer(curr, c->ticks - elapsed);
         }
 
         prepare_to_wait_on_multi_obj(waiter);
@@ -360,14 +306,12 @@ select_wait_on_cond(struct select_ctx *c)
         if (pending_signals())
             break;
 
-        if (c->tv && curr->wobj.type) {
+        if (time_limit && curr->wobj.type) {
             wait_obj_reset(&curr->wobj);
-            c->tv->tv_sec = 0;
-            c->tv->tv_usec = 0;
             break;
         }
 
-        if (c->tv)
+        if (time_limit)
             task_cancel_wakeup_timer(curr);
 
         disable_preemption();
@@ -386,11 +330,12 @@ out:
     return rc;
 }
 
-int sys_select(int user_nfds,
-               fd_set *user_rfds,
-               fd_set *user_wfds,
-               fd_set *user_efds,
-               struct k_timeval *user_tv)
+static int
+do_select(int user_nfds,
+          fd_set *user_rfds,
+          fd_set *user_wfds,
+          fd_set *user_efds,
+          u64 ticks)
 {
     struct select_ctx ctx = (struct select_ctx) {
 
@@ -398,10 +343,8 @@ int sys_select(int user_nfds,
         .sets = { 0 },
         .rsets = { 0 },
         .u_sets = { user_rfds, user_wfds, user_efds },
-        .tv = NULL,
-        .user_tv = user_tv,
         .cond_cnt = 0,
-        .timeout_ticks = 0,
+        .ticks = ticks,
     };
 
     int rc;
@@ -412,9 +355,6 @@ int sys_select(int user_nfds,
     if ((rc = select_read_user_sets(ctx.sets, ctx.rsets, ctx.u_sets)))
         return rc;
 
-    if ((rc = select_read_user_tv(user_tv, &ctx.tv, &ctx.timeout_ticks)))
-        return rc;
-
     rc = select_eval_ready(&ctx);
 
     if (rc == 0) {
@@ -422,7 +362,7 @@ int sys_select(int user_nfds,
         if ((rc = select_compute_cond_cnt(&ctx)))
             return rc;
 
-        if (ctx.cond_cnt > 0 && (!user_tv || ctx.timeout_ticks > 0)) {
+        if (ctx.cond_cnt > 0 && ctx.ticks > 0) {
 
             /*
              * The count of condition variables for all the file descriptors is
@@ -440,7 +380,7 @@ int sys_select(int user_nfds,
              * the sets might be NULL (see the comment below).
              */
 
-            if (ctx.timeout_ticks > 0) {
+            if (ctx.ticks > 0) {
 
                 /*
                  * Corner case: no conditions on which to wait, but timeout is >
@@ -450,11 +390,11 @@ int sys_select(int user_nfds,
                  * was even used as a portable implementation of nanosleep().
                  */
 
-                kernel_sleep_sig(ctx.timeout_ticks);
-
-                if (pending_signals())
-                    return -EINTR;
+                kernel_sleep_sig(ctx.ticks);
             }
+
+            if (pending_signals())
+                return -EINTR;
 
             rc = select_eval_ready(&ctx);
         }
@@ -465,6 +405,49 @@ int sys_select(int user_nfds,
 
         if (wrc)
             return wrc;
+    }
+
+    return rc;
+}
+
+int sys_select(int user_nfds,
+               fd_set *user_rfds,
+               fd_set *user_wfds,
+               fd_set *user_efds,
+               struct k_timeval *user_tv)
+{
+    u64 ticks = WAIT_FOREVER;
+    u64 start, elapsed, left;
+    struct k_timeval tv;
+    int rc, copy_rc;
+
+    if (user_tv) {
+
+        if (copy_from_user(&tv, user_tv, sizeof(tv)))
+            return -EFAULT;
+
+        ticks = (u64)tv.tv_sec * KRN_TIMER_HZ;
+        ticks += (u64)tv.tv_usec / (1000000 / KRN_TIMER_HZ);
+
+        /* NOTE: select() can't sleep for more than UINT32_MAX ticks */
+        ticks = CLAMP(ticks, 1u, UINT32_MAX);
+    }
+
+    start = get_ticks();
+    rc = do_select(user_nfds, user_rfds, user_wfds, user_efds, ticks);
+    elapsed = get_ticks() - start;
+
+    if (user_tv && rc >= 0 && elapsed > 0) {
+
+        left = elapsed < ticks ? ticks - elapsed : 0;
+
+        tv = (struct k_timeval) {
+            .tv_sec = (long)(left / KRN_TIMER_HZ),
+            .tv_usec = (long)(left % KRN_TIMER_HZ) * (1000000 / KRN_TIMER_HZ),
+        };
+
+        if ((copy_rc = copy_to_user(user_tv, &tv, sizeof(tv))))
+            return copy_rc;
     }
 
     return rc;

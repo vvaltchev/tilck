@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <poll.h>
+#include <time.h>
 
 #include "devshell.h"
 
@@ -773,6 +774,117 @@ int cmd_poll6(int argc, char **argv)
     rc = unlink(path);
     DEVSHELL_CMD_ASSERT(rc == 0);
     return wrong != 0;
+}
+
+static volatile int poll7_signals;
+
+static void poll7_handler(int sig)
+{
+    poll7_signals++;
+}
+
+/* Waits for nothing: a child sends a signal after 100 ms */
+static void poll7_wait(bool use_select)
+{
+    const int parent = getpid();
+    struct timespec before, after;
+    int pid, rc, saved_errno, elapsed;
+
+    poll7_signals = 0;
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        usleep(100 * 1000);
+        kill(parent, SIGUSR1);
+        _exit(0);
+    }
+
+    clock_gettime(CLOCK_MONOTONIC, &before);
+    rc = use_select ? select(0, NULL, NULL, NULL, NULL) : poll(NULL, 0, -1);
+    saved_errno = errno;
+    clock_gettime(CLOCK_MONOTONIC, &after);
+
+    elapsed = (int)(after.tv_sec - before.tv_sec) * 1000;
+    elapsed += (int)(after.tv_nsec - before.tv_nsec) / 1000000;
+
+    printf("%s: %d, errno: %d, after %d ms, signals: %d\n",
+           use_select ? "select()" : "poll()",
+           rc, saved_errno, elapsed, poll7_signals);
+
+    DEVSHELL_CMD_ASSERT(rc == -1 && saved_errno == EINTR);
+    DEVSHELL_CMD_ASSERT(poll7_signals == 1);
+    DEVSHELL_CMD_ASSERT(elapsed >= 50);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+}
+
+/* Test poll() and select() without files nor timeout: a signal ends them */
+int cmd_poll7(int argc, char **argv)
+{
+    signal(SIGUSR1, &poll7_handler);
+    poll7_wait(false);
+    poll7_wait(true);
+    signal(SIGUSR1, SIG_DFL);
+    return 0;
+}
+
+/*
+ * Test poll() and select() with files that are not open. For poll(), a negative
+ * number is not a file: it's just ignored. Any other one is an event, with no
+ * need to wait. The expected values are the ones of Linux.
+ */
+int cmd_poll8(int argc, char **argv)
+{
+    static const int timeouts[] = { -1, 0, 20 };
+    struct pollfd fds[2];
+    struct timeval tv = {0};
+    int rc, pipefd[2];
+    fd_set set;
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(pipefd[0]);
+
+    for (int i = 0; i < ARRAY_SIZE(timeouts); i++) {
+
+        fds[0] = (struct pollfd) { .fd = pipefd[0], .events = POLLIN };
+        rc = poll(fds, 1, timeouts[i]);
+        printf("A closed file, timeout: %d: %d, revents: %#x\n",
+               timeouts[i], rc, fds[0].revents);
+
+        DEVSHELL_CMD_ASSERT(rc == 1 && fds[0].revents == POLLNVAL);
+
+        fds[0] = (struct pollfd) { .fd = -1, .events = POLLIN };
+        fds[1] = (struct pollfd) { .fd = pipefd[0], .events = POLLIN };
+        rc = poll(fds, 2, timeouts[i]);
+        printf("The file -1 and a closed one: %d, revents: %#x, %#x\n",
+               rc, fds[0].revents, fds[1].revents);
+
+        DEVSHELL_CMD_ASSERT(rc == 1 && !fds[0].revents);
+        DEVSHELL_CMD_ASSERT(fds[1].revents == POLLNVAL);
+
+        if (timeouts[i] < 0)
+            continue;
+
+        fds[0] = (struct pollfd) { .fd = -1, .events = POLLIN };
+        rc = poll(fds, 1, timeouts[i]);
+        printf("The file -1: %d, revents: %#x\n", rc, fds[0].revents);
+        DEVSHELL_CMD_ASSERT(rc == 0 && !fds[0].revents);
+    }
+
+    FD_ZERO(&set);
+    FD_SET(pipefd[0], &set);
+    rc = select(pipefd[0] + 1, &set, NULL, NULL, NULL);
+    printf("select() of a closed file: %d, errno: %d\n", rc, errno);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EBADF);
+
+    rc = select(pipefd[0] + 1, &set, NULL, NULL, &tv);
+    printf("select(), with a timeout of 0: %d, errno: %d\n", rc, errno);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EBADF);
+
+    close(pipefd[1]);
+    return 0;
 }
 
 /* The system call as it is, with a timeout in 64 bits on every machine */

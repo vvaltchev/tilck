@@ -22,10 +22,8 @@ poll_count_conds(struct pollfd *fds, nfds_t nfds)
         fds[i].revents = 0;
         h = get_fs_handle(fds[i].fd);
 
-        if (!h) {
-            fds[i].revents = POLLNVAL; /* invalid file descriptor */
-            continue;
-        }
+        if (!h)
+            continue; /* not a file: see poll_count_ready_fds() */
 
         if (fds[i].events & (POLLIN | POLLRDNORM | POLLRDBAND | POLLPRI)) {
 
@@ -66,10 +64,8 @@ poll_set_conds(struct multi_obj_waiter *w,
 
         fs_handle h = get_fs_handle(fds[i].fd);
 
-        if (!h) {
-            fds[i].revents = POLLNVAL; /* invalid file descriptor */
-            continue;
-        }
+        if (!h)
+            continue; /* not a file: see poll_count_ready_fds() */
 
         if (fds[i].events & POLLIN) {
 
@@ -114,6 +110,9 @@ poll_set_conds(struct multi_obj_waiter *w,
  * readable or writable and have an error or a hang-up too, which are reported
  * without being asked for (a pipe with no reader left reports POLLERR, also
  * to whoever waits for POLLOUT). Returns the count of fds with any condition.
+ *
+ * An fd that is not open is one of them (POLLNVAL). So, when there is something
+ * to wait for, all of them are open, or negative: these are just ignored.
  */
 static int
 poll_count_ready_fds(struct pollfd *fds, nfds_t nfds)
@@ -125,8 +124,12 @@ poll_count_ready_fds(struct pollfd *fds, nfds_t nfds)
 
         fs_handle h = get_fs_handle(fds[i].fd);
 
+        if (fds[i].fd < 0)
+            continue;
+
         if (!h) {
             fds[i].revents = POLLNVAL; /* invalid file descriptor */
+            cnt++;
             continue;
         }
 
@@ -152,29 +155,21 @@ poll_count_ready_fds(struct pollfd *fds, nfds_t nfds)
 }
 
 static int
-poll_wait_on_cond(struct pollfd *fds, nfds_t nfds, int timeout, int cond_cnt)
+poll_wait_on_cond(struct pollfd *fds, nfds_t nfds, u64 ticks, int cond_cnt)
 {
+    const bool time_limit = ticks != WAIT_FOREVER;
     struct multi_obj_waiter *waiter = NULL;
     int ready_fds_cnt = 0;
     struct task *curr = get_curr_task();
     u64 start_ticks = 0;
-    u32 timeout_ticks = 0;
 
     if (!(waiter = allocate_mobj_waiter(cond_cnt)))
         return -ENOMEM;
 
     poll_set_conds(waiter, fds, nfds, cond_cnt);
 
-    if (!timeout) {
-        ready_fds_cnt = poll_count_ready_fds(fds, nfds);
-        free_mobj_waiter(waiter);
-        return ready_fds_cnt;
-    }
-
-    if (timeout > 0) {
-        timeout_ticks = MAX((u32)timeout / (1000 / KRN_TIMER_HZ), 1u);
+    if (time_limit)
         start_ticks = get_ticks();
-    }
 
     while (true) {
 
@@ -221,16 +216,16 @@ poll_wait_on_cond(struct pollfd *fds, nfds_t nfds, int timeout, int cond_cnt)
          * so it is never alive during the preemption-enabled
          * readiness check above.
          */
-        if (timeout > 0) {
+        if (time_limit) {
 
             const u64 elapsed = get_ticks() - start_ticks;
 
-            if (elapsed >= timeout_ticks) {
+            if (elapsed >= ticks) {
                 enable_preemption();
                 break;
             }
 
-            task_set_wakeup_timer(curr, timeout_ticks - elapsed);
+            task_set_wakeup_timer(curr, ticks - elapsed);
         }
 
         prepare_to_wait_on_multi_obj(waiter);
@@ -240,7 +235,7 @@ poll_wait_on_cond(struct pollfd *fds, nfds_t nfds, int timeout, int cond_cnt)
         if (pending_signals())
             break;
 
-        if (timeout > 0 && curr->wobj.type) {
+        if (time_limit && curr->wobj.type) {
             wait_obj_reset(&curr->wobj);
             break;
         }
@@ -250,7 +245,7 @@ poll_wait_on_cond(struct pollfd *fds, nfds_t nfds, int timeout, int cond_cnt)
          * fired element so the next readiness check finds us
          * registered on all kcond wait_lists.
          */
-        if (timeout > 0)
+        if (time_limit)
             task_cancel_wakeup_timer(curr);
 
         disable_preemption();
@@ -267,7 +262,8 @@ poll_wait_on_cond(struct pollfd *fds, nfds_t nfds, int timeout, int cond_cnt)
     return ready_fds_cnt;
 }
 
-int sys_poll(struct pollfd *user_fds, nfds_t nfds, int timeout)
+/* Wait up to `ticks`: it can be 0 or WAIT_FOREVER */
+static int do_poll(struct pollfd *user_fds, nfds_t nfds, u64 ticks)
 {
     int rc, ready_fds_cnt;
     int cond_cnt = 0;
@@ -288,24 +284,23 @@ int sys_poll(struct pollfd *user_fds, nfds_t nfds, int timeout)
     if (ready_fds_cnt > 0)
         goto end;
 
-    if (timeout != 0)
+    if (ticks > 0)
         cond_cnt = poll_count_conds(fds, nfds);
 
     if (cond_cnt > 0) {
 
-        if ((rc = poll_wait_on_cond(fds, nfds, timeout, cond_cnt)) < 0)
+        if ((rc = poll_wait_on_cond(fds, nfds, ticks, cond_cnt)) < 0)
             return rc;
 
         ready_fds_cnt = rc;
 
     } else {
 
-        if (timeout > 0) {
-            kernel_sleep_sig((u64)timeout / (1000 / KRN_TIMER_HZ));
+        if (ticks > 0)
+            kernel_sleep_sig(ticks);
 
-            if (pending_signals())
-                return -EINTR;
-        }
+        if (pending_signals())
+            return -EINTR;
 
         ready_fds_cnt = poll_count_ready_fds(fds, nfds);
     }
@@ -316,6 +311,16 @@ end:
         return rc;
 
     return ready_fds_cnt;
+}
+
+int sys_poll(struct pollfd *user_fds, nfds_t nfds, int timeout)
+{
+    u64 ticks = WAIT_FOREVER;
+
+    if (timeout >= 0)
+        ticks = timeout ? MAX(ms_to_ticks((u64)timeout), 1u) : 0;
+
+    return do_poll(user_fds, nfds, ticks);
 }
 
 long sys_ppoll(struct pollfd *ufds, unsigned int nfds,

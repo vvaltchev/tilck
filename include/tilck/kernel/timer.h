@@ -6,6 +6,12 @@
 #include <tilck/kernel/bintree.h>
 #include <tilck/kernel/list.h>
 
+/*
+ * The ticks to wait when a wait has no time limit: a time that never comes, and
+ * that can be added to the current one without wrapping.
+ */
+#define WAIT_FOREVER           (UINT64_MAX / 2)
+
 void kernel_sleep(u64 ticks);  /* sleep for `ticks` timer ticks (jiffies) */
 void kernel_sleep_sig(u64 ticks); /* the same, unless a signal is pending */
 void kernel_sleep_ms(u64 ms);  /* sleep for `ms` milliseconds */
