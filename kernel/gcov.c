@@ -479,6 +479,9 @@ int tilck_sys_gcov_get_file(int fn, char *user_buf)
 
     const struct gcov_info *gi = files_array[fn];
 
+    if (user_out_of_range(user_buf, compute_gcda_file_size(gi)))
+        return -EFAULT;
+
     rc = fault_resumable_call(ALL_FAULTS_MASK,         // mask
                               &gcov_dump_file_to_buf,  // func
                               2,                       // #args

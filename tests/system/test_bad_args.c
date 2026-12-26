@@ -201,3 +201,36 @@ int cmd_bad_fstatat(int argc, char **argv)
     munmap(pages, PAGE_SIZE);
     return 0;
 }
+
+/* Test that the kernel does not write its coverage data in its own memory */
+int cmd_bad_gcov_buf(int argc, char **argv)
+{
+    char *const bufs[] =
+    {
+        NULL,
+        (void *)16,
+        (void *)BASE_VA,
+        (void *)(BASE_VA + 16 * MB),
+        (void *)(BASE_VA + 100 * MB),
+    };
+
+    int rc;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    if (tilck_get_num_gcov_files() <= 0) {
+        printf("[SKIP]: the kernel has no coverage data\n");
+        return 0;
+    }
+
+    for (int i = 0; i < ARRAY_SIZE(bufs); i++) {
+        rc = tilck_get_gcov_file(0, bufs[i]);
+        printf("File 0 in a buffer at %p: %d\n", bufs[i], rc);
+        DEVSHELL_CMD_ASSERT(rc == -EFAULT);
+    }
+
+    return 0;
+}
