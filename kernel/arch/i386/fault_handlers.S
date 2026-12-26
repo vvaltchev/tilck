@@ -38,7 +38,31 @@ fault_with_err_code 8 # Double Fault Exception
 
 fault 9 # Coprocessor Segment Overrun Exception
 
-fault_with_err_code 10 # Bad TSS Exception
+# Bad TSS Exception
+FUNC(fault10):
+
+    /*
+     * A program can set the NT flag, and sysenter does not clear it: the kernel
+     * runs with it until the next `iret`, in this task or in another one. That
+     * `iret` tries to go back to the previous x86 task: there is none, and we
+     * get here. Clear the flag and run it again: nothing has changed yet. This
+     * costs nothing to the system calls, unlike a check of the flag there.
+     */
+    test byte ptr [esp + 8], 3            # cs: was the CPU in user mode?
+    jnz .bad_tss_regular
+    test dword ptr [esp + 12], EFLAGS_NT
+    jz .bad_tss_regular
+
+    and dword ptr [esp + 12], ~EFLAGS_NT
+    add esp, 4                            # skip err_code
+    iret
+
+.bad_tss_regular:
+    push 10
+    jmp asm_fault_entry
+
+END_FUNC(fault10)
+
 fault_with_err_code 11 # Segment Not Present Exception
 fault_with_err_code 12 # Stack Fault Exception
 fault_with_err_code 13 # General Protection Fault Exception

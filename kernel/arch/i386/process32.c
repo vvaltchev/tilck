@@ -305,3 +305,17 @@ void handle_cpf(regs_t *r)
 
     handle_fatal_error(r, SIGFPE);
 }
+
+static inline bool is_fault_in_user_mode(regs_t *r)
+{
+    return (r->cs & 3) == 3;
+}
+
+/* Bad TSS fault handler: a program ran `iret` with the NT flag set */
+void handle_bad_tss(regs_t *r)
+{
+    if (!is_fault_in_user_mode(r))
+        panic("Bad TSS fault in kernel mode. EIP: %p\n", TO_PTR(r->eip));
+
+    handle_fatal_error(r, SIGSEGV);
+}

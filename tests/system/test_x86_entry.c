@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <signal.h>
+#include <time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
@@ -17,8 +18,9 @@
 
 /*
  * The two ways to make a system call on i386, `int $0x80` and `sysenter`, with
- * signals. With `int`, the CPU saves the registers of the program. With
- * `sysenter`, it does not. All of these tests pass on Linux too.
+ * signals and with the flags that any program can set by itself. With `int`,
+ * the CPU saves the registers of the program, and clears the flags TF and NT.
+ * With `sysenter`, it does neither. All of these tests pass on Linux too.
  */
 
 #if defined(__i386__)
@@ -117,11 +119,140 @@ int cmd_sysenter_sig(int argc, char **argv)
     return 0;
 }
 
+#define X86_FLAG_DF             0x400
+#define X86_FLAG_NT            0x4000
+#define X86_FLAG_AC           0x40000
+#define X86_FLAG_ID          0x200000
+
+/*
+ * Sleep for a while, so that other tasks run, in a system call made with the
+ * flags `fl` set. Returns the flags that the program has after it.
+ */
+static ulong x86_sleep_with_flags(ulong fl, bool use_sysenter)
+{
+    struct timespec ts = { .tv_sec = 0, .tv_nsec = 20 * 1000 * 1000 };
+    long rc = SYS_nanosleep;
+
+    if (use_sysenter) {
+
+        asmVolatile("pushf\n\t"
+                    X86_BEFORE_SYSENTER
+                    "pushf\n\t"
+                    "orl %[fl], (%%esp)\n\t"
+                    "popf\n\t"
+                    X86_SYSENTER
+                    "pushf\n\t"
+                    "popl %[fl]\n\t"
+                    "popf\n\t"
+                    : "+a" (rc), [fl] "+S" (fl)
+                    : "b" (&ts), "c" (0)
+                    : "memory", "cc");
+
+    } else {
+
+        asmVolatile("pushf\n\t"
+                    "pushf\n\t"
+                    "orl %[fl], (%%esp)\n\t"
+                    "popf\n\t"
+                    "int $0x80\n\t"
+                    "pushf\n\t"
+                    "popl %[fl]\n\t"
+                    "popf\n\t"
+                    : "+a" (rc), [fl] "+S" (fl)
+                    : "b" (&ts), "c" (0)
+                    : "memory", "cc");
+    }
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return fl;
+}
+
+/* With NT set, `iret` is the return from a nested task: there is none */
+static void x86_iret_with_nt(void)
+{
+    asmVolatile("pushf\n\t"
+                "pushl %%cs\n\t"
+                "pushl $1f\n\t"
+                "pushf\n\t"
+                "orl %[nt], (%%esp)\n\t"
+                "popf\n\t"
+                "iret\n\t"
+                "1:\n\t"
+                : /* no output */
+                : [nt] "r" (X86_FLAG_NT)
+                : "memory", "cc");
+}
+
+/* Uses the CPU in user mode, for two seconds at most, until it's killed */
+static void x86_spin(void)
+{
+    const time_t end = time(NULL) + 2;
+
+    while (time(NULL) < end) {
+        for (volatile int i = 0; i < 1000 * 1000; i++) { }
+    }
+}
+
+/*
+ * Test that the kernel is not disturbed by the flags of a program, NT first,
+ * and that the program finds them as they were. While it sleeps, the kernel has
+ * to go back to another process, that was interrupted in user mode.
+ */
+int cmd_x86_flags(int argc, char **argv)
+{
+    static const struct {
+        const char *name;
+        ulong val;
+    } flags[] = {
+        { "NT", X86_FLAG_NT },
+        { "DF", X86_FLAG_DF },
+        { "AC", X86_FLAG_AC },
+        { "ID", X86_FLAG_ID },
+    };
+
+    int pid, rc, wstatus;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        x86_spin();
+        _exit(0);
+    }
+
+    usleep(20 * 1000); /* let it start */
+
+    for (int i = 0; i < ARRAY_SIZE(flags); i++) {
+
+        const ulong val = flags[i].val;
+        const ulong fl1 = x86_sleep_with_flags(val, false);
+        const ulong fl2 = x86_sleep_with_flags(val, true);
+
+        printf("%s: after int 0x80: %#lx, after sysenter: %#lx\n",
+               flags[i].name, fl1, fl2);
+
+        DEVSHELL_CMD_ASSERT((fl1 & val) && (fl2 & val));
+    }
+
+    kill(pid, SIGKILL);
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    sigh_run("iret with NT set", &x86_iret_with_nt, -SIGSEGV);
+    return 0;
+}
+
 #else
 
 int cmd_sysenter_sig(int argc, char **argv)
 {
     printf("No sysenter on this architecture: skip\n");
+    return 0;
+}
+
+int cmd_x86_flags(int argc, char **argv)
+{
+    printf("Not on x86 (32 bit): skip\n");
     return 0;
 }
 
