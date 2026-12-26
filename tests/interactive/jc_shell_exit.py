@@ -6,9 +6,6 @@
 
 # Job control typed in the shell: the end of a shell that has jobs. After that,
 # init runs another shell on the same terminal.
-#
-# NOTE: this test is not a jc_* one because it has to run after `tracing`, that
-# looks for the first shell of the terminal at its place in a list of processes.
 REQUIRES = ["job_control"]
 begin_job_control_test()
 

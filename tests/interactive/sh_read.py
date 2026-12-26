@@ -7,9 +7,6 @@
 # The command `read` of the shell calls poll() and then read() for just one
 # byte, for each character. So poll() has to see what a read() would return:
 # the rest of a line that was read in part is still input of the terminal.
-#
-# The name: this test has to run after `tracing`, which wants on one screen all
-# the system calls that the shell makes for a command, and has no row to spare.
 send_string_to_vm(r"{alt-f1}")
 wait_for_shell_prompt()
 
