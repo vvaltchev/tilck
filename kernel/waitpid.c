@@ -11,6 +11,19 @@
 #include <sys/prctl.h>        // system header
 #include <sys/wait.h>         // system header
 
+#ifndef __WALL                /* only the headers of Linux have them */
+    #define __WNOTHREAD       0x20000000
+    #define __WALL            0x40000000
+    #define __WCLONE          0x80000000
+#endif
+
+/*
+ * What wait4() accepts. The last three have no effect: they are about threads,
+ * and about children created by clone() without SIGCHLD. Tilck has neither.
+ */
+#define WAIT4_OPTIONS                                                        \
+    ((u32)(WNOHANG | WUNTRACED | WCONTINUED | __WNOTHREAD | __WALL | __WCLONE))
+
 static bool
 waitpid_should_skip_child(struct task *waiting_task,
                           struct task *pos,
@@ -187,6 +200,9 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
     int chtask_tid = -1;
     int rc;
     u16 wobj_extra = NO_EXTRA;
+
+    if ((u32)options & ~WAIT4_OPTIONS)
+        return -EINVAL;
 
     if (options & WUNTRACED)
         wobj_extra |= WEXTRA_TASK_STOPPED;

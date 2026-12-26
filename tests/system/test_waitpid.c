@@ -910,3 +910,57 @@ int cmd_wpid8(int argc, char **argv)
     printf("failed: %d\n", failed);
     return failed > 0;
 }
+
+/* The errno of wait4(), or 0 */
+static int wpid9_wait4(int pid, unsigned opts)
+{
+    return syscall(SYS_wait4, pid, NULL, opts, NULL) < 0 ? errno : 0;
+}
+
+static bool wpid9_check(const char *what, unsigned opts, int err, int expected)
+{
+    printf("%s, options: %#x: errno: %d, expected: %d\n",
+           what, opts, err, expected);
+
+    return err == expected;
+}
+
+/*
+ * Test that wait4() refuses the options that it does not know, before anything
+ * else. __WCLONE is not here: on Linux, it's about a kind of children that
+ * Tilck does not have. Tilck takes it, but it has no effect.
+ */
+int cmd_wpid9(int argc, char **argv)
+{
+    const unsigned known =
+        WNOHANG | WUNTRACED | WCONTINUED | __WNOTHREAD | __WALL;
+
+    const int bad_opt = 4;                    /* WEXITED, only for waitid() */
+    bool ok = true;
+    int pid, rc;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    while (!pid)
+        pause();
+
+    for (int i = 0; i < 32; i++) {
+
+        const unsigned opt = 1u << i;
+        const int err = wpid9_wait4(pid, WNOHANG | opt);
+
+        if (opt != __WCLONE)
+            ok &= wpid9_check("A child", opt, err, known & opt ? 0 : EINVAL);
+    }
+
+    wpid8_kill(pid, SIGKILL);
+    ok &= wpid9_check("A child", bad_opt, wpid9_wait4(pid, bad_opt), EINVAL);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    ok &= wpid9_check("No children", 0, wpid9_wait4(-1, 0), ECHILD);
+    ok &= wpid9_check("No children", bad_opt, wpid9_wait4(-1, bad_opt), EINVAL);
+    ok &= wpid9_check("No such pid", bad_opt, wpid9_wait4(pid, bad_opt),EINVAL);
+    return !ok;
+}
