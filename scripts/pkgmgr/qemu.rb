@@ -13,6 +13,27 @@ QEMU_SOURCE = SourceRef.new(
   tarname: ->(ver) { "qemu-#{ver}.tar.xz" },
 )
 
+# libfdt, which QEMU describes the riscv64 `virt` machine with, as the
+# copy of dtc that a QEMU builds in its own tree. Up to 8.2 the tarball
+# carries it. After, it names a commit (subprojects/dtc.wrap), which
+# meson clones while it configures: a build that needs the network, and
+# takes in what no record names. So the commit is a source of ours,
+# placed where meson would have cloned it (HostQemuPackage#subsources).
+QEMU_DTC_SOURCE = SourceRef.new(
+  name: 'qemu-dtc',
+  url:  'https://gitlab.com/qemu-project/dtc.git',
+  fetch_via_git: true,
+)
+
+# The `revision` of each version's subprojects/dtc.wrap. It is the
+# version the source is fetched at, so those that name the same commit
+# share one file of the cache.
+QEMU_DTC = {
+  Ver("9.2.0")  => Ver("b6910bec11614980a21e46fbccc35934b671bd81"),
+  Ver("10.2.0") => Ver("b6910bec11614980a21e46fbccc35934b671bd81"),
+  Ver("11.1.0") => Ver("b6910bec11614980a21e46fbccc35934b671bd81"),
+}.freeze
+
 #
 # host_qemu: the point of the whole host stack.
 #
@@ -157,6 +178,16 @@ class HostQemuPackage < Package
     return base + [Dep('host_gcc', true, ver: gcc)]
   end
 
+  # meson takes a subproject that is there as it is, and asks nothing
+  # of the wrap file beside it. A version that is not in the table has
+  # dtc in its tarball, or stops: see NO_DOWNLOAD_SINCE.
+  def subsources(ver = default_ver)
+    commit = QEMU_DTC[ver]
+    return [] if commit.nil?
+    return [Subsource.new(source: QEMU_DTC_SOURCE, ver: commit,
+                          into: "subprojects/dtc")]
+  end
+
   # Nothing is built against QEMU, and it is in the sysroot anyway:
   # the sysroot is the stack's merged prefix, and a QEMU that is not in
   # it is the one thing a reader looks for there first. Its own prefix
@@ -190,6 +221,18 @@ class HostQemuPackage < Package
   #
   # Everything else we pass is still an option in 11.1.
   GLUSTERFS_DROPPED = Ver("11.1.0")
+
+  # The first of ours whose configure can be told to fetch nothing,
+  # neither a subproject nor a Python package. All it needs is in the
+  # tarball, among our packages or in the cache, so a fetch that comes
+  # back with a new version stops the configure and does not pass
+  # unseen. 6.2 and 7.2 have no such option, and fetch nothing.
+  #
+  # It must be told which libfdt, too. Without downloads "auto" is not
+  # the copy in the tree: it is the one in the stack, and there is none,
+  # so the configure stops -- unless a QEMU is installed there already,
+  # and it is that one's: they install it, and the sysroot has it.
+  NO_DOWNLOAD_SINCE = Ver("8.2.0")
 
   def configure_flags(ver)
 
@@ -248,6 +291,11 @@ class HostQemuPackage < Package
     ]
 
     flags << "--disable-glusterfs" if ver < GLUSTERFS_DROPPED
+
+    if ver >= NO_DOWNLOAD_SINCE
+      flags.push("--disable-download", "--enable-fdt=internal")
+    end
+
     return flags
   end
 

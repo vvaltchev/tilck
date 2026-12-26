@@ -1134,8 +1134,14 @@ tree it goes, and they are fetched, pinned and recorded like the
 package's own source and placed in the extracted tree before the recipe
 runs. micropython is the case: `micropython-lib-v1.26.0.tgz` and
 `mbedtls-v1.26.0.tgz`, each at the commit micropython v1.26.0 pins for
-it, in place of `make submodules`. Builds also run with git's repository
-discovery stopped at the toolchain root, so an upstream that asks
+it, in place of `make submodules`. host_qemu is the other: from 9.2 on, its
+tarball has no dtc, but a file that names the commit for meson to clone. That
+commit is the version of the subsource, so the QEMUs that name the same one
+share `qemu-dtc-<commit>.tgz`. The Python packages that a QEMU's configure
+would get from PyPI are wheels that host_python installs from the cache. And
+where a configure can be told to fetch nothing, it is (`--disable-download`):
+a fetch that a new version brings stops the build. Builds also run with git's
+repository discovery stopped at the toolchain root, so an upstream that asks
 `git describe` for its version banner is not answered by this checkout.
 
 A new package, or a new version of one, fails the lint until its line is

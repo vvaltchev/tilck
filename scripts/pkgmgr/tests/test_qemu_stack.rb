@@ -269,6 +269,39 @@ class TestQemuStack < Minitest::Test
                     "11.1 removed it: passing it stops configure"
   end
 
+  # --- a build fetches nothing --------------------------------------
+
+  # The two go together. Told only not to download, a QEMU looks for
+  # libfdt in its stack, and stops, or finds another QEMU's.
+  def test_a_configure_that_can_be_told_to_fetch_nothing_is
+    told = HostQemuPackage::SUPPORTED.select { |v|
+      flags = qemu.configure_flags(v)
+      no_net = flags.include?("--disable-download")
+      assert_equal no_net, flags.include?("--enable-fdt=internal"), v.to_s
+      no_net
+    }
+    assert_equal ["8.2.0", "9.2.0", "10.2.0", "11.1.0"], told.map(&:to_s),
+                 "6.2 and 7.2 stop at an option they do not know"
+  end
+
+  # What the wrap file would have meson clone is a source like any
+  # other: fetched before the build, pinned, in the record.
+  def test_the_dtc_a_tarball_lacks_is_a_source
+    commit = "b6910bec11614980a21e46fbccc35934b671bd81"
+    pack = "qemu-dtc-#{commit}.tgz"
+
+    for v in HostQemuPackage::SUPPORTED do
+      subs = qemu.subsources(v)
+      if v < Ver("9.2.0")
+        assert_empty subs, "QEMU #{v} carries its own"
+      else
+        assert_equal ["subprojects/dtc"], subs.map(&:into)
+        assert_equal commit, subs[0].source.git_tag(subs[0].ver)
+        assert_equal SourcePins.commit(commit), qemu.build_sources(v)[pack]
+      end
+    end
+  end
+
   # The rest are options in every version this tree builds, and
   # dropping one silently would let a system library in.
   def test_the_other_options_are_passed_everywhere
@@ -293,5 +326,36 @@ class TestQemuStack < Minitest::Test
       d.name == "host_gcc"
     }
     assert_equal HostQemuPackage::GCC_FOR[9], dep.ver
+  end
+end
+
+#
+# QEMU_DTC must say what each QEMU says, in subprojects/dtc.wrap. meson
+# takes the directory it finds and does not look at the commit in the
+# wrap file, so a table that is behind builds, with another libfdt than
+# the one that QEMU was released with. Every tarball in the cache is
+# opened, as for GCC's libraries (test_gcc_prereqs.rb).
+#
+class TestQemuDtcMatchesUpstream < Minitest::Test
+
+  include TestHelper
+  include SourceAudit
+
+  def wrap_of(ver)
+    tar = TC_CACHE / "qemu-#{ver}.tar.xz"
+    return nil if !tar.file?
+    return `tar -xOf #{tar} qemu-#{ver}/subprojects/dtc.wrap 2>/dev/null`
+  end
+
+  # Two seconds of xz for each, so all at once.
+  def test_the_table_names_the_commit_of_each_wrap_file
+    wraps = QEMU_DTC.keys.map { |v| Thread.new { [v, wrap_of(v)] } }
+                         .to_h(&:value).compact
+    skip "no cached QEMU tarball to check the table against" if wraps.empty?
+
+    for v, text in wraps do
+      assert_equal QEMU_DTC_SOURCE.url, text[/^url *= *(\S+)/, 1], v.to_s
+      assert_equal QEMU_DTC[v].to_s, text[/^revision *= *(\S+)/, 1], v.to_s
+    end
   end
 end
