@@ -42,11 +42,14 @@ set(dd_opts1 "status=none" "conv=notrunc" "oflag=append")
 set(CHECK_SIZE_SCRIPT ${PROJ_ROOT}/boot/legacy/check_size.cmake)
 
 
+# The bootloader has to fit in the space before the boot partition: see
+# check_size.cmake. Its symbols take about 10 KB of that and nothing reads them
+# at boot: for debugging, the whole of it is in stage3/elf_stage3_unstripped.
 add_custom_command(
     OUTPUT
         elf_stage3
     COMMAND
-        ${CMAKE_STRIP} --strip-debug stage3/elf_stage3_unstripped -o elf_stage3
+        ${CMAKE_STRIP} --strip-all stage3/elf_stage3_unstripped -o elf_stage3
     COMMAND
         ${ELFHACK32} elf_stage3 --verify-flat-elf
     COMMAND
