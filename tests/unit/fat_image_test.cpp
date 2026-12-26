@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -911,6 +912,52 @@ TEST_F(fat_image, long_names_in_utf8)
             EXPECT_EQ(list_name({ u'a', c, u'b' }), short_name) << (int)c;
         }
     }
+}
+
+/* The root directory of a FAT16 has its own size, and is not in clusters */
+TEST_F(fat_image, big_root_directory_of_a_fat16)
+{
+    vector<string> names;
+    struct k_stat64 st;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+    ASSERT_EQ(list_dir("/", names), 0);
+
+    /* The 150 files, and what the other tests use */
+    EXPECT_EQ(names.size(), 153u);
+
+    for (int i = 1; i <= 150; i++) {
+
+        const string name = "file_number_" + to_string(i) + ".txt";
+        const string path = "/" + name;
+
+        EXPECT_EQ(count(names.begin(), names.end(), name), 1) << name;
+        EXPECT_EQ(vfs_stat64(path.c_str(), &st, true), 0) << path;
+        EXPECT_EQ(read_file(path.c_str()), to_string(i) + "\n") << path;
+    }
+
+    /* With no free slot, the directory ends where its space does */
+    u32 unused;
+    struct fat_entry *slots = fat_get_rootdir(hdr(), fat16_type, &unused);
+    size_t added = 0;
+
+    ASSERT_EQ(hdr()->BPB_RootEntCnt, 512);
+
+    for (int i = 0; i < 512; i++) {
+        if (!slots[i].DIR_Name[0]) {
+            slots[i] = short_slot("ANOTHER    ");
+            added++;
+        }
+    }
+
+    ASSERT_GT(added, 0u);
+    ASSERT_EQ(list_dir("/", names), 0);
+    EXPECT_EQ(names.size(), 153u + added);
+    EXPECT_EQ(vfs_stat64("/nonexistent", &st, true), -ENOENT);
 }
 
 /* A path that goes on after a file */

@@ -294,7 +294,7 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
 {
     const struct fat_volume *const v = p->vol;
     struct fat_walk_long_name_ctx *const ctx = p->ctx;
-    const u32 entries_per_cluster = fat_get_dir_entries_per_cluster(v->hdr);
+    u32 entries_count = fat_get_dir_entries_per_cluster(v->hdr);
     struct fat_entry *dentries = NULL;
     struct fat_chain chain;
     int rc;
@@ -302,7 +302,9 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
     if (cluster == 0)
         dentries = fat_get_rootdir(v->hdr, v->type, &cluster);
 
-    if (cluster != 0 && !fat_chain_begin(v, &chain, cluster))
+    if (cluster == 0)
+        entries_count = v->hdr->BPB_RootEntCnt; /* root dir on FAT16 */
+    else if (!fat_chain_begin(v, &chain, cluster))
         return -1;
 
     if (ctx)
@@ -323,7 +325,7 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
 
         ASSERT(dentries != NULL);
 
-        for (u32 i = 0; i < entries_per_cluster; i++) {
+        for (u32 i = 0; i < entries_count; i++) {
 
             struct fat_entry *const e = &dentries[i];
             const char *long_name = NULL;
@@ -366,9 +368,8 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
 
         /*
          * In case fat_walk has been called on the root dir on a FAT16,
-         * cluster is 0 (invalid) and there is no next cluster in the chain.
-         * This fact seriously limits the number of items in the root dir of a
-         * FAT16 volume.
+         * cluster is 0 (invalid) and there is no chain: all the entries are in
+         * one area, which has its own size, fixed when the volume was made.
          */
         if (cluster == 0)
             return 0;
