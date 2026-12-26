@@ -748,3 +748,21 @@ int cmd_elf_overlap(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
+
+/* A program with no program headers at all */
+int cmd_elf_no_phdrs(int argc, char **argv)
+{
+    int rc;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    small_elf_reset();
+    small_elf.eh.e_phnum = 0;
+    rc = small_elf_run();
+    printf("No program headers: %d, expected: %d\n", rc, -ENOEXEC);
+    DEVSHELL_CMD_ASSERT(rc == -ENOEXEC);
+    return 0;
+}

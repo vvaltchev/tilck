@@ -303,6 +303,9 @@ load_elf_headers(fs_handle elf_h,
     if (eh->header->e_ehsize < sizeof(eh->header))
         return -ENOEXEC;
 
+    if (!eh->header->e_phnum)
+        return -ENOEXEC; /* nothing to load, nor to allocate below */
+
     eh->total_phdrs_size = eh->header->e_phnum * sizeof(My_Elf_Phdr);
     eh->phdrs = kmalloc(eh->total_phdrs_size);
 
