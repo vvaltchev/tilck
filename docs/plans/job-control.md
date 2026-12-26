@@ -818,9 +818,8 @@ by a run, unless it says "by reading". To become rows of
   the rounding and the unmasked exceptions of the one before, so it could
   read them, or get a `SIGFPE` that it never asked for. Fixed: `5a198e35a`
   and `e6bc46ee8`. The cost: about 500 cycles more per task switch, for the
-  tasks that use the FPU only (measured; the others pay nothing). Saving
-  only when another task needs the FPU would cost less and needs a new
-  invariant: not done, the owner's call.
+  tasks that use the FPU only (measured; the others pay nothing). The owner
+  accepted that cost on 2026-12-26.
 - **The sixth argument of a system call made with `sysenter` was wrong**
   (i386). Fixed: `271618df7`; it is read from the user stack, only for the
   calls that have six.

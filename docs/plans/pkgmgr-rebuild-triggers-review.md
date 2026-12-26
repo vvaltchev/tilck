@@ -205,14 +205,18 @@ compared (2 or older; today's is 5), is stale too.
   matters for what is linked statically: vim with ncurses, `mconf` with the
   host's ncurses, the host GCC with gmp, mpfr, mpc and isl. A way to fix
   it: a line per dependency with the digest of its recipe, files and
-  sources. The cost: a change in gmp's recipe rebuilds the GCCs. Open, for
-  the owner.
+  sources. The cost: a change in gmp's recipe rebuilds the GCCs. **Decided
+  by the owner on 2026-12-26: no.** A rebuild of a dependency does not make
+  what was built against it stale.
 - **The variables of the shell reach a build and leave no trace** (tried):
   `CFLAGS`, `LDFLAGS`, `CPPFLAGS`, `PKG_CONFIG_PATH`, `MAKEFLAGS`. The
   record is the same and the check is silent. An exported `MAKEFLAGS=-j20`
   would also build tcc in parallel, which its recipe avoids on purpose (by
-  reading). A way to fix it: clear a list of such variables around a
-  build. Which ones is a decision: a user of Homebrew may need some. Open.
+  reading). **The owner on 2026-12-26:** "I thought each build started with
+  the same env and had a rock solid way to expose new env variables to a
+  build." So this is a defect against the intended contract, not a choice:
+  a build starts from a fixed environment, and everything else comes in
+  through what a recipe and its dependencies declare. Being fixed.
 
 ## Also found, open
 
