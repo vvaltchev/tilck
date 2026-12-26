@@ -495,6 +495,78 @@ int cmd_sig_set_size(int argc, char **argv)
     return 0;
 }
 
+/* The signals that nobody can handle, and one that is there to compare */
+static const int sigact_kill_sigs[] = { SIGKILL, SIGSTOP, SIGUSR1 };
+
+/* Calls rt_sigaction() and checks its result: 0 or an errno */
+static void
+sigact_kill_call(const char *what, int sig, void *act, void *old, int expected)
+{
+    const int rc = syscall(SYS_rt_sigaction, sig, act, old, _NSIG / 8);
+    const int res = rc ? errno : 0;
+
+    printf("Signal %d, %s: %d, expected: %d\n", sig, what, res, expected);
+    DEVSHELL_CMD_ASSERT(res == expected);
+}
+
+/*
+ * Test that the action of SIGKILL and SIGSTOP can be read, and that it's the
+ * default one: only an attempt to set it is an error.
+ */
+int cmd_sigact_kill(int argc, char **argv)
+{
+    /* As the kernel has them, with no flags and an empty mask */
+    static ulong actions[3][16] =
+    {
+        { (ulong)SIG_DFL            },
+        { (ulong)SIG_IGN            },
+        { (ulong)&sigh_count_handler },
+    };
+    void *const bad_ptr = (void *)8;
+    struct sigaction sa;
+    ulong old[16];
+    int rc;
+
+    for (int i = 0; i < ARRAY_SIZE(sigact_kill_sigs); i++) {
+
+        const int sig = sigact_kill_sigs[i];
+        const int set_err = sig == SIGUSR1 ? 0 : EINVAL;
+
+        memset(old, 0xaa, sizeof(old));
+        sigact_kill_call("read", sig, NULL, old, 0);
+        DEVSHELL_CMD_ASSERT(old[0] == (ulong)SIG_DFL);
+
+        if (set_err)
+            DEVSHELL_CMD_ASSERT(old[1] == 0); /* sa_flags */
+
+        sigact_kill_call("no pointers", sig, NULL, NULL, 0);
+        sigact_kill_call("read, bad pointer", sig, NULL, bad_ptr, EFAULT);
+        sigact_kill_call("set, bad pointer", sig, bad_ptr, NULL, EFAULT);
+
+        for (int j = 0; j < ARRAY_SIZE(actions); j++) {
+
+            sigact_kill_call("set", sig, actions[j], NULL, set_err);
+            memset(old, 0xaa, sizeof(old));
+            sigact_kill_call("set and read", sig, actions[j], old, set_err);
+
+            if (set_err)
+                DEVSHELL_CMD_ASSERT(old[0] == (ulong)0xaaaaaaaaaaaaaaaaull);
+            else
+                DEVSHELL_CMD_ASSERT(old[0] == actions[j][0]);
+        }
+
+        /* The same with the function of the libc */
+        memset(&sa, 0xaa, sizeof(sa));
+        rc = sigaction(sig, NULL, &sa);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        if (set_err)
+            DEVSHELL_CMD_ASSERT(sa.sa_handler == SIG_DFL);
+    }
+
+    return 0;
+}
+
 static volatile int sig_set_all_last;
 
 static void sig_set_all_handler(int sig)

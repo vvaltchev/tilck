@@ -789,6 +789,9 @@ sigaction_int(int signum, const struct k_sigaction *user_act)
     if (copy_from_user(&act, user_act, sizeof(act)) != 0)
         return -EFAULT;
 
+    if (signum == SIGKILL || signum == SIGSTOP)
+        return -EINVAL; /* their action can be read, but not changed */
+
     if (act.sa_flags & SA_NOCLDWAIT) {
         return -EINVAL; /* not supported */
     }
@@ -852,9 +855,6 @@ sys_rt_sigaction(int signum,
     struct task *curr = get_curr_task();
 
     if (!IN_RANGE(signum, 1, _NSIG))
-        return -EINVAL;
-
-    if (signum == SIGKILL || signum == SIGSTOP)
         return -EINVAL;
 
     if (sigsetsize != sizeof(oldact.sa_mask))
