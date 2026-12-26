@@ -455,6 +455,7 @@ say it. What a build starts from is a list of what is let in
 | `GIT_TERMINAL_PROMPT` | `0` | a git that a build runs never asks for a password: nobody would see the question |
 | `PYTHONNOUSERSITE` | `1` | the Python packages a user installed under `HOME` are no part of a build |
 | `PIP_CONFIG_FILE` | `/dev/null` | nor is pip's configuration, the user's or the machine's |
+| `PYTHONDONTWRITEBYTECODE` | `1` | a build that runs our Python or our meson leaves no bytecode in their installs |
 | `PATH` | the shell's | where the host's tools are: Homebrew's and the ports' are in no default place |
 | `HOME` | the shell's | where rustup and cargo are by default; `brew` does not run without it |
 | `TMPDIR` | the shell's, if set | where there is room to write (macOS: one per user) |

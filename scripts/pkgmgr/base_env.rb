@@ -71,6 +71,14 @@ module BaseEnv
     # an install elsewhere than where the recipe put it.
     "PYTHONNOUSERSITE" => -> { "1" },
     "PIP_CONFIG_FILE"  => -> { File::NULL },
+
+    # Python saves the bytecode of a module it imports beside the module, and
+    # the modules a build imports are in the installs of other packages: our
+    # Python and our meson. An install would change after it was recorded, and
+    # hold what the builds since happened to import. The price is a slower
+    # start: meson's takes 0.4 seconds and not 0.1. What compiles modules on
+    # purpose, as an install of Python code does, still writes them.
+    "PYTHONDONTWRITEBYTECODE" => -> { "1" },
   }.freeze
 
   # What only the machine can say, each with the reason why a build cannot
