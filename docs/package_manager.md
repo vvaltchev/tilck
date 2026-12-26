@@ -836,6 +836,10 @@ by this mechanism, so a missing record means something went wrong while
 writing it — which is exactly the case that stays invisible if a missing
 record counts as fine.
 
+**A rebuild of a dependency does not make what was built against it stale**,
+not even a rebuild from another recipe. Of the packages an install was built
+against, only one that is no longer there is reported, as `NEEDS_INSTALL`.
+
 **A recipe is only a recipe at some coordinates.** A build step may name
 the archiver as `#{default_arch.gcc_tc}-linux-ar`, so the same version
 installed for two architectures was genuinely built from two different
