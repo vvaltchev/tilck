@@ -972,6 +972,8 @@ struct compact_ctx {
     u32 ffc;                                     /* first free cluster */
     u32 clusters_left;                           /* clusters not visited yet */
     u32 depth;                                   /* depth of the directory */
+    u32 dir_clu;                                 /* its first cluster */
+    u32 parent_clu;                              /* the one of its parent */
     bool damaged;                                /* the image is damaged */
 };
 
@@ -1044,12 +1046,19 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
 {
     struct compact_ctx *const ctx = arg;
 
-    {
-        char name[FAT_SHORT_NAME_BUF_SIZE];
-        fat_get_short_name(e, name);
+    /*
+     * It makes no sense to visit '.' and '..', but the directories that they
+     * lead to might have been moved. For the root, the cluster in '..' is 0.
+     */
 
-        if (is_dot_or_dotdot(name, (int)strlen(name)))
-            return 0; /* It makes no sense to visit '.' and '..' */
+    if (!memcmp(e->DIR_Name, FAT_DIR_DOT, sizeof(e->DIR_Name))) {
+        fat_set_first_cluster(e, ctx->dir_clu);
+        return 0;
+    }
+
+    if (!memcmp(e->DIR_Name, FAT_DIR_DOT_DOT, sizeof(e->DIR_Name))) {
+        fat_set_first_cluster(e, ctx->parent_clu);
+        return 0;
     }
 
     if (!e->directory && !fat_get_first_cluster(e))
@@ -1062,16 +1071,22 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
 
     if (e->directory) {
 
+        const u32 saved_parent_clu = ctx->parent_clu;
+
         if (ctx->depth == FAT_COMPACT_MAX_DEPTH) {
             ctx->damaged = true;
             return -1;
         }
 
         ctx->depth++;
+        ctx->parent_clu = ctx->dir_clu;
+        ctx->dir_clu = fat_get_first_cluster(e);
 
-        if (fat_walk(&ctx->walk_params, fat_get_first_cluster(e)) < 0)
+        if (fat_walk(&ctx->walk_params, ctx->dir_clu) < 0)
             ctx->damaged = true;
 
+        ctx->dir_clu = ctx->parent_clu;
+        ctx->parent_clu = saved_parent_clu;
         ctx->depth--;
     }
 
@@ -1100,6 +1115,8 @@ bool fat_compact_clusters(const struct fat_volume *v)
         .ffc = 2,
         .clusters_left = v->end_cluster - 2,
         .depth = 0,
+        .dir_clu = 0,
+        .parent_clu = 0,
         .damaged = false,
     };
 

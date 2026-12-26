@@ -150,6 +150,82 @@ protected:
         fat_set_first_cluster(e, clu);
     }
 
+    /* The slots of the directory with that first cluster, 0 for the root */
+    vector<struct fat_entry *> slots_of(u32 clu) {
+
+        vector<struct fat_entry *> res;
+        u32 count = fat_get_dir_entries_per_cluster(hdr());
+        struct fat_entry *root = nullptr;
+        struct fat_chain chain;
+
+        if (!clu)
+            root = fat_get_rootdir(hdr(), fat_get_type(hdr()), &clu);
+
+        if (!clu) {
+
+            for (u32 i = 0; i < hdr()->BPB_RootEntCnt; i++)
+                res.push_back(root + i);
+
+            return res;
+        }
+
+        EXPECT_TRUE(fat_chain_begin(vol(), &chain, clu));
+
+        do {
+            for (u32 i = 0; i < count; i++)
+                res.push_back((struct fat_entry *)cluster_data(chain.clu) + i);
+        } while (fat_chain_next(vol(), &chain) > 0);
+
+        return res;
+    }
+
+    /* The directories in the directory with that first cluster, not "." */
+    vector<struct fat_entry *> subdirs_of(u32 clu) {
+
+        vector<struct fat_entry *> res;
+
+        for (struct fat_entry *e : slots_of(clu)) {
+
+            if (!e->DIR_Name[0])
+                break;
+
+            if (e->directory && !e->volume_id && e->DIR_Name[0] != '.' &&
+                e->DIR_Name[0] != (char)0xe5)
+            {
+                res.push_back(e);
+            }
+        }
+
+        return res;
+    }
+
+    /* Moves a directory with one cluster, as a tool that knows FAT would do */
+    void move_dir(const char *path, u32 clu) {
+
+        move_file(path, clu);
+        fat_set_first_cluster(slots_of(clu)[0], clu);
+
+        for (struct fat_entry *e : subdirs_of(clu))
+            fat_set_first_cluster(slots_of(fat_get_first_cluster(e))[1], clu);
+    }
+
+    /* Checks the "." and the ".." of all the directories inside this one */
+    void check_dot_entries(u32 parent = 0) {
+
+        for (struct fat_entry *e : subdirs_of(parent)) {
+
+            const u32 clu = fat_get_first_cluster(e);
+            const auto slots = slots_of(clu);
+            const string name(e->DIR_Name, sizeof(e->DIR_Name));
+
+            EXPECT_EQ(memcmp(slots[0]->DIR_Name, FAT_DIR_DOT, 11), 0);
+            EXPECT_EQ(memcmp(slots[1]->DIR_Name, FAT_DIR_DOT_DOT, 11), 0);
+            EXPECT_EQ(fat_get_first_cluster(slots[0]), clu) << name;
+            EXPECT_EQ(fat_get_first_cluster(slots[1]), parent) << name;
+            check_dot_entries(clu);
+        }
+    }
+
     /*
      * Lists a directory of the mounted volume with calls of getdents64(), until
      * one returns 0 (the end) or an error, which is returned. The numbers of
@@ -1295,6 +1371,48 @@ TEST_F(fat_image, compaction)
         ASSERT_EQ(fat_read_whole_file(vol(), big, &after[0], after.size()),
                   after.size());
         EXPECT_TRUE(before == after) << file;
+    }
+}
+
+/* The "." and the ".." of a directory follow it, and its parent, when moved */
+TEST_F(fat_image, compaction_moves_directories)
+{
+    typedef vector<const char *> paths_t;
+
+    /* Directories with one cluster. A parent comes after its children */
+    const pair<const char *, paths_t> cases[] = {
+        { TEST_FATPART16_FILE,
+          { "/testdir/dir1", "/testdir/attrs", "/testdir" } },
+        { TEST_FATPART_FILE,
+          { "/testdir/dir1", "/testdir/dir2" } },
+    };
+
+    for (const auto &c : cases) {
+
+        SCOPED_TRACE(c.first);
+        load_image(c.first);
+        untruncate_image();
+
+        u32 clu = end_cluster();
+        check_dot_entries();
+
+        for (const char *path : c.second)
+            move_dir(path, clu -= 3);
+
+        check_dot_entries();
+        ASSERT_FALSE(HasFailure());
+
+        ASSERT_TRUE(fat_compact_clusters(vol()));
+        EXPECT_LT(fat_get_first_cluster(find(c.second[0])), clu);
+        check_dot_entries();
+
+        /* What a program sees */
+        struct k_stat64 st;
+        ASSERT_TRUE(mount());
+        EXPECT_EQ(vfs_stat64("/testdir/dir1/../dir1/f1", &st, true), 0);
+        EXPECT_EQ(vfs_stat64("/testdir/dir1/./f1", &st, true), 0);
+        EXPECT_EQ(vfs_stat64("/testdir/dir1/../../bigfile", &st, true), 0);
+        EXPECT_EQ(read_file(F1_PATH), F1_CONTENT);
     }
 }
 
