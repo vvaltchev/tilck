@@ -1416,6 +1416,48 @@ TEST_F(fat_image, compaction_moves_directories)
     }
 }
 
+/* A volume can have more copies of the FAT, and each of them must be good */
+TEST_F(fat_image, compaction_with_two_fats)
+{
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        SCOPED_TRACE(file);
+        load_image(file);
+
+        const size_t fat_size = fat_get_FATSz(hdr()) * 512;
+        const size_t fat1 = hdr()->BPB_RsvdSecCnt * 512;
+        const size_t fat2 = fat1 + fat_size;
+        const vector<char> fat(&image[fat1], &image[fat2]);
+
+        /* Add the second one after the first: the rest moves forward */
+        image.insert(image.begin() + fat2, fat.begin(), fat.end());
+        hdr()->BPB_NumFATs = 2;
+
+        if (hdr()->BPB_TotSec16)
+            hdr()->BPB_TotSec16 += fat_get_FATSz(hdr());
+        else
+            hdr()->BPB_TotSec32 += fat_get_FATSz(hdr());
+
+        ASSERT_EQ(read_file(F1_PATH), F1_CONTENT);
+
+        /* Make a hole, in both of them */
+        const u32 hole = fat_get_first_cluster(find(F1_PATH));
+        const enum fat_type ft = fat_get_type(hdr());
+        fat_write_fat_entry(hdr(), ft, 0, hole, 0);
+        fat_write_fat_entry(hdr(), ft, 1, hole, 0);
+        fat_set_first_cluster(find(F1_PATH), 0);
+
+        ASSERT_TRUE(fat_compact_clusters(vol()));
+        EXPECT_EQ(fat_get_first_free_cluster_off(hdr()),
+                  fat_calculate_used_bytes(hdr()));
+
+        const vector<char> new_fat1(&image[fat1], &image[fat2]);
+        const vector<char> new_fat2(&image[fat2], &image[fat2 + fat_size]);
+        EXPECT_TRUE(new_fat1 != fat);
+        EXPECT_TRUE(new_fat2 == new_fat1);
+    }
+}
+
 TEST_F(fat_image, compaction_of_a_damaged_image)
 {
     for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {

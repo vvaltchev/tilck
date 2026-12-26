@@ -1120,7 +1120,17 @@ bool fat_compact_clusters(const struct fat_volume *v)
         .damaged = false,
     };
 
-    return !fat_walk(&cctx.walk_params, 0) && !cctx.damaged;
+    if (fat_walk(&cctx.walk_params, 0) < 0 || cctx.damaged)
+        return false;
+
+    /* Only the first FAT has changed: the others, if any, are copies of it */
+    for (u32 i = 1; i < v->hdr->BPB_NumFATs; i++) {
+        memcpy(fat_get_entry_ptr(v->hdr, v->type, i, 0),
+               fat_get_entry_ptr(v->hdr, v->type, 0, 0),
+               fat_get_FATSz(v->hdr) * v->hdr->BPB_BytsPerSec);
+    }
+
+    return true;
 }
 
 u32
