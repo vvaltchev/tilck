@@ -4,11 +4,12 @@
 # NOTE: this file, as all the others in this directory, run in the same global
 # context as their runner (run_interactive_test).
 
-# FAILS: the command `read` of the shell never gets a line from the terminal. It
-# calls poll() and then read() for just one byte, for each character. On Tilck,
-# the first read() moves the whole line in the buffer of the file handle, and
-# after that poll() says that there is nothing to read: tty_read_ready_int()
-# does not look at that buffer. What is expected here is what Linux does.
+# The command `read` of the shell calls poll() and then read() for just one
+# byte, for each character. So poll() has to see what a read() would return:
+# the rest of a line that was read in part is still input of the terminal.
+#
+# The name: this test has to run after `tracing`, which wants on one screen all
+# the system calls that the shell makes for a command, and has no row to spare.
 send_string_to_vm(r"{alt-f1}")
 wait_for_shell_prompt()
 

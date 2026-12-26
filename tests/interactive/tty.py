@@ -8,6 +8,7 @@
 # terminal: here they have a video one, which does not behave in the same way.
 # The last two need the framebuffer too.
 send_string_to_vm(
-    r"devshell -c runall tty_setsid,tty_read,tty_kbflush,tty_dp_fb,fmmap19{ret}"
+    r"devshell -c runall tty_setsid,tty_read,tty_kbflush,tty_dp_fb,fmmap19,"
+    r"tty_unread,tty_poll{ret}"
 )
-wait_for_text("Tests passed 5/5")
+wait_for_text("Tests passed 7/7")

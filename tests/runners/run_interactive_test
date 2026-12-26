@@ -1007,6 +1007,10 @@ def check_pnm2text():
 
 def load_tests_from(path, tests):
 
+    # The directory of the failing tests is there only when there is one
+    if not os.path.isdir(path):
+        return
+
     # In the order of the names, the same on every machine: the tests run one
     # after the other in the same VM, and that order can change their results.
     for f in sorted(os.listdir(path)):
