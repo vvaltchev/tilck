@@ -154,6 +154,7 @@ execve_handle_script(struct execve_ctx *ctx,
     const char *const *argv = *argv_ref;
     const char **new_argv = ctx->argv_stack[ctx->reclvl];
     char *hdr = ctx->hdr_stack[ctx->reclvl];
+    char *const hdr_end = hdr + ELF_RAW_HEADER_SIZE;
     const char **na = new_argv;
 
     hdr[ELF_RAW_HEADER_SIZE - 1] = 0;
@@ -172,7 +173,7 @@ execve_handle_script(struct execve_ctx *ctx,
     if (!*hdr)
         return -ENOEXEC;
 
-    for (char *l = NULL, *p = hdr; *p && p < hdr + ELF_RAW_HEADER_SIZE; p++) {
+    for (char *l = NULL, *p = hdr; p < hdr_end && *p; p++) {
 
         if (*p == ' ' && !l) {
             *p++ = 0;

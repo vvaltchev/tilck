@@ -422,6 +422,55 @@ int cmd_execve3(int argc, char **argv)
     return failures != 0;
 }
 
+#define EX4_HDR_SIZE    128     /* how much of a file the kernel looks at */
+#define EX4_SCRIPT1     "/tmp/execve4_1"
+#define EX4_SCRIPT2     "/tmp/execve4_2"
+#define EX4_NOT_A_PROG  "/tmp/execve4_3"
+
+static void execve4_child(void)
+{
+    char *const args[] = { EX4_SCRIPT1, NULL };
+
+    execve(EX4_SCRIPT1, args, shell_env);
+    DEVSHELL_CMD_ASSERT(errno == ENOEXEC);
+
+    execve(EX4_SCRIPT2, args, shell_env);
+    printf("Script with no end of the line: errno: %d\n", errno);
+    DEVSHELL_CMD_ASSERT(errno == ENOEXEC);
+}
+
+/*
+ * A script whose first line does not end where the header of the file does: the
+ * kernel has to stop there. After that, in its memory, there's the header of
+ * the interpreter of the previous script, "xx\n", which has an end of line.
+ */
+int cmd_execve4(int argc, char **argv)
+{
+    char text[EX4_HDR_SIZE];
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    /* The first space after the path is the last character before the end */
+    memset(text, 'n', sizeof(text));
+    memcpy(text, "#! /", 4);
+    text[EX4_HDR_SIZE - 2] = ' ';
+    text[EX4_HDR_SIZE - 1] = 0;
+
+    execve1_make_file(EX4_NOT_A_PROG, "xx\n");
+    execve1_make_file(EX4_SCRIPT1, "#!" EX4_NOT_A_PROG "\n");
+    execve1_make_file(EX4_SCRIPT2, text);
+
+    sigh_run("Two scripts", &execve4_child, 0);
+
+    unlink(EX4_NOT_A_PROG);
+    unlink(EX4_SCRIPT1);
+    unlink(EX4_SCRIPT2);
+    return 0;
+}
+
 /*
  * A program made here, for the tests that break its ELF headers: two segments,
  * its code and its data, a page each. The code does just exit(42).
