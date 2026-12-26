@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -645,5 +646,267 @@ int cmd_wpid7(int argc, char **argv)
         failed++;
     }
 
+    return failed > 0;
+}
+
+/*
+ * What waitpid() returns when a child changes state and a signal with a handler
+ * is there too, SIGCHLD for a start. The child comes first: EINTR is only for
+ * when there is nothing to report. The expected values are the ones of Linux.
+ *
+ * The test tells what to do to the children of another process, the waiter,
+ * while that one is in waitpid(). It has two children, `x` and `y`.
+ */
+enum wpid8_event {
+    wpid8_x_dies,
+    wpid8_x_stops,
+    wpid8_x_continues,
+    wpid8_y_dies,
+    wpid8_just_sigusr1,
+    wpid8_x_dead_already,          /* and SIGCHLD is blocked, and pending */
+};
+
+enum wpid8_target {
+    wpid8_x,
+    wpid8_any,                     /* waitpid(-1) */
+    wpid8_my_group,                /* waitpid(0) */
+    wpid8_group,                   /* waitpid(-pgid) */
+    wpid8_targets_count,
+};
+
+static const struct wpid8_case {
+
+    const char *name;
+    enum wpid8_event event;
+    int opts;
+    char for_x;                    /* what waitpid(x) returns: see below */
+    char for_others;               /* the same, for the other ways to wait */
+
+} wpid8_cases[] = {
+
+    /* 'x', 'y': that child, 'i': EINTR */
+    { "x dies",                    wpid8_x_dies,         0,          'x', 'x' },
+    { "x stops",                   wpid8_x_stops,        0,          'i', 'i' },
+    { "x stops, WUNTRACED",        wpid8_x_stops,        WUNTRACED,  'x', 'x' },
+    { "x continues",               wpid8_x_continues,    0,          'i', 'i' },
+    { "x continues, WCONTINUED",   wpid8_x_continues,    WCONTINUED, 'x', 'x' },
+    { "y dies",                    wpid8_y_dies,         0,          'i', 'y' },
+    { "SIGUSR1",                   wpid8_just_sigusr1,   0,          'i', 'i' },
+    { "x is dead already",         wpid8_x_dead_already, 0,          'x', 'x' },
+};
+
+struct wpid8_report {
+    char result;                   /* as in wpid8_cases, or '?' */
+    int wstatus;
+};
+
+static const struct wpid8_case *wpid8_curr;
+static enum wpid8_target wpid8_curr_target;
+
+/* The only way to send a signal here: never to a pid that is not a process */
+static void wpid8_kill(int pid, int sig)
+{
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    kill(pid, sig);
+}
+
+static void wpid8_handler(int sig)
+{
+    /* do nothing */
+}
+
+static int wpid8_create_child(void)
+{
+    const int pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    while (!pid)
+        pause();
+
+    return pid;
+}
+
+/* Kills a child of ours, but only if it's there: we could have waited for it */
+static void wpid8_end_child(int pid)
+{
+    int rc;
+
+    if (waitpid(pid, NULL, WNOHANG) != 0)
+        return;
+
+    wpid8_kill(pid, SIGKILL);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+}
+
+static void wpid8_waiter(int pids_fd, int report_fd)
+{
+    struct wpid8_report r = { .result = '?' };
+    int pids[2], target, rc;
+
+    setpgid(0, 0);
+
+    for (int i = 0; i < 2; i++)
+        pids[i] = wpid8_create_child();
+
+    if (wpid8_curr->event == wpid8_x_continues) {
+        wpid8_kill(pids[0], SIGSTOP);
+        rc = waitpid(pids[0], NULL, WUNTRACED);
+        DEVSHELL_CMD_ASSERT(rc == pids[0]);
+    }
+
+    sigh_install(SIGCHLD, &wpid8_handler);
+    sigh_install(SIGUSR1, &wpid8_handler);
+
+    if (wpid8_curr->event == wpid8_x_dead_already) {
+        sigh_set_mask(SIG_BIT(SIGCHLD));
+        wpid8_kill(pids[0], SIGKILL);
+        usleep(50 * 1000);
+    }
+
+    switch (wpid8_curr_target) {
+
+        case wpid8_x:
+            target = pids[0];
+            break;
+
+        case wpid8_any:
+            target = -1;
+            break;
+
+        case wpid8_my_group:
+            target = 0;
+            break;
+
+        default:
+            target = -getpid();
+            break;
+    }
+
+    write(pids_fd, pids, sizeof(pids));
+    rc = waitpid(target, &r.wstatus, wpid8_curr->opts);
+
+    if (rc < 0)
+        r.result = errno == EINTR ? 'i' : '?';
+    else if (rc > 0)
+        r.result = rc == pids[0] ? 'x' : rc == pids[1] ? 'y' : '?';
+
+    signal(SIGCHLD, SIG_DFL);
+    wpid8_end_child(pids[0]);
+    wpid8_end_child(pids[1]);
+    write(report_fd, &r, sizeof(r));
+    exit(0);
+}
+
+static bool wpid8_status_is_right(int wstatus)
+{
+    if (wpid8_curr->opts & WUNTRACED)
+        return WIFSTOPPED(wstatus) && WSTOPSIG(wstatus) == SIGSTOP;
+
+    if (wpid8_curr->opts & WCONTINUED)
+        return WIFCONTINUED(wstatus);
+
+    return WIFSIGNALED(wstatus) && WTERMSIG(wstatus) == SIGKILL;
+}
+
+static bool wpid8_run_case(void)
+{
+    static const char *const names[] = { "x", "-1", "0", "-pgid" };
+
+    const enum wpid8_target target = wpid8_curr_target;
+    const char expected =
+        target == wpid8_x ? wpid8_curr->for_x : wpid8_curr->for_others;
+
+    struct wpid8_report r = { .result = '-' };
+    struct pollfd p = { .events = POLLIN };
+    int waiter, rc, pids[2], pids_pipe[2], report_pipe[2];
+
+    rc = pipe(pids_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = pipe(report_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    waiter = fork();
+    DEVSHELL_CMD_ASSERT(waiter >= 0);
+
+    if (!waiter)
+        wpid8_waiter(pids_pipe[1], report_pipe[1]);
+
+    rc = read(pids_pipe[0], pids, sizeof(pids));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(pids));
+    usleep(50 * 1000);             /* now it's in waitpid() */
+
+    switch (wpid8_curr->event) {
+
+        case wpid8_x_dies:
+            wpid8_kill(pids[0], SIGKILL);
+            break;
+
+        case wpid8_x_stops:
+            wpid8_kill(pids[0], SIGSTOP);
+            break;
+
+        case wpid8_x_continues:
+            wpid8_kill(pids[0], SIGCONT);
+            break;
+
+        case wpid8_y_dies:
+            wpid8_kill(pids[1], SIGKILL);
+            break;
+
+        case wpid8_just_sigusr1:
+            wpid8_kill(waiter, SIGUSR1);
+            break;
+
+        case wpid8_x_dead_already:
+            break;
+    }
+
+    p.fd = report_pipe[0];
+
+    if (poll(&p, 1, 1000) == 1) {
+
+        read(report_pipe[0], &r, sizeof(r));
+
+    } else {
+
+        /* '-': it's still waiting, so its children are there as well */
+        wpid8_kill(waiter, SIGKILL);
+        wpid8_kill(pids[0], SIGKILL);
+        wpid8_kill(pids[1], SIGKILL);
+    }
+
+    rc = waitpid(waiter, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == waiter);
+    close(pids_pipe[0]);
+    close(pids_pipe[1]);
+    close(report_pipe[0]);
+    close(report_pipe[1]);
+
+    printf("    waitpid(%s): '%c', expected: '%c'\n",
+           names[target], r.result, expected);
+
+    if (r.result != expected)
+        return false;
+
+    return expected == 'i' || wpid8_status_is_right(r.wstatus);
+}
+
+int cmd_wpid8(int argc, char **argv)
+{
+    int failed = 0;
+
+    for (int i = 0; i < ARRAY_SIZE(wpid8_cases); i++) {
+
+        wpid8_curr = &wpid8_cases[i];
+        printf("%s\n", wpid8_curr->name);
+
+        for (int j = 0; j < wpid8_targets_count; j++) {
+            wpid8_curr_target = j;
+            failed += !wpid8_run_case();
+        }
+    }
+
+    printf("failed: %d\n", failed);
     return failed > 0;
 }

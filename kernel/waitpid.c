@@ -248,6 +248,10 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
          * Not with a signal pending: if it came before this point, who sent
          * it could not wake us up, and nobody would do it later. The check is
          * in the same critical section as the sleep: see kcond_wait_sig().
+         *
+         * It's also the only check: after a wake-up, no matter why, we look at
+         * the children again first. A change of theirs has to be reported even
+         * if a signal is pending: often, that is their SIGCHLD.
          */
         if (pending_signals()) {
             enable_preemption();
@@ -257,9 +261,6 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
         /* Hang until a child changes state */
         prepare_to_wait_on(WOBJ_TASK, TO_PTR(tid), wobj_extra, wait_list);
         enter_sleep_wait_state();
-
-        if (pending_signals())
-            return -EINTR;
 
     } // while (true)
 
