@@ -171,24 +171,53 @@ TEST_F(vfs_fat32, fseek)
     close(fd);
 }
 
-TEST_F(vfs_fat32, pread_not_supported)
+/* pread() at any offset, among the reads, compared with the same on the host */
+TEST_F(vfs_fat32, pread)
 {
-    const char *fatpart_file_path = "/bigfile";
+    const char *real_file_path = PROJ_BUILD_DIR "/test_sysroot/bigfile";
+    const int fd = open(real_file_path, O_RDONLY);
+    ASSERT_GE(fd, 0);
+
+    random_device rdev;
+    const auto seed = rdev();
+    default_random_engine engine(seed);
+    const offt fsize = lseek(fd, 0, SEEK_END);
+    uniform_int_distribution<offt> off_dist(0, fsize + 1000);
+    uniform_int_distribution<size_t> len_dist(0, 3000);
+    vector<char> buf(3000), real(3000);
     fs_handle h = NULL;
-    char buf[32];
-    int rc;
 
-    rc = vfs_open(fatpart_file_path, &h, 0, O_RDONLY);
-    ASSERT_TRUE(rc == 0);
-    ASSERT_TRUE(h != NULL);
+    cout << "[ INFO     ] random seed: " << seed << endl;
+    ASSERT_EQ(lseek(fd, 0, SEEK_SET), 0);
+    ASSERT_EQ(vfs_open("/bigfile", &h, 0, O_RDONLY), 0);
 
-    rc = vfs_pread(h, buf, sizeof(buf), 0 /* offset */);
-    EXPECT_EQ(rc, -EPERM);
+    for (int i = 0; i < 2000; i++) {
 
-    rc = vfs_pread(h, buf, sizeof(buf), 10 /* offset */);
-    EXPECT_EQ(rc, -EPERM);
+        const offt off = off_dist(engine);
+        const size_t len = len_dist(engine);
+        const ssize_t expected = pread(fd, real.data(), len, off);
+
+        ASSERT_EQ(vfs_pread(h, buf.data(), len, off), expected) << off;
+
+        if (expected > 0) {
+            ASSERT_EQ(memcmp(buf.data(), real.data(), expected), 0) << off;
+        }
+
+        /* The position of the handle does not move, and its reads go on */
+        const ssize_t n = read(fd, real.data(), 400);
+
+        ASSERT_EQ(vfs_read(h, buf.data(), 400), n);
+        ASSERT_EQ(memcmp(buf.data(), real.data(), n), 0);
+        ASSERT_EQ(vfs_seek(h, 0, SEEK_CUR), lseek(fd, 0, SEEK_CUR));
+    }
 
     vfs_close(h);
+
+    /* As on Linux, not on a directory */
+    ASSERT_EQ(vfs_open("/testdir", &h, 0, O_RDONLY), 0);
+    EXPECT_EQ(vfs_pread(h, buf.data(), 10, 0), -EISDIR);
+    vfs_close(h);
+    close(fd);
 }
 
 class vfs_ramfs : public vfs_test_base {

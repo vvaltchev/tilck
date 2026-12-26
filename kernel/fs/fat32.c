@@ -53,14 +53,13 @@ fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
     offt fsize = (offt)h->e->DIR_FileSize;
     offt written_to_buf = 0;
 
-    if (pos != &h->h_fpos) {
-
-        /*
-         * We don't support pread() for this filesystem, at the moment.
-         * TODO: make fat32 support pread64().
-         */
-        return -EPERM;
-    }
+    /*
+     * pread() has a position of its own, and must not move the handle: it uses
+     * a copy of the chain, which is of help if it reads after that point.
+     */
+    struct fat_chain pread_chain = h->chain;
+    struct fat_chain *const chain =
+        pos == &h->h_fpos ? &h->chain : &pread_chain;
 
     if (h->e->directory)
         return -EISDIR;
@@ -76,13 +75,13 @@ fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
         const size_t file_rem  = (size_t)(fsize - *pos);
         const size_t to_read   = MIN3(clu_rem, c->left, file_rem);
 
-        if (fat_goto_cluster(h, &h->chain, file_off / d->cluster_size)) {
+        if (fat_goto_cluster(h, chain, file_off / d->cluster_size)) {
 
             /* The next read fails, if there is something to return now */
             return written_to_buf ? (ssize_t)written_to_buf : -EIO;
         }
 
-        data = fat_get_pointer_to_cluster_data(d->vol.hdr, h->chain.clu);
+        data = fat_get_pointer_to_cluster_data(d->vol.hdr, chain->clu);
         n = io_copy_to(c, data + clu_off, to_read);
         written_to_buf += (offt)n;
         *pos += (offt)n;
