@@ -18,6 +18,7 @@ mformat=$mtoolsdir/mformat
 mlabel=$mtoolsdir/mlabel
 mmd=$mtoolsdir/mmd
 mcopy=$mtoolsdir/mcopy
+mattrib=$mtoolsdir/mattrib
 
 
 # Always (re)create the file because fathack --truncate shrinks it, and
@@ -78,6 +79,11 @@ done
 TZ=UTC touch -t 202402291735.58 dated.txt
 $mmd -i $dest16 ::/testdir/attrs
 TZ=UTC $mcopy -m -i $dest16 dated.txt ::/testdir/attrs/dated.txt
+
+# A read-only file, and a read-only directory
+$mmd -i $dest16 ::/testdir/attrs/ro_dir
+$mcopy -i $dest16 testdir/dir1/f1 ::/testdir/attrs/ro_file
+$mattrib -i $dest16 +r ::/testdir/attrs/ro_file ::/testdir/attrs/ro_dir
 
 # Many files in the root directory. It has 512 slots, and each file takes 3.
 rm -rf $bdir/test_root_files

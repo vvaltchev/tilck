@@ -267,6 +267,21 @@ TEST_F(fat_mmap_big_clusters, no_page_past_the_end_of_the_file)
     }
 }
 
+/* Not about mmap(): a file takes whole clusters, and st_blocks says how much */
+TEST_F(fat_mmap_big_clusters, blocks_of_a_file)
+{
+    struct k_stat64 st;
+
+    ASSERT_EQ(vfs_stat64("/FILE", &st, true), 0);
+    EXPECT_EQ(st.st_blocks, (s64)(FILE_CLUSTERS * CLU_SECTORS));
+
+    ASSERT_EQ(vfs_stat64("/SHORT", &st, true), 0);
+    EXPECT_EQ(st.st_blocks, (s64)(SHORT_CLUSTERS * CLU_SECTORS));
+
+    ASSERT_EQ(vfs_stat64("/EMPTY", &st, true), 0);
+    EXPECT_EQ(st.st_blocks, 0);
+}
+
 /* A chain that is damaged, or shorter than the file: nothing stays mapped */
 TEST_F(fat_mmap_big_clusters, damaged_chain)
 {

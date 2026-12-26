@@ -1152,6 +1152,40 @@ TEST_F(fat_image, times)
     EXPECT_EQ(st.st_mtim.tv_sec, utc(1980, 1, 1, 0, 0, 0));
 }
 
+TEST_F(fat_image, mode_and_blocks)
+{
+    struct k_stat64 st;
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    auto mode = [&](const char *path) {
+        EXPECT_EQ(vfs_stat64(path, &st, true), 0) << path;
+        return (int)st.st_mode;
+    };
+
+    EXPECT_EQ(mode(F1_PATH), S_IFREG | 0777);
+    EXPECT_EQ(mode("/testdir/attrs/ro_file"), S_IFREG | 0555);
+
+    /* As on Linux: on a directory, this attribute has another meaning */
+    ASSERT_TRUE(find("/testdir/attrs/ro_dir")->readonly);
+    EXPECT_EQ(mode("/testdir/attrs/ro_dir"), S_IFDIR | 0777);
+
+    /* The space that a file takes, in units of 512 bytes: here, the clusters */
+    struct fat_entry *const e = find(F1_PATH);
+
+    static const struct { u32 size, blocks; } cases[] = {
+        { 0, 0 }, { 1, 1 }, { 511, 1 }, { 512, 1 }, { 513, 2 }, { 1025, 3 },
+        { 0xffffffff, 8 * 1024 * 1024 },
+    };
+
+    for (const auto &c : cases) {
+        e->DIR_FileSize = c.size;
+        ASSERT_EQ(vfs_stat64(F1_PATH, &st, true), 0);
+        EXPECT_EQ(st.st_blocks, c.blocks) << c.size;
+    }
+}
+
 /* A path that goes on after a file */
 TEST_F(fat_image, path_through_a_file)
 {

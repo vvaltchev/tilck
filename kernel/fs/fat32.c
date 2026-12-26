@@ -200,16 +200,24 @@ fat_stat(struct mnt_fs *fs,
          vfs_inode_ptr_t i,
          struct k_stat64 *statbuf)
 {
+    struct fat_fs_device_data *d = fs->device_data;
     struct datetime crt_time, wrt_time;
     struct fat_entry *e = i;
+    u32 clusters;
 
     if (!e)
         return -ENOENT;
 
     bzero(statbuf, sizeof(struct k_stat64));
 
+    /* A file takes whole clusters */
+    clusters = e->DIR_FileSize / d->cluster_size;
+
+    if (e->DIR_FileSize % d->cluster_size)
+        clusters++;
+
     statbuf->st_dev = fs->device_id;
-    statbuf->st_ino = fat_entry_to_inode(fs->device_data, e);
+    statbuf->st_ino = fat_entry_to_inode(d, e);
     statbuf->st_mode = 0777;
     statbuf->st_nlink = 1;
     statbuf->st_uid = 0; /* root */
@@ -217,12 +225,20 @@ fat_stat(struct mnt_fs *fs,
     statbuf->st_rdev = 0; /* device ID, if a special file */
     statbuf->st_size = e->DIR_FileSize;
     statbuf->st_blksize = 4096;
-    statbuf->st_blocks = statbuf->st_size / 512;
+    statbuf->st_blocks = (s64)clusters * (d->cluster_size / 512);
 
-    if (e->directory)
+    if (e->directory) {
+
+        /* The read-only attribute does not forbid to write in a directory */
         statbuf->st_mode |= S_IFDIR;
-    else
+
+    } else {
+
         statbuf->st_mode |= S_IFREG;
+
+        if (e->readonly)
+            statbuf->st_mode &= ~0222u;
+    }
 
     crt_time =
         fat_datetime_to_regular_datetime(e->DIR_CrtDate,
