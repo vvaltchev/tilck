@@ -272,9 +272,12 @@ compared (2 or older; today's is 5), is stale too.
   glibc, QEMU, the GTK stack, and anything built with cargo or meson. That
   part is by reading. A variable that one of them needs and no longer gets
   fails the build, loudly.
-- **`C.UTF-8` on macOS is not verified**: where the locale does not exist,
-  programs should fall back to `C`, some with a warning. To try on a Mac and
-  on FreeBSD.
+- **`C.UTF-8` on macOS is not verified.** It stays the value: the bootstrap
+  has exported it since April for a shell with no UTF-8 locale, so CI has
+  always built under it, and every host stack here was built under a UTF-8
+  locale. Where it does not exist it behaves as `C`, with warnings. To check
+  on a Mac before the long build: `locale -a | grep -ix c.utf-8`, and
+  `LC_ALL=C.UTF-8 perl -e1`.
 - **What the stack's toolchain adds to a build is not in the digest**: what a
   dependency publishes through `with_stack_toolchain` (ninja's variables), and
   the variables of `with_cc`. What a recipe names of a dependency is. Open,
@@ -295,3 +298,27 @@ compared (2 or older; today's is 5), is stale too.
   record ends in a NoMethodError; `scripts/dev/claude/restamp` calls a method
   that no longer exists; the example of a new package in the reference passes
   `url:` where `source:` is taken (all by reading).
+- **A second review of the list of variables, on 2026-12-26, before everything
+  is rebuilt.** Three were added: `GIT_TERMINAL_PROMPT=0` (the fixed
+  environment had dropped the one that the fetch sets, and the configure of
+  QEMU 9.2, 10.2 and 11.1 runs git), `PYTHONNOUSERSITE=1` and
+  `PIP_CONFIG_FILE=/dev/null` (what `HOME` would let into our Python and into
+  QEMU's virtual environment). The rest of the list stood.
+- **Three QEMU builds use the network**, since before these changes (read in
+  the logs of the installs): 9.2, 10.2 and 11.1 clone `dtc` from gitlab during
+  configure, at a commit that QEMU's own wrap file names; 11.1 also installs
+  `wheel` from PyPI, with no pin. They get no proxy. The fix is to give them
+  both from the cache and to pass `--disable-download`: it changes those three
+  recipes.
+- The check of the host's Rust before a build asks `rustc` in the shell's
+  environment, and the build runs in the fixed one: a user who selects a
+  toolchain with `RUSTUP_TOOLCHAIN` and has no default passes the check and
+  fails at librsvg.
+- A `CC` in the shell reaches only the recipes that name `$HOST_CC`. binutils,
+  glibc, the host's ncurses, mtools, ninja and gperf take the `gcc` or `cc` of
+  `PATH`, as they do with no `CC` set.
+- Not variables, and not fixed: the umask (it reaches `vr.tgz`, which is in
+  the image), the stdin of a build step (a prompt would wait unseen;
+  `/dev/null` would make it an error), `~/.cargo/config.toml`, and the dates
+  and names that some builds write into what they build. A log does not say
+  which environment its step had.

@@ -48,6 +48,21 @@ module BaseEnv
     # .git, so git would walk up and find Tilck's, and micropython once
     # printed our commit as its version. Discovery stops at the toolchain.
     "GIT_CEILING_DIRECTORIES" => -> { TC.to_s },
+
+    # ...and a git that a build runs never asks for a name or a password: the
+    # output of a step goes to a log, so the question would be seen by nobody
+    # and the build would wait for ever. The configure of a recent QEMU gets
+    # a subproject this way. As for a fetch of ours (Cache).
+    "GIT_TERMINAL_PROMPT" => -> { "0" },
+
+    # HOME is let in for what is said below, and two other things come with
+    # it that are no part of a build. The Python packages a user installed
+    # for themselves: our own Python of the same version would read them, and
+    # QEMU's configure takes a meson it finds there before the one it ships.
+    # And pip's configuration, the user's and the machine's, which can send
+    # an install elsewhere than where the recipe put it.
+    "PYTHONNOUSERSITE" => -> { "1" },
+    "PIP_CONFIG_FILE"  => -> { File::NULL },
   }.freeze
 
   # What only the machine can say, each with the reason why a build cannot

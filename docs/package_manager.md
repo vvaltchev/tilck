@@ -450,6 +450,9 @@ say it. What a build starts from is a list of what is let in
 | `LANG`, `LC_ALL` | `C.UTF-8` | messages, order and numbers in no user's language |
 | `TERM` | `dumb` | a step writes to a log |
 | `GIT_CEILING_DIRECTORIES` | the toolchain | a build that asks git about its own tree must not be told about Tilck's |
+| `GIT_TERMINAL_PROMPT` | `0` | a git that a build runs never asks for a password: nobody would see the question |
+| `PYTHONNOUSERSITE` | `1` | the Python packages a user installed under `HOME` are no part of a build |
+| `PIP_CONFIG_FILE` | `/dev/null` | nor is pip's configuration, the user's or the machine's |
 | `PATH` | the shell's | where the host's tools are: Homebrew's and the ports' are in no default place |
 | `HOME` | the shell's | where rustup and cargo are by default; `brew` does not run without it |
 | `TMPDIR` | the shell's, if set | where there is room to write (macOS: one per user) |

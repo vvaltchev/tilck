@@ -32,7 +32,8 @@ class TestBaseEnv < Minitest::Test
     "LANG" => "it_IT.UTF-8", "LC_ALL" => "it_IT.UTF-8",
     "TERM" => "xterm-kitty", "TERMINFO" => "/elsewhere/terminfo",
     "TERMINFO_DIRS" => "/a:/b",
-    "GIT_CEILING_DIRECTORIES" => "/elsewhere",
+    "GIT_CEILING_DIRECTORIES" => "/elsewhere", "GIT_TERMINAL_PROMPT" => "1",
+    "PYTHONNOUSERSITE" => "", "PIP_CONFIG_FILE" => "/elsewhere/pip.conf",
     "TMPDIR" => "/tmp", "DEVELOPER_DIR" => "/Applications/Xcode",
     "CARGO_HOME" => "/elsewhere/cargo", "RUSTUP_HOME" => "/elsewhere/rustup",
     "https_proxy" => "http://proxy:3128", "NO_PROXY" => "localhost",
@@ -48,7 +49,8 @@ class TestBaseEnv < Minitest::Test
       "PATH" => ENV["PATH"], "HOME" => ENV["HOME"],
       "TMPDIR" => "/tmp", "DEVELOPER_DIR" => "/Applications/Xcode",
       "LANG" => "C.UTF-8", "LC_ALL" => "C.UTF-8", "TERM" => "dumb",
-      "GIT_CEILING_DIRECTORIES" => TC.to_s,
+      "GIT_CEILING_DIRECTORIES" => TC.to_s, "GIT_TERMINAL_PROMPT" => "0",
+      "PYTHONNOUSERSITE" => "1", "PIP_CONFIG_FILE" => "/dev/null",
     }
   end
 
