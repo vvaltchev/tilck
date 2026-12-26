@@ -849,8 +849,10 @@ int fat_search_entry_cb(struct fat_hdr *hdr,
         return -1;
     }
 
-    if (!entry->directory)
-        return -1; // if the entry is not a directory, we failed.
+    if (!entry->directory) {
+        ctx->not_dir = true; // the path goes on, but not from here: we failed.
+        return -1;
+    }
 
     // The path did not end: we have to do a walk in the sub-dir.
     ctx->pcl = 0;

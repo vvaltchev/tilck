@@ -913,6 +913,33 @@ TEST_F(fat_image, long_names_in_utf8)
     }
 }
 
+/* A path that goes on after a file */
+TEST_F(fat_image, path_through_a_file)
+{
+    struct k_stat64 st;
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    for (const char *path : { F1_PATH "/", F1_PATH "/x", F1_PATH "/x/y" }) {
+
+        int err = 0;
+
+        EXPECT_EQ(vfs_stat64(path, &st, true), -ENOTDIR) << path;
+        EXPECT_TRUE(find(path, &err) == nullptr) << path;
+        EXPECT_EQ(err, -ENOTDIR) << path;
+    }
+
+    for (const char *path : { "/testdir/x", "/testdir/x/y" }) {
+
+        int err = 0;
+
+        EXPECT_EQ(vfs_stat64(path, &st, true), -ENOENT) << path;
+        EXPECT_TRUE(find(path, &err) == nullptr) << path;
+        EXPECT_EQ(err, -ENOENT) << path;
+    }
+}
+
 /* A short name is padded with spaces, and in the code page 437 */
 TEST_F(fat_image, short_names)
 {

@@ -364,7 +364,7 @@ struct fat_search_ctx {
     // Output fields
     struct fat_entry *result;  // the found entry or NULL
     u32 subdir_cluster;        // the cluster of the subdir's we have to walk to
-    bool not_dir;              // path ended with '/' but entry was NOT a dir
+    bool not_dir;              // there's a '/' after an entry that's NOT a dir
 
     // Internal fields
     char pc[256];              // path component
