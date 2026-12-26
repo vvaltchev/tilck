@@ -19,6 +19,7 @@ ms_to_ticks(u64 ms)
 
 u64 get_ticks(void);
 void init_timer(void);
+bool timer_handle_nested_irq(void);
 
 /*
  * ktimer: deadline-driven kernel timer object.

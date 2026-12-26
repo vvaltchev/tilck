@@ -112,6 +112,22 @@ void arch_irq_handling(regs_t *r)
 
     push_nested_interrupt(r->int_num);
     handle_irq_set_mask_and_eoi(irq);
+
+    if (KRN_TRACK_NESTED_INTERR && irq == X86_PC_TIMER_IRQ) {
+
+        /*
+         * The timer is the only IRQ that is not masked here, so it can nest in
+         * itself: just once, because then the interrupts stay disabled. When a
+         * host does not run a VM for a while, all the ticks of that time come
+         * one right after the other: with the interrupts enabled, each of them
+         * would nest in the one before, until the end of the kernel stack.
+         */
+        if (timer_handle_nested_irq()) {
+            pop_nested_interrupt();
+            return;
+        }
+    }
+
     enable_interrupts_forced();
     {
         list_for_each_ro(pos, &irq_handlers_lists[irq], node) {

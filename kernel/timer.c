@@ -446,34 +446,26 @@ void kernel_sleep_ms(u64 ms)
     kernel_sleep(MAX(1u, ms_to_ticks(ms)));
 }
 
-static ALWAYS_INLINE bool timer_nested_irq(void)
+/*
+ * Has the timer interrupted its own handler? If so, that handler was too slow:
+ * count that, and there's nothing else to do for this interrupt. Called before
+ * the handlers, with the interrupts still disabled.
+ */
+bool timer_handle_nested_irq(void)
 {
-    bool res = false;
+    ASSERT(!are_interrupts_enabled());
 
-    if (KRN_TRACK_NESTED_INTERR) {
+    if (!in_nested_irq_num(X86_PC_TIMER_IRQ))
+        return false;
 
-        ulong var;
-        disable_interrupts(&var);
-
-        if (in_nested_irq_num(X86_PC_TIMER_IRQ)) {
-            slow_timer_irq_handler_count++;
-            res = true;
-        }
-
-        enable_interrupts(&var);
-    }
-
-    return res;
+    slow_timer_irq_handler_count++;
+    return true;
 }
 
 static enum irq_action timer_irq_handler(void *ctx)
 {
     u32 ns_delta;
     ASSERT(are_interrupts_enabled());
-
-    if (KRN_TRACK_NESTED_INTERR)
-        if (timer_nested_irq())
-            return IRQ_HANDLED;
 
     disable_interrupts_forced();
     {
