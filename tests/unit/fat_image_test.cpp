@@ -275,3 +275,25 @@ TEST_F(fat_image, last_clusters_count_as_the_others)
         EXPECT_EQ(read_file(F1_PATH), F1_CONTENT);
     }
 }
+
+/* Moving the data area, to align it, must not lose the clusters at its end */
+TEST_F(fat_image, alignment_keeps_all_the_clusters)
+{
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+        untruncate_image();
+
+        const u32 count = fat_get_cluster_count(hdr());
+        const enum fat_type ft = fat_get_type(hdr());
+
+        move_file(F1_PATH, count + 1);
+        ASSERT_FALSE(fat_is_first_data_sector_aligned(hdr(), PAGE_SIZE));
+        fat_align_first_data_sector(hdr(), PAGE_SIZE);
+        EXPECT_TRUE(fat_is_first_data_sector_aligned(hdr(), PAGE_SIZE));
+
+        EXPECT_EQ(fat_get_cluster_count(hdr()), count) << file;
+        EXPECT_EQ(fat_get_type(hdr()), ft) << file;
+        EXPECT_EQ(read_file(F1_PATH), F1_CONTENT) << file;
+    }
+}

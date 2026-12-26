@@ -945,9 +945,18 @@ bool fat_is_first_data_sector_aligned(struct fat_hdr *hdr, u32 page_size)
     return (fdc_off % page_size) == 0;
 }
 
+static void fat_set_TotSec(struct fat_hdr *hdr, u32 val)
+{
+    const bool fits_in_16_bits = val <= UINT16_MAX;
+
+    hdr->BPB_TotSec16 = fits_in_16_bits ? (u16)val : 0;
+    hdr->BPB_TotSec32 = fits_in_16_bits ? 0 : val;
+}
+
 /*
  * Aligns the first data sector to `page_size`, by moving all the data sectors
- * by a number of bytes between 0 and page_size-1.
+ * by a number of bytes between 0 and page_size-1. The volume keeps all of its
+ * clusters: if there is no space for them, because of the move, it gets longer.
  *
  * WARNING: this function assumes it is safe to write up to 1 page after the
  * value returned by fat_calculate_used_bytes().
@@ -961,6 +970,7 @@ void fat_align_first_data_sector(struct fat_hdr *hdr, u32 page_size)
     const u32 rem = page_size - (fdc_off % page_size);
     const u32 rem_sectors = rem / hdr->BPB_BytsPerSec;
     const u32 res_data = hdr->BPB_RsvdSecCnt * bps;
+    const u32 cluster_count = fat_get_cluster_count(hdr);
     char *const data = (char *)hdr + res_data;
 
     ASSERT((page_size % bps) == 0);
@@ -977,6 +987,9 @@ void fat_align_first_data_sector(struct fat_hdr *hdr, u32 page_size)
 
     /* Increase the number of reserved sectors by `rem_sectors` */
     hdr->BPB_RsvdSecCnt += rem_sectors;
+
+    if (fat_get_cluster_count(hdr) < cluster_count)
+        fat_set_TotSec(hdr, fat_get_TotSec(hdr) + rem_sectors);
 
     /* Now, make sure fat_is_first_data_sector_aligned() returns true */
     ASSERT(fat_is_first_data_sector_aligned(hdr, page_size));
