@@ -45,7 +45,7 @@ struct mnt_fs *fat_mount_ramdisk(void *vaddr, size_t rd_size, u32 flags);
 void fat_umount_ramdisk(struct mnt_fs *fs);
 
 struct datetime
-fat_datetime_to_regular_datetime(u16 date, u16 time, u8 timetenth);
+fat_datetime_to_regular_datetime(u16 date, u16 time, u8 hundredths);
 
 /*
  * On FAT, there are no inodes and dir entries. Just dir entries.

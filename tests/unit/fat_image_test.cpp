@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <algorithm>
+#include <ctime>
 #include <functional>
 #include <map>
 #include <string>
@@ -1071,6 +1072,84 @@ TEST_F(fat_image, inode_number_of_a_directory)
         ASSERT_EQ(list_dir("/testdir/dir1", names), 0);
         EXPECT_EQ(inodes[".."], testdir);
     }
+}
+
+static s64 utc(int year, int month, int day, int hour, int min, int sec)
+{
+    struct tm t = {};
+
+    t.tm_year = year - 1900;
+    t.tm_mon = month - 1;
+    t.tm_mday = day;
+    t.tm_hour = hour;
+    t.tm_min = min;
+    t.tm_sec = sec;
+    return timegm(&t);
+}
+
+static u16 fat_date(int year, int month, int day)
+{
+    return (u16)(((year - 1980) << 9) | (month << 5) | day);
+}
+
+/* The seconds are in units of two */
+static u16 fat_time(int hour, int min, int sec_div2)
+{
+    return (u16)((hour << 11) | (min << 5) | sec_div2);
+}
+
+TEST_F(fat_image, times)
+{
+    struct k_stat64 st;
+    const char *const path = "/testdir/attrs/dated.txt";
+
+    load_image(TEST_FATPART16_FILE);
+    ASSERT_TRUE(mount());
+
+    /* As mcopy has written it */
+    ASSERT_EQ(vfs_stat64(path, &st, true), 0);
+    EXPECT_EQ(st.st_mtim.tv_sec, utc(2024, 2, 29, 17, 35, 58));
+
+    struct fat_entry *const e = find(path);
+
+    auto stat_with = [&](u16 date, u16 time, u8 hundredths) {
+        e->DIR_WrtDate = e->DIR_CrtDate = date;
+        e->DIR_WrtTime = e->DIR_CrtTime = time;
+        e->DIR_CrtTimeTenth = hundredths;
+        EXPECT_EQ(vfs_stat64(path, &st, true), 0);
+    };
+
+    /*
+     * The time of creation has one more field, in hundredths of a second, up to
+     * 199: it has also the odd second.
+     */
+    stat_with(fat_date(2001, 12, 31), fat_time(23, 59, 29), 199);
+    EXPECT_EQ(st.st_mtim.tv_sec, utc(2001, 12, 31, 23, 59, 58));
+    EXPECT_EQ(st.st_mtim.tv_nsec, 0);
+    EXPECT_EQ(st.st_ctim.tv_sec, utc(2001, 12, 31, 23, 59, 59));
+    EXPECT_EQ(st.st_ctim.tv_nsec, 990 * 1000 * 1000);
+
+    stat_with(fat_date(1980, 1, 1), fat_time(0, 0, 1), 50);
+    EXPECT_EQ(st.st_ctim.tv_sec, utc(1980, 1, 1, 0, 0, 2));
+    EXPECT_EQ(st.st_ctim.tv_nsec, 500 * 1000 * 1000);
+
+    /* No date: a tool can leave out the ones of the creation */
+    stat_with(0, 0, 0);
+    EXPECT_EQ(st.st_mtim.tv_sec, utc(1980, 1, 1, 0, 0, 0));
+    EXPECT_EQ(st.st_ctim.tv_sec, utc(1980, 1, 1, 0, 0, 0));
+
+    /* Fields out of their range: the closest value that is in it */
+    stat_with(fat_date(2000, 15, 31), fat_time(31, 63, 31), 255);
+    EXPECT_EQ(st.st_mtim.tv_sec, utc(2000, 12, 31, 23, 59, 59));
+    EXPECT_EQ(st.st_ctim.tv_sec, utc(2000, 12, 31, 23, 59, 59));
+    EXPECT_LT(st.st_ctim.tv_nsec, 1000 * 1000 * 1000);
+
+    stat_with(fat_date(2000, 0, 0), fat_time(12, 0, 0), 0);
+    EXPECT_EQ(st.st_mtim.tv_sec, utc(2000, 1, 1, 12, 0, 0));
+
+    /* The root directory has no date */
+    ASSERT_EQ(vfs_stat64("/", &st, true), 0);
+    EXPECT_EQ(st.st_mtim.tv_sec, utc(1980, 1, 1, 0, 0, 0));
 }
 
 /* A path that goes on after a file */

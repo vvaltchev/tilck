@@ -88,7 +88,7 @@ struct fat_entry {
 
     u8 DIR_NTRes;        // reserved to be used by Windows NT
 
-    u8 DIR_CrtTimeTenth; // creation time, tenth of seconds (0-199)
+    u8 DIR_CrtTimeTenth; // creation time, hundredths of a second (0-199)
     u16 DIR_CrtTime;     // creation time, granularity: 2 seconds
     u16 DIR_CrtDate;     // creation date
     u16 DIR_LstAccDate;  // last access date

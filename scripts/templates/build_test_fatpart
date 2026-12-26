@@ -74,6 +74,11 @@ for f in "caffè_latte.txt" "日本語.txt" "hello world!.txt"; do
     LC_ALL=$utf8_locale $mcopy -i $dest16 testdir/dir1/f1 "::/names/$f"
 done
 
+# A file with a known date, which mcopy keeps because of -m
+TZ=UTC touch -t 202402291735.58 dated.txt
+$mmd -i $dest16 ::/testdir/attrs
+TZ=UTC $mcopy -m -i $dest16 dated.txt ::/testdir/attrs/dated.txt
+
 # Many files in the root directory. It has 512 slots, and each file takes 3.
 rm -rf $bdir/test_root_files
 mkdir $bdir/test_root_files

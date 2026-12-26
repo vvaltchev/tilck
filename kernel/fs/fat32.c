@@ -142,22 +142,32 @@ fat_seek(fs_handle handle, offt off, int whence)
     return new_pos;
 }
 
+/*
+ * The fields of a date can have values that make no sense, and 0 as month and
+ * day when there is no date at all: take the closest value in the range.
+ *
+ * `hundredths` goes up to 199: as the seconds are stored in units of two, the
+ * odd second is there.
+ */
 struct datetime
-fat_datetime_to_regular_datetime(u16 date, u16 time, u8 timetenth)
+fat_datetime_to_regular_datetime(u16 date, u16 time, u8 hundredths)
 {
-    struct datetime d;
+    const u32 day   = date & 0b11111;            // 5 bits: [0..4]
+    const u32 month = (date >> 5) & 0b1111;      // 4 bits: [5..8]
+    const u32 year  = (date >> 9) & 0b1111111;   // 7 bits: [9..15]
 
-    d.day = date & 0b11111;           // 5 bits: [0..4]
-    d.month = (date >> 5) & 0b1111;   // 4 bits: [5..8]
-    d.year = (date >> 9) & 0b1111111; // 7 bits: [9..15]
-    d.year += 1980;
+    const u32 sec   = (time & 0b11111) * 2u;     // 5 bits: [0..4]
+    const u32 min   = (time >> 5) & 0b111111;    // 6 bits: [5..10]
+    const u32 hour  = (time >> 11) & 0b11111;    // 5 bits: [11..15]
 
-    d.sec = time & 0b11111;           // 5 bits: [0..4]
-    d.min = (time >> 5) & 0b111111;   // 6 bits: [5..10]
-    d.hour = (time >> 11) & 0b11111;  // 5 bits: [11..15]
-
-    d.sec += timetenth / 10;
-    return d;
+    return (struct datetime) {
+        .sec   = (u8)MIN(sec + hundredths / 100u, 59u),
+        .min   = (u8)MIN(min, 59u),
+        .hour  = (u8)MIN(hour, 23u),
+        .day   = (u8)MAX(day, 1u),
+        .month = (u8)CLAMP(month, 1u, 12u),
+        .year  = (u16)(1980 + year),
+    };
 }
 
 /*
@@ -232,6 +242,7 @@ fat_stat(struct mnt_fs *fs,
      * doesn't trip on what's a deliberate truncation.
      */
     statbuf->st_ctim.tv_sec = (s32)datetime_to_timestamp(crt_time);
+    statbuf->st_ctim.tv_nsec = (e->DIR_CrtTimeTenth % 100) * 10 * MILLION;
     statbuf->st_mtim.tv_sec = (s32)datetime_to_timestamp(wrt_time);
     statbuf->st_atim = statbuf->st_mtim;
     return 0;
