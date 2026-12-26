@@ -13,7 +13,6 @@ struct fat_fs_device_data {
 
     struct fat_volume vol;
     u32 cluster_size;
-    u32 root_cluster;
     bool mmap_support;
 
     /*
@@ -21,7 +20,8 @@ struct fat_fs_device_data {
      * has one in its parent, but the root has none in the volume. As a file is
      * identified by the address of its entry, this makes the root different
      * from all the files. In particular, from the one in the first slot of the
-     * root directory, when the volume does not have a label there.
+     * root directory, when the volume does not have a label there. It is as the
+     * ".." of a directory in the root, the only entry that leads to the root.
      */
     struct fat_entry root_entry;
 };

@@ -386,6 +386,38 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
     return rc;
 }
 
+/*
+ * Gets the cluster to give to fat_walk() for the directory that the entry `e`
+ * leads to: its first one, or 0 for the root directory. Returns false if the
+ * entry is damaged, and leads to no directory.
+ *
+ * Only the ".." of a directory in the root leads to the root, with a 0 as first
+ * cluster. The number of the root's one, on FAT32, means the same. In any other
+ * entry, they would make a directory that contains itself: a program that
+ * visits the whole tree would never end.
+ */
+bool
+fat_get_dir_cluster(const struct fat_volume *v, struct fat_entry *e, u32 *clu)
+{
+    const u32 first_clu = fat_get_first_cluster(e);
+    u32 root_clu;
+
+    ASSERT(e->directory);
+    fat_get_rootdir(v->hdr, v->type, &root_clu);
+
+    if (!first_clu || first_clu == root_clu) {
+
+        if (memcmp(e->DIR_Name, FAT_DIR_DOT_DOT, sizeof(e->DIR_Name)))
+            return false;
+
+        *clu = 0;
+        return true;
+    }
+
+    *clu = first_clu;
+    return fat_is_valid_cluster(v, first_clu);
+}
+
 u32 fat_get_cluster_count(struct fat_hdr *hdr)
 {
     const u32 FATSz = fat_get_FATSz(hdr);
@@ -857,7 +889,7 @@ int fat_search_entry_cb(struct fat_hdr *hdr,
 
     // The path did not end: we have to do a walk in the sub-dir.
     ctx->pcl = 0;
-    ctx->subdir_cluster = fat_get_first_cluster(entry);
+    ctx->subdir = entry;
     return -1;
 }
 
@@ -882,6 +914,7 @@ fat_search_entry(const struct fat_volume *v, const char *abspath, int *err)
 {
     struct fat_walk_static_params walk_params;
     struct fat_search_ctx ctx;
+    u32 cluster;
     int rc;
 
     ASSERT(*abspath == '/');
@@ -903,10 +936,14 @@ fat_search_entry(const struct fat_volume *v, const char *abspath, int *err)
     fat_init_search_ctx(&ctx, abspath, false);
     rc = fat_walk(&walk_params, 0);
 
-    while (ctx.subdir_cluster) {
+    while (ctx.subdir) {
 
-        const u32 cluster = ctx.subdir_cluster;
-        ctx.subdir_cluster = 0;
+        if (!fat_get_dir_cluster(v, ctx.subdir, &cluster)) {
+            rc = -1;
+            break;
+        }
+
+        ctx.subdir = NULL;
         rc = fat_walk(&walk_params, cluster);
     }
 

@@ -98,6 +98,7 @@ dump_dir_entry(struct fat_hdr *hdr,
     char shortname[FAT_SHORT_NAME_BUF_SIZE];
     char indentbuf[4*16] = {0};
     struct debug_fat_walk_ctx *ctx = arg;
+    u32 clu;
 
     fat_get_short_name(entry, shortname);
 
@@ -118,9 +119,13 @@ dump_dir_entry(struct fat_hdr *hdr,
     if (entry->directory) {
         if (strcmp(shortname, ".") && strcmp(shortname, "..")) {
 
-            ctx->level++;
-            fat_walk(&ctx->walk_params, fat_get_first_cluster(entry));
-            ctx->level--;
+            if (fat_get_dir_cluster(ctx->walk_params.vol, entry, &clu)) {
+                ctx->level++;
+                fat_walk(&ctx->walk_params, clu);
+                ctx->level--;
+            } else {
+                printk("%s<damaged directory>\n", indentbuf);
+            }
         }
     }
 

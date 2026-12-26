@@ -337,6 +337,9 @@ struct fat_walk_static_params {
  */
 int fat_walk(struct fat_walk_static_params *p, u32 cluster);
 
+bool
+fat_get_dir_cluster(const struct fat_volume *v, struct fat_entry *e, u32 *clu);
+
 struct fat_entry *
 fat_search_entry(const struct fat_volume *v, const char *abspath, int *err);
 
@@ -363,7 +366,7 @@ struct fat_search_ctx {
 
     // Output fields
     struct fat_entry *result;  // the found entry or NULL
-    u32 subdir_cluster;        // the cluster of the subdir's we have to walk to
+    struct fat_entry *subdir;  // the directory we have to walk to, or NULL
     bool not_dir;              // there's a '/' after an entry that's NOT a dir
 
     // Internal fields

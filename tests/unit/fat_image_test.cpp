@@ -643,6 +643,61 @@ TEST_F(fat_image, bad_first_cluster_of_a_directory)
     }
 }
 
+/*
+ * The number 0 is for the root directory, but only in the ".." of a directory
+ * that is in it. In any other entry, it would make a tree with no end.
+ */
+TEST_F(fat_image, directory_that_leads_to_the_root)
+{
+    vector<string> names;
+    struct k_stat64 st;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        vector<u32> root_clusters = { 0 };
+        load_image(file);
+
+        if (fat_get_type(hdr()) == fat32_type)
+            root_clusters.push_back(hdr32()->BPB_RootClus);
+
+        for (u32 clu : root_clusters) {
+
+            SCOPED_TRACE(string(file) + ": cluster " + to_string(clu));
+            int err = 0;
+
+            load_image(file);
+            ASSERT_TRUE(mount());
+            ASSERT_EQ(vfs_stat64("/", &st, true), 0);
+            const auto root_ino = st.st_ino;
+
+            /* In the "..", both of them are good */
+            fat_set_first_cluster(find("/testdir/.."), clu);
+            ASSERT_EQ(vfs_stat64("/testdir/..", &st, true), 0);
+            EXPECT_EQ(st.st_ino, root_ino);
+            EXPECT_EQ(vfs_stat64("/testdir/../bigfile", &st, true), 0);
+            EXPECT_TRUE(find("/testdir/../bigfile", &err));
+            EXPECT_EQ(err, 0);
+
+            /* This directory is there, but nothing can be read from it */
+            fat_set_first_cluster(find("/testdir/dir1"), clu);
+            EXPECT_EQ(vfs_stat64("/testdir/dir1", &st, true), 0);
+            EXPECT_TRUE(S_ISDIR(st.st_mode));
+            EXPECT_NE(st.st_ino, root_ino);
+            EXPECT_EQ(list_dir("/testdir/dir1", names), -EIO);
+            EXPECT_EQ(names.size(), 0u);
+
+            for (const char *path : { F1_PATH, "/testdir/dir1/bigfile" }) {
+                EXPECT_EQ(vfs_stat64(path, &st, true), -ENOENT) << path;
+                EXPECT_TRUE(find(path, &err) == nullptr) << path;
+                EXPECT_EQ(err, -EIO) << path;
+            }
+        }
+    }
+}
+
 /* fat_read_whole_file() is the read of the bootloaders */
 TEST_F(fat_image, read_whole_file_with_a_damaged_chain)
 {

@@ -175,19 +175,20 @@ fat_datetime_to_regular_datetime(u16 date, u16 time, u8 hundredths)
  * its children. What they have in common is the first cluster, so the number is
  * the offset of that one, where the "." is: no file can have the same.
  *
- * The root has no entry, and its cluster is 0 for the ".." of its children: it
- * gets a number that is not the offset of any entry.
+ * The root has no entry, and is not always in a cluster: it gets a number that
+ * is not the offset of any entry. An entry that should be of a directory, but
+ * leads to none because it's damaged, has just its own offset.
  */
 static tilck_ino_t
 fat_entry_to_inode(struct fat_fs_device_data *d, struct fat_entry *e)
 {
     struct fat_hdr *const hdr = d->vol.hdr;
-    const u32 clu = fat_get_first_cluster(e);
+    u32 clu;
 
-    if (!e->directory)
+    if (!e->directory || !fat_get_dir_cluster(&d->vol, e, &clu))
         return (tilck_ino_t)((ulong)e - (ulong)hdr);
 
-    if (!clu || clu == d->root_cluster)
+    if (!clu)
         return 1;
 
     return (tilck_ino_t)fat_get_sector_for_cluster(hdr, clu) *
@@ -305,6 +306,7 @@ static int fat_getdents(fs_handle h, get_dents_func_cb cb, void *arg)
     struct fat_getdents_ctx ctx;
     struct fat_walk_long_name_ctx walk_ctx;
     struct fat_walk_static_params walk_params;
+    u32 clu;
     int rc;
     struct fatfs_handle *fh = h;
     struct fat_fs_device_data *d = fh->fs->device_data;
@@ -312,6 +314,9 @@ static int fat_getdents(fs_handle h, get_dents_func_cb cb, void *arg)
 
     if (!fh->e->directory)
         return -ENOTDIR;
+
+    if (!fat_get_dir_cluster(&d->vol, fh->e, &clu))
+        return -EIO;
 
     ctx = (struct fat_getdents_ctx) {
         .fh = fh,
@@ -327,7 +332,7 @@ static int fat_getdents(fs_handle h, get_dents_func_cb cb, void *arg)
         .arg = &ctx,
     };
 
-    rc = fat_walk(&walk_params, fat_get_first_cluster(fh->e));
+    rc = fat_walk(&walk_params, clu);
 
     /*
      * If the directory is damaged, give the entries found before the damage: it
@@ -464,6 +469,7 @@ fat_get_entry(struct mnt_fs *fs,
     struct fat_fs_device_data *d = fs->device_data;
     struct fat_fs_path *fp = (struct fat_fs_path *)fs_path;
     enum vfs_entry_type type = VFS_NONE;
+    u32 clu;
 
     if (!dir_inode && !name)               // both dir_inode and name are NULL:
         return fat_get_root_entry(d, fp);  // getting a path to the root dir
@@ -486,19 +492,18 @@ fat_get_entry(struct mnt_fs *fs,
      * it, there is no entry: the VFS does not expect errors from here.
      */
     fat_init_search_ctx(&ctx, name, true);
-    fat_walk(&walk_params, fat_get_first_cluster(dir_entry));
+
+    if (fat_get_dir_cluster(&d->vol, dir_entry, &clu))
+        fat_walk(&walk_params, clu);
 
     res = !ctx.not_dir ? ctx.result : NULL;
 
     if (res) {
 
-        const u32 clu = fat_get_first_cluster(res);
         type = res->directory ? VFS_DIR : VFS_FILE;
 
-        if (type == VFS_DIR && (clu == 0 || clu == d->root_cluster)) {
-            res = &d->root_entry;
-            type = VFS_DIR;
-        }
+        if (res->directory && fat_get_dir_cluster(&d->vol, res, &clu) && !clu)
+            res = &d->root_entry; /* the ".." of a directory in the root */
     }
 
     *fp = (struct fat_fs_path) {
@@ -582,10 +587,11 @@ struct mnt_fs *fat_mount_ramdisk(void *vaddr, size_t rd_size, u32 flags)
     d->cluster_size = fat_get_cluster_size(vol.hdr);
     d->mmap_support = mmap_support;
 
-    /* On FAT16, the cluster is 0: that means the root also for fat_walk() */
-    fat_get_rootdir(vol.hdr, vol.type, &d->root_cluster);
-    fat_set_first_cluster(&d->root_entry, d->root_cluster);
+    /* Its first cluster is 0, as for any ".." that leads to the root */
     d->root_entry.directory = 1;
+    memcpy(d->root_entry.DIR_Name,
+           FAT_DIR_DOT_DOT,
+           sizeof(d->root_entry.DIR_Name));
 
     fs = create_fs_obj("fat",
                        &static_fsops_fat,
