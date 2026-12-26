@@ -472,9 +472,18 @@ builds a kind of package, which puts its compiler in the environment
 the shell's environment, for its proxy and its keys, and the pin says whether
 what came is right.
 
-A build step that reads the environment by itself fails the suite
-(`tests/test_lint_ambient.rb`, R5). Which compiler of the host a recipe calls
-is not inherited either: `$HOST_CC` stands for it.
+**And there is nothing on its standard input.** A program of a build that
+reads it finds the end of the file at once, wherever the package manager was
+started from: a terminal, a script, CI. What is built does not depend on it
+(the configure of ncurses makes one check more when there is no terminal), and
+a program with a question to ask, which nobody would see in the log, does not
+wait for ever. The menu of `-C` has the user's terminal; the build that follows
+it is one like any other, with nothing of the terminal's. The fetch of a source
+has the shell's standard input, as it has its environment.
+
+A build step that reads the environment by itself, or the standard input,
+fails the suite (`tests/test_lint_ambient.rb`, R5 and R6). Which compiler of
+the host a recipe calls is not inherited either: `$HOST_CC` stands for it.
 
 ## Dependency resolution
 

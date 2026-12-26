@@ -35,6 +35,13 @@
 #       its recipe does not say. BaseEnv is what a build starts from;
 #       each of the doors that add to it is on the list, by method.
 #
+#   R6  a use of the standard input -- STDIN, $stdin, a bare gets, a
+#       program that is given one (`in:`) -- anywhere but its owners, or a
+#       door of BaseEnv opened anywhere but where it is known to be. A
+#       build has nothing on its standard input because it is all inside
+#       of BaseEnv.enter: what could give it the user's terminal back is
+#       one of these.
+#
 # There was a third rule, R3, on writes to the scope variables outside
 # the methods that opened and closed them. A scope is a value now
 # (scope.rb): nothing holds one, so nothing can leave one open.
@@ -58,6 +65,8 @@ module AmbientLint
                     HOST_OS_ARCH HOST_DISTRO HOST_CC].freeze
   MACHINE      = %i[HOST_CC_CMD HOST_CXX_CMD HOST_ARCH HOST_OS OS].freeze
   COMPARISONS  = %i[== != eql?].freeze
+  READS_INPUT  = %i[gets readline readlines].freeze
+  DOORS        = %i[enter leave].freeze
 
   # `arch` and `compiler` are each a part of a coordinate, and an
   # InstallInfo still carries them. `target_arch` is not one: it is
@@ -142,9 +151,15 @@ module AmbientLint
         found.call(:R4) if MACHINE.include?(leaf.text.to_sym)
         found.call(:R5) if leaf.text == "ENV"
       end
+      found.call(:R6) if %w[STDIN $stdin].include?(leaf.text)
 
-    when :fcall, :command
+    when :fcall, :command, :vcall
       found.call(:R5) if call_name(node) == :getenv
+      found.call(:R6) if READS_INPUT.include?(call_name(node))
+
+    when :assoc_new
+      key = node.children[0]
+      found.call(:R6) if key.type == :@label && key.text == "in:"
 
     when :binary
       left, op, _right = node.children
@@ -159,6 +174,8 @@ module AmbientLint
          PARTIAL_KEYS.include?(call_name(recv))
         found.call(:R2)
       end
+      found.call(:R6) if DOORS.include?(call_name(node)) &&
+                         tree.text(recv) == "BaseEnv"
 
     end
   end

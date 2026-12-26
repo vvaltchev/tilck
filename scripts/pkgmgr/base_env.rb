@@ -16,10 +16,18 @@
 # (Package#with_stack_toolchain), cargo's (CargoBuild). Those set ENV while
 # they are open, over what is here.
 #
+# Its standard input is a part of that, inherited in the same way: there is
+# nothing on it. The configure of ncurses makes one check more when it is no
+# terminal, so what was built depended on where the build was started from;
+# and a program with a question to ask, seen by nobody since the output goes
+# to a log, would wait for ever. It finds the end of the file at once.
+#
 # Around the whole of Executor.build and of Package#configure, so that a
 # program is in it whoever starts it: a step, `patch`, a `make clean`, a
 # check of what was built. What is not a build steps out of it: the fetch of
-# a source, which has the network to reach (SourceRef#download).
+# a source, which has the network to reach (SourceRef#download). The menu of
+# -C is a build's program too, but for the user, on the user's terminal; the
+# build that follows it is one like any other (Package#rebuild_from_config).
 #
 # Not in any digest, as the compilers of those doors are not: the values are
 # the same for every build, and a change here is a change of the package
@@ -107,7 +115,13 @@ module BaseEnv
     },
   }.freeze
 
-  # The shell's own environment, for as long as ENV is a build's.
+  # The standard input as the programs we start inherit it: the descriptor,
+  # and not STDIN, which reads ahead into a buffer of its own.
+  INPUT = IO.for_fd(0, autoclose: false)
+  NOTHING = File.open(File::NULL)
+
+  # What is the shell's own, for as long as a build's is in its place.
+  Shell = Data.define(:env, :input)
   @shell = nil
 
   # The environment a build starts from, as a value: also for a question to
@@ -124,35 +138,44 @@ module BaseEnv
   # Is ENV that of a build?
   def self.open? = !@shell.nil?
 
-  # Run the block with ENV as a build has it, and put the shell's back.
+  # Run the block with ENV and the standard input as a build has them, and
+  # put the shell's back.
   def self.enter(besides = nil, &block)
     raise "INTERNAL ERROR: a build started by a build" if open?
-    shell = ENV.to_h
-    return swapped(vars(besides), shell, &block)
+    shell = Shell.new(env: ENV.to_h, input: INPUT.dup)
+    input = besides == :terminal ? shell.input : NOTHING
+    return swapped(vars(besides), input, shell, &block)
+  ensure
+    shell&.input&.close
   end
 
-  # Run the block with the shell's ENV, from inside a build or not.
+  # Run the block with what is the shell's, from inside a build or not.
   def self.leave(&block)
     return block.call if !open?
-    return swapped(@shell, nil, &block)
+    return swapped(@shell.env, @shell.input, nil, &block)
   end
 
-  # ENV is `env` for the block, and `shell` is what is kept of the shell's.
-  def self.swapped(env, shell)
-    before, kept = ENV.to_h, @shell
+  # ENV is `env` and the standard input `input` for the block, and `shell`
+  # is what is kept of the shell's.
+  def self.swapped(env, input, shell)
+    before, was, kept = ENV.to_h, INPUT.dup, @shell
     @shell = shell
     ENV.replace(env)
+    INPUT.reopen(input)
     return yield
   ensure
+    INPUT.reopen(was)
+    was.close
     ENV.replace(before)
     @shell = kept
   end
 
   # Those of `names` that the shell has, whatever ENV is at the moment.
   def self.from_shell(names)
-    shell = @shell || ENV
+    shell = @shell ? @shell.env : ENV
     return names.keys.to_h { |k| [k, shell[k]] }.compact
   end
 
+  private_constant :INPUT, :NOTHING, :Shell
   private_class_method :swapped, :from_shell
 end

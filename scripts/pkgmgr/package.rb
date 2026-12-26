@@ -2317,9 +2317,15 @@ class Package
   # recipe copies there. The install is then current if that file was
   # updated with the new config, and stale if it was not: what is
   # installed is not what the sources say.
-  def rebuild_from_config(file)
+  #
+  # The menu was the user's; this is a build like any other, with nothing
+  # of the terminal's (BaseEnv).
+  def rebuild_from_config(file, &make)
     read = BuildInputs.digest_file(".config")
-    return false if !yield
+    ok = BaseEnv.leave {
+      BaseEnv.enter { pkgmgr.with_cc(default_arch.name, &make) }
+    }
+    return false if !ok
     BuildInputs.record_file(Pathname.pwd, file, read)
     return true
   end
@@ -2331,8 +2337,8 @@ class Package
       return false
     end
 
-    # What it rebuilds is an install like any other, so in the environment
-    # of a build; with the user's terminal, which menuconfig draws on.
+    # The menu is built and run in the environment of a build, with the
+    # user's terminal, which it draws on.
     BaseEnv.enter(:terminal) do
       pkgmgr.with_cc(default_arch.name) do |arch_dir|
         chdir_install_dir(arch_dir, ver) do

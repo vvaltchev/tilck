@@ -10,6 +10,7 @@ require 'minitest/mock'
 require 'tmpdir'
 require 'fileutils'
 require 'pathname'
+require 'pty'
 require 'set'
 
 # Load the pkgmgr modules (this sets up all global constants).
@@ -515,6 +516,22 @@ module TestHelper
     ensure
       saved_gcc_vers.each { |name, ver| ALL_ARCHS[name].gcc_ver = ver }
     end
+  end
+
+  # The suite's own standard input is `io` for the block: what a user has
+  # there, whatever the suite was started with.
+  def with_input(io)
+    before = STDIN.dup
+    STDIN.reopen(io)
+    return yield
+  ensure
+    STDIN.reopen(before)
+    before.close
+  end
+
+  # ...a terminal. Yields its name, as `tty` says it.
+  def on_a_terminal
+    PTY.open { |_, tty| with_input(tty) { yield tty.path } }
   end
 
   # Stub the external I/O boundaries (Cache, run_command, system) so

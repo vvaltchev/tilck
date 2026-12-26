@@ -3,7 +3,7 @@
 # The package manager reads its inputs through their owners, and
 # nowhere else. See tests/lint/ambient.rb for what is checked and why.
 #
-# Four lists live here, on purpose, where a reviewer sees them:
+# Five lists live here, on purpose, where a reviewer sees them:
 #
 #   ALLOW   the R1 readers that are supposed to exist, each with the
 #           reason. An entry must still name a real method, or the
@@ -13,6 +13,8 @@
 #   R4_ALLOW  the same for R4, the values of the machine.
 #
 #   R5_ALLOW  the same for R5, the environment of the process.
+#
+#   R6_ALLOW  the same for R6, its standard input.
 #
 #   R2_PINNED  the partial-key comparisons the tree still has. This
 #           list SHRINKS: the identity migration behind InstallSelector
@@ -139,6 +141,27 @@ class TestLintAmbient < Minitest::Test
       "how git behaves when it fetches a source: not in a build",
   }.freeze
 
+  # Who may use the standard input, or open a door of BaseEnv. A new entry
+  # is a question to the user, or a program for the user; a build has
+  # nothing there.
+  R6_ALLOW = {
+    # what the user is asked
+    "term.rb#ask_yes_no" =>
+      "a question before anything is built: what the host is missing",
+    "system_pkgs.rb#interactive?" => "is there anybody to ask",
+    "busybox.rb#config_impl" => "-C: the question after the menu",
+    "uboot.rb#config_impl" => "-C: the question after the menu",
+
+    "package.rb#apply_patches" => "patch reads the patch there",
+
+    # the doors
+    "executor.rb#build" => "a build, all of it",
+    "package.rb#configure" => "the menu of -C, on the user's terminal",
+    "package.rb#rebuild_from_config" =>
+      "a build after the menu: out of the one, and into the other",
+    "source_ref.rb#download" => "the fetch of a source, which is no build",
+  }.freeze
+
   R2_PINNED = [].freeze
 
   # Not identity: the listing GROUPS what it shows by the compiler that
@@ -215,10 +238,29 @@ class TestLintAmbient < Minitest::Test
                  "these do not look at the environment any more: remove them"
   end
 
+  # --- R6 ---------------------------------------------------------------
+
+  def test_r6_the_standard_input_is_used_only_by_its_owners
+    left = AmbientLint.apply_allowlist(of(:R6), R6_ALLOW)
+
+    assert_empty left,
+                 "these use the standard input of the process, or say " \
+                 "which one a build has. A program of a build has nothing " \
+                 "there (BaseEnv), and what it needs to read is a file " \
+                 "that its recipe names; anything else has an R6_ALLOW " \
+                 "entry with a reason:\n#{report(left)}"
+  end
+
+  def test_the_r6_allowlist_shrinks
+    assert_empty R6_ALLOW.keys - of(:R6).map(&:where),
+                 "these do not use the standard input any more: remove them"
+  end
+
   # --- the lists ----------------------------------------------------------
 
   def test_the_allowlist_names_things_that_exist
-    for key, reason in [*ALLOW, *R2_ALLOW, *R4_ALLOW, *R5_ALLOW] do
+    for key, reason in [*ALLOW, *R2_ALLOW, *R4_ALLOW, *R5_ALLOW,
+                        *R6_ALLOW] do
       file, meth = key.split("#", 2)
       path = PKGMGR / file
 
@@ -269,18 +311,23 @@ class TestLintAmbient < Minitest::Test
         def c = ["CC=\#{HOST_CC_CMD}", OS]
         def d = [Write(path: "x", text: ENV["LDFLAGS"]), getenv("CFLAGS", "")]
         def e(base = ENV) = ENV["PATH"] = base["PATH"]
+        def f = system("make", "menuconfig", in: $stdin)
+        def g = [STDIN.gets, gets, @file.gets, for x in list do x end]
+        def h = BaseEnv.leave { @door.enter { BaseEnv.enter(:terminal) } }
       end
     RUBY
 
     found = AmbientLint.scan_source(src, file: "planted.rb")
     rules = found.map(&:rule).sort
 
-    assert_equal [:R1, :R1, :R2, :R4, :R4, :R4, :R5, :R5, :R5, :R5], rules,
-                 found.map(&:to_s).join("\n")
+    assert_equal [*[:R1] * 2, :R2, *[:R4] * 3, *[:R5] * 4, *[:R6] * 6],
+                 rules, found.map(&:to_s).join("\n")
     assert_equal ["planted.rb#a", "planted.rb#a", "planted.rb#b",
                   "planted.rb#<top>", "planted.rb#c", "planted.rb#c",
                   "planted.rb#d", "planted.rb#d", "planted.rb#e",
-                  "planted.rb#e"],
+                  "planted.rb#e", *%w[f g h].flat_map { |m|
+                    ["planted.rb##{m}"] * 2
+                  }],
                  found.map(&:where)
   end
 

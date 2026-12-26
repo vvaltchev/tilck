@@ -217,12 +217,11 @@ class TestReconfiguredInstall < Minitest::Test
     end
   end
 
-  # u-boot's own config_impl, in a repository and a toolchain of the
-  # test's: menuconfig leaves the config with one more symbol, and make
-  # sets aside the .config it is given and writes one of its own, or
-  # fails. `answer` is what is typed at "Update u-boot.config with the
-  # new config?". Yields the install and its record's verdict before
-  # and after.
+  # -C uboot, in a repository and a toolchain of the test's: menuconfig
+  # leaves the config with one more symbol, and make sets aside the
+  # .config it is given and writes one of its own, or fails. `answer` is
+  # what is typed at "Update u-boot.config with the new config?". Yields
+  # the install and its record's verdict before and after.
   def reconfigured(answer, record: ->(text) { text }, make: true)
     with_fake_tc do
       Dir.mktmpdir("pkgmgr-src-") do |src|
@@ -231,6 +230,8 @@ class TestReconfiguredInstall < Minitest::Test
             rv = scope.with(arch: ALL_ARCHS["riscv64"], board: "qemu-virt")
             uboot = pkgmgr.get("uboot").at(rv)
             fake_install(pkgmgr.get("host_ncurses"))
+            cc = fake_install(pkgmgr.get("gcc-riscv64-musl"))
+            FileUtils.mkdir_p(cc / "bin")
             FileUtils.mkdir_p(uboot.uboot_config.dirname)
             File.write(uboot.uboot_config, "CONFIG_A=y\n")
             dir = fake_install(pkgmgr.get("uboot"), at: uboot.coords)
@@ -245,8 +246,8 @@ class TestReconfiguredInstall < Minitest::Test
               ))
             }
             before = verdict.call
-            ok = in_place_of_the_terminal(uboot, dir, answer, make) {
-              Dir.chdir(dir) { uboot.config_impl }
+            ok = in_place_of_the_terminal(uboot, answer, make) {
+              uboot.configure
             }
             assert_equal make, ok
             yield uboot, before, verdict.call
@@ -256,21 +257,31 @@ class TestReconfiguredInstall < Minitest::Test
     end
   end
 
-  def in_place_of_the_terminal(pkg, dir, answer, make)
+  # Both programs have the cross compiler, and the first alone the terminal.
+  def in_place_of_the_terminal(pkg, answer, make)
+    given = []
     pkg.define_singleton_method(:system) { |*argv|
+      given << ENV.values_at("TERM", "CROSS_COMPILE")
       File.rename(".config", ".config.old")
       File.write(".config", "# by menuconfig\nCONFIG_A=y\nCONFIG_B=y\n")
       true
     }
     pkg.define_singleton_method(:run_command) { |log, argv, env: nil|
-      given = File.read(".config")
+      given << ENV.values_at("TERM", "CROSS_COMPILE")
+      config = File.read(".config")
       File.rename(".config", ".config.old")
-      File.write(".config", "# by make\n" + given)
+      File.write(".config", "# by make\n" + config)
       make
     }
     gets = STDIN.method(:gets)
     STDIN.define_singleton_method(:gets) { answer }
-    return yield
+    ok = with_saved_env(["TERM"]) {
+      ENV["TERM"] = "xterm-kitty"
+      yield
+    }
+    pre = "#{ALL_ARCHS["riscv64"].gcc_tc}-linux-"
+    assert_equal [["xterm-kitty", pre], ["dumb", pre]], given
+    return ok
   ensure
     STDIN.define_singleton_method(:gets, gets) if gets
   end

@@ -3,11 +3,12 @@
 # WHAT A BUILD SEES OF THE SHELL THAT STARTED IT.
 #
 # A CFLAGS, a MAKEFLAGS or a PKG_CONFIG_PATH exported in the shell used to
-# reach every build, change what it made, and leave nothing in the record. A
-# build starts from BaseEnv now. These tests start real programs, from a
-# shell full of such variables, and read what each of them was given; that
-# nothing else reads the environment is the lint's to hold
-# (test_lint_ambient.rb, R5).
+# reach every build, change what it made, and leave nothing in the record.
+# So did the terminal the shell is on, or the lack of one. A build starts
+# from BaseEnv now. These tests start real programs, from a shell full of
+# such variables and from a terminal, and read what each of them was given;
+# that nothing else reads the environment or the standard input is the
+# lint's to hold (test_lint_ambient.rb, R5 and R6).
 #
 
 require_relative 'test_helper'
@@ -54,6 +55,10 @@ class TestBaseEnv < Minitest::Test
     }
   end
 
+  # What a program says of its standard input: the name of the terminal, or
+  # how much there was to read before the end.
+  INPUT = 'if tty -s; then tty; else cat | wc -c | tr -d " "; fi'
+
   # A package whose build is real programs. Each one writes down what it
   # was given, in a file named for where it was started.
   class Witness < FakePackage
@@ -65,7 +70,10 @@ class TestBaseEnv < Minitest::Test
       super(name, **kw)
     end
 
-    def note(where) = ["sh", "-c", "env > #{@seen}/#{where}"]
+    def note(where)
+      return ["sh", "-c", "env > #{@seen}/#{where}; " \
+                          "{ #{INPUT}; } > #{@seen}/#{where}.input"]
+    end
 
     def install_impl_internal(dir) = run_build_steps(dir)
     def expected_files(ver = nil) = []
@@ -83,7 +91,15 @@ class TestBaseEnv < Minitest::Test
     ]
 
     def configurable? = true
-    def config_impl = system(*note("configure"))
+
+    # As busybox's and u-boot's: a menu, and the build again.
+    def config_impl
+      return false if !system(*note("configure"))
+      File.write(".config", "")
+      return rebuild_from_config("a.config") {
+        run_command("build.log", note("rebuild"))
+      }
+    end
   end
 
   def setup = reset_pkgmgr!
@@ -101,6 +117,18 @@ class TestBaseEnv < Minitest::Test
     text = File.read("#{pkg.seen}/#{where}")
     env = text.lines(chomp: true).to_h { |l| l.split("=", 2) }
     return env.reject { |k, _| THE_SHELLS.include?(k) }
+  end
+
+  def input_of(pkg, where) = File.read("#{pkg.seen}/#{where}.input").chomp
+
+  # The two things a shell may have there, neither of which is a build's: a
+  # terminal, and a file with something in it.
+  def from_any_shell
+    on_a_terminal { |tty| yield tty }
+    Dir.mktmpdir do |d|
+      File.write("#{d}/in", "yes\n")
+      File.open("#{d}/in") { |f| with_input(f) { yield "4" } }
+    end
   end
 
   def with_witness(**kw)
@@ -158,19 +186,47 @@ class TestBaseEnv < Minitest::Test
     end
   end
 
+  # Nor its terminal, or what else is on its standard input: ncurses'
+  # configure asks `tty`, and makes one check more when the answer is no.
+  # `patch` has its file there.
+  def test_no_program_of_a_build_has_the_shells_input
+    from_any_shell do |shells|
+      reset_pkgmgr!
+      with_witness do |pkg|
+        with_fake_patches(pkg) do |patches|
+          File.write(patches / "a.diff", "the patch")
+          bin = "#{pkg.seen}/bin"
+          FileUtils.mkdir(bin)
+          File.write("#{bin}/patch", "#!/bin/sh\ncat > #{pkg.seen}/patch\n")
+          FileUtils.chmod(0755, "#{bin}/patch")
+          ENV["PATH"] = "#{bin}:#{ENV["PATH"]}"
+          assert_equal 0, run_cli("-s", "witness", "-q")[0]
+        end
+        assert_equal "the patch", File.read("#{pkg.seen}/patch")
+        for where in %w[step said capture check] do
+          assert_equal "0", input_of(pkg, where), where
+        end
+        assert_equal shells, `#{INPUT}`.chomp, "and it is the shell's, after"
+      end
+    end
+  end
+
   # The fetch of a source is no part of the build: it has the user's proxy
   # and keys to use, and a pin to answer to.
   def test_a_source_is_fetched_in_the_shells_environment
     with_witness do |pkg|
-      seen = nil
+      seen = input = nil
       Cache.define_singleton_method(:download_file) {
         |url, remote, local = nil, mirrors: [], pin: nil|
-        seen = ENV.to_h
+        seen, input = ENV.to_h, `#{INPUT}`.chomp
         FileUtils.touch(TC_CACHE / (local || remote))
         true
       }
       shell = ENV.to_h
-      assert_equal 0, run_cli("-s", "witness", "-q")[0]
+      on_a_terminal do |tty|
+        assert_equal 0, run_cli("-s", "witness", "-q")[0]
+        assert_equal tty, input
+      end
       assert_equal shell, seen
       assert_equal shell, ENV.to_h, "and it is the shell's again, after"
       assert_equal expected, given(pkg, "step"), "and the build's, inside"
@@ -200,16 +256,31 @@ class TestBaseEnv < Minitest::Test
 
   # --- -C ----------------------------------------------------------------
 
-  # menuconfig draws on the user's terminal, so it is told which one that
-  # is; for the rest it is a build.
+  # menuconfig draws on the user's terminal, so it has it and is told which
+  # one that is; for the rest it is a build.
   def test_configure_has_the_terminal_and_nothing_else
     with_witness do |pkg|
       fake_install(pkg)
-      assert_equal true, bound(pkg).configure
+      on_a_terminal do |tty|
+        assert_equal true, bound(pkg).configure
+        assert_equal tty, input_of(pkg, "configure")
+        assert_equal tty, `tty`.chomp
+      end
       assert_equal expected.merge(
         "TERM" => "xterm-kitty", "TERMINFO" => "/elsewhere/terminfo",
         "TERMINFO_DIRS" => "/a:/b"
       ), given(pkg, "configure")
+    end
+  end
+
+  # The build that follows the menu is one like any other.
+  def test_what_configure_builds_again_does_not_have_the_terminal
+    with_witness do |pkg|
+      fake_install(pkg)
+      on_a_terminal { assert_equal true, bound(pkg).configure }
+      assert_equal "0", input_of(pkg, "rebuild")
+      assert_equal expected, given(pkg, "rebuild")
+      refute BaseEnv.open?
     end
   end
 
@@ -283,6 +354,31 @@ class TestBaseEnv < Minitest::Test
       assert_equal shell, ENV.to_h
       refute BaseEnv.open?
       assert_equal shell, BaseEnv.leave { ENV.to_h }, "outside of a build"
+    end
+  end
+
+  # What the user typed is there for the question that comes next, a build
+  # in between or not, and one that failed too.
+  def test_the_shells_input_comes_back
+    IO.pipe do |r, w|
+      w.write("one\ntwo\nthree\n")
+      w.close
+      with_input(r) do
+        assert_equal "one\n", STDIN.gets
+        BaseEnv.enter { assert_equal "0", `#{INPUT}`.chomp }
+        assert_equal "two\n", STDIN.gets
+        assert_raises(RuntimeError) { BaseEnv.enter { raise "it failed" } }
+        assert_equal "three\n", STDIN.gets
+      end
+    end
+    on_a_terminal do |tty|
+      BaseEnv.enter {
+        assert_equal "0", `#{INPUT}`.chomp
+        assert_equal tty, BaseEnv.leave { `tty`.chomp }
+        assert_equal "0", `#{INPUT}`.chomp
+      }
+      assert_equal tty, `tty`.chomp
+      assert_equal tty, BaseEnv.enter(:terminal) { `tty`.chomp }
     end
   end
 
