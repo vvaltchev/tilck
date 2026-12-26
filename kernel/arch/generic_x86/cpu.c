@@ -257,6 +257,30 @@ void restore_current_fpu_regs(bool in_kernel)
     restore_fpu_regs(get_curr_task(), in_kernel);
 }
 
+/* The beginning of the area that both FXSAVE and XSAVE use */
+struct x86_fpu_area_head {
+    u16 fcw;                     /* x87: control word */
+    u16 unused[11];
+    u32 mxcsr;                   /* SSE: control and status register */
+};
+
+STATIC_ASSERT(OFFSET_OF(struct x86_fpu_area_head, mxcsr) == 24);
+
+/*
+ * Set the initial state of the FPU registers, the one that a new program finds:
+ * all of them are 0, except for the two that control the FPU: with a 0 there,
+ * no exception would be masked. Their values are the ones that FNINIT sets in
+ * the control word and that MXCSR has after a reset.
+ */
+void reset_fpu_regs(arch_task_members_t *arch_fields)
+{
+    struct x86_fpu_area_head *const head = arch_fields->fpu_regs;
+
+    bzero(arch_fields->fpu_regs, arch_fields->fpu_regs_size);
+    head->fcw = 0x37f;
+    head->mxcsr = 0x1f80;
+}
+
 bool allocate_fpu_regs(arch_task_members_t *arch_fields)
 {
     ASSERT(arch_fields->fpu_regs == NULL);
@@ -279,7 +303,7 @@ bool allocate_fpu_regs(arch_task_members_t *arch_fields)
     if (!arch_fields->fpu_regs)
         return false;
 
-    bzero(arch_fields->fpu_regs, arch_fields->fpu_regs_size);
+    reset_fpu_regs(arch_fields);
     return true;
 }
 
@@ -347,6 +371,12 @@ handle_no_coproc_fault(regs_t *r)
 
 #endif
 
+    /*
+     * The FPU has still what another task left there: load the initial state.
+     * From now on, the registers belong to this task.
+     */
+    hw_fpu_enable();
+    restore_current_fpu_regs(false);
     arch_fields->fpu_in_use = true;
     r->custom_flags |= REGS_FL_FPU_ENABLED;
 }

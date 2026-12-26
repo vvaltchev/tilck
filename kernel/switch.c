@@ -292,11 +292,11 @@ arch_specific_new_task_setup(struct task *ti, struct task *parent)
         if (arch->fpu_regs) {
 
             /*
-             * We already have an FPU regs buffer: just clear its contents and
+             * We already have an FPU regs buffer: just reset its contents and
              * keep it allocated.
              */
             arch->fpu_in_use = false;
-            bzero(arch->fpu_regs, arch->fpu_regs_size);
+            reset_fpu_regs(arch);
 
         } else {
 

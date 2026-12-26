@@ -76,6 +76,11 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
 
 #endif
 
+    /*
+     * The FPU has still what another task left there: load the initial state.
+     * From now on, the registers belong to this task.
+     */
+    restore_current_fpu_regs(false);
     arch_fields->fpu_in_use = true;
     r->sstatus |= SR_FS;
     return;
@@ -126,6 +131,15 @@ void restore_fpu_regs(void *task, bool in_kernel)
 void restore_current_fpu_regs(bool in_kernel)
 {
     restore_fpu_regs(get_curr_task(), in_kernel);
+}
+
+/*
+ * Set the initial state of the FPU registers, the one that a new program finds:
+ * all of them are 0. In fcsr, that is to round to the nearest value.
+ */
+void reset_fpu_regs(arch_task_members_t *arch_fields)
+{
+    bzero(arch_fields->fpu_regs, arch_fields->fpu_regs_size);
 }
 
 bool allocate_fpu_regs(arch_task_members_t *arch_fields)

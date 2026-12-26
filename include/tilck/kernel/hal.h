@@ -339,6 +339,7 @@ struct hw_timer_info {
 void hw_timer_setup(u32 hz, struct hw_timer_info *out);
 
 bool allocate_fpu_regs(arch_task_members_t *arch_fields);
+void reset_fpu_regs(arch_task_members_t *arch_fields);
 void copy_main_tss_on_regs(regs_t *ctx);
 void arch_add_initial_mem_regions(void);
 bool arch_add_final_mem_regions(void);

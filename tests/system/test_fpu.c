@@ -68,6 +68,12 @@ static void fpu_fill_state(struct fpu_state *s, int seed)
     }
 }
 
+static bool fpu_is_default_control(const struct fpu_state *s)
+{
+    printf("fcw: %#x, mxcsr: %#x\n", s->fcw, s->mxcsr);
+    return s->fcw == 0x37f && s->mxcsr == 0x1f80;
+}
+
 static bool fpu_same_state(const struct fpu_state *a, const struct fpu_state *b)
 {
     bool same = a->fcw == b->fcw && a->mxcsr == b->mxcsr && a->ftw == b->ftw;
@@ -85,6 +91,22 @@ static bool fpu_same_state(const struct fpu_state *a, const struct fpu_state *b)
     }
 
     return same;
+}
+
+/* Is there any data register of `b` with the value that it has in `a` ? */
+static bool
+fpu_any_same_reg(const struct fpu_state *a, const struct fpu_state *b)
+{
+    for (int i = 0; i < 8; i++) {
+
+        if (!memcmp(a->st[i], b->st[i], 10))
+            return true;
+
+        if (!memcmp(a->xmm[i], b->xmm[i], 16))
+            return true;
+    }
+
+    return false;
 }
 
 /* Back to the state that the C code expects */
@@ -115,6 +137,11 @@ fpu_syscall(const struct fpu_state *before,
 
     fpu_reset();
     return n;
+}
+
+static NO_INLINE void fpu_read_state(struct fpu_state *s)
+{
+    asmVolatile("fxsave (%0)" : : "r" (s) : "memory");
 }
 
 #elif defined(__riscv) && __riscv_xlen == 64
@@ -155,6 +182,12 @@ static void fpu_fill_state(struct fpu_state *s, int seed)
     s->fcsr = (3 << 5) | 1;
 }
 
+static bool fpu_is_default_control(const struct fpu_state *s)
+{
+    printf("fcsr: %#lx\n", (ulong)s->fcsr);
+    return s->fcsr == 0;
+}
+
 static bool fpu_same_state(const struct fpu_state *a, const struct fpu_state *b)
 {
     const bool same = !memcmp(a, b, sizeof(*a));
@@ -164,6 +197,18 @@ static bool fpu_same_state(const struct fpu_state *a, const struct fpu_state *b)
                (ulong)a->fcsr, (ulong)b->fcsr, (ulong)a->f[0], (ulong)b->f[0]);
 
     return same;
+}
+
+/* Is there any data register of `b` with the value that it has in `a` ? */
+static bool
+fpu_any_same_reg(const struct fpu_state *a, const struct fpu_state *b)
+{
+    for (int i = 0; i < 32; i++) {
+        if (a->f[i] == b->f[i])
+            return true;
+    }
+
+    return false;
 }
 
 static NO_INLINE long
@@ -200,6 +245,17 @@ fpu_syscall(const struct fpu_state *before,
                   "f24", "f25", "f26", "f27", "f28", "f29", "f30", "f31");
 
     return r_a0;
+}
+
+static NO_INLINE void fpu_read_state(struct fpu_state *s)
+{
+    asmVolatile("mv t0, %0\n\t"
+                FPU_ALL_REGS("fsd")
+                "frcsr t1\n\t"
+                "sd t1, 256(t0)\n\t"
+                : /* no output */
+                : "r" (s)
+                : "memory", "t0", "t1");
 }
 
 #endif /* defined(__i386__) */
@@ -332,6 +388,56 @@ int cmd_fpu_fork(int argc, char **argv)
     return 0;
 }
 
+static int fpu_exec_child(void)
+{
+    struct fpu_state old, curr;
+
+    fpu_read_state(&curr);
+    fpu_fill_state(&old, 0x66);
+    DEVSHELL_CMD_ASSERT(fpu_is_default_control(&curr));
+    DEVSHELL_CMD_ASSERT(!fpu_any_same_reg(&old, &curr));
+    return 0;
+}
+
+/*
+ * Test that a new program starts with the default values in the FPU registers,
+ * and not with what another program left there.
+ */
+int cmd_fpu_exec(int argc, char **argv)
+{
+    static char *const child_argv[] =
+    {
+        "devshell", "-c", "fpu_exec", "child", NULL,
+    };
+
+    struct fpu_state before, after;
+    int pid, rc, wstatus;
+
+    if (argc > 0 && !strcmp(argv[0], "child"))
+        return fpu_exec_child();
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        fpu_fill_state(&before, 0x66);
+        fpu_syscall(&before,
+                    &after,
+                    SYS_execve,
+                    (long)get_devshell_path(),
+                    child_argv,
+                    (long)shell_env);
+
+        _exit(1);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+    return 0;
+}
+
 #else
 
 int cmd_fpu_wait(int argc, char **argv)
@@ -347,6 +453,12 @@ int cmd_fpu_console(int argc, char **argv)
 }
 
 int cmd_fpu_fork(int argc, char **argv)
+{
+    printf("Not implemented on this architecture: skip\n");
+    return 0;
+}
+
+int cmd_fpu_exec(int argc, char **argv)
 {
     printf("Not implemented on this architecture: skip\n");
     return 0;
