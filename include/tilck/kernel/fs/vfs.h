@@ -23,7 +23,7 @@ struct vfs_dent64 {
 
     tilck_ino_t ino;
     enum vfs_entry_type type;
-    u8 name_len;               /* NODE: includes the final '\0' */
+    u16 name_len;              /* NOTE: includes the final '\0': up to 256 */
     const char *name;
 };
 

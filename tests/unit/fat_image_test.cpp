@@ -810,7 +810,7 @@ TEST_F(fat_image, longest_long_name)
     load_image(TEST_FATPART16_FILE);
     ASSERT_TRUE(mount());
 
-    for (size_t len : { 1, 12, 13, 14, 253, 254 }) {
+    for (size_t len : { 1, 12, 13, 14, 253, 254, 255 }) {
         EXPECT_EQ(list_slots(long_name_slots("FILE~1  TXT",
                                              u16string(len, u'x'))),
                   vector<string>({ string(len, 'x') }));

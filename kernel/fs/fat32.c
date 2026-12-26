@@ -264,7 +264,7 @@ fat_getdents_cb(struct fat_hdr *hdr,
     dent = (struct vfs_dent64) {
         .ino  = fat_entry_to_inode(hdr, entry),
         .type = entry->directory ? VFS_DIR : VFS_FILE,
-        .name_len = (u8) strlen(entname) + 1,
+        .name_len = (u16)(strlen(entname) + 1),
         .name = entname,
     };
 
