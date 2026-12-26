@@ -8,7 +8,7 @@ DEF_3(wrap, tilck_vprintk, void, u32, const char *, va_list)
 DEF_0(wrap, printk_end_drawing, void)
 DEF_1(wrap, kmutex_lock, void, struct kmutex *)
 DEF_1(wrap, kmutex_unlock, void, struct kmutex *)
-DEF_2(wrap, fat_ramdisk_prepare_for_mmap, int, void *, size_t)
+DEF_2(wrap, fat_ramdisk_prepare_for_mmap, int, void *, size_t *)
 DEF_1(wrap, wth_create_thread_for, int, void *)
 DEF_1(wrap, wth_wakeup, void, void *)
 #if KRN_TRACK_NESTED_INTERR

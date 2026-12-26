@@ -11,8 +11,7 @@
 
 struct fat_fs_device_data {
 
-    struct fat_hdr *hdr; /* vaddr of the beginning of the FAT partition */
-    enum fat_type type;
+    struct fat_volume vol;
     u32 cluster_size;
     u32 root_cluster;
     bool mmap_support;

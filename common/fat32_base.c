@@ -245,14 +245,18 @@ finalize_long_name(struct fat_walk_long_name_ctx *ctx,
 int
 fat_walk(struct fat_walk_static_params *p, u32 cluster)
 {
+    const struct fat_volume *const v = p->vol;
     struct fat_walk_long_name_ctx *const ctx = p->ctx;
-    const u32 entries_per_cluster = fat_get_dir_entries_per_cluster(p->h);
+    const u32 entries_per_cluster = fat_get_dir_entries_per_cluster(v->hdr);
     struct fat_entry *dentries = NULL;
-
-    ASSERT(p->ft == fat16_type || p->ft == fat32_type);
+    struct fat_chain chain;
+    int rc;
 
     if (cluster == 0)
-        dentries = fat_get_rootdir(p->h, p->ft, &cluster);
+        dentries = fat_get_rootdir(v->hdr, v->type, &cluster);
+
+    if (cluster != 0 && !fat_chain_begin(v, &chain, cluster))
+        return -1;
 
     if (ctx) {
         bzero(ctx->lname_buf, sizeof(ctx->lname_buf));
@@ -261,7 +265,7 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
         ctx->is_valid = false;
     }
 
-    while (true) {
+    do {
 
         if (cluster != 0) {
 
@@ -271,7 +275,7 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
              * In that case, fat_get_rootdir() returns 0 as cluster. In all the
              * other cases, we need only the cluster.
              */
-            dentries = fat_get_pointer_to_cluster_data(p->h, cluster);
+            dentries = fat_get_pointer_to_cluster_data(v->hdr, chain.clu);
         }
 
         ASSERT(dentries != NULL);
@@ -300,7 +304,7 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
             if (ctx && ctx->lname_sz > 0 && ctx->is_valid)
                 long_name_ptr = finalize_long_name(ctx, &dentries[i]);
 
-            const int ret = p->cb(p->h, p->ft, dentries + i,
+            const int ret = p->cb(v->hdr, v->type, dentries + i,
                                   long_name_ptr, p->arg);
 
             if (ctx) {
@@ -321,24 +325,18 @@ fat_walk(struct fat_walk_static_params *p, u32 cluster)
          * FAT16 volume.
          */
         if (cluster == 0)
-            break;
+            return 0;
 
         /*
          * If we're here, it means that there is more then one cluster for the
-         * entries of this directory. We have to follow the chain.
+         * entries of this directory, or that we hit an exactly full cluster. We
+         * have to follow the chain.
          */
-        const u32 val = fat_read_fat_entry(p->h, p->ft, 0, cluster);
+        rc = fat_chain_next(v, &chain);
 
-        if (fat_is_end_of_clusterchain(p->ft, val))
-            break; // that's it: we hit an exactly full cluster.
+    } while (rc > 0);
 
-        /* We do not handle BAD CLUSTERS */
-        ASSERT(!fat_is_bad_cluster(p->ft, val));
-
-        cluster = val;
-    }
-
-    return 0;
+    return rc;
 }
 
 u32 fat_get_cluster_count(struct fat_hdr *hdr)
@@ -444,6 +442,38 @@ const char *fat_check_header(struct fat_hdr *hdr, size_t size)
     }
 }
 
+/*
+ * Checks a volume in memory, whose image takes `size` bytes, and makes it ready
+ * for use. Returns NULL, or what is wrong with it.
+ */
+const char *
+fat_open_volume(struct fat_volume *v, struct fat_hdr *hdr, size_t size)
+{
+    const char *const err = fat_check_header(hdr, size);
+    u32 data_off, data_size, root_cluster;
+
+    if (err)
+        return err;
+
+    /* The offsets in the image are 32-bit integers */
+    data_off = fat_get_first_data_sector(hdr) * hdr->BPB_BytsPerSec;
+    data_size = (u32)MIN(size, (size_t)UINT32_MAX) - data_off;
+
+    *v = (struct fat_volume) {
+        .hdr = hdr,
+        .type = fat_get_type(hdr),
+        .end_cluster = MIN(fat_get_end_cluster(hdr),
+                           data_size / fat_get_cluster_size(hdr) + 2),
+    };
+
+    fat_get_rootdir(hdr, v->type, &root_cluster);
+
+    if (v->type == fat32_type && !fat_is_valid_cluster(v, root_cluster))
+        return "the root directory is not in the image";
+
+    return NULL;
+}
+
 static void *
 fat_get_entry_ptr(struct fat_hdr *h, enum fat_type ft, u32 fatN, u32 clu)
 {
@@ -503,6 +533,44 @@ fat_write_fat_entry(struct fat_hdr *h,
         oldval = *(u32 *)ptr & 0xF0000000U;
         *(u32 *)ptr = oldval | value;
     }
+}
+
+/*
+ * Goes to the first cluster of a chain, whose number is in a directory entry.
+ * Returns false, and goes nowhere, if there is no such cluster in the volume.
+ */
+bool
+fat_chain_begin(const struct fat_volume *v, struct fat_chain *c, u32 first_clu)
+{
+    if (!fat_is_valid_cluster(v, first_clu))
+        return false;
+
+    *c = (struct fat_chain) {
+        .clu = first_clu,
+        .idx = 0,
+    };
+
+    return true;
+}
+
+/*
+ * Goes to the next cluster of a chain. Returns 1, or 0 if there is none, or -1
+ * if the chain is damaged: what comes next is not a cluster of the volume, or
+ * the chain has more clusters than the volume, which means that it's a loop.
+ */
+int fat_chain_next(const struct fat_volume *v, struct fat_chain *c)
+{
+    const u32 val = fat_read_fat_entry(v->hdr, v->type, 0, c->clu);
+
+    if (fat_is_end_of_clusterchain(v->type, val))
+        return 0;
+
+    if (!fat_is_valid_cluster(v, val) || c->idx + 1 >= v->end_cluster - 2)
+        return -1;
+
+    c->clu = val;
+    c->idx++;
+    return 1;
 }
 
 u32 fat_get_first_data_sector(struct fat_hdr *hdr)
@@ -717,16 +785,11 @@ fat_init_search_ctx(struct fat_search_ctx *ctx,
 }
 
 struct fat_entry *
-fat_search_entry(struct fat_hdr *hdr,
-                 enum fat_type ft,
-                 const char *abspath,
-                 int *err)
+fat_search_entry(const struct fat_volume *v, const char *abspath, int *err)
 {
     struct fat_walk_static_params walk_params;
     struct fat_search_ctx ctx;
-
-    if (ft == fat_unknown)
-        ft = fat_get_type(hdr);
+    int rc;
 
     ASSERT(*abspath == '/');
     abspath++;
@@ -734,29 +797,30 @@ fat_search_entry(struct fat_hdr *hdr,
     if (!*abspath) {
         /* the whole abspath was just '/' */
         u32 unused;
-        return fat_get_rootdir(hdr, ft, &unused);
+        return fat_get_rootdir(v->hdr, v->type, &unused);
     }
 
     walk_params = (struct fat_walk_static_params) {
         .ctx = &ctx.walk_ctx,
-        .h = hdr,
-        .ft = ft,
+        .vol = v,
         .cb = &fat_search_entry_cb,
         .arg = &ctx,
     };
 
     fat_init_search_ctx(&ctx, abspath, false);
-    fat_walk(&walk_params, 0);
+    rc = fat_walk(&walk_params, 0);
 
     while (ctx.subdir_cluster) {
 
         const u32 cluster = ctx.subdir_cluster;
         ctx.subdir_cluster = 0;
-        fat_walk(&walk_params, cluster);
+        rc = fat_walk(&walk_params, cluster);
     }
 
     if (err) {
-        if (ctx.not_dir)
+        if (rc < 0)
+            *err = -5; /* -EIO */
+        else if (ctx.not_dir)
             *err = -20; /* -ENOTDIR */
         else
             *err = !ctx.result ? -2 /* ENOENT */: 0;
@@ -770,54 +834,35 @@ size_t fat_get_file_size(struct fat_entry *entry)
     return entry->DIR_FileSize;
 }
 
+/*
+ * Returns the number of bytes read. They are fewer than expected if the file is
+ * damaged: its chain is shorter than its size, or has something wrong in it.
+ */
 size_t
-fat_read_whole_file(struct fat_hdr *hdr,
+fat_read_whole_file(const struct fat_volume *v,
                     struct fat_entry *entry,
                     char *dest_buf,
                     size_t dest_buf_size)
 {
-    const enum fat_type ft = fat_get_type(hdr);
-    const u32 cs = fat_get_cluster_size(hdr);
-    const size_t fsize = entry->DIR_FileSize;
-
-    u32 cluster = fat_get_first_cluster(entry);
+    const u32 cs = fat_get_cluster_size(v->hdr);
+    const size_t to_read = MIN((size_t)entry->DIR_FileSize, dest_buf_size);
+    struct fat_chain chain;
     size_t tot_read = 0;
+
+    if (!to_read || !fat_chain_begin(v, &chain, fat_get_first_cluster(entry)))
+        return 0;
 
     do {
 
-        char *data = fat_get_pointer_to_cluster_data(hdr, cluster);
-        const size_t file_rem = fsize - tot_read;
-        const size_t dest_buf_rem = dest_buf_size - tot_read;
-        const size_t rem = MIN(file_rem, dest_buf_rem);
+        const size_t n = MIN(to_read - tot_read, (size_t)cs);
 
-        if (rem <= cs) {
-            // read what is needed
-            memcpy(dest_buf + tot_read, data, rem);
-            tot_read += rem;
-            break;
-        }
+        memcpy(dest_buf + tot_read,
+               fat_get_pointer_to_cluster_data(v->hdr, chain.clu),
+               n);
 
-        // read the whole cluster
-        memcpy(dest_buf + tot_read, data, cs);
-        tot_read += cs;
+        tot_read += n;
 
-        ASSERT((fsize - tot_read) > 0);
-
-        // find the next cluster
-        const u32 fatval = fat_read_fat_entry(hdr, ft, 0, cluster);
-
-        if (fat_is_end_of_clusterchain(ft, fatval)) {
-            // rem is still > 0, this should NOT be the last cluster.
-            // Still, everything could happen. Just stop.
-            break;
-        }
-
-        // we do not expect BAD CLUSTERS
-        ASSERT(!fat_is_bad_cluster(ft, fatval));
-
-        cluster = fatval; // go reading the new cluster in the chain.
-
-    } while (tot_read < fsize);
+    } while (tot_read < to_read && fat_chain_next(v, &chain) > 0);
 
     return tot_read;
 }
@@ -826,7 +871,6 @@ struct compact_ctx {
 
     struct fat_walk_static_params walk_params;
     u32 ffc;                                     /* first free cluster */
-    u32 end;                                     /* end of the clusters */
 };
 
 static int
@@ -840,6 +884,7 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
     const u32 clu_size = fat_get_cluster_size(hdr);
     u32 clu = first_clu, next_clu, last_clu = 0;
     struct compact_ctx *const ctx = arg;
+    const u32 end = ctx->walk_params.vol->end_cluster;
 
     {
         char name[16];
@@ -854,7 +899,7 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
         next_clu = fat_read_fat_entry(hdr, ft, 0, clu);
 
         /* Move forward `ctx->ffc`, if necessary */
-        while (ctx->ffc < ctx->end && fat_read_fat_entry(hdr, ft, 0, ctx->ffc))
+        while (ctx->ffc < end && fat_read_fat_entry(hdr, ft, 0, ctx->ffc))
             ctx->ffc++;
 
         if (clu > ctx->ffc) {
@@ -886,17 +931,14 @@ fat_compact_walk_cb(struct fat_hdr *hdr,
     return 0;
 }
 
-void fat_compact_clusters(struct fat_hdr *hdr)
+void fat_compact_clusters(const struct fat_volume *v)
 {
-    const enum fat_type ft = fat_get_type(hdr);
     struct compact_ctx cctx;
 
     cctx.ffc = 2;
-    cctx.end = fat_get_end_cluster(hdr);
     cctx.walk_params = (struct fat_walk_static_params) {
         .ctx = NULL,
-        .h = hdr,
-        .ft = ft,
+        .vol = v,
         .cb = &fat_compact_walk_cb,
         .arg = &cctx,
     };

@@ -108,7 +108,7 @@ void __wrap_not_implemented(const char *file, int line)
     abort_with_message_flushed();
 }
 
-int __wrap_fat_ramdisk_prepare_for_mmap(void *hdr, size_t rd_size)
+int __wrap_fat_ramdisk_prepare_for_mmap(void *hdr, size_t *rd_size_ref)
 {
     return -1;
 }

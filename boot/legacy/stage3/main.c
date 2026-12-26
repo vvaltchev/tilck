@@ -43,9 +43,15 @@ load_kernel_file(const char *filepath)
     struct fat_entry *e;
     ulong free_space;
     size_t len;
-    struct fat_hdr *hdr = (struct fat_hdr *)bp_paddr;
+    struct fat_volume vol;
+    const char *err;
 
-    if (!(e = fat_search_entry(hdr, fat_get_type(hdr), filepath, NULL))) {
+    if ((err = fat_open_volume(&vol, TO_PTR(bp_paddr), bp_size))) {
+        printk("ERROR: Bad boot partition: %s\n", err);
+        return false;
+    }
+
+    if (!(e = fat_search_entry(&vol, filepath, NULL))) {
         printk("ERROR: Unable to open '%s'\n", filepath);
         return false;
     }
@@ -62,7 +68,7 @@ load_kernel_file(const char *filepath)
 
     kernel_file_pa = 0;
     kernel_file_sz = 0;
-    len = fat_read_whole_file(hdr, e, (void *)free_space, e->DIR_FileSize);
+    len = fat_read_whole_file(&vol, e, (void *)free_space, e->DIR_FileSize);
 
     if (len != e->DIR_FileSize) {
         printk("ERROR: Couldn't read the whole file\n");

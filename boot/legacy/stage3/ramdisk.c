@@ -63,6 +63,8 @@ u32
 rd_compact_clusters(void *ramdisk, u32 rd_size)
 {
     u32 ff_clu_off;         /* offset of ramdisk's first free cluster */
+    struct fat_volume vol;
+    const char *err;
 
     ff_clu_off = fat_get_first_free_cluster_off(ramdisk);
 
@@ -70,7 +72,12 @@ rd_compact_clusters(void *ramdisk, u32 rd_size)
 
         printk("Compacting ramdisk... ");
 
-        fat_compact_clusters(ramdisk);
+        if ((err = fat_open_volume(&vol, ramdisk, rd_size))) {
+            printk("\n");
+            panic("Bad ramdisk: %s", err);
+        }
+
+        fat_compact_clusters(&vol);
         ff_clu_off = fat_get_first_free_cluster_off(ramdisk);
         rd_size = fat_calculate_used_bytes(ramdisk);
 

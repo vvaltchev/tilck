@@ -128,7 +128,7 @@ protected:
     class MmapSupported : public KernelSingleton {
     public:
 
-        int fat_ramdisk_prepare_for_mmap(void *d, size_t rd_size) override {
+        int fat_ramdisk_prepare_for_mmap(void *hdr, size_t *sz) override {
             return 0;
         }
     };

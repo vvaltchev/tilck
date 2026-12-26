@@ -4,7 +4,10 @@
 #include <string>
 #include <vector>
 
+#include <fcntl.h>
+
 #include "vfs_test.h"
+#include "user_io_test.h"
 
 extern "C" {
     #include <tilck/common/page_size.h>
@@ -24,11 +27,23 @@ using namespace std;
 #define F1_PATH               "/testdir/dir1/f1"
 #define F1_CONTENT            "hello world!\n"
 
+/* In both the images: a directory with more than one cluster */
+#define MANYFILES_PATH        "/testdir/manyfiles"
+
+/* "User" memory for getdents64(): see user_io_test.h */
+alignas(PAGE_SIZE) static char dents_buf[PAGE_SIZE];
+
+static bool user_mem_available()
+{
+    return is_test_user_mem(dents_buf, sizeof(dents_buf));
+}
+
 class fat_image : public vfs_test_base {
 
 protected:
 
     vector<char> image;
+    struct fat_volume volume;
     struct mnt_fs *fs = nullptr;
 
     void TearDown() override {
@@ -74,12 +89,33 @@ protected:
         image.resize(end + PAGE_SIZE);
     }
 
-    struct fat_entry *find(const char *path) {
-        return fat_search_entry(hdr(), fat_unknown, path, nullptr);
+    const struct fat_volume *vol() {
+        EXPECT_STREQ(fat_open_volume(&volume, hdr(), image.size()), nullptr);
+        return &volume;
+    }
+
+    struct fat_entry *find(const char *path, int *err = nullptr) {
+        return fat_search_entry(vol(), path, err);
     }
 
     u32 end_of_chain() {
         return fat_get_type(hdr()) == fat16_type ? 0xffff : 0x0fffffff;
+    }
+
+    /* The number after the one of the last cluster of the volume */
+    u32 end_cluster() {
+        return fat_get_cluster_count(hdr()) + 2;
+    }
+
+    /* What the FAT must not have for a cluster that is in a chain */
+    vector<u32> bad_next_clusters() {
+        return {
+            0,                       /* a free cluster */
+            1,                       /* a reserved number */
+            end_cluster() - 1,       /* not in the image */
+            end_cluster(),           /* out of range */
+            end_of_chain() == 0xffff ? 0xfff7u : 0x0ffffff7u, /* a bad one */
+        };
     }
 
     u32 get_fat(u32 clu) {
@@ -110,6 +146,40 @@ protected:
         fat_set_first_cluster(e, clu);
     }
 
+    /*
+     * Lists a directory of the mounted volume with calls of getdents64(), until
+     * one returns 0 (the end) or an error, which is returned.
+     */
+    int list_dir(const char *path, vector<string> &names) {
+
+        fs_handle h;
+        int rc;
+
+        names.clear();
+
+        if ((rc = vfs_open(path, &h, O_RDONLY, 0)))
+            return rc;
+
+        while (true) {
+
+            rc = vfs_getdents64(h,
+                                (struct linux_dirent64 *)dents_buf,
+                                sizeof(dents_buf));
+
+            if (rc <= 0)
+                break;
+
+            for (int off = 0; off < rc; ) {
+                auto *de = (struct linux_dirent64 *)(dents_buf + off);
+                names.push_back(de->d_name);
+                off += de->d_reclen;
+            }
+        }
+
+        vfs_close(h);
+        return rc;
+    }
+
     string read_file(const char *path) {
 
         string res(100, 0);
@@ -118,7 +188,7 @@ protected:
         if (!e)
             return "<not found>";
 
-        res.resize(fat_read_whole_file(hdr(), e, &res[0], res.size()));
+        res.resize(fat_read_whole_file(vol(), e, &res[0], res.size()));
         return res;
     }
 
@@ -270,7 +340,7 @@ TEST_F(fat_image, last_clusters_count_as_the_others)
         EXPECT_EQ(fat_get_first_free_cluster_off(hdr()), end_off + bps);
 
         const vector<char> before = image;
-        fat_compact_clusters(hdr());
+        fat_compact_clusters(vol());
         EXPECT_EQ(image, before) << file;
         EXPECT_EQ(read_file(F1_PATH), F1_CONTENT);
     }
@@ -295,5 +365,141 @@ TEST_F(fat_image, alignment_keeps_all_the_clusters)
         EXPECT_EQ(fat_get_cluster_count(hdr()), count) << file;
         EXPECT_EQ(fat_get_type(hdr()), ft) << file;
         EXPECT_EQ(read_file(F1_PATH), F1_CONTENT) << file;
+    }
+}
+
+TEST_F(fat_image, bad_root_cluster_is_refused)
+{
+    load_image(TEST_FATPART_FILE);
+
+    const u32 end = fat_get_cluster_count(hdr()) + 2;
+    const u32 in_use = fat_calculate_used_bytes(hdr());
+    const u32 first_out_of_image =
+        2 + (in_use - fat_get_first_data_sector(hdr()) * 512) / 512;
+
+    for (u32 clu : { 0u, 1u, first_out_of_image, end, 0x0ffffff7u, ~0u }) {
+        hdr32()->BPB_RootClus = clu;
+        EXPECT_FALSE(mount()) << "root cluster " << clu;
+    }
+}
+
+TEST_F(fat_image, damaged_chain_of_a_directory)
+{
+    vector<string> names, all_names;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+        ASSERT_TRUE(mount());
+        ASSERT_EQ(list_dir(MANYFILES_PATH, all_names), 0);
+        ASSERT_EQ(all_names.size(), 22u); /* with "." and ".." */
+
+        const string last = string(MANYFILES_PATH "/") + all_names.back();
+        const u32 clu = fat_get_first_cluster(find(MANYFILES_PATH));
+
+        vector<u32> bad_next = bad_next_clusters();
+        bad_next.push_back(clu); /* a loop */
+
+        for (u32 next : bad_next) {
+
+            SCOPED_TRACE(string(file) + ": next cluster " + to_string(next));
+            struct k_stat64 st;
+            int err = 0;
+
+            set_fat(clu, next);
+
+            /* The first cluster is there, and the first call gives it */
+            EXPECT_EQ(list_dir(MANYFILES_PATH, names), -EIO);
+            EXPECT_GE(names.size(), 2u);
+            EXPECT_EQ(names[0], ".");
+
+            /* The VFS gets no errors from the lookup of a name */
+            EXPECT_EQ(vfs_stat64(last.c_str(), &st, true), -ENOENT);
+            EXPECT_EQ(vfs_stat64(MANYFILES_PATH "/..", &st, true), 0);
+
+            EXPECT_TRUE(find(last.c_str(), &err) == nullptr);
+            EXPECT_EQ(err, -EIO);
+        }
+    }
+}
+
+TEST_F(fat_image, bad_first_cluster_of_a_directory)
+{
+    vector<string> names;
+
+    if (!user_mem_available())
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+        ASSERT_TRUE(mount());
+
+        for (u32 clu : { 1u, end_cluster() - 1, end_cluster(), 0x0ffffff7u }) {
+
+            SCOPED_TRACE(string(file) + ": cluster " + to_string(clu));
+            struct k_stat64 st;
+            int err = 0;
+
+            fat_set_first_cluster(find("/testdir/dir1"), clu);
+            EXPECT_EQ(list_dir("/testdir/dir1", names), -EIO);
+            EXPECT_EQ(names.size(), 0u);
+            EXPECT_EQ(vfs_stat64(F1_PATH, &st, true), -ENOENT);
+            EXPECT_TRUE(find(F1_PATH, &err) == nullptr);
+            EXPECT_EQ(err, -EIO);
+        }
+    }
+}
+
+/* fat_read_whole_file() is the read of the bootloaders */
+TEST_F(fat_image, read_whole_file_with_a_damaged_chain)
+{
+    vector<char> buf(MB);
+
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+
+        struct fat_entry *e = find("/bigfile");
+        const u32 clu = fat_get_first_cluster(e);
+        const u32 next = get_fat(clu);
+        const size_t clu_size = fat_get_cluster_size(hdr());
+
+        ASSERT_EQ(fat_read_whole_file(vol(), e, buf.data(), MB), (size_t)MB);
+
+        for (u32 bad : bad_next_clusters()) {
+            set_fat(clu, bad);
+            EXPECT_EQ(fat_read_whole_file(vol(), e, buf.data(), MB), clu_size)
+                << file << ": next cluster " << bad;
+        }
+
+        set_fat(clu, next);
+        fat_set_first_cluster(e, 0);
+        EXPECT_EQ(fat_read_whole_file(vol(), e, buf.data(), MB), 0u);
+    }
+}
+
+/* A loop ends when it has more clusters than the volume */
+TEST_F(fat_image, read_whole_file_with_a_loop)
+{
+    for (const char *file : { TEST_FATPART16_FILE, TEST_FATPART_FILE }) {
+
+        load_image(file);
+
+        struct fat_entry *e = find("/bigfile");
+        const u32 clu = fat_get_first_cluster(e);
+        const size_t in_memory =
+            (vol()->end_cluster - 2) * fat_get_cluster_size(hdr());
+
+        vector<char> buf(8 * MB);
+        e->DIR_FileSize = buf.size();
+        set_fat(clu, clu);
+
+        ASSERT_LT(in_memory, buf.size());
+        EXPECT_EQ(fat_read_whole_file(vol(), e, buf.data(), buf.size()),
+                  in_memory) << file;
     }
 }

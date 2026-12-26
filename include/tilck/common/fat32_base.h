@@ -236,9 +236,51 @@ fat_get_dir_entries_per_cluster(struct fat_hdr *h)
     return ((u32)h->BPB_BytsPerSec*h->BPB_SecPerClus)/sizeof(struct fat_entry);
 }
 
+/*
+ * A FAT volume in memory, checked by fat_open_volume().
+ *
+ * Its clusters are numbered from 2 to `end_cluster` excluded. An image can be
+ * shorter than its volume, because the free clusters at the end might have been
+ * left out: the clusters that are not in memory are not in that range.
+ */
+struct fat_volume {
+
+    struct fat_hdr *hdr;
+    enum fat_type type;
+    u32 end_cluster;
+};
+
+/* The FAT has no such number for a free cluster (0) nor for a bad one */
+static inline bool
+fat_is_valid_cluster(const struct fat_volume *v, u32 clu)
+{
+    return IN_RANGE(clu, 2, v->end_cluster);
+}
+
+/*
+ * A position in a chain of clusters, the ones of a file or of a directory. The
+ * image is not trusted: a cluster gets here only if it is one of the volume, so
+ * its data can be always read.
+ */
+struct fat_chain {
+
+    u32 clu;       /* the cluster at this position */
+    u32 idx;       /* how many clusters there are before it, in the chain */
+};
+
+bool
+fat_chain_begin(const struct fat_volume *v, struct fat_chain *c, u32 first_clu);
+
+int
+fat_chain_next(const struct fat_volume *v, struct fat_chain *c);
+
 // PUBLIC interface ------------------------------------------------------------
 
 const char *fat_check_header(struct fat_hdr *hdr, size_t size);
+
+const char *
+fat_open_volume(struct fat_volume *v, struct fat_hdr *hdr, size_t size);
+
 bool fat32_is_valid_filename_character(char c);
 
 struct fat_walk_long_name_ctx {
@@ -258,8 +300,7 @@ typedef int (*fat_dentry_cb)(struct fat_hdr *,
 struct fat_walk_static_params {
 
     struct fat_walk_long_name_ctx *ctx;
-    struct fat_hdr *h;
-    enum fat_type ft;
+    const struct fat_volume *vol;
     fat_dentry_cb cb;
     void *arg;
 };
@@ -267,24 +308,25 @@ struct fat_walk_static_params {
 /*
  * Walk the FAT directory having dir entries in the specified cluster.
  * For the root directory, just set cluster = 0.
+ *
+ * Returns 0, also when the callback stops the walk by returning a value != 0,
+ * or -1 if the image is damaged: the clusters of the directory after a point
+ * cannot be reached. The entries before it have been given to the callback.
  */
 int fat_walk(struct fat_walk_static_params *p, u32 cluster);
 
 struct fat_entry *
-fat_search_entry(struct fat_hdr *hdr,
-                 enum fat_type ft,
-                 const char *abspath,
-                 int *err);
+fat_search_entry(const struct fat_volume *v, const char *abspath, int *err);
 
 size_t fat_get_file_size(struct fat_entry *entry);
 u32 fat_get_first_free_cluster_off(struct fat_hdr *hdr);
 u32 fat_calculate_used_bytes(struct fat_hdr *hdr);
-void fat_compact_clusters(struct fat_hdr *hdr);
+void fat_compact_clusters(const struct fat_volume *v);
 bool fat_is_first_data_sector_aligned(struct fat_hdr *hdr, u32 page_size);
 void fat_align_first_data_sector(struct fat_hdr *hdr, u32 page_size);
 
 size_t
-fat_read_whole_file(struct fat_hdr *hdr,
+fat_read_whole_file(const struct fat_volume *v,
                     struct fat_entry *entry,
                     char *dest_buf,
                     size_t dest_buf_size);

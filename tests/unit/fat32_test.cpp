@@ -83,63 +83,68 @@ const char *load_once_file(const char *filepath, size_t *fsize = nullptr)
     return e.first.get();
 }
 
+static void open_test_fatpart(struct fat_volume *vol)
+{
+    size_t size;
+    const char *buf = load_once_file(PROJ_BUILD_DIR "/test_fatpart", &size);
+
+    ASSERT_STREQ(fat_open_volume(vol, (struct fat_hdr *)buf, size), NULL);
+}
+
 TEST(fat32, DISABLED_dumpinfo)
 {
-    const char *buf = load_once_file(PROJ_BUILD_DIR "/test_fatpart");
-    fat_dump_info((void *) buf);
+    struct fat_volume vol;
+    size_t size;
+    const char *buf = load_once_file(PROJ_BUILD_DIR "/test_fatpart", &size);
 
-    struct fat_hdr *hdr = (struct fat_hdr *)buf;
-    struct fat_entry *e =
-        fat_search_entry(hdr, fat_unknown, "/nonesistentfile", NULL);
+    fat_dump_info((void *) buf, size);
 
-    ASSERT_TRUE(e == NULL);
+    open_test_fatpart(&vol);
+    ASSERT_TRUE(fat_search_entry(&vol, "/nonesistentfile", NULL) == NULL);
 }
 
 TEST(fat32, read_content_of_shortname_file)
 {
-    const char *buf = load_once_file(PROJ_BUILD_DIR "/test_fatpart");
     char data[128] = {0};
-    struct fat_hdr *hdr;
+    struct fat_volume vol;
     struct fat_entry *e;
 
-    hdr = (struct fat_hdr *)buf;
-    e = fat_search_entry(hdr, fat_unknown, "/testdir/dir1/f1", NULL);
+    open_test_fatpart(&vol);
+    e = fat_search_entry(&vol, "/testdir/dir1/f1", NULL);
     ASSERT_TRUE(e != NULL);
 
-    fat_read_whole_file(hdr, e, data, sizeof(data));
+    fat_read_whole_file(&vol, e, data, sizeof(data));
 
     ASSERT_STREQ("hello world!\n", data);
 }
 
 TEST(fat32, read_content_of_longname_file)
 {
-    const char *buf = load_once_file(PROJ_BUILD_DIR "/test_fatpart");
     char data[128] = {0};
-    struct fat_hdr *hdr;
+    struct fat_volume vol;
     struct fat_entry *e;
 
-    hdr = (struct fat_hdr *)buf;
+    open_test_fatpart(&vol);
 
-    e = fat_search_entry(hdr,
-                         fat_unknown,
+    e = fat_search_entry(&vol,
                          "/testdir/This_is_a_file_with_a_veeeery_long_name.txt",
                          NULL);
 
     ASSERT_TRUE(e != NULL);
-    fat_read_whole_file(hdr, e, data, sizeof(data));
+    fat_read_whole_file(&vol, e, data, sizeof(data));
 
     ASSERT_STREQ("Content of file with a long name\n", data);
 }
 
 TEST(fat32, read_whole_file)
 {
-    struct fat_hdr *hdr = (struct fat_hdr *)
-        load_once_file(PROJ_BUILD_DIR "/test_fatpart");
+    struct fat_volume vol;
+    open_test_fatpart(&vol);
 
-    struct fat_entry *e = fat_search_entry(hdr, fat_unknown, "/bigfile", NULL);
+    struct fat_entry *e = fat_search_entry(&vol, "/bigfile", NULL);
 
     char *content = (char *)calloc(1, e->DIR_FileSize);
-    fat_read_whole_file(hdr, e, content, e->DIR_FileSize);
+    fat_read_whole_file(&vol, e, content, e->DIR_FileSize);
     uint32_t fat_crc = crc32(0, content, e->DIR_FileSize);
     free(content);
 

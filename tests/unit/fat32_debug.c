@@ -127,23 +127,25 @@ dump_dir_entry(struct fat_hdr *hdr,
     return 0;
 }
 
-void fat_dump_info(void *fatpart_begin)
+void fat_dump_info(void *fatpart_begin, size_t size)
 {
-    enum fat_type ft;
     struct debug_fat_walk_ctx ctx;
-    struct fat_hdr *hdr = fatpart_begin;
+    struct fat_volume vol;
+    const char *err;
+
+    if ((err = fat_open_volume(&vol, fatpart_begin, size))) {
+        printk("Bad volume: %s\n", err);
+        return;
+    }
 
     fat_dump_common_header(fatpart_begin);
 
     printk("\n");
 
-    ft = fat_get_type(hdr);
-    ASSERT(ft != fat12_type);
-
-    if (ft == fat16_type) {
+    if (vol.type == fat16_type) {
         dump_fat16_headers(fatpart_begin);
     } else {
-        dump_fat32_headers(hdr);
+        dump_fat32_headers(fatpart_begin);
     }
     printk("\n");
 
@@ -151,8 +153,7 @@ void fat_dump_info(void *fatpart_begin)
 
         .walk_params = {
             .ctx = &ctx.walk_ctx,
-            .h = hdr,
-            .ft = ft,
+            .vol = &vol,
             .cb = &dump_dir_entry,
             .arg = &ctx,
         },

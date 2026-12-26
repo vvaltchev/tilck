@@ -104,6 +104,8 @@ LoadRamdisk_CompactClusters(struct load_ramdisk_ctx *ctx)
 {
     void *fat_hdr = ctx->fat_hdr;
     UINT32 ff_clu_off;
+    struct fat_volume vol;
+    const char *err;
     EFI_STATUS status = EFI_SUCCESS;
 
     ff_clu_off = fat_get_first_free_cluster_off(fat_hdr);
@@ -112,7 +114,13 @@ LoadRamdisk_CompactClusters(struct load_ramdisk_ctx *ctx)
 
         Print(L"Compacting ramdisk... ");
 
-        fat_compact_clusters(fat_hdr);
+        if ((err = fat_open_volume(&vol, fat_hdr, ctx->tot_used_bytes))) {
+            Print(L"\nBad ramdisk: %a\n", err);
+            status = EFI_VOLUME_CORRUPTED;
+            goto end;
+        }
+
+        fat_compact_clusters(&vol);
         ff_clu_off = fat_get_first_free_cluster_off(fat_hdr);
         ctx->tot_used_bytes = fat_calculate_used_bytes(fat_hdr);
 

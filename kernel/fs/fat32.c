@@ -16,7 +16,7 @@
 
 int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags);
 int fat_munmap(struct user_mapping *um, void *vaddrp, size_t len);
-int fat_ramdisk_prepare_for_mmap(struct fat_fs_device_data *d, size_t rd_size);
+int fat_ramdisk_prepare_for_mmap(struct fat_hdr *hdr, size_t *rd_size_ref);
 
 /*
  * Special fat_walk() wrapper handling the special case where `e` is NOT a dir
@@ -39,6 +39,7 @@ fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
 {
     struct fatfs_handle *h = (struct fatfs_handle *) handle;
     struct fat_fs_device_data *d = h->fs->device_data;
+    const struct fat_volume *const v = &d->vol;
     offt fsize = (offt)h->e->DIR_FileSize;
     offt written_to_buf = 0;
 
@@ -66,7 +67,7 @@ fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
     do {
 
         u32 fatval;
-        char *data = fat_get_pointer_to_cluster_data(d->hdr, h->curr_cluster);
+        char *data = fat_get_pointer_to_cluster_data(v->hdr, h->curr_cluster);
 
         const offt file_rem       = fsize - *pos;
         const offt buf_rem        = (offt)c->left;
@@ -95,15 +96,15 @@ fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
         }
 
         // find the next cluster
-        fatval = fat_read_fat_entry(d->hdr, d->type, 0, h->curr_cluster);
+        fatval = fat_read_fat_entry(v->hdr, v->type, 0, h->curr_cluster);
 
-        if (fat_is_end_of_clusterchain(d->type, fatval)) {
+        if (fat_is_end_of_clusterchain(v->type, fatval)) {
             ASSERT(*pos == fsize);
             break;
         }
 
         // we do not expect BAD CLUSTERS
-        ASSERT(!fat_is_bad_cluster(d->type, fatval));
+        ASSERT(!fat_is_bad_cluster(v->type, fatval));
 
         h->curr_cluster = fatval; // go reading the new cluster in the chain.
 
@@ -127,6 +128,7 @@ fat_seek_forward(fs_handle handle, offt dist)
 {
     struct fatfs_handle *h = (struct fatfs_handle *) handle;
     struct fat_fs_device_data *d = h->fs->device_data;
+    const struct fat_volume *const v = &d->vol;
     offt fsize = (offt)h->e->DIR_FileSize;
     offt moved_distance = 0;
 
@@ -158,15 +160,15 @@ fat_seek_forward(fs_handle handle, offt dist)
             break;
 
         // find the next cluster
-        fatval = fat_read_fat_entry(d->hdr, d->type, 0, h->curr_cluster);
+        fatval = fat_read_fat_entry(v->hdr, v->type, 0, h->curr_cluster);
 
-        if (fat_is_end_of_clusterchain(d->type, fatval)) {
+        if (fat_is_end_of_clusterchain(v->type, fatval)) {
             ASSERT(h->h_fpos == fsize);
             break;
         }
 
         // we do not expect BAD CLUSTERS
-        ASSERT(!fat_is_bad_cluster(d->type, fatval));
+        ASSERT(!fat_is_bad_cluster(v->type, fatval));
 
         h->curr_cluster = fatval; // go reading the new cluster in the chain.
 
@@ -358,6 +360,7 @@ static int fat_getdents(fs_handle h, get_dents_func_cb cb, void *arg)
     int rc;
     struct fatfs_handle *fh = h;
     struct fat_fs_device_data *d = fh->fs->device_data;
+    const offt old_pos = fh->dir_pos;
 
     if (!fh->e->directory && !fh->e->volume_id)
         return -ENOTDIR;
@@ -371,14 +374,21 @@ static int fat_getdents(fs_handle h, get_dents_func_cb cb, void *arg)
 
     walk_params = (struct fat_walk_static_params) {
         .ctx = &walk_ctx,
-        .h = d->hdr,
-        .ft = d->type,
+        .vol = &d->vol,
         .cb = &fat_getdents_cb,
         .arg = &ctx,
     };
 
     rc = fat_fs_walk_generic(d, &walk_params, fh->e);
-    return rc ? rc : ctx.rc;
+
+    /*
+     * If the directory is damaged, give the entries found before the damage: it
+     * is the next call, which finds none, that fails.
+     */
+    if (rc < 0)
+        return fh->dir_pos > old_pos ? 0 : -EIO;
+
+    return ctx.rc;
 }
 
 STATIC void fat_exclusive_lock(struct mnt_fs *fs)
@@ -519,12 +529,15 @@ fat_get_entry(struct mnt_fs *fs,
 
     walk_params = (struct fat_walk_static_params) {
         .ctx = &ctx.walk_ctx,
-        .h = d->hdr,
-        .ft = d->type,
+        .vol = &d->vol,
         .cb = &fat_search_entry_cb,
         .arg = &ctx,
     };
 
+    /*
+     * If the directory is damaged, and the name is not in what can be read of
+     * it, there is no entry: the VFS does not expect errors from here.
+     */
     fat_init_search_ctx(&ctx, name, true);
     fat_fs_walk_generic(d, &walk_params, dir_entry);
 
@@ -596,26 +609,32 @@ static const struct fs_ops static_fsops_fat =
 struct mnt_fs *fat_mount_ramdisk(void *vaddr, size_t rd_size, u32 flags)
 {
     struct fat_fs_device_data *d;
+    struct fat_volume vol;
     struct mnt_fs *fs;
     const char *err;
+    bool mmap_support;
 
     if (flags & VFS_FS_RW)
         panic("fat_mount_ramdisk: r/w mode is NOT currently supported");
 
-    if ((err = fat_check_header(vaddr, rd_size))) {
-        printk("ERROR: cannot mount a FAT ramdisk: %s\n", err);
-        return NULL;
-    }
+    if ((err = fat_check_header(vaddr, rd_size)))
+        goto bad_image;
+
+    /* This might move the clusters: open the volume only after it */
+    mmap_support = !fat_ramdisk_prepare_for_mmap(vaddr, &rd_size);
+
+    if ((err = fat_open_volume(&vol, vaddr, rd_size)))
+        goto bad_image;
 
     d = kzalloc_obj(struct fat_fs_device_data);
 
     if (!d)
         return NULL;
 
-    d->hdr = (struct fat_hdr *) vaddr;
-    d->type = fat_get_type(d->hdr);
-    d->cluster_size = d->hdr->BPB_SecPerClus * d->hdr->BPB_BytsPerSec;
-    d->root_dir_entries = fat_get_rootdir(d->hdr, d->type, &d->root_cluster);
+    d->vol = vol;
+    d->cluster_size = fat_get_cluster_size(vol.hdr);
+    d->root_dir_entries = fat_get_rootdir(vol.hdr, vol.type, &d->root_cluster);
+    d->mmap_support = mmap_support;
 
     fs = create_fs_obj("fat",
                        &static_fsops_fat,
@@ -627,10 +646,11 @@ struct mnt_fs *fat_mount_ramdisk(void *vaddr, size_t rd_size, u32 flags)
         return NULL;
     }
 
-    if (!fat_ramdisk_prepare_for_mmap(d, rd_size))
-        d->mmap_support = true;
-
     return fs;
+
+bad_image:
+    printk("ERROR: cannot mount a FAT ramdisk: %s\n", err);
+    return NULL;
 }
 
 void fat_umount_ramdisk(struct mnt_fs *fs)

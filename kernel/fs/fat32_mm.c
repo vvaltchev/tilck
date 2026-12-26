@@ -13,9 +13,17 @@
 #include <tilck/kernel/fs/vfs_base.h>
 #include <tilck/kernel/fs/fat32.h>
 
-int fat_ramdisk_prepare_for_mmap(struct fat_fs_device_data *d, size_t rd_size)
+/*
+ * Makes the image of a volume, whose header has been checked, suitable for the
+ * way fat_mmap() works, if that's possible. Returns 0 in case of success.
+ *
+ * This might move forward the clusters, up to the page after the image: in that
+ * case, the size of the image is updated to include that page.
+ */
+int fat_ramdisk_prepare_for_mmap(struct fat_hdr *hdr, size_t *rd_size_ref)
 {
-    struct fat_hdr *hdr = d->hdr;
+    const u32 cluster_size = fat_get_cluster_size(hdr);
+    size_t rd_size = *rd_size_ref;
 
     if (system_mmap_check_for_extra_ramdisk_region(hdr)) {
 
@@ -29,7 +37,7 @@ int fat_ramdisk_prepare_for_mmap(struct fat_fs_device_data *d, size_t rd_size)
         rd_size += PAGE_SIZE;
     }
 
-    if (d->cluster_size < PAGE_SIZE || !IS_PAGE_ALIGNED(d->cluster_size)) {
+    if (cluster_size < PAGE_SIZE || !IS_PAGE_ALIGNED(cluster_size)) {
         /* We cannot support our implementation of mmap in this case */
         return -1;
     }
@@ -77,9 +85,9 @@ int fat_ramdisk_prepare_for_mmap(struct fat_fs_device_data *d, size_t rd_size)
     pdir_t *const pdir = get_kernel_pdir();
     char *const va_begin = (char *)hdr;
     char *const va_end = va_begin + rd_size;
-    VERIFY(rd_size >= used);
 
-    if (rd_size - used < PAGE_SIZE) {
+    /* A damaged FAT might have clusters in use after the end of the image */
+    if (rd_size < used || rd_size - used < PAGE_SIZE) {
         printk("WARNING: [fat ramdisk] cannot align first data sector\n");
         return -1;
     }
@@ -88,6 +96,7 @@ int fat_ramdisk_prepare_for_mmap(struct fat_fs_device_data *d, size_t rd_size)
         set_page_rw(pdir, va, true);
 
     fat_align_first_data_sector(hdr, PAGE_SIZE);
+    *rd_size_ref = rd_size;
 
     for (char *va = va_begin; va < va_end; va += PAGE_SIZE)
         set_page_rw(pdir, va, false);
@@ -137,7 +146,7 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
         if (clu_end_off > off_begin) {
 
             // The cluster ends *after* the beginning of our region
-            data = fat_get_pointer_to_cluster_data(d->hdr, clu);
+            data = fat_get_pointer_to_cluster_data(d->vol.hdr, clu);
 
             if (off < off_begin) {
 
@@ -184,12 +193,12 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
         }
 
         // Get the next cluster# from the File Allocation Table
-        clu = fat_read_fat_entry(d->hdr, d->type, 0, clu);
+        clu = fat_read_fat_entry(d->vol.hdr, d->vol.type, 0, clu);
 
         // We do not expect BAD CLUSTERS
-        ASSERT(!fat_is_bad_cluster(d->type, clu));
+        ASSERT(!fat_is_bad_cluster(d->vol.type, clu));
 
-    } while (!fat_is_end_of_clusterchain(d->type, clu));
+    } while (!fat_is_end_of_clusterchain(d->vol.type, clu));
 
     return 0;
 }

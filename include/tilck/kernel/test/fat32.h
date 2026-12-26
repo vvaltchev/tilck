@@ -2,4 +2,4 @@
 
 #pragma once
 
-void fat_dump_info(void *fatpart_begin);
+void fat_dump_info(void *fatpart_begin, size_t size);
