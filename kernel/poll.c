@@ -274,8 +274,8 @@ int sys_poll(struct pollfd *user_fds, nfds_t nfds, int timeout)
     struct task *curr = get_curr_task();
     struct pollfd *fds = curr->args_copybuf;
 
-    if (sizeof(struct pollfd) * nfds > ARGS_COPYBUF_SIZE)
-        return -EINVAL;
+    if (nfds > ARGS_COPYBUF_SIZE / sizeof(struct pollfd))
+        return -EINVAL; /* too many: from now on, their size cannot wrap */
 
     if (copy_from_user(fds, user_fds, sizeof(struct pollfd) * nfds))
         return -EFAULT;

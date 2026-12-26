@@ -831,3 +831,29 @@ int cmd_ppoll1(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
+
+/*
+ * poll() of so many files that the size of their array wraps, on a 32-bit
+ * machine, to the size of one or of none: they are too many. The arguments are
+ * the ones of ppoll(), that every machine has.
+ */
+int cmd_ppoll2(int argc, char **argv)
+{
+    static const unsigned counts[] = { 1u << 29, (1u << 29) + 1, -1u };
+    static const s64 no_wait[2] = { 0, 0 };
+    struct pollfd fds[1] = {{ .fd = -1 }};
+    int rc, failures = 0;
+
+    for (int i = 0; i < ARRAY_SIZE(counts); i++) {
+
+        errno = 0;
+        rc = raw_ppoll(fds, counts[i], no_wait);
+        printf("%#x files: %d, errno: %d, expected: %d\n",
+               counts[i], rc, errno, EINVAL);
+
+        failures += rc != -1 || errno != EINVAL;
+    }
+
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}
