@@ -7,12 +7,12 @@ owner's request, after a round on defects left several of its edges open
 **Status:** the five parts are done, BusyBox is rebuilt with job control in
 `ash` (locally: the config file is not committed), and job control typed in
 the shell is tested end to end: see "End to end". One defect that those
-tests found is open (`read x`). Left: that, and the rows of the review. Linux was measured for all the parts: the tables are in
+tests found is open (`read x`). Left: that, and the rows of the review.
+Linux was measured for all the parts: the tables are in
 `job-control-linux-reference.md`. The measurements changed the plan in
-several places, and found that part 2 had to begin with how the kernel
-knows that a signal handler is running. "What was done" has
-the commits, and "Found on the way" the defects that are not part of job
-control.
+several places, and found that part 2 had to begin with how the kernel knows
+that a signal handler is running. "What was done" has the commits, and
+"Found on the way" the defects that are not part of job control.
 
 ## The goal
 
