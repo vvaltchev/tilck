@@ -40,6 +40,13 @@ ulong get_usable_mem(struct mem_info *mi, ulong min_paddr, ulong size);
 /* Get usable memory at the highest address possible */
 ulong get_high_usable_mem(struct mem_info *mi, ulong size);
 
+/* Is there any byte that is in both the areas? They can end at 4 GB */
+static inline bool
+mem_areas_overlap(ulong paddr1, ulong size1, ulong paddr2, ulong size2)
+{
+    return paddr1 < (u64)paddr2 + size2 && paddr2 < (u64)paddr1 + size1;
+}
+
 static inline u32 bios_to_multiboot_mem_region(u32 bios_mem_type)
 {
     STATIC_ASSERT(MEM_USABLE == MULTIBOOT_MEMORY_AVAILABLE);

@@ -103,10 +103,7 @@ overlap_with_kernel_file(ulong pa, ulong sz)
     if (!kernel_file_pa)
         return false; /* The kernel hasn't been loaded yet */
 
-    const ulong kbegin = kernel_file_pa;
-    const ulong kend = kernel_file_pa + kernel_file_sz;
-
-    return IN_RANGE(pa, kbegin, kend) || IN_RANGE(pa + sz, kbegin, kend);
+    return mem_areas_overlap(pa, sz, kernel_file_pa, kernel_file_sz);
 }
 
 bool

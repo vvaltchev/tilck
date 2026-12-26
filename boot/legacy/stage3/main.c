@@ -58,7 +58,7 @@ load_kernel_file(const char *filepath)
 
     free_space = get_high_usable_mem(&g_meminfo, e->DIR_FileSize);
 
-    if (IN_RANGE(free_space, bp_paddr, bp_size))
+    if (mem_areas_overlap(free_space, e->DIR_FileSize, bp_paddr, bp_size))
         free_space = 0; /* The kernel would overlap with the bootpart */
 
     if (!free_space) {
