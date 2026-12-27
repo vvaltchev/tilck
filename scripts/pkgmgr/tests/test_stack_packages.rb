@@ -108,12 +108,20 @@ class TestPortablePackageDefs < Minitest::Test
   # there, each answered with a no. With libgd in the host and no answer,
   # six stacks once got a program that ran against the system's.
   def test_glibc_takes_no_library_of_the_host
-    configure = pkg("host_glibc").build_steps.flat_map { |s|
-      s.is_a?(Recipe::Within) ? s.steps : [s]
-    }.find { |s| s.is_a?(Recipe::Run) && s.argv.include?("../configure") }
+    argv = Recipe.all_argv(bound(pkg("host_glibc")).build_steps)
     for no in ["--disable-nscd", "--without-selinux", "--without-gd"] do
-      assert_includes configure.argv, no
+      assert_includes argv, no
     end
+  end
+
+  # The one package of a stack that the system's compiler builds: it is
+  # told for which CPUs, and does not use the default of the distro.
+  def test_glibc_is_built_for_any_cpu
+    argv = Recipe.all_argv(bound(pkg("host_glibc")).build_steps)
+    said = argv.grep(/\AC(C|XX)=/)
+    assert_equal [scope.host.abi.for_any_cpu("gcc"),
+                  scope.host.abi.for_any_cpu("g++")],
+                 said.map { |a| a.split("=", 2).last }
   end
 
   def test_glibc_minimum_kernel_is_declared

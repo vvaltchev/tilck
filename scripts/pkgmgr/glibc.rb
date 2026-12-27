@@ -124,6 +124,15 @@ class HostGlibcPackage < Package
         # Nor is memusagestat, which draws the graphs of `memusage`:
         # configure builds it when the HOST has libgd, against that one.
         "--without-gd",
+
+        # For every CPU of the architecture, as all of a stack. This is
+        # the one package of it that the system's compiler builds, and
+        # configure looks at what that one makes code for when nobody
+        # says: with the gcc of a distro for later CPUs only, it makes a
+        # C library that does not start on any other. In CC, which is
+        # where glibc wants what chooses a processor (its INSTALL).
+        "CC=#{scope.host.abi.for_any_cpu("gcc")}",
+        "CXX=#{scope.host.abi.for_any_cpu("g++")}",
       ]),
       Run(log: "build.log", argv: ["make", "-j$PAR"]),
       Run(log: "install.log",
