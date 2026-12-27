@@ -8,6 +8,30 @@
 # true of each of them, and was not when every caller had its own
 # Kernel#system.
 #
+# WHAT WE STARTED ENDS BEFORE WE DO. A signal to the package manager
+# alone -- a kill, a closed terminal -- once left its make running, with
+# nobody waiting for it, while the build was undone around it and the
+# next one began. Here the program is asked to end, killed if it does
+# not, and only when nothing of it is left does the signal do what it
+# would have done.
+#
+# No signal raises anything while a program runs: the handlers take a
+# note, and one loop reads it. An exception from a handler can land
+# anywhere, between the end of a program and our knowing of it too, and
+# then we would signal a number that is somebody else's by now.
+#
+# A PROGRAM HAS THE TERMINAL, OR A PROCESS GROUP OF ITS OWN. One that
+# writes to a log is in a group of its own, so that all that it started
+# can be told at once: a shell that is told alone leaves its make
+# behind. One that writes where we do is for the user -- the menu of -C,
+# a git that asks for a passphrase -- and stays in our group, the one in
+# the foreground: a program in another is stopped when it reads the
+# terminal.
+#
+# THE LINE is how we know that nothing of it is left: a pipe that all of
+# its processes inherit, and nobody writes to. Its end is the end of the
+# last of them, on every system and without asking for a single pid.
+#
 # test_lint_ambient.rb (R7) names the few that are started elsewhere,
 # each with the reason why it is no program of a build, or one that only
 # answers a question.
@@ -16,6 +40,17 @@ require 'tmpdir'
 
 class Program
 
+  # The signals that end us.
+  ENDS = %w[INT TERM HUP QUIT].freeze
+
+  # How long a program has to end when it is asked to, in seconds.
+  GRACE = 5
+
+  # The descriptor at which a program finds the line. Not the first free
+  # one: a script of autoconf takes 5 and 6 for itself, and what it had
+  # there is closed.
+  LINE = 99
+
   # The program `argv`, waited for: true when it ended with 0, false
   # when it did not, nil when it could not be started.
   #
@@ -23,7 +58,7 @@ class Program
   # `out` is the open file that gets all of what it prints, and without
   # one the program has our own output; `input` is what it reads.
   def self.run(argv, env: {}, out: nil, input: nil)
-    return new(argv, env, nil, out, out, input).run.success?
+    return new(argv, env, nil, out, out, input).run&.success?
   rescue SystemCallError
     return nil
   end
@@ -35,7 +70,7 @@ class Program
       out, err, given = %w[out err in].map { |n| File.join(tmp, n) }
       File.write(given, input)
       st = new(argv, env, dir, out, err, given).run
-      return [st.exitstatus, File.read(out), File.read(err)]
+      return [st&.exitstatus, File.read(out), File.read(err)]
     end
   end
 
@@ -44,12 +79,116 @@ class Program
   # [program, name], never a string alone: that one goes through a shell
   # the moment there is a space in it.
   def initialize(argv, env, dir, out, err, input)
+    @name = File.basename(argv[0])
     @command = [env, [argv[0], argv[0]], *argv.drop(1)]
     @options = { chdir: dir, out: out, err: err, in: input }.compact
+    @options[:pgroup] = true if out
+    @noted = []
+    @before = {}
   end
 
   def run
-    Process.wait(Process.spawn(*@command, @options))
-    return $?
+    begin
+      ENDS.each { |s| @before[s] = Signal.trap(s) { @noted << s } }
+      start
+      until ended? do
+        break if (sig = next_note)
+        look_again_soon
+      end
+      stop if sig
+    ensure
+      @before.each { |s, h| Signal.trap(s, h) }
+      @line&.close
+    end
+
+    # One that came while the program ended by itself is still there.
+    sig ||= next_note
+    hand_over(sig) if sig
+    return @status                  # nil if it is still there, killed
+  end
+
+  private
+
+  # Whether there is a group to signal is what the spawn was told.
+  def start
+    @line, theirs = IO.pipe
+    @pid = Process.spawn(*@command, @options.merge(LINE => theirs))
+    @own_group = @options.key?(:pgroup)
+  ensure
+    theirs&.close
+  end
+
+  #
+  # THE ONE PLACE THAT SENDS A SIGNAL. Which process it goes to is not for
+  # the caller to say: it is the program that the spawn above gave us, or
+  # its group, until we have waited for it. Until then no other process
+  # can have its number. A 0, a 1 or anything below would be our own group,
+  # or everybody.
+  #
+  def signal(sig)
+    if !@pid.is_a?(Integer) || @pid <= 1
+      raise "INTERNAL ERROR (a bug in the package manager): no program " \
+            "to signal: #{@pid.inspect}"
+    end
+    Process.kill(@own_group ? "-#{sig}" : sig, @pid)
+  rescue Errno::ESRCH, Errno::EPERM
+    nil                             # nobody is left there to get it
+  end
+
+  # Has the program itself ended? The one place that waits for it, and
+  # its number is forgotten there.
+  def ended?
+    return true if @pid.nil?
+    return false if Process.wait(@pid, Process::WNOHANG).nil?
+    @status = $?
+    @pid = nil
+    return true
+  end
+
+  # Until the last of its processes ends, or a tenth of a second: what we
+  # wait for can also be a note, or a program that leaves a daemon behind.
+  def look_again_soon
+    return sleep(0.01) if @line.closed?
+    @line.close if IO.select([@line], nil, nil, 0.1)
+  end
+
+  # The next signal that was noted, if any, less those that were ignored
+  # before us, as whoever runs us with nohup wants.
+  def next_note
+    while (s = @noted.shift) do
+      return s if @before[s] != "IGNORE"
+    end
+    return nil
+  end
+
+  def stop
+    $stderr.puts "\n*** Stopping #{@name} ***"
+    signal("TERM")
+    return if gone_in?(GRACE)
+    $stderr.puts "*** #{@name} does not end: killed ***"
+    signal("KILL")
+    gone_in?(1)
+  end
+
+  # Is all of it gone, by then? Another signal is a user who does not want
+  # to wait. The program is waited for after the line has ended and not
+  # before: as long as something is left, its number is still ours.
+  def gone_in?(secs)
+    deadline = now + secs
+    until @line.closed? && ended? do
+      return false if next_note
+      return false if (deadline - now).negative?
+      look_again_soon
+    end
+    return true
+  end
+
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+  # What the signal would have done, had no program been there.
+  def hand_over(sig)
+    handler = @before[sig]
+    return handler.call(Signal.list[sig]) if handler.respond_to?(:call)
+    raise sig == "INT" ? Interrupt.new("") : SignalException.new("SIG#{sig}")
   end
 end

@@ -1154,9 +1154,25 @@ that was not accepted yet has no `.build_inputs` and reads as one to rebuild.
 install fails, there is none.
 
 On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` during the build step, the package
-manager prints a message and exits with 1, putting back what the build had set
-aside. The staging directory stays as it is, as after a build that failed, for
-its logs, until the next build of the same package and version removes it.
+manager ends what the build had started, prints a message and exits with 1,
+putting back what the build had set aside. The staging directory stays as it is,
+as after a build that failed, for its logs, until the next build of the same
+package and version removes it.
+
+**What a build started ends before the package manager does**, whoever got the
+signal: a Ctrl-C in a terminal, a `kill` of the package manager alone, a terminal
+that is closed. The `make`, and all that is under it, is asked to end, and killed
+if it has not after five seconds; a second Ctrl-C does not wait for that. Only
+when nothing of it is left is the old install put back and the lock of the build
+free, so nothing writes any more where the next build begins. It is so for all
+that runs during a build, from the clone of a source to the last check
+(`scripts/pkgmgr/program.rb`).
+
+A program that writes to a log is in a process group of its own, which is how all
+of it can be told at once: a Ctrl-C reaches the package manager alone, and that
+one passes it on. A program that has the terminal, as the menu of `-C` or a `git`
+that asks for a passphrase, stays in the group in the foreground, since any other
+is stopped when it reads the terminal.
 
 ## Pinned sources
 

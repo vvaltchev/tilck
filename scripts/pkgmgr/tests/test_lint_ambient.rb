@@ -174,8 +174,11 @@ class TestLintAmbient < Minitest::Test
   # runs, or one that is asked a question and is gone at once: it writes
   # nothing, so that nothing is lost if it outlives us.
   R7_ALLOW = {
-    "program.rb#run" =>
-      [["Process.spawn(*@command, @options)"], "the place"],
+    "program.rb#start" =>
+      [["Process.spawn(*@command, "], "the place"],
+    "program.rb#signal" =>
+      [["Process.kill(@own_group ? \"-\#{sig}\" : sig, @pid)"],
+       "the place: to what the spawn above gave, and to nothing else"],
 
     # when no build runs
     "early_logic.rb#get_host_distro" =>
@@ -349,6 +352,16 @@ class TestLintAmbient < Minitest::Test
     assert_equal [["cargo_build.rb", "SystemDeps.env"],
                   ["main.rb", "SystemDeps.check_plan"],
                   ["package.rb", "SystemDeps.env"]], asked
+  end
+
+  # A test that sends a signal does it through Program, which cannot be told
+  # a pid: these run on the machine of whoever runs the suite.
+  def test_the_tests_of_program_send_no_signal_by_themselves
+    for f in %w[test_program.rb program/worker.rb] do
+      sent = AmbientLint.scan_file(PKGMGR / "tests" / f)
+                        .select { |v| v.rule == :R7 && v.text =~ /\bkill\b/ }
+      assert_empty sent, report(sent)
+    end
   end
 
   # What the loader is told not to do, it is told in the same method.
