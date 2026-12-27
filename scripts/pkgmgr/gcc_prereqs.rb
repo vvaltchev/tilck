@@ -159,6 +159,22 @@ class HostGmpPackage < GccPrereqPackage
   def configure_flags(ver) = [
     "--build=#{scope.host.arch.gcc_tc}-pc-linux-gnu",
   ]
+
+  # What gmp's configure adds for the C files of a plain x86_64: -mtune=k8
+  # and -march=k8, the first CPU there was of it. That one has 3DNow!, which
+  # no Intel ever had and no AMD of today has, and the compiler may use it.
+  # It comes after the compiler's command and so has the last word, and a
+  # CFLAGS of ours, in place of it, would replace the -O2 and the rest too.
+  CFLAGS_OF_A_K8 = Regexp.new('(?<=athlon64 \| k8 \| x86_64\)\n)' \
+                              '\tgcc_cflags_cpu=.*\n\tgcc_cflags_arch=.*\n')
+
+  # So it adds nothing, and they are compiled for the CPU that every other
+  # build of the system's compiler is (SystemCompiler). The assembly for a
+  # plain x86_64 stays the choice of the name above.
+  def build_steps(ver = default_ver) = [
+    Substitute(path: "configure", subs: [[CFLAGS_OF_A_K8, ""]]),
+    *super,
+  ]
 end
 
 class HostMpfrPackage < GccPrereqPackage

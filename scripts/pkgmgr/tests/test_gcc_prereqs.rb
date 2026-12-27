@@ -130,6 +130,19 @@ class TestGccPrereqsAreCompiledAsGnu17 < Minitest::Test
     reset_pkgmgr!
   end
 
+  # What is said of an x86_64 in gmp's configure, 6.1.0 to 6.3.0, and of the
+  # CPU after it.
+  GMP_CONFIGURE = <<~SH
+          athlon64 | k8 | x86_64)
+    \tgcc_cflags_cpu="-mtune=k8 -mcpu=athlon"
+    \tgcc_cflags_arch="-march=k8 -march=athlon"
+    \tpath_64="x86_64/k8 x86_64"
+    \t;;
+          k10)
+    \tgcc_cflags_cpu="-mtune=amdfam10 -mtune=k8"
+    \tgcc_cflags_arch="-march=amdfam10 -march=k8"
+  SH
+
   # Drive the real recipe up to its configure line, and stop there.
   def configure_argv_of(pkg)
     seen = []
@@ -145,7 +158,9 @@ class TestGccPrereqsAreCompiledAsGnu17 < Minitest::Test
       Dir.mktmpdir do |d|
         staging = Pathname.new(d) / pkg.pkg_dirname / "6.1.0"
         FileUtils.mkdir_p(staging)
+        File.write(staging / "configure", GMP_CONFIGURE)
         FileUtils.cd(staging) { bound(pkg).install_impl_internal(staging) }
+        @configure = File.read(staging / "configure")
       end
     end
 
@@ -164,6 +179,13 @@ class TestGccPrereqsAreCompiledAsGnu17 < Minitest::Test
                             .join(" ").prepend("CXX=")
     assert_empty argv.grep(/\ACFLAGS=/),
                  "a CFLAGS would replace gmp's own ABI-tuned flags"
+  end
+
+  # The -march that gmp has for a plain x86_64 is that of a CPU with 3DNow!,
+  # and would come after ours: it goes, and nothing else does.
+  def test_gmp_adds_no_cpu_to_the_one_its_compiler_is_told
+    configure_argv_of(HostGmpPackage.new)
+    assert_equal GMP_CONFIGURE.lines.values_at(0, 3..7).join, @configure
   end
 
   # Not said, gmp names the CPU of the machine that builds it, and takes
