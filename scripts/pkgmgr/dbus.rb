@@ -70,6 +70,16 @@ class HostDbusPackage < Package
       "-Dselinux=disabled",
       "-Dapparmor=disabled",
       "-Dmodular_tests=disabled",
+
+      # The code by which a client that finds no bus starts one, tied to
+      # the X11 display. When nobody says, dbus looks for libX11, which
+      # is not among its dependencies here, so it had this code or not by
+      # whether libx11 was in the sysroot already: not in a stack built
+      # from nothing, where dbus came first, and yes in a dbus that is
+      # built again later. No, as in a stack built from nothing: what
+      # uses this library takes the bus of the user's session, or does
+      # without one.
+      "-Dx11_autolaunch=disabled",
   ]
 
   def build_steps(ver = default_ver) = meson_stack_steps(build_flags(ver))
