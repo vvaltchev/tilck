@@ -166,3 +166,23 @@ class TestOurZstd < Minitest::Test
     end
   end
 end
+
+#
+# A package of a stack runs on any host of its architecture. The audit
+# holds its libraries to that, and does not see the CPU that its code is
+# for: a configure that asks the machine which one it has is told not to.
+#
+class TestAStackPackageIsForAnyCpu < Minitest::Test
+
+  include TestHelper
+
+  # Its configure passes the CPU's answer on as a -march, and with
+  # --enable-portable-binary as a -mtune.
+  def test_libffi_is_told_not_to_ask_for_the_cpu
+    with_real_registry do
+      argv = Recipe.all_argv(pkgmgr.get("host_libffi").at(scope).build_steps)
+      assert_includes argv, "--with-gcc-arch=no"
+      assert_empty argv.grep(/portable-binary/)
+    end
+  end
+end

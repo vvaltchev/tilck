@@ -60,6 +60,14 @@ class HostLibffiPackage < Package
       # makeinfo for one: not worth texinfo on the host for a page
       # nobody reads here.
       "--disable-docs",
+
+      # For any CPU of the architecture, as all of a stack: what our
+      # compiler does when nobody says a -march. Not told, configure asks
+      # the CPU of the machine that builds and takes the -march for that
+      # one, haswell or amdfam10 or, where it does not know the CPU,
+      # core2. No --enable-portable-binary in its place: it asks too, and
+      # makes a -mtune of the answer.
+      "--with-gcc-arch=no",
   ]
 
   # autogen runs OUTSIDE the stack's toolchain, as it did: it builds a
