@@ -1606,6 +1606,146 @@ class TestMainRebuildKeepsTheOldTreeOnARaise < Minitest::Test
   end
 end
 
+# What fails is said and ends the run, whatever the command line was. It was
+# so for --rebuild alone: the others ended in a traceback, after -f had
+# removed what was there.
+class TestMainSaysWhatFails < Minitest::Test
+
+  include TestHelper
+
+  WHY = "a run that fails is outside the model, which has none"
+
+  # A build that raises `how`, if anything.
+  class Stops < TestHelper::FakePackage
+    attr_accessor :how
+    def install_impl_internal(install_dir)
+      raise how if how
+      super
+    end
+  end
+
+  # What a build can raise, and what is said of it.
+  SAID = {
+    "a_recipe"  => [RuntimeError.new("host_x is not installed"),
+                    "host_x is not installed"],
+    "a_step"    => [Recipe::Error.new("unknown token $x"),
+                    "unknown token \\$x"],
+    "two_providers" => [BuildEnv::ConflictError.new("CC is set twice"),
+                        "CC is set twice"],
+    "the_system" => [Errno::ENOSPC.new, "No space left on device"],
+  }.freeze
+
+  def setup
+    reset_pkgmgr!
+    FakePackage.clear_log!
+  end
+
+  # `stops` installed at 1.0.0, its default, with a changed recipe or with
+  # a newer default when asked.
+  def with_stops(how: nil, changed: false, newer: false, mark: :manual)
+    with_fake_tc do
+      with_stubbed_externals do
+        pkg = Stops.new("stops")
+        pkg.how = how
+        pkgmgr.register(pkg)
+        fake_install(pkg, mark: mark, record: changed ? :changed : :ok)
+        pkg.define_singleton_method(:default_ver) { Ver("2.0.0") } if newer
+        pkgmgr.refresh
+        yield pkg
+      end
+    end
+  end
+
+  # The run fails, says so, and has nothing to say of an end it never got to.
+  def assert_says(patterns, *argv)
+    rc, out = run_cli(*argv, laws: false, because: WHY)
+    assert_equal 1, rc, out
+    patterns.each { |p| assert_match(/ERROR: #{p}$/, out) }
+    refute_match(/are (already )?installed|Removed: /, out)
+    return out
+  end
+
+  SAID.each do |what, (how, said)|
+
+    define_method("test_an_install_stopped_by_#{what}") do
+      with_stops(how: how) do
+        assert_says([said, "Could not install: stops"], "-s", "stops", "-f")
+        assert_says([said, "Could not install: stops"], "-s", "stops")
+      end
+    end
+
+    # ...and the one that was to be replaced is there, the last time too.
+    define_method("test_an_upgrade_and_a_rebuild_stopped_by_#{what}") do
+      with_stops(how: how, newer: true) do |pkg|
+        assert_says([said, "Could not install: stops"], "--upgrade")
+        assert_says([said, "Could not install: stops"])
+        assert_equal ["1.0.0"], pkgmgr.world.of("stops").map { |i| i.ver.to_s }
+      end
+      reset_pkgmgr!
+      with_stops(how: how, changed: true) do
+        assert_says([said, "Could not rebuild: stops"], "--rebuild")
+        assert_equal ["1.0.0"], pkgmgr.world.of("stops").map { |i| i.ver.to_s }
+      end
+    end
+  end
+
+  # What builds nothing can fail too.
+  def test_a_removal_or_a_mark_that_fails
+    no = ->(*, **) { raise Errno::EACCES, "it" }
+    for argv, what, stubbed in [
+      [%w[-u stops], "remove", :take_out],
+      [%w[--clean], "remove", :take_out],
+      [%w[--autoremove], "remove", :take_out],
+      [%w[-s stops], "mark", :mark],
+      [%w[--mark-manual stops], "mark", :mark],
+    ] do
+      reset_pkgmgr!
+      with_stops(mark: :auto) do
+        Executor.stub(stubbed, no) do
+          assert_says(["Permission denied - it", "Could not #{what}: stops"],
+                      *argv)
+        end
+      end
+    end
+  end
+
+  # ...and so can what every run does before its own work, which it then
+  # does not begin.
+  def test_a_toolchain_that_cannot_be_brought_up_to_date
+    no = ->(*) { raise Errno::EROFS }
+    for argv in [%w[-s stops -f], %w[-s stops], [], %w[--mark-auto stops]] do
+      reset_pkgmgr!
+      with_stops do
+        Executor.stub(:write_missing_records, no) do
+          assert_says(["Read-only file system",
+                       "Could not bring the toolchain up to date"], *argv)
+        end
+        assert_empty FakePackage.install_log
+        assert_equal [true], pkgmgr.world.of("stops").map(&:manual)
+      end
+    end
+  end
+
+  def test_a_configuration_that_fails
+    with_stops do |pkg|
+      pkg.define_singleton_method(:configurable?) { true }
+      pkg.define_singleton_method(:config_impl) { raise "no menu" }
+      assert_says(["no menu", "Could not configure: stops"], "-C", "stops")
+      pkg.define_singleton_method(:config_impl) { nil }
+      assert_says(["Could not configure: stops"], "-C", "stops")
+    end
+  end
+
+  # A bug of ours is not a failure, and is not hidden as one.
+  def test_a_bug_keeps_its_traceback
+    with_stops(how: NoMethodError.new("undefined method")) do
+      assert_raises(NoMethodError) {
+        run_cli("-s", "stops", "-f", laws: false, because: WHY)
+      }
+    end
+  end
+end
+
 class TestMainRebuildBuildsAgainstTheSame < Minitest::Test
   include TestHelper
 

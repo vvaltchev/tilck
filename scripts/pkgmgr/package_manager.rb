@@ -1441,7 +1441,7 @@ class PackageManager
                               force: force)
     plan.notes.each { |n| warning n }
     say_removals(plan, dry)
-    Executor.run(self, plan) if !dry
+    raise "The clean did not end well" if !dry && !Executor.run(self, plan)
     return plan.removes.length
   end
 
@@ -1488,7 +1488,7 @@ class PackageManager
 
     plan.notes.each { |n| warning n }
     say_removals(plan, dry)
-    Executor.run(self, plan) if !dry
+    raise "The uninstall did not end well" if !dry && !Executor.run(self, plan)
     return plan.removes.length
   end
 

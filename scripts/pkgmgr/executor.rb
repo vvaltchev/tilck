@@ -19,39 +19,38 @@
 #
 
 require_relative 'base_env'
+require_relative 'build_env'
 require_relative 'plan'
+require_relative 'recipe'
 require_relative 'stack_manifest'
+require_relative 'sysroot'
 # InstallRecord is package.rb's, loaded by the time anything here
 # runs.
 
 module Executor
 
-  # A build that raised rather than returned false: what it said,
-  # and which package it was.
-  class Failed < StandardError
-    attr_reader :name
-    def initialize(name, message)
-      @name = name
-      super(message)
-    end
-  end
+  # What is raised for whoever runs this to read: by a recipe that cannot
+  # find a dependency, two packages that disagree, the system that is out
+  # of space. Anything else is a bug of ours, and ends in its traceback.
+  FAILURES = [RuntimeError, SystemCallError, Recipe::Error,
+              BuildEnv::ConflictError, Sysroot::ConflictError].freeze
 
   module_function
 
-  # Run every action. Returns nil when all went through, else the name
-  # of the package whose build failed.
+  # Run every action, up to the first that fails. Returns whether all went
+  # through; what did not has been said.
   def run(registry, plan)
-    failed = nil
     removed = false
 
     # A tree from before the records catches up BEFORE the actions: a
     # re-mark rewrites an install's record from what it holds, and a
-    # legacy pair holds no name to keep.
-    write_missing_records(registry)
-
-    # ...and so does one where a run was killed.
-    sweep_the_garbage
-    compose_missing_sysroots
+    # legacy pair holds no name to keep. And so does one where a run was
+    # killed.
+    ok = attempt("bring the toolchain up to date") {
+      write_missing_records(registry)
+      sweep_the_garbage
+      compose_missing_sysroots
+    }
 
     for a in plan.actions do
       # The sysroot is a view over what is installed, so a removal
@@ -59,31 +58,56 @@ module Executor
       # since a stale symlink is the failure mode hardest to
       # notice. Recomposed once the removals are done, before
       # anything is built against it.
-      if removed && !a.is_a?(Remove)
-        recompose_all
+      if ok && removed && !a.is_a?(Remove)
+        ok = recompose_after_removals
         removed = false
       end
-      ok = begin
-        case a
-        when Build   then build(registry, a)
-        when Replace then replace(registry, a)
-        when Remove  then removed = true; remove(a)
-        when Mark    then mark(a)
-        else raise "unknown action #{a.inspect}"
-        end
-      rescue RuntimeError => e
-        name = a.is_a?(Build) ? a.name : a.install.pkgname
-        raise Failed.new("#{name}:#{a.respond_to?(:ver) ? a.ver :
-                                      a.install.ver}", e.message)
-      end
-      if !ok
-        failed = a.is_a?(Build) ? a.name : a.install.pkgname
-        break
-      end
+      break if !ok
+
+      removed = true if a.is_a?(Remove)
+      ok = act(registry, a)
     end
-    recompose_all if removed
-    write_missing_manifests(registry)
-    return failed
+
+    # Whatever the end: what is gone is in no sysroot either.
+    ok = recompose_after_removals && ok if removed
+    return attempt("write the manifests of the stacks") {
+      write_missing_manifests(registry)
+    } && ok
+  end
+
+  def act(registry, a)
+    case a
+    when Build
+      attempt("install: #{a.name}") { build(registry, a) }
+    when Replace
+      attempt("rebuild: #{a.install.pkgname}") { replace(registry, a) }
+    when Remove
+      attempt("remove: #{a.install.pkgname}") { remove(a) }
+    when Mark
+      attempt("mark: #{a.install.pkgname}") { mark(a) }
+    else raise ArgumentError, "unknown action #{a.inspect}"
+    end
+  end
+
+  def recompose_after_removals
+    return attempt("compose the sysroots") { recompose_all }
+  end
+
+  #
+  # THE ONE PLACE WHERE A FAILURE IS CAUGHT AND SAID, whatever the command
+  # line was. The block has failed when it raises one of FAILURES, which
+  # says why, or when it answers false, having said why itself. What it had
+  # changed is back by then, if it is to be: that is done on the way here
+  # (undoing). Returns whether it went through.
+  #
+  def attempt(what)
+    begin
+      return true if yield != false
+    rescue *FAILURES => e
+      error e.message
+    end
+    error "Could not #{what}"
+    return false
   end
 
   # What an install is, beside it (InstallRecord): identity as
@@ -591,12 +615,7 @@ module Executor
     stack = pkg.stack_gcc_ver(ver)
 
     if !pkg.sysroot_fragments(stack).empty?
-      begin
-        pkgmgr.compose_stack_sysroot(stack) { |old| undo.keep(old) }
-      rescue Sysroot::ConflictError => e
-        error "#{pkg.name}: #{e.message}"
-        return false
-      end
+      pkgmgr.compose_stack_sysroot(stack) { |old| undo.keep(old) }
       # Now that the sysroot includes this package, let it check
       # whatever it could not check before.
       return false if !pkg.post_sysroot_check(stack)

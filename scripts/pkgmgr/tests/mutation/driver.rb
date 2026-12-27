@@ -52,7 +52,8 @@ module Mutation
                         accept record remove take_out keep put_back drop
                         recompose_all recompose compose_missing_sysroots
                         holding_the_sysroot sweep_the_garbage discard
-                        refuse_outside remove_empty_parents],
+                        refuse_outside remove_empty_parents
+                        run act attempt recompose_after_removals],
     "source_ref.rb" => %w[download],
     "portability.rb" => %w[resolve_libs listed],
     "elfhack.rb" => %w[build_steps],

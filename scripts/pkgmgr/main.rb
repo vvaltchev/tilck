@@ -1339,7 +1339,7 @@ module Main
   end
 
   # One act, the way its mode says it: what to print around the plan,
-  # and whether to hand it to the executor.
+  # and whether to hand it to the executor, which says what fails.
   def run_act(act, req, scope)
     plan = act.plan
     dry = req.dry
@@ -1348,8 +1348,9 @@ module Main
     when :configure
       return 0 if dry
       name, v = act.roots
-      pkg = pkgmgr.get(name)
-      return pkg.at(scope, world: pkgmgr.world).configure(v) ? 0 : 1
+      pkg = pkgmgr.get(name).at(scope, world: pkgmgr.world)
+      ok = Executor.attempt("configure: #{name}") { !!pkg.configure(v) }
+      return ok ? 0 : 1
 
     when :install
       return 0 if plan.nil?          # an arch skipped, and said
@@ -1368,7 +1369,7 @@ module Main
       show_marks(plan, dry)
 
       if plan.builds.empty?
-        Executor.run(pkgmgr, plan) if !dry
+        return 1 if !dry && !Executor.run(pkgmgr, plan)
         info "All requested packages are already installed"
         return 0
       end
@@ -1389,20 +1390,14 @@ module Main
         info "Dry run (-d): nothing installed"
         return 0
       end
-
-      failed = Executor.run(pkgmgr, plan)
-      if failed
-        error "Could not install: #{failed}"
-        return 1
-      end
-      return 0
+      return Executor.run(pkgmgr, plan) ? 0 : 1
 
     when :default
       plan.notes.each { |n| info n }
       show_marks(plan, dry)
 
       if plan.builds.empty?
-        Executor.run(pkgmgr, plan) if !dry
+        return 1 if !dry && !Executor.run(pkgmgr, plan)
         info "All default packages are installed and up to date"
         return 0
       end
@@ -1426,13 +1421,7 @@ module Main
         info "Dry run (-d): nothing installed"
         return 0
       end
-
-      failed = Executor.run(pkgmgr, plan)
-      if failed
-        error "Could not install: #{failed}"
-        return 1
-      end
-      return 0
+      return Executor.run(pkgmgr, plan) ? 0 : 1
 
     when :upgrade
       plan.notes.each { |n| info n }
@@ -1441,12 +1430,7 @@ module Main
         info "Dry run (-d): nothing upgraded"
         return 0
       end
-      failed = Executor.run(pkgmgr, plan)
-      if failed
-        error "Could not install: #{failed}"
-        return 1
-      end
-      return 0
+      return Executor.run(pkgmgr, plan) ? 0 : 1
 
     when :rebuild
       plan.notes.each { |n| info n }
@@ -1455,26 +1439,13 @@ module Main
         info "Dry run (-d): nothing rebuilt"
         return 0
       end
-      begin
-        failed = Executor.run(pkgmgr, plan)
-      rescue Executor::Failed => e
-        # A recipe that raises mid-build -- a dependency it cannot
-        # find -- has said what is wrong; the run ends on that, not on
-        # a traceback, and the old tree is back where it was.
-        error e.message
-        failed = e.name
-      end
-      if failed
-        error "Could not rebuild: #{failed}"
-        return 1
-      end
-      return 0
+      return Executor.run(pkgmgr, plan) ? 0 : 1
 
     when :uninstall, :clean
       return 0 if plan.nil?
       plan.notes.each { |n| warning n }
       pkgmgr.say_removals(plan, dry)
-      Executor.run(pkgmgr, plan) if !dry
+      return 1 if !dry && !Executor.run(pkgmgr, plan)
       if req.mode == :clean
         info "#{dry ? "Would remove" : "Removed"}: " \
              "#{plan.removes.length} installation(s)"
@@ -1491,13 +1462,12 @@ module Main
         i = m.install
         puts "#{p}Mark #{i.pkgname}:#{i.ver} at #{i.coords} as #{how}"
       end
-      Executor.run(pkgmgr, plan) if !dry
-      return 0
+      return dry || Executor.run(pkgmgr, plan) ? 0 : 1
 
     when :autoremove
       plan.notes.each { |n| info n }
       pkgmgr.say_removals(plan, dry)
-      Executor.run(pkgmgr, plan) if !dry
+      return 1 if !dry && !Executor.run(pkgmgr, plan)
       n = plan.removes.length
       info "#{dry ? "Would remove" : "Removed"}: #{n} installation(s)" if n > 0
       return 0

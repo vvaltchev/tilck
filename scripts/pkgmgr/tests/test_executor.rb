@@ -59,7 +59,7 @@ class TestExecutor < Minitest::Test
       before = world_now
       plan = Planner.plan_install(pkgmgr, before, [["a", nil]], scope)
       assert_equal %w[a b host_h n], plan.builds.map(&:name).sort
-      assert_nil run_plan(plan)
+      assert run_plan(plan)
       assert_same_world(plan.apply(pkgmgr, before), tree, "build")
       assert_equal 4, tree.installs.length
     end
@@ -74,7 +74,7 @@ class TestExecutor < Minitest::Test
       plan = Planner.plan_install(pkgmgr, before, [["t", nil]], scope,
                                   force: true)
       assert_equal [Remove, Build], plan.actions.map(&:class)
-      assert_nil run_plan(plan)
+      assert run_plan(plan)
       assert_same_world(plan.apply(pkgmgr, before), tree, "forced build")
     end
   end
@@ -88,7 +88,7 @@ class TestExecutor < Minitest::Test
       before = world_now
       plan = Planner.plan_uninstall(pkgmgr, before, "t", scope)
       assert_equal 1, plan.removes.length
-      assert_nil run_plan(plan)
+      assert run_plan(plan)
       assert_same_world(plan.apply(pkgmgr, before), tree, "removal")
       assert_equal 1, tree.installs.length
     end
@@ -135,7 +135,7 @@ class TestExecutor < Minitest::Test
 
       idle = Planner.plan_uninstall(pkgmgr, World.empty, "t", scope)
       assert_empty idle.actions
-      assert_nil run_plan(idle)
+      assert run_plan(idle)
       assert_empty Dir.children(TC_STAGING)
     end
   end
@@ -156,7 +156,7 @@ class TestExecutor < Minitest::Test
     with_a_removal do |dir, plan, garbage|
       out = capture_output {
         Executor.stub(:remove_tree, stopping_in(garbage, Errno::EPERM)) {
-          assert_nil run_plan(plan)
+          assert run_plan(plan)
         }
       }
       assert_match(/WARNING.*Could not delete all of #{garbage}/, out)
@@ -173,7 +173,7 @@ class TestExecutor < Minitest::Test
         raise Errno::EXDEV if from.to_s == dir.to_s
         really.call(from, to)
       }
-      File.stub(:rename, no) { assert_nil run_plan(plan) }
+      File.stub(:rename, no) { assert run_plan(plan) }
       refute dir.exist?
       refute dir.dirname.exist?, "an empty parent was left"
       assert_empty Dir.children(TC_STAGING)
@@ -245,7 +245,7 @@ class TestExecutor < Minitest::Test
       before = world_now
       plan = Planner.plan_mark(pkgmgr, before, "t", false, scope)
       assert_equal 1, plan.marks.length
-      assert_nil run_plan(plan)
+      assert run_plan(plan)
       assert_same_world(plan.apply(pkgmgr, before), tree, "mark")
       refute tree.installs.first.manual
     end
@@ -260,7 +260,7 @@ class TestExecutor < Minitest::Test
       assert_equal [:changed], before.installs.map(&:record)
       plan = Planner.plan_rebuild(pkgmgr, before, [scope])
       assert_equal [Replace], plan.actions.map(&:class)
-      assert_nil run_plan(plan)
+      assert run_plan(plan)
       assert_same_world(plan.apply(pkgmgr, before), tree, "replace")
       assert_equal [:ok], tree.installs.map(&:record)
     end
@@ -285,7 +285,7 @@ class TestExecutor < Minitest::Test
       plan = Planner.plan_install(pkgmgr, before, [["multi", nil]], scope,
                                   claimed: [])
       assert_equal :auto, plan.builds.first.mark, "unclaimed: auto"
-      assert_nil run_plan(plan)
+      assert run_plan(plan)
       assert_same_world(plan.apply(pkgmgr, before), tree, "multi-arch build")
       assert_equal [false, false], tree.installs.map(&:manual)
       assert_equal [:ok, :ok], tree.installs.map(&:record)
@@ -300,7 +300,7 @@ class TestExecutor < Minitest::Test
       fake_install(t)
       before = world_now
       plan = Plan.new(actions: [], scope: scope, bound: {}, notes: [])
-      assert_nil run_plan(plan)
+      assert run_plan(plan)
       assert_same_world(before, tree, "empty plan")
     end
   end
@@ -475,15 +475,8 @@ class TestARefusedInstall < Minitest::Test
   def assert_changes_nothing(name, plan)
     before = tree
     was = contents
-    failed = nil
-    out = capture_output {
-      failed = begin
-        build(plan)
-      rescue Executor::Failed => e
-        e.name.split(":").first
-      end
-    }
-    assert_equal name, failed, out
+    out = capture_output { refute build(plan) }
+    assert_match(/ERROR: Could not (install|rebuild): #{name}$/, out)
     assert_empty Laws.touched(was, contents), out
     assert_equal before.installs.to_set, tree.installs.to_set
     assert_equal Bridge.keys_of_world(before), Bridge.keys_of_world(tree)
@@ -501,12 +494,12 @@ class TestARefusedInstall < Minitest::Test
     with_fake_tc do
       other = Lib.new("host_other")
       [other, lib].each { |p| pkgmgr.register(p) }
-      capture_output { assert_nil build(installing("host_other")) }
+      capture_output { assert build(installing("host_other")) }
       yield lib
     end
   end
 
-  def install(lib) = capture_output { assert_nil build(installing(lib.name)) }
+  def install(lib) = capture_output { assert build(installing(lib.name)) }
 
   def in_sysroot(lib)
     return pkgmgr.stack_sysroot / "usr" / "lib" / "lib#{lib.name}.so"
@@ -543,7 +536,7 @@ class TestARefusedInstall < Minitest::Test
       lib.now[:text] = "second"
       plan = rebuilding
       want = plan.apply(pkgmgr, World.of(tree.installs))
-      out = capture_output { assert_nil build(plan) }
+      out = capture_output { assert build(plan) }
       assert_equal Bridge.keys_of_world(want), Bridge.keys_of_world(tree)
       assert_equal "second", File.read(in_sysroot(lib))
       assert_match(/Installed package host_lib/, out)
@@ -578,7 +571,7 @@ class TestARefusedInstall < Minitest::Test
       done = plan.with(actions: plan.actions.take(1))
       want = done.apply(pkgmgr, World.of(tree.installs))
 
-      capture_output { assert_equal "host_lib", build(plan) }
+      capture_output { refute build(plan) }
       assert_equal want.installs.to_set, tree.installs.to_set
       assert_equal ["libhost_dep.so", "libhost_other.so"],
                    Dir.children(in_sysroot(lib).dirname).sort
@@ -620,7 +613,7 @@ class TestARefusedInstall < Minitest::Test
       lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
       plan = installing("host_lib", force: true)
       assert_equal [Remove, Build], plan.actions.map(&:class)
-      capture_output { assert_equal "host_lib", build(plan) }
+      capture_output { refute build(plan) }
       assert_empty Laws.touched(was, contents)
     end
   end
@@ -697,14 +690,14 @@ class TestARefusedInstall < Minitest::Test
       was = contents
       lib.now[:text] = "second"
       lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
-      capture_output { assert_equal "host_lib", build(rebuilding) }
+      capture_output { refute build(rebuilding) }
       assert_empty Laws.touched(was, contents)
       assert_equal ["noarch"], Dir.children(TC_STAGING / "replaced")
 
       FileUtils.mkdir_p(left)
       File.write(left / "stranded", "")
       lib.singleton_class.send(:remove_method, :post_sysroot_check)
-      capture_output { assert_nil build(rebuilding) }
+      capture_output { assert build(rebuilding) }
       assert_equal %w[.build_inputs .install install], Dir.children(dir).sort
       assert_equal "second", File.read(in_sysroot(lib))
       assert_equal ["noarch"], Dir.children(TC_STAGING / "replaced")
@@ -746,7 +739,7 @@ class TestARefusedInstall < Minitest::Test
       pkgmgr.refresh
       lib.now[:text] = "second"
       out = while_held(lib, -> { FileUtils.mv(TC / "theirs", dir) }) {
-        assert_nil build(plan)
+        assert build(plan)
       }
       assert_match(/Waiting for another package manager/, out)
       assert_match(/Installed by another package manager while waiting/, out)
@@ -763,7 +756,7 @@ class TestARefusedInstall < Minitest::Test
       install(lib)
       lib.now[:text] = "second"
       plan = rebuilding
-      out = while_held(lib, -> {}) { assert_nil build(plan) }
+      out = while_held(lib, -> {}) { assert build(plan) }
       assert_match(/Waiting for another package manager/, out)
       refute_match(/Installed by another/, out)
       assert_equal "second", File.read(in_sysroot(lib))
@@ -776,7 +769,7 @@ class TestARefusedInstall < Minitest::Test
       plan = installing("host_lib")
       refute_match(/is broken/, install(lib))
       was = contents
-      out = capture_output { assert_nil build(plan) }
+      out = capture_output { assert build(plan) }
       assert_match(/Package already installed, skip/, out)
       refute_match(/another package manager/, out)
       assert_empty Laws.touched(was, contents)
@@ -807,11 +800,67 @@ class TestARefusedInstall < Minitest::Test
   def test_a_removal_does_not_touch_the_sysroot_of_another_stack
     with_two_stacks do |lib, other|
       was = File.stat(other).ino
-      out = capture_output { assert_nil build(uninstalling("host_lib")) }
+      out = capture_output { assert build(uninstalling("host_lib")) }
       refute in_sysroot(lib).symlink?
       assert_equal was, File.stat(other).ino
       assert_equal 1, out.scan("Composed sysroot").length, out
       refute (TC_STAGING / "sysroot").exist?
+    end
+  end
+
+  # A run that fails at one of its removals ends there, and what was removed
+  # before it is in the sysroot no more.
+  def test_a_removal_that_fails_after_another
+    with_a_stack do |lib|
+      install(lib)
+      gone, stays = [lib, pkgmgr.get("host_other")]
+      plan = installing(gone.name, force: true)
+      assert_equal [Remove, Build], plan.actions.map(&:class)
+      plan = plan.with(actions: plan.actions.insert(
+        1, *uninstalling(stays.name).actions
+      ))
+      really = Executor.method(:take_out)
+      fails = ->(path) {
+        raise Errno::EACCES, "no" if path.to_s.include?("/other/")
+        really.call(path)
+      }
+      out = capture_output {
+        Executor.stub(:take_out, fails) { refute build(plan) }
+      }
+      assert_match(/ERROR: Permission denied - no$/, out)
+      assert_match(/ERROR: Could not remove: host_other$/, out)
+      assert_equal ["host_other"], tree.installs.map(&:pkgname)
+      refute in_sysroot(gone).symlink?
+      assert in_sysroot(stays).file?
+    end
+  end
+
+  # ...and of one with nothing wrong, the sysroots are composed once.
+  def test_the_sysroots_are_composed_once_for_all_the_removals
+    with_two_stacks do
+      plan = uninstalling("ALL")
+      assert_equal 3, plan.removes.length
+      n = 0
+      capture_output {
+        Executor.stub(:recompose_all, -> { n += 1 }) { assert build(plan) }
+      }
+      assert_equal 1, n
+    end
+  end
+
+  # Nothing is built against a sysroot that is not what is installed.
+  def test_nothing_is_built_when_the_sysroot_cannot_be_composed
+    with_a_stack do |lib|
+      install(lib)
+      plan = installing("host_lib", force: true)
+      assert_equal [Remove, Build], plan.actions.map(&:class)
+      no = ->(*) { raise Sysroot::ConflictError, "a is in both" }
+      out = capture_output {
+        Executor.stub(:recompose_all, no) { refute build(plan) }
+      }
+      assert_match(/ERROR: a is in both$/, out)
+      assert_equal 1, out.scan("ERROR: Could not compose the sysroots").length
+      assert_equal ["host_other"], tree.installs.map(&:pkgname)
     end
   end
 
@@ -849,7 +898,7 @@ class TestARefusedInstall < Minitest::Test
       FileUtils.mkdir_p(pkgmgr.stack_root(Ver("9.9.9")))
       plan = installing("host_lib")
       assert_empty plan.actions
-      capture_output { assert_nil build(plan) }
+      capture_output { assert build(plan) }
       assert_equal want, Sysroot.read(other)
       refute pkgmgr.stack_sysroot(Ver("9.9.9")).exist?
     end
@@ -877,7 +926,7 @@ class TestARefusedInstall < Minitest::Test
           }
         }
         held.pop
-        out = capture_output { assert_nil build(plan) }
+        out = capture_output { assert build(plan) }
         t.join
         assert_match(/Waiting for another package manager: the sysroot/, out)
         assert_equal "theirs", File.read(in_sysroot(third)), how
@@ -925,7 +974,7 @@ class TestARefusedInstall < Minitest::Test
       two.now[:fails] = false
       plan = installing("two")
       want = plan.apply(pkgmgr, World.of(tree.installs))
-      capture_output { assert_nil build(plan) }
+      capture_output { assert build(plan) }
       assert_equal want.installs.to_set, tree.installs.to_set
       assert_equal 2, tree.installs.length
     end
@@ -943,7 +992,7 @@ class TestARefusedInstall < Minitest::Test
       two.now[:fails] = false
       plan = rebuilding
       want = plan.apply(pkgmgr, World.of(tree.installs))
-      capture_output { assert_nil build(plan) }
+      capture_output { assert build(plan) }
       assert_equal want.installs.to_set, tree.installs.to_set
       assert_equal %w[second second],
                    tree.installs.map { |i| File.read(i.path / "efi.a") }
