@@ -69,6 +69,8 @@ class HostMconfPackage < Package
     # a system ncurses gets found through, which is the one thing this
     # package exists to avoid.
     be = deps_build_env
+    make = ["make", *system_compiler.kbuild_vars, *be.kconfig_make_vars,
+            "-j$PAR"]
 
     return [
 
@@ -89,9 +91,7 @@ class HostMconfPackage < Package
 
       # silentoldconfig: compiles `conf` and runs `conf -s Config.in`,
       # which exits cleanly with a valid .config present.
-      Run(log: "silentoldconfig.log", argv: [
-        "make", *be.kconfig_make_vars, "-j$PAR", "silentoldconfig",
-      ]),
+      Run(log: "silentoldconfig.log", argv: [*make, "silentoldconfig"]),
 
       # busybox's scripts/kconfig/lxdialog/check-lxdialog.sh discovers
       # ncurses via `pkg-config --libs ncursesw`; PKG_CONFIG_PATH makes
@@ -109,9 +109,7 @@ class HostMconfPackage < Package
       # that as "quit without saving" and exits 0 -- and the built
       # mconf + lxdialog are on disk, ready to copy.
       Within(env: be.env({}).merge("TERM" => ""), steps: [
-        Run(log: "menuconfig.log", argv: [
-          "make", *be.kconfig_make_vars, "-j$PAR", "menuconfig",
-        ]),
+        Run(log: "menuconfig.log", argv: [*make, "menuconfig"]),
       ]),
 
       # Hand-install: busybox's Makefile has no install target for

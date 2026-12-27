@@ -156,6 +156,7 @@ function build_ruby {
     local minor=$(cut -d '.' -f 2 <<< $HOST_VER_RUBY)
     local url="https://cache.ruby-lang.org/pub/ruby/${major}.${minor}"
     local tarname="ruby-${HOST_VER_RUBY}.tar.gz"
+    local any_cpu_flags="ANY_CPU_FLAGS_${HOST_OS}_${HOST_ARCH}"
     local params=()
 
     echo "INFO: Build Ruby $HOST_VER_RUBY from source"
@@ -178,6 +179,14 @@ function build_ruby {
     params+=(--disable-install-doc)
     params+=(--enable-load-relative)
     params+=(--with-out-ext='-test-*,win32*')
+
+    # For every CPU of the architecture, as all that the system's compiler
+    # builds here: other/toolchain_conf says why, and has the flags. The
+    # compiler is the package manager's too: what $CC names, or gcc.
+    if [[ "${!any_cpu_flags}" != "" ]]; then
+        params+=("CC='${CC:-gcc} ${!any_cpu_flags}'")
+    fi
+
     run_command2 "./configure ${params[*]}" configure.log
     run_command2 "make -j$BUILD_PAR" build.log
     run_command2 "make install" install.log

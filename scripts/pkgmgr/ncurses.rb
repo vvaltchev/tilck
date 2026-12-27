@@ -192,41 +192,43 @@ class NcursesHostPackage < Package
       # Same case-insensitive-FS workaround as the target build.
       Remove(paths: ["INSTALL"]),
 
-      Run(log: "configure.log", argv: [
-        "./configure",
-        "--prefix=$INSTALL/install",
-        "--datarootdir=/usr/share",
-        "--disable-db-install",
-        "--with-terminfo-dirs=#{terminfo_dirs}",
-        # Wide-char ncurses: busybox/u-boot's kconfig prefers
-        # -lncursesw.
-        "--enable-widec",
-        # Split terminfo into a separately-named library so the
-        # kconfig link line's `-ltinfo` finds ours, not the system's.
-        # Without the =tinfo suffix the lib would be named libtinfow
-        # (widec default), which would NOT match `-ltinfo`.
-        "--with-termlib=tinfo",
-        # --enable-pc-files opts in to installing pkg-config files
-        # (OFF by default upstream); --with-pkg-config-libdir directs
-        # them into our tree so PKG_CONFIG_PATH can discover them
-        # without touching the system pkg-config search path.
-        "--enable-pc-files",
-        "--with-pkg-config-libdir=$INSTALL/install/lib/pkgconfig",
-        "--without-progs",
-        "--without-cxx",
-        "--without-cxx-binding",
-        "--without-ada",
-        "--without-manpages",
-        # gpm is the mouse of Linux's text console. Where the host has
-        # it, the library is loaded by name at run time, by the menus of
-        # kconfig, which are all that this ncurses is for and need no
-        # mouse. The target's configure is not told: it looks among
-        # musl's headers, where there is none to find.
-        "--without-gpm",
-      ]),
+      Within(env: system_compiler.env, steps: [
+        Run(log: "configure.log", argv: [
+          "./configure",
+          "--prefix=$INSTALL/install",
+          "--datarootdir=/usr/share",
+          "--disable-db-install",
+          "--with-terminfo-dirs=#{terminfo_dirs}",
+          # Wide-char ncurses: busybox/u-boot's kconfig prefers
+          # -lncursesw.
+          "--enable-widec",
+          # Split terminfo into a separately-named library so the
+          # kconfig link line's `-ltinfo` finds ours, not the system's.
+          # Without the =tinfo suffix the lib would be named libtinfow
+          # (widec default), which would NOT match `-ltinfo`.
+          "--with-termlib=tinfo",
+          # --enable-pc-files opts in to installing pkg-config files
+          # (OFF by default upstream); --with-pkg-config-libdir directs
+          # them into our tree so PKG_CONFIG_PATH can discover them
+          # without touching the system pkg-config search path.
+          "--enable-pc-files",
+          "--with-pkg-config-libdir=$INSTALL/install/lib/pkgconfig",
+          "--without-progs",
+          "--without-cxx",
+          "--without-cxx-binding",
+          "--without-ada",
+          "--without-manpages",
+          # gpm is the mouse of Linux's text console. Where the host has
+          # it, the library is loaded by name at run time, by the menus of
+          # kconfig, which are all that this ncurses is for and need no
+          # mouse. The target's configure is not told: it looks among
+          # musl's headers, where there is none to find.
+          "--without-gpm",
+        ]),
 
-      Run(log: "build.log", argv: ["make", "-j$PAR"]),
-      Run(log: "install.log", argv: ["make", "install"]),
+        Run(log: "build.log", argv: ["make", "-j$PAR"]),
+        Run(log: "install.log", argv: ["make", "install"]),
+      ]),
 
       # ncurses bakes the --prefix path -- which is the STAGING
       # directory at configure time -- into its .pc files and into

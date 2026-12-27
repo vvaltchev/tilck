@@ -57,22 +57,21 @@ class GtestPackage < Package
   # through the atomic move. It predated staging; nothing about gtest
   # needs it. An ordinary out-of-tree cmake build now.
   #
-  # The host compiler passed to cmake explicitly: on FreeBSD the
-  # default cc/c++ are clang while the rest of the build uses GCC from
-  # ports, and a mismatch is libc++/libstdc++ link errors when gtests
-  # links. $HOST_CC is that answer, where the old code read whatever
-  # ENV["CC"] happened to hold.
+  # The compiler is said, in the environment, and not cmake's to find:
+  # on FreeBSD the default cc/c++ are clang while the rest of the build
+  # uses GCC from ports, and a mismatch is libc++/libstdc++ link errors
+  # when gtests links. In the environment, because it is a command with
+  # options: cmake takes those from there, and -DCMAKE_CXX_COMPILER is
+  # the path of a program and nothing else.
   #
   # CMAKE_INSTALL_LIBDIR=lib, so libgtest.a lands at install/lib/ on
   # every distro: Fedora's cmake defaults to lib64, which would break
   # the expected_files check.
   def build_steps(ver = default_ver) = [
     Mkdir(path: "build"),
-    Within(dir: "build", steps: [
+    Within(dir: "build", env: system_compiler.env, steps: [
       Run(log: "cmake.log", argv: [
         "cmake",
-        "-DCMAKE_C_COMPILER=$HOST_CC",
-        "-DCMAKE_CXX_COMPILER=$HOST_CXX",
         "-DCMAKE_BUILD_TYPE=Debug",
         "-DCMAKE_INSTALL_PREFIX=$INSTALL/install",
         "-DCMAKE_INSTALL_LIBDIR=lib",

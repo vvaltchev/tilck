@@ -196,7 +196,8 @@ class TestNoRecipeSaysTheMachine < Minitest::Test
     want = {
       "host_gmp"     => ["CC=#{cc} -std=gnu17", "CXX=#{cxx} -std=gnu++17"],
       "host_zstd"    => ["CC=#{cc}", "CXX=#{cxx}"],
-      "host_elfhack" => ["-DCMAKE_C_COMPILER=#{HOST_CC_CMD}"],
+      "host_mconf"   => ["HOSTCC=#{cc}", "HOSTCXX=#{cxx}"],
+      "host_elfhack" => ["CC=#{cc}", "CXX=#{cxx}"],
     }
     with_real_registry do
       real = REAL_PACKAGES.map { |p| p.at(scope) }.select(&:supported?)

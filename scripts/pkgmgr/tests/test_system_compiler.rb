@@ -57,7 +57,7 @@ class TestSystemCompiler < Minitest::Test
     assert_equal pkg.system_compiler, scope.host.system_compiler
   end
 
-  # The bootstrap sources the file: it has to read there what we do.
+  # The bootstrap builds Ruby with the flags as bash reads them.
   def test_bash_reads_the_same_flags
     conf = MAIN_DIR / "other/toolchain_conf"
     refute_empty SystemCompiler::ANY_CPU_FLAGS
@@ -102,14 +102,6 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
   OF_ANOTHER_NAME = {
     "host_glibc" => "GCC alone compiles it, and $HOST_CC may be clang",
   }.freeze
-
-  # Packages that are NOT YET held to it. Every host builds these five, so
-  # the images that CI runs in have them installed, and CMake refuses a tree
-  # with an install that is stale: changing one of these recipes stops every
-  # job until the images are built again. They change together, with the next
-  # rebuild of those, and until then each finds its compiler as it did.
-  NOT_YET = %w[host_elfhack host_gtest host_mconf host_mtools
-               host_ncurses].freeze
 
   # Only a compiler: not a path that has one's name for a directory, nor a
   # program that the package itself installs, or the stack, nor a language
@@ -215,8 +207,7 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
 
   def test_every_build_of_the_systems_compiler_takes_it_from_its_owner
     with_real_registry do
-      held = REAL_PACKAGES.reject { |p| NOT_YET.include?(p.name) }
-      assert_empty wrong(held)
+      assert_empty wrong(REAL_PACKAGES)
     end
   end
 
@@ -232,12 +223,14 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
         }
         [host.machine, names.map(&:name).sort]
       }
+      everywhere = %w[host_elfhack host_gtest host_mconf host_mtools
+                      host_ncurses]
       world = %w[host_binutils host_gcc host_glibc host_gmp host_gperf
                  host_isl host_mpc host_mpfr host_ninja host_zstd]
-      assert_equal({ "linux-x86_64"   => world,
-                     "linux-aarch64"  => [],
-                     "freebsd-x86_64" => [],
-                     "macos-aarch64"  => [] }, seen)
+      assert_equal({ "linux-x86_64"   => (everywhere + world).sort,
+                     "linux-aarch64"  => everywhere,
+                     "freebsd-x86_64" => everywhere,
+                     "macos-aarch64"  => everywhere }, seen)
     end
   end
 
@@ -254,14 +247,6 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
       assert_empty NOT_TOLD.keys - lines
       for name in OF_ANOTHER_NAME.keys do
         refute_equal LINUX.system_compiler, here[name].system_compiler
-      end
-
-      # One that is right has no more business on the list, and one that is
-      # wrong is on it alone if every host builds it: whatever only the host
-      # world needs is in no image, and has nothing to wait for.
-      for name in NOT_YET do
-        refute_empty said_wrong(here[name], here[name].default_ver), name
-        refute_includes pkgmgr.host_world_names, name
       end
     end
   end

@@ -24,8 +24,7 @@ ELFHACK_SOURCE = SourceRef.new(
 # and elfhack64, whatever the host's bitness. Plain C linking only libc:
 # installed in the distro tier, like mtools.
 #
-# The host compiler is passed to cmake explicitly, as for gtest: $HOST_CC
-# is the answer (on FreeBSD, `cc` is clang).
+# cmake finds its compiler in the environment, as for gtest.
 #
 class ElfhackPackage < Package
 
@@ -52,10 +51,9 @@ class ElfhackPackage < Package
 
   def build_steps(ver = default_ver) = [
     Mkdir(path: "build"),
-    Within(dir: "build", steps: [
+    Within(dir: "build", env: system_compiler.env, steps: [
       Run(log: "cmake.log", argv: [
         "cmake",
-        "-DCMAKE_C_COMPILER=$HOST_CC",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_INSTALL_PREFIX=$INSTALL/install",
         "-DCMAKE_INSTALL_BINDIR=bin",

@@ -13,10 +13,9 @@
 TOOLCHAIN_DIR_NAME=toolchain5
 
 # What tells the system's compiler to make code for every CPU of an
-# architecture, by machine (<os>_<arch>): for SystemCompiler, from which a
+# architecture, by machine (<os>_<arch>): for the bootstrap, which builds
+# Ruby when there is none, and for SystemCompiler, from which every other
 # build that this compiler does has its command (pkgmgr/system_compiler.rb).
-# Here, where the bootstrap reads them too: it builds Ruby when there is none,
-# with the same compiler. It does not say them yet.
 #
 # A distro chooses for which CPUs its compiler makes code when nobody says,
 # and what is built in one machine's toolchain has to run in another's. The

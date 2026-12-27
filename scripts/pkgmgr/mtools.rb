@@ -46,8 +46,10 @@ class MtoolsPackage < Package
     end
 
     return [
-      Run(log: "configure.log", argv: ["./configure", *conf_params]),
-      Run(log: "build.log", argv: ["make", "-j$PAR"]),
+      Within(env: system_compiler.env, steps: [
+        Run(log: "configure.log", argv: ["./configure", *conf_params]),
+        Run(log: "build.log", argv: ["make", "-j$PAR"]),
+      ]),
     ]
   end
 end
