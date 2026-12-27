@@ -51,10 +51,10 @@ module Record
     }.join("\n") + "\n"
   end
 
-  def write(path, pairs)
-    FileUtils.mkdir_p(File.dirname(path))
-    File.write(path, render(pairs))
-  end
+  # Whole or not at all: a record cut short by a kill would read as one
+  # that says less, and some of what it says -- what an install was built
+  # against, that somebody pinned it -- is written nowhere else.
+  def write(path, pairs) = write_whole(path, render(pairs))
 
   # The one value of `key`, or nil.
   def one(kv, key) = kv && kv[key]&.first

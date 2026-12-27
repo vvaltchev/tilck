@@ -59,6 +59,64 @@ class TestRecordShape < Minitest::Test
   end
 end
 
+#
+# A record is the old one or the new one, at every instant and whatever
+# stops the writer. It was once truncated and then written, so that a kill
+# in between left one that said nothing: a pinned install read as a default
+# one, and nobody knew any more what it had been built against.
+#
+class TestARecordIsWrittenWhole < Minitest::Test
+
+  OLD = [["format", 1], ["origin", "pinned"]].freeze
+  NEW = [["format", 1], ["origin", "default"]].freeze
+
+  # Each of the two shapes there are, with a way to write one and another.
+  WRITERS = {
+    "a record" => ->(path, second) { Record.write(path, second ? NEW : OLD) },
+    "a table"  => ->(path, second) {
+      Table.write(path, { "x" => second ? "new" : "old" })
+    },
+  }.freeze
+
+  def each_writer
+    for what, write in WRITERS do
+      Dir.mktmpdir do |d|
+        path = Pathname(d) / "deep" / "f"
+        write.call(path, false)
+        yield what, path, -> { write.call(path, true) }
+      end
+    end
+  end
+
+  # Whoever has the old one open goes on reading the old one.
+  def test_a_reader_never_sees_a_part
+    each_writer do |what, path, again|
+      old = path.read
+      path.open do |reader|
+        again.call
+        assert_equal old, reader.read, what
+      end
+      refute_equal old, path.read, what
+      assert_equal ["f"], Dir.children(path.dirname), what
+    end
+  end
+
+  # A disk that is full after the first half: the old one is as it was, and
+  # what there was of the new one is gone.
+  def test_a_write_that_fails_leaves_the_old_one
+    each_writer do |what, path, again|
+      old = path.read
+      half = ->(f, text) {
+        File.open(f, "w") { |io| io.print(text[0, text.length / 2]) }
+        raise Errno::ENOSPC
+      }
+      File.stub(:write, half) { assert_raises(Errno::ENOSPC) { again.call } }
+      assert_equal old, path.read, what
+      assert_equal ["f"], Dir.children(path.dirname), what
+    end
+  end
+end
+
 class TestInstallRecord < Minitest::Test
 
   include TestHelper

@@ -675,6 +675,20 @@ def remove_tree(path)
   FileUtils.rm_r(path)
 end
 
+# `text` as the content of the file at `path`, whole or not at all: written
+# beside its place and renamed over it. Whoever reads the file, and whatever
+# stops this, finds the old content or the new, and never a part of one.
+def write_whole(path, text)
+  tmp = "#{path}.#{Process.pid}.tmp"
+  FileUtils.mkdir_p(File.dirname(path))
+  begin
+    File.write(tmp, text)
+    File.rename(tmp, path)
+  ensure
+    FileUtils.rm_f(tmp)
+  end
+end
+
 def stable_sort(array, &cmp)
 
   cmp ||= ->(a, b) { a <=> b }

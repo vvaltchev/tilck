@@ -60,13 +60,8 @@ module Table
     return parse(File.read(path))
   end
 
-  # Written whole, beside its place and renamed over it, so that a
-  # reader never sees half a table.
+  # Whole or not at all: a reader never sees half a table.
   def write(path, hash, comment: nil)
-    path = path.to_s
-    FileUtils.mkdir_p(File.dirname(path))
-    tmp = "#{path}.#{Process.pid}.tmp"
-    File.write(tmp, render(hash, comment: comment))
-    File.rename(tmp, path)
+    write_whole(path, render(hash, comment: comment))
   end
 end

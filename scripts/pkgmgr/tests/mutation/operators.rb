@@ -35,6 +35,8 @@
 #       run in                              proc { x }.call
 #   O15 what is at a path left there,     take_out(p) -> nil;
 #       with something else to go there     undo.keep(p) -> nil
+#   O16 a file written over in its place    write_whole(p, t) ->
+#                                             File.write(p, t)
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -271,6 +273,15 @@ module Mutation
       # stayed, and the old one was put back inside of it.
       if FREES.include?(name) && !args.empty?
         add(out, file, tree, unit.range, "O15", "nil")
+      end
+
+      # O16: truncated, and then written. In a directory that is there: a
+      # mutant that dies because there is none says nothing of this.
+      if name == :write_whole && args.length == 2
+        path, text = args.map { |a| tree.text(a) }
+        add(out, file, tree, unit.range, "O16",
+            "(FileUtils.mkdir_p(File.dirname(#{path})); " \
+            "File.write(#{path}, #{text}))")
       end
 
     when :if_mod, :unless_mod
