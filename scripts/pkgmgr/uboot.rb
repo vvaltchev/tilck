@@ -102,7 +102,12 @@ class UbootPackage < Package
   # u-boot's signing code calls -- no u-boot release builds against it
   # (2026.10 does not). Arch ships OpenSSL 4 already, and Fedora 45
   # no longer has the openssl-devel-engine package it needed.
-  def make_argv = ["make", "V=1", "-j$PAR"]
+  #
+  # One of those tools stays in use: tools/mkimage makes the image of
+  # every Tilck built for this board, from where it is installed, on
+  # whatever machine has the toolchain. So the system's compiler is told
+  # for which CPUs, as for a package that runs on the host.
+  def make_argv = ["make", "V=1", *system_compiler.kbuild_vars, "-j$PAR"]
 
 end
 

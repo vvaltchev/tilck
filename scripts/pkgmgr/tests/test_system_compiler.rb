@@ -125,31 +125,39 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
   # Not a build of the system's compiler: the environment has another.
   OTHERS = %i[stack_toolchain cargo].freeze
 
-  # One command of a recipe: what it is given, and whether a command before
-  # it in the same place was told its compiler, as `make` after a configure.
-  Command = Data.define(:argv, :env, :told_before) do
+  # One command of a recipe: what it is given, the variables by which it can
+  # be told its compiler, and whether a command before it in the same place
+  # was, as `make` after a configure.
+  Command = Data.define(:argv, :env, :names, :told_before) do
     def said = env.map { |k, v| "#{k}=#{v}" } + argv
+    def told? = said.any? { |w| names.include?(w[/\A(\w+)=/, 1]) }
   end
 
-  # The commands of `steps` that the system's compiler may have a part in.
-  def commands(steps, env = {}, &block)
+  # The commands in the recipe of `b` that the system's compiler may have a
+  # part in. The CC of a package of a target is the cross compiler, and says
+  # nothing of the programs it builds for this machine.
+  def commands(b, ver = b.default_ver, &block)
+    names = b.on_host ? %w[CC HOSTCC] : %w[HOSTCC]
+    commands_in(b.build_steps(ver), names, {}, &block)
+  end
+
+  def commands_in(steps, names, env, &block)
     told = false
     for s in steps do
       case s
       when Recipe::Within
         next if OTHERS.include?(s.env_from)
-        commands(s.steps, env.merge(s.env), &block)
+        commands_in(s.steps, names, env.merge(s.env), &block)
       when Recipe::ForEach
-        commands(s.steps, env, &block)
+        commands_in(s.steps, names, env, &block)
       when Recipe::Run, Recipe::Capture
-        c = Command.new(argv: s.argv, env: env, told_before: told)
+        c = Command.new(argv: s.argv, env: env, names: names,
+                        told_before: told)
         block.call(c)
-        told ||= tells?(c)
+        told ||= c.told?
       end
     end
   end
-
-  def tells?(c) = c.said.any? { |w| w.match?(/\A(HOST)?CC=/) }
 
   # A program that the package just installed, which is not of the host.
   def its_own?(c) = c.argv.first.start_with?("$INSTALL/")
@@ -166,10 +174,10 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
     owners = Regexp.union(told.flat_map { |t| [t.cxx, t.cc] })
     out = []
 
-    commands(b.build_steps(ver)) { |c|
+    commands(b, ver) { |c|
       line = c.argv.first(2).join(" ")
 
-      if !its_own?(c) && !tells?(c) && !c.told_before &&
+      if !its_own?(c) && !c.told? && !c.told_before &&
           !NOT_TOLD.key?("#{b.name}: #{line}")
         out << "`#{line}` is not told its compiler"
       end
@@ -218,7 +226,7 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
       seen = HOSTS.to_h { |host|
         names = on(host, REAL_PACKAGES).select { |b|
           found = false
-          commands(b.build_steps) { |c| found ||= tells?(c) }
+          commands(b) { |c| found ||= c.told? }
           found
         }
         [host.machine, names.map(&:name).sort]
@@ -240,8 +248,8 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
       here = on(LINUX, REAL_PACKAGES).to_h { |b| [b.name, b] }
       lines = []
       for name, b in here do
-        commands(b.build_steps) { |c|
-          lines << "#{name}: #{c.argv.first(2).join(" ")}" if !tells?(c)
+        commands(b) { |c|
+          lines << "#{name}: #{c.argv.first(2).join(" ")}" if !c.told?
         }
       end
       assert_empty NOT_TOLD.keys - lines
@@ -249,6 +257,97 @@ class TestEveryBuildIsToldItsCompiler < Minitest::Test
         refute_equal LINUX.system_compiler, here[name].system_compiler
       end
     end
+  end
+
+  # A package of a target can leave a program of the HOST in its install, and
+  # Tilck's build can run it from there: built on one machine, run on another,
+  # as any package of the host. So its recipe is held to the same.
+  #
+  # Which packages those are, their recipes do not say: a file is a file. It
+  # is said by who runs the program. A board names the one that makes its
+  # image, BOARD_BSP_MKIMAGE in its board_bsp.cmake, and no other program is
+  # run from the install of a package of a target: what CMake and
+  # build_fatpart take from those are libraries, headers and files for the
+  # image. By board: the package, and the program in its install.
+  OF_A_BOARD = {
+    "riscv64/licheerv-nano" => [
+      "licheerv_nano_boot",
+      "u-boot-2021.10/build/sg2002_licheervnano_sd/tools/mkimage",
+    ],
+    "riscv64/qemu-virt" => ["uboot", "tools/mkimage"],
+  }.freeze
+
+  # Those that are not held to it, each with the reason.
+  NOT_HELD = {
+    "licheerv_nano_boot" =>
+      "the vendor's scripts call the make that compiles it, several levels " \
+      "down, and pass on no compiler; its makefile has `HOSTCC = cc`",
+  }.freeze
+
+  # What the board of `file` says of that program: the package and the path,
+  # with the variables that the file sets put in their places.
+  def program_of_the_board(file)
+    set = file.read.scan(/^set\(\s*(\w+)\s+"?([^\s")]+)"?\s*\)/).reverse.to_h
+    path = set["BOARD_BSP_MKIMAGE"]
+    return nil if path.nil?
+
+    # one pass for each variable there is: no more can be inside another
+    set.length.times {
+      path = path.gsub(/\$\{(\w+)\}/) { set.fetch($1, $&) }
+    }
+    inside = %r{\A\$\{TCROOT_ARCH_DIR\}/(\w+)/\$\{VER_\w+\}/(.+)\z}
+    return inside.match(path)&.captures || [path]
+  end
+
+  # Both ways: a board that comes with a program of another package, and one
+  # on the list that nobody runs any more.
+  def test_the_programs_of_the_host_that_the_boards_run
+    files = Pathname.glob(MAIN_DIR / "other/bsp/*/*/board_bsp.cmake")
+    said = files.to_h { |f|
+      [f.dirname.relative_path_from(MAIN_DIR / "other/bsp").to_s,
+       program_of_the_board(f)]
+    }
+    assert_equal OF_A_BOARD, said.compact
+    boards = ALL_ARCHS.values.flat_map { |a|
+      a.all_boards.map { |board| "#{a.name}/#{board}" }
+    }
+    assert_equal boards.sort, said.keys.sort, "a board with no such file"
+  end
+
+  def test_a_package_with_a_program_that_a_board_runs_is_held_to_it
+    with_real_registry do
+      for board, (name, file) in OF_A_BOARD do
+        arch, board = board.split("/")
+        for host in HOSTS do
+          at = scope.with(arch: ALL_ARCHS[arch], board: board)
+          b = pkgmgr.get(name).at(Scope.new(**at.to_h.merge(host: host)))
+          next if !b.supported?
+          wrong = said_wrong(b, b.default_ver)
+          if NOT_HELD.key?(name)
+            refute_empty wrong, "#{name} is right: off the list"
+          else
+            assert_empty wrong, "#{name} on #{host.machine}"
+            assert_includes b.expected_files.map(&:first), file
+          end
+        end
+      end
+    end
+  end
+
+  # The compiler of a target is not the one that builds for this machine.
+  def test_a_package_of_a_target_is_told_by_hostcc_alone
+    reset_pkgmgr!
+    pkg = FakePackage.new("planted")
+    said = ->(argv) {
+      pkg.define_singleton_method(:build_steps) { |ver = nil|
+        [Recipe::Run.new(argv: argv)]
+      }
+      said_wrong(bound(pkg), nil)
+    }
+    assert_equal ["`make CC=i686-linux-gcc` is not told its compiler"],
+                 said.call(["make", "CC=i686-linux-gcc"])
+    assert_empty said.call(["make",
+                            *scope.host.system_compiler.kbuild_vars])
   end
 
   # Recipes that are wrong, by what is wrong with them.
