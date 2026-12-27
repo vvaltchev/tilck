@@ -80,6 +80,13 @@ class HostDbusPackage < Package
       # uses this library takes the bus of the user's session, or does
       # without one.
       "-Dx11_autolaunch=disabled",
+
+      # Looked for in the same way: libaudit and libcap-ng, by which the
+      # daemon tells the system's audit log what SELinux and AppArmor,
+      # both off above, refuse. What differs is that no package of a
+      # stack has them, so no install has changed for it yet. The first
+      # package to bring them would have changed this one.
+      "-Dlibaudit=disabled",
   ]
 
   def build_steps(ver = default_ver) = meson_stack_steps(build_flags(ver))
