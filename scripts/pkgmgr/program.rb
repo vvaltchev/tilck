@@ -26,7 +26,8 @@
 # behind. One that writes where we do is for the user -- the menu of -C,
 # a git that asks for a passphrase -- and stays in our group, the one in
 # the foreground: a program in another is stopped when it reads the
-# terminal.
+# terminal. What the terminal tells that group -- Ctrl-C, Ctrl-Z -- we
+# pass on to a program that is not in it.
 #
 # THE LINE is how we know that nothing of it is left: a pipe that all of
 # its processes inherit, and nobody writes to. Its end is the end of the
@@ -95,7 +96,8 @@ class Program
 
   def run
     begin
-      ENDS.each { |s| @before[s] = Signal.trap(s) { @noted << s } }
+      ENDS.each { |s| note(s) }
+      note("TSTP") if @options.key?(:pgroup)
       start
       until ended? do
         break if (sig = next_note)
@@ -103,7 +105,7 @@ class Program
       end
       stop if sig
     ensure
-      @before.each { |s, h| Signal.trap(s, h) }
+      @before.each_key { |s| put_back(s) }
       @line&.close
     end
 
@@ -114,6 +116,12 @@ class Program
   end
 
   private
+
+  def note(sig)
+    @before[sig] = Signal.trap(sig) { @noted << sig }
+  end
+
+  def put_back(sig) = Signal.trap(sig, @before[sig])
 
   # Whether there is a group to signal is what the spawn was told.
   def start
@@ -160,13 +168,29 @@ class Program
     @line.close if IO.select([@line], nil, nil, 0.1)
   end
 
-  # The next signal that was noted, if any, less those that were ignored
-  # before us, as whoever runs us with nohup wants.
+  # The next signal that is to end us, if any was noted. One that was
+  # ignored before us still is, as whoever runs us with nohup wants, and
+  # after a Ctrl-Z there may be another.
   def next_note
     while (s = @noted.shift) do
-      return s if @before[s] != "IGNORE"
+      next if @before[s] == "IGNORE"
+      return s if s != "TSTP"
+      pause
     end
     return nil
+  end
+
+  # Ctrl-Z: the program stops before us, and goes on after us. We stop as
+  # anybody does, by the signal and not by a SIGSTOP: where nobody could
+  # wake us up, a session without job control, the system drops it, and
+  # the program goes on at once.
+  def pause
+    signal("STOP") if @pid
+    put_back("TSTP")
+    Process.kill("TSTP", Process.pid)
+    return if @pid.nil?
+    note("TSTP")
+    signal("CONT")
   end
 
   def stop

@@ -154,13 +154,15 @@ class TestProgram < Minitest::Test
   # The handlers are ours for as long as a program runs, and no longer.
   def test_the_handlers_are_put_back
     mine = proc { }
-    all = Program::ENDS
+    all = [*Program::ENDS, "TSTP"]
     before = all.to_h { |s| [s, Signal.trap(s, mine)] }
     there = -> { all.map { |s| Signal.trap(s, mine) } }
     assert Program.run(["true"])
-    assert_equal [mine] * 4, there.call
+    assert_equal [mine] * 5, there.call
+    assert_equal [true, ""], printed(["true"])
+    assert_equal [mine] * 5, there.call
     assert_nil Program.run([(@dir / "nothing").to_s])
-    assert_equal [mine] * 4, there.call
+    assert_equal [mine] * 5, there.call
   ensure
     before.each { |s, h| Signal.trap(s, h) }
   end
@@ -232,7 +234,37 @@ class TestProgramSignals < Minitest::Test
     assert_raises(Errno::ECHILD) { Process.wait(n, Process::WNOHANG) }
   end
 
-  # A signal that comes as the program ends by itself is not lost.
+  # What we make of the notes: the one that was ignored before us still is,
+  # a Ctrl-Z stops the program, then us, and goes on, and what is to end us
+  # is the answer.
+  def test_the_notes_are_read_in_their_order
+    prog = holding(4242, true)
+    prog.instance_variable_set(:@before, { "HUP" => "IGNORE",
+                                           "TSTP" => "SYSTEM_DEFAULT" })
+    prog.instance_variable_get(:@noted).push("HUP", "TSTP", "TERM", "INT")
+    out = sent { assert_equal "TERM", prog.send(:next_note) }
+    assert_equal [["-STOP", 4242], ["TSTP", Process.pid], ["-CONT", 4242]], out
+    assert_kind_of Proc, Signal.trap("TSTP", "SYSTEM_DEFAULT")
+    assert_empty sent { assert_equal "INT", prog.send(:next_note) }
+    assert_empty sent { assert_nil prog.send(:next_note) }
+  ensure
+    Signal.trap("TSTP", "SYSTEM_DEFAULT")
+  end
+
+  # The program has ended already: there is only us to stop, and nothing of
+  # ours stays in the way of the next Ctrl-Z.
+  def test_a_ctrl_z_that_comes_with_the_end_is_ours_alone
+    prog = holding(nil, true)
+    prog.instance_variable_set(:@before, { "TSTP" => "SYSTEM_DEFAULT" })
+    prog.instance_variable_get(:@noted).push("TSTP")
+    out = sent { assert_nil prog.send(:next_note) }
+    assert_equal [["TSTP", Process.pid]], out
+    assert_equal "SYSTEM_DEFAULT", Signal.trap("TSTP", "SYSTEM_DEFAULT")
+  ensure
+    Signal.trap("TSTP", "SYSTEM_DEFAULT")
+  end
+
+  # ...and so is any other: it is not lost.
   def test_a_signal_that_comes_with_the_end_is_heard
     heard = []
     before = Signal.trap("TERM") { heard << "TERM" }
@@ -357,8 +389,8 @@ class TestProgramStops < Minitest::Test
 
   # The worker, started, its program running. A Program itself: it has our
   # output, which it does not use, and so no group of its own.
-  def worker(command, dir: @dir, **opts)
-    w = Program.send(:new, argv(dir, command, **opts), {}, nil, nil, nil, nil)
+  def worker(command, dir: @dir, out: nil, **opts)
+    w = Program.send(:new, argv(dir, command, **opts), {}, nil, out, out, nil)
     w.send(:start)
     @told << w
     soon("the first line of the program") { (dir / "beat").exist? }
@@ -366,12 +398,12 @@ class TestProgramStops < Minitest::Test
   end
 
   # A signal to the worker alone, once we know that it is what we think.
-  def tell(w, sig)
+  def tell(w, sig, own_group: false)
     pid = w.instance_variable_get(:@pid)
     assert_kind_of Integer, pid
     assert_operator pid, :>, 1
     assert_nil Process.wait(pid, Process::WNOHANG), "not a child that runs"
-    assert_equal false, w.instance_variable_get(:@own_group)
+    assert_equal own_group, w.instance_variable_get(:@own_group)
     w.send(:signal, sig)
   end
 
@@ -503,6 +535,31 @@ class TestProgramStops < Minitest::Test
                  out)
   end
 
+  # Ctrl-Z, as the shell sees it: the worker is a job, a group of its own in
+  # our session, with nobody else in it. It stops, and its program with it;
+  # both go on when the job does.
+  def test_the_program_stops_and_goes_on_with_us
+    w = worker(beats(2, 10), out: File::NULL)
+    pid = w.instance_variable_get(:@pid)
+    stopped = nil
+    tell(w, "TSTP", own_group: true)
+    soon("the worker stops") {
+      stopped = Process.wait2(pid, Process::WNOHANG | Process::WUNTRACED)
+    }
+    assert stopped.last.stopped?
+    first = (@dir / "beat").size
+    assert_operator first, :<, 20
+    sleep 0.4
+    assert_equal first, (@dir / "beat").size
+
+    tell(w, "CONT", own_group: true)
+    assert_equal 0, over(w).exitstatus
+    assert_equal 20, (@dir / "beat").size
+    assert_equal "ended: true\n", said
+  ensure
+    tell(w, "CONT", own_group: true) if w&.instance_variable_get(:@pid)
+  end
+
   # What is typed at a terminal reaches the group in the foreground, where a
   # program with a log is not. The terminal is one of the test's, with
   # nobody on it but the worker.
@@ -521,5 +578,13 @@ class TestProgramStops < Minitest::Test
     assert_equal 1, typed("\x03", beats(3))
     assert_equal "\n*** Stopping sh ***\nhandler: INT\n", said
     assert_nothing_left
+  end
+
+  # On this terminal there is no shell to wake up what is stopped: Ctrl-Z
+  # changes nothing, and above all does not hang the build.
+  def test_ctrl_z_does_not_stop_what_nobody_would_wake_up
+    assert_equal 0, typed("\x1a", beats(2, 5))
+    assert_equal "ended: true\n", said
+    assert_equal 10, (@dir / "beat").size
   end
 end

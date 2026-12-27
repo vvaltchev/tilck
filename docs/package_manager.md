@@ -1172,9 +1172,10 @@ that runs during a build, from the clone of a source to the last check
 
 A program that writes to a log is in a process group of its own, which is how all
 of it can be told at once: a Ctrl-C reaches the package manager alone, and that
-one passes it on. A program that has the terminal, as the menu of `-C` or a `git`
-that asks for a passphrase, stays in the group in the foreground, since any other
-is stopped when it reads the terminal.
+one passes it on. So it does with a Ctrl-Z: the build stops, and goes on after
+`fg`. A program that has the terminal, as the menu of `-C` or a `git` that asks
+for a passphrase, stays in the group in the foreground, since any other is
+stopped when it reads the terminal.
 
 ## Pinned sources
 

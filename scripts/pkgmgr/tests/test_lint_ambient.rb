@@ -179,6 +179,9 @@ class TestLintAmbient < Minitest::Test
     "program.rb#signal" =>
       [["Process.kill(@own_group ? \"-\#{sig}\" : sig, @pid)"],
        "the place: to what the spawn above gave, and to nothing else"],
+    "program.rb#pause" =>
+      [["Process.kill(\"TSTP\", Process.pid)"],
+       "to ourselves: the Ctrl-Z that we kept until the program had it"],
 
     # when no build runs
     "early_logic.rb#get_host_distro" =>
