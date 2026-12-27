@@ -210,7 +210,12 @@ module Exhaustive
   NARROW = %w[stack_pin stack_cc_dep cross_cc cross_cc_two chain diamond
               conflict default meta world].freeze
 
-  def candidates(pkgs, narrow: false)
+  # ...but for the records of a chain: a rebuild is of an install whose
+  # record says that it is stale, and what it needs may be missing behind
+  # one that is there.
+  STALE_TOO = %w[chain].freeze
+
+  def candidates(pkgs, narrow: false, stale: !narrow)
     out = []
     for p in pkgs do
       b = p.at(Exhaustive.harness.scope)
@@ -218,7 +223,7 @@ module Exhaustive
                                               : b.installable_versions do
         origins = v == b.default_ver ? [:default] : [:default, :pinned]
         coords = narrow ? coords_for(p).first(1) : coords_for(p)
-        records = narrow ? [:ok] : [:ok, :changed]
+        records = stale ? [:ok, :changed] : [:ok]
         marks = [:manual, :auto]
         for c in coords do
           for r in records do
@@ -381,6 +386,12 @@ module Exhaustive
       end
     end
 
+    # Two asked for at once. With -f both are removed before either is
+    # built, and one may need the other through a third that is there.
+    pkgs.reject(&:metapackage?).map(&:name).combination(2) { |x, y|
+      lines << "-s #{x} #{y}" << "-s #{x} #{y} -f"
+    }
+
     lines << "-s ALL" << "-u ALL" << "-u ALL -f" << "-u ALL -a ALL" \
           << "-s ALL --with-host-packages" << "-u ALL --with-host-packages" \
           << "-s ALL:ALL --with-host-packages" \
@@ -424,7 +435,9 @@ module Exhaustive
     @tables ||= {}
     @tables[shape] ||= Exhaustive.harness.with_host_stack(STACK_A) {
       pkgs = SHAPES.fetch(shape).call
-      cands = candidates(pkgs, narrow: NARROW.include?(shape))
+      narrow = NARROW.include?(shape)
+      cands = candidates(pkgs, narrow: narrow,
+                         stale: !narrow || STALE_TOO.include?(shape))
       Tables.new(worlds(cands), argv_lines(pkgs))
     }
   end

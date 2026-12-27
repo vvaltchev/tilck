@@ -39,6 +39,8 @@
 #                                             File.write(p, t)
 #   O17 what is to go in one instant        File.rename(p, q) ->
 #       deleted file by file where it is      remove_tree(p)
+#   O18 a walk over all that is needed,     walk(r, g) { true } ->
+#       cut at what is installed              { !installed.include?(_1) }
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -303,6 +305,16 @@ module Mutation
       leaf = node.children[0]
       if leaf.type == :@kw && leaf.text == "nil" && !default_value?(up)
         add(out, file, tree, node.range, "O7", '"ALL"')
+      end
+
+      # O18: that what is installed has all that it needs, taken for
+      # granted. A package was once removed, and built again after the
+      # one that needs it.
+      call = up.find { |p| p.type == :method_add_block }&.children&.first
+      call = call.children[0] if call&.type == :method_add_arg
+      if leaf.type == :@kw && leaf.text == "true" && call &&
+         call_name(call) == :walk
+        add(out, file, tree, node.range, "O18", "!installed.include?(_1)")
       end
 
     when :string_literal

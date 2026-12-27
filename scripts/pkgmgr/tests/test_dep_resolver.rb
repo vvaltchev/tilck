@@ -121,10 +121,27 @@ class TestDepResolverResolve < Minitest::Test
     assert_equal ["b", "a"], result
   end
 
-  def test_already_installed_middle_skipped
+  # An installed package is not built, and does not hide what is missing
+  # behind it from the one that is: a build reads all of its closure.
+  def test_what_is_missing_behind_an_installed_package_is_collected
     graph = { "a" => ["b"], "b" => ["c"], "c" => [] }
     result = DepResolver.resolve(["a"], graph, ["b"])
-    assert_equal ["a"], result
+    assert_equal ["c", "a"], result
+  end
+
+  # ...and is what the order is made with: b needs y only through the
+  # installed x, and by the alphabet alone would come first.
+  def test_the_order_holds_through_an_installed_package
+    graph = { "b" => ["x"], "x" => ["y"], "y" => [] }
+    assert_equal ["y", "b"], DepResolver.resolve(["b", "y"], graph, ["x"])
+  end
+
+  # What is installed is there: it holds nobody back, and the order is
+  # the one of the alphabet among what is left.
+  def test_an_installed_package_holds_nobody_back
+    graph = { "b" => ["y"], "c" => [], "y" => ["z"], "z" => [] }
+    assert_equal ["b", "c"],
+                 DepResolver.resolve(["b", "c"], graph, ["y", "z"])
   end
 
   def test_all_installed

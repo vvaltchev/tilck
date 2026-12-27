@@ -122,8 +122,9 @@ module Planner
   # --- the install plan ------------------------------------------------------
 
   # What `-s requested` does, in order: the forced removals, the
-  # re-marks, then every package of the closure that is not installed
-  # at its bound version, dependencies first.
+  # re-marks, then every requested package that is not installed at its
+  # bound version, and everything that these need and that is not,
+  # dependencies first. So each build finds its whole closure there.
   #
   #   requested   [[name, ver-or-nil], ...]
   #   force       remove what the request would recreate, first
@@ -375,8 +376,11 @@ module Planner
 
     stale.zip(against).each do |(pkg, inst, scope), versions|
       sc = pkg.scope_at(inst, scope)
-      sub = plan_install(registry, world, [[pkg.name, inst.ver],
-                                           *versions.to_a], sc, claimed: [])
+      # In a world without it, since it is going to be built: all that
+      # it needs has to be there, and not only what it was built against.
+      rest = World.of(world.installs.reject { |i| i == inst })
+      sub = plan_install(registry, rest, [[pkg.name, inst.ver],
+                                          *versions.to_a], sc, claimed: [])
       return sub if sub.is_a?(Refusal)
 
       # The dependencies grown since, once each across the plan. The

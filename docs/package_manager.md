@@ -651,10 +651,16 @@ moves the default for a run that has no pin to follow.
 
 When installing a package, the dependency resolver:
 
-  1. Collects the transitive closure of all dependencies (BFS)
-  2. Filters out already-installed packages
+  1. Drops what is asked for and is installed already
+  2. Collects the transitive closure of the rest (BFS), through the packages
+     that are installed: a build reads what its whole closure publishes, so what
+     is missing behind an installed dependency is built too, and before it
   3. Topological-sorts the result (Kahn's algorithm, alphabetical tie-breaking)
+     and filters out the already-installed packages
   4. Installs in dependency order (deps before dependents)
+
+So `-s A` does nothing for an A that is installed and lacks a dependency:
+`--check-for-updates` says that one is, and `-s` of it installs it.
 
 Target packages also get an implicit dependency on the cross-compiler for the
 current `ARCH` (injected by `build_dep_graph`).
@@ -1461,7 +1467,9 @@ parser into a `Request`, and `Planner.step` and `Model.step` each say
 what world it leaves and with what exit code, and what
 `--check-for-updates` says. Nothing is written and
 nothing is scanned: a case is a value, and costs a fraction of a
-millisecond. About 3.2 million cases; `-t --exhaustive` runs them
+millisecond. One law is about the way there and not the end: each build
+finds all that its package needs in the world that the actions before it
+have left. About 3.3 million cases; `-t --exhaustive` runs them
 all -- each shape cut into parts of forty thousand cases, the parts
 spread over every core, what the cases of a shape share built once --
 in half a minute on a desktop and a few minutes on a CI runner, in

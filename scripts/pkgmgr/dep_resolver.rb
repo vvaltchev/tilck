@@ -146,15 +146,48 @@ module DepResolver
     return out
   end
 
+  # Every name met from `roots`, each once, the roots among them. The
+  # block says of a name whether the walk goes on to its dependencies.
+  #
+  # Raises MissingDepError for a name that is not in the graph.
+  def walk(roots, graph)
+
+    met = Set.new
+    queue = roots.map { |r| [r, [r]] }
+    limit = walk_limit(graph, roots.length)
+    steps = 0
+
+    while !queue.empty?
+      name, path = queue.shift
+      if (steps += 1) > limit
+        raise NonTerminatingWalk,
+              "INTERNAL ERROR (a bug in the package manager): " \
+              "walk(#{roots.join(', ')}) took more steps than its " \
+              "graph has edges"
+      end
+      check_cycle(name, path)
+      next if !met.add?(name)
+
+      if !graph.key?(name)
+        raise MissingDepError, "Unknown package: #{name}"
+      end
+
+      next if !yield(name)
+      graph[name].each { |dep| queue << [dep, path + [dep]] }
+    end
+
+    return met
+  end
+
   # Compute the install order for a set of requested packages.
   #
-  # 1. BFS from `requested` to collect the transitive closure of deps.
-  # 2. Remove anything in `installed`.
-  # 3. Topological sort the remaining subgraph (Kahn's algorithm,
-  #    with alphabetical tie-breaking for deterministic output).
+  # 1. What of `requested` is not in `installed`.
+  # 2. All that it needs, transitively, installed or not.
+  # 3. Topological sort of that (Kahn's algorithm, with alphabetical
+  #    tie-breaking for deterministic output), less what is installed.
   #
-  # `walked`: installed packages whose dependencies are walked all the
-  # same -- the meta-packages, made of their dependencies (step 1).
+  # `walked`: installed packages whose dependencies count as requested
+  # -- the meta-packages, made of their dependencies (step 1).
   #
   # Returns an Array of package names, dependencies first.
   #
@@ -165,74 +198,46 @@ module DepResolver
     installed = installed.to_a.to_set
     walked = walked.to_a.to_set
 
-    # --- 1. Transitive closure via BFS ---
+    # --- 1. What is asked for and is not there ---
     #
-    # Stop traversal at installed packages: if a dep is already
-    # installed, we trust that its own deps are satisfied (same
-    # assumption APT makes). Only uninstalled packages and their
-    # transitive deps are collected.
+    # An installed package is not built again, and what it may lack is
+    # not looked for: nothing here is about to use it. But a
+    # meta-package (a Tilck stack) is made of its dependencies: a member
+    # added to it since -- a new default package -- is asked for with it.
+    asked = walk(requested, graph) { |n| walked.include?(n) } - installed
+
+    # --- 2. Transitive closure ---
     #
-    # Except at a package in `walked`: a meta-package (a Tilck stack)
-    # is made of its dependencies, so installed it is not built again,
-    # but a member added to it since -- a new default package -- is
-    # still collected. Each is walked through once.
-    needed = Set.new
-    passed = Set.new
-    queue = requested.map { |r| [r, [r]] }
-    limit = walk_limit(graph, requested.length)
-    steps = 0
-
-    while !queue.empty?
-      name, path = queue.shift
-      if (steps += 1) > limit
-        raise NonTerminatingWalk,
-              "INTERNAL ERROR (a bug in the package manager): " \
-              "resolve(#{requested.join(', ')}) took more steps than its " \
-              "graph has edges"
-      end
-      check_cycle(name, path)
-      next if needed.include?(name)  # mutation: equivalent -- a Set adds once
-
-      if installed.include?(name)
-        next if !walked.include?(name) || !passed.add?(name)
-      end
-
-      if !graph.key?(name)
-        raise MissingDepError, "Unknown package: #{name}"
-      end
-
-      needed.add(name) if !installed.include?(name)
-      graph[name].each { |dep|
-        dep_path = path + [dep]
-        check_cycle(dep, dep_path)          # before "already needed" hides it
-        queue.push([dep, dep_path]) if !needed.include?(dep)
-      }
-    end
+    # Through the installed packages too. A build reads what every
+    # package of its closure publishes, so one that is missing behind an
+    # installed dependency has to be built, and before the build that
+    # reads it. That an installed package has all that it needs was
+    # taken for granted here once (APT does): `-s a c -f`, for an a that
+    # needs c through b, removed both and then built a first.
+    needed = walk(asked.to_a, graph) { true }
 
     # --- 3. Kahn's toposort on the subgraph ---
     #
     # We want install order: dependencies before dependents. A package
-    # is "ready" (in-degree 0) when all its deps within `needed` have
-    # already been placed. When a package is placed, everything that
-    # depends on it has its in-degree decremented.
+    # is "ready" (in-degree 0) when all its deps have already been
+    # placed. When a package is placed, everything that depends on it
+    # has its in-degree decremented.
     #
-    # in_degree[n] = number of n's deps that are still in `needed`.
+    # in_degree[n] = number of n's deps that are still to be placed.
     # rev[dep]     = list of packages that depend on dep.
     in_degree = {}
     rev = {}
-    needed.each { |n| in_degree[n] = 0; rev[n] = [] }
+    needed.each { |n| in_degree[n] = graph[n].length; rev[n] = [] }
+    needed.each { |n| graph[n].each { |dep| rev[dep] << n } }
 
-    needed.each do |n|
-      graph[n].each do |dep|
-        next if !needed.include?(dep)
-        in_degree[n] += 1
-        rev[dep] << n
-      end
-    end
+    # The ready ones in alphabetical order, for deterministic output. An
+    # installed one goes before any other, since it is there: what it
+    # held back is ready at once, and the order of the rest is what it
+    # would be with no installed package in the graph.
+    rank = ->(n) { [installed.include?(n) ? 0 : 1, n] }
 
-    # Seed the queue with zero-in-degree nodes (leaf deps), sorted
-    # alphabetically for deterministic output.
-    queue = in_degree.select { |_, d| d == 0 }.keys.sort
+    # Seed the queue with zero-in-degree nodes (leaf deps).
+    queue = in_degree.select { |_, d| d == 0 }.keys.sort_by(&rank)
     result = []
 
     while !queue.empty?
@@ -242,10 +247,10 @@ module DepResolver
       rev[node].each do |dependent|
         in_degree[dependent] -= 1
         if in_degree[dependent] == 0
-          # Insert in sorted position to maintain alphabetical order.
+          # Insert in sorted position to maintain the order.
           # mutation: equivalent -- the queue holds no duplicates
-          idx = queue.bsearch_index { |x| x >= dependent } || queue.length
-          queue.insert(idx, dependent)
+          at = queue.index { |x| (rank.(x) <=> rank.(dependent)) > 0 }
+          queue.insert(at || queue.length, dependent)
         end
       end
     end
@@ -258,6 +263,6 @@ module DepResolver
             "Cycle in subgraph: #{leftover.to_a.join(', ')}"
     end
 
-    return result
+    return result.reject { |n| installed.include?(n) }
   end
 end

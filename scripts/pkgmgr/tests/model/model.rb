@@ -409,14 +409,36 @@ module Model
 
   # --- the plan -------------------------------------------------------------
 
-  # What `-s roots` builds, in dependency order: the closure of the
-  # roots, cut at anything already installed at its bound version --
-  # an installed node's dependencies are not walked.
+  # All that a package needs, however far, each after what it needs itself.
+  def closure_of(registry, name, scope)
+    out = []
+    visit = ->(n) {
+      for d, _ in registry.deps_of(n, scope) do
+        next if out.include?(d)
+        visit.call(d)
+        out << d
+      end
+    }
+    visit.call(name)
+    return out
+  end
+
+  # What `-s roots` builds, in dependency order: the roots that are not
+  # installed at their bound version, and what they need that is not.
+  # A root that is installed is not built, and nothing is for it.
   #
   # SPEC: except a meta-package's. A Tilck stack is made of its members:
   # installed, it builds nothing, but a member added to it since -- a
   # new default package -- is still planned, by the plain run as by
   # `-s` of the stack.
+  #
+  # SPEC: a package is built only when all that it needs is there, however
+  # far: a build reads what each package of its closure publishes, and not
+  # only its direct dependencies'. So what is missing behind an installed
+  # package is planned too, and before the build that needs it. The
+  # implementation stopped at anything installed: with b installed and c
+  # not, or both a and c removed by -f, it built a, which needs b, which
+  # needs c, first of all and with no c.
   def plan(registry, world, roots, scope)
 
     bound, pinned = bind_versions(registry, roots, scope)
@@ -428,18 +450,14 @@ module Model
       installed?(world, registry[n], bound[n], scope)
     }.to_set
 
-    order = []
-    visiting = Set.new
+    names = roots.map(&:first)
+    names += names.select { |n| registry[n].meta }
+                  .flat_map { |n| registry.deps_of(n, scope).map(&:first) }
 
-    visit = ->(n) {
-      next if order.include?(n) || visiting.include?(n)
-      next if installed.include?(n) && !registry[n].meta
-      visiting << n
-      registry.deps_of(n, scope).each { |d, _| visit.call(d) }
-      order << n if !installed.include?(n)
-    }
-
-    roots.each { |n, _| visit.call(n) }
+    order = names.reject { |n| installed.include?(n) }
+                 .flat_map { |n| closure_of(registry, n, scope) + [n] }
+                 .uniq
+                 .reject { |n| installed.include?(n) }
 
     # What .install_origin records. A version the user asked for by
     # name is pinned even when it equals the default; a dependency's
@@ -973,14 +991,23 @@ module Model
   #
   # Planned as the install itself was, with what it was built
   # against asked for by name: a dependency the recipe has grown since
-  # the install was made is put in first, and nothing already there
-  # moves. An install whose dependencies cannot be known refuses the
-  # whole run, before anything moves.
+  # the install was made, or one that is gone, from behind an installed
+  # package too, is put in first, and nothing already there moves. An
+  # install whose dependencies cannot be known refuses the whole run,
+  # before anything moves.
+  #
+  # Dependencies first: what is put in is so for the first that needs it,
+  # and its record says whether that one asked for it by name.
   def rebuild(registry, world, req, targets)
     found = targets.flat_map { |t|
       stale(registry, world, t).map { |k| [k, scope_at(registry, k, t)] }
     }.uniq(&:first)
     return Outcome.new(0, world, "nothing stale") if found.empty?
+
+    order = found.flat_map { |k, sc|
+      closure_of(registry, k.name, sc) + [k.name]
+    }.uniq
+    found = found.sort_by { |k, _| order.index(k.name) }
 
     against = found.map { |k, sc| built_against(registry, world, k, sc) }
     if (i = against.index(nil))
@@ -990,7 +1017,8 @@ module Model
 
     found.zip(against).each do |(k, sc), deps|
       begin
-        entries, sc = plan(registry, world, [[k.name, k.ver], *deps], sc)
+        entries, sc = plan(registry, world - [k],
+                           [[k.name, k.ver], *deps], sc)
       rescue Conflict => e
         return Outcome.new(1, world, "Version conflict: #{e.message}")
       end

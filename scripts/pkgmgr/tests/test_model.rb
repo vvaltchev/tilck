@@ -761,9 +761,9 @@ class TestModel < Minitest::Test
     assert_equal w, o.world
   end
 
-  # A dependency already installed is not walked: `-s a` with a
-  # present and its dep absent installs nothing.
-  def test_an_installed_node_cuts_the_closure
+  # What is asked for and is there is not built, nor is anything for
+  # it: `-s a` with a present and its dep absent installs nothing.
+  def test_an_installed_root_asks_for_nothing
     r = reg(Model::Shape.make("host_a", :distro, deps: [["host_b", nil]]),
             Model::Shape.make("host_b", :distro))
     w = Model.world(k("host_a", "1.0.0", distro))
@@ -771,6 +771,33 @@ class TestModel < Minitest::Test
     o = go(r, w, "-s host_a", inv)
     assert_equal w, o.world
     assert_equal "already installed", o.out
+  end
+
+  # What is built finds all that it needs, however far: a needs b, which
+  # is there, and b needs c, which is not. The implementation stopped at
+  # b: a was built with no c; and with a and c both asked for with -f,
+  # both were removed and a, the first in the plan, could not be built.
+  def test_an_installed_node_does_not_hide_what_a_build_needs
+    r = reg(Model::Shape.make("host_a", :distro, deps: [["host_b", nil]]),
+            Model::Shape.make("host_b", :distro, deps: [["host_c", nil]]),
+            Model::Shape.make("host_c", :distro))
+    b = k("host_b", "1.0.0", distro)
+    whole = Model.world(k("host_a", "1.0.0", distro), b,
+                        k("host_c", "1.0.0", distro, mark: :auto))
+
+    assert_equal whole, go(r, Model.world(b), "-s host_a", inv).world
+    assert_equal %w[host_c host_a],
+                 Model.plan(r, Model.world(b), [["host_a", nil]],
+                            Model.scope(inv, Model.parse(%w[-s host_a]),
+                                        arch_is_scope: true))[0].map(&:first)
+
+    # Installed, it is not built, and what it lacks is not looked for:
+    # --check-for-updates says that.
+    w = Model.world(k("host_a", "1.0.0", distro), b)
+    assert_equal w, go(r, w, "-s host_a", inv).world
+    assert_equal whole, go(r, w, "-s host_a -f", inv).world
+    assert_equal "NEEDS_INSTALL host_c",
+                 go(r, w, "--check-for-updates", inv).out
   end
 
   # A package named at two versions -- by name, or by X:ALL -- is
@@ -1028,6 +1055,24 @@ class TestModelRebuildPlansItsDependencies < Minitest::Test
     assert_equal 0, o.rc, o.out
     assert_equal [["base", Ver("1.0.0")], ["top", Ver("1.0.0")]],
                  o.world.map { |x| [x.name, x.ver] }.sort
+    assert o.world.all? { |x| x.record == :ok }
+  end
+
+  # ...and one that is gone from behind a dependency that is there. The
+  # implementation rebuilt top without it.
+  def test_what_is_missing_behind_a_dependency_is_installed_too
+    r = Model::Registry.new([
+      Model::Shape.make("top", :target, arch_list: %w[i386],
+                        deps: [["mid", nil]]),
+      Model::Shape.make("mid", :target, arch_list: %w[i386],
+                        deps: [["base", nil]]),
+      Model::Shape.make("base", :target, arch_list: %w[i386]),
+    ])
+    w = Set[Model.key("top", "1.0.0", tgt, record: :changed),
+            Model.key("mid", "1.0.0", tgt)]
+    o = Model.step(r, w, Model.parse(%w[--rebuild]), ctx)
+    assert_equal 0, o.rc, o.out
+    assert_equal %w[base mid top], o.world.map(&:name).sort
     assert o.world.all? { |x| x.record == :ok }
   end
 end

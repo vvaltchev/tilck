@@ -8,8 +8,9 @@
 # tree behind them), parse the argv with main's own parser into a
 # Request, hand it to the planner (Planner.step) and to the model
 # (Model.step), and compare the world each says the command line
-# leaves, and the exit code. Nothing is written and nothing is
-# scanned: what a command line does is a value, and the two values
+# leaves, and the exit code; and check that each build of the plan
+# finds what it needs when its turn comes. Nothing is written and nothing
+# is scanned: what a command line does is a value, and the two values
 # are compared. What the executor makes of a plan is judged once per
 # kind of action, on disk, in test_executor.rb; and the laws around
 # every command line the suite drives compare the planner's answer
@@ -158,6 +159,7 @@ module Exhaustive
     want = Model.step(reg, keys, Model.parse(c.argv), inv)
 
     problems = compare(c.argv, keys, got, want)
+    problems += unprepared(c.argv, reg, world, got) if !req.dry
     detail = problems.empty? ? "" : "#{c}\n#{problems.join("\n\n")}"
     return Result.new(c.id, problems.empty?, detail)
   rescue StandardError => e
@@ -183,6 +185,29 @@ module Exhaustive
        got.notes.join("\n") != want.out
       out << "says  #{argv.join(' ')}\n  planner: #{got.notes}\n" \
              "  model:   #{want.out.lines(chomp: true)}"
+    end
+    return out
+  end
+
+  # THE LAW OF THE ORDER: each build finds, in the world as the actions
+  # before it have left it, all that its package needs, however far, at
+  # the versions that the request bound. The worlds that compare() holds
+  # against each other are the ones at the end, and say nothing of it.
+  # What a package needs is asked of the model.
+  def unprepared(argv, reg, world, got)
+    out = []
+    for a in got.plans.flat_map(&:actions) do
+      b = a.is_a?(Replace) ? a.build : a
+      if b.is_a?(Build)
+        here = Bridge.keys_of_world(world)
+        gone = Model.closure_of(reg, b.name, b.scope).reject { |n|
+          Model.installed?(here, reg[n], b.bound.fetch(n), b.scope)
+        }
+        out << "L6_order  #{argv.join(' ')}\n  #{a}: without " \
+               "#{gone.join(', ')}" if !gone.empty?
+      end
+      world = Plan.new(actions: [a], scope: nil, bound: {}, notes: [])
+                  .apply(pkgmgr, world)
     end
     return out
   end
