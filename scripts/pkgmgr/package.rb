@@ -1907,7 +1907,7 @@ class Package
     for p in patch_files(ver)
       rel = p.relative_path_from(patch_base(ver))
       info "Applying patch: #{rel}"
-      ok = system("patch", "-p1", "-s", in: p.to_s)
+      ok = Program.run(["patch", "-p1", "-s"], input: p.to_s)
       if !ok
         error "Failed to apply patch: #{rel}"
         return false

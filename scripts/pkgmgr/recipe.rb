@@ -2,7 +2,7 @@
 
 require 'digest'
 require 'fileutils'
-require 'open3'
+require_relative 'program'
 
 #
 # THE RECIPE: what builds a package, as DATA.
@@ -822,11 +822,8 @@ module Recipe
 
     def run_argv(argv, log: nil, stdin: nil, capture: nil)
 
-      # [prog, argv0], not a bare string: a one-element argv would
-      # otherwise go through a shell the moment it contained a space.
-      cmd = argv.length == 1 ? [[argv[0], argv[0]]] : argv
-      out, err, st = Open3.capture3(spawn_env, *cmd, chdir: @dir,
-                                    stdin_data: stdin.to_s)
+      st, out, err = Program.capture(argv, env: spawn_env, dir: @dir,
+                                     input: stdin.to_s)
       append_log(log, out + err)
 
       text = case capture
@@ -835,7 +832,7 @@ module Recipe
              else              out
              end
 
-      return [st.exitstatus, text]
+      return [st, text]
     end
 
     def append_log(log, text)

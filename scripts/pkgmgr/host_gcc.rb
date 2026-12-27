@@ -247,8 +247,8 @@ class HostGccPackage < Package
       bin = File.join(d, "t")
       File.write(src, "#include <string>\nint main(){std::string s;return s.size();}\n")
 
-      if !system("#{inst.path}/install/bin/g++", "-O0", "-o", bin, src,
-                 out: File::NULL, err: File::NULL)
+      if !Program.run(["#{inst.path}/install/bin/g++", "-O0", "-o", bin, src],
+                      out: File::NULL)
         error "the installed g++ cannot compile a trivial C++ program"
         next
       end
@@ -542,8 +542,8 @@ class HostGccPackage < Package
         bin = File.join(d, "t")
         File.write(src, "int main(void){return 0;}\n")
 
-        if !system("#{install}/bin/gcc", "-O0", "-o", bin, src,
-                   out: File::NULL, err: File::NULL)
+        if !Program.run(["#{install}/bin/gcc", "-O0", "-o", bin, src],
+                        out: File::NULL)
           error "the installed gcc cannot compile a trivial program"
           next
         end

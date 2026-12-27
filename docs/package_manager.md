@@ -1428,7 +1428,10 @@ to leave open. Every logic bug the package manager has had was one
 of those shapes, and this is what makes the class unwritable rather
 than merely caught. It also fails the suite if anything but the owners
 reads a value of the machine, the command of the host's compiler first
-(R4): a recipe names one by a token. The
+(R4): a recipe names one by a token. And only `Program`
+(`scripts/pkgmgr/program.rb`) starts what a build runs, or sends a
+signal (R7): the few that are started elsewhere run when nothing is
+built, or answer a question and are gone. The
 allowlist lives in the test, each entry with a reason, and an entry
 that no longer names a real method fails the test.
 

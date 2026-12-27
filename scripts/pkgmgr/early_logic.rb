@@ -2,6 +2,7 @@
 
 require_relative 'arch'
 require_relative 'term'
+require_relative 'program'
 
 require 'pathname'
 require 'etc'
@@ -649,13 +650,11 @@ def run_command(out, argv, env: nil)
   cmd_str = env_to_s(env) + " " + cmd_str if env && !env.empty?
   info "Run: #{cmd_str}"
 
-  args = env ? [env, *argv] : argv
-
   if !out
-    ok = system(*args)
+    ok = Program.run(argv, env: env || {})
   else
     File.open(out, "wb") do |fh|
-      ok = system(*args, out: fh, err: fh)
+      ok = Program.run(argv, env: env || {}, out: fh)
     end
   end
 

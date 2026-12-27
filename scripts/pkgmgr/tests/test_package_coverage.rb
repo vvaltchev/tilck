@@ -35,8 +35,6 @@ class TestApplyPatchesCoverage < Minitest::Test
 
           Dir.mktmpdir do |workdir|
             FileUtils.cd(workdir) do
-              # stub system("patch", ...) to succeed
-              pkg.define_singleton_method(:system) { |*args| true }
               result = bound(pkg).apply_patches(Ver("1.0.0"))
               assert_equal true, result
             end
@@ -60,7 +58,6 @@ class TestApplyPatchesCoverage < Minitest::Test
 
           Dir.mktmpdir do |workdir|
             FileUtils.cd(workdir) do
-              pkg.define_singleton_method(:system) { |*args| true }
               result = bound(pkg).apply_patches(Ver("1.0.0"))
               assert_equal true, result
             end
@@ -80,8 +77,6 @@ class TestApplyPatchesCoverage < Minitest::Test
 
           Dir.mktmpdir do |workdir|
             FileUtils.cd(workdir) do
-              # stub system("patch", ...) to FAIL
-              pkg.define_singleton_method(:system) { |*args| false }
               result = bound(pkg).apply_patches(Ver("1.0.0"))
               assert_equal false, result
             end

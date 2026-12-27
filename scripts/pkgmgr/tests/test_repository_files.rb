@@ -260,11 +260,11 @@ class TestReconfiguredInstall < Minitest::Test
   # Both programs have the cross compiler, and the first alone the terminal.
   def in_place_of_the_terminal(pkg, answer, make)
     given = []
-    pkg.define_singleton_method(:system) { |*argv|
+    menu = ->(argv, env:) {
       given << ENV.values_at("TERM", "CROSS_COMPILE")
       File.rename(".config", ".config.old")
       File.write(".config", "# by menuconfig\nCONFIG_A=y\nCONFIG_B=y\n")
-      true
+      argv.last == "menuconfig"
     }
     pkg.define_singleton_method(:run_command) { |log, argv, env: nil|
       given << ENV.values_at("TERM", "CROSS_COMPILE")
@@ -277,7 +277,7 @@ class TestReconfiguredInstall < Minitest::Test
     STDIN.define_singleton_method(:gets) { answer }
     ok = with_saved_env(["TERM"]) {
       ENV["TERM"] = "xterm-kitty"
-      yield
+      Program.stub(:run, menu) { yield }
     }
     pre = "#{ALL_ARCHS["riscv64"].gcc_tc}-linux-"
     assert_equal [["xterm-kitty", pre], ["dumb", pre]], given

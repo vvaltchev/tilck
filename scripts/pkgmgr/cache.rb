@@ -204,7 +204,7 @@ module Cache
 
     # Thin wrappers around the git command. Tests replace these to
     # simulate git behavior without a real repo.
-    def run_git(*args) = system("git", *args)
+    def run_git(*args) = Program.run(["git", *args])
     def capture_git(*args) = Open3.capture2("git", *args)
 
     # Replaced by the tests as well: a suite that really waited would
@@ -358,7 +358,7 @@ module Cache
     module_function
 
     # `dir`, under the current directory, as the archive `out`.
-    def create(dir, out) = system("tar", "cfz", out, dir)
+    def create(dir, out) = Program.run(["tar", "cfz", out, dir])
 
     # The content of `basename` at the top of the packed tree, or nil
     # where the archive has no such member or is no archive of ours.
@@ -639,7 +639,7 @@ module Cache
         argv << "--warning=no-unknown-keyword"
       end
 
-      ok = system(*argv)
+      ok = Program.run(argv)
       raise LocalError, "Extracting #{tarfile} failed" if !ok
 
       contents = Dir.children(".")

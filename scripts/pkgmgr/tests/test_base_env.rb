@@ -96,7 +96,7 @@ class TestBaseEnv < Minitest::Test
 
     # As busybox's and u-boot's: a menu, and the build again.
     def config_impl
-      return false if !system(*note("configure"))
+      return false if !Program.run(note("configure"))
       File.write(".config", "")
       return rebuild_from_config("a.config") {
         run_command("build.log", note("rebuild"))

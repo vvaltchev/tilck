@@ -62,7 +62,8 @@ class BusyBoxPackage < Package
     # configure runs this in the installed version's directory.
     be = deps_build_env.expand(BuildCtx.new(self, Pathname.pwd))
 
-    ok = system(be.env, "make", *be.kconfig_make_vars, "menuconfig")
+    ok = Program.run(["make", *be.kconfig_make_vars, "menuconfig"],
+                     env: be.env)
     return false if !ok
 
     fix_config_file

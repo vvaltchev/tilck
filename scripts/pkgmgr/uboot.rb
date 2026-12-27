@@ -69,7 +69,8 @@ class UbootPackage < Package
     ctx = BuildCtx.new(self, Pathname.pwd)
     be = deps_build_env.expand(ctx)
 
-    ok = system(be.env, "make", *be.kconfig_make_vars, "menuconfig")
+    ok = Program.run(["make", *be.kconfig_make_vars, "menuconfig"],
+                     env: be.env)
     return false if !ok
 
     fix_config_file

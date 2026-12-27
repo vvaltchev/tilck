@@ -36,11 +36,16 @@
 #       each of the doors that add to it is on the list, by method.
 #
 #   R6  a use of the standard input -- STDIN, $stdin, a bare gets, a
-#       program that is given one (`in:`) -- anywhere but its owners, or a
-#       door of BaseEnv opened anywhere but where it is known to be. A
-#       build has nothing on its standard input because it is all inside
-#       of BaseEnv.enter: what could give it the user's terminal back is
-#       one of these.
+#       program that is given one (`in:`, or Program's `input:`) --
+#       anywhere but its owners, or a door of BaseEnv opened anywhere but
+#       where it is known to be. A build has nothing on its standard input
+#       because it is all inside of BaseEnv.enter: what could give it the
+#       user's terminal back is one of these.
+#
+#   R7  a program started, or a signal sent, anywhere but in Program.
+#       What has to be true of every program of a build is made true
+#       there; one that is started elsewhere has none of it, and nobody
+#       would notice before it matters.
 #
 # There was a third rule, R3, on writes to the scope variables outside
 # the methods that opened and closed them. A scope is a value now
@@ -67,6 +72,15 @@ module AmbientLint
   COMPARISONS  = %i[== != eql?].freeze
   READS_INPUT  = %i[gets readline readlines].freeze
   DOORS        = %i[enter leave].freeze
+
+  # What starts a program, or signals one: of Kernel, bare or not, and of
+  # those that have it for a purpose (an empty list is all they have). A
+  # command between backticks is a node of its own.
+  STARTS       = %i[system spawn exec fork].freeze
+  STARTERS     = {
+    "Kernel" => STARTS, "Open3" => [], "PTY" => [], "IO" => %i[popen],
+    "Process" => %i[spawn exec fork daemon detach kill],
+  }.freeze
 
   # `arch` and `compiler` are each a part of a coordinate, and an
   # InstallInfo still carries them. `target_arch` is not one: it is
@@ -130,6 +144,12 @@ module AmbientLint
 
   def call?(x) = x.is_a?(RubyTree::Node) && CALLS.include?(x.type)
 
+  # Is the innermost call around a node one of Program's?
+  def for_program?(tree, up)
+    call = up.find { |n| n.type == :method_add_arg }&.children&.first
+    return call&.type == :call && tree.text(call.children[0]) == "Program"
+  end
+
   # `up` is the chain of enclosing nodes, nearest first. The method a
   # violation is reported in is the nearest def on it; a
   # module_function module (Main, Layout) and a class body look the
@@ -156,10 +176,16 @@ module AmbientLint
     when :fcall, :command, :vcall
       found.call(:R5) if call_name(node) == :getenv
       found.call(:R6) if READS_INPUT.include?(call_name(node))
+      found.call(:R7) if STARTS.include?(call_name(node))
 
     when :assoc_new
       key = node.children[0]
-      found.call(:R6) if key.type == :@label && key.text == "in:"
+      found.call(:R6) if key.type == :@label &&
+                         (key.text == "in:" ||
+                          key.text == "input:" && for_program?(tree, up))
+
+    when :xstring_literal
+      found.call(:R7)
 
     when :binary
       left, op, _right = node.children
@@ -176,6 +202,10 @@ module AmbientLint
       end
       found.call(:R6) if DOORS.include?(call_name(node)) &&
                          tree.text(recv) == "BaseEnv"
+
+      if (names = STARTERS[tree.text(recv).delete_prefix("::")])
+        found.call(:R7) if names.empty? || names.include?(call_name(node))
+      end
 
     end
   end

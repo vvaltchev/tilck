@@ -3,7 +3,7 @@
 # The package manager reads its inputs through their owners, and
 # nowhere else. See tests/lint/ambient.rb for what is checked and why.
 #
-# Five lists live here, on purpose, where a reviewer sees them:
+# Six lists live here, on purpose, where a reviewer sees them:
 #
 #   ALLOW   the R1 readers that are supposed to exist, each with the
 #           reason. An entry must still name a real method, or the
@@ -15,6 +15,10 @@
 #   R5_ALLOW  the same for R5, the environment of the process.
 #
 #   R6_ALLOW  the same for R6, its standard input.
+#
+#   R7_ALLOW  the same for R7, the programs started and the signals sent
+#           outside of Program, each as the source spells it: the reason
+#           is about that one, and not about the next in the same method.
 #
 #   R2_PINNED  the partial-key comparisons the tree still has. This
 #           list SHRINKS: the identity migration behind InstallSelector
@@ -152,7 +156,10 @@ class TestLintAmbient < Minitest::Test
     "busybox.rb#config_impl" => "-C: the question after the menu",
     "uboot.rb#config_impl" => "-C: the question after the menu",
 
+    # what a program is given
+    "program.rb#initialize" => "what its caller says",
     "package.rb#apply_patches" => "patch reads the patch there",
+    "recipe.rb#run_argv" => "a text of the recipe's, or an empty one",
 
     # the doors
     "executor.rb#build" => "a build, all of it",
@@ -160,6 +167,56 @@ class TestLintAmbient < Minitest::Test
     "package.rb#rebuild_from_config" =>
       "a build after the menu: out of the one, and into the other",
     "source_ref.rb#download" => "the fetch of a source, which is no build",
+  }.freeze
+
+  # Who may start a program, or send a signal, by itself. What a build runs
+  # to do something is Program's. A new entry is a program that no build
+  # runs, or one that is asked a question and is gone at once: it writes
+  # nothing, so that nothing is lost if it outlives us.
+  R7_ALLOW = {
+    "program.rb#run" =>
+      [["Process.spawn(*@command, @options)"], "the place"],
+
+    # when no build runs
+    "early_logic.rb#get_host_distro" =>
+      [["`sw_vers -productVersion 2>/dev/null`",
+        "`uname -r 2>/dev/null`"],
+       "which host this is, asked when the package manager starts"],
+    "early_logic.rb#detect_cc_info" =>
+      [["`\#{Shellwords.escape(cc)} -v 2>&1`"],
+       "which compiler the host has, asked when it starts"],
+    "early_logic.rb#total_ram" =>
+      [["`sysctl -n hw.memsize 2>/dev/null`",
+        "`sysctl -n hw.physmem 2>/dev/null`"],
+       "how much memory the host has, asked when it starts"],
+    "main.rb#main" =>
+      [["exec(RbConfig.ruby, *args)"],
+       "-t: the package manager becomes its own test suite"],
+    "system_deps.rb#run" =>
+      [["system(*argv.map(&:to_s))"],
+       "the installer of a system package, before any build"],
+    "system_pkgs.rb#run_quiet" =>
+      [["system(*argv.map(&:to_s), out: File::NULL, err: File::NULL)"],
+       "is a system package there, before any build"],
+    "system_pkgs.rb#run_capture" =>
+      [["IO.popen([*argv.map(&:to_s), err: File::NULL], &:read)"],
+       "which version of it, before any build"],
+
+    # a question
+    "cache.rb#capture_git" =>
+      [["Open3.capture2(\"git\", *args)"], "the commit of a clone"],
+    "cache.rb#process_alive?" =>
+      [["Process.kill(0, pid)"],
+       "signal 0: is there such a process? None is sent to it"],
+    "portability.rb#read_refs" =>
+      [["`\#{readelf} -lWd \#{path.to_s.shellescape} 2>/dev/null`"],
+       "what an ELF file declares"],
+    "portability.rb#resolve_libs" =>
+      [["`\#{cmd} 2>/dev/null`"],
+       "the loader, told by LD_TRACE_LOADED_OBJECTS to start nothing"],
+    "system_libs.rb#resolved_by" =>
+      [["IO.popen(BaseEnv.vars, \"ldd "],
+       "the libraries that an ELF file finds"],
   }.freeze
 
   R2_PINNED = [].freeze
@@ -256,11 +313,57 @@ class TestLintAmbient < Minitest::Test
                  "these do not use the standard input any more: remove them"
   end
 
+  # --- R7 ---------------------------------------------------------------
+
+  def test_r7_a_program_is_started_and_signalled_only_by_its_owner
+    left = AmbientLint.apply_allowlist(of(:R7), R7_ALLOW)
+
+    assert_empty left,
+                 "these start a program, or signal one, by themselves. What " \
+                 "a build runs is Program's (Program.run, run_command, a " \
+                 "Run step); anything else has an R7_ALLOW entry with a " \
+                 "reason:\n#{report(left)}"
+  end
+
+  # Each entry is about what it names, all of it and nothing besides: a
+  # second program in the same method needs a reason of its own.
+  def test_the_r7_allowlist_says_what_is_started
+    by = of(:R7).group_by(&:where)
+    for key, (starts, _) in R7_ALLOW do
+      found = by.fetch(key, []).map(&:text)
+      assert_equal starts.length, found.length, "#{key}: #{found}"
+      starts.zip(found).each { |s, f| assert_includes f, s, key }
+    end
+  end
+
+  # "Before any build" is what makes the reasons of system_*.rb good: what
+  # a build asks of them is where a command is, and that starts nothing.
+  def test_no_build_runs_what_is_for_the_system_s_packages
+    runs = /\brun_quiet\b|\brun_capture\b|\benv\.run\b|\bSystemDeps\.\w+/
+    asked = AmbientLint.sources(PKGMGR).flat_map { |f|
+      next [] if %w[system_deps.rb system_pkgs.rb].include?(f.basename.to_s)
+      f.readlines.grep_v(/^\s*#/).flat_map { |l|
+        l.scan(runs).map { |what| [f.basename.to_s, what] }
+      }
+    }
+    assert_equal [["cargo_build.rb", "SystemDeps.env"],
+                  ["main.rb", "SystemDeps.check_plan"],
+                  ["package.rb", "SystemDeps.env"]], asked
+  end
+
+  # What the loader is told not to do, it is told in the same method.
+  def test_the_loader_is_asked_and_starts_nothing
+    src = (PKGMGR / "portability.rb").read
+    body = src[/^  def resolve_libs.*?^  end/m]
+    assert_match(/^    env = "LD_TRACE_LOADED_OBJECTS=1 "$/, body)
+    assert_match(/^    cmd = "\#\{env\}/, body)
+  end
+
   # --- the lists ----------------------------------------------------------
 
   def test_the_allowlist_names_things_that_exist
     for key, reason in [*ALLOW, *R2_ALLOW, *R4_ALLOW, *R5_ALLOW,
-                        *R6_ALLOW] do
+                        *R6_ALLOW, *R7_ALLOW.transform_values(&:last)] do
       file, meth = key.split("#", 2)
       path = PKGMGR / file
 
@@ -311,23 +414,34 @@ class TestLintAmbient < Minitest::Test
         def c = ["CC=\#{HOST_CC_CMD}", OS]
         def d = [Write(path: "x", text: ENV["LDFLAGS"]), getenv("CFLAGS", "")]
         def e(base = ENV) = ENV["PATH"] = base["PATH"]
-        def f = system("make", "menuconfig", in: $stdin)
+        def f = [@x.run("make", "menuconfig", in: $stdin), Process.wait(x)]
         def g = [STDIN.gets, gets, @file.gets, for x in list do x end]
+        def k = Program.run(["a"], env: @x.y(input: 1), input: "b")
         def h = BaseEnv.leave { @door.enter { BaseEnv.enter(:terminal) } }
+        def i = [system("a"), `b \#{c}`, %x(d), @x.system("e"), spawn]
+        def j(pid)
+          exec "a"
+          IO.popen(["b"], &:read)
+          Open3.capture2e "c"
+          ::Process.kill(:TERM, pid)
+          Kernel.fork { PTY.spawn("d") }
+        end
       end
     RUBY
 
     found = AmbientLint.scan_source(src, file: "planted.rb")
     rules = found.map(&:rule).sort
 
-    assert_equal [*[:R1] * 2, :R2, *[:R4] * 3, *[:R5] * 4, *[:R6] * 6],
+    assert_equal [*[:R1] * 2, :R2, *[:R4] * 3, *[:R5] * 4, *[:R6] * 7,
+                  *[:R7] * 10],
                  rules, found.map(&:to_s).join("\n")
     assert_equal ["planted.rb#a", "planted.rb#a", "planted.rb#b",
                   "planted.rb#<top>", "planted.rb#c", "planted.rb#c",
                   "planted.rb#d", "planted.rb#d", "planted.rb#e",
                   "planted.rb#e", *%w[f g h].flat_map { |m|
                     ["planted.rb##{m}"] * 2
-                  }],
+                  }.insert(4, "planted.rb#k"), *["planted.rb#i"] * 4,
+                  *["planted.rb#j"] * 6],
                  found.map(&:where)
   end
 

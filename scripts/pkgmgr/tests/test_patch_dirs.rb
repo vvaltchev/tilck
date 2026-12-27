@@ -138,8 +138,9 @@ class TestTheRecordHasThePatchesThatWereApplied < Minitest::Test
   def applied_by(pkg, sc)
     out = []
     b = pkg.at(sc)
-    b.define_singleton_method(:system) { |*_, **kw| out << kw.fetch(:in) }
-    assert b.apply_patches(Ver("1.0.0"))
+    Program.stub(:run, ->(_, input:) { out << input }) {
+      assert b.apply_patches(Ver("1.0.0"))
+    }
     return out
   end
 
