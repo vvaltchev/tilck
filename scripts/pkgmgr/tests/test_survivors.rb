@@ -534,8 +534,10 @@ class TestSurvivorsToo < Minitest::Test
   end
 
   # package_manager.rb:758  `if pkg.host_tier == :stack` -> `!=`
-  # The portability audit runs on stack packages and on nothing else.
-  def test_only_stack_packages_are_audited
+  # The portability audit runs on what is a stack's -- a stack package,
+  # and a package of the distro that says it has something for one -- and
+  # on nothing else.
+  def test_only_what_is_a_stacks_is_audited
     with_fake_tc do
       with_stubbed_externals do
         audited = []
@@ -546,11 +548,15 @@ class TestSurvivorsToo < Minitest::Test
         begin
           pkgmgr.register(stack_pkg("host_s"))
           pkgmgr.register(distro_pkg("host_d"))
+          cc = distro_pkg("host_cc")
+          cc.define_singleton_method(:stack_parts) { ["install/lib"] }
+          pkgmgr.register(cc)
           with_host_stack(A) {
             pkgmgr.install("host_s")
             pkgmgr.install("host_d")
+            pkgmgr.install("host_cc")
           }
-          assert_equal ["host_s"], audited
+          assert_equal ["host_s", "host_cc"], audited
         ensure
           pkgmgr.singleton_class.send(:remove_method, :audit_portability)
         end

@@ -485,7 +485,7 @@ module Executor
     # an application is exactly the thing whose linkage matters most.
     # After any composition, since a package whose paths name the
     # sysroot cannot be inspected until the sysroot is real.
-    return pkg.host_tier != :stack || pkgmgr.audit_portability(pkg, ver)
+    return pkg.stack_parts.empty? || pkgmgr.audit_portability(pkg, ver)
   end
 
   #

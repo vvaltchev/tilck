@@ -205,11 +205,23 @@ class HostGccPackage < Package
     dir = stack_compiler_dir(gcc_ver)
     return [] if dir.nil?
 
-    runtime = dir / "install" / scope.host.abi.gcc_libdir
+    runtime = dir / runtime_dir
     frags = [[dir / "install" / "bin", "usr/bin"]]
     frags << [runtime, "usr/lib"] if runtime.directory?
     return frags
   end
+
+  # Where an install has the runtime of the programs it compiles:
+  # libstdc++, libgcc_s, libgomp. Built with the stack's glibc, and
+  # loaded with it.
+  def runtime_dir = "install/#{scope.host.abi.gcc_libdir}"
+  def stack_parts = [runtime_dir]
+
+  # That runtime is made before there is a compiler that writes an RPATH:
+  # the specs are rewritten once the compiler is finished. A program that
+  # loads it has one, which comes before LD_LIBRARY_PATH for what its
+  # libraries need too.
+  def portability_hostile_check? = false
 
   def expected_files(ver = nil) = [
     ["install/bin/gcc", false],

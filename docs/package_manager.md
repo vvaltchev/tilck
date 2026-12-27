@@ -345,6 +345,15 @@ declared portable whose binaries reference anything outside the toolchain
 fails its install. A `:distro` package makes no such promise and is not
 asked to keep it.
 
+One install can have both kinds of file. The programs of `host_gcc` are the
+distro's, and the C++ runtime it has for what it compiles is its stack's:
+loaded by our loader, with our C library. The package says which directories
+of an install are the stack's (`Package#stack_parts`: all of a `:stack` one,
+none of most others), the audit looks at those, and the record of the host's
+libraries is made of the rest. The host's loader was once asked about all of
+it, and an update of the distro's `libgcc_s` made six compilers stale that do
+not load it.
+
 A composed sysroot sits beside `pkgs/`, not inside it: a sysroot is a
 *view* over installed packages rather than an installation, and putting
 packages one level down means no scanner has to be taught to skip it. It

@@ -1090,12 +1090,13 @@ class PackageManager
     return [readelf, loader]
   end
 
-  # Check that an installed stack package references nothing outside
-  # the toolchain. Returns true when clean.
+  # Check that what is the stack's in an install references nothing
+  # outside the toolchain. Returns true when clean.
   #
-  # Only stack packages are audited. binutils and gcc are :distro
-  # and link the system libc by design: they are build tools, and what
-  # they link against never reaches what they produce.
+  # Only that (Package#stack_parts): all of a stack package. binutils and
+  # gcc are :distro and link the system libc by design: they are build
+  # tools, and what they link against never reaches what they produce. But
+  # the runtime that a gcc comes with does.
   def audit_portability(pkg, ver)
 
     inst = pkg.find_install(ver)
@@ -1113,10 +1114,12 @@ class PackageManager
            "(see Package#portability_hostile_check?)"
     end
 
-    violations = Portability.audit(
-      inst.path, allowed: [TC], abi: env_scope.host.abi, readelf: readelf,
-      loader: loader, hostile: hostile
-    )
+    violations = pkg.stack_parts.flat_map { |part|
+      Portability.audit(
+        inst.path / part, allowed: [TC], abi: env_scope.host.abi,
+        readelf: readelf, loader: loader, hostile: hostile
+      )
+    }
 
     return true if violations.empty?
 

@@ -1256,7 +1256,7 @@ class Package
                       argv: argv,
                       sources: build_sources(inst.ver),
                       syslibs: links_the_host? ?
-                                 SystemLibs.of_install(inst.path) : {})
+                                 host_libs_of(inst.path) : {})
   end
 
   # What the record beside `inst` says, in today's terms, or nil
@@ -1316,6 +1316,22 @@ class Package
   # package against our sysroot, a :portable one static, a target
   # package against musl) do not, and the audit holds them to it.
   def links_the_host? = on_host && [:distro, :compiler].include?(host_tier)
+
+  # The host's libraries that the install in `dir` links, each with its
+  # digest: asked of what is the host's in it.
+  def host_libs_of(dir)
+    return SystemLibs.of_install(dir, except: stack_parts.map { |p| dir / p })
+  end
+
+  # What of an install is the STACK's: the directories of it whose files
+  # run on the stack's C library, found by the stack's loader. They may
+  # reference the toolchain and nothing outside of it, and the audit holds
+  # them to that; the rest of an install is the host's.
+  #
+  # All of it for a :stack package, and nothing for any other but a
+  # compiler: its programs are the distro's, and what it has ready for the
+  # programs that it compiles is the stack's.
+  def stack_parts = host_tier == :stack ? ["."] : []
 
   #
   # What an installed version's record says about it.
@@ -1612,11 +1628,11 @@ class Package
   #
   # Yes for everything built with our toolchain: those binaries carry
   # an RPATH and must resolve correctly no matter what the environment
-  # says. glibc is the exception, and the only one expected — the
-  # library its own utilities need IS glibc, upstream does not rpath
-  # them, and there is nothing for an RPATH to point at but the
-  # loader's own home. Such a package is still audited, just without
-  # the environment competing.
+  # says. What is built before that toolchain is there is the exception:
+  # glibc — the library its own utilities need IS glibc, upstream does
+  # not rpath them, and there is nothing for an RPATH to point at but the
+  # loader's own home — and the C++ runtime of host_gcc. Such a package
+  # is still audited, just without the environment competing.
   def portability_hostile_check? = true
 
   # What this package contributes to the composed sysroot.

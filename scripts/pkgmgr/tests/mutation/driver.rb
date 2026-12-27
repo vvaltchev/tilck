@@ -68,6 +68,7 @@ module Mutation
       noarch_package_get_install_list stack_coords_on_disk stack_gcc_ver
       default_cc install_archs get_install_list read_install_list
       stack_of_install future_install with_mark
+      links_the_host? host_libs_of stack_parts
     ],
     "package_manager.rb" => %w[
       env_scope stack_coords uninstall

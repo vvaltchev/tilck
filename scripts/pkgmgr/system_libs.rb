@@ -21,6 +21,13 @@
 # entry (a bare absolute path, no "=>") is kept too, since the
 # interpreter is the one library every dynamic binary needs.
 #
+# The host's loader is the one to ask about the files that it loads. An
+# install can have others: the C++ runtime of a GCC of ours is loaded by
+# the loader of its stack, with the libraries of the stack, and asked
+# about it the host's named the libgcc_s of the host. Which files those
+# are is the package's to say (Package#stack_parts), and what they load
+# is the audit's to judge.
+#
 require 'digest'
 require 'shellwords'
 require 'set'
@@ -31,12 +38,14 @@ module SystemLibs
   module_function
 
   # {absolute path => sha256 digest} of every host library the ELF
-  # files under `dir` resolve to, `tc` excluded. Symlinks are resolved
-  # first, so that a library replaced behind its soname link is seen
-  # as the new file it is.
-  def of_install(dir, tc: TC)
+  # files under `dir` resolve to, `tc` excluded, but for the files under
+  # the directories in `except`. Symlinks are resolved first, so that a
+  # library replaced behind its soname link is seen as the new file it
+  # is.
+  def of_install(dir, tc: TC, except: [])
     paths = Set.new
     for f in Dir.glob("#{dir}/**/*") do
+      next if except.any? { |d| f.start_with?("#{d}/") }
       # A directory, a symlink (the same file, already seen through
       # its own name) and a non-ELF file each contribute nothing
       # either way: elf? reads four bytes and ldd refuses what is not

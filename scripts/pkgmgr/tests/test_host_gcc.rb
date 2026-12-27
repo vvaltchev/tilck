@@ -79,6 +79,24 @@ class TestHostGccVersionDecisions < Minitest::Test
     end
   end
 
+  # What a gcc has for the programs that it compiles, and that alone, is
+  # the stack's: it is what its sysroot has in usr/lib.
+  def test_the_runtime_is_the_stacks_and_the_programs_are_the_hosts
+    with_fake_tc do
+      Dir.mktmpdir do |d|
+        dir = Pathname(d)
+        FileUtils.mkdir_p(dir / "install/lib64")
+        b = bound(@pkg)
+        b.define_singleton_method(:stack_compiler_dir) { |_| dir }
+        assert_equal ["install/lib64"], b.stack_parts
+        assert_equal [[dir / "install/bin", "usr/bin"],
+                      [dir / b.stack_parts.first, "usr/lib"]],
+                     b.sysroot_fragments(Ver("11.5.0"))
+        refute b.portability_hostile_check?
+      end
+    end
+  end
+
   # The same shape of bug: this check validated default_ver, so a
   # supported default would have waved through an unsupported request.
   def test_unsupported_versions_are_rejected

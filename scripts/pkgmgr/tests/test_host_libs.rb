@@ -131,6 +131,95 @@ class TestSystemLibsRecorded < Minitest::Test
     end
   end
 
+  # What is the stack's in an install of the distro's is loaded by the
+  # stack's loader: the host's is not asked about it, and answers for the
+  # rest. A directory whose name only starts the same is the rest.
+  def test_the_hosts_loader_is_not_asked_about_what_is_the_stacks
+    Dir.mktmpdir do |d|
+      d = File.realpath(d)
+      asked = []
+      ask = ->(f) { asked << f.delete_prefix("#{d}/"); [] }
+      for f in %w[bin/cc lib64/librt.so.1 lib64/sub/x.so lib64-2/y.so] do
+        FileUtils.mkdir_p(File.dirname("#{d}/#{f}"))
+        File.binwrite("#{d}/#{f}", "\x7fELF")
+      end
+      SystemLibs.stub(:resolved_by, ask) do
+        SystemLibs.of_install(Pathname(d), except: [Pathname(d) / "lib64"])
+      end
+      assert_equal %w[bin/cc lib64-2/y.so], asked.sort
+    end
+  end
+
+  # A compiler as ours: its program links the host's C++ runtime or C
+  # library, and the runtime that it has for what it compiles links the
+  # stack's. The host's loader finds the host's for both.
+  class CompilerFake < TestHelper::FakePackage
+    def initialize
+      super("host_cc", on_host: true, host_tier: :distro,
+            arch_list: ALL_HOST_ARCHS.values)
+    end
+    def stack_parts = ["install/lib64"]
+    def install_impl_internal(install_dir)
+      for f in %w[bin/cc lib64/librt.so.1] do
+        FileUtils.mkdir_p((install_dir / "install" / f).dirname)
+        File.binwrite(install_dir / "install" / f, "\x7fELF")
+      end
+      super
+    end
+  end
+
+  def test_the_record_of_a_compiler_does_not_say_what_its_runtime_links
+    with_fake_tc do
+      with_stubbed_externals do
+        Dir.mktmpdir do |host|
+          host = File.realpath(host)
+          for l in %w[libc.so libgcc_s.so] do
+            File.write("#{host}/#{l}", l)
+          end
+          links = ->(f) {
+            [File.basename(f) == "cc" ? "#{host}/libc.so" :
+                                        "#{host}/libgcc_s.so"]
+          }
+          cc = CompilerFake.new
+          pkgmgr.register(cc)
+          SystemLibs.stub(:resolved_by, links) { pkgmgr.install("host_cc") }
+          inst = bound(cc).find_install(Ver("1.0.0"))
+          assert_equal ["#{host}/libc.so"],
+                       BuildInputs.syslibs_of(inst.path).keys
+
+          File.write("#{host}/libgcc_s.so", "updated")
+          assert_equal :ok, bound(cc).build_inputs_state_of(inst)
+          File.write("#{host}/libc.so", "updated")
+          assert_equal :changed, bound(cc).build_inputs_state_of(inst)
+        end
+      end
+    end
+  end
+
+  # ...and what it links is for the audit to say, which looks at that and
+  # not at the programs.
+  def test_the_audit_of_a_compiler_is_of_its_runtime
+    with_fake_tc do
+      with_stubbed_externals do
+        cc = CompilerFake.new
+        lib = FakePackage.new("host_s", on_host: true, host_tier: :stack,
+                              arch_list: ALL_HOST_ARCHS.values)
+        [cc, lib].each { |p| pkgmgr.register(p) }
+        seen = []
+        bad = Portability::Violation.new("x", "unresolved", "libz.so")
+        look = ->(root, **) { seen << root; [bad] }
+        Portability.stub(:audit, look) do
+          for name in %w[host_cc host_s] do
+            out, = capture_io { refute pkgmgr.install(name) }
+            assert_match(/#{name} 1.0.0 is not portable/, out)
+          end
+        end
+        assert_equal [bound(cc).install_dir(Ver("1.0.0")) / "install/lib64",
+                      bound(lib).install_dir(Ver("1.0.0"))], seen
+      end
+    end
+  end
+
   # Only the tiers that link the host record anything: a :stack
   # package's binaries resolve into the toolchain, a target's into
   # nothing of the host's.
