@@ -18,6 +18,7 @@
 require_relative 'early_logic'
 require_relative 'arch'
 require_relative 'host_abi'
+require_relative 'system_compiler'
 
 Host = Data.define(:os, :arch, :distro, :cc) do
 
@@ -31,6 +32,10 @@ Host = Data.define(:os, :arch, :distro, :cc) do
   # The facts of this machine's binaries (host_abi.rb), or nil where
   # the table has no row for it.
   def abi = HostABI.for(machine)
+
+  # The compiler this machine came with, as a recipe says it
+  # (system_compiler.rb): $CC's or gcc, or the one of another name.
+  def system_compiler(**names) = SystemCompiler.for(machine, **names)
 
   def to_s = "#{machine} #{distro} #{cc}"
 end

@@ -795,7 +795,16 @@ class Package
     return Ver(File.basename(staging_path.to_s))
   end
 
-  # The host compiler, told the C and C++ its sources are written in.
+  # The system's compiler, for a package that it builds: whatever runs on
+  # the host and is no work of a stack's own compiler. A recipe asks for it
+  # here and names none by itself (system_compiler.rb says why).
+  #
+  #   Within(env: system_compiler.env, ...)   a configure, a cmake
+  #   *system_compiler.vars                   a make with a CC of its own
+  #   *system_compiler.kbuild_vars            one with a HOSTCC
+  def system_compiler = scope.host.system_compiler
+
+  # The same, told the C and C++ its sources are written in.
   #
   # For a configure line: GCC 15 made C23 the default, under which
   # `void g()` declares a function of no arguments, and GCC 16 made
@@ -808,10 +817,7 @@ class Package
   #
   # On CC and CXX rather than CFLAGS: gmp replaces its ABI-tuned flags
   # with a CFLAGS it is handed, and keeps them beside a CC.
-  def host_compiler_gnu17 = [
-    "CC=$HOST_CC -std=gnu17",
-    "CXX=$HOST_CXX -std=gnu++17",
-  ]
+  def host_compiler_gnu17 = system_compiler.reading("gnu17", "gnu++17").vars
 
   def id = @name
   def ==(other) = (other.is_a?(Package) ? id == other.id : super)

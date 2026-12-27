@@ -157,8 +157,11 @@ class TestGccPrereqsAreCompiledAsGnu17 < Minitest::Test
   def test_gmp_is_configured_with_the_host_compiler_in_gnu17
     argv = configure_argv_of(HostGmpPackage.new)
     assert_equal "../configure", argv[0]
-    assert_includes argv, "CC=#{HOST_CC_CMD} -std=gnu17"
-    assert_includes argv, "CXX=#{HOST_CXX_CMD} -std=gnu++17"
+    any = SystemCompiler.any_cpu_flags(Host.env.machine)
+    assert_includes argv, [HOST_CC_CMD, *any, "-std=gnu17"]
+                            .join(" ").prepend("CC=")
+    assert_includes argv, [HOST_CXX_CMD, *any, "-std=gnu++17"]
+                            .join(" ").prepend("CXX=")
     assert_empty argv.grep(/\ACFLAGS=/),
                  "a CFLAGS would replace gmp's own ABI-tuned flags"
   end

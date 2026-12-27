@@ -11,3 +11,22 @@
 # installed binary. A new generation is a new directory rather than a
 # migration, so the old one keeps working until it is deleted.
 TOOLCHAIN_DIR_NAME=toolchain5
+
+# What tells the system's compiler to make code for every CPU of an
+# architecture, by machine (<os>_<arch>): for SystemCompiler, from which a
+# build that this compiler does has its command (pkgmgr/system_compiler.rb).
+# Here, where the bootstrap reads them too: it builds Ruby when there is none,
+# with the same compiler. It does not say them yet.
+#
+# A distro chooses for which CPUs its compiler makes code when nobody says,
+# and what is built in one machine's toolchain has to run in another's. The
+# tuning is said too, being one more default of the distro's. GCC and clang
+# take the same words.
+#
+# x86-64 is the first there was of the 64-bit ones, and armv8-a of Arm's. No
+# line for macOS: its compiler has one maker, and the CPU it assumes is the
+# first that Apple made a Mac of. A machine with no line here leaves its
+# compiler to its default.
+ANY_CPU_FLAGS_linux_x86_64="-mtune=generic -march=x86-64"
+ANY_CPU_FLAGS_linux_aarch64="-mtune=generic -march=armv8-a"
+ANY_CPU_FLAGS_freebsd_x86_64="-mtune=generic -march=x86-64"

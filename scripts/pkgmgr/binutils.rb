@@ -99,6 +99,7 @@ class HostBinutilsPackage < Package
     # no symbol from it: one more library of the host that the install
     # would depend on, for nothing. Empty is the answer "none is needed".
     Within(dir: "build", env: {
+      **system_compiler.env,
       "ZSTD_CFLAGS" => "-I$host_zstd/install/include",
       "ZSTD_LIBS"   => "-L$host_zstd/install/lib -lzstd",
       "LEXLIB"      => "",

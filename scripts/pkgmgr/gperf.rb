@@ -57,10 +57,12 @@ class HostGperfPackage < Package
   end
 
   def build_steps(ver = default_ver) = [
-    Run(log: "configure.log",
-        argv: ["./configure", "--prefix=$INSTALL/install"]),
-    Run(log: "build.log", argv: ["make", "-j$PAR"]),
-    Run(log: "install.log", argv: ["make", "install"]),
+    Within(env: system_compiler.env, steps: [
+      Run(log: "configure.log",
+          argv: ["./configure", "--prefix=$INSTALL/install"]),
+      Run(log: "build.log", argv: ["make", "-j$PAR"]),
+      Run(log: "install.log", argv: ["make", "install"]),
+    ]),
     Prune(),
   ]
 end

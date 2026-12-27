@@ -114,14 +114,12 @@ class TestPortablePackageDefs < Minitest::Test
     end
   end
 
-  # The one package of a stack that the system's compiler builds: it is
-  # told for which CPUs, and does not use the default of the distro.
-  def test_glibc_is_built_for_any_cpu
+  # The one package of a stack that the system's compiler builds, and only
+  # its GCC can: said by name, since $HOST_CC is what $CC names.
+  def test_glibc_is_built_by_the_systems_gcc
     argv = Recipe.all_argv(bound(pkg("host_glibc")).build_steps)
-    said = argv.grep(/\AC(C|XX)=/)
-    assert_equal [scope.host.abi.for_any_cpu("gcc"),
-                  scope.host.abi.for_any_cpu("g++")],
-                 said.map { |a| a.split("=", 2).last }
+    assert_equal scope.host.system_compiler(cc: "gcc", cxx: "g++").vars,
+                 argv.grep(/\AC(C|XX)=/)
   end
 
   def test_glibc_minimum_kernel_is_declared
@@ -161,7 +159,7 @@ class TestOurZstd < Minitest::Test
     with_real_registry do
       told = pkgmgr.get("host_binutils").at(scope).build_steps
                    .find { |s| s.is_a?(Recipe::Within) }
-      assert_equal %w[ZSTD_CFLAGS ZSTD_LIBS LEXLIB], told.env.keys
+      assert_equal %w[CC CXX ZSTD_CFLAGS ZSTD_LIBS LEXLIB], told.env.keys
       for name in %w[ZSTD_CFLAGS ZSTD_LIBS] do
         assert_includes told.env[name], "$host_zstd/install"
       end

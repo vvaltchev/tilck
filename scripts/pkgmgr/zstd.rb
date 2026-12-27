@@ -89,7 +89,7 @@ class HostZstdPackage < Package
   def build_steps(ver = default_ver) = [
     Run(log: "build.log", argv: [
       "make", "-C", "lib", "-j$PAR", "libzstd.a-release",
-      "CC=$HOST_CC", "MOREFLAGS=#{FLAGS.join(" ")}",
+      *system_compiler.vars, "MOREFLAGS=#{FLAGS.join(" ")}",
     ]),
     Run(log: "install.log", argv: [
       "make", "-C", "lib", "install-static", "install-includes",

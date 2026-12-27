@@ -93,6 +93,10 @@ class HostGlibcPackage < Package
     ["install/usr/include/stdio.h", false],
   ]
 
+  # The system's GCC, whatever $CC names: glibc's configure takes no other
+  # compiler, and $HOST_CC is clang to a shell that has CC=clang.
+  def system_compiler = scope.host.system_compiler(cc: "gcc", cxx: "g++")
+
   def build_steps(ver = default_ver) = [
 
     # glibc refuses to be configured in its own source tree.
@@ -131,8 +135,7 @@ class HostGlibcPackage < Package
         # says: with the gcc of a distro for later CPUs only, it makes a
         # C library that does not start on any other. In CC, which is
         # where glibc wants what chooses a processor (its INSTALL).
-        "CC=#{scope.host.abi.for_any_cpu("gcc")}",
-        "CXX=#{scope.host.abi.for_any_cpu("g++")}",
+        *system_compiler.vars,
       ]),
       Run(log: "build.log", argv: ["make", "-j$PAR"]),
       Run(log: "install.log",

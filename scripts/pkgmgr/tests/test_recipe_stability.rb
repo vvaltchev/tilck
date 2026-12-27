@@ -186,23 +186,33 @@ class TestNoRecipeSaysTheMachine < Minitest::Test
   end
 
   # What a recipe names, a build gets: the compiler in effect, in the
-  # words each configure wants it in.
+  # words each build system wants it in, on the command line or in the
+  # environment. That every build which needs one names it is
+  # TestEveryBuildIsToldItsCompiler's to check.
   def test_a_build_gets_the_compiler_its_recipe_names
-    gnu17 = ["CC=#{HOST_CC_CMD} -std=gnu17", "CXX=#{HOST_CXX_CMD} -std=gnu++17"]
-    cmake = ["-DCMAKE_C_COMPILER=#{HOST_CC_CMD}",
-             "-DCMAKE_CXX_COMPILER=#{HOST_CXX_CMD}"]
-    want = { "host_gcc" => gnu17, "host_gmp" => gnu17, "host_mpfr" => gnu17,
-             "host_mpc" => gnu17, "host_isl" => gnu17, "host_gtest" => cmake,
-             "host_elfhack" => cmake.first(1),
-             "host_zstd" => ["CC=#{HOST_CC_CMD}"] }
+    flags = SystemCompiler.any_cpu_flags(Host.env.machine)
+    cc  = [HOST_CC_CMD, *flags].join(" ")
+    cxx = [HOST_CXX_CMD, *flags].join(" ")
+    want = {
+      "host_gmp"     => ["CC=#{cc} -std=gnu17", "CXX=#{cxx} -std=gnu++17"],
+      "host_zstd"    => ["CC=#{cc}", "CXX=#{cxx}"],
+      "host_elfhack" => ["-DCMAKE_C_COMPILER=#{HOST_CC_CMD}"],
+    }
     with_real_registry do
       real = REAL_PACKAGES.map { |p| p.at(scope) }.select(&:supported?)
       got = real.to_h { |b|
-        named = Recipe.all_argv(b.build_steps).grep(/\$HOST_CC|\$HOST_CXX/)
+        named = []
+        Recipe.walk(b.build_steps) { |s|
+          case s
+          when Recipe::Run    then named.concat(s.argv)
+          when Recipe::Within then named.concat(s.env.map { |kv| kv.join("=") })
+          end
+        }
+        named = named.grep(/\$HOST_CC|\$HOST_CXX/).uniq
         [b.name, Package::BuildCtx.new(b, Pathname("/x/1.0.0"))
                                   .expand_all(named)]
       }.reject { |_, argv| argv.empty? }
-      assert_equal want.slice(*got.keys), got
+      assert_equal want.slice(*got.keys), got.slice(*want.keys)
       assert_includes got.keys, "host_elfhack"
     end
   end

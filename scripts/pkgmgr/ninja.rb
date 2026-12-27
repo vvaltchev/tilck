@@ -71,8 +71,10 @@ class HostNinjaPackage < Package
     # -- but $PYTHON says which one was meant, and a build that finds
     # a different interpreter than the one it declared is exactly the
     # ambiguity this dependency exists to remove.
-    Run(log: "bootstrap.log",
-        argv: ["$PYTHON", "./configure.py", "--bootstrap"]),
+    Within(env: system_compiler.env, steps: [
+      Run(log: "bootstrap.log",
+          argv: ["$PYTHON", "./configure.py", "--bootstrap"]),
+    ]),
 
     # mkdir and cp were shelled out to. They are file operations, and
     # a file operation is a step of its own; their two empty logs go

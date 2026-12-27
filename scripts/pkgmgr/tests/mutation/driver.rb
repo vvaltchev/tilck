@@ -35,9 +35,9 @@ module Mutation
   MAIN_DIR = File.expand_path("../..", PKGMGR)      # the repository
 
   # Whole files in scope.
-  FILES = %w[coords.rb stack_id.rb host.rb host_abi.rb stack_manifest.rb
-             record.rb table.rb source_pins.rb cache_hashes.rb lock.rb
-             system_libs.rb base_env.rb
+  FILES = %w[coords.rb stack_id.rb host.rb host_abi.rb system_compiler.rb
+             stack_manifest.rb record.rb table.rb source_pins.rb
+             cache_hashes.rb lock.rb system_libs.rb base_env.rb
              install_selector.rb dep_resolver.rb
              version_solver.rb build_inputs.rb layout.rb
              tilck_stack.rb planner.rb plan.rb request.rb].freeze

@@ -7,18 +7,18 @@
 # facts about the machine the stack runs on: which ELF machine its
 # binaries carry, where its glibc puts the dynamic loader, where the
 # distro keeps the loader GCC hardcodes into its link spec, which
-# library directories a hostile environment would point at, where GCC
-# installs its own runtime, and for which CPU to build what runs on all
-# of its architecture. Most were constants in four files, each
-# x86_64-glibc by spelling, so bringing the stack up on another host
-# meant finding them all. This is the one table, keyed by Host#machine
-# (host.rb) and read through scope.host.abi.
+# library directories a hostile environment would point at, and
+# where GCC installs its own runtime. They were constants in four
+# files, each x86_64-glibc by spelling, so bringing the stack up on
+# another host meant finding them all. This is the one table, keyed
+# by Host#machine (host.rb) and read through scope.host.abi.
 #
-# A row is a new host; a host with no row has no stack, which
-# host_gcc's own host_arch_list says already.
+# Nothing here changes what is on disk: the x86_64 row is what the
+# constants said. A row is a new host; a host with no row has no
+# stack, which host_gcc's own host_arch_list says already.
 #
 HostABI = Data.define(:machine, :elf_machine, :loader, :system_loader,
-                      :libdirs, :gcc_libdir, :any_cpu_flags) do
+                      :libdirs, :gcc_libdir) do
 
   # e_machine of an ELF this host executes (ELF spec, EM_*).
   #
@@ -32,9 +32,6 @@ HostABI = Data.define(:machine, :elf_machine, :loader, :system_loader,
   #                 say for itself where its libraries live
   # gcc_libdir      the directory under a GCC install holding the
   #                 target runtime (libgcc_s, libstdc++)
-  # any_cpu_flags   what tells a compiler to make code that every CPU
-  #                 of this architecture runs, and for none in
-  #                 particular; empty for one to be left to its default
   TABLE = {
     "linux-x86_64" => new(
       machine: "linux-x86_64",
@@ -44,20 +41,12 @@ HostABI = Data.define(:machine, :elf_machine, :loader, :system_loader,
       libdirs: ["/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu",
                 "/usr/lib64", "/lib64", "/usr/lib", "/lib"],
       gcc_libdir: "lib64",
-      any_cpu_flags: ["-mtune=generic", "-march=x86-64"],
     ),
   }.freeze
 
   # The ABI of `machine`, or nil for a host this table does not know
   # -- one the stack cannot be built on yet.
   def self.for(machine) = TABLE[machine]
-
-  # The system's compiler `cc`, as a command that makes code for every
-  # CPU of this architecture. A distro can build its gcc to make code for
-  # a later one when nobody says, and what is built with that runs on no
-  # CPU before it. Our own compilers need no telling: GCC's default is
-  # these flags, unless it is configured with another.
-  def for_any_cpu(cc) = [cc, *any_cpu_flags].join(" ")
 
   def to_s = machine
 end

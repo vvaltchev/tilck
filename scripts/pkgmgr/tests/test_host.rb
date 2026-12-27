@@ -128,16 +128,8 @@ class TestHostABI < Minitest::Test
     assert_equal "usr/lib/ld-linux-x86-64.so.2", abi.loader
     assert_equal "/lib64/ld-linux-x86-64.so.2", abi.system_loader
     assert_equal "lib64", abi.gcc_libdir
-    assert_equal ["-mtune=generic", "-march=x86-64"], abi.any_cpu_flags
     assert_includes abi.libdirs, "/usr/lib/x86_64-linux-gnu"
     assert_includes abi.libdirs, "/lib64"
-  end
-
-  # A host that says no flag leaves its compiler alone.
-  def test_the_systems_compiler_is_told_to_make_code_for_any_cpu
-    abi = HostABI.for("linux-x86_64")
-    assert_equal "gcc -mtune=generic -march=x86-64", abi.for_any_cpu("gcc")
-    assert_equal "gcc", abi.with(any_cpu_flags: []).for_any_cpu("gcc")
   end
 
   def test_a_host_the_table_does_not_know_has_no_abi
@@ -154,7 +146,7 @@ class TestHostABI < Minitest::Test
                       loader: "usr/lib/ld-linux-aarch64.so.1",
                       system_loader: "/lib/ld-linux-aarch64.so.1",
                       libdirs: ["/usr/lib/aarch64-linux-gnu", "/usr/lib"],
-                      gcc_libdir: "lib", any_cpu_flags: [])
+                      gcc_libdir: "lib")
     Dir.mktmpdir do |d|
       hdr = ->(em) { "\x7fELF".b + [2, 1, 1].pack("C3") + ("\0" * 9) +
                      [2].pack("v") + [em].pack("v") + ("\0" * 44) }
