@@ -1075,6 +1075,17 @@ class TestCargoInstaller < Minitest::Test
     assert_equal "rsync", SystemDeps::RSYNC.pkgs[:apt]
     assert_equal "rsync", SystemDeps::RSYNC.pkgs[:pkg]
   end
+
+  # The one that Fedora has in a package that nothing brings in. With a
+  # name for each distro where a GCC of ours is built: one with no name is
+  # a check that cannot be made, and says so at every build.
+  def test_the_host_gcc_declares_the_static_libstdcxx
+    assert_equal [:static_libstdcxx],
+                 HostGccPackage.new.system_deps.map(&:key)
+    dep = SystemDeps::STATIC_LIBSTDCXX
+    assert_equal "libstdc++-static", dep.pkgs[:dnf]
+    assert_equal %i[apt dnf pacman], dep.pkgs.keys.sort
+  end
 end
 
 # The host compiler's command, one however the environment spelled it --

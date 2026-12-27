@@ -374,6 +374,17 @@ module SystemDeps
                                             "autoreconf)",
                        pkgs: "libtool")
 
+  # libstdc++.a, for a program that is to have the host's C++ runtime
+  # inside: Fedora has it in a package of its own, and nothing that a
+  # compiler needs brings that one in. Elsewhere it comes with the C++
+  # compiler, and that is the package to ask about: Debian's own name for
+  # the library has the version of the compiler in it.
+  STATIC_LIBSTDCXX = SysDep.new(
+    key: :static_libstdcxx,
+    what: "the static C++ library of the host's compiler",
+    pkgs: { apt: "g++", dnf: "libstdc++-static", pacman: "gcc" },
+  )
+
   #
   # Everything that touches the world outside this process, in one
   # object, so that the decision logic above and the reporting below

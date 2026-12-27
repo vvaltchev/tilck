@@ -291,14 +291,14 @@ use for is a package of ours, static and named by the recipe: gmp, mpfr, mpc
 and isl for the GCCs, and `host_zstd` for them and for binutils (the sections
 of an object made with `-flto`, and compressed debug sections). One that
 nothing of ours uses is refused: libdebuginfod, with curl and all that curl
-links, and msgpack by binutils, gpm by the host's ncurses. What the compiler
-and the linker of the stacks still have of the host:
-
-| install | links | in |
-|---------|-------|----|
-| both | the C library | every program |
-| `host_gcc` | libstdc++, libgcc_s | `libcc1` and its two plugins, for gdb: C++ built by the host's compiler |
-| `host_binutils` | libfl, where the host has flex; nothing is taken from it | `ar`, `ranlib` |
+links, and msgpack by binutils, gpm by the host's ncurses, and `libcc1` by the
+GCCs, a library for gdb and the one part of a compiler that had to be linked
+to the host's C++ runtime. The programs of a compiler have that runtime inside,
+`-static-libstdc++ -static-libgcc`, which is said too: GCC's configure does it
+where it can, and where the host has no static libstdc++ it links the shared
+one and says nothing. So the static one is a [system
+dependency](#system-dependencies) of `host_gcc`. What the compiler and the
+linker of the stacks still have of the host is the C library.
 
 The packages that are linked into the compiler publish no [build
 interface](#build-interfaces). What a package publishes reaches all that

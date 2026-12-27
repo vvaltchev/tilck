@@ -198,6 +198,19 @@ class TestHostGccRecipe < Minitest::Test
     end
   end
 
+  # Not said, configure links the host's shared one where there is no
+  # static one, and says nothing. libcc1 is a shared library: nothing
+  # makes it do without.
+  def test_every_version_is_told_to_have_the_cxx_runtime_inside
+    static = "--with-stage1-ldflags=-static-libstdc++ -static-libgcc"
+    with_fake_tc do
+      for v in HostGccPackage::SUPPORTED do
+        assert_includes configure_argv(v), static
+        assert_includes configure_argv(v), "--disable-libcc1"
+      end
+    end
+  end
+
   # A compiler is configured against the stack it DEFINES, which is
   # not the sysroot at its own :distro coordinates. The same token,
   # asked through a staging directory for 11.5.0 and for 14.4.0,

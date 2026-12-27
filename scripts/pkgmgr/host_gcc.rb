@@ -145,6 +145,9 @@ class HostGccPackage < Package
 
   def host_world_root? = true
 
+  # What the programs of a GCC are linked with, beside our own archives.
+  def system_deps(ver = nil) = [SystemDeps::STATIC_LIBSTDCXX]
+
   # Where the host world runs: x86_64 Linux, for now. Everything only
   # this world needs follows (Package#host_supported?). Other host
   # arches join once every package of the world has been built and
@@ -379,6 +382,20 @@ class HostGccPackage < Package
         # how GCC validates a compiler change. We are not changing
         # GCC, and it triples an already long build.
         "--disable-bootstrap",
+
+        # No libcc1: the library and the two plugins through which gdb
+        # compiles an expression with this compiler, `compile code`. gdb
+        # loads the library, so it is a shared one, in C++: it was all
+        # that a GCC of ours linked of the host's C++ runtime, and nobody
+        # here has a gdb that would look for it.
+        "--disable-libcc1",
+
+        # ...and the programs have that runtime inside. Without bootstrap
+        # the flags of stage 1 are those of all there is. Not said, it is
+        # a question: configure tries these same two, and on a host with
+        # no static libstdc++ links the shared one and says nothing. Said,
+        # such a host stops the build: see system_deps.
+        "--with-stage1-ldflags=-static-libstdc++ -static-libgcc",
 
         # With no bootstrap, the system compiler builds all of it, and
         # it has to be told which C++ that is: under GCC 16's default
