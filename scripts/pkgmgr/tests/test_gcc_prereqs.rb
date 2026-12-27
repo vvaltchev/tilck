@@ -179,6 +179,17 @@ class TestGccPrereqsAreCompiledAsGnu17 < Minitest::Test
     end
   end
 
+  # Nor is isl to ask the CPU: it would look for a -march by the answer,
+  # and finds one on an AMD.
+  def test_isl_is_told_not_to_ask_for_the_cpu
+    pkg = HostIslPackage.new
+    pkgmgr.register(pkg)
+    for v in HostGccPackage::PREREQS.values.map { |p| Ver(p[:isl]) }.uniq do
+      assert_includes Recipe.all_argv(bound(pkg).build_steps(v)),
+                      "--with-gcc-arch=no"
+    end
+  end
+
   def test_all_four_share_that_configure_line
     # mpfr, mpc and isl add --with-gmp and friends on top of the same
     # install_impl_internal; the dialect comes from the shared base.

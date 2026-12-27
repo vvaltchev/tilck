@@ -230,9 +230,18 @@ class HostIslPackage < GccPrereqPackage
     ["install/include/isl/version.h", false],
   ]
 
-  # isl spells it differently from the other three.
   def configure_flags(ver) = [
+
+    # isl spells it differently from the other three.
     "--with-gmp-prefix=$host_gmp/install",
+
+    # For no CPU in particular, as gmp (above). Not told, isl's configure
+    # asks the CPU for its number and looks for a -march by it, in an old
+    # table: -march=k8, by one of its names, on every AMD of 64 bits,
+    # nocona on a Pentium 4, and on the other Intels the name of a CPU of
+    # 32 bits, which the compiler refuses. So a machine with an Intel
+    # makes one library, and one with an AMD another.
+    "--with-gcc-arch=no",
   ]
 end
 
