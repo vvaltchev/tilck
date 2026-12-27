@@ -76,7 +76,7 @@ module Mutation
   ENVIRONMENTS = %i[enter leave].freeze
 
   # The calls that make a path free: what is there goes, or goes aside.
-  FREES = %i[take_out keep rm_rf].freeze
+  FREES = %i[take_out keep rm_rf remove_tree].freeze
 
   # What a token stands for on this machine: said in a recipe, another
   # recipe to the next shell.

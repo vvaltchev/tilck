@@ -6,7 +6,7 @@
 # "installs" a package answers "did it build?" with a boolean and
 # never runs a subprocess. Everything after that answer -- the
 # staging directory, what a half-finished build leaves behind, the
-# atomic move, resuming, composing a sysroot out of what is actually
+# atomic move, starting again, composing a sysroot out of what is actually
 # on disk -- is real code that only real installs execute.
 #
 # These packages build for real. Their build steps are mkdir and
@@ -182,8 +182,8 @@ class TestOrchestration < Minitest::Test
     end
   end
 
-  # ...and the mess it made is kept, not deleted: that is what makes
-  # the next attempt a resume rather than a fresh download.
+  # ...and the mess it made is kept, not deleted: its logs, config.log
+  # among them, are what there is to say why. The next attempt removes it.
   def test_a_failed_build_keeps_its_staging_tree
     with_fake_tc do
       with_real_commands do
@@ -193,24 +193,8 @@ class TestOrchestration < Minitest::Test
         half = TC / "staging" / "boomy" / "1.0.0" / "install" / "bin" /
                "half-written"
         assert half.file?,
-               "the half-finished build was thrown away, so a retry " \
-               "cannot resume"
-      end
-    end
-  end
-
-  # A second attempt picks the staging tree up rather than starting
-  # over. The tell is in the log, because the outcome is the same
-  # either way -- which is exactly why it needs a test.
-  def test_a_second_attempt_resumes_from_staging
-    with_fake_tc do
-      with_real_commands do
-        pkgmgr.register(FailingPackage.new("boomy"))
-        refute pkgmgr.install("boomy")
-
-        out = capture_stdout { pkgmgr.install("boomy") }
-        assert_match(/Resuming from staging/, out,
-                     "the second attempt started from scratch")
+               "the half-finished build was thrown away, and its logs " \
+               "with it"
       end
     end
   end
@@ -254,68 +238,229 @@ class TestOrchestration < Minitest::Test
       end
     end
   end
-
-  def capture_stdout(&block)
-    old = $stdout
-    $stdout = StringIO.new
-    block.call
-    $stdout.string
-  ensure
-    $stdout = old
-  end
 end
 
 # ---------------------------------------------------------------
-# What clean_build does with what a build left behind. Two shapes:
-# a build done out of tree, whose every artifact is under build/ and
-# install/, and one done in the source tree, which left a Makefile
-# there. The base class tells them apart by that Makefile; twenty
-# recipes used to override it with the first shape and then call up
-# into the second, and the distclean that could not run made every
-# resume re-extract the tarball.
+# A BUILD STARTS FROM ITS SOURCES, whatever is in its staging directory.
+#
+# Where a build stops, its staging directory stays, for its logs. The next
+# build once took that tree for its source, and cleaned it: it patched it
+# a second time, or found no source left in it, or no subsources. And
+# since the path does not say what the tree was built for, the program in
+# it was installed for another architecture, and the check said ok.
+#
+# The package here does all that a build does to its tree, with the real
+# patch(1) and real steps. Each test stops a build of it, by a step that
+# fails or an interrupt, and builds again: the state on disk is the one
+# that a kill leaves.
 # ---------------------------------------------------------------
 
-class TestCleanBuild < Minitest::Test
+class TestABuildStartsFromItsSources < Minitest::Test
 
   include TestHelper
 
-  def pkg = FakePackage.new("cleaned")
+  SUB = SourceRef.new(name: 'sub', url: "https://fake/sub")
 
-  def test_out_of_tree_leftovers_are_removed_and_the_source_is_kept
-    Dir.mktmpdir do |d|
-      dir = Pathname.new(d)
-      FileUtils.mkdir_p(dir / "build" / "deep")
-      FileUtils.mkdir_p(dir / "install" / "bin")
-      File.write(dir / "configure", "#!/bin/sh\n")
-      File.write(dir / "src.c", "int main(void){return 0;}\n")
+  # What is in the archive of each source.
+  ARCHIVES = {
+    "prog-1.0.0.tgz" => ["main.c", "main\n"],
+    "sub-1.0.0.tgz"  => ["sub.c", "sub\n"],
+  }.freeze
 
-      assert pkg.clean_build(dir), "nothing to ask make: still a clean"
-      refute (dir / "build").exist?
-      refute (dir / "install").exist?
-      assert (dir / "configure").exist?
-      assert (dir / "src.c").exist?
+  PATCH = <<~DIFF
+    --- a/main.c
+    +++ b/main.c
+    @@ -1 +1 @@
+    -main
+    +main, patched
+  DIFF
+
+  # Where a build can stop, in the order in which it gets there.
+  STOPS = %i[extracted patched made pruned].freeze
+
+  # The program is made in the source, as make does it: one that is there
+  # is not made again. `now` says where a build stops, if it does, and
+  # which archive is refused; the copies bound for a build share it.
+  class InItsSource < TestHelper::FakePackage
+
+    attr_reader :now
+
+    def initialize(name)
+      @now = { stops: nil, refused: nil }
+      super
+    end
+
+    def expected_files(ver = nil) = [["install/prog", false]]
+    def install_impl_internal(dir) = run_build_steps(dir)
+
+    def subsources(ver = default_ver)
+      return [Subsource.new(source: SUB, ver: ver, into: "sub")]
+    end
+
+    def apply_patches(ver)
+      ok = super
+      raise Interrupt if now[:stops] == :patched
+      return ok
+    end
+
+    def stop_at(where) = now[:stops] == where ? [Run(argv: ["false"])] : []
+
+    def build_steps(ver = nil) = [
+      Run(argv: ["sh", "-c",
+                 "[ -f prog ] || { echo #{default_arch.name}; " \
+                 "cat main.c sub/sub.c; } > prog"]),
+      *stop_at(:made),
+      Mkdir(path: "$INSTALL/install"),
+      Copy(from: "prog", to: "$INSTALL/install/prog"),
+      Prune(),
+      *stop_at(:pruned),
+    ]
+  end
+
+  # The package, with its patch if it has one, in a toolchain of its own.
+  # An archive is not extracted where something is, as the real one would
+  # land inside.
+  def with_the_package(patch: PATCH)
+    reset_pkgmgr!
+    pkg = InItsSource.new("prog")
+    pkgmgr.register(pkg)
+    with_fake_tc do
+      with_fake_patches(pkg) do |dir|
+        File.write(dir / "0001-main.diff", patch) if patch
+        with_real_commands do
+          Cache.define_singleton_method(:extract_file) {
+            |tarfile, dest = nil, pin: nil|
+            file, text = ARCHIVES.fetch(tarfile)
+            raise "#{dest} is there" if File.exist?(dest)
+            raise Interrupt if file == "sub.c" && pkg.now[:stops] == :extracted
+            next false if pkg.now[:refused] == file
+            FileUtils.mkdir(dest)
+            File.write(File.join(dest, file), text)
+            true
+          }
+          yield pkg
+        end
+      end
     end
   end
 
-  def test_in_tree_build_is_asked_to_distclean
-    Dir.mktmpdir do |d|
-      dir = Pathname.new(d)
-      FileUtils.mkdir_p(dir / "install")
-      File.write(dir / "Makefile", "distclean:\n\ttouch distcleaned\n")
+  # A build that goes through, or that stops at `where`.
+  def build(pkg, where = nil)
+    pkg.now[:stops] = where
+    ok = nil
+    out = capture_output {
+      ok = begin
+        pkgmgr.install("prog")
+      rescue Interrupt
+        false
+      end
+    }
+    assert_equal where.nil?, ok, "stops: #{where.inspect}\n#{out}"
+  end
 
-      assert pkg.clean_build(dir)
-      refute (dir / "install").exist?
-      assert (dir / "distcleaned").exist?, "make distclean ran in the tree"
+  def left = TC_STAGING / "prog" / "1.0.0"
+
+  # The files of the install, each with what is in it.
+  def installed(pkg)
+    dir = bound(pkg).install_dir(pkg.default_ver)
+    return Dir.glob("**/*", base: dir).select { |f| (dir / f).file? }
+              .to_h { |f| [f, File.read(dir / f)] }
+  end
+
+  def program(arch, main = "main, patched")
+    return { "install/prog" => "#{arch}\n#{main}\nsub\n" }
+  end
+
+  def test_a_second_attempt_starts_from_the_sources
+    for where in STOPS do
+      with_the_package do |pkg|
+        build(pkg, where)
+        assert left.directory?, "#{where}: nothing was left to start from"
+        assert_empty installed(pkg)
+        build(pkg)
+        assert_equal program("i386"), installed(pkg), "stopped: #{where}"
+        refute left.exist?
+      end
     end
   end
 
-  def test_a_makefile_without_distclean_reports_failure
-    # The caller's fallback -- delete and re-extract -- is the right
-    # answer for a tree nobody knows how to clean, and it must be told.
-    Dir.mktmpdir do |d|
-      dir = Pathname.new(d)
-      File.write(dir / "Makefile", "all:\n\t@true\n")
-      refute pkg.clean_build(dir)
+  # The wrong answer, and not only a build that fails: what is left is
+  # complete, and of another architecture. With no patch, since one that
+  # is there already stops the build before it can be wrong.
+  def test_what_was_left_for_another_arch_is_not_installed
+    with_the_package(patch: nil) do |pkg|
+      build(pkg, :made)
+      assert_match(/\Ai386$/, File.read(left / "prog"))
+      with_context(ARCH: ALL_ARCHS["riscv64"], BOARD: "qemu-virt") do
+        build(pkg)
+        assert_equal program("riscv64", "main"), installed(pkg)
+      end
+    end
+  end
+
+  # An archive that is not what its pin names is not extracted, and the
+  # build goes no further, whichever of its sources it is.
+  def test_a_source_that_is_not_extracted_is_not_built
+    for file in %w[main.c sub.c] do
+      with_the_package do |pkg|
+        pkg.now[:refused] = file
+        capture_output { refute pkgmgr.install("prog"), file }
+        refute (left / "prog").exist?, "#{file}: it was built"
+        assert_empty installed(pkg)
+      end
+    end
+  end
+
+  # Some sources have files and directories that are read-only.
+  def test_what_was_left_goes_whatever_its_modes
+    with_the_package do |pkg|
+      deep = left / "objects" / "pack"
+      FileUtils.mkdir_p(deep)
+      File.write(deep / "p.idx", "")
+      File.symlink("/nowhere", deep / "link")
+      File.chmod(0444, deep / "p.idx")
+      File.chmod(0555, deep)
+      File.chmod(0000, deep.dirname)
+      build(pkg)
+      assert_equal program("i386"), installed(pkg)
+      refute left.exist?
+    ensure
+      [deep.dirname, deep].each { |d| File.chmod(0700, d) if d.exist? }
+    end
+  end
+
+  # What cannot be removed is not built in, nor next to.
+  def test_what_was_left_and_cannot_go_stops_the_build
+    with_the_package do |pkg|
+      FileUtils.mkdir_p(left)
+      File.write(left / "theirs", "")
+      pkg.define_singleton_method(:remove_tree) { |path|
+        raise Errno::EPERM, path.to_s
+      }
+      out = capture_output { refute pkgmgr.install("prog") }
+      assert_match(/left in staging cannot be removed.*#{left}/, out)
+      assert_equal ["theirs"], Dir.children(left)
+      assert_empty installed(pkg)
+    end
+  end
+
+  # A signal is an exit like any other, and what it finds under staging
+  # stays there. The handler is called, and no signal is sent.
+  def test_a_signal_ends_the_build_and_leaves_its_tree
+    for sig in %w[INT TERM HUP QUIT] do
+      with_the_package do |pkg|
+        pkg.define_singleton_method(:install_impl_internal) { |dir|
+          FileUtils.mkdir_p(dir / "build")
+          Signal.trap(sig, "DEFAULT").call
+        }
+        _, err = capture_io {
+          e = assert_raises(SystemExit) { pkgmgr.install("prog") }
+          assert_equal 1, e.status
+        }
+        assert_match(/Interrupted/, err)
+        assert_equal %w[build main.c sub], Dir.children(left).sort
+        assert_empty installed(pkg)
+      end
     end
   end
 end

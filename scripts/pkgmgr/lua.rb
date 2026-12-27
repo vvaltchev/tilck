@@ -34,11 +34,6 @@ class LuaPackage < Package
     ["src/luac", false],
   ]
 
-  def clean_build(dir)
-    system("make", "clean", chdir: dir.to_s,
-           out: "/dev/null", err: "/dev/null")
-  end
-
   # The two edits this build used to make in place -- dropping
   # `-Wl,-E` from src/Makefile and pinning PLAT to linux -- are
   # patches now. Both are what the base class already applies and

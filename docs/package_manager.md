@@ -383,10 +383,6 @@ Key methods:
     install](#an-install-can-be-refused-when-it-is-in-place).
     Most packages ignore `ver`; it is there so a package whose install layout
     changed between versions can return a different list
-  * `clean_build(dir)` — remove build artifacts (for recovery after interruption).
-    The base class already knows both shapes: it removes `build/` and
-    `install/`, and runs `make distclean` only if the source tree was
-    configured in place. Override only for a tree with its own idea of clean
   * `config_impl` — interactive reconfiguration (optional, e.g. make menuconfig)
   * `build_env(ver)` — what this package offers to packages that depend on it:
     include dirs, lib dirs, pkg-config dirs, extra environment. The base class
@@ -1022,11 +1018,15 @@ All package installs go through a **staging directory** (`toolchain5/staging/`).
 The flow:
 
   1. Download to `cache/` (or use cached tarball)
-  2. Extract to `staging/<pkg>/<ver>/` (or reuse from a previous interrupted run)
-  3. Clean any stale build artifacts (if resuming from an interrupted build)
+  2. Remove `staging/<pkg>/<ver>/`, if a build that failed or was stopped left it
+  3. Extract there
   4. Apply patches + configure + build in staging
   5. Verify `expected_files` in staging
   6. **Atomic `mv`** from staging to the final location
+
+**A build always starts from its sources, never from the tree of another one**:
+that tree may be patched already, or be for another architecture, which its
+path does not say, and reusing it saved no more than an extraction.
 
 The final install directory is **never** in a partial state. Either it doesn't
 exist (package not installed) or it was atomically moved after full verification.
@@ -1067,10 +1067,10 @@ that was not accepted yet has no `.build_inputs` and reads as one to rebuild.
 `-s <pkg> -f` is not a rebuild: it uninstalls and then installs. When that
 install fails, there is none.
 
-On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` during the build step: a signal
-handler cleans build artifacts from the staging dir (preserving extracted source),
-prints a message, and exits. On the next run, the extracted source is reused and
-only the build is repeated from scratch.
+On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` during the build step, the package
+manager prints a message and exits with 1, putting back what the build had set
+aside. The staging directory stays as it is, as after a build that failed, for
+its logs, until the next build of the same package and version removes it.
 
 ## Pinned sources
 

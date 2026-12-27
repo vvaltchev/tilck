@@ -5,6 +5,7 @@ require_relative 'term'
 
 require 'pathname'
 require 'etc'
+require 'find'
 require 'shellwords'
 
 # Global, generic constants.
@@ -660,6 +661,18 @@ def run_command(out, argv, env: nil)
 
   error "Command failed" if !ok
   return ok
+end
+
+# A tree gone, whatever its modes, or an error that says why it is not.
+# FileUtils.rm_rf leaves what it cannot remove and says nothing: the files
+# of a directory that is read-only, as some sources have them. What is
+# moved to that path next would land inside of what is left.
+def remove_tree(path)
+  return if !File.exist?(path)
+  Find.find(path.to_s) { |p|
+    File.chmod(0700, p) if File.lstat(p).directory?
+  }
+  FileUtils.rm_r(path)
 end
 
 def stable_sort(array, &cmp)

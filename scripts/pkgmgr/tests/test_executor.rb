@@ -323,7 +323,7 @@ class TestARefusedInstall < Minitest::Test
   def tree = World.scan(pkgmgr.all_packages).judged(pkgmgr, scope)
 
   # Every file of the toolchain with what is in it, but for the sources
-  # that were fetched and the build that can be resumed.
+  # that were fetched and what a build left under staging.
   def contents
     root = TC.to_s
     skip = [TC_CACHE.to_s, TC_STAGING.to_s]

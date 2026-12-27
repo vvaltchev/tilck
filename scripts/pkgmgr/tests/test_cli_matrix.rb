@@ -743,6 +743,11 @@ class TestCliMatrix < Minitest::Test
           # --autoremove that ignored -d would have something to take.
           pkgmgr.register(FakePackage.new("stray"))
           pkgmgr.install("stray", manual: false)
+          # ...and what a stopped build of each left, which the next
+          # build removes, and one that is only planned does not.
+          for name in %w[spread stray] do
+            FileUtils.mkdir_p(TC_STAGING / name / "1.0.0" / "build")
+          end
           pkgmgr.refresh
           before = Bridge.tree
           assert_operator before.length, :>, 40

@@ -70,10 +70,6 @@ class FreedoomPackage < Package
       Prune(keep: ["freedoom1.wad.gz"]),
     ],
   }
-
-  # The build consumes its source: what is left of one that was
-  # interrupted is extracted again.
-  def clean_build(dir) = false
 end
 
 pkgmgr.register(FreedoomPackage.new())

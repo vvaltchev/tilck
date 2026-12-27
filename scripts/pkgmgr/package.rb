@@ -813,31 +813,6 @@ class Package
     "CXX=$HOST_CXX -std=gnu++17",
   ]
 
-  # Clean build artifacts from a staging directory, keeping the
-  # extracted source for a rebuild. Returns true if clean succeeded;
-  # the caller deletes and re-extracts otherwise.
-  #
-  # Two shapes of build, told apart by what they left. A build done
-  # out of tree wrote everything under build/ and install/, and once
-  # those are gone the source is what the tarball held: nothing to
-  # ask make to do, and no Makefile to ask with. A build done in the
-  # source tree left a Makefile there, and `make distclean` is what
-  # knows the rest. Twenty recipes used to override this with the
-  # first two lines and then call up into the third; that distclean
-  # failed every time, and every resume of gcc, glibc or qemu paid an
-  # extraction for it.
-  #
-  # Override for a tree with its own idea of clean (a shipped
-  # Makefile with only a `clean` target: dtc, lua, treecmd).
-  def clean_build(dir)
-    FileUtils.rm_rf(dir / "install")
-    FileUtils.rm_rf(dir / "build")
-    return true if !(dir / "Makefile").exist?
-
-    system("make", "distclean", chdir: dir.to_s,
-           out: "/dev/null", err: "/dev/null")
-  end
-
   def id = @name
   def ==(other) = (other.is_a?(Package) ? id == other.id : super)
   def eql?(other) = (self == other)
@@ -1955,6 +1930,48 @@ class Package
                      what: "the build of #{name}:#{ver}", &block)
   end
 
+  #
+  # A BUILD STARTS FROM ITS SOURCES: they are extracted into a staging
+  # directory that is not there, the subsources into their places in it.
+  #
+  # What is there was left by a build that failed or was stopped, and
+  # goes, whatever it is. It used to be cleaned and built in again, and
+  # nothing makes a source of it: it may be patched already, or pruned by
+  # the end of its recipe, or without its subsources. Nor does its path
+  # say what it was built for: a micropython of i386, stopped when it was
+  # ready, was installed as the one of riscv64, and the check said ok.
+  # All that was saved is an extraction.
+  #
+  # It is nobody else's: whoever comes here holds the build
+  # (holding_the_build).
+  #
+  def fresh_source(ver)
+
+    staging = staging_dir(ver)
+
+    begin
+      remove_tree(staging)
+    rescue SystemCallError => e
+      error "#{name}: what another build left in staging cannot be " \
+            "removed: #{e.message}"
+      return false
+    end
+
+    if !@source
+      # A meta-package's tree is empty: the directory is all there is
+      # to extract.
+      FileUtils.mkdir_p(staging)
+      return true
+    end
+
+    ok = chdir_package_base_dir(TC_STAGING) {
+      @source.extract(ver, ver_dirname(ver))
+    }
+    return ok && subsources(ver).all? { |sub|
+      FileUtils.chdir(staging) { sub.source.extract(sub.ver, sub.into) }
+    }
+  end
+
   def install_held(ver)
 
     # --- Download (into cache/) ---
@@ -1967,57 +1984,25 @@ class Package
       end
     end
 
-    # --- Ensure extracted source in staging ---
+    # --- The source, into staging ---
 
     staging = staging_dir(ver)
-
-    if staging.directory?
-      # Recovery: staging exists from a previous interrupted build.
-      # Clean build artifacts, keep extracted source for rebuild.
-      info "Resuming from staging (cleaning build artifacts)"
-      if !clean_build(staging)
-        # clean_build failed — delete and re-extract
-        warning "clean_build failed, re-extracting"
-        FileUtils.rm_rf(staging)
-      end
-    end
-
-    if !staging.directory?
-      if @source
-        # Fresh extraction into staging, the subsources into their
-        # places in the tree.
-        chdir_package_base_dir(TC_STAGING) do
-          ok = @source.extract(ver, ver_dirname(ver))
-          return false if !ok
-        end
-        for sub in subsources(ver) do
-          ok = FileUtils.chdir(staging) {
-            sub.source.extract(sub.ver, sub.into)
-          }
-          return false if !ok
-        end
-      else
-        # A meta-package's tree is empty: the directory is all there is
-        # to extract.
-        FileUtils.mkdir_p(staging)
-      end
-    end
+    return false if !fresh_source(ver)
 
     # --- Build in staging (signal-safe) ---
     #
-    # On SIGINT/SIGTERM/SIGHUP/SIGQUIT: clean build artifacts from
-    # the staging dir (preserving extracted source for next run),
-    # then exit. The final install dir is never in a partial state.
+    # A signal ends the run by an exit like any other, on whose way
+    # out the executor puts back what the build has set aside. The
+    # staging directory stays as it is, as after a build that failed.
 
-    cleanup = -> {
-      $stderr.puts "\n*** Interrupted — cleaning build artifacts ***"
-      clean_build(staging)
+    stop = -> {
+      $stderr.puts "\n*** Interrupted ***"
       exit 1
     }
 
     signals = %w[INT TERM HUP QUIT]
     old_handlers = signals.map { |sig|
-      [sig, Signal.trap(sig) { cleanup.call }]
+      [sig, Signal.trap(sig) { stop.call }]
     }
 
     begin

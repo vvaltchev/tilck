@@ -37,11 +37,6 @@ class TreecmdPackage < Package
     ["tree", false],
   ]
 
-  def clean_build(dir)
-    system("make", "clean", chdir: dir.to_s,
-           out: "/dev/null", err: "/dev/null")
-  end
-
   def build_steps(ver = default_ver) = [
     Run(log: "build.log", argv: ["make", "-j$PAR"]),
   ]
