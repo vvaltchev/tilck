@@ -181,7 +181,7 @@ end
 # THE REAL PACKAGE SET, AND THE ONLY MOMENT IT IS ALL THERE.
 #
 # main.rb registers every package as it loads, `require` loads a file
-# once, and reset_pkgmgr! empties the registry before each test: after
+# once, and every test starts with an empty registry (below): after
 # the unit lane has run, no later require can put the real packages
 # back. So they are taken here, at load, before a single test has had
 # the chance to swap in its own -- the same reason test_gcc_prereqs.rb
@@ -189,6 +189,50 @@ end
 #
 require_relative '../main'
 REAL_PACKAGES = pkgmgr.all_packages.dup.freeze
+
+#
+# EVERY TEST HAS A PACKAGE MANAGER OF ITS OWN.
+#
+# The process has one, and the order of the tests is another in every run.
+# A class had to ask for a new one in its setup, and one that did not ask
+# worked with what the test before it had left: one order in about fifty
+# failed four tests, and the next run of the same tree passed.
+#
+# So nobody asks. A new manager is the one that main.rb leaves, with no
+# package in it. It is taken and put back whole, and not by a list of what
+# to clear, which would have to follow whatever the manager remembers next.
+#
+module ManagerState
+
+  module_function
+
+  # Everything the manager holds: {instance variable => value}.
+  def held
+    pm = PackageManager.instance
+    return pm.instance_variables.to_h { |v| [v, pm.instance_variable_get(v)] }
+  end
+
+  def put(state)
+    pm = PackageManager.instance
+    for v in pm.instance_variables - state.keys do
+      pm.remove_instance_variable(v)
+    end
+    state.each { |v, value| pm.instance_variable_set(v, value) }
+  end
+
+  NEW = held.freeze
+
+  def renew = put(NEW.merge(:@packages => {}))
+end
+
+module ANewManagerForEveryTest
+  def before_setup
+    ManagerState.renew
+    super
+  end
+end
+
+Minitest::Test.prepend(ANewManagerForEveryTest)
 
 require_relative 'laws'
 require_relative 'model/bridge'
@@ -283,15 +327,17 @@ module TestHelper
     end
   end
 
-  # The real package set registered for the block, and whatever was
-  # there before put back after it.
+  # The real package set registered for the block, and the manager as it
+  # was put back after it: the packages, and with them what it had
+  # computed from them, the dependency graph for one. Only what is
+  # installed is read again, since the block may have changed the tree.
   def with_real_registry
-    held = pkgmgr.instance_variable_get(:@packages)
+    held = ManagerState.held
     reset_pkgmgr!
     REAL_PACKAGES.each { |p| pkgmgr.register(p) }
     yield
   ensure
-    pkgmgr.instance_variable_set(:@packages, held)
+    ManagerState.put(held)
     pkgmgr.installs_changed!
   end
 
@@ -338,26 +384,9 @@ module TestHelper
     $VERBOSE = old_verbose
   end
 
-  # Reset the PackageManager singleton, clearing all registered packages
-  # and cached state. Also reads config versions fresh.
-  def reset_pkgmgr!
-    pm = PackageManager.instance
-    pm.instance_variable_set(:@packages, {})
-
-    # -H sets this and never restores it -- correct for a one-shot
-    # command line, and a landmine for a test process, where one
-    # `run_cli("-H", "7.7.7", ...)` silently moved the stack for
-    # every test that ran afterwards.
-    pm.default_stack = nil
-    # The resolution of the last request, which resolve_install_plan
-    # sets and nothing unsets: a test that read resolved_ver after
-    # another test's `-s` saw that test's answer.
-    pm.instance_variable_set(:@resolved_versions, nil)
-    pm.instance_variable_set(:@host_world, nil)
-    # A new world: what the manager holds of the tree is of the one
-    # before.
-    pm.installs_changed!
-  end
+  # A new manager in the middle of a test. At its start there is one
+  # already (ANewManagerForEveryTest).
+  def reset_pkgmgr! = ManagerState.renew
 
   # Create a temp toolchain directory tree and run the block with TC
   # and related constants pointing at it. Cleans up on exit.

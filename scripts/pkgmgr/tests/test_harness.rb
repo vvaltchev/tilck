@@ -38,6 +38,54 @@ class TestHarnessCapabilities < Minitest::Test
 end
 
 #
+# A test gets nothing from the one before it (ManagerState). Which one that
+# is changes with every run, so the two are run here, one after the other:
+# as the suite runs them, and of a class that the suite does not know.
+#
+class TestNoTestGetsWhatAnotherLeft < Minitest::Test
+
+  include TestHelper
+
+  def run_a_test(&block)
+    c = Class.new(Minitest::Test) {
+      include TestHelper
+      define_method(:test_it, &block)
+    }
+    Minitest::Runnable.runnables.delete(c)
+    result = c.new(:test_it).run
+    assert result.passed?, result.failures.join("\n")
+  end
+
+  def test_every_test_has_a_new_manager
+    left = found = nil
+    run_a_test {
+      pkgmgr.register(FakePackage.new("host_left", on_host: true))
+      pkgmgr.dep_closure("host_left")
+      pkgmgr.default_stack = Ver("7.7.7")
+      pkgmgr.pins = {}
+      pkgmgr.instance_variable_set(:@what_it_remembers_next, 1)
+      left = ManagerState.held
+    }
+    run_a_test { found = ManagerState.held }
+    new = ManagerState::NEW.merge(:@packages => {})
+    assert_equal new, found
+    refute_equal new, left
+  end
+
+  # The dependency graph goes and comes with the packages it is of. The
+  # packages alone used to: the ones of before were registered again, and
+  # the graph was of the real set and knew none of them.
+  def test_the_real_registry_leaves_the_manager_as_it_was
+    pkgmgr.register(FakePackage.new("host_foo", on_host: true))
+    pkgmgr.default_stack = Ver("7.7.7")
+    before = ManagerState.held
+    with_real_registry { pkgmgr.dep_closure(REAL_PACKAGES.first.name) }
+    assert_equal before, ManagerState.held
+    assert_empty pkgmgr.dep_closure("host_foo")
+  end
+end
+
+#
 # The system tests run in this same process, after the unit lane, and
 # read the real tree from end to end. What they inherit is a world
 # built for unit tests: a registry holding whatever fakes the last
