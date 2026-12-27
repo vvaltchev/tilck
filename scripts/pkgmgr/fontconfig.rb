@@ -34,6 +34,12 @@ FONTCONFIG_SOURCE = SourceRef.new(
 # at RUNTIME, which is correct: fonts are data, not libraries, and
 # nothing about them is linked in.
 #
+# Its build generates two lookup tables with gperf. With none on PATH,
+# meson clones one: the source names a git repository for it, at a
+# branch, and --wrap-mode=nofallback is about the libraries a build
+# misses, not the programs. The build then passed, with a gperf that
+# no pin names, and only where there was a network.
+#
 class HostFontconfigPackage < Package
 
   include FileShortcuts
@@ -50,6 +56,7 @@ class HostFontconfigPackage < Package
       dep_list: [
         Dep('host_gcc', true),
         Dep('host_meson', true),
+        Dep('host_gperf', true),
         Dep('host_freetype', true),
         Dep('host_expat', true),
       ],
