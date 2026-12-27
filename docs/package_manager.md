@@ -10,6 +10,7 @@
     - [Host tool tiers](#host-tool-tiers)
     - [Package lifecycle](#package-lifecycle)
     - [The environment of a build](#the-environment-of-a-build)
+    - [The system's compiler, and the CPU it builds for](#the-systems-compiler-and-the-cpu-it-builds-for)
   * [Dependency resolution](#dependency-resolution)
     - [Where a version comes from](#where-a-version-comes-from)
     - [A package's own version can decide its dependencies'](#a-packages-own-version-can-decide-its-dependencies)
@@ -517,6 +518,39 @@ has the shell's standard input, as it has its environment.
 A build step that reads the environment by itself, or the standard input,
 fails the suite (`tests/test_lint_ambient.rb`, R5 and R6). Which compiler of
 the host a recipe calls is not inherited either: `$HOST_CC` stands for it.
+
+### The system's compiler, and the CPU it builds for
+
+Most of what runs on the host is built by the compiler that the machine came
+with: our GCCs and what is in them, binutils, the build tools, the glibc of
+each stack. A distro chooses for which CPUs its compiler makes code when
+nobody says, and what is under `linux-x86_64/` has to run on every x86-64. So
+**no such build is left to that default, and no recipe names a compiler by
+itself**: it asks `Package#system_compiler` (`scripts/pkgmgr/system_compiler.rb`)
+and gets a command with the CPU in it, in one of the forms a build can be
+told of a compiler:
+
+```ruby
+Within(env: system_compiler.env, steps: [...])  # a configure, a cmake
+Run(argv: ["make", *system_compiler.vars])      # a make with a CC of its own
+Run(argv: ["make", *system_compiler.kbuild_vars])   # Kbuild: HOSTCC
+host_compiler_gnu17                             # ...and the C it reads
+```
+
+The flags are in `other/toolchain_conf`, by machine, since the bootstrap
+reads them too: `-mtune=generic -march=x86-64` on Linux and FreeBSD x86_64,
+`-march=armv8-a` on Linux aarch64, none on macOS, whose compiler has one
+maker. They are in the command and not in `CFLAGS`, which a package takes in
+place of its own flags: **the level of optimization is the package's own
+choice, and no recipe says a `-O`.** What a stack's compiler builds needs no
+telling: our GCCs make code for every CPU by default.
+
+`tests/test_system_compiler.rb` walks the steps of every recipe, as each kind
+of host reads them, and fails on a command that is not told its compiler, on
+a compiler that a recipe names, and on a `-march`, a `-O`, a `-flto` or a
+`CFLAGS` of ours. Five packages that every host builds (mtools, ncurses,
+mconf, elfhack, gtest) are named there as not yet held to it: the CI images
+hold installs of them, and they change with the next rebuild of the images.
 
 ## Dependency resolution
 

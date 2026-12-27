@@ -29,8 +29,11 @@ is answered: two gaps, both waiting for a decision. See "What was done".
   environment, not the one being configured.
 - **Where it stands, 2026-12-26:** all of the above is fixed, but the rule
   of the host libraries, which the owner keeps. A second round fixed seven
-  more defects found on the way, the environment of a build among them.
-  What is open is in the last section.
+  more defects found on the way, the environment of a build among them. A
+  third was about what a build takes from its host when it is there, and a
+  fourth about the CPU that a host build is for (the first x86-64, by the
+  owner's decision, said by one owner) and about what a stopped build
+  leaves. What is open is at the end of each round's section.
 
 ## What decides that an install is stale
 
@@ -392,15 +395,10 @@ installs it made stale were rebuilt the same day.
 
 ### Ready, and held back
 
-- **The host GCCs with our zstd** (local branch `exp-hold-gcc-zstd`): built
-  and compared for all six versions in a test tree. It waits for two decisions
-  about the same recipe, so that the six are rebuilt once: whether to remove
-  the copies of other packages' headers that GCC keeps (those of 11.5 are
-  wrong: a rule of its `fixincludes` turns `__has_include ("linux/stat.h")`
-  into a name that never exists, in five headers of glibc; fixed upstream in
-  GCC 12), and whether to build without `libcc1`, the plugin for gdb's
-  `compile`, through which each GCC still links the host's C++ runtime.
-- **The host's ncurses without gpm** (local branch `exp-hold-gpm`): it is in
+- **The host GCCs with our zstd**: it waited for two decisions about the same
+  recipe, so that the six were rebuilt once. Both were taken, and it went in
+  with the fourth round, below.
+- **The host's ncurses without gpm** (local branch `exp-containers`): it is in
   the default set, so the images of CI have one from the old recipe and every
   kernel job would stop at configure. It goes in with the next rebuild of the
   images, as `other/busybox.config` does. `host_mconf` has that ncurses linked
@@ -428,3 +426,144 @@ installs it made stale were rebuilt the same day.
   recomposes the sysroots without the old version (the last by reading).
 - `wheel` 0.45.1 has an advisory about `wheel unpack`, which nothing here
   runs; the versions after it need a package more.
+
+## The fourth round, 2026-12-26 and 27: for which CPU a host build is, and what a stopped build leaves
+
+It began with the two decisions that the host GCCs waited for, and went on
+to a question that the experiments for them raised: an install under
+`linux-x86_64/` is meant to run on every x86-64 machine, and some did not.
+
+### Fixed
+
+- **The host GCCs are built with our zstd** (`d6d375d38`), **keep no copies of
+  their stack's headers** (`3f392a32e`: `--disable-fixincludes` from 13 on, a
+  patch of `mkfixinc.sh` for 11.5 and 12.5, and a postcondition), and **have
+  the C++ runtime inside and no `libcc1`** (`989d0000d`), so that no program
+  of a GCC links the host's libstdc++. The record of what a GCC links of the
+  host no longer asks the host's loader about the runtime it carries for its
+  stack (`de338b79e`).
+- **gmp, isl and libffi were built for the CPU of the machine that built
+  them.** gmp's configure reads the CPU and takes its assembly and its
+  `-march`: the gmp inside every GCC here was a Nehalem's, with SSE4 in its
+  copy and division routines, and stopped at an illegal instruction on a CPU
+  without it. isl and libffi asked the compiler for the local CPU
+  (`--with-gcc-arch`). gmp is told the plain triple, the other two are told
+  no CPU (`8e915aa68`, `83d556038`, `4e578fa44`).
+- **Everything that the system's compiler builds took the distro's default
+  CPU.** That default is the first x86-64 here, and a later one on some
+  distros. With a compiler made to default to x86-64-v3, binutils, zstd,
+  ninja, gperf, mtools, ncurses, mconf, elfhack, gtest and glibc came out
+  with AVX. There is one owner now, `SystemCompiler`: a recipe asks it for
+  its compiler and gets a command that says the CPU, and a test walks the
+  steps of every recipe, as each kind of host reads them, and fails on one
+  that is not told, that names a compiler itself, or that says a `-march`, a
+  `-O` or a `CFLAGS` of ours (`78461114a`, `0a5b10fd0`). The flags are in
+  `other/toolchain_conf`, by machine. gmp's configure added `-march=k8` after
+  them, the one x86-64 with 3DNow!: those lines go (`9cc8e4cf9`).
+- **fontconfig cloned a gperf**, from a branch, with no pin, each time it was
+  built: its source says where to get one when none is on `PATH`, and the
+  option that we give meson is about libraries, not programs. It declares
+  our gperf (`942533b30`). The logs of every install were searched: nothing
+  else but the three packages in Rust fetches while it builds.
+- **meson was told not to fall back, and not that it may not download.** The
+  first is about libraries only. Every package that meson configures has
+  `--wrap-mode=nodownload` now (`ac3287579`), and a test holds each recipe to
+  it: a library or a program whose source would have to be fetched stops the
+  build. meson takes one mode, so what the old one stopped and this one does
+  not is a fallback to a source that is in the tarball already; of the
+  eighteen archives one has such a source, fontconfig's `libintl`, which our
+  options do not ask for. It made the 19 packages stale in every stack, 114
+  installs, which were built again.
+- **dbus had its X11 autolaunch or not by the moment it was built**: it looks
+  for libX11, which its recipe does not declare. Built from nothing, dbus
+  comes before libx11 and has none; built again later, it has it. The recipe
+  says no (`f6cf80b00`), and a dbus built again is the one in use, bit for
+  bit.
+- **A build took the tree that a stopped or failed one left** in staging, to
+  save an extraction. The tree could be patched already (every later build
+  failed, until somebody deleted it), pruned, without its subsources, or
+  complete and for another architecture: a micropython stopped when it was
+  built for i386 was installed for riscv64, and the check said ok. A build
+  starts from its sources now, whatever is there (`b8c49ab12`).
+
+### Measured: the CPU level and the optimization of the compiler itself
+
+GCC 16.2.0 and all that is in it (binutils, gmp, mpfr, mpc, isl, zstd) were
+built three ways, and each compiler built the whole gcc-16.2.0 stack up to
+QEMU 11.1, 43 packages, on 20 jobs. The three emit the same code: the stacks
+are the same bytes but for the files that differ between any two builds.
+
+| built for | wall | CPU | the 40 packages in C and C++ | code of `cc1` |
+|---|---|---|---|---|
+| x86-64, `-O2` (mean of 2) | 434.4 s | 2745.9 s | 249.5 s | 32.9 MB |
+| x86-64-v2, `-O2` (mean of 2) | 431.5 s | 2740.2 s | 246.7 s | 33.2 MB |
+| x86-64-v2, `-O3` (1 run) | 434.7 s | 2766.6 s | 246.3 s | 37.1 MB |
+
+Two runs of one compiler differ by 0.4% in wall time and up to 0.7% in CPU
+time. Pinned to one core, on six large files, the v2 compiler executes 0.3%
+fewer instructions than the plain one and takes 0.08% less CPU time, which
+is inside the noise of a run. v2 puts 11,838 instructions that a plain
+x86-64 does not have into the 7.6 million of `cc1`, 43% of them in zstd.
+
+**The owner's decision: the first x86-64, and the level of optimization that
+each package's own build chooses** (`-O2 -g` for GCC). No `-O` of ours
+anywhere; no profile feedback.
+
+### Held back, for the next rebuild of the CI images
+
+On the local branch `exp-containers`, over the two that waited already (the
+host's ncurses without gpm, `other/busybox.config`): **mtools, ncurses,
+mconf, elfhack and gtest take their compiler from `SystemCompiler`, and so
+does the bootstrap's Ruby.** Every host builds these five and the images
+hold installs of them, which the change makes stale, and CMake refuses a
+stale tree. Until then the test names the five as not yet held to the rule,
+and fails if one of them is.
+
+**U-Boot's `mkimage` is there too.** U-Boot is a package of a target, and
+its build compiles programs of the host with the system's compiler; one of
+them, `tools/mkimage`, stays in the install, and Tilck's build for riscv64
+runs it from there. Its make is told `HOSTCC` by the same owner, and the
+test reads from each board's `board_bsp.cmake` which program makes its image,
+so that the next package of that kind is seen. Its install is in the riscv64
+image, so it waits with the others.
+
+### Open
+
+- The boot package of the LicheeRV Nano leaves a `mkimage` of the same kind,
+  and takes the distro's default CPU still: it is built by the vendor's
+  scripts, whose makefiles say `HOSTCC = cc` and pass on no compiler. It
+  would take a patch of those, or a `MAKEFLAGS` in the recipe (not tried on
+  the vendor's build), and can be booted on the real board only. The helpers
+  that busybox, ncurses, tcc and micropython leave in their installs are not
+  run by anything once the package is built, but for the menu of `-C`.
+- glibc links pieces of the distro's own static libgcc, built for whatever
+  CPU the distro chose.
+- A change of `dep_list` alone makes no install stale: the digest is of the
+  steps. fontconfig was built again in a copy and is the same, bit for bit.
+- `-s A -s B -f` removes all that it names first, and then builds in an order
+  that misses a dependency which goes through a package already installed:
+  with sixteen packages of one stack it stopped at a traceback (`host_cairo
+  ... is not installed`), eleven of them removed and not built. Seen in a
+  copy of the toolchain. `--rebuild` replaces one install at a time.
+- dbus would take libaudit and libcap-ng if a package of a stack ever brought
+  them, as it took libX11: no flag of ours says. Nothing brings them today.
+- pixman finds glib and libpng when it is built again in a stack that has
+  them, and did not when the stack was built from nothing; its files are the
+  same. More packages may look into the sysroot for what they do not declare:
+  only what changed an install was followed up.
+- A package manager killed while it composes a sysroot leaves an install in
+  place with no records and a sysroot with a part of its links. `-s` says
+  "already installed"; `--rebuild` refuses, not knowing which GCC built it;
+  `-s <pkg> -f` repairs it (by reading).
+- A signal to the package manager alone leaves its `make` running, and the
+  lock free: that `make` can write into staging while the next build starts.
+- By reading: a kill during an uninstall can leave a half of an install that
+  looks whole; records are not written atomically; a stopped build of the
+  bootstrap's Ruby leaves a `source/` that the next one stops at; `--clean`
+  leaves `staging/`. gnuefi builds in its final place, so two sentences of
+  the manual on atomic installs do not hold for it.
+- The bootstrap's Ruby does not build against OpenSSL 4. mconf is compiled
+  without `-O2`, since our include flags replace busybox's `HOSTCFLAGS`.
+- QEMU 6.2 was not built again with the corrected headers of GCC 11.5: it is
+  not stale, and one of its files (`nbd/client.c`) would compile to other
+  code.

@@ -419,6 +419,30 @@ round". What it changes for you:
   ncurses without gpm. It WILL make `host_ncurses` stale on the Mac, and
   `host_mconf` is then installed again by hand (`-s host_mconf -f`).
 
+**And a fourth round** (commit `f6cf80b00` and the ones before it; the same
+document, "The fourth round"). What it changes for you:
+
+- **A build starts from its sources**: what a stopped or failed build left
+  in `staging/` is removed by the next build of the same package, and no
+  longer cleaned and reused. A second attempt extracts again.
+- **What the system's compiler builds takes its compiler from one owner**
+  (`scripts/pkgmgr/system_compiler.rb`), which says the CPU on Linux and
+  FreeBSD. **On macOS it says none**, so the compile flags there are what
+  they were. The recipes that changed so far are of the host stacks, which
+  are built on Linux only: by reading, nothing becomes stale on a Mac.
+- With the next rebuild of the CI images, mtools, ncurses, mconf, elfhack
+  and gtest change to take their compiler from that owner. Their recipes'
+  text changes, so they WILL be stale on the Mac too, with the same flags as
+  before. cmake is then told its compiler by `CC`/`CXX` in the environment
+  and no longer by `-DCMAKE_C_COMPILER`: worth one look at `cmake.log` of
+  elfhack and gtest, that the compiler found is the one `$CC` names.
+- With the same rebuild, U-Boot's make is told `HOSTCC` by that owner, for
+  the `mkimage` that Tilck's riscv64 build runs: `uboot` WILL be stale where
+  riscv64 is built. Its host tools were compiled by `cc` and are then by
+  what `$CC` names, or gcc: on a Mac that is one more thing to look at in
+  its build log, and then a riscv64 boot through U-Boot
+  (`run_all_tests -c --boot loader`).
+
 ## Results on macOS
 
 (yours)
