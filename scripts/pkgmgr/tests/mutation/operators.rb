@@ -37,6 +37,8 @@
 #       with something else to go there     undo.keep(p) -> nil
 #   O16 a file written over in its place    write_whole(p, t) ->
 #                                             File.write(p, t)
+#   O17 what is to go in one instant        File.rename(p, q) ->
+#       deleted file by file where it is      remove_tree(p)
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -78,7 +80,7 @@ module Mutation
   ENVIRONMENTS = %i[enter leave holding_the_sysroot].freeze
 
   # The calls that make a path free: what is there goes, or goes aside.
-  FREES = %i[take_out keep rm_rf remove_tree].freeze
+  FREES = %i[take_out keep rm_rf remove_tree discard].freeze
 
   # What a token stands for on this machine: said in a recipe, another
   # recipe to the next shell.
@@ -282,6 +284,12 @@ module Mutation
         add(out, file, tree, unit.range, "O16",
             "(FileUtils.mkdir_p(File.dirname(#{path})); " \
             "File.write(#{path}, #{text}))")
+      end
+
+      # O17: the end is the same, and whoever stops it finds a part.
+      if recv && tree.text(recv) == "File" && name == :rename
+        add(out, file, tree, unit.range, "O17",
+            "remove_tree(#{tree.text(args[0])})")
       end
 
     when :if_mod, :unless_mod

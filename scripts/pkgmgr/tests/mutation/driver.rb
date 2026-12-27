@@ -51,7 +51,8 @@ module Mutation
     "executor.rb" => %w[build replace undoing bound per_install put_in_place
                         accept record remove take_out keep put_back drop
                         recompose_all recompose compose_missing_sysroots
-                        holding_the_sysroot],
+                        holding_the_sysroot sweep_the_garbage discard
+                        refuse_outside remove_empty_parents],
     "source_ref.rb" => %w[download],
     "portability.rb" => %w[resolve_libs listed],
     "elfhack.rb" => %w[build_steps],

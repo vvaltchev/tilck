@@ -48,6 +48,9 @@ module Executor
     # re-mark rewrites an install's record from what it holds, and a
     # legacy pair holds no name to keep.
     write_missing_records(registry)
+
+    # ...and so does one where a run was killed.
+    sweep_the_garbage
     compose_missing_sysroots
 
     for a in plan.actions do
@@ -312,28 +315,86 @@ module Executor
     return true
   end
 
-  # What is at `path` gone, and the empty parents it leaves (the
-  # package's directory, the arch's) with it, up to `root`, so that
-  # stale empty trees do not confuse the listing.
+  # Where a removal deletes, under staging.
+  GARBAGE = "removed"
+
   #
-  # Nothing is removed that is not under the toolchain. The climb
-  # below is the one loop in the package manager whose end is set by
-  # the filesystem rather than by a value: outside the tree it would
-  # stop at / -- and take every empty directory on the way. An
-  # install whose path is elsewhere is a bug of ours (a Coords built
-  # wrong, a test's tree), and refused before anything is touched.
-  def take_out(path, root = TC)
+  # What is at `path` gone, whole and at once, and the empty parents it
+  # leaves (the package's directory, the arch's) with it, so that stale
+  # empty trees do not confuse the listing.
+  #
+  # It is renamed out to staging, and deleted there, which for a GCC takes
+  # seconds. A run that was killed while it deleted an install in its place
+  # left the part that it had not come to, the records and the files that
+  # say that an install is complete among it: 8 files of 24 read as
+  # installed, and up to date. Now it leaves garbage, which is no install,
+  # and the next run that writes deletes it (sweep_the_garbage).
+  #
+  # Where the toolchain came with the image of a container, a directory of
+  # the image cannot be renamed (EXDEV, from overlayfs): that one is still
+  # deleted in its place.
+  #
+  # One removal at a time, whoever's: one would otherwise find what another
+  # is deleting in its way.
+  #
+  def take_out(path)
 
-    if !path.to_s.start_with?(TC.to_s + "/")
-      raise "INTERNAL ERROR (a bug in the package manager): refusing to " \
-            "remove #{path}, which is not under the toolchain #{TC}"
+    refuse_outside(path, TC)
+
+    Lock.held(Cache.locks_dir, GARBAGE, what: "a removal") {
+      if path.exist?
+        out = TC_STAGING / GARBAGE / path.relative_path_from(TC)
+        remove_tree(out)
+        FileUtils.mkdir_p(out.dirname)
+        begin
+          File.rename(path, out)
+        rescue Errno::EXDEV
+          remove_tree(path)
+        end
+      end
+      remove_empty_parents(path, TC)
+      discard(TC_STAGING / GARBAGE)
+    }
+  end
+
+  # What a removal that was killed has left to delete.
+  def sweep_the_garbage
+    return if !(TC_STAGING / GARBAGE).exist?
+    Lock.held(Cache.locks_dir, GARBAGE, what: "a removal") {
+      discard(TC_STAGING / GARBAGE)
+    }
+  end
+
+  # What is at `path` under staging deleted, since it is nobody's any
+  # more, and the empty directories above it. What cannot be deleted is in
+  # nobody's way there: it is said, and is no reason to stop.
+  def discard(path)
+    refuse_outside(path, TC_STAGING)
+    begin
+      remove_tree(path)
+    rescue SystemCallError => e
+      warning "Could not delete all of #{path}: #{e.message}"
     end
+    remove_empty_parents(path, TC_STAGING)
+  end
 
-    FileUtils.rm_rf(path)
+  # Nothing is removed that is not under the toolchain, or under staging
+  # where that is meant. An install whose path is elsewhere is a bug of
+  # ours (a Coords built wrong, a test's tree), and refused before
+  # anything is touched.
+  def refuse_outside(path, root)
+    return if path.to_s.start_with?("#{root}/")
+    raise "INTERNAL ERROR (a bug in the package manager): refusing to " \
+          "remove #{path}, which is not under the toolchain #{root}"
+  end
 
+  # The one loop in the package manager whose end is set by the filesystem
+  # rather than by a value: for a path that is not under `root` it would
+  # stop at / -- and take every empty directory on the way.
+  def remove_empty_parents(path, root)
     parent = path.parent
     while parent != root && parent.directory? && Dir.empty?(parent)
-      FileUtils.rmdir(parent)
+      Dir.rmdir(parent)
       parent = parent.parent
     end
   end
@@ -571,7 +632,7 @@ module Executor
       aside = nil
       if path.exist?
         aside = TC_STAGING / DIR / path.relative_path_from(TC)
-        FileUtils.rm_rf(aside)
+        remove_tree(aside)
         FileUtils.mkdir_p(aside.dirname)
         FileUtils.mv(path, aside)
       end
@@ -594,7 +655,7 @@ module Executor
     # what another run left there is not ours to take.
     def drop
       for _, aside in @kept do
-        Executor.take_out(aside, TC_STAGING) if aside
+        Executor.discard(aside) if aside
       end
     end
   end

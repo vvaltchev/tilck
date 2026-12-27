@@ -748,6 +748,8 @@ class TestCliMatrix < Minitest::Test
           for name in %w[spread stray] do
             FileUtils.mkdir_p(TC_STAGING / name / "1.0.0" / "build")
           end
+          # ...and what a removal that was killed had still to delete.
+          FileUtils.mkdir_p(TC_STAGING / "removed" / "noarch" / "x")
           pkgmgr.refresh
           before = Bridge.tree
           assert_operator before.length, :>, 40

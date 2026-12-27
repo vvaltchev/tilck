@@ -94,6 +94,124 @@ class TestExecutor < Minitest::Test
     end
   end
 
+  # --- a removal is whole --------------------------------------------------
+
+  # t installed, with the plan that removes it and where a removal deletes.
+  def with_a_removal
+    with_fake_tc do
+      t = FakePackage.new("t")
+      pkgmgr.register(t)
+      dir = fake_install(t)
+      File.write(dir / "data", "x")
+      plan = Planner.plan_uninstall(pkgmgr, world_now, "t", scope)
+      assert_equal [Remove], plan.actions.map(&:class)
+      yield dir, plan, TC_STAGING / "removed"
+    end
+  end
+
+  # remove_tree, stopped by `error` in the middle of what it deletes there.
+  def stopping_in(garbage, error)
+    return ->(path) {
+      next if !File.exist?(path)
+      if path.to_s.start_with?(garbage.to_s)
+        File.unlink(Dir.glob("#{path}/**/data").first)
+        raise error
+      end
+      FileUtils.rm_r(path)
+    }
+  end
+
+  # Killed while it deletes, a removal has removed: what is left is garbage
+  # under staging, and the next run that writes takes it away, one with
+  # nothing else to do too.
+  def test_a_removal_that_is_stopped_leaves_no_part_of_an_install
+    with_a_removal do |dir, plan, garbage|
+      Executor.stub(:remove_tree, stopping_in(garbage, Interrupt)) {
+        assert_raises(Interrupt) { run_plan(plan) }
+      }
+      refute dir.exist?
+      assert_empty World.scan(pkgmgr.all_packages).installs
+      refute_empty Dir.glob("#{garbage}/**/.install", File::FNM_DOTMATCH)
+
+      idle = Planner.plan_uninstall(pkgmgr, World.empty, "t", scope)
+      assert_empty idle.actions
+      assert_nil run_plan(idle)
+      assert_empty Dir.children(TC_STAGING)
+    end
+  end
+
+  # Nor is it in the way of the next removal of the same install.
+  def test_a_removal_after_one_that_was_stopped
+    with_a_removal do |dir, plan, garbage|
+      left = garbage / dir.relative_path_from(TC)
+      FileUtils.mkdir_p(left / "older")
+      Executor.remove(plan.actions.first)
+      refute dir.exist?
+      assert_empty Dir.children(TC_STAGING)
+    end
+  end
+
+  # What cannot be deleted is said, and the install is gone all the same.
+  def test_a_removal_that_cannot_delete
+    with_a_removal do |dir, plan, garbage|
+      out = capture_output {
+        Executor.stub(:remove_tree, stopping_in(garbage, Errno::EPERM)) {
+          assert_nil run_plan(plan)
+        }
+      }
+      assert_match(/WARNING.*Could not delete all of #{garbage}/, out)
+      refute dir.exist?
+    end
+  end
+
+  # An install that came with the image of a container is on another layer
+  # of the filesystem, and is deleted where it is.
+  def test_a_removal_where_a_rename_is_refused
+    with_a_removal do |dir, plan, _|
+      really = File.method(:rename)
+      no = ->(from, to) {
+        raise Errno::EXDEV if from.to_s == dir.to_s
+        really.call(from, to)
+      }
+      File.stub(:rename, no) { assert_nil run_plan(plan) }
+      refute dir.exist?
+      refute dir.dirname.exist?, "an empty parent was left"
+      assert_empty Dir.children(TC_STAGING)
+    end
+  end
+
+  # One at a time, the sweep included.
+  def test_a_removal_waits_for_another
+    with_a_removal do |_, plan, garbage|
+      waits = ->(&work) {
+        held = Queue.new
+        t = Thread.new {
+          Lock.held(Cache.locks_dir, "removed") {
+            held << true
+            1000.times {
+              break if $stdout.is_a?(StringIO) &&
+                       $stdout.string.include?("Waiting for")
+              sleep 0.01
+            }
+          }
+        }
+        held.pop
+        out = capture_output(&work)
+        t.join
+        assert_match(/Waiting for another package manager: a removal/, out)
+      }
+      waits.call { Executor.remove(plan.actions.first) }
+      FileUtils.mkdir_p(garbage / "x")
+      waits.call { Executor.sweep_the_garbage }
+      refute garbage.exist?
+
+      # ...and with nothing to sweep, a run waits for nobody's removal.
+      Lock.stub(:held, ->(*, **) { flunk "it waits" }) {
+        Executor.sweep_the_garbage
+      }
+    end
+  end
+
   # A removal never reaches outside the toolchain. The climb that
   # takes an install's empty parents with it would, outside the tree,
   # climb to / and take every empty directory on the way; an install

@@ -1195,7 +1195,7 @@ class PackageManager
         yield root
       }
     ensure
-      Executor.take_out(aside, TC_STAGING)
+      Executor.discard(aside)
     end
 
     info "Composed sysroot #{stack}: #{n} entries from " \

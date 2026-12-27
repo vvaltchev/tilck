@@ -84,8 +84,9 @@ module Sysroot
   # and moved in whole. The block is called right before that, to take away
   # what is at `target`.
   #
-  # Between the two there is no farm, for as long as a rename takes: no
-  # call that Linux, FreeBSD and macOS all have exchanges two directories.
+  # Between the two there is no farm, for as long as a rename takes, or a
+  # copy where a rename is refused (Executor.take_out): no call that
+  # Linux, FreeBSD and macOS all have exchanges two directories.
   # Who can hit that instant is whoever looks a path up in the farm: a
   # program of the stack that is being started, since its loader is in
   # there, or that is loading a library; and a build in the same stack by

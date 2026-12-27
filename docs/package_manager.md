@@ -1105,6 +1105,12 @@ path does not say, and reusing it saved no more than an extraction.
 The final install directory is **never** in a partial state. Either it doesn't
 exist (package not installed) or it was atomically moved after full verification.
 
+A removal is as whole: it renames the install to `staging/removed/` and deletes
+it there. What a removal that was killed had still to delete is no install any
+more, and the next run that writes deletes it; a question or a dry run does not.
+Only where the rename is refused is the install deleted in its place: in a
+container, for one that came with the image.
+
 ### An install can be refused when it is in place
 
 Some checks have to look at an install where it lives. A program has its final
