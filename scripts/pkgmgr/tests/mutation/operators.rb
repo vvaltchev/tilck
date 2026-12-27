@@ -74,8 +74,8 @@ module Mutation
   AMBIENT = { pkg_dirname: "name" }.freeze
 
   # The calls that run a block in the environment of a build, or of the
-  # shell again (BaseEnv).
-  ENVIRONMENTS = %i[enter leave].freeze
+  # shell again (BaseEnv); and with the sysroot of a stack held.
+  ENVIRONMENTS = %i[enter leave holding_the_sysroot].freeze
 
   # The calls that make a path free: what is there goes, or goes aside.
   FREES = %i[take_out keep rm_rf remove_tree].freeze

@@ -38,7 +38,7 @@ module Mutation
   FILES = %w[coords.rb stack_id.rb host.rb host_abi.rb system_compiler.rb
              stack_manifest.rb record.rb table.rb source_pins.rb
              cache_hashes.rb lock.rb system_libs.rb base_env.rb
-             install_selector.rb dep_resolver.rb
+             install_selector.rb dep_resolver.rb sysroot.rb
              version_solver.rb build_inputs.rb layout.rb
              tilck_stack.rb planner.rb plan.rb request.rb].freeze
 
@@ -49,7 +49,9 @@ module Mutation
     "recipe.rb" => %w[canon spelled digest reads writes repository_files
                       strings_in],
     "executor.rb" => %w[build replace undoing bound per_install put_in_place
-                        accept remove take_out keep put_back drop],
+                        accept record remove take_out keep put_back drop
+                        recompose_all recompose compose_missing_sysroots
+                        holding_the_sysroot],
     "source_ref.rb" => %w[download],
     "portability.rb" => %w[resolve_libs listed],
     "elfhack.rb" => %w[build_steps],
@@ -81,6 +83,7 @@ module Mutation
       install_graph held_by held_in_stack refresh
       installs_changed!
       build_dep_graph clean get_installed_compilers
+      compose_stack_sysroot sysroot_fragments_of
     ],
     "main.rb" => %w[select_host_stack requested_arch request_of
                     run_outcome run_act],

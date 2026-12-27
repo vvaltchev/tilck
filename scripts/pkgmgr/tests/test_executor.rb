@@ -665,6 +665,121 @@ class TestARefusedInstall < Minitest::Test
     end
   end
 
+  # --- the sysroot of a stack ------------------------------------------------
+
+  OTHER_STACK = Ver("8.8.8")
+
+  def uninstalling(name)
+    return Planner.plan_uninstall(pkgmgr, World.of(tree.installs), name, scope)
+  end
+
+  # host_lib and host_other here, and host_other in another stack too: the
+  # sysroot of that one is yielded beside it.
+  def with_two_stacks
+    with_a_stack do |lib|
+      install(lib)
+      with_host_stack(OTHER_STACK) { install(pkgmgr.get("host_other")) }
+      yield lib, pkgmgr.stack_sysroot(OTHER_STACK)
+    end
+  end
+
+  # A removal composes the sysroot of every stack. Those that it does not
+  # change stay the directories that they are: a program of theirs finds its
+  # loader all along.
+  def test_a_removal_does_not_touch_the_sysroot_of_another_stack
+    with_two_stacks do |lib, other|
+      was = File.stat(other).ino
+      out = capture_output { assert_nil build(uninstalling("host_lib")) }
+      refute in_sysroot(lib).symlink?
+      assert_equal was, File.stat(other).ino
+      assert_equal 1, out.scan("Composed sysroot").length, out
+      refute (TC_STAGING / "sysroot").exist?
+    end
+  end
+
+  # A Ctrl-C while the new one is written, and one after the old one has
+  # gone aside.
+  def test_an_interrupted_composition_leaves_the_old_sysroot
+    write = ->(dir, _) { FileUtils.mkdir_p(dir / "usr"); raise Interrupt }
+    really = File.method(:rename)
+    move = ->(from, to) {
+      raise Interrupt if from.to_s.start_with?("#{TC_STAGING}/sysroot/")
+      really.call(from, to)
+    }
+    for of, name, stop in [[Sysroot, :write, write], [File, :rename, move]] do
+      reset_pkgmgr!
+      with_a_stack do |lib|
+        install(lib)
+        old = Sysroot.read(pkgmgr.stack_sysroot)
+        plan = uninstalling("host_lib")
+        capture_output {
+          of.stub(name, stop) { assert_raises(Interrupt) { build(plan) } }
+        }
+        assert_equal old, Sysroot.read(pkgmgr.stack_sysroot), name
+        assert_empty Dir.children(TC_STAGING), name
+      end
+    end
+  end
+
+  # A run that was killed between the two renames left no sysroot, and all
+  # the installs. Whatever run writes next composes it, one with nothing
+  # else to do too. A stack with no packages has none to compose.
+  def test_a_sysroot_that_is_missing_is_composed_by_the_next_run
+    with_two_stacks do |lib, other|
+      want = Sysroot.read(other)
+      FileUtils.rm_r(other)
+      FileUtils.mkdir_p(pkgmgr.stack_root(Ver("9.9.9")))
+      plan = installing("host_lib")
+      assert_empty plan.actions
+      capture_output { assert_nil build(plan) }
+      assert_equal want, Sysroot.read(other)
+      refute pkgmgr.stack_sysroot(Ver("9.9.9")).exist?
+    end
+  end
+
+  # What another package manager has installed into the stack while this one
+  # waited is in the sysroot that this one composes: after an install, and
+  # after a removal.
+  def test_what_came_while_waiting_for_the_sysroot_is_in_it
+    for how in %i[installing uninstalling] do
+      reset_pkgmgr!
+      with_a_stack do |lib|
+        third = Lib.new("host_third")
+        pkgmgr.register(third)
+        install(lib) if how == :uninstalling
+        plan = send(how, "host_lib")
+        held = Queue.new
+        t = Thread.new {
+          Executor.holding_the_sysroot(pkgmgr.default_stack_cc_ver) {
+            held << true
+            1000.times { break if waiting?; sleep 0.01 }
+            dir = bound(third).install_dir(third.default_ver)
+            FileUtils.mkdir_p(dir / "install/usr/lib")
+            File.write(dir / "install/usr/lib/libhost_third.so", "theirs")
+          }
+        }
+        held.pop
+        out = capture_output { assert_nil build(plan) }
+        t.join
+        assert_match(/Waiting for another package manager: the sysroot/, out)
+        assert_equal "theirs", File.read(in_sysroot(third)), how
+        assert_equal how == :installing, in_sysroot(lib).exist?
+      end
+    end
+  end
+
+  # Only an install that is in the sysroot has to do with it.
+  def test_an_install_that_is_in_no_sysroot_waits_for_none
+    with_a_stack do
+      tool = FakePackage.new("host_tool", on_host: true, host_tier: :distro,
+                             arch_list: ALL_HOST_ARCHS.values)
+      pkgmgr.register(tool)
+      Executor.stub(:holding_the_sysroot, ->(*) { flunk "it waits" }) {
+        install(tool)
+      }
+    end
+  end
+
   # --- a build that writes two installs, where they go -----------------------
 
   def with_two_archs

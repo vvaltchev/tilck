@@ -24,9 +24,19 @@
 require_relative 'test_helper'
 require_relative '../sysroot'
 
+module Compositions
+
+  # For a caller that has no use for the sysroot that was there. The
+  # executor keeps it, to put it back (Executor.recompose).
+  def compose(stack)
+    return pkgmgr.compose_stack_sysroot(stack) { |old| FileUtils.rm_rf(old) }
+  end
+end
+
 class TestSysrootCompositionAcrossStacks < Minitest::Test
 
   include TestHelper
+  include Compositions
 
   OTHER = "13.4.0"
 
@@ -87,7 +97,7 @@ class TestSysrootCompositionAcrossStacks < Minitest::Test
       pkgmgr.register(pkg)
       install_into(pkg, OTHER)
 
-      n = pkgmgr.compose_stack_sysroot(Ver(OTHER))
+      n = compose(Ver(OTHER))
 
       assert_operator n, :>, 0, "composed nothing"
       assert File.exist?(pkgmgr.stack_sysroot(Ver(OTHER)) /
@@ -110,7 +120,7 @@ class TestSysrootCompositionAcrossStacks < Minitest::Test
       install_into(b, OTHER, "usr/include/b.h")
 
       for v in [default, OTHER] do
-        pkgmgr.compose_stack_sysroot(Ver(v))
+        compose(Ver(v))
       end
 
       assert File.exist?(pkgmgr.stack_sysroot(Ver(default)) /
@@ -131,14 +141,14 @@ class TestSysrootCompositionAcrossStacks < Minitest::Test
       pkg = stack_pkg
       pkgmgr.register(pkg)
       install_into(pkg, OTHER)
-      pkgmgr.compose_stack_sysroot(Ver(OTHER))
+      compose(Ver(OTHER))
 
       root = pkgmgr.stack_sysroot(Ver(OTHER))
       assert File.exist?(root / "usr" / "include" / "stdio.h")
 
       # Now ask again with nothing registered: no fragments at all.
       reset_pkgmgr!
-      n = pkgmgr.compose_stack_sysroot(Ver(OTHER))
+      n = compose(Ver(OTHER))
 
       assert_equal 0, n
       assert File.exist?(root / "usr" / "include" / "stdio.h"),
@@ -151,7 +161,7 @@ class TestSysrootCompositionAcrossStacks < Minitest::Test
   def test_an_empty_composition_is_fine_when_there_is_nothing_there
     with_fake_tc do
       reset_pkgmgr!
-      assert_equal 0, pkgmgr.compose_stack_sysroot(Ver(OTHER))
+      assert_equal 0, compose(Ver(OTHER))
     end
   end
 
@@ -165,25 +175,29 @@ class TestSysrootCompositionAcrossStacks < Minitest::Test
   # wrongly" in a case where it meant "nothing left".
   #
   def test_an_emptied_stack_loses_its_sysroot
-    with_fake_tc do
-      reset_pkgmgr!
-      pkg = stack_pkg
-      pkgmgr.register(pkg)
-      install_into(pkg, OTHER)
-      pkgmgr.compose_stack_sysroot(Ver(OTHER))
+    # Uninstalled for real, the way --clean does; and with the directory of
+    # the packages left there, with nothing in it.
+    for left in [false, true] do
+      with_fake_tc do
+        reset_pkgmgr!
+        pkg = stack_pkg
+        pkgmgr.register(pkg)
+        install_into(pkg, OTHER)
+        compose(Ver(OTHER))
 
-      root = pkgmgr.stack_sysroot(Ver(OTHER))
-      assert File.exist?(root / "usr" / "include" / "stdio.h")
+        root = pkgmgr.stack_sysroot(Ver(OTHER))
+        assert File.exist?(root / "usr" / "include" / "stdio.h")
 
-      # Uninstall it for real, the way --clean does.
-      with_host_stack(Ver(OTHER)) do
-        FileUtils.rm_rf(bound(pkg).coords.pkgs_dir)
+        pkgs = with_host_stack(Ver(OTHER)) { bound(pkg).coords.pkgs_dir }
+        FileUtils.rm_rf(pkgs)
+        Dir.mkdir(pkgs) if left
+        pkgmgr.refresh()
+
+        assert_equal 0, compose(Ver(OTHER))
+        # The link itself: one to a package that is gone does not "exist".
+        refute File.symlink?(root / "usr" / "include" / "stdio.h"),
+               "the sysroot still points at an uninstalled package"
       end
-      pkgmgr.refresh()
-
-      assert_equal 0, pkgmgr.compose_stack_sysroot(Ver(OTHER))
-      refute File.exist?(root / "usr" / "include" / "stdio.h"),
-             "the sysroot still points at an uninstalled package"
     end
   end
 end
@@ -194,6 +208,7 @@ end
 class TestSysrootHoldsThePrograms < Minitest::Test
 
   include TestHelper
+  include Compositions
 
   STACK = "13.4.0"
 
@@ -267,7 +282,7 @@ class TestSysrootHoldsThePrograms < Minitest::Test
       qemu_install(q, "9.2.0")
       fake_install(bu)
 
-      pkgmgr.compose_stack_sysroot(Ver(STACK))
+      compose(Ver(STACK))
       bin = pkgmgr.stack_sysroot(Ver(STACK)) / "usr" / "bin"
       assert (bin / "qemu-system-i386").symlink?, "no qemu in usr/bin"
       assert (bin / "ld").symlink?, "no ld in usr/bin"

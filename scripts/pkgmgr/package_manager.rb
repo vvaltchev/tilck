@@ -1142,9 +1142,13 @@ class PackageManager
   # makes that path real: glibc's own libc.so.6 will not exec before
   # this has run, its ELF interpreter pointing into a directory that
   # does not exist yet.
-  def compose_stack_sysroot(stack = nil)
+  #
+  # A sysroot that is right already is not touched, and nothing is said.
+  # The block is given the one that is about to be replaced, to take it
+  # away: the executor's to do, which may have to put it back.
+  def compose_stack_sysroot(stack)
 
-    stack = StackId.coerce(stack || default_stack_cc_ver)
+    stack = StackId.coerce(stack)
 
     # A stack the tool cannot build into, it cannot compose either:
     # what its packages need is asked at a scope, and the scope's
@@ -1156,10 +1160,7 @@ class PackageManager
     end
 
     gcc_ver = stack.ver
-    at_stack = env_scope.with(stack: gcc_ver)
-    fragments = @packages.values.flat_map { |p|
-      p.at(at_stack, world: world).sysroot_fragments(gcc_ver)
-    }
+    fragments = sysroot_fragments_of(gcc_ver)
 
     # No fragments has two very different causes, and only one of
     # them is a bug.
@@ -1184,10 +1185,31 @@ class PackageManager
       return 0
     end
 
-    n = Sysroot.compose(root, fragments)
+    # Under staging, where nothing looks, and on the same filesystem.
+    aside = TC_STAGING / "sysroot" / root.relative_path_from(TC)
+    changed = false
+
+    begin
+      n = Sysroot.compose(root, fragments, aside: aside) {
+        changed = true
+        yield root
+      }
+    ensure
+      Executor.take_out(aside, TC_STAGING)
+    end
+
     info "Composed sysroot #{stack}: #{n} entries from " \
-         "#{fragments.length} packages"
+         "#{fragments.length} packages" if changed
     return n
+  end
+
+  # What the installs of the plain gcc stack of `gcc_ver` contribute to
+  # its sysroot, as the world is now.
+  def sysroot_fragments_of(gcc_ver)
+    at_stack = env_scope.with(stack: gcc_ver)
+    return @packages.values.flat_map { |p|
+      p.at(at_stack, world: world).sysroot_fragments(gcc_ver)
+    }
   end
 
   # The mark an upgrade inherits (Planner.inherited_mark).

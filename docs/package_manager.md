@@ -362,6 +362,12 @@ is the stack's merged prefix, programs included: `sysroot/usr/bin` holds
 the QEMU built in that stack, the gcc that names it and the binutils it
 builds through, so one PATH entry is the whole stack.
 
+**A sysroot is never seen in part.** It is composed under `staging/` and
+renamed into place, and only when it is unlike the one that is there: removing
+a package of one stack does not touch the sysroot of another. A run that is
+interrupted meanwhile leaves the old one. A run that is killed between the
+renames leaves none, and the next one that writes composes it.
+
 #### The host world runs on x86_64 Linux only
 
 `host_gcc` and `host_qemu` are the roots of the *host world*: our own
@@ -1245,6 +1251,10 @@ call on Linux, FreeBSD and macOS, and on NFS v4.
   to do; or refused, and builds it. Two packages that build
   the same sources (ncurses and host_ncurses) share the directory and
   therefore the lock.
+- **The sysroot of a stack** is held from its composition until the install
+  that it was composed for is accepted, or is taken back out. Who gets it next
+  reads the tree again, so what two package managers install into one stack at
+  once is all in it.
 - **The temporary directory** under the cache is one per process,
   `cache/tmp.<pid>`; one left by a process that died is swept by the next
   to look, one whose owner runs is kept.

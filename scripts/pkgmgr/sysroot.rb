@@ -18,16 +18,17 @@
 # can use. It is also what lets a package bake an absolute --prefix
 # naming the sysroot and have that path be true.
 #
-# Composition is a full rebuild rather than an update. Stale links from
-# a version that is no longer selected are the failure mode that would
-# be hardest to notice, and rebuilding a few thousand symlinks costs
-# milliseconds.
+# A composition that changes anything is a full rebuild rather than an
+# update. Stale links from a version that is no longer selected are the
+# failure mode that would be hardest to notice, and rebuilding a few
+# thousand symlinks costs milliseconds.
 #
 # Pure filesystem work: no Package objects, no global state.
 #
 
 require 'fileutils'
-require 'set'
+require 'pathname'
+require_relative 'early_logic'
 
 module Sysroot
 
@@ -73,7 +74,44 @@ module Sysroot
     return !KEPT_LOCALES.include?(lang)
   end
 
-  # Build `target` as a symlink farm over `fragments`.
+  #
+  # `target` made the symlink farm over `fragments`, and never seen as a
+  # part of it.
+  #
+  # What the farm has to be is computed first, as a value, and compared
+  # with the one that is there: when they are the same nothing is touched.
+  # Else it is written at `aside`, which has to be on the same filesystem,
+  # and moved in whole. The block is called right before that, to take away
+  # what is at `target`.
+  #
+  # Between the two there is no farm, for as long as a rename takes: no
+  # call that Linux, FreeBSD and macOS all have exchanges two directories.
+  # Who can hit that instant is whoever looks a path up in the farm: a
+  # program of the stack that is being started, since its loader is in
+  # there, or that is loading a library; and a build in the same stack by
+  # another package manager. And a run that is killed in it leaves none,
+  # for the next one that writes to compose (Executor.run).
+  #
+  # Returns the number of links in the farm.
+  #
+  def compose(target, fragments, aside:)
+
+    want = farm(target, fragments)
+
+    if read(target) != want
+      remove_tree(aside)
+      write(aside, want)
+      yield
+      FileUtils.mkdir_p(File.dirname(target))
+      File.rename(aside, target)
+    end
+
+    return want.count { |_, what| what != :dir }
+  end
+
+  # The farm over `fragments` as it is to be at `target`: {path in it =>
+  # :dir, or what the link there says}, each directory before what is in
+  # it.
   #
   # A fragment is either a directory that is already sysroot-shaped
   # (usr/include/..., usr/lib/...), or a [dir, subpath] pair grafting
@@ -83,73 +121,92 @@ module Sysroot
   # they are built against our glibc even though GCC itself is not a
   # stack package.
   #
-  # Directories are recreated as real directories so two fragments can
-  # contribute to the same one; files become symlinks to the fragment
-  # that owns them.
-  #
-  # Returns the number of links created.
-  def compose(target, fragments)
+  # Directories are real directories so two fragments can contribute to
+  # the same one; files are symlinks to the fragment that owns them.
+  def farm(target, fragments)
 
     target = Pathname.new(target.to_s)
-    FileUtils.rm_rf(target.to_s)
-    FileUtils.mkdir_p(target.to_s)
-
-    owner = {}      # relative path => fragment that provided it
-    links = 0
+    out = {}
+    owner = {}      # path in the farm => fragment that provided it
 
     for frag in fragments
       dir, sub = frag.is_a?(Array) ? frag : [frag, nil]
       dir = Pathname.new(dir.to_s)
       next if !dir.directory?
 
-      dest = sub ? target / sub : target
-      FileUtils.mkdir_p(dest.to_s)
+      add_dir(out, sub.to_s) if sub
 
-      links += link_tree(dir, dest, owner, sub)
+      for rel in entries(dir) do
+        next if excluded?(rel)
+
+        src = dir / rel
+        at = sub ? File.join(sub.to_s, rel) : rel
+
+        # A directory in two fragments is normal: usr/lib holds files
+        # from every library. Mirror it rather than linking it, or the
+        # second fragment would have nowhere to put its files.
+        if src.directory? && !src.symlink?
+          add_dir(out, at)
+          next
+        end
+
+        if owner.key?(at)
+          raise ConflictError,
+                "#{at} is provided by both #{owner[at]} and #{dir}"
+        end
+        raise ConflictError, not_both(at) if out.key?(at)
+
+        # Relative to the link's own directory, so that the farm holds
+        # together when the tree is moved, copied or mounted at another
+        # path. The farm and what it links to live under one stack, so
+        # every link is a ../ walk to pkgs/; a fragment from elsewhere
+        # would simply get a longer walk.
+        add_dir(out, File.dirname(at))
+        owner[at] = dir
+        out[at] = src.relative_path_from((target / at).dirname).to_s
+      end
     end
 
-    return links
+    return out
   end
 
-  # Walk one fragment, mirroring its directories and linking its files.
-  def link_tree(frag, target, owner, prefix = nil)
+  # The directory `path` in a farm, and the ones above it.
+  def add_dir(farm, path)
+    return if path == "." || farm[path] == :dir
+    raise ConflictError, not_both(path) if farm.key?(path)
+    add_dir(farm, File.dirname(path))
+    farm[path] = :dir
+  end
 
-    links = 0
+  def not_both(path)
+    return "#{path} is a directory in one package and a file in another"
+  end
 
-    Dir.glob("**/*", File::FNM_DOTMATCH, base: frag.to_s).each do |rel|
-      next if rel == "." || rel.end_with?("/.", "/..")
+  # The farm that is at `target`, the same way, or nil where there is no
+  # directory. A file is in no farm, and makes this one unlike any.
+  def read(target)
+    return nil if !File.directory?(target)
+    return entries(target).to_h { |rel|
+      at = File.join(target, rel)
+      [rel, if File.symlink?(at) then File.readlink(at)
+            elsif File.directory?(at) then :dir
+            else :file
+            end]
+    }
+  end
 
-      next if excluded?(rel)
+  # `farm`, which add_dir has put in an order that can be written.
+  def write(dir, farm)
+    FileUtils.mkdir_p(dir)
+    farm.each { |rel, what|
+      at = File.join(dir, rel)
+      what == :dir ? Dir.mkdir(at) : File.symlink(what, at)
+    }
+  end
 
-      src = frag / rel
-      dst = target / rel
-
-      # A directory in two fragments is normal: usr/lib holds files
-      # from every library. Mirror it rather than linking it, or the
-      # second fragment would have nowhere to put its files.
-      if src.directory? && !src.symlink?
-        FileUtils.mkdir_p(dst.to_s)
-        next
-      end
-
-      key = prefix ? File.join(prefix.to_s, rel) : rel
-
-      if owner.key?(key)
-        raise ConflictError,
-              "#{key} is provided by both #{owner[key]} and #{frag}"
-      end
-
-      owner[key] = frag
-      FileUtils.mkdir_p(dst.dirname.to_s)
-      # Relative to the link's own directory, so that the farm holds
-      # together when the tree is moved, copied or mounted at another
-      # path. The farm and what it links to live under one stack, so
-      # every link is a ../ walk to pkgs/; a fragment from elsewhere
-      # would simply get a longer walk.
-      FileUtils.ln_s(src.relative_path_from(dst.dirname).to_s, dst.to_s)
-      links += 1
-    end
-
-    return links
+  # The path of everything under `dir`, but not what is behind a link.
+  def entries(dir)
+    return Dir.glob("**/*", File::FNM_DOTMATCH, base: dir.to_s)
+              .reject { |rel| rel == "." }
   end
 end

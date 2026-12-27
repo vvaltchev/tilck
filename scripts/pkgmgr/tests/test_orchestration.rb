@@ -229,7 +229,7 @@ class TestOrchestration < Minitest::Test
           assert pkgmgr.install("host_a")
           assert pkgmgr.install("host_b")
           pkgmgr.refresh
-          pkgmgr.compose_stack_sysroot(stack)
+          Executor.recompose(stack)
         end
 
         farm = pkgmgr.stack_coords(stack).sysroot / "usr" / "bin"

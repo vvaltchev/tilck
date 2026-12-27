@@ -48,6 +48,7 @@ module Executor
     # re-mark rewrites an install's record from what it holds, and a
     # legacy pair holds no name to keep.
     write_missing_records(registry)
+    compose_missing_sysroots
 
     for a in plan.actions do
       # The sysroot is a view over what is installed, so a removal
@@ -246,9 +247,52 @@ module Executor
     return nil
   end
 
-  def recompose_all
-    pkgmgr.refresh
-    pkgmgr.host_stacks.each { |id| pkgmgr.compose_stack_sysroot(id) }
+  # The sysroot of every stack, as its installs are now. The ones that
+  # are right already, which is all but one after most removals, are not
+  # touched (Sysroot.compose).
+  def recompose_all = pkgmgr.host_stacks.each { |id| recompose(id) }
+
+  # The sysroot of one stack. The one there was comes back if this does
+  # not come to its end.
+  def recompose(id)
+    return holding_the_sysroot(id) {
+      undoing { |undo|
+        pkgmgr.compose_stack_sysroot(id) { |old| undo.keep(old) }
+        true
+      }
+    }
+  end
+
+  # A stack that has packages and no sysroot is one where a run was killed
+  # between the two renames of a composition. Nothing of it works, and no
+  # question about the installs would say so: they are all there.
+  def compose_missing_sysroots
+    for id in pkgmgr.host_stacks.select(&:plain?) do
+      next if pkgmgr.stack_sysroot(id).directory?
+      next if pkgmgr.sysroot_fragments_of(id.ver).empty?
+      recompose(id)
+    end
+  end
+
+  #
+  # THE SYSROOT OF A STACK IS ONE PROCESS'S AT A TIME, from what is read of
+  # the tree to compose it until the install it was composed for is
+  # accepted, or taken back out and the old one is there again. Else two
+  # package managers that install into one stack would each compose what it
+  # had seen before the other: the last one would leave out an install that
+  # is there, or put back a sysroot from before it. So the world is read
+  # again by whoever gets here.
+  #
+  # A lock of its own beside the one of the build (Lock), and taken after
+  # it: whoever holds this one waits for no build.
+  #
+  def holding_the_sysroot(stack, &block)
+    at = pkgmgr.stack_coords(stack)
+    return Lock.held(Cache.locks_dir, "sysroot-#{at.to_s.tr("/", "-")}",
+                     what: "the sysroot of #{at}") {
+      pkgmgr.installs_changed!
+      block.call
+    }
   end
 
   # --- the actions ----------------------------------------------------------
@@ -410,27 +454,44 @@ module Executor
     pkgmgr.installs_changed!
     pkg = bound(registry, action)
 
-    if !accept(pkg, action, undo)
+    # What changes of the stack for it is put back or dropped right here,
+    # while the sysroot is still held.
+    judge = -> {
+      undoing { |of_the_stack|
+        pkg = bound(registry, action)
+        next false if !accept(pkg, action, of_the_stack)
+        record(pkg, action)
+        true
+      }
+    }
+    stack = pkg.stack_gcc_ver(ver)
+    accepted = if pkg.sysroot_fragments(stack).empty? then judge.call
+               else holding_the_sysroot(stack, &judge)
+               end
+
+    if !accepted
       error "#{pkg.name} #{ver}: built, and refused: it is not installed"
       return false
     end
 
-    # The records come last: they are what says that an install is one of
-    # ours and from which sources, and a run that is killed before this
-    # leaves one to build again. Every install that was written, not just
-    # the first: recording only what find_install happened to return left
-    # two thirds of gnuefi unverifiable -- and an install with no origin
-    # reads as the default, manual, which is right only by chance.
-    for p in per_install(pkg, ver) do
-      i = p.find_install(ver)
+    info "Installed package #{pkg.name} at version #{ver}"
+    return true
+  end
+
+  # The records come last: they are what says that an install is one of
+  # ours and from which sources, and a run that is killed before this
+  # leaves one to build again. Every install that was written, not just
+  # the first: recording only what find_install happened to return left
+  # two thirds of gnuefi unverifiable -- and an install with no origin
+  # reads as the default, manual, which is right only by chance.
+  def record(pkg, action)
+    for p in per_install(pkg, action.ver) do
+      i = p.find_install(action.ver)
       write_install_record(p, i, default_install: action.origin == :default,
                            manual: action.mark == :manual,
                            against: action.against)
       p.write_build_inputs(i)
     end
-
-    info "Installed package #{pkg.name} at version #{ver}"
-    return true
   end
 
   # All that can refuse an install that is in place, in the order in which
@@ -469,9 +530,8 @@ module Executor
     stack = pkg.stack_gcc_ver(ver)
 
     if !pkg.sysroot_fragments(stack).empty?
-      undo.keep(pkgmgr.stack_sysroot(stack))
       begin
-        pkgmgr.compose_stack_sysroot(stack)
+        pkgmgr.compose_stack_sysroot(stack) { |old| undo.keep(old) }
       rescue Sysroot::ConflictError => e
         error "#{pkg.name}: #{e.message}"
         return false

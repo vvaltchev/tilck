@@ -7,7 +7,7 @@
 require_relative 'test_helper'
 require_relative '../sysroot'
 
-class TestSysrootCompose < Minitest::Test
+module Farms
 
   def frag(root, name, files)
     d = File.join(root, name)
@@ -19,12 +19,26 @@ class TestSysrootCompose < Minitest::Test
     return d
   end
 
+  # A composition as the executor asks for it, for a caller that has no
+  # use for the farm that was there. The block sees it before it goes.
+  def compose(target, fragments, &before)
+    return Sysroot.compose(target, fragments, aside: "#{target}.aside") {
+      before&.call
+      FileUtils.rm_rf(target)
+    }
+  end
+end
+
+class TestSysrootCompose < Minitest::Test
+
+  include Farms
+
   def test_files_become_symlinks_to_their_fragment
     Dir.mktmpdir do |dir|
       a = frag(dir, "a", { "usr/lib/libfoo.so" => "x" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a])
+      compose(target, [a])
 
       link = File.join(target, "usr/lib/libfoo.so")
       assert File.symlink?(link)
@@ -45,7 +59,7 @@ class TestSysrootCompose < Minitest::Test
       a = frag(tree, "pkgs/foo/1.0/install",
                { "usr/lib/libfoo.so" => "x", "usr/bin/foo" => "y" })
       target = File.join(tree, "sysroot")
-      Sysroot.compose(target, [a])
+      compose(target, [a])
 
       moved = File.join(dir, "elsewhere")
       FileUtils.mv(tree, moved)
@@ -63,11 +77,26 @@ class TestSysrootCompose < Minitest::Test
       a = frag(dir, "a", { "usr/lib/libfoo.so" => "x" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a])
+      compose(target, [a])
 
       d = File.join(target, "usr/lib")
       assert File.directory?(d)
       refute File.symlink?(d)
+    end
+  end
+
+  # A link that a package installs is one more file, whatever it leads to:
+  # a directory behind it is the package's, and not mirrored.
+  def test_a_link_to_a_directory_stays_a_link
+    Dir.mktmpdir do |dir|
+      a = frag(dir, "a", { "usr/share/x-1.0/data" => "x" })
+      File.symlink("x-1.0", File.join(a, "usr/share/x"))
+      target = File.join(dir, "sysroot")
+
+      assert_equal 2, compose(target, [a])
+
+      assert File.symlink?(File.join(target, "usr/share/x"))
+      assert_equal "x", File.read(File.join(target, "usr/share/x/data"))
     end
   end
 
@@ -81,7 +110,7 @@ class TestSysrootCompose < Minitest::Test
                            "usr/include/b.h" => "b" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a, b])
+      compose(target, [a, b])
 
       assert_equal "a", File.read(File.join(target, "usr/lib/liba.so"))
       assert_equal "b", File.read(File.join(target, "usr/lib/libb.so"))
@@ -95,7 +124,7 @@ class TestSysrootCompose < Minitest::Test
       a = frag(dir, "a", { "usr/include/sys/deep/nested/x.h" => "x" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a])
+      compose(target, [a])
       assert_equal "x",
                    File.read(File.join(target, "usr/include/sys/deep/nested/x.h"))
     end
@@ -110,7 +139,7 @@ class TestSysrootCompose < Minitest::Test
       target = File.join(dir, "sysroot")
 
       e = assert_raises(Sysroot::ConflictError) {
-        Sysroot.compose(target, [a, b])
+        compose(target, [a, b])
       }
       assert_match(%r{usr/lib/libc\.so}, e.message)
       assert_match(/#{Regexp.escape(a)}/, e.message)
@@ -126,10 +155,10 @@ class TestSysrootCompose < Minitest::Test
       new = frag(dir, "new", { "usr/lib/libnew.so" => "new" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [old])
+      compose(target, [old])
       assert File.exist?(File.join(target, "usr/lib/libold.so"))
 
-      Sysroot.compose(target, [new])
+      compose(target, [new])
       refute File.exist?(File.join(target, "usr/lib/libold.so"))
       assert File.exist?(File.join(target, "usr/lib/libnew.so"))
     end
@@ -140,7 +169,7 @@ class TestSysrootCompose < Minitest::Test
       a = frag(dir, "a", { "usr/lib/liba.so" => "a" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a, File.join(dir, "nope")])
+      compose(target, [a, File.join(dir, "nope")])
       assert File.exist?(File.join(target, "usr/lib/liba.so"))
     end
   end
@@ -148,7 +177,7 @@ class TestSysrootCompose < Minitest::Test
   def test_no_fragments_gives_an_empty_sysroot
     Dir.mktmpdir do |dir|
       target = File.join(dir, "sysroot")
-      assert_equal 0, Sysroot.compose(target, [])
+      assert_equal 0, compose(target, [])
       assert File.directory?(target)
     end
   end
@@ -156,7 +185,7 @@ class TestSysrootCompose < Minitest::Test
   def test_returns_the_number_of_links
     Dir.mktmpdir do |dir|
       a = frag(dir, "a", { "usr/lib/x.so" => "x", "usr/include/y.h" => "y" })
-      assert_equal 2, Sysroot.compose(File.join(dir, "sysroot"), [a])
+      assert_equal 2, compose(File.join(dir, "sysroot"), [a])
     end
   end
 
@@ -165,8 +194,134 @@ class TestSysrootCompose < Minitest::Test
       a = frag(dir, "a", { "usr/lib/.hidden" => "h" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a])
+      compose(target, [a])
       assert_equal "h", File.read(File.join(target, "usr/lib/.hidden"))
+    end
+  end
+end
+
+#
+# A farm is there as a whole or it is not there. One that was composed in
+# its place was, for as long as that took, a part of a farm: no program of
+# the stack could be started, a build next to it did not find its libraries,
+# and a run that was killed left it like that for good.
+#
+class TestAFarmIsNeverSeenInPart < Minitest::Test
+
+  include Farms
+
+  # The farm at `target`: what every path in it is.
+  def seen(target) = Sysroot.read(target)
+
+  def with_a_farm
+    Dir.mktmpdir do |dir|
+      a = frag(dir, "a", { "usr/lib/liba.so" => "a" })
+      b = frag(dir, "b", { "usr/lib/libb.so" => "b", "usr/bin/b" => "b" })
+      target = File.join(dir, "deep", "sysroot")
+      compose(target, [a])
+      yield target, a, b
+    end
+  end
+
+  # Right before the old one goes it is whole, and the new one is ready:
+  # what is left to do is a rename.
+  def test_the_old_one_is_there_until_the_new_one_is_ready
+    with_a_farm do |target, a, b|
+      old = seen(target)
+      asked = 0
+      compose(target, [a, b]) {
+        asked += 1
+        assert_equal old, seen(target)
+        assert_equal Sysroot.farm(target, [a, b]), seen("#{target}.aside")
+      }
+      assert_equal 1, asked
+      assert_equal Sysroot.farm(target, [a, b]), seen(target)
+      assert_equal "b", File.read(File.join(target, "usr/bin/b"))
+      refute File.exist?("#{target}.aside")
+    end
+  end
+
+  # An uninstall composes the farms of all the stacks: the ones that it
+  # does not change are not touched, not for an instant.
+  def test_a_farm_that_is_right_is_not_touched
+    with_a_farm do |target, a, _|
+      was = File.stat(target).ino
+      assert_equal 1, compose(target, [a]) { flunk "it was taken away" }
+      assert_equal was, File.stat(target).ino
+    end
+  end
+
+  # What makes one unlike what it has to be, each on its own.
+  DIFFERENT = {
+    "a link too many"      => ->(t) { File.symlink("x", "#{t}/usr/lib/x") },
+    "a directory too many" => ->(t) { Dir.mkdir("#{t}/usr/share") },
+    "a link that is gone"  => ->(t) { File.unlink("#{t}/usr/lib/liba.so") },
+    "a link elsewhere"     => ->(t) {
+      File.unlink("#{t}/usr/lib/liba.so")
+      File.symlink("/usr/lib/liba.so", "#{t}/usr/lib/liba.so")
+    },
+    "a file"               => ->(t) {
+      File.unlink("#{t}/usr/lib/liba.so")
+      File.write("#{t}/usr/lib/liba.so", "a")
+    },
+    "nothing at all"       => ->(t) { FileUtils.rm_r(t) },
+  }.freeze
+
+  DIFFERENT.each do |what, change|
+    define_method("test_a_farm_with_#{what.tr(' ', '_')}_is_replaced") do
+      with_a_farm do |target, a, _|
+        want = seen(target)
+        change.call(target)
+        refute_equal want, seen(target)
+        compose(target, [a])
+        assert_equal want, seen(target)
+      end
+    end
+  end
+
+  # None is not an empty one.
+  def test_no_farm_and_an_empty_farm
+    Dir.mktmpdir do |dir|
+      assert_nil Sysroot.read(File.join(dir, "none"))
+      assert_equal({}, Sysroot.read(dir))
+    end
+  end
+
+  # Found before anything is written, so there is nothing to put back.
+  def test_a_conflict_touches_nothing
+    with_a_farm do |target, a, _|
+      was = File.stat(target).ino
+      twin = frag(File.dirname(a), "twin", { "usr/lib/liba.so" => "z" })
+      assert_raises(Sysroot::ConflictError) {
+        compose(target, [a, twin]) { flunk "it was taken away" }
+      }
+      assert_equal was, File.stat(target).ino
+      refute File.exist?("#{target}.aside")
+    end
+  end
+
+  # What one package has as a directory and another as a file, whichever
+  # comes first. The files of the one would land inside of the other.
+  def test_a_directory_and_a_file_of_one_name_are_a_conflict
+    Dir.mktmpdir do |dir|
+      d = frag(dir, "d", { "usr/lib/x/in" => "d" })
+      f = frag(dir, "f", { "usr/lib/x" => "f" })
+      for frags in [[d, f], [f, d]] do
+        e = assert_raises(Sysroot::ConflictError) {
+          compose(File.join(dir, "sysroot"), frags)
+        }
+        assert_match(%r{usr/lib/x is a directory in one}, e.message)
+      end
+    end
+  end
+
+  # A run that was killed while it wrote left a part of a farm aside.
+  def test_what_a_killed_run_left_aside_is_no_part_of_it
+    with_a_farm do |target, a, b|
+      FileUtils.mkdir_p("#{target}.aside/usr/lib")
+      File.symlink("/nowhere", "#{target}.aside/usr/lib/stale")
+      compose(target, [a, b])
+      assert_equal Sysroot.farm(target, [a, b]), seen(target)
     end
   end
 end
@@ -180,22 +335,14 @@ end
 #
 class TestSysrootGraftedFragments < Minitest::Test
 
-  def frag(root, name, files)
-    d = File.join(root, name)
-    files.each do |rel, content|
-      path = File.join(d, rel)
-      FileUtils.mkdir_p(File.dirname(path))
-      File.write(path, content)
-    end
-    return d
-  end
+  include Farms
 
   def test_a_pair_grafts_at_the_given_subpath
     Dir.mktmpdir do |dir|
       lib64 = frag(dir, "gcc/lib64", { "libstdc++.so.6" => "cxx" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [[lib64, "usr/lib"]])
+      compose(target, [[lib64, "usr/lib"]])
 
       assert_equal "cxx",
                    File.read(File.join(target, "usr/lib/libstdc++.so.6"))
@@ -208,7 +355,7 @@ class TestSysrootGraftedFragments < Minitest::Test
       lib64 = frag(dir, "gcc/lib64", { "libstdc++.so.6" => "cxx" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [libc, [lib64, "usr/lib"]])
+      compose(target, [libc, [lib64, "usr/lib"]])
 
       assert_equal "libc", File.read(File.join(target, "usr/lib/libc.so.6"))
       assert_equal "cxx",
@@ -225,7 +372,7 @@ class TestSysrootGraftedFragments < Minitest::Test
       target = File.join(dir, "sysroot")
 
       assert_raises(Sysroot::ConflictError) {
-        Sysroot.compose(target, [a, [b, "usr/lib"]])
+        compose(target, [a, [b, "usr/lib"]])
       }
     end
   end
@@ -236,19 +383,21 @@ class TestSysrootGraftedFragments < Minitest::Test
       b = frag(dir, "b", { "libfoo.so" => "b" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [[a, "usr/lib"], [b, "usr/lib32"]])
+      compose(target, [[a, "usr/lib"], [b, "usr/lib32"]])
       assert_equal "a", File.read(File.join(target, "usr/lib/libfoo.so"))
       assert_equal "b", File.read(File.join(target, "usr/lib32/libfoo.so"))
     end
   end
 
+  # ...and leaves no directory of its own, which would be in no install.
   def test_a_missing_graft_source_is_skipped
     Dir.mktmpdir do |dir|
       a = frag(dir, "a", { "usr/lib/liba.so" => "a" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a, [File.join(dir, "nope"), "usr/lib"]])
+      compose(target, [a, [File.join(dir, "nope"), "usr/lib32"]])
       assert File.exist?(File.join(target, "usr/lib/liba.so"))
+      refute File.exist?(File.join(target, "usr/lib32"))
     end
   end
 end
@@ -261,15 +410,7 @@ end
 #
 class TestSysrootExcludes < Minitest::Test
 
-  def frag(root, name, files)
-    d = File.join(root, name)
-    files.each do |rel, content|
-      path = File.join(d, rel)
-      FileUtils.mkdir_p(File.dirname(path))
-      File.write(path, content)
-    end
-    return d
-  end
+  include Farms
 
   def test_info_dir_from_two_packages_is_not_a_conflict
     Dir.mktmpdir do |dir|
@@ -279,7 +420,7 @@ class TestSysrootExcludes < Minitest::Test
                            "usr/lib/libb.so" => "b" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a, b])
+      compose(target, [a, b])
 
       assert File.exist?(File.join(target, "usr/lib/liba.so"))
       assert File.exist?(File.join(target, "usr/lib/libb.so"))
@@ -294,7 +435,7 @@ class TestSysrootExcludes < Minitest::Test
                            "usr/include/x.h" => "h" })
       target = File.join(dir, "sysroot")
 
-      Sysroot.compose(target, [a])
+      compose(target, [a])
       assert File.exist?(File.join(target, "usr/include/x.h"))
       refute File.exist?(File.join(target, "usr/share/man/man1/x.1"))
       refute File.exist?(File.join(target, "usr/share/doc/x/README"))
@@ -308,7 +449,7 @@ class TestSysrootExcludes < Minitest::Test
       a = frag(dir, "a", { "usr/lib/libfoo.so" => "a" })
       b = frag(dir, "b", { "usr/lib/libfoo.so" => "b" })
       assert_raises(Sysroot::ConflictError) {
-        Sysroot.compose(File.join(dir, "sysroot"), [a, b])
+        compose(File.join(dir, "sysroot"), [a, b])
       }
     end
   end
@@ -325,6 +466,7 @@ end
 class TestSysrootLocaleFilter < Minitest::Test
 
   include TestHelper
+  include Farms
 
   def test_english_is_kept
     assert Sysroot.excluded?("usr/share/locale/de/LC_MESSAGES/gtk30.mo")
@@ -368,7 +510,7 @@ class TestSysrootLocaleFilter < Minitest::Test
       File.write(File.join(frag, "usr/lib/libapp.so"), "x")
 
       target = File.join(d, "sysroot")
-      Sysroot.compose(Pathname.new(target), [Pathname.new(frag)])
+      compose(Pathname.new(target), [Pathname.new(frag)])
 
       langs = Dir.children(File.join(target, "usr/share/locale")).sort
       assert_equal ["en", "en_US"], langs
