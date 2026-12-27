@@ -1573,7 +1573,7 @@ class Package
           argv: ["meson", "setup", "build",
                  "--prefix=$SYSROOT/usr", "--libdir=lib",
                  "--buildtype=release",
-                 "--wrap-mode=nofallback", *flags]),
+                 "--wrap-mode=nodownload", *flags]),
       Run(log: "build.log", argv: ["ninja", "-C", "build"]),
       Run(log: "install.log",
           argv: ["meson", "install", "-C", "build",
@@ -1605,18 +1605,31 @@ class Package
   # publish their bin dirs and with_stack_toolchain applies what the
   # dependencies say.
   #
-  # --wrap-mode=nofallback is not a detail. Meson's default is to
+  # --wrap-mode=nodownload is not a detail. Meson's default is to
   # satisfy a dependency it cannot find by building the project's
-  # bundled wrap of it, and that is exactly the failure this stack
-  # exists to prevent: the build succeeds, nothing warns, and a second
-  # copy of a library appears at whatever version the wrap happens to
-  # name -- outside the version files, unlisted as a package, and
-  # impossible to upgrade. pango did this with fontconfig, and was
-  # caught only because both installed usr/bin/fc-cache and the
-  # sysroot refused the collision; anything not installed twice would
-  # have gone straight through. With nofallback the same situation is
-  # a hard error naming the dependency and the version it wanted,
-  # which is then a package we add deliberately.
+  # wrap of it, a file that says where its source is, and that is
+  # exactly the failure this stack exists to prevent: the build
+  # succeeds, nothing warns, and a second copy of a library appears at
+  # whatever version the wrap happens to name -- outside the version
+  # files, unlisted as a package, and impossible to upgrade. pango did
+  # this with fontconfig, cloned while it configured, and was caught
+  # only because both installed usr/bin/fc-cache and the sysroot
+  # refused the collision; anything not installed twice would have gone
+  # straight through. With nodownload the same situation is a hard
+  # error, after a line that says which dependency it is and which
+  # version was found and wanted, and it is then a package we add
+  # deliberately.
+  #
+  # The mode was nofallback before, and meson takes one. nofallback is
+  # about libraries only: fontconfig went on and cloned a gperf, a
+  # program, in every stack. nodownload is about any wrap that has to be
+  # fetched. What it does not stop, and nofallback did, is a fallback to
+  # a source that is in the tarball already. Of the sources built here
+  # one has such a fallback, fontconfig 2.18.3, for libintl, and with
+  # -Dnls=disabled it does not ask for it. (glib2 has the source of
+  # gvdb, and builds it in either mode: it is a part of glib2, and not a
+  # fallback.) A new version of a source is worth a look at what its
+  # subprojects/ holds beside the .wrap files.
 
   # A check the package runs AFTER the sysroot has been composed.
   #

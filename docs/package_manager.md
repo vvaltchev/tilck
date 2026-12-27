@@ -1173,10 +1173,14 @@ tarball has no dtc, but a file that names the commit for meson to clone. That
 commit is the version of the subsource, so the QEMUs that name the same one
 share `qemu-dtc-<commit>.tgz`. The Python packages that a QEMU's configure
 would get from PyPI are wheels that host_python installs from the cache. And
-where a configure can be told to fetch nothing, it is (`--disable-download`):
-a fetch that a new version brings stops the build. Builds also run with git's
-repository discovery stopped at the toolchain root, so an upstream that asks
-`git describe` for its version banner is not answered by this checkout.
+where a configure can be told to fetch nothing, it is, QEMU's with
+`--disable-download` and every package that meson configures with
+`--wrap-mode=nodownload`: a fetch that a new version brings stops the build.
+That does not stop meson from building a library that it does not find from a
+source that is in the tarball already, so what `subprojects/` holds in a new
+version is worth a look. Builds also run with git's repository discovery
+stopped at the toolchain root, so an upstream that asks `git describe` for its
+version banner is not answered by this checkout.
 
 A new package, or a new version of one, fails the lint until its line is
 added. The line comes from the upstream's published sum where there is

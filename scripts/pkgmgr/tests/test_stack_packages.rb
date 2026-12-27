@@ -192,3 +192,82 @@ class TestAStackPackageIsForAnyCpu < Minitest::Test
     end
   end
 end
+
+#
+# What a build misses, meson does not go and fetch: it stops, and what is
+# missing becomes a package of ours. pango once built a fontconfig of its
+# own, and fontconfig a gperf, each cloned while it configured. Every recipe
+# is looked at, so that one which runs meson by itself is held to it too.
+#
+class TestMesonDownloadsNothing < Minitest::Test
+
+  include TestHelper
+
+  # The host that every package runs on, whichever this one is.
+  LINUX = Host.env.with(os: "linux", arch: ALL_HOST_ARCHS.fetch("x86_64"))
+
+  # Each command that configures something with meson, as [package, argv],
+  # in the recipes of `packages` for every target there is.
+  def configures(packages)
+    out = []
+    for arch in ALL_ARCHS.values do
+      for board in arch.all_boards do
+        at = Scope.new(**scope.with(arch: arch, board: board).to_h
+                                .merge(host: LINUX))
+        for b in packages.map { |p| p.at(at) }.select(&:supported?) do
+          Recipe.walk(b.build_steps) { |s|
+            next if !s.is_a?(Recipe::Run) || s.argv.first(2) != %w[meson setup]
+            out << [b.name, s.argv]
+          }
+        end
+      end
+    end
+    return out.uniq
+  end
+
+  # The packages with one that may download: it says no mode, or another
+  # one, alone or beside the right one.
+  def wrong(packages)
+    return configures(packages).reject { |_, argv|
+      argv.grep(/wrap.mode/) == ["--wrap-mode=nodownload"]
+    }.map(&:first)
+  end
+
+  def test_no_recipe_lets_it
+    with_real_registry { assert_empty wrong(REAL_PACKAGES) }
+  end
+
+  # Whom it sees: a list to compare with, so that a walk which skips a
+  # package shows. QEMU's configure runs meson by itself, and is told with
+  # an option of its own (test_qemu_stack.rb).
+  def test_the_packages_it_holds_to_it
+    with_real_registry do
+      assert_equal %w[host_at_spi2_core host_cairo host_dbus host_fontconfig
+                      host_freetype host_fribidi host_gdk_pixbuf host_glib2
+                      host_glycin_loaders host_gtk3 host_harfbuzz
+                      host_libepoxy host_libglycin host_librsvg
+                      host_libslirp host_libxml2 host_pango host_pixman
+                      host_xkbcommon],
+                   configures(REAL_PACKAGES).map(&:first).uniq.sort
+    end
+  end
+
+  def test_a_planted_fault_is_seen
+    reset_pkgmgr!
+    right = "--wrap-mode=nodownload"
+    planted = {
+      "host_right"  => ["meson", "setup", "build", right, "-Dx=y"],
+      "host_silent" => ["meson", "setup", "build"],
+      "host_before" => ["meson", "setup", "build", "--wrap-mode=nofallback"],
+      "host_twice"  => ["meson", "setup", "b", right, "-Dwrap_mode=default"],
+    }
+    pkgs = planted.map { |name, argv|
+      pkg = FakePackage.new(name, on_host: true)
+      pkg.define_singleton_method(:build_steps) { |ver = nil|
+        [Within(env: {}, steps: [Run(argv: argv)])]
+      }
+      pkg
+    }
+    assert_equal %w[host_silent host_before host_twice], wrong(pkgs)
+  end
+end

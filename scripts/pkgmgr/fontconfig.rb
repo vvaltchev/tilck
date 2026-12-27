@@ -34,11 +34,12 @@ FONTCONFIG_SOURCE = SourceRef.new(
 # at RUNTIME, which is correct: fonts are data, not libraries, and
 # nothing about them is linked in.
 #
-# Its build generates two lookup tables with gperf. With none on PATH,
-# meson clones one: the source names a git repository for it, at a
-# branch, and --wrap-mode=nofallback is about the libraries a build
-# misses, not the programs. The build then passed, with a gperf that
-# no pin names, and only where there was a network.
+# Its build generates two lookup tables with gperf. The source names a
+# git repository to clone one from, at a branch, when there is none on
+# PATH; and for as long as nobody declared it here, that is what meson
+# did: the build passed, with a gperf that no pin names, and only where
+# there was a network. It stops now (--wrap-mode, in
+# Package#meson_commands).
 #
 class HostFontconfigPackage < Package
 
