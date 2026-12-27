@@ -32,11 +32,16 @@
 # its processes inherit, and nobody writes to. Its end is the end of the
 # last of them, on every system and without asking for a single pid.
 #
+# A SIGKILL is the one signal that we do not hear, and nothing is ended.
+# So the programs of a build hold its lock with us (Lock), and who comes
+# next waits for them.
+#
 # test_lint_ambient.rb (R7) names the few that are started elsewhere,
 # each with the reason why it is no program of a build, or one that only
 # answers a question.
 #
 require 'tmpdir'
+require_relative 'lock'
 
 class Program
 
@@ -46,10 +51,11 @@ class Program
   # How long a program has to end when it is asked to, in seconds.
   GRACE = 5
 
-  # The descriptor at which a program finds the line. Not the first free
-  # one: a script of autoconf takes 5 and 6 for itself, and what it had
-  # there is closed.
+  # The descriptors at which a program finds the line and, from the second
+  # on, the locks that we hold (Lock). Not the first free ones: a script of
+  # autoconf takes 5 and 6 for itself, and what it had there is closed.
   LINE = 99
+  LOCKS = 100
 
   # The program `argv`, waited for: true when it ended with 0, false
   # when it did not, nil when it could not be started.
@@ -112,7 +118,9 @@ class Program
   # Whether there is a group to signal is what the spawn was told.
   def start
     @line, theirs = IO.pipe
-    @pid = Process.spawn(*@command, @options.merge(LINE => theirs))
+    given = { LINE => theirs }
+    Lock.files.each_with_index { |f, i| given[LOCKS + i] = f }
+    @pid = Process.spawn(*@command, @options.merge(given))
     @own_group = @options.key?(:pgroup)
   ensure
     theirs&.close

@@ -20,6 +20,14 @@
 # one under a holder would let a second holder in through a new
 # inode.
 #
+# A LOCK IS ALSO HELD BY WHAT ITS HOLDER STARTED. flock belongs to the
+# open file, and Program gives that to every program of a build: a
+# package manager that is killed (SIGKILL) ends nothing of what it
+# started, and the next one must not begin while a make of the first
+# still writes there. So who is done says so, by unlocking: a daemon that
+# a build left behind has the file too, and has no part in it. Who is
+# interrupted only closes it, and the lock is of whoever is left.
+#
 # The lock directory is under the cache, which --clean keeps: a
 # process holding a build lock across a clean of the staging area
 # still holds it.
@@ -30,7 +38,12 @@ module Lock
 
   DIR = ".locks"
 
+  # The locks that this process holds, each an open file.
+  @files = []
+
   module_function
+
+  def files = @files.dup
 
   # The lock named `name` under `dir`, held for the block, which is
   # told whether it waited: what a holder finds after a wait was
@@ -45,9 +58,20 @@ module Lock
       waited = !f.flock(mode | File::LOCK_NB)
       if waited
         info "Waiting for another package manager: #{what || name}"
+        info "If there is none, a program of an earlier build still runs " \
+             "and holds the lock: `lsof #{f.path}` names it"
         f.flock(mode)
       end
-      return yield(waited)
+      begin
+        @files << f
+        return yield(waited)
+      rescue SystemExit, SignalException
+        interrupted = true
+        raise
+      ensure
+        @files.delete(f)
+        f.flock(File::LOCK_UN) if !interrupted
+      end
     end
   end
 end

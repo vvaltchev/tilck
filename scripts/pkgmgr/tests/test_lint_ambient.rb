@@ -175,7 +175,7 @@ class TestLintAmbient < Minitest::Test
   # nothing, so that nothing is lost if it outlives us.
   R7_ALLOW = {
     "program.rb#start" =>
-      [["Process.spawn(*@command, "], "the place"],
+      [["Process.spawn(*@command, @options.merge(given))"], "the place"],
     "program.rb#signal" =>
       [["Process.kill(@own_group ? \"-\#{sig}\" : sig, @pid)"],
        "the place: to what the spawn above gave, and to nothing else"],

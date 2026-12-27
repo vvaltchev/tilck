@@ -6,7 +6,8 @@
 #
 # usage: worker.rb <directory> <handlers> <grace> <log or "-"> <command>
 #
-# It ends in 20 seconds whatever happens to the program.
+# It holds the lock "build" of the directory for as long as it runs it, and
+# ends in 20 seconds whatever happens to the program.
 #
 # In the directory, where the command runs, it writes "said", all that it
 # prints, and "after": how much the program had written in "beat" when it
@@ -46,13 +47,12 @@ end
 
 begin
   argv = ["sh", "-c", command]
-  ok = if log == "-"
-    Program.run(argv, input: File::NULL)
-  else
+  ok = Lock.held(dir, "build") {
+    next Program.run(argv, input: File::NULL) if log == "-"
     File.open(log, "wb") { |f|
       Program.run(argv, out: f, input: File::NULL)
     }
-  end
+  }
   puts "ended: #{ok.inspect}"
 ensure
   first = written

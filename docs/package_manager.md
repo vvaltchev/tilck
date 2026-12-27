@@ -1149,6 +1149,8 @@ at the path that it has in the toolchain; it is moved back, or removed once the
 new install is accepted. A run that is killed (`SIGKILL`, a power cut) can do
 neither: the old install is then still under `staging/replaced/`, and a new one
 that was not accepted yet has no `.build_inputs` and reads as one to rebuild.
+Nor does it end what it had started: that runs on, and the next build waits for
+it (see "One package manager at a time").
 
 `-s <pkg> -f` is not a rebuild: it uninstalls and then installs. When that
 install fails, there is none.
@@ -1283,6 +1285,14 @@ call on Linux, FreeBSD and macOS, and on NFS v4.
   that it was composed for is accepted, or is taken back out. Who gets it next
   reads the tree again, so what two package managers install into one stack at
   once is all in it.
+- **A lock is also held by what its holder started.** `flock` belongs to the
+  open file, and every program of a build inherits it. So after a `SIGKILL`,
+  which nobody hears, the next build waits for what is left of the killed one,
+  and does not begin while a `make` still writes in its directory. It says
+  which file it waits for, and `lsof <file>` names who holds it. That can also
+  be a server that a program of the killed build started and that stays for
+  longer, as a compiler cache has: ending it ends the wait. After any other end
+  the package manager unlocks, whatever its programs left behind.
 - **The temporary directory** under the cache is one per process,
   `cache/tmp.<pid>`; one left by a process that died is swept by the next
   to look, one whose owner runs is kept.

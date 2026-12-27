@@ -256,6 +256,75 @@ class TestProgramSignals < Minitest::Test
   end
 end
 
+# The locks that we hold are of what we started too, for as long as we have
+# not said that we are done.
+class TestProgramHoldsTheLocks < Minitest::Test
+
+  include SoonOrNever
+
+  def setup
+    @dir = Dir.mktmpdir("program-")
+  end
+
+  def teardown
+    FileUtils.rm_rf(@dir)
+  end
+
+  # Would another process get the lock now? Asked through a file of its
+  # own, which is what makes another holder of us.
+  def free?(name)
+    File.open(File.join(@dir, "#{name}.lock"), "w") { |f|
+      return f.flock(File::LOCK_EX | File::LOCK_NB) == 0
+    }
+  end
+
+  # A program that ends at once and leaves a daemon for a while.
+  def leave_a_daemon
+    assert Program.run(["sh", "-c", "sleep 0.5 & true"], input: File::NULL)
+  end
+
+  def test_done_is_done_whatever_was_left_behind
+    assert_equal 7, Lock.held(@dir, "a") { leave_a_daemon; 7 }
+    assert free?("a")
+    assert_raises(RuntimeError) {
+      Lock.held(@dir, "b") { leave_a_daemon; raise "it failed" }
+    }
+    assert free?("b")
+  end
+
+  # A lock taken inside of another: both. And not the one that is no
+  # longer held.
+  def test_interrupted_it_is_of_whoever_is_left
+    for e in [SystemExit, Interrupt] do
+      Lock.held(@dir, "before") { }
+      assert_raises(e) {
+        Lock.held(@dir, "a") {
+          Lock.held(@dir, "b", shared: true) { leave_a_daemon; raise e }
+        }
+      }
+      assert_equal [false, false, true], %w[a b before].map { |n| free?(n) }
+      assert_empty Lock.files
+      soon("the end of the daemon") { free?("a") && free?("b") }
+    end
+  end
+
+  # Where a program finds them, whatever its scripts do with the first
+  # descriptors.
+  def test_the_locks_are_at_numbers_of_their_own
+    ask = "p [#{Program::LOCKS}, #{Program::LOCKS + 1}].map { |n| " \
+          "IO.for_fd(n, autoclose: false).stat.ino }"
+    _, out, = Lock.held(@dir, "a") {
+      Lock.held(@dir, "b") {
+        Program.capture(["sh", "-c",
+                         "exec 5> /dev/null 6>&1 7>&1 8>&1 9>&1; " \
+                         "exec #{RbConfig.ruby} -e '#{ask}'"])
+      }
+    }
+    inos = %w[a b].map { |n| File.stat(File.join(@dir, "#{n}.lock")).ino }
+    assert_equal "#{inos}\n", out
+  end
+end
+
 # A signal to a package manager alone, while a program of it runs.
 class TestProgramStops < Minitest::Test
 
@@ -408,6 +477,30 @@ class TestProgramStops < Minitest::Test
     assert_equal 1, over(w).exitstatus
     assert_equal "\n*** Stopping sh ***\nhandler: TERM\n", said
     assert_nothing_left
+  end
+
+  # Nobody hears a SIGKILL, and the program goes on. Whoever wants the lock
+  # is told what it waits for, and gets it when nothing writes any more.
+  def test_a_killed_one_leaves_its_lock_to_what_still_runs
+    w = worker(beats(2, 6))
+    tell(w, "KILL")
+    assert_equal Signal.list["KILL"], over(w).termsig
+    assert_empty said
+
+    waited, first = nil
+    out, = capture_io {
+      Lock.held(@dir.to_s, "build", what: "the build") { |x|
+        waited = x
+        first = (@dir / "beat").size
+        sleep 0.3
+      }
+    }
+    assert waited
+    assert_equal 12, first
+    assert_equal 12, (@dir / "beat").size
+    assert_match(/Waiting for another package manager: the build$/, out)
+    assert_match(/a program of an earlier build still runs .* `lsof #{@dir}/,
+                 out)
   end
 
   # What is typed at a terminal reaches the group in the foreground, where a
