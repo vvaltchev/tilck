@@ -496,7 +496,9 @@ tty_csi_c_handler(u32 *params,
                   struct twfilter_ctx *ctx)
 {
     static const char buf[] = "\033[?6c"; /* meaning: I'm a VT102 */
-    tty_send_reply(ctx->t, buf, sizeof(buf) - 1);
+
+    if (params[0] == 0)
+        tty_send_reply(ctx->t, buf, sizeof(buf) - 1);
 }
 
 static void
@@ -634,6 +636,12 @@ tty_filter_end_csi_seq(u8 c,
     bool csi_pvt_ext = false;
     int pc = 0;
 
+    if (ctx->unknown || ctx->interm) {
+        /* There are no sequences with intermediate bytes among ours */
+        tty_reset_filter_ctx(ctx->t);
+        return TERM_FILTER_WRITE_BLANK;
+    }
+
     ctx->param_bytes[ctx->pbc] = 0;
 
     if (ctx->pbc) {
@@ -700,6 +708,28 @@ static void tty_add_interm_byte(struct twfilter_ctx *ctx, u8 c)
     ctx->interm = c;
 }
 
+/*
+ * The last four of the parameter bytes, < = > ?, are not for numbers. One of
+ * them as the first byte makes a private sequence, different from the one with
+ * the same final byte: we know just some of the ones with ?. In any other
+ * place, or with too many bytes, or after an intermediate one, there is no
+ * sequence like that: it's the same as one that we don't know.
+ */
+static void tty_add_param_byte(struct twfilter_ctx *ctx, u8 c)
+{
+    const bool first = !ctx->pbc;
+    const bool too_long = ctx->pbc == ARRAY_SIZE(ctx->param_bytes) - 1;
+
+    if (too_long || ctx->interm || (c >= '<' && !(first && c == '?')))
+        ctx->unknown = true;
+    else
+        ctx->param_bytes[ctx->pbc++] = (char)c;
+}
+
+/*
+ * A CSI sequence, as in ECMA-48 (5.4): any number of parameter bytes, then any
+ * number of intermediate bytes, and one final byte.
+ */
 static enum term_fret
 tty_state_esc2_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
@@ -710,21 +740,8 @@ tty_state_esc2_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
         return (enum term_fret)rc;
 
     if (0x30 <= *c && *c <= 0x3F) {
-
         /* This is a parameter byte */
-
-        if (ctx->pbc >= ARRAY_SIZE(ctx->param_bytes) - 1) {
-
-            /*
-             * The param bytes exceed our limits, something gone wrong: just
-             * return back to the default state ignoring this escape sequence.
-             */
-
-            tty_reset_filter_ctx(ctx->t);
-            return TERM_FILTER_WRITE_BLANK;
-        }
-
-        ctx->param_bytes[ctx->pbc++] = (char) *c;
+        tty_add_param_byte(ctx, *c);
         return TERM_FILTER_WRITE_BLANK;
     }
 

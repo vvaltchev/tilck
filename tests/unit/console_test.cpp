@@ -1760,6 +1760,44 @@ TEST_F(console_test_ignored_seq, control_chars_in_a_sequence)
     }
 }
 
+/*
+ * ECMA-48, 5.4: a CSI sequence has parameter bytes from 0x30 to 0x3f, and then
+ * intermediate bytes from 0x20 to 0x2f, before its final byte. It's a private
+ * one when it begins with one of < = > ?. We know some with ? and none of the
+ * other ones, nor any with an intermediate byte: they are not the plain ones.
+ */
+TEST_F(console_test_ignored_seq, csi_with_other_bytes)
+{
+    const string seqs[] = {
+        ">c", ">0c", "=c", "=1c", "?c", "5c", "1;2c",       /* DA and so on */
+        ">4;2m", ">31m", "?31m", "=7m", "<7m", " m", "0 m", "7 m", "7!m",
+        " q", "2 q", "!p", "\"p", "?25$p", "2$r", "<u", ">1u", "?1u",
+        "3;3>H", "3?3H", "?2?J", "2 1J", "2 J", "2 @", "2$J", "  J", "?J",
+        string(100, '3') + "J", string(80, ';') + "31m", string(100, ' ') + "J",
+    };
+
+    for (const string &s : seqs)
+        check_ignored("\033[" + s);
+
+    /* On a row with some text after the cursor, and with a color */
+    for (const string &s : seqs) {
+
+        console_write("\033cabcdef\033[1;3H\033[31m");
+        console_write(("\033[" + s + "X").c_str());
+
+        check_screen_vs_expected(R"(
+          +--------------------+
+          |abX$ef              |
+          |                    |
+          |                    |
+          |                    |
+          |                    |
+          +--------------------+
+       )");
+        check_color_at(0, 2, make_color(COLOR_RED, DEFAULT_BG_COLOR));
+    }
+}
+
 TEST_F(console_test, sm_param_bytes_overflow_recovers)
 {
     /*
