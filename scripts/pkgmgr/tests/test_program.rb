@@ -8,9 +8,11 @@
 # SOME OF THESE TESTS SEND A SIGNAL, on the machine of whoever runs them.
 # What keeps them from reaching anything else (TestProgramStops#tell):
 #
-#   * nothing here calls Process.kill, except where it is replaced by a
-#     recorder: a signal goes through Program, which has no way to be
-#     told a pid;
+#   * a signal goes through Program, which has no way to be told a pid.
+#     Where a test gives it one by force, Process.kill is replaced by a
+#     recorder, which proves first that it is there: by a signal 0, which
+#     is none, to a child of the test's that has ended
+#     (TestProgramSignals#sent). No pid is made up;
 #   * it goes to one process alone, that the test itself started: the
 #     test checks that its number is one, above 1, and asks the system
 #     whether it is a child of ours that runs, just before;
@@ -172,6 +174,16 @@ end
 # would be sent is looked at, and nothing is, whatever the function does.
 class TestProgramSignals < Minitest::Test
 
+  # The number of a child of ours that has ended, and that we have waited
+  # for: nobody's. A number of our choice would be somebody's.
+  def setup
+    @pid = Process.spawn("true")
+    assert_kind_of Integer, @pid
+    assert_operator @pid, :>, 1
+    assert_equal @pid, Process.wait(@pid)
+    assert_raises(Errno::ECHILD) { Process.wait(@pid, Process::WNOHANG) }
+  end
+
   # A Program that holds `pid` as if it had started it.
   def holding(pid, own_group)
     prog = Program.send(:new, ["x"], {}, nil, nil, nil, nil)
@@ -180,23 +192,46 @@ class TestProgramSignals < Minitest::Test
     return prog
   end
 
-  def sent
+  # What the block sends, with Process.kill replaced by a recorder that ends
+  # as `kill` does. Before the block is called the recorder has to have seen
+  # a signal 0 to @pid: were the real one still there, it would find nobody,
+  # and the test would end here.
+  def sent(kill = ->(*) { 1 })
     out = []
-    Process.stub(:kill, ->(*args) { out << args }) { yield }
+    Process.stub(:kill, ->(*args) { out << args; kill.call(*args) }) {
+      begin
+        Process.kill(0, @pid)
+      rescue Errno::ESRCH, Errno::EPERM
+        nil                             # what `kill` says, or the real one
+      end
+      assert_equal [[0, @pid]], out, "Process.kill is not replaced"
+      out.clear
+      yield
+    }
     return out
   end
 
+  def test_with_no_recorder_nothing_is_called
+    Process.define_singleton_method(:stub) { |*, &block| block.call }
+    called = false
+    e = assert_raises(Minitest::Assertion) { sent { called = true } }
+    assert_match(/Process.kill is not replaced/, e.message)
+    refute called
+  ensure
+    Process.singleton_class.send(:remove_method, :stub)
+  end
+
   def test_the_program_or_its_group
-    assert_equal [["TERM", 4242]],
-                 sent { holding(4242, false).send(:signal, "TERM") }
-    assert_equal [["-KILL", 4242]],
-                 sent { holding(4242, true).send(:signal, "KILL") }
+    assert_equal [["TERM", @pid]],
+                 sent { holding(@pid, false).send(:signal, "TERM") }
+    assert_equal [["-KILL", @pid]],
+                 sent { holding(@pid, true).send(:signal, "KILL") }
   end
 
   # Whatever is no program of ours: before the start, after the end, and
   # the numbers that mean many processes.
   def test_nobody_else
-    for pid in [nil, 1, 0, -1, -4242, "4242", 4242.0] do
+    for pid in [nil, 1, 0, -1, -@pid, @pid.to_s, @pid.to_f] do
       for own in [true, false] do
         out = sent {
           e = assert_raises(RuntimeError) {
@@ -213,9 +248,10 @@ class TestProgramSignals < Minitest::Test
   # Nobody is left there: not an error.
   def test_nobody_there
     for e in [Errno::ESRCH, Errno::EPERM] do
-      Process.stub(:kill, ->(*) { raise e }) {
-        assert_nil holding(4242, true).send(:signal, "TERM")
+      out = sent(->(*) { raise e }) {
+        assert_nil holding(@pid, true).send(:signal, "TERM")
       }
+      assert_equal [["-TERM", @pid]], out
     end
   end
 
@@ -238,12 +274,12 @@ class TestProgramSignals < Minitest::Test
   # a Ctrl-Z stops the program, then us, and goes on, and what is to end us
   # is the answer.
   def test_the_notes_are_read_in_their_order
-    prog = holding(4242, true)
+    prog = holding(@pid, true)
     prog.instance_variable_set(:@before, { "HUP" => "IGNORE",
                                            "TSTP" => "SYSTEM_DEFAULT" })
     prog.instance_variable_get(:@noted).push("HUP", "TSTP", "TERM", "INT")
     out = sent { assert_equal "TERM", prog.send(:next_note) }
-    assert_equal [["-STOP", 4242], ["TSTP", Process.pid], ["-CONT", 4242]], out
+    assert_equal [["-STOP", @pid], ["TSTP", Process.pid], ["-CONT", @pid]], out
     assert_kind_of Proc, Signal.trap("TSTP", "SYSTEM_DEFAULT")
     assert_empty sent { assert_equal "INT", prog.send(:next_note) }
     assert_empty sent { assert_nil prog.send(:next_note) }

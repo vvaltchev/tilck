@@ -358,13 +358,14 @@ class TestLintAmbient < Minitest::Test
   end
 
   # A test that sends a signal does it through Program, which cannot be told
-  # a pid: these run on the machine of whoever runs the suite.
+  # a pid: these run on the machine of whoever runs the suite. The one call
+  # of their own is the signal 0 by which a recorder shows that it is there.
   def test_the_tests_of_program_send_no_signal_by_themselves
-    for f in %w[test_program.rb program/worker.rb] do
-      sent = AmbientLint.scan_file(PKGMGR / "tests" / f)
-                        .select { |v| v.rule == :R7 && v.text =~ /\bkill\b/ }
-      assert_empty sent, report(sent)
-    end
+    sent = %w[test_program.rb program/worker.rb].flat_map { |f|
+      AmbientLint.scan_file(PKGMGR / "tests" / f)
+                 .select { |v| v.rule == :R7 && v.text =~ /\bkill\b/ }
+    }
+    assert_equal ["Process.kill(0, @pid)"], sent.map(&:text), report(sent)
   end
 
   # What the loader is told not to do, it is told in the same method.
