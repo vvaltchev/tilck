@@ -845,7 +845,7 @@ class TestARefusedInstall < Minitest::Test
     first = false
     me = self
     wrong, left = stopped_at_every(
-      [[FileUtils, :mv], [File, :rename], [Executor, :discard]],
+      [[File, :rename], [Executor, :move], [Executor, :discard]],
       from: -> { @running && first }
     ) { |cc|
       first = false
@@ -856,6 +856,39 @@ class TestARefusedInstall < Minitest::Test
     }
     assert wrong.empty?, wrong.join("\n")
     assert_equal %i[old], left
+  end
+
+  # The old install that a killed build had set aside is back in one step too,
+  # wherever a stop comes; and a build with nothing set aside has nothing to
+  # settle, the sysroot included.
+  def test_a_stop_while_the_old_install_comes_back
+    with_a_stack do |lib|
+      lib.define_singleton_method(:stacks_defined) { |*, **| [] }
+      install(lib)
+      was = contents
+      dir = bound(lib).install_dir(lib.default_ver)
+      for of, name in [[Executor, :take_out], [Executor, :move],
+                       [Executor, :discard]] do
+        aside = Executor::Undo.aside_of(dir)
+        FileUtils.mkdir_p(aside.dirname)
+        FileUtils.mv(dir, aside)
+        InstallRecord.hold_place(dir, from: aside)
+        pkgmgr.refresh
+        came = with_ctrl_c_after(of, name, 0) {
+          assert_kind_of Interrupt, ended_by(installing("host_lib"))
+        }
+        assert came, name
+        assert_empty Laws.touched(was, contents), name
+        assert_empty left_over, name
+      end
+
+      lib.now[:text] = "second"
+      no = ->(*) { flunk "there is nothing to settle" }
+      out = capture_output {
+        Executor.stub(:recompose, no) { assert build(rebuilding) }
+      }
+      refute_match(/Back from/, out)
+    end
   end
 
   # A stop is no failure of the action that it comes in: the run ends there,
@@ -903,10 +936,10 @@ class TestARefusedInstall < Minitest::Test
     end
   end
 
-  # What an interrupted run left aside is older than what is in place, and
-  # is in the way of nothing; and what it left of another install is not
-  # ours to take.
-  def test_what_an_interrupted_run_left_aside
+  # What a killed run left aside is in the way of nothing, where the install
+  # is whole; and what it left of another install is not ours to take. The
+  # rest is in test_killed_runs.rb.
+  def test_what_a_killed_run_left_aside_of_a_whole_install
     with_a_stack do |lib|
       install(lib)
       dir = bound(lib).install_dir(lib.default_ver)
@@ -967,9 +1000,11 @@ class TestARefusedInstall < Minitest::Test
       FileUtils.mv(dir, TC / "theirs")
       pkgmgr.refresh
       lib.now[:text] = "second"
-      out = while_held(lib, -> { FileUtils.mv(TC / "theirs", dir) }) {
-        assert build(plan)
+      theirs = -> {
+        FileUtils.mv(TC / "theirs", dir)
+        Executor.recompose(pkgmgr.default_stack_cc_ver)
       }
+      out = while_held(lib, theirs) { assert build(plan) }
       assert_match(/Waiting for another package manager/, out)
       assert_match(/Installed by another package manager while waiting/, out)
       refute_match(/Install host_lib/, out)
@@ -1221,6 +1256,85 @@ class TestARefusedInstall < Minitest::Test
       capture_output { assert build(plan) }
       assert_equal want, Sysroot.read(other)
       refute pkgmgr.stack_sysroot(Ver("9.9.9")).exist?
+    end
+  end
+
+  # Nor does it stay with links into an install that is gone: a run was
+  # killed after the removal. But one that is being built again has its place
+  # held: whoever builds it composes the sysroot after that, and until then
+  # it is not ours to change.
+  def test_a_sysroot_with_links_into_what_is_gone_is_composed_by_the_next_run
+    with_two_stacks do |lib, _|
+      dir = bound(lib).install_dir(lib.default_ver)
+      id = pkgmgr.host_stacks.find { |s| s.ver == pkgmgr.default_stack_cc_ver }
+      idle = Plan.new(actions: [], scope: scope, bound: {}, notes: [])
+      refute pkgmgr.sysroot_left_behind?(id)
+
+      FileUtils.mv(dir, TC / "aside")
+      InstallRecord.hold_place(dir, from: TC / "aside")
+      pkgmgr.refresh
+      refute pkgmgr.sysroot_left_behind?(id)
+      out = capture_output { assert build(idle) }
+      refute_match(/Composed/, out)
+      assert in_sysroot(lib).symlink?
+
+      FileUtils.rm_r(dir)
+      pkgmgr.refresh
+      assert pkgmgr.sysroot_left_behind?(id)
+      out = capture_output { assert build(idle) }
+      assert_equal 1, out.scan("Composed sysroot").length
+      refute in_sysroot(lib).symlink?
+      refute pkgmgr.sysroot_left_behind?(id)
+
+      # A link to a file that a whole install does not have is of another
+      # one. That a file of an install is a link to nothing is its own
+      # business.
+      install(lib)
+      its = dir / "install/usr/lib"
+      File.symlink("nowhere", its / "libodd.so")
+      capture_output { Executor.recompose(id) }
+      refute pkgmgr.sysroot_left_behind?(id)
+      FileUtils.rm(its / "libodd.so")
+      assert pkgmgr.sysroot_left_behind?(id)
+    end
+  end
+
+  # What is set aside of an install can be of somebody who is building it: a
+  # removal waits then, and removes what there is when that is done. Of an
+  # install that no package claims nobody can be.
+  def test_a_removal_of_what_somebody_builds
+    with_a_stack do |lib|
+      install(lib)
+      dir = bound(lib).install_dir(lib.default_ver)
+      aside = Executor::Undo.aside_of(dir)
+      FileUtils.mkdir_p(aside)
+      plan = uninstalling("host_lib")
+      theirs = -> {
+        assert dir.directory?, "it did not wait"
+        FileUtils.rm_r(aside)
+        File.write(dir / "theirs", "")
+      }
+      out = while_held(lib, theirs) { assert build(plan) }
+      assert_match(/Waiting for another package manager: the build of/, out)
+      refute dir.exist?
+      refute_match(/Waiting/, install(lib))
+
+      # One of two that go is enough.
+      FileUtils.mkdir_p(aside)
+      plan = uninstalling("host_other")
+      plan = plan.with(actions: plan.actions + uninstalling("host_lib").actions)
+      capture_output { assert build(plan) }
+      refute aside.exist?
+      assert_empty pkgmgr.world.installs
+      install(lib)
+
+      gone = planted(noarch_pkgs / "gone" / "1.0")
+      FileUtils.mkdir_p(Executor::Undo.aside_of(gone))
+      pkgmgr.refresh
+      plan = Planner.plan_uninstall(pkgmgr, pkgmgr.world, "gone", scope)
+      capture_output { assert build(plan) }
+      refute gone.exist?
+      assert_empty Dir.children(TC_STAGING)
     end
   end
 

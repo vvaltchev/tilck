@@ -51,6 +51,8 @@
 #       judges it
 #   O23 no word left for whoever comes      hold_place(d, from: o) -> nil
 #       after a kill
+#   O24 what a killed build had set aside,  settle(r, a) -> nil
+#       not looked for
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -335,6 +337,12 @@ module Mutation
       # install, and the check had nothing to report.
       if name == :hold_place && !args.empty?
         add(out, file, tree, unit.range, "O23", "nil")
+      end
+
+      # O24: the old install, set aside by a rebuild that was killed, was
+      # once deleted by the next.
+      if %i[settle forget_the_kept].include?(name) && !args.empty?
+        add(out, file, tree, unit.range, "O24", "nil")
       end
 
     when :assign

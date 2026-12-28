@@ -51,7 +51,8 @@ module Mutation
                       strings_in],
     "executor.rb" => %w[build replace undoing bound per_install put_in_place
                         accept record remove take_out keep put_back drop
-                        recompose_all recompose compose_missing_sysroots
+                        recompose_all recompose mend_the_sysroots
+                        settle forget_the_kept move aside_of
                         holding_the_sysroot sweep_the_garbage discard
                         refuse_outside remove_empty_parents
                         run act attempt recompose_after_removals accepted?
@@ -88,7 +89,7 @@ module Mutation
       install_graph held_by held_in_stack refresh
       installs_changed!
       build_dep_graph clean get_installed_compilers
-      compose_stack_sysroot sysroot_fragments_of
+      compose_stack_sysroot sysroot_fragments_of sysroot_left_behind?
     ],
     "main.rb" => %w[select_host_stack requested_arch request_of
                     run_outcome run_act],

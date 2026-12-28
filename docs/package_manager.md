@@ -1160,11 +1160,20 @@ what a build changes: the installs, the manifest of the stack and its sysroot.
 Whatever a build is about to write over is moved to `staging/replaced/` first,
 at the path that it has in the toolchain; it is moved back, or removed once the
 new install is accepted. The place of an install is held meanwhile by a directory
-with its `.install` alone. A run that is killed (`SIGKILL`) can move nothing
-back: the old install is then still under `staging/replaced/`, and what is in its
-place, that directory or a new install that was not accepted yet, is not whole
-and reads as one to rebuild. Nor does it end what it had started: that runs on,
-and the next build waits for it (see "One package manager at a time").
+with its `.install` alone.
+
+A run that is killed (`SIGKILL`) can move nothing back: the old install is then
+still under `staging/replaced/`, and what is in its place, that directory or a new
+install that was not accepted yet, is not whole and reads as one to rebuild. **The
+next build of the same package and version puts the old one back first**, unless
+the new one is whole, and then goes on as any other: so the old install is lost
+only for a new one that is accepted, however many builds are killed or fail in
+between. Under `staging/` there is at most one tree of a build and one old install
+for each package and version. A removal takes the old install that is there too.
+A sysroot that a killed run left out, or left with links into an install that is
+gone, is composed by the next run that writes. Nor does a killed run end what it
+had started: that runs on, and the next build waits for it (see "One package
+manager at a time").
 
 `-s <pkg> -f` is not a rebuild: it uninstalls and then installs. When that
 install fails, there is none.
@@ -1549,7 +1558,9 @@ once per kind of action, in `tests/test_executor.rb`: the tree it
 leaves must equal the world the plan says it leaves. No build fails in
 the model, nor in the lane: what a run leaves that ends at a build that
 failed is what the actions before it leave, and that is judged there too,
-once per thing that can refuse an install. The worlds of the
+once per thing that can refuse an install. What a run that is killed leaves,
+at every instant at which the tree can change, and what the next run makes
+of it, is in `tests/test_killed_runs.rb`. The worlds of the
 lane carry the verdicts of their records, `:ok` or `:changed`, and at most
 one install of a world is `:broken`; that a
 verdict is right is asked first, over every way a record can have come

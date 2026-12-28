@@ -1208,6 +1208,28 @@ class PackageManager
     return n
   end
 
+  # Is the sysroot of a stack one that a killed run left behind? It is not
+  # there, and the stack has what to make it of: the run ended between the
+  # two renames of a composition. Or it has links to what is not there: it
+  # ended after a removal, or after an old install was put back, and before
+  # the composition that follows.
+  #
+  # But not a link into an install that is not whole: somebody builds it, or
+  # is going to, and composes the sysroot after that.
+  def sysroot_left_behind?(stack)
+    root = stack_sysroot(stack)
+    farm = Sysroot.read(root)
+    return !sysroot_fragments_of(stack.ver).empty? if farm.nil?
+    broken = world.installs.select(&:broken).map { |i| "#{i.path}/" }
+
+    return farm.any? { |rel, to|
+      next false if to.is_a?(Symbol)                 # no link
+      at = File.expand_path("#{root}/#{File.dirname(rel)}/#{to}")
+      !File.exist?(at) && !File.symlink?(at) &&
+        broken.none? { |dir| at.start_with?(dir) }
+    }
+  end
+
   # What the installs of the plain gcc stack of `gcc_ver` contribute to
   # its sysroot, as `world` has them.
   def sysroot_fragments_of(gcc_ver, world: self.world)

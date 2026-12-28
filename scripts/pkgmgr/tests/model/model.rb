@@ -27,9 +27,12 @@
 # ALL_ARCHS (the harness sets every gcc_ver). Nothing that decides
 # anything.
 #
-# No build fails here: that one does is nothing a command line or a world
-# can say. What a run leaves then is what the actions before the failed one
-# leave, and it is asked of the tree (tests/test_executor.rb).
+# No build fails in an operation: that one does is nothing a command line
+# or a world can say. What a run leaves then is what the actions before the
+# failed one leave, and it is asked of the tree (tests/test_executor.rb).
+# What the one build leaves, however it ends and at whatever instant it is
+# killed, is at the end of this file (Place), and is asked of the tree too
+# (tests/test_killed_runs.rb).
 #
 # Validated two ways before it is trusted (tests/test_model.rb): every
 # historical bug is a case with the hand-written correct answer, and
@@ -1249,6 +1252,68 @@ module Model
       end
     end
     return Outcome.new(0, world, "installed")
+  end
+
+  # --- one build, however it ends -------------------------------------------
+
+  # One install at one instant of its build, on disk.
+  #
+  #   here    what is at its place: nil, nothing; :old, what was there
+  #           before this build; :held, the record of the old one alone;
+  #           :part, the new one, which something can still refuse, or an
+  #           old one that is being deleted; :new, the new one, whole
+  #   kept    what is set aside of the old one: nil, :old, or :part when it
+  #           is not all of it
+  #   staged  is there a tree that is being built?
+  #
+  Place = Data.define(:here, :kept, :staged) do
+    def to_s = "#{here || "nothing"}, kept: #{kept || "nothing"}" \
+               "#{", a tree being built" if staged}"
+    def whole? = %i[old new].include?(here)
+  end
+
+  # SPEC: at no instant of a build is there more than one tree of it under
+  # staging and one old install set aside, nor is the old one gone before
+  # the new one is whole. So these are all the ways in which a run that is
+  # killed can leave the place of an install that was whole (`old`), or
+  # where there was none. Where a rename is refused (not `renames`), the old
+  # one is copied and then deleted.
+  def killed(old:, renames: true)
+    at = ->(here, kept, staged = false) { Place.new(here, kept, staged) }
+    built = old ? [[:part, :old], [:new, :old], [:new, :part]] : [[:part, nil]]
+    first = if !old then [at.(nil, nil), at.(nil, nil, true)]
+            else
+              [at.(:old, nil), at.(nil, :old), at.(:held, :old),
+               at.(:held, :old, true), at.(nil, :old, true)]
+            end
+    copied = old && !renames ? [at.(:old, :part), at.(:old, :old)] : []
+    return first + copied + built.map { |h, k| at.(h, k) } + [at.(:new, nil)]
+  end
+
+  # SPEC: the next build of the install settles first what a killed one had
+  # set aside. What is in place stays if it is whole: the kill came when the
+  # new one was accepted already, or before the old one was touched. Else it
+  # goes, and the old one is back. The implementation deleted the old one,
+  # and with it the only install that there was.
+  def settled(place)
+    return place if place.kept.nil?
+    return place.with(kept: nil) if place.whole?
+    return place.with(here: :old, kept: nil)
+  end
+
+  # SPEC: what a build leaves, from any of those. Accepted, the new install.
+  # However else it ends -- it fails, it is refused, it is stopped -- the one
+  # that was there before it, whole or not, if there was any: an install
+  # leaves the toolchain only for a new one that is accepted. Nothing stays
+  # set aside. And the tree of a build that fails stays for its logs, until
+  # the next build of the same install deletes it before anything else: so
+  # there is one, however many builds have failed.
+  #
+  # `how`: :accepted; :failed, in the middle of the build; :refused or
+  # :stopped, when it is in its place already.
+  def ends(place, how)
+    return Place.new(:new, nil, false) if how == :accepted
+    return settled(place).with(staged: how == :failed)
   end
 
   # --- argv -----------------------------------------------------------------

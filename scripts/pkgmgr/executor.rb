@@ -49,7 +49,7 @@ module Executor
     ok = attempt("bring the toolchain up to date") {
       write_missing_records(registry)
       sweep_the_garbage
-      compose_missing_sysroots
+      mend_the_sysroots
     }
 
     for removals, actions in plan.actions.chunk { |a| a.is_a?(Remove) } do
@@ -75,9 +75,13 @@ module Executor
   # A stop waits for all of that, so it leaves nothing half done: it is heard
   # after the removal that it comes in and after the sysroots, which take most
   # of the time, and that is a few seconds. The removals that are left are not
-  # begun.
+  # begun. Before the first is, while a stop still ends the run, nobody is
+  # building any of them any more (forget_the_kept).
   #
   def remove_all(registry, removals)
+    return false if !removals.all? { |a|
+      attempt("remove: #{a.install.pkgname}") { forget_the_kept(a.install) }
+    }
     return Stops.later { |stop|
       ok = removals.all? { |a| !stop.came? && act(registry, a) }
       recompose_after_removals && ok
@@ -297,14 +301,13 @@ module Executor
     }
   end
 
-  # A stack that has packages and no sysroot is one where a run was killed
-  # between the two renames of a composition. Nothing of it works, and no
-  # question about the installs would say so: they are all there.
-  def compose_missing_sysroots
+  # The sysroots that a killed run left behind, composed. Nothing works in a
+  # stack that has none, a program of it can miss a library that one has a
+  # link for, and no question about the installs would say so: they are all
+  # there, or gone as they should be.
+  def mend_the_sysroots
     for id in pkgmgr.host_stacks.select(&:plain?) do
-      next if pkgmgr.stack_sysroot(id).directory?
-      next if pkgmgr.sysroot_fragments_of(id.ver).empty?
-      recompose(id)
+      recompose(id) if pkgmgr.sysroot_left_behind?(id)
     end
   end
 
@@ -318,12 +321,14 @@ module Executor
   # again by whoever gets here.
   #
   # A lock of its own beside the one of the build (Lock), and taken after
-  # it: whoever holds this one waits for no build.
+  # it: whoever holds this one waits for no build. What is set aside of the
+  # sysroot is then of nobody who still runs, and goes.
   #
   def holding_the_sysroot(stack, &block)
     at = pkgmgr.stack_coords(stack)
     return Lock.held(Cache.locks_dir, "sysroot-#{at.to_s.tr("/", "-")}",
                      what: "the sysroot of #{at}") {
+      discard(Undo.aside_of(pkgmgr.stack_sysroot(stack)))
       pkgmgr.installs_changed!
       block.call
     }
@@ -346,6 +351,18 @@ module Executor
     return true
   end
 
+  # What a killed build had set aside of an install that is to be removed
+  # goes too: it would be back when a later build of the same fails, and the
+  # user has removed it. Where there is any the build is held, as ever
+  # (settle): it can be of a package manager that still builds it, and then
+  # is not there any more when that is done.
+  def forget_the_kept(inst)
+    aside = Undo.aside_of(inst.path)
+    return if !aside.exist?
+    return discard(aside) if inst.pkg.nil?
+    inst.pkg.holding_the_build(inst.ver) { discard(aside) }
+  end
+
   # Where a removal deletes, under staging.
   GARBAGE = "removed"
 
@@ -363,7 +380,7 @@ module Executor
   #
   # Where the toolchain came with the image of a container, a directory of
   # the image cannot be renamed (EXDEV, from overlayfs): that one is still
-  # deleted in its place.
+  # deleted in its place, what says that it is whole first of all.
   #
   # One removal at a time, whoever's: one would otherwise find what another
   # is deleting in its way.
@@ -380,12 +397,26 @@ module Executor
         begin
           File.rename(path, out)
         rescue Errno::EXDEV
+          Whole.unsay(path)
           remove_tree(path)
         end
       end
       remove_empty_parents(path, TC)
       discard(TC_STAGING / GARBAGE)
     }
+  end
+
+  # What is at `from` is at `to`, where there is nothing. Where it cannot be
+  # renamed (EXDEV, see take_out) it is copied, and then deleted. A run that
+  # is killed meanwhile leaves two, and one of them is whole: the first says
+  # so until all of it is copied, and never again after that.
+  def move(from, to)
+    FileUtils.mkdir_p(to.dirname)
+    File.rename(from, to)
+  rescue Errno::EXDEV
+    FileUtils.copy_entry(from, to, true)
+    Whole.unsay(from)
+    remove_tree(from)
   end
 
   # What a removal that was killed has left to delete.
@@ -469,6 +500,7 @@ module Executor
         # What was done until now by somebody else is in the tree, and not
         # in the world that was read before.
         pkgmgr.installs_changed!
+        again |= settle(registry, action)
         if waited && !again && bound(registry, action).installed?(action.ver)
           info "Installed by another package manager while waiting: skip"
           next true
@@ -476,6 +508,55 @@ module Executor
         undoing { |undo| put_in_place(registry, action, again, undo) }
       }
     }
+  end
+
+  #
+  # WHAT A KILLED BUILD OF THE SAME HAD SET ASIDE COMES BACK, before anything
+  # else of the next one. Where the new install is whole the kill came after
+  # it was accepted, and the old one goes. Else the old one takes its place
+  # again, from what is no install: the record that held the place, or a new
+  # one that nothing had accepted. From here on this build is as any other,
+  # and has the old install to put back if it fails too.
+  #
+  # So of an install there is never more than one that is set aside, and it
+  # is not lost: before, the next build deleted it, and if that failed there
+  # was neither. Only who holds the build comes here (holding_the_build), and
+  # what is set aside of it is then of nobody who still runs.
+  #
+  # The manifest of a stack goes with its compiler. The sysroot does not
+  # come back: it is composed again, with the install that is there now, and
+  # no stop comes in between. Returns whether an old install is back.
+  #
+  def settle(registry, action)
+
+    pkg = bound(registry, action)
+    installs = per_install(pkg, action.ver)
+    whole = installs.map { |p| !p.find_install(action.ver).nil? }
+    places = installs.map { |p| p.install_dir(action.ver) }
+    manifests = pkg.stacks_defined(action.ver, action.against)
+                   .map { |c, _| StackManifest.path(c) }
+    # mutation: equivalent -- a compiler is one install
+    accepted = whole.all?
+    found = (places.zip(whole) + manifests.map { |m| [m, accepted] })
+            .select { |path, _| Undo.aside_of(path).exist? }
+    return false if found.empty?
+
+    Stops.later {
+      for path, stays in found do
+        aside = Undo.aside_of(path)
+        if !stays
+          info "Back from a build that was killed: #{path}"
+          take_out(path)
+          move(aside, path)
+        end
+        discard(aside)               # the old one, or where it was
+      end
+      pkgmgr.installs_changed!
+      stack = pkg.stack_gcc_ver(action.ver)
+      recompose(stack) if
+        !bound(registry, action).sysroot_fragments(stack).empty?
+    }
+    return found.any? { |_, stays| !stays }
   end
 
   # The block's answer, once the tree is what it says: true, and what the
@@ -691,32 +772,31 @@ module Executor
 
     def accepted? = @part_of ? @part_of.accepted? : @accepted
 
-    # A tree that an interrupted run left there, of this same path, is
-    # older than the one that is in place now. What was moved is known to
-    # have been: no stop comes between the two. Returns where it is now, or
-    # nil when there was nothing.
+    # Where what is at `path` is while it is kept.
+    def self.aside_of(path)
+      Executor.refuse_outside(path, TC)
+      return TC_STAGING / DIR / path.relative_path_from(TC)
+    end
+
+    # There is nothing of this same path aside: what a killed run had left
+    # there has been settled (Executor.settle, holding_the_sysroot), and is
+    # nothing to write over. What was moved is known to have been: no stop
+    # comes between the two. Returns where it is now, or nil when there was
+    # nothing.
     def keep(path)
       return Stops.later {
-        aside = nil
-        if path.exist?
-          aside = TC_STAGING / DIR / path.relative_path_from(TC)
-          remove_tree(aside)
-          FileUtils.mkdir_p(aside.dirname)
-          FileUtils.mv(path, aside)
-        end
+        aside = Undo.aside_of(path) if path.exist?
+        Executor.move(path, aside) if aside
         @kept << [path, aside]
         aside
       }
     end
 
-    # Every path as it was: what is there now goes, first, since a
-    # directory moved onto another lands inside of it.
+    # Every path as it was: what is there now goes, first.
     def put_back
       for path, aside in @kept.reverse do
         Executor.take_out(path)
-        next if aside.nil?
-        FileUtils.mkdir_p(path.dirname)
-        FileUtils.mv(aside, path)
+        Executor.move(aside, path) if aside
       end
       drop
     end
