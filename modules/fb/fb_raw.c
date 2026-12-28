@@ -260,7 +260,7 @@ void fb_raw_color_lines(u32 iy, u32 h, u32 color)
         } else {
 
             for (u32 i = 0; i < h; i++, v += fb_pitch)
-                memset((void *)v, (int)color, fb_line_length);
+                memset32((void *)v, color, fb_line_length >> 2);
         }
 
     } else {
