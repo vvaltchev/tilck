@@ -1312,6 +1312,14 @@ module Model
     return first + copied + built.map { |h, k| at.(h, k) } + [at.(:new, nil)]
   end
 
+  # SPEC: -C builds an install again where it is, with nothing set aside. So
+  # there is no old one to come back: from before the first change until the
+  # last it is not whole, and it stays so if the run is killed, fails or is
+  # stopped. What builds it then does it from the sources (`ends`, as after
+  # any other). The implementation left what make had come to, with the
+  # record of the old one, and that was an install as any other.
+  def killed_in_place = %i[old part new].map { |x| Place.new(x, nil, false) }
+
   # SPEC: the next build of the install settles first what a killed one had
   # set aside. What is in place stays if it is whole: the kill came when the
   # new one was accepted already, or before the old one was touched. Else it

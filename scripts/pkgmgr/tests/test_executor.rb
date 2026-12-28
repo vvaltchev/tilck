@@ -1034,6 +1034,52 @@ class TestARefusedInstall < Minitest::Test
     end
   end
 
+  # -C is a build of the install too, which nobody else can build, or put
+  # another in the place of, while it runs. Before it is sure of that, the
+  # other one can: what it finds then is not what the menu was about, and it
+  # leaves both of them as they are.
+  def test_a_reconfiguration_that_waited
+    with_a_stack do |lib|
+      install(lib)
+      dir = bound(lib).install_dir(lib.default_ver)
+      File.write(dir / ".config", "")
+      made = []
+      lib.define_singleton_method(:config_impl) {
+        rebuild_from_config("a.config") { made << Dir.pwd; true }
+      }
+      theirs = -> {
+        FileUtils.mv(dir, TC / "aside")
+        FileUtils.cp_r(TC / "aside", dir)
+      }
+      back = -> {
+        theirs.call
+        FileUtils.rm_r(dir)
+        FileUtils.mv(TC / "aside", dir)
+      }
+      gone = -> { FileUtils.mv(dir, TC / "aside") }
+      configure = -> {
+        pkgmgr.stub(:with_cc, ->(_arch, &blk) { blk.call }) {
+          bound(lib).configure
+        }
+      }
+      for work, builds in { back => true, theirs => false } do
+        made.clear
+        was = nil
+        look = -> { work.call; was = contents }
+        out = while_held(lib, look) { assert_equal builds, configure.call }
+        assert_match(/Waiting for another package manager/, out)
+        assert_equal builds ? [dir.to_s] : [], made
+        assert_equal builds, !out.match?(/has built or removed host_lib:1/)
+        assert_empty Laws.touched(was, contents) if !builds
+        assert bound(lib).installed?(lib.default_ver)
+      end
+      FileUtils.rm_r(TC / "aside")
+      out = while_held(lib, gone) { assert_equal false, configure.call }
+      assert_match(/has built or removed host_lib:1/, out)
+      refute dir.exist?
+    end
+  end
+
   # Not waited for, it was installed all along.
   def test_a_build_of_what_is_installed_is_nothing
     with_a_stack do |lib|

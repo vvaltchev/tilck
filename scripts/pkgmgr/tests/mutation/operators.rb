@@ -94,9 +94,10 @@ module Mutation
   AMBIENT = { pkg_dirname: "name" }.freeze
 
   # The calls that run a block in the environment of a build, or of the
-  # shell again (BaseEnv); with the sysroot of a stack held; and with no
-  # stop in its middle (Stops).
-  ENVIRONMENTS = %i[enter leave holding_the_sysroot later].freeze
+  # shell again (BaseEnv); with the sysroot of a stack held, or the build of
+  # a package; and with no stop in its middle (Stops).
+  ENVIRONMENTS = %i[enter leave holding_the_sysroot holding_the_build
+                    later].freeze
 
   # The calls that make a path free: what is there goes, or goes aside. The
   # word that an install is whole among them (Whole).

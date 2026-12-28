@@ -300,6 +300,27 @@ class TestConfigureCoverage < Minitest::Test
     end
   end
 
+  # ...and the board's: -C for one board once entered the install of the
+  # arch's default one.
+  def test_configure_enters_the_install_of_its_board
+    with_fake_tc do
+      with_stubbed_externals do
+        rv = ALL_ARCHS["riscv64"]
+        seen = []
+        pkg = FakePackage.new("foo", arch_list: [rv])
+        pkg.define_singleton_method(:config_impl) { seen << Dir.pwd; true }
+        pkgmgr.register(pkg)
+        dirs = %w[qemu-virt licheerv-nano].map { |b|
+          here = pkg.at(scope.with(arch: rv, board: b))
+          dir = fake_install(pkg, at: here.coords)
+          assert_equal true, here.configure
+          dir.to_s
+        }
+        assert_equal dirs, seen
+      end
+    end
+  end
+
   def test_configure_rejects_an_uninstalled_version
     with_fake_tc do
       with_stubbed_externals do

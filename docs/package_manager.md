@@ -971,7 +971,10 @@ was there is kept: a version that was pinned stays pinned, and a package that yo
 asked for by name is still yours when it is built again for another one.
 
 `-C` changes an install where it is, with no old one to put back: from the start
-of its `make` to the end the install is not whole, and it stays so if that fails.
+of its `make` to the end the install is not whole, and it stays so if that fails
+or is stopped, until the next `-s` builds it from the sources. No other package
+manager can build it meanwhile. One can while the menu is open: if the install
+is another one then, or none, `-C` says so and builds nothing.
 
 **A rebuild of a dependency does not make what was built against it stale**,
 not even a rebuild from another recipe. Of the packages an install was built

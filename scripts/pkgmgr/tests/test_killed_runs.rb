@@ -430,6 +430,77 @@ class TestKilledRuns < Minitest::Test
     end
   end
 
+  # --- a build where the install is ------------------------------------------
+
+  # What busybox and u-boot do after the menu of -C.
+  class Configured < Changing
+    def configurable? = true
+
+    def config_impl
+      return rebuild_from_config("a.config") {
+        File.write("install/usr/lib/libx.so", "a part")
+        raise Interrupt if now[:stop] == :stopped
+        next false if now[:stop] == :failed
+        File.write("install/usr/lib/libx.so", "by hand")
+        true
+      }
+    end
+  end
+
+  # -C, which ends `how`.
+  def reconfigure(pkg, how)
+    pkg.now[:stop] = how
+    quietly {
+      begin
+        assert_equal how == :accepted, bound(pkg).configure
+      rescue Interrupt
+        assert_equal :stopped, how
+      end
+    }
+  ensure
+    pkg.now[:stop] = nil
+  end
+
+  # There is no old install to come back: it is not whole from before make
+  # starts until it ends well. A run that is killed or stopped in between, or
+  # a make that fails, leaves what the check reports, and the next -s builds
+  # from the sources, not from what is there.
+  def test_a_reconfiguration_killed_at_any_instant
+    with_the_stack(Configured.new) do |pkg|
+      run_one(pkg, "old", :accepted)
+      File.write(TC / place(pkg) / ".config", "")
+      before = the_tree
+      was = under(before, place(pkg))
+      left = trees_during { reconfigure(pkg, :accepted) }
+      assert_equal "by hand", File.binread(TC / place(pkg) /
+                                           "install/usr/lib/libx.so")
+      for how in %i[failed stopped] do
+        put_the_tree(before)
+        reconfigure(pkg, how)
+        assert_equal "part, kept: nothing", place_of(pkg, the_tree, was).to_s
+        left << the_tree
+      end
+
+      places = left.map { |t| place_of(pkg, t, was) }
+      assert_equal Model.killed_in_place.map(&:to_s).sort,
+                   places.map(&:to_s).uniq.sort
+      for tree, at in left.zip(places) do
+        put_the_tree(tree)
+        assert_equal at.whole?, bound(pkg).installed?(V1)
+        next if at.whole?
+        assert_equal ["NEEDS_REBUILD host_x"], check
+        pkg.now[:text] = "new"
+        quietly { assert Executor.run(pkgmgr, asking("host_x")) }
+        now = the_tree
+        assert_equal Model.ends(at, :accepted).to_s,
+                     place_of(pkg, now, was).to_s
+        assert_equal "new", now["#{place(pkg)}/install/usr/lib/libx.so"].last
+        refute now.key?("#{place(pkg)}/.config")
+        assert_nothing_is_kept(now, "built again", sysroot: true)
+      end
+    end
+  end
+
   # --- removals --------------------------------------------------------------
 
   # A removal that is killed has removed or has not, and the sysroot is what

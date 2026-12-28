@@ -2321,17 +2321,32 @@ class Package
   # recipe copies there. The install is then current if that file was
   # updated with the new config, and stale if it was not: what is
   # installed is not what the sources say. There is no old one to put
-  # back, so an install whose make fails or is stopped is not whole.
+  # back, so an install whose make fails or is stopped is not whole, and
+  # the next -s of it builds it from the sources.
   #
   # The menu was the user's; this is a build like any other, with nothing
-  # of the terminal's (BaseEnv).
+  # of the terminal's (BaseEnv), and with the build held (holding_the_build).
+  # From here on only: a menu can stay open for as long as somebody likes.
+  # Another package manager may have built or removed this install in that
+  # time, and what is in the current directory is then none, or not for long.
   def rebuild_from_config(file, &make)
-    read = BuildInputs.digest_file(".config")
-    return Whole.changing(Pathname.pwd) { |said|
-      ok = BaseEnv.leave {
-        BaseEnv.enter { pkgmgr.with_cc(default_arch.name, &make) }
+    ver = installing_ver(Pathname.pwd)
+    return holding_the_build(ver) {
+      pkgmgr.installs_changed!
+      there = at(scope, world: pkgmgr.world).find_install(ver)
+      if !there || !File.identical?(there.path, ".")
+        error "Another package manager has built or removed #{name}:#{ver} " \
+              "in the meantime: nothing is built from this configuration"
+        next false
+      end
+
+      read = BuildInputs.digest_file(".config")
+      Whole.changing(there.path) { |said|
+        ok = BaseEnv.leave {
+          BaseEnv.enter { pkgmgr.with_cc(default_arch.name, &make) }
+        }
+        ok && BuildInputs.with_file(said, file, read)
       }
-      ok && BuildInputs.with_file(said, file, read)
     }
   ensure
     pkgmgr.installs_changed!
@@ -2339,7 +2354,8 @@ class Package
 
   def configure(ver = nil)
     ver ||= default_ver
-    if !installed?(ver)
+    inst = find_install(ver)
+    if !inst
       error "#{name} is not installed (version #{ver})"
       return false
     end
@@ -2347,10 +2363,8 @@ class Package
     # The menu is built and run in the environment of a build, with the
     # user's terminal, which it draws on.
     BaseEnv.enter(:terminal) do
-      pkgmgr.with_cc(default_arch.name) do |arch_dir|
-        chdir_install_dir(arch_dir, ver) do
-          return config_impl
-        end
+      pkgmgr.with_cc(default_arch.name) do
+        FileUtils.chdir(inst.path) { return config_impl }
       end
     end
   end
