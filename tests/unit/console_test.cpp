@@ -1650,6 +1650,57 @@ TEST_F(console_test_ignored_seq, esc_with_intermediate_bytes)
         check_ignored("\033" + s);
 }
 
+/*
+ * ECMA-48, 5.6: the control strings OSC, DCS, APC, PM and SOS go on until ST,
+ * which is ESC \. An OSC ends at a BEL too, as many programs write it.
+ */
+TEST_F(console_test_ignored_seq, control_strings)
+{
+    const string st = "\033\\";
+    const string seqs[] = {
+        "\033]0;my title\a", "\033]0;my title" + st, "\033]\a", "\033]" + st,
+        "\033]8;;http://a.b/c?d=[e]" + st, "\033]0;caf\xc3\xa9\x9b\x7f\a",
+        "\033]2;" + string(300, 'x') + "\a", "\033]0;a\r\n\t\b\v\016b\a",
+        "\033Pq#0;2;0;0;0#0~~@@vv" + st, "\033P1$r0m\a[2J" + st, "\033P" + st,
+        "\033_Gdata=ABC" + st, "\033^private\a" + st, "\033Xsos\a\r\n" + st,
+
+        /* CAN and SUB cancel them, and any ESC ends them */
+        "\033]0;title\030", "\033]\032", "\033Pabc\032", "\033_abc\030",
+        "\033]0;title\033[m", "\033Pabc\033(B", "\033]\033]\a", "\033X\033=",
+    };
+
+    for (const string &s : seqs)
+        check_ignored(s);
+}
+
+/*
+ * initc and oc, in the terminal's entry in terminfo: they have a fixed length,
+ * and nothing that ends them. The palette does not change.
+ */
+TEST_F(console_test_ignored_seq, palette)
+{
+    const string seqs[] = {
+        "\033]R", "\033]P1ff0000", "\033]Pfabcdef", "\033]P7AAAAAA\033]R",
+        "\033]P1ff\030", "\033]P1ff\033[m", "\033]P\033]R",
+    };
+
+    for (const string &s : seqs)
+        check_ignored(s);
+
+    /* rs1, what `tput reset` writes */
+    write_in_two_ways("abc\033c\033]RX", [&]() {
+        check_screen_vs_expected(R"(
+          +--------------------+
+          |X$                  |
+          |                    |
+          |                    |
+          |                    |
+          |                    |
+          +--------------------+
+       )");
+    });
+}
+
 TEST_F(console_test, sm_param_bytes_overflow_recovers)
 {
     /*

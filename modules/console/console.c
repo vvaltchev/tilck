@@ -785,6 +785,17 @@ tty_filter_end_esc_seq(u8 *c,
             tty_set_state(ctx, &tty_state_esc2_csi);
             break;
 
+        case ']': /* OSC: operating system command */
+            tty_set_state(ctx, &tty_state_osc1);
+            break;
+
+        case 'P': /* DCS: device control string */
+        case 'X': /* SOS: start of string */
+        case '^': /* PM: privacy message */
+        case '_': /* APC: application program command */
+            tty_set_state(ctx, &tty_state_string);
+            break;
+
         case 'c':
             term_make_action_reset(a);
             tty_inbuf_reset(t);
@@ -843,6 +854,83 @@ tty_state_esc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     /* It cannot be in a sequence: so, that is over, and this comes after it */
     tty_reset_filter_ctx(ctx->t);
     return tty_state_default(c, color, a, ctx);
+}
+
+/*
+ * A control string (ECMA-48, 5.6). There is nothing in it for us, and nothing
+ * of it is shown. It ends with ST, which is ESC \: as any other ESC, that one
+ * begins a new sequence, and the one with \ does nothing. So, a program that
+ * does not end its string cannot make the terminal silent for ever.
+ */
+static enum term_fret
+tty_state_string(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
+{
+    struct twfilter_ctx *const ctx = ctx_arg;
+    int rc;
+
+    if ((rc = tty_pre_filter(ctx, c)) >= 0)
+        return (enum term_fret)rc;
+
+    if (*c == '\030' || *c == '\032')
+        tty_reset_filter_ctx(ctx->t); /* CAN and SUB cancel it */
+
+    return TERM_FILTER_WRITE_BLANK;
+}
+
+/* The string of an OSC. Programs end it with a BEL too */
+static enum term_fret
+tty_state_osc2(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
+{
+    struct twfilter_ctx *const ctx = ctx_arg;
+
+    if (*c == '\a') {
+        tty_reset_filter_ctx(ctx->t);
+        return TERM_FILTER_WRITE_BLANK;
+    }
+
+    return tty_state_string(c, color, a, ctx);
+}
+
+/* ESC ] P nrrggbb: the color number n gets another value. We don't do that */
+static enum term_fret
+tty_state_osc2_palette(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
+{
+    struct twfilter_ctx *const ctx = ctx_arg;
+
+    if (*c < ' ')
+        return tty_state_string(c, color, a, ctx);
+
+    if (!--ctx->palette_bytes_left)
+        tty_reset_filter_ctx(ctx->t);
+
+    return TERM_FILTER_WRITE_BLANK;
+}
+
+/*
+ * The first byte after ESC ]. The terminal type "linux" has two sequences that
+ * are not control strings at all, as nothing ends them: they have a fixed
+ * length. They are ESC ] P nrrggbb and ESC ] R, which resets the palette.
+ */
+static enum term_fret
+tty_state_osc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
+{
+    struct twfilter_ctx *const ctx = ctx_arg;
+
+    switch (*c) {
+
+        case 'P':
+            ctx->palette_bytes_left = 7;
+            tty_set_state(ctx, &tty_state_osc2_palette);
+            return TERM_FILTER_WRITE_BLANK;
+
+        case 'R':
+            tty_reset_filter_ctx(ctx->t);
+            return TERM_FILTER_WRITE_BLANK;
+
+        default:
+            tty_set_state(ctx, &tty_state_osc2);
+            return tty_state_osc2(c, color, a, ctx);
+    }
 }
 
 static void tty_set_state(struct twfilter_ctx *ctx, term_filter new_state)

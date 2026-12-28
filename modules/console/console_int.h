@@ -25,6 +25,7 @@ struct twfilter_ctx {
     u8 pbc;                  /* param bytes count */
     u8 interm;               /* the intermediate byte, if any */
     bool unknown;            /* the console does not know this sequence */
+    u8 palette_bytes_left;   /* of ESC ] P nrrggbb */
 };
 
 struct console_data {
@@ -42,6 +43,8 @@ static void tty_set_state(struct twfilter_ctx *ctx, term_filter new_state);
 static enum term_fret tty_state_default(u8*, u8*, struct term_action*, void*);
 static enum term_fret tty_state_esc1(u8*, u8*, struct term_action*, void*);
 static enum term_fret tty_state_esc2_csi(u8*, u8*, struct term_action*, void*);
+static enum term_fret tty_state_osc1(u8*, u8*, struct term_action*, void*);
+static enum term_fret tty_state_string(u8*, u8*, struct term_action*, void*);
 
 
 extern const u8 fg_csi_to_vga[256];
