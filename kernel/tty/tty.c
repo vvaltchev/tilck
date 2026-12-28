@@ -202,7 +202,7 @@ tty_full_destroy(struct tty *t)
         free_console_data(t->console_data);
     }
 
-    kfree_obj(t->input_buf, TTY_INPUT_BS);
+    kfree2(t->input_buf, 2 * TTY_INPUT_BS);
     kfree_obj(t, struct tty);
 }
 
@@ -217,7 +217,8 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf)
     if (!(t = kzalloc_obj(struct tty)))
         return NULL;
 
-    if (!(t->input_buf = kzmalloc(TTY_INPUT_BS))) {
+    /* For each byte: the byte itself, and how it was echoed */
+    if (!(t->input_buf = kzmalloc(2 * TTY_INPUT_BS))) {
         tty_full_destroy(t);
         return NULL;
     }

@@ -35,45 +35,20 @@ static inline bool tty_is_special_char(struct tty *t, u8 c, int ctrl_type)
 
 #include "tty_ctrl_handlers.c.h"
 
-/*
- * True when tty_keypress_echo() would render byte `c` in caret notation
- * ("^X", two cells) instead of one cell: a control char with ECHOCTL on,
- * excluding the ones echoed literally (TAB, NL, START, STOP).
- */
-static bool tty_char_echoed_as_caret(struct tty *t, u8 c)
-{
-    return (c < ' ' || c == 0x7f)               &&
-           (t->c_term.c_lflag & ECHOCTL)        &&
-           c != '\t' && c != '\n'               &&
-           !tty_is_special_char(t, c, VSTART)   &&
-           !tty_is_special_char(t, c, VSTOP);
-}
+/* How the echo of a typed byte is drawn */
+enum tty_echo_type {
+    tty_echo_none,
+    tty_echo_as_is,
+    tty_echo_caret,             /* in caret notation: ^X */
+};
 
-/*
- * Number of screen cells tty_keypress_echo() draws for byte `c`. Caret-echoed
- * control chars take two; everything else takes one. (TAB is special-cased to
- * one here: the video term still tracks tab widths itself for erase.)
- */
-static int tty_echo_width(struct tty *t, u8 c)
-{
-    return tty_char_echoed_as_caret(t, c) ? 2 : 1;
-}
-
-/* The echo: a kernel write of one or two bytes, from the input's handler */
-static void tty_echo(struct tty *t, const u8 *buf, size_t len)
-{
-    struct io_cursor c;
-
-    io_cursor_kernel(&c, (void *)buf, len);
-    t->tintf->write(t->tstate, &c, t->curr_color);
-}
-
-static void tty_keypress_echo(struct tty *t, u8 c)
+/* How to draw the echo of `c`, with the flags that the termios has now */
+static enum tty_echo_type tty_get_echo_type(struct tty *t, u8 c)
 {
     struct termios *const c_term = &t->c_term;
 
     if (t->kd_gfx_mode == KD_GRAPHICS)
-        return;
+        return tty_echo_none;
 
     if (c == '\n' && (c_term->c_lflag & ECHONL)) {
         /*
@@ -82,13 +57,12 @@ static void tty_keypress_echo(struct tty *t, u8 c)
          *    ECHONL: If ICANON is also set, echo the NL character even if ECHO
          *            is not set.
          */
-        tty_echo(t, &c, 1);
-        return;
+        return tty_echo_as_is;
     }
 
     if (!(c_term->c_lflag & ECHO)) {
         /* If ECHO is not enabled, just don't echo. */
-        return;
+        return tty_echo_none;
     }
 
     /* echo is enabled */
@@ -97,14 +71,12 @@ static void tty_keypress_echo(struct tty *t, u8 c)
 
         if (tty_is_special_char(t, c, VEOF)) {
             /* In canonical mode, EOF is never echoed */
-            return;
+            return tty_echo_none;
         }
 
         if (c_term->c_lflag & ECHOK) {
-            if (tty_is_special_char(t, c, VKILL)) {
-                tty_echo(t, &c, 1);
-                return;
-            }
+            if (tty_is_special_char(t, c, VKILL))
+                return tty_echo_as_is;
         }
 
         if (c_term->c_lflag & ECHOE) {
@@ -121,8 +93,7 @@ static void tty_keypress_echo(struct tty *t, u8 c)
             if (tty_is_special_char(t, c, VWERASE) ||
                 tty_is_special_char(t, c, VERASE))
             {
-                tty_echo(t, &c, 1);
-                return;
+                return tty_echo_as_is;
             }
         }
     }
@@ -137,16 +108,65 @@ static void tty_keypress_echo(struct tty *t, u8 c)
      *          special character. For example, character 0x08 (BS) is echoed
      *          as ^H.
      *
-     * For DEL (0x7f), it's 0x40 less: its notation is ^?, as everywhere.
      */
-    if (tty_char_echoed_as_caret(t, c)) {
-        const u8 mini_buf[2] = { '^', c ^ 0x40 };
-        tty_echo(t, mini_buf, 2);
-        return;
+    if (c_term->c_lflag & ECHOCTL) {
+
+        if ((c < ' ' || c == 0x7f)               &&
+            c != '\t' && c != '\n'               &&
+            !tty_is_special_char(t, c, VSTART)   &&
+            !tty_is_special_char(t, c, VSTOP))
+        {
+            return tty_echo_caret;
+        }
     }
 
     /* Just ECHO a regular character */
-    tty_echo(t, &c, 1);
+    return tty_echo_as_is;
+}
+
+/* The echo is a kernel write of one or two bytes, from the input's handler */
+static void tty_draw_echo(struct tty *t, u8 c, enum tty_echo_type type)
+{
+    /* The character 0x40 after `c`, or before it for DEL (0x7f): it's ^? */
+    const u8 caret[2] = { '^', c ^ 0x40 };
+    struct io_cursor cur;
+
+    if (type == tty_echo_none)
+        return;
+
+    if (type == tty_echo_caret)
+        io_cursor_kernel(&cur, (void *)caret, 2);
+    else
+        io_cursor_kernel(&cur, &c, 1);
+
+    t->tintf->write(t->tstate, &cur, t->curr_color);
+}
+
+static void tty_keypress_echo(struct tty *t, u8 c)
+{
+    tty_draw_echo(t, c, tty_get_echo_type(t, c));
+}
+
+/*
+ * Number of screen cells that the echo of a byte has drawn. (TAB is one here:
+ * the video term still tracks tab widths itself for erase.)
+ */
+static int tty_echo_width(enum tty_echo_type type)
+{
+    switch (type) {
+
+        case tty_echo_none:
+            return 0;
+
+        case tty_echo_as_is:
+            return 1;
+
+        case tty_echo_caret:
+            return 2;
+
+        default:
+            NOT_REACHED();
+    }
 }
 
 /* Does `c` end a line, with ICANON? EOL2 does it only with IEXTEN */
@@ -201,6 +221,38 @@ void tty_inbuf_recount_delims(struct tty *t)
 }
 
 /*
+ * Each byte of the input goes in the ring together with how it was echoed, for
+ * who will erase it. The flags of that moment don't tell it: a program can have
+ * changed them since the byte was typed, and a reply is never echoed.
+ *
+ * This function and the next one are the only ones that write a byte in the
+ * ring and take the last one back. The readers take the bytes from the other
+ * end, and don't look at the echo.
+ */
+static bool tty_inbuf_push(struct tty *t, u8 c, enum tty_echo_type echo)
+{
+    struct ringbuf *const rb = &t->input_ringbuf;
+    const u32 pos = rb->write_pos;
+
+    if (!ringbuf_write_elem1(rb, c))
+        return false;
+
+    t->input_echo[pos] = (u8)echo;
+    return true;
+}
+
+static bool tty_inbuf_pop(struct tty *t, u8 *c, enum tty_echo_type *echo)
+{
+    struct ringbuf *const rb = &t->input_ringbuf;
+
+    if (!ringbuf_unwrite_elem(rb, c))
+        return false;
+
+    *echo = t->input_echo[rb->write_pos];
+    return true;
+}
+
+/*
  * Writes `c`, and returns false if there is no room for it.
  *
  * There is always room for the end of a line, in the place of the character
@@ -208,25 +260,26 @@ void tty_inbuf_recount_delims(struct tty *t)
  * reader could ever take it, and make room. With `block`, the caller prefers to
  * wait for the readers, when there are other lines for them.
  */
-static bool tty_inbuf_try_write(struct tty *t, u8 c, bool block)
+static bool
+tty_inbuf_try_write(struct tty *t, u8 c, enum tty_echo_type echo, bool block)
 {
-    struct ringbuf *const rb = &t->input_ringbuf;
     const bool canon = !!(t->c_term.c_lflag & ICANON);
     const bool delim = canon && tty_is_line_delim_char(t, c);
+    enum tty_echo_type last_echo;
     bool ok;
     u8 last;
 
     ASSERT(!is_preemption_enabled());
-    ok = ringbuf_write_elem1(rb, c);
+    ok = tty_inbuf_push(t, c, echo);
 
     if (!ok && delim && !(block && t->end_line_delim_count)) {
 
-        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, &last));
+        DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &last, &last_echo));
 
         if (tty_is_line_delim_char(t, last))
             t->end_line_delim_count--;
 
-        ok = ringbuf_write_elem1(rb, c);
+        ok = tty_inbuf_push(t, c, echo);
     }
 
     if (ok && delim)
@@ -238,6 +291,7 @@ static bool tty_inbuf_try_write(struct tty *t, u8 c, bool block)
 static inline bool tty_inbuf_drop_last_written_elem(struct tty *t)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
+    enum tty_echo_type echo;
     bool ret = false;
     u32 elems;
     u8 c;
@@ -252,7 +306,7 @@ static inline bool tty_inbuf_drop_last_written_elem(struct tty *t)
 
             /* A line that has its end can't be edited anymore */
             if (!tty_is_line_delim_char(t, c))
-                ret = ringbuf_unwrite_elem(rb, NULL);
+                ret = tty_inbuf_pop(t, &c, &echo);
         }
     }
     enable_preemption();
@@ -265,7 +319,7 @@ static inline bool tty_inbuf_drop_last_written_elem(struct tty *t)
      */
     if (ret) {
 
-        const int width = tty_echo_width(t, c);
+        const int width = tty_echo_width(echo);
 
         for (int i = 0; i < width; i++)
             tty_keypress_echo(t, t->c_term.c_cc[VERASE]);
@@ -277,20 +331,23 @@ static inline bool tty_inbuf_drop_last_written_elem(struct tty *t)
 static void
 tty_inbuf_write_elem(struct tty *t, u8 c, bool block)
 {
+    enum tty_echo_type echo;
     bool ok;
+
     ASSERT(in_panic() || !block || is_preemption_enabled());
 
     while (true) {
 
         disable_preemption();
         {
-            ok = tty_inbuf_try_write(t, c, block);
+            echo = tty_get_echo_type(t, c);
+            ok = tty_inbuf_try_write(t, c, echo, block);
         }
         enable_preemption();
 
         if (LIKELY(ok)) {
             /* Everything is fine, we wrote the `c` in the ringbuf */
-            tty_keypress_echo(t, c);
+            tty_draw_echo(t, c, echo);
             break;
         }
 
@@ -362,7 +419,7 @@ void tty_send_reply(struct tty *t, const char *buf, size_t len)
         for (size_t i = 0; i < len; i++) {
 
             const u8 c = (u8)buf[i];
-            DEBUG_CHECKED_SUCCESS(ringbuf_write_elem1(rb, c));
+            DEBUG_CHECKED_SUCCESS(tty_inbuf_push(t, c, tty_echo_none));
 
             if (canon && tty_is_line_delim_char(t, c)) {
                 t->end_line_delim_count++;
@@ -764,4 +821,5 @@ void tty_input_init(struct tty *t)
     kcond_init(&t->output_cond);
     kcond_init(&t->input_cond);
     ringbuf_init(&t->input_ringbuf, TTY_INPUT_BS, 1, t->input_buf);
+    t->input_echo = (u8 *)t->input_buf + TTY_INPUT_BS;
 }

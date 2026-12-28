@@ -38,7 +38,8 @@ struct tty {
     u8 curr_color;
     u16 serial_port_fwd;
 
-    char *input_buf;
+    char *input_buf;             /* the buffer of input_ringbuf */
+    u8 *input_echo;              /* how each byte in input_buf was echoed */
     u32 kd_gfx_mode;
     struct termios c_term;
 };

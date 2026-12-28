@@ -2611,6 +2611,111 @@ TEST_F(console_test, term_word_erase_uses_backspace)
 }
 
 /* =============================================================== */
+/* The editing of a line in canonical mode, on the video terminal  */
+/* =============================================================== */
+
+class console_test_editing : public console_test {
+public:
+
+    const string erase = "\x7f";     /* the default ones */
+    const string werase = "\x17";
+    const string kill = "\x15";
+
+    void type(const string &s) {
+        for (char c : s)
+            feed_key((u8)c);
+    }
+
+    void set_lflags(tcflag_t flags, bool enabled) {
+        if (enabled)
+            t->c_term.c_lflag |= flags;
+        else
+            t->c_term.c_lflag &= ~flags;
+    }
+
+    /* The input that nobody has read yet */
+    string input() {
+
+        const struct ringbuf *const rb = &t->input_ringbuf;
+        string res;
+
+        for (u32 i = 0; i < rb->elems; i++)
+            res += (char)rb->buf[(rb->read_pos + i) % rb->max_elems];
+
+        return res;
+    }
+
+    /* The text on a row of the screen, without the spaces at its end */
+    static string text_at(int row) {
+
+        string s;
+
+        for (u16 entry : test_video_framebuffer[row])
+            s += (char)vgaentry_get_char(entry);
+
+        return s.substr(0, s.find_last_not_of(' ') + 1);
+    }
+
+    /* The first row, the column of the cursor, which is there, and the input */
+    void check(const string &text, int col, const string &exp_input) {
+        EXPECT_EQ(text_at(0), text);
+        EXPECT_EQ(cursor_row, 0);
+        EXPECT_EQ(cursor_col, col);
+        EXPECT_EQ(input(), exp_input);
+    }
+};
+
+/*
+ * An erase takes from the screen what the echo of that byte drew. Nothing, if
+ * it was not echoed: what is on the screen before the cursor is something else.
+ */
+TEST_F(console_test_editing, erase_of_what_was_not_echoed)
+{
+    /* The reply to a query of the cursor's position: input that nobody typed */
+    console_write("abc> \033[6n");
+    check("abc>", 5, "\033[1;6R");
+    type("x");
+    check("abc> x", 6, "\033[1;6Rx");
+
+    for (int i = 0; i < 9; i++)
+        type(erase);
+
+    check("abc>", 5, "");
+
+    /* A part of the line typed with ECHO off, as while asking for a password */
+    set_lflags(ECHO, false);
+    type("12");
+    set_lflags(ECHO, true);
+    type("34");
+    check("abc> 34", 7, "1234");
+
+    for (int i = 0; i < 5; i++)
+        type(erase);
+
+    check("abc>", 5, "");
+
+    /* Or in the raw mode of a shell, before a program that reads a line */
+    set_lflags(ECHO | ICANON, false);
+    type("12\t");
+    set_lflags(ECHO | ICANON, true);
+    type(erase + erase + erase);
+    check("abc>", 5, "");
+}
+
+/* The flags of now don't say how the echo was when a byte was typed */
+TEST_F(console_test_editing, erase_after_a_change_of_echoctl)
+{
+    console_write("> ");
+    type("a\x01");
+    check("> a^A", 5, "a\x01");
+    set_lflags(ECHOCTL, false);
+    type(erase);
+    check("> a", 3, "a");
+    type(erase);
+    check(">", 2, "");
+}
+
+/* =============================================================== */
 /* Raw writes: what printk() draws, without the tty's parser       */
 /* =============================================================== */
 
