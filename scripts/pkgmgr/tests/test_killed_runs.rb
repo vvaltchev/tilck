@@ -229,22 +229,32 @@ class TestKilledRuns < Minitest::Test
   # --- builds ----------------------------------------------------------------
 
   # A BUILD THAT IS KILLED AT ANY INSTANT, in the place of an install or where
-  # there was none, and the next one, however that ends. Returns how many
-  # instants there are.
-  def judge_every_instant(old:, renames: true)
+  # there was none, and the next one, however that ends. `runs`: the build on
+  # a filesystem that renames what is there, and on one that does not,
+  # {renames => build}. Most trees are the same in both, and what the next one
+  # makes of a tree does not depend on how it came to be: so each is judged
+  # once. Returns how many instants there are in each.
+  def judge_every_instant(old:, runs:)
     with_the_stack do |pkg|
       run_one(pkg, "old", :accepted) if old
       before = the_tree
       was = under(before, place(pkg))
-      left = trees_during { yield pkg }
-      after = the_tree
-      places = left.map { |t| place_of(pkg, t, was) }
+      ends = {}                 # tree => the one that its build comes to
+      instants = runs.map { |renames, build|
+        put_the_tree(before)
+        left = trees_during { build.call(pkg) }
+        after = the_tree
+        left.each { |t| ends[t] ||= after }
 
-      # What the model says that there can be, and all of it.
-      assert_equal Model.killed(old: old, renames: renames).map(&:to_s).sort,
-                   places.uniq.map(&:to_s).sort
+        # What the model says that there can be, and all of it.
+        assert_equal Model.killed(old: old, renames: renames)
+                          .map(&:to_s).sort,
+                     left.map { |t| place_of(pkg, t, was).to_s }.uniq.sort
+        left.length
+      }
 
-      for tree, at in left.zip(places) do
+      for tree, after in ends do
+        at = place_of(pkg, tree, was)
         why = "killed with #{at}"
 
         # It is an install where it is whole, and is reported where it is
@@ -273,7 +283,7 @@ class TestKilledRuns < Minitest::Test
                        installed(now), so
         end
       end
-      return left.length
+      return instants
     end
   end
 
@@ -282,13 +292,9 @@ class TestKilledRuns < Minitest::Test
     return Planner.check_updates(pkgmgr, w, [scope]).last
   end
 
-  def test_a_rebuild_killed_at_any_instant
-    n = judge_every_instant(old: true) { |pkg| run_one(pkg, "new", :accepted) }
-    assert_operator n, :>, 40
-  end
-
   def test_a_first_build_killed_at_any_instant
-    n = judge_every_instant(old: false) { |pkg| run_one(pkg, "new", :accepted) }
+    build = ->(pkg) { run_one(pkg, "new", :accepted) }
+    n, = judge_every_instant(old: false, runs: { true => build })
     assert_operator n, :>, 30
   end
 
@@ -311,15 +317,17 @@ class TestKilledRuns < Minitest::Test
     }
   end
 
-  # There the old one is copied, and deleted then: of the two there is always
-  # one that is whole, and it says so.
-  def test_a_rebuild_of_an_install_that_cannot_be_renamed
-    n = judge_every_instant(old: true, renames: false) { |pkg|
-      where_it_cannot_be_renamed(TC / place(pkg)) {
-        run_one(pkg, "new", :accepted)
-      }
+  # A rebuild, and one there: the old one is copied, and deleted then. Of the
+  # two there is always one that is whole, and it says so.
+  def test_a_rebuild_killed_at_any_instant
+    build = ->(pkg) { run_one(pkg, "new", :accepted) }
+    there = ->(pkg) {
+      where_it_cannot_be_renamed(TC / place(pkg)) { build.call(pkg) }
     }
-    assert_operator n, :>, 50
+    renamed, copied = judge_every_instant(old: true, runs: { true => build,
+                                                             false => there })
+    assert_operator renamed, :>, 40
+    assert_operator copied, :>, renamed
   end
 
   # What was being built when the run was killed is what the check and
