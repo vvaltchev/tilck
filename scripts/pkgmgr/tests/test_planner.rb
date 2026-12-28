@@ -795,6 +795,13 @@ class TestPlanner < Minitest::Test
       assert_equal [Build, Replace], b.again.map(&:class)
       assert_equal ["d", Ver("2.0.0")], [b.again[0].name, b.again[0].ver]
 
+      # One that is not whole is built again in any case: it loses nothing.
+      Whole.unsay(w.of("t").first.path)
+      pkgmgr.installs_changed!
+      half = world_now
+      assert half.of("t").first.broken
+      assert_nil Planner.breaks_of(pkgmgr, half, half.of("d"), scope)
+
       # Not looked for where nobody asks; and nothing at all of what
       # nobody names, or of what goes together.
       assert_nil Planner.breaks_of(pkgmgr, w, gone, scope, again: false)
