@@ -9,6 +9,6 @@
 # The last two need the framebuffer too.
 send_string_to_vm(
     r"devshell -c runall tty_setsid,tty_read,tty_kbflush,tty_dp_fb,"
-    r"tty_gfxdeath,tty_unread,tty_poll{ret}"
+    r"tty_gfxdeath,tty_unread,tty_poll,tty_wakeup{ret}"
 )
-wait_for_text("Tests passed 7/7")
+wait_for_text("Tests passed 8/8")

@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <time.h>
 #include <termios.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -962,6 +963,171 @@ int cmd_tty_poll(int argc, char **argv)
 out:
     tty_unread_end(fd);
     close(fd2);
+    close(fd);
+    DEVSHELL_CMD_ASSERT(ok);
+    return 0;
+}
+
+/* What a process that waits for a line says, when it gets one */
+struct tty_wakeup_msg {
+    long when_ms;
+    char buf[16];
+};
+
+/* A time, in milliseconds, for a line that does not come */
+#define TTY_WAKEUP_NEVER                             999999l
+
+static long tty_wakeup_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/*
+ * Starts a process that waits for a line, and gives it time to be there. The
+ * kind is 'r' for one that calls read(), and tells on `out` when it returns and
+ * with what, 's' for the same, but it's stopped while it waits, and 'p' for one
+ * that calls poll(), and does nothing more.
+ */
+static int tty_wakeup_start(int fd, int out, char kind)
+{
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    struct tty_wakeup_msg msg = {0};
+    int pid, rc;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        if (kind == 'p') {
+            poll(&pfd, 1, -1);
+            exit(0);
+        }
+
+        rc = read(fd, msg.buf, sizeof(msg.buf) - 1);
+        msg.when_ms = tty_wakeup_now_ms();
+
+        if (rc > 0)
+            rc = write(out, &msg, sizeof(msg));
+
+        exit(rc != sizeof(msg));
+    }
+
+    usleep(20 * 1000);
+
+    if (kind == 's')
+        kill(pid, SIGSTOP);
+
+    return pid;
+}
+
+/* After how long, since `start_ms`, one of those processes got a line */
+static long tty_wakeup_get_line(int in, long start_ms)
+{
+    struct pollfd pfd = { .fd = in, .events = POLLIN };
+    struct tty_wakeup_msg msg;
+    int rc;
+
+    if (poll(&pfd, 1, 2000) != 1)
+        return TTY_WAKEUP_NEVER;
+
+    rc = read(in, &msg, sizeof(msg));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(msg));
+
+    /* The whole line: see tty_unread_begin() */
+    return strcmp(msg.buf, "\033[0n")
+        ? TTY_WAKEUP_NEVER
+        : msg.when_ms - start_ms;
+}
+
+/*
+ * Starts those processes, in the order of `kinds`, and types a line for each of
+ * the 'r' ones. Returns after how long the last one got its line.
+ */
+static long tty_wakeup_round(int fd, const char *kinds)
+{
+    const int count = strlen(kinds);
+    long start_ms, res = 0;
+    int pids[4], fds[2];
+    int rc;
+
+    DEVSHELL_CMD_ASSERT(count <= ARRAY_SIZE(pids));
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < count; i++)
+        pids[i] = tty_wakeup_start(fd, fds[1], kinds[i]);
+
+    start_ms = tty_wakeup_now_ms();
+
+    for (int i = 0; i < count; i++) {
+        if (kinds[i] == 'r') {
+            rc = write(fd, "\033[5n", 4);
+            DEVSHELL_CMD_ASSERT(rc == 4);
+        }
+    }
+
+    for (int i = 0; i < count; i++) {
+        if (kinds[i] == 'r')
+            res = MAX(res, tty_wakeup_get_line(fds[0], start_ms));
+    }
+
+    for (int i = 0; i < count; i++) {
+        kill(pids[i], SIGKILL);
+        rc = waitpid(pids[i], NULL, 0);
+        DEVSHELL_CMD_ASSERT(rc == pids[i]);
+    }
+
+    close(fds[0]);
+    close(fds[1]);
+    return res;
+}
+
+/*
+ * Test that a process that is blocked in read() gets its line soon after it has
+ * been typed, also when it's not the only one that waits for it: another one is
+ * there before it, in poll() or in read(), or stopped. As tty_kbflush, it runs
+ * only on a video terminal.
+ */
+int cmd_tty_wakeup(int argc, char **argv)
+{
+    static const struct {
+        const char *kinds;
+        const char *what;
+    } cases[] = {
+        { "r",   "a reader"                    },
+        { "pr",  "a poll(), then a reader"     },
+        { "rr",  "two readers, two lines"      },
+        { "sr",  "a stopped reader, then one"  },
+        { "prr", "a poll(), then two readers"  },
+    };
+
+    const long max_ms = 500;
+    struct termios tio;
+    bool ok = true;
+    long ms;
+    int fd;
+
+    fd = open("/dev/tty", O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    if (!tty_unread_begin(fd, &tio))
+        goto out;
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+        for (int round = 0; round < 3; round++) {
+
+            tcsetattr(fd, TCSAFLUSH, &tio);
+            ms = tty_wakeup_round(fd, cases[i].kinds);
+            printf("    %s: %ld ms, max: %ld\n", cases[i].what, ms, max_ms);
+            ok = ok && ms <= max_ms;
+        }
+    }
+
+out:
+    tty_unread_end(fd);
     close(fd);
     DEVSHELL_CMD_ASSERT(ok);
     return 0;
