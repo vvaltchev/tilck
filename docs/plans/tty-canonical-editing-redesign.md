@@ -1,14 +1,17 @@
 # TTY canonical line-editing redesign — plan & post-mortem
 
-## The design now (2026-12-27)
+## The design now (2026-12-28)
 
 What follows this section is the history: how the line editing got to work, and
-what went wrong before that. The part of it that is not true anymore is the way
-in which an erase reached the screen: the tty wrote the erase character itself
-on the terminal, as if it was text, and the console's parser took that byte for
-an erase. So a program that wrote the same byte erased text too, `stty erase`
-changed what the bytes of the programs did, and a serial terminal, which has no
-parser, erased nothing.
+what went wrong before that. Two parts of it are not true anymore:
+
+- The way in which an erase reached the screen. The tty wrote the erase
+  character itself on the terminal, as if it was text, and the console's parser
+  took that byte for an erase. So a program that wrote the same byte erased text
+  too, `stty erase` changed what the bytes of the programs did, and a serial
+  terminal, which has no parser, erased nothing.
+- The map of the tabs (`tabs_buf`). It had a byte for each cell of the screen,
+  to know where a typed tab began. The terminal says that by itself now.
 
 **The line discipline owns the line** (`kernel/tty/tty_input.c`).
 
@@ -16,57 +19,72 @@ parser, erased nothing.
   input ring. Nothing before that can be edited.
 - ERASE takes its last character back. WERASE takes back the last word: the
   blanks at the end, spaces and tabs, and then what is there up to the previous
-  blank. KILL takes back the whole line. They are editing commands, handled with
-  the other special characters: they never go in the ring, so no program reads
-  them.
-- Beside each byte of the ring there is how it was echoed: not at all, as it is,
-  or as `^X`. It is decided once, when the byte goes in the ring. So an erase
-  takes away what the echo has drawn, also when the flags have changed since
-  then, and nothing for what was never echoed: the reply to a query, or what was
-  typed with ECHO off.
+  blank. KILL takes back the whole line. They are editing commands, handled
+  with the other special characters: they never go in the ring, so no program
+  reads them.
+- Beside each byte of the ring there is what it takes to undo its echo: 16 bits,
+  that come from the terminal, and that only the terminal understands. It's 0
+  for what was never echoed: the reply to a query, or what was typed with ECHO
+  off. The flags of the termios can change in the middle of a line: that does
+  not matter.
 
-**An erase reaches a terminal as an operation of its interface**: `erase_echo()`
-in `struct term_interface`. For each character, the last one first, the
-discipline says what its echo has drawn: a number of cells, or a tab. No byte
-that anybody writes means that. One call carries up to 64 characters, so KILL
-does not take a call for each one.
+**The terminal says what each echo has done, and undoes it.** There are two
+operations for that in `struct term_interface`: `echo()` draws what a typed byte
+shows, and returns those 16 bits, and `undo_echo()` gets them back, for the last
+byte first. One call can have up to 64 of them, so KILL does not take a call for
+each character.
 
-**Each terminal knows its own geometry**, and the discipline knows no column.
+Why like that: the discipline knows no column, and what an echo does depends
+on it. A tab takes from none to all of the cells of a row. A character can be
+the one that goes on the next row or, without the autowrap, one that goes over
+the last cell and has no cell of its own. A backspace that is echoed as it is
+moves the cursor by none, one or two columns. The terminal knows all that when
+it happens: later, nobody can tell. The first design looked for it later, in the
+map of the tabs. That was only for the tabs, it had to follow each change of the
+screen, and it cost a store in memory for each character that anybody wrote.
 
-The video terminal:
+**The value comes later than the byte.** The byte goes in the ring first, and
+its echo can wait for the end of a program's write. In the meantime, others can
+take the byte, empty the ring, and put a reply there. It's right in any case:
+a push sets the value of its slot to 0, and from then on nobody waits for the
+value of that slot. See the comment of `tty_inbuf_push()`.
 
-- It goes back one cell at a time, and from the first column to the end of the
-  row above. When a program has turned off the autowrap, there is nothing of the
-  line in the row above, and the erase stops at the first column: the characters
-  after the end of the row have no cells, and it does not know how many they
-  were.
-- For a tab, it has the map of the tabs: the last cell of a tab holds its width,
-  and the other ones a mark that says that they are inside of one. What changes
-  a cell, or moves it, does the same to its mark: so the tab is there as long as
-  all of its cells are. A tab on the last column has no cells: for each row, the
-  map has the number of those tabs, and their erase moves nothing.
-- The map is about the tabs that are there, whatever the tab stops are now:
-  these ones, that a program can change (ESC H, CSI g), only say where the next
-  tab goes.
-- The cells that become empty take the color of the one at the cursor, where
-  nothing has been typed: the row looks as before.
+**What comes back from outside is checked.** A program can write on the terminal
+in the middle of a line, and then the cursor is not where the line has left
+it. A value that does not fit with where the cursor is does nothing, and no
+value takes the cursor, or a write, out of the screen. In those cases:
 
-The serial terminal:
+- a character clears as many cells as it had, before the cursor. A tab moves the
+  cursor back by the columns that it had, also when the program has written over
+  its cells
+- when the cursor is in the first column, nothing is erased: the row above is
+  not a part of the line, unless the terminal has said so
 
-- It sends backspace, space, backspace for each cell. After the column
-  80, the cursor of the other side is still there, or after it when that terminal
-  is wider: to erase that cell, it sends its number and an erase of the rest of
-  the row, which is right for both.
-- For a tab, it sends the backspaces that it takes to go back to where the tab
-  began: it keeps track of the column, from the bytes that it sends, and of the
-  width of the tab that ends at each stop of the row, ten numbers for 80
-  columns. The stops are every 8 columns: it does not know of the ones that a
-  program sets.
+The video terminal (`modules/console/term_echo.c.h`):
+
+- For the cells: how many (1 or 2), if the first one was after a full row, and
+  the colors that they had before. The cursor goes back also to the end of the
+  row above, and is there as it was: the next character goes on the next row.
+- For a move: by how many columns, on which side, and if it was down by a row.
+- What an escape sequence does, when it's typed with ECHOCTL off, is not undone.
+  Neither is the change of charset of SO and SI, nor the text that was under the
+  echo: a character that is typed over another one leaves an empty cell.
+- The tab stops (ESC H, CSI g) only say where the next tab goes.
+
+The serial terminal (`modules/serial/serial_term.c`):
+
+- It has the same, without the colors, from the column that it keeps track
+  of. It knows it from the bytes that it sends, and it counts on 80 columns and
+  on a tab stop every 8, as nobody can tell it more than that.
+- It sends backspace, space, backspace for each cell. After the column 80, the
+  cursor of the other side is still there, or after it when that terminal is
+  wider: to erase that cell, it sends its number and an erase of the rest of the
+  row, which is right for both.
 - After an escape sequence or a byte over 127, it does not know the column until
-  the next CR: then a tab counts as one cell.
-- A line that is longer than a row of the terminal on the other side is erased
-  there only up to the beginning of its last row: a backspace does not go to the
-  row above.
+  the next CR: then a tab, or a backspace, counts as one column.
+- A line that is longer than 80 columns is erased exactly on a wider terminal.
+  With 80 columns, just its last row is erased: a backspace does not go up, and
+  the terminal cannot know if there is a row to go to.
 
 **The flags** (termios(3)). The line changes in the same way in all of the
 cases: the flags tell what is shown, when there was something to erase.
