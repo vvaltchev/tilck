@@ -163,7 +163,15 @@ tty_csi_m_handler_param(u32 p, u8 *color, struct twfilter_ctx *ctx)
             goto set_color;
 
         default:
-            /* fall-through */
+            /*
+             * Not one of the numbers above: it's a color, or it's ignored.
+             *
+             * The entry of the terminal in terminfo has a few things that we
+             * don't draw, and they are ignored on purpose, as the text without
+             * them is just plain: 2 (`dim`), 4 (`smul`), 5 (`blink`) and what
+             * turns them off, 24 (`rmul`) and 25. The same for `flash`, that is
+             * not an SGR but the private mode 5.
+             */
             break;
     }
 
