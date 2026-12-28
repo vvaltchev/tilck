@@ -1534,6 +1534,17 @@ Key testing patterns:
   * `with_mock_git` — replaces git commands with configurable mock
   * `TestHTTPServer` — in-process HTTP server for download tests (supports Range, redirects, errors)
 
+**The suite has a budget** (`tests/budget.rb`): for all of the tests, for one
+of them, for the start of the run that judges a mutant, and for the number of
+the exhaustive lane's cases. It runs on every change and in part for each of
+1250 mutants, so a second here is many minutes there. `-t` says at its end what
+it took, in seconds of the machine where the limits were written down: a small
+job that runs between the tests says how fast this one is meanwhile. A run of
+the whole suite that is over a limit fails, and names the slowest tests. (On CI,
+and on systems other than Linux, it only says so.) Before a limit is raised,
+look at where the time goes: a test that waits should wait for what it waits
+for, and not for a number of seconds.
+
 ### System tests
 
 System tests install real packages, build Tilck, and optionally run Tilck's
@@ -1634,14 +1645,14 @@ what world it leaves and with what exit code, and what
 nothing is scanned: a case is a value, and costs a fraction of a
 millisecond. One law is about the way there and not the end: each build
 finds all that its package needs in the world that the actions before it
-have left. About 4.7 million cases; `-t --exhaustive` runs them
-all -- each shape cut into parts of forty thousand cases, the parts
-spread over every core, what the cases of a shape share built once --
-in half a minute on a desktop and a few minutes on a CI runner, in
-every toolchain workflow and in the package manager's own workflow
-(`ci-pkgmgr.yml`, which also runs the mutation job), and every `-t`
-runs a fixed-seed sample of five thousand in half a second. It self-tests first (a
-world built in memory equals the scan of the same world built on
+have left. About 6.7 million cases; `-t --exhaustive` runs them
+all -- each shape cut into parts of some forty thousand cases, all those of
+the worlds of a part, the parts spread over every core, what the cases of a
+shape share built once -- in half a minute on a desktop and some ten minutes
+on a CI runner, in every toolchain workflow and in the package manager's own
+workflow (`ci-pkgmgr.yml`, which also runs the mutation job), and every `-t`
+runs a fixed-seed sample of five thousand in less than a second. It self-tests
+first (a world built in memory equals the scan of the same world built on
 disk, install for install and record for record; the planner and the
 model each answer twice alike; an empty plan applied is the identity;
 a planted disagreement is seen) and refuses to run otherwise. A

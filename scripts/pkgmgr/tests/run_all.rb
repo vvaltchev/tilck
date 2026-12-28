@@ -125,6 +125,7 @@ require 'etc'
 require 'rbconfig'
 require 'stringio'
 require_relative '../term'
+require_relative 'budget'
 
 # Global flag set by PrettyReporter after tests complete.
 $unit_tests_passed = false
@@ -146,6 +147,7 @@ class PrettyReporter < Minitest::AbstractReporter
     @total_assertions = 0
     @current_class = nil
     @abort = false
+    @times = {}
   end
 
   # The column the verdict sits in: the longest test name loaded, and
@@ -182,6 +184,8 @@ class PrettyReporter < Minitest::AbstractReporter
   end
 
   def record(result)
+    @times["#{result.klass}##{result.name}"] = result.time
+    Budget.tick if budgeted?
     @total_time += result.time
     @total_assertions += result.assertions
 
@@ -246,11 +250,30 @@ class PrettyReporter < Minitest::AbstractReporter
     printf "  #{DIM}(%.2fs)#{RESET}\n", wall
     puts HLINE
     show_skips
+    show_budget if budgeted? && !@abort
     puts
   end
 
+  # A limit is about the whole suite, as it is: not about a part of it, a
+  # mutant, or a run that counts the lines.
+  def budgeted? = !$test_filter && !$judging && !$coverage_enabled
+
+  def show_budget
+    slow = Budget.slowness
+    puts
+    puts format("  #{DIM}budget: %.1f of %.0f s, on a machine that takes " \
+                "%.1f times as long#{RESET}", @times.values.sum / slow,
+                Budget::SUITE, slow)
+    over = Budget.over(@times, slow: slow)
+    return if over.empty?
+    @over_budget = Budget.binding_here?
+    color = @over_budget ? RED256 : YELLOW256
+    puts "  #{color}OVER THE BUDGET#{RESET} (tests/budget.rb says what to do):"
+    over.each { |l| puts "    #{l}" }
+  end
+
   def passed?
-    ok = @fails.empty? && @errors.empty?
+    ok = @fails.empty? && @errors.empty? && !@over_budget
     $unit_tests_passed = ok
     ok
   end

@@ -353,6 +353,8 @@ module Mutation
              "killed, #{hung.length} timed out, #{survivors.length} survived"
     out.puts "mutation: #{verdicts.count { |v| v.by.nil? }} of them before " \
              "the first test, as the files were loaded"
+    out.puts format("mutation: %.2f s for a mutant, at the mean",
+                    verdicts.sum(&:seconds) / [verdicts.length, 1].max)
 
     if !survivors.empty?
       out.puts
