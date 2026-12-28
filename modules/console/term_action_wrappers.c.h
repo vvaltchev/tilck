@@ -173,7 +173,7 @@ u16 vterm_get_curr_row(struct vterm *t)
 
 u16 vterm_get_curr_col(struct vterm *t)
 {
-    return t->c;
+    return ts_get_cursor_col(t);
 }
 
 static void

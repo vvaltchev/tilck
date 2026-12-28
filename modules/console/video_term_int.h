@@ -289,6 +289,7 @@ static void buf_copy_row(struct vterm *t, u32 dest, u32 src);
 static void ts_buf_shift_rows_up(struct vterm *t, u16 begin, u16 end, u32 n);
 static void ts_buf_shift_rows_down(struct vterm *t, u16 begin, u16 end, u32 n);
 static ALWAYS_INLINE bool ts_is_cursor_in_scroll_region(struct vterm *t);
+static ALWAYS_INLINE u16 ts_get_cursor_col(struct vterm *t);
 static ALWAYS_INLINE void ts_scroll_up(struct vterm *t, u32 lines);
 static ALWAYS_INLINE void ts_scroll_down(struct vterm *t, u32 lines);
 static ALWAYS_INLINE void ts_scroll_to_bottom(struct vterm *t);

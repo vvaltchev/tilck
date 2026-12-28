@@ -53,13 +53,20 @@ static ALWAYS_INLINE bool ts_is_cursor_in_scroll_region(struct vterm *t)
 }
 
 /*
- * The cell at the cursor's position. After a character in the last column, the
- * cursor is past it (t->c == t->cols) until the next character, which goes on
- * the next row: there is no cell there, so the current one is still the last.
+ * The column of the cursor, for whoever looks at the terminal from outside.
+ *
+ * After a character in the last column, `t->c` is `t->cols`. It means that the
+ * wrap is pending: the next character goes on the next row. But until then, the
+ * cursor is still on the last column.
  */
+static ALWAYS_INLINE u16 ts_get_cursor_col(struct vterm *t)
+{
+    return (u16)MIN(t->c, t->cols - 1);
+}
+
 static ALWAYS_INLINE u16 get_curr_cell(struct vterm *t)
 {
-    return buf_get_entry(t, t->r, MIN(t->c, t->cols - 1));
+    return buf_get_entry(t, t->r, ts_get_cursor_col(t));
 }
 
 static ALWAYS_INLINE u8 get_curr_cell_color(struct vterm *t)

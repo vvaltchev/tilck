@@ -3329,6 +3329,19 @@ public:
         set_cursor_to(row, 0);
         console_write(full_row.c_str());
     }
+
+    /* What CSI 6 n answers for a position, which has to be 0-based here */
+    static string report_of(int row, int col) {
+        return "\033[" + to_string(row + 1) + ";" + to_string(col + 1) + "R";
+    }
+
+    /* What it answers now */
+    string reported_position() {
+        char buf[32] = {0};
+        console_write("\033[6n");
+        drain_tty_input(buf, sizeof(buf) - 1);
+        return buf;
+    }
 };
 
 TEST_F(console_test_full_row, the_cursor_has_the_color_of_the_last_cell)
@@ -3442,5 +3455,36 @@ TEST_F(console_test_full_row, the_cursor_has_the_color_of_the_cell_it_moves_to)
             ASSERT_EQ(cursor_color, vgaentry_get_fg(cell))
                 << "ESC " << seq << ", at row " << row;
         }
+    }
+}
+
+TEST_F(console_test_full_row, the_cursor_reports_the_last_column)
+{
+    for (int row = 0; row < TEST_TERM_ROWS; row++) {
+
+        const string last_cell = report_of(row, TEST_TERM_COLS - 1);
+        vector<string> expected = rows;
+        expected[row] = full_row;
+
+        draw_full_row(row);
+        ASSERT_EQ(reported_position(), last_cell);
+
+        /* To ask does not move it: the next character goes on the next row */
+        console_write("Z");
+        ASSERT_EQ(cursor_col, 1);
+
+        /* That's the position to save too, and there is a cell to go back to */
+        draw_full_row(row);
+        console_write("\033[s\033[1;1H\033[u");
+        ASSERT_EQ(reported_position(), last_cell);
+        console_write("Z");
+        expected[row].back() = 'Z';
+        ASSERT_NO_FATAL_FAILURE(
+            check_screen(expected, "save and restore at row " + to_string(row))
+        );
+
+        /* In any other column, it's just the column */
+        set_cursor_to(row, 7);
+        ASSERT_EQ(reported_position(), report_of(row, 7));
     }
 }
