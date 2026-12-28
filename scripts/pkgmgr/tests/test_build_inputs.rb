@@ -978,8 +978,8 @@ class TestRecordedSources < Minitest::Test
       with_stubbed_externals do
         _, inst = with_pins({}) { installed_one }
         before = record(inst)
-        refute BuildInputs.add_sources(inst.path, {}), "nothing to add"
-        assert BuildInputs.add_sources(inst.path, { "foo-1.0.0.tgz" => PIN })
+        refute BuildInputs.add_sources(inst.path) { {} }, "nothing to add"
+        assert BuildInputs.add_sources(inst.path) { { "foo-1.0.0.tgz" => PIN } }
         after = record(inst)
         assert_equal before.lines.reject { |l| l.start_with?("format:") },
                      after.lines.reject { |l|
@@ -987,12 +987,12 @@ class TestRecordedSources < Minitest::Test
                      }
         assert_includes after, "source: foo-1.0.0.tgz #{PIN}\n"
         assert_match(/\Aformat: #{BuildInputs::FORMAT}$/, after)
-        refute BuildInputs.add_sources(inst.path, { "x" => PIN }), "has them"
+        refute BuildInputs.add_sources(inst.path) { flunk }, "has them"
         assert_equal after, record(inst)
       end
     end
     Dir.mktmpdir do |d|
-      refute BuildInputs.add_sources(Pathname(d), { "x" => PIN }), "no record"
+      refute BuildInputs.add_sources(Pathname(d)) { flunk }, "no record"
     end
   end
 
@@ -1002,7 +1002,7 @@ class TestRecordedSources < Minitest::Test
         pkg, inst = with_pins({}) { installed_one }
         f = inst.path / BuildInputs::FILE
         File.write(f, "recipe sha256:old\nformat 2\n")
-        refute BuildInputs.add_sources(inst.path, { "foo-1.0.0.tgz" => PIN })
+        refute BuildInputs.add_sources(inst.path) { flunk }
         assert_equal :old_format, bound(pkg).build_inputs_state_of(inst)
       end
     end
@@ -1041,6 +1041,56 @@ class TestRecordedSources < Minitest::Test
           # ...and the cache now holds the file to its bytes.
           assert_equal SourcePins.digest_of(tc / "cache" / "foo-1.0.0.tgz").to_s,
                        Cache::Hashes.of("foo-1.0.0.tgz")
+        end
+      end
+    end
+  end
+
+  # The cache is looked at for a record that lacks its sources, and for no
+  # other one. A look is the digest of a whole file, and every run that wrote
+  # anything took one of each file there is: 4.5 GB, and more than ten seconds,
+  # for records that had all that they needed. The install that nobody
+  # claims, from another env, is the second place where it is asked.
+  def test_the_backfill_looks_at_no_file_that_no_record_lacks
+    with_fake_tc do |tc|
+      with_stubbed_externals do
+        names = %w[foo-1.0.0.tgz host_h-1.0.0.tgz]
+        with_pins(names.to_h { |n| [n, PIN] }) do
+          _, inst = installed_one
+          h = FakePackage.new("host_h", on_host: true, host_tier: :distro)
+          pkgmgr.register(h)
+          elsewhere = bound(h).pkg_dir_at(
+            Coords.new(HOST_OS_ARCH, "olddistro-1.0", nil)
+          ) / "1.0.0"
+          names.each { |n| FileUtils.touch(tc / "cache" / n) }
+
+          looked = []
+          look = ->(name, _pin, kind:) {
+            looked << name
+            Cache::Look.new(state: :ok, digest: "sha256:x", ref: nil)
+          }
+          run = ->(sources) {
+            FileUtils.mkdir_p(elsewhere)
+            File.write(elsewhere / InstallRecord::LEGACY_ORIGIN,
+                       "default manual\n")
+            FileUtils.rm_f(elsewhere / InstallRecord::FILE)
+            for d in [inst.path, elsewhere] do
+              BuildInputs.write(d, recipe: "sha256:r", files: [],
+                                sources: sources)
+            end
+            pkgmgr.refresh
+            looked.clear
+            Cache.stub(:look, look) {
+              capture_output { Executor.write_missing_records(pkgmgr) }
+            }
+            [inst.path, elsewhere].map { |d| BuildInputs.sources_of(d).keys }
+          }
+          assert_equal [["a.tgz"]] * 2, run.({ "a.tgz" => PIN })
+          assert_empty looked
+
+          # ...and for each that lacks them, once.
+          assert_equal names.map { |n| [n] }, run.({})
+          assert_equal names, looked
         end
       end
     end

@@ -163,8 +163,7 @@ module Executor
                               against: InstallRecord.against(inst.path))
         end
         BuildInputs.rewrite_in_place(inst.path)
-        sourced += 1 if
-          BuildInputs.add_sources(inst.path, sources_now(pkg, inst.ver, seen))
+        sourced += 1 if add_missing_sources(pkg, inst.path, inst.ver, seen)
       end
     end
 
@@ -204,11 +203,18 @@ module Executor
                             stack: ours && coords.stack_id ? coords.stack : nil,
                             against: InstallRecord.against(dir))
         BuildInputs.rewrite_in_place(dir)
-        sourced += 1 if
-          pkg && BuildInputs.add_sources(dir, sources_now(pkg, ver, seen))
+        sourced += 1 if pkg && add_missing_sources(pkg, dir, ver, seen)
       }
     end
     info "Recorded the sources of #{sourced} installation(s)" if sourced > 0
+  end
+
+  # The record in `dir` given its sources, if it lacks them. The cache is
+  # looked at only then: a look is the digest of a whole file, and one of
+  # every file that the installs were built from took longer than many
+  # builds, at each run.
+  def add_missing_sources(pkg, dir, ver, seen)
+    return BuildInputs.add_sources(dir) { sources_now(pkg, ver, seen) }
   end
 
   # The sources of an install from before they were recorded, as the

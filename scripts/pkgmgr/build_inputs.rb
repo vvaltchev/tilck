@@ -136,19 +136,22 @@ module BuildInputs
     }
   end
 
-  # `sources` added to a record that names none, its other lines as
-  # they are: what the backfill writes for an install from before
-  # sources were recorded. Nothing for a record that already has
-  # them, or that is not there.
-  def add_sources(dir, sources)
+  # The sources that the block names, added to a record that names none,
+  # its other lines as they are: what the backfill writes for an install
+  # from before sources were recorded. Nothing for a record that already
+  # has them, or that is not there. The block is asked only for a record
+  # that lacks them, since what they are takes a digest of each file.
+  def add_sources(dir)
     path = dir / FILE
-    return false if !path.file? || sources.empty?
+    return false if !path.file?
     kv = read_any(File.read(path))
     return false if kv["source"].any?
     # A record this scheme cannot compare stays as it is: spelled
     # anew it would read as a disagreement about the recipe, and
     # :old_format is the true answer.
     return false if kv["format"].first.to_i <= LAST_INCOMPARABLE
+    sources = yield
+    return false if sources.empty?
     kv["source"] = sources.sort_by { |n, _| n.to_s }.map { |n, p| "#{n} #{p}" }
     Record.write(path, pairs_of(kv, format_kept(kv)))
     return true

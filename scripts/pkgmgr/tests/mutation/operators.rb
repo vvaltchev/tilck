@@ -57,6 +57,8 @@
 #       that does not know of it              build: b) -> b
 #   O26 a stack that was named, and not     f(w, stack: s) ->
 #       passed on                             f(w, stack: nil)
+#   O27 what is asked only where it is      add_sources(d) { x } ->
+#       lacking, asked in any case            (v = x; add_sources(d) { v })
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -365,6 +367,15 @@ module Mutation
       if OF_ONE_STACK.include?(name) && !args.empty? &&
          tree.text(args.last).start_with?("stack:")
         add(out, file, tree, args.last.range, "O26", "stack: nil")
+      end
+
+      # O27: a digest of every file in the cache, taken before anybody had
+      # looked whether a record lacks one.
+      if name == :add_sources && blocked
+        asked = tree.text(unit.children[0])
+        block = tree.src[unit.children[0].range.end...unit.range.end]
+        add(out, file, tree, unit.range, "O27",
+            "(v = (#{block.strip[1...-1].strip}); #{asked} { v })")
       end
 
     when :assign

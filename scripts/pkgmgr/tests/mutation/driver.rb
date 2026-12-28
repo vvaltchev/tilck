@@ -52,6 +52,7 @@ module Mutation
     "executor.rb" => %w[build replace undoing bound per_install put_in_place
                         accept record remove take_out keep put_back drop
                         recompose_all recompose mend_the_sysroots
+                        add_missing_sources
                         settle forget_the_kept move aside_of
                         holding_the_sysroot sweep_the_garbage discard
                         refuse_outside remove_empty_parents
