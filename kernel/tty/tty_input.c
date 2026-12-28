@@ -23,6 +23,7 @@
 
 static void tty_inbuf_write_elem(struct tty *t, u8 c, bool block);
 static void tty_keypress_echo(struct tty *t, u8 c);
+static void tty_erase_last_char(struct tty *t);
 
 /*
  * Is the typed byte `c` the special character `ctrl_type`: VINTR, VERASE, ...?
@@ -80,21 +81,8 @@ static enum tty_echo_type tty_get_echo_type(struct tty *t, u8 c)
         }
 
         if (c_term->c_lflag & ECHOE) {
-
-            /*
-             * From termios' man page:
-             *
-             *    ECHOE
-             *        If ICANON is also set, the ERASE character erases the
-             *        preceding input character, and WERASE erases the preceding
-             *        word.
-             */
-
-            if (tty_is_special_char(t, c, VWERASE) ||
-                tty_is_special_char(t, c, VERASE))
-            {
+            if (tty_is_special_char(t, c, VWERASE))
                 return tty_echo_as_is;
-            }
         }
     }
 
@@ -147,26 +135,16 @@ static void tty_keypress_echo(struct tty *t, u8 c)
     tty_draw_echo(t, c, tty_get_echo_type(t, c));
 }
 
-/*
- * Number of screen cells that the echo of a byte has drawn. (TAB is one here:
- * the video term still tracks tab widths itself for erase.)
- */
-static int tty_echo_width(enum tty_echo_type type)
+/* What the echo of `c` has drawn, in the way that erase_echo() wants it */
+static u8 tty_get_drawn_echo(u8 c, enum tty_echo_type type)
 {
-    switch (type) {
+    if (type == tty_echo_none)
+        return 0;
 
-        case tty_echo_none:
-            return 0;
+    if (type == tty_echo_caret)
+        return 2;
 
-        case tty_echo_as_is:
-            return 1;
-
-        case tty_echo_caret:
-            return 2;
-
-        default:
-            NOT_REACHED();
-    }
+    return c == '\t' ? TERM_ECHO_TAB : 1;
 }
 
 /* Does `c` end a line, with ICANON? EOL2 does it only with IEXTEN */
@@ -288,44 +266,52 @@ tty_inbuf_try_write(struct tty *t, u8 c, enum tty_echo_type echo, bool block)
     return ok;
 }
 
-static inline bool tty_inbuf_drop_last_written_elem(struct tty *t)
+/*
+ * Takes back the last character of the line that is being typed, and says what
+ * its echo has drawn. Returns false if there are none: a line begins after the
+ * character that ends the one before it, and what has its end can't be edited.
+ */
+static bool tty_take_back_char(struct tty *t, u8 *drawn)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
+    const u32 elems = (u32)ringbuf_get_elems(rb);
     enum tty_echo_type echo;
-    bool ret = false;
-    u32 elems;
     u8 c;
+
+    ASSERT(!is_preemption_enabled());
+
+    if (!elems || tty_is_line_delim_char(t, ringbuf_peek_elem1(rb, elems - 1)))
+        return false;
+
+    DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &c, &echo));
+    *drawn = tty_get_drawn_echo(c, echo);
+    return true;
+}
+
+/*
+ * What ERASE does. With ECHO and ECHOE, the echo of the character goes away as
+ * well. With ECHO alone, there is just the echo of ERASE itself: a terminal on
+ * paper cannot do more than that.
+ */
+static void tty_erase_last_char(struct tty *t)
+{
+    const tcflag_t flags = ECHO | ECHOE;
+    bool found;
+    u8 drawn;
 
     disable_preemption();
     {
-        elems = (u32)ringbuf_get_elems(rb);
-
-        if (elems) {
-
-            c = ringbuf_peek_elem1(rb, elems - 1);
-
-            /* A line that has its end can't be edited anymore */
-            if (!tty_is_line_delim_char(t, c))
-                ret = tty_inbuf_pop(t, &c, &echo);
-        }
+        found = tty_take_back_char(t, &drawn);
     }
     enable_preemption();
 
-    /*
-     * Erase exactly as many cells as we echoed for this byte. A caret-echoed
-     * control char like ESC drew "^[" (two cells); a single VERASE would leave
-     * a stray '^'. Only erase when a byte was actually dropped, so backspacing
-     * at the start of the line never touches what was printed before it.
-     */
-    if (ret) {
+    if (!found)
+        return;
 
-        const int width = tty_echo_width(echo);
-
-        for (int i = 0; i < width; i++)
-            tty_keypress_echo(t, t->c_term.c_cc[VERASE]);
-    }
-
-    return ret;
+    if (t->kd_gfx_mode == KD_TEXT && (t->c_term.c_lflag & flags) == flags)
+        t->tintf->erase_echo(t->tstate, &drawn, 1);
+    else
+        tty_keypress_echo(t, t->c_term.c_cc[VERASE]);
 }
 
 static void
@@ -438,17 +424,10 @@ out:
 static void
 tty_keypress_handle_canon_mode(struct tty *t, u32 key, u8 c, bool block)
 {
-    if (tty_is_special_char(t, c, VERASE)) {
+    tty_inbuf_write_elem(t, c, block);
 
-        tty_inbuf_drop_last_written_elem(t);
-
-    } else {
-
-        tty_inbuf_write_elem(t, c, block);
-
-        if (tty_is_line_delim_char(t, c))
-            kcond_signal_one(&t->input_cond);
-    }
+    if (tty_is_line_delim_char(t, c))
+        kcond_signal_one(&t->input_cond);
 }
 
 void tty_send_keyevent(struct tty *t, struct key_event ke, bool block)

@@ -403,30 +403,108 @@ static void term_internal_write_printable_char(struct vterm *t, u8 c, u8 color)
 
 static void term_internal_write_tab(struct vterm *t, u8 color)
 {
-    int rem = t->cols - t->c - 1;
-    u32 tab_col;
-
-    if (t->c == t->cols)
-        return; /* the row is full: there are no cells for a tab */
+    const u32 last_col = t->cols - 1u;
+    u8 *marks;
+    u32 end;
 
     if (!t->tabs_buf) {
 
-        if (rem)
+        if (t->c < last_col)
             term_internal_write_printable_char(t, ' ', color);
 
         return;
     }
 
-    tab_col = (u32) MIN(round_up_at(t->c+1, t->tabsize), (u32)t->cols-1) - 1;
+    marks = &t->tabs_buf[t->r * t->cols];
+
+    /*
+     * A tab goes to the last column at most. From there on, also after a full
+     * row, there are no cells for it. Its erase has to know that: the mark of
+     * the last cell, where no tab can end, is the count of those tabs.
+     */
+    if (t->c >= last_col) {
+
+        if (marks[last_col] < 0xff)
+            marks[last_col]++;
+
+        return;
+    }
+
+    end = MIN((u32)round_up_at(t->c + 1, t->tabsize), last_col);
 
     /*
      * Store the tab's *width* (the number of cells it spans) at its last cell,
-     * rather than a bare "this is a tab" flag. A later backspace then jumps the
-     * cursor straight back to where the tab began, so the line discipline does
-     * not need to tell the term where input started (no col_offset floor).
+     * rather than a bare "this is a tab" flag. The erase of its echo then jumps
+     * straight back to where the tab began: the line discipline does not know
+     * the column of what it echoes.
      */
-    t->tabs_buf[t->r * t->cols + tab_col] = (u8)(tab_col + 1 - t->c);
-    t->c = (u16)(tab_col + 1);
+    marks[end - 1] = (u8)(end - t->c);
+    t->c = (u16)end;
+
+    if (end == last_col)
+        marks[last_col] = 0; /* the ones that come after this one count */
+}
+
+static void term_internal_erase_cell(struct vterm *t, u8 color)
+{
+    const u16 space_entry = make_vgaentry(' ', color);
+
+    if (!t->c) {
+
+        /*
+         * At the left margin, step back onto the previous row's last column: a
+         * line that wrapped is erased seamlessly across the wrap. The line
+         * discipline erases only as many cells as it echoed, so this never goes
+         * past where the input began, into an earlier and unrelated line.
+         */
+        if (!t->r)
+            return;
+
+        t->r--;
+        t->c = t->cols;
+    }
+
+    t->c--;
+    buf_set_entry(t, t->r, t->c, space_entry);
+    t->vi->set_char_at(t->r, t->c, space_entry);
+
+    /* No tab ends there anymore. In the last column, it's another mark */
+    if (t->tabs_buf && t->c < t->cols - 1)
+        t->tabs_buf[t->r * t->cols + t->c] = 0;
+}
+
+/*
+ * Goes back over the tab that ends at the cursor, if any: its mark tells how
+ * many cells it takes, which are already blank. For a tab with no cells, there
+ * is just one less to count: see term_internal_write_tab(). That one can be at
+ * the end of the row above, when the cursor has come back from the row after a
+ * full one. Without the map, a tab is just a space.
+ */
+static void term_internal_erase_tab(struct vterm *t, u8 color)
+{
+    const bool row_above = !t->c && t->r > 0;
+    const u32 row = row_above ? t->r - 1u : t->r;
+    const u32 last_col = t->cols - 1u;
+    u8 *marks;
+
+    if (!t->tabs_buf) {
+        term_internal_erase_cell(t, color);
+        return;
+    }
+
+    marks = &t->tabs_buf[row * t->cols];
+
+    if ((row_above || t->c >= last_col) && marks[last_col] > 0) {
+
+        marks[last_col]--;
+
+    } else if (IN_RANGE_INC(t->c, 1, last_col)) {
+
+        u8 *const mark = &marks[t->c - 1];
+
+        t->c = (u16)(t->c - *mark);
+        *mark = 0;
+    }
 }
 
 static void term_internal_write_backspace(struct vterm *t, u8 color)
@@ -807,6 +885,7 @@ static const struct term_interface intf = {
 
     .write = vterm_write,
     .write_raw = vterm_write_raw,
+    .erase_echo = vterm_erase_echo,
     .scroll_up = vterm_scroll_up,
     .scroll_down = vterm_scroll_down,
     .pause_output = vterm_pause_output,

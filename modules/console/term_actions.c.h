@@ -382,10 +382,6 @@ term_action_del(struct vterm *const t,
 {
     switch (del_type) {
 
-        case TERM_DEL_PREV_CHAR:
-            term_internal_write_backspace(t, get_curr_cell_color(t));
-            break;
-
         case TERM_DEL_PREV_WORD:
             term_internal_delete_last_word(t, get_curr_cell_color(t));
             break;

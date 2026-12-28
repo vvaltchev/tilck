@@ -328,6 +328,11 @@ public:
         return count;
     }
 
+    /* What the line discipline does to erase the echo of some characters */
+    void erase_echo(const vector<u8> &echoed) {
+        t->tintf->erase_echo(t->tstate, echoed.data(), echoed.size());
+    }
+
     /* Inject one input byte as if typed (drives the tty line discipline). */
     void feed_key(u8 c) {
         struct key_event ke = {};
@@ -542,14 +547,13 @@ TEST_F(console_test, ctrl_so_si_switch_charset)
     ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][2]), 'q');
 }
 
-TEST_F(console_test, ctrl_verase_deletes_prev_char)
+TEST_F(console_test, ctrl_del_ignored)
 {
-    /* VERASE (0x7f by default) is mapped to del_prev_char. */
-    const char seq[] = {'a', 'b', 'c', 0x7f, '\0'};
-    console_write(seq);
+    /* DEL erases when it's typed, not when a program writes it */
+    console_write("abc\x7f");
     check_screen_vs_expected(R"(
       +--------------------+
-      |ab$                 |
+      |abc$                |
       |                    |
       |                    |
       |                    |
@@ -2386,19 +2390,15 @@ TEST_F(console_test, canon_consecutive_tabs_erase)
 TEST_F(console_test, tab_marks_cleared_when_row_scrolls_away)
 {
     /*
-     * A row that scrolls off and is reused must not keep its old tab marks: the
-     * stale mark would make a later backspace over a *real* character jump like
-     * a tab. Put a tab on the bottom row, scroll it away, type fresh text on
-     * the reused row, then erase one char -- it must be a plain
-     * one-cell backspace.
+     * A row that scrolls off and is reused must not keep its old tab marks. Put
+     * a tab on the bottom row, scroll it away, write fresh text on the reused
+     * row: then, no tab ends at the cursor.
      */
-    const char bs = (char)t->c_term.c_cc[VERASE];
-
     set_cursor_to(4, 0);
     console_write("\t");             /* tab on the bottom row, ends at col 7 */
     console_write("\r\n");           /* scroll: bottom row reused and cleared */
     console_write("abcdefgh");       /* 8 fresh chars on the reused row       */
-    console_write(&bs, 1);           /* erase the last one                    */
+    erase_echo({TERM_ECHO_TAB});
 
     check_screen_vs_expected(R"(
       +--------------------+
@@ -2406,7 +2406,7 @@ TEST_F(console_test, tab_marks_cleared_when_row_scrolls_away)
       |                    |
       |                    |
       |                    |
-      |abcdefg$            |
+      |abcdefgh$           |
       +--------------------+
    )");
 }
@@ -2416,16 +2416,14 @@ TEST_F(console_test, tab_marks_follow_content_when_scrolling)
     /*
      * The tab map is indexed by screen row, so it must shift with the content
      * on scroll. A tab typed on the bottom row moves up one row when the screen
-     * scrolls; backspacing it there must still jump back its full width.
+     * scrolls; erasing it there must still jump back its full width.
      */
-    const char bs = (char)t->c_term.c_cc[VERASE];
-
     set_cursor_to(4, 0);
     console_write("\t");              /* tab on the bottom row (cols 0..7) */
     console_write("\r\n");            /* scroll: the tab moves up to row 3 */
 
     set_cursor_to(3, 8);
-    console_write(&bs, 1);
+    erase_echo({TERM_ECHO_TAB});
     check_screen_vs_expected(R"(
       +--------------------+
       |                    |
@@ -2444,8 +2442,6 @@ TEST_F(console_test, backspace_wraps_to_previous_row)
      * across the wrap must step back onto the previous row's last column and
      * keep erasing there, rather than stalling at the left margin.
      */
-    const char bs = (char)t->c_term.c_cc[VERASE];
-
     console_write("abcdefghijklmnopqrstuvwxy");   /* 20 on row 0, 5 on row 1 */
     check_screen_vs_expected(R"(
       +--------------------+
@@ -2458,7 +2454,7 @@ TEST_F(console_test, backspace_wraps_to_previous_row)
    )");
 
     for (int i = 0; i < 6; i++)   /* erase uvwxy, then wrap and erase t */
-        console_write(&bs, 1);
+        erase_echo({1});
 
     check_screen_vs_expected(R"(
       +--------------------+
@@ -2499,11 +2495,9 @@ TEST_F(console_test, canon_erase_unwraps_without_touching_prompt)
 
 TEST_F(console_test, backspace_at_top_left_is_noop)
 {
-    /* Nothing to erase and nowhere to wrap: a backspace at the home position
-     * must do nothing rather than step off-screen. */
-    const char bs = (char)t->c_term.c_cc[VERASE];
-
-    console_write(&bs, 1);
+    /* Nothing to erase and nowhere to wrap: an erase at the home position must
+     * do nothing rather than step off-screen. */
+    erase_echo({1, TERM_ECHO_TAB, 2});
     check_screen_vs_expected(R"(
       +--------------------+
       |$                   |
@@ -2713,6 +2707,130 @@ TEST_F(console_test_editing, erase_after_a_change_of_echoctl)
     check("> a", 3, "a");
     type(erase);
     check(">", 2, "");
+}
+
+/*
+ * The key that erases is for the line discipline: what a program writes is not
+ * a key. With `stty erase ^H`, the two have the same code: one takes a character
+ * away and the other one just moves the cursor, as ash does for the left arrow.
+ */
+TEST_F(console_test_editing, the_erase_key_is_only_for_the_input)
+{
+    for (char key : {'\b', '%', '\t', '\033', '\x7f'}) {
+
+        const string what = "key " + to_string((int)key);
+
+        /* What TCSETS does */
+        t->c_term.c_cc[VERASE] = (u8)key;
+        tty_update_default_state_tables(t);
+
+        /* A program goes back by two cells, and writes over them */
+        console_write("\033[2J\033[1;1H12%\t456\b\bX");
+        EXPECT_EQ(text_at(0), "12%     4X6") << what;
+        EXPECT_EQ(cursor_col, 10) << what;
+
+        /* The user types three characters and takes them away, and no more */
+        console_write("\033[2J\033[1;1H> ");
+        type("abc" + string(1, key));
+        check("> ab", 4, "ab");
+        type(string(5, key));
+        check(">", 2, "");
+    }
+}
+
+/*
+ * The erase is the opposite of the typing: after each one, the screen is as it
+ * was before that character was typed. For the tabs as well, with cells or not,
+ * as at the end of a row, and when a program wrote the ones before.
+ */
+TEST_F(console_test_editing, erase_goes_back_step_by_step)
+{
+    const string prompts[] = {
+        "", "> ", "name:\t", "\t\t\t", "123456789\t\t\t",
+    };
+    const int last_col = TEST_TERM_COLS - 1;
+    vector<string> lines = {
+        "\t\t\t\t\t", "0123456789abcdefgh\t\t", "0123456789abcdefghi\t\t",
+        "0123456789abcdefghij\t\t", "0123456789abcdef\t\ti\t\tj\t",
+    };
+
+    for (u32 seed = 0; seed < 300; seed++) {
+
+        mt19937 rng(seed);
+        string line;
+
+        for (u32 n = rng() % 50; n > 0; n--)
+            line += "x \t\t\x01"[rng() % 5];
+
+        lines.push_back(line);
+    }
+
+    for (const string &prompt : prompts) {
+        for (const string &line : lines) {
+
+            vector<vector<int>> screens;
+
+            const auto screen = [&]() {
+                const u16 *const fb = &test_video_framebuffer[0][0];
+                vector<int> s(fb, fb + TEST_TERM_ROWS * TEST_TERM_COLS);
+                s.insert(s.end(), { cursor_row, cursor_col });
+                return s;
+            };
+
+            console_write("\033[2J\033[1;1H");
+            console_write(prompt.c_str());
+
+            for (char c : line) {
+
+                if (cursor_row == TEST_TERM_ROWS - 1)
+                    break; /* before the screen scrolls */
+
+                screens.push_back(screen());
+                type(string(1, c));
+            }
+
+            for (; !screens.empty(); screens.pop_back()) {
+
+                vector<int> &expected = screens.back();
+                const int row = expected[expected.size() - 2];
+
+                type(erase);
+
+                /*
+                 * After a full row, the cursor is still on its last column.
+                 * When it comes back from the next row, it is at the beginning
+                 * of that one: the same place, as the next character goes there.
+                 */
+                if (expected.back() == last_col && cursor_row == row + 1) {
+                    ASSERT_EQ(cursor_col, 0);
+                    expected[expected.size() - 2]++;
+                    expected.back() = 0;
+                }
+
+                ASSERT_EQ(screen(), expected)
+                    << "prompt: '" << prompt << "', line: '" << line
+                    << "', characters left: " << screens.size() - 1;
+            }
+        }
+    }
+}
+
+/* termios(3), ECHOE: without it, ERASE is echoed as any other character */
+TEST_F(console_test_editing, erase_without_echoe)
+{
+    set_lflags(ECHOE, false);
+    type("a\x01" + erase);
+    check("a^A^?", 5, "a");
+
+    /* There is nothing to erase the second time */
+    type(erase + erase);
+    check("a^A^?^?", 7, "");
+
+    /* Nothing is shown without ECHO, and the line changes the same */
+    set_lflags(ECHOE, true);
+    set_lflags(ECHO, false);
+    type("bc" + erase);
+    check("a^A^?^?", 7, "b");
 }
 
 /*
@@ -3264,8 +3382,6 @@ public:
     /* A tab must be erased as a whole in the row where it is now, not before */
     void check_tab_moves(char op, int from, int to) {
 
-        const char bs = (char)t->c_term.c_cc[VERASE];
-
         console_write("\033[r\033[2J");
         set_cursor_to(from, 0);
         console_write("\t");
@@ -3273,11 +3389,11 @@ public:
         write_csi("1", op);
 
         set_cursor_to(from, 8);
-        console_write(&bs, 1);
-        ASSERT_EQ(cursor_col, 7);
+        erase_echo({TERM_ECHO_TAB});
+        ASSERT_EQ(cursor_col, 8);
 
         set_cursor_to(to, 8);
-        console_write(&bs, 1);
+        erase_echo({TERM_ECHO_TAB});
         ASSERT_EQ(cursor_col, 0);
     }
 };
@@ -3463,7 +3579,6 @@ TEST_F(console_test_counts, a_scroll_region_ends_on_the_screen)
 
 TEST_F(console_test_counts, a_tab_after_a_full_row_does_nothing)
 {
-    const char bs = (char)t->c_term.c_cc[VERASE];
     const string full(TEST_TERM_COLS, 'x');
 
     /* The next character goes on the next row, as without the tab */
@@ -3472,16 +3587,20 @@ TEST_F(console_test_counts, a_tab_after_a_full_row_does_nothing)
         check_screen({full, "ab", "", "", ""}, "text after the tab")
     );
 
-    /* An erase takes just the last character away */
+    /* Its erase does nothing as well: then, there is the last character */
     draw_rows();
     set_cursor_to(4, 0);
     console_write((full + "\t").c_str());
-    console_write(&bs, 1);
+    erase_echo({TERM_ECHO_TAB});
+    ASSERT_NO_FATAL_FAILURE(
+        check_screen({"r0", "r1", "r2", "r3", full}, "after the first erase")
+    );
+    erase_echo({1});
     ASSERT_EQ(cursor_row, 4);
     ASSERT_EQ(cursor_col, TEST_TERM_COLS - 1);
     console_write("y");
     check_screen({"r0", "r1", "r2", "r3", full.substr(1) + "y"},
-                 "text after an erase");
+                 "text after the second one");
 }
 
 /*
@@ -3568,14 +3687,13 @@ TEST_F(console_test_full_row, the_cursor_has_the_color_of_the_last_cell)
 TEST_F(console_test_full_row, an_erased_cell_keeps_the_color_of_the_row)
 {
     for (int row = 0; row < TEST_TERM_ROWS; row++) {
-        for (int key : {VERASE, VWERASE}) {
+        for (int n : {1, 2, TEST_TERM_COLS}) {
 
-            const char c = (char)t->c_term.c_cc[key];
-            const int first = key == VERASE ? TEST_TERM_COLS - 1 : 0;
+            const int first = TEST_TERM_COLS - n;
             vector<string> expected = rows;
 
             draw_full_row(row);
-            console_write(&c, 1);
+            erase_echo(vector<u8>(n, 1));
             expected[row] = full_row.substr(0, first);
 
             for (int col = first; col < TEST_TERM_COLS; col++) {
@@ -3921,13 +4039,13 @@ TEST_F(console_test, the_clear_programs)
  */
 TEST_F(console_test_counts, a_reset_terminal_is_like_a_new_one)
 {
-    const char erase = (char)t->c_term.c_cc[VERASE];
     const string rows_to_scroll = "a\r\nb\r\nc\r\nd\r\ne\r\nf\r\n";
 
     const struct {
         const char *what;
         string change;
         string use;
+        bool erase_tab = false;     /* after `use`, if a tab ends there */
     } cases[] = {
         { "text",            "\033[3;5Habc",           "X"                   },
         { "pending wrap",    string(20, 'x'),          "X"                   },
@@ -3940,19 +4058,21 @@ TEST_F(console_test_counts, a_reset_terminal_is_like_a_new_one)
         { "saved cursor",    "\033[3;5H\033[s",        "\033[uX"             },
         { "hidden cursor",   "\033[?25l",              "X"                   },
         { "scroll region",   "\033[2;4r",              rows_to_scroll        },
-        { "tab",             "\t",                     "\033[1;9H" +
-                                                       string(1, erase)      },
+        { "tab",             "\t",                     "\033[1;9H", true     },
         { "alternate screen", "main\033[?1049h",       "X\033[?1049lY"       },
         { "alternate region", "\033[?1049h\033[2;4r",  "\033[?1049h" +
                                                        rows_to_scroll        },
-        { "alternate tab",   "\033[?1049h\t",          "\033[?1049h\033[1;9H" +
-                                                       string(1, erase)      },
+        { "alternate tab",   "\033[?1049h\t",          "\033[?1049h\033[1;9H",
+                                                       true                  },
         { "parser",          "\033[31",                "X"                   },
     };
 
-    const auto draw = [&](const string &s) {
+    const auto draw = [&](const string &s, bool erase_tab) {
 
         console_write(s.c_str(), s.size());
+
+        if (erase_tab)
+            erase_echo({TERM_ECHO_TAB});
 
         const u16 *const fb = &test_video_framebuffer[0][0];
         vector<int> state(fb, fb + TEST_TERM_ROWS * TEST_TERM_COLS);
@@ -3968,18 +4088,20 @@ TEST_F(console_test_counts, a_reset_terminal_is_like_a_new_one)
         /* A new terminal */
         TearDown();
         SetUp();
-        const vector<int> expected = draw(c.use);
+        const vector<int> expected = draw(c.use, c.erase_tab);
 
         /* All in one write, and then in different ones */
         TearDown();
         SetUp();
-        EXPECT_EQ(draw(c.change + "\033c" + c.use), expected) << c.what;
+        EXPECT_EQ(draw(c.change + "\033c" + c.use, c.erase_tab), expected)
+            << c.what;
 
         TearDown();
         SetUp();
-        draw(c.change);
-        draw("\033c");
-        EXPECT_EQ(draw(c.use), expected) << c.what << ", in three writes";
+        draw(c.change, false);
+        draw("\033c", false);
+        EXPECT_EQ(draw(c.use, c.erase_tab), expected)
+            << c.what << ", in three writes";
     }
 }
 

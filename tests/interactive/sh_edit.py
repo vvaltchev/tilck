@@ -111,3 +111,16 @@ for start in [r"{ctrl-l}", r"for i in `seq 40`; do echo; done{ret}"]:
     wait_for_screen("\n".join(output),
                     lambda t, out=output: "\n".join(out) in
                                           "\n".join(screen_rows(t)))
+
+# With '\b' as the erase key too, the editor still moves the cursor with it, and
+# does not take away the characters that it goes over
+send_string_to_vm(r"{ctrl-l}stty erase ^H{ret}")
+wait_for_shell_prompt()
+send_string_to_vm(r"echo one two{left}{left}{left}1")
+wait_for_screen("echo one 1 wo, with the cursor on the t",
+                lambda t: screen_last_line(t).endswith("echo one 1 wo"))
+send_string_to_vm(r"{ret}")
+wait_for_text("\n|one 1two ")
+wait_for_shell_prompt()
+send_string_to_vm(r"stty erase ^?{ret}")
+wait_for_shell_prompt()

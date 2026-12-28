@@ -136,6 +136,29 @@ TEST_F(serial_tty_test, echo_of_start_and_stop)
     EXPECT_EQ(echo_of(string("\x11\x13\0", 3)), "^Q^S^@");
 }
 
+/*
+ * termios(3), ECHOE: "the ERASE character erases the preceding input
+ * character".
+ * What that is on a line: go back, write a space over it, and go back again.
+ */
+TEST_F(serial_tty_test, erase_of_the_echo)
+{
+    const string erase = "\x7f";
+    const string cell = "\b \b";
+
+    EXPECT_EQ(echo_of("ab\x01" "c"), "ab^Ac");
+    EXPECT_EQ(echo_of(erase), cell);
+    EXPECT_EQ(echo_of(erase), cell + cell);
+    EXPECT_EQ(echo_of(erase + erase), cell + cell);
+
+    /* The line is empty */
+    EXPECT_EQ(echo_of(erase), "");
+    EXPECT_EQ(t->input_ringbuf.elems, 0u);
+
+    /* What a program writes goes out as it is */
+    EXPECT_EQ(sent_by_write("ab" + erase), "ab" + erase);
+}
+
 /* The parts of a UTF-8 character, for example, are not control characters */
 TEST_F(serial_tty_test, echo_of_the_bytes_over_127)
 {

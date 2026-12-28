@@ -62,6 +62,14 @@ typedef enum term_fret (*term_filter)(u8 *c,                 /* in/out */
                                       struct term_action *a, /*  out   */
                                       void *ctx);            /*   in   */
 
+/*
+ * What the ECHO of a typed character has drawn, for erase_echo(): a number of
+ * cells, from 0 to TERM_ECHO_MAX_CELLS, or a tab. Only the terminal knows how
+ * many cells that one takes, as it depends on where the cursor was.
+ */
+#define TERM_ECHO_MAX_CELLS               2  /* for a control character: ^X */
+#define TERM_ECHO_TAB                  0xff
+
 struct term_interface {
 
     enum term_type (*get_type)(void);
@@ -88,6 +96,17 @@ struct term_interface {
      * kernel is in panic.
      */
     void (*write_raw)(term *t, const char *buf, size_t len, u8 color);
+
+    /*
+     * Erases the echo of the last `count` characters that the user has typed,
+     * and moves the cursor back to where the first of them began. `echoed` says
+     * what the echo of each one drew, see above, the last one first.
+     *
+     * It's for the line editing of the tty, which knows what it has echoed, and
+     * for nobody else: the text of a program is not described like that. As a
+     * write, it waits for its turn, and it's drawn in units.
+     */
+    void (*erase_echo)(term *t, const u8 *echoed, size_t count);
 
     void (*scroll_up)(term *t, u32 lines);
     void (*scroll_down)(term *t, u32 lines);

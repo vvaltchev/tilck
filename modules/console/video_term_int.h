@@ -51,7 +51,6 @@ enum term_action_type {
 
 enum term_del_type {
 
-    TERM_DEL_PREV_CHAR,
     TERM_DEL_PREV_WORD,
     TERM_DEL_ERASE_IN_DISPLAY,
     TERM_DEL_ERASE_IN_LINE,
@@ -115,15 +114,6 @@ term_make_action_direct_write(struct term_action *a,
         .len = UNSAFE_MIN((u32)len, MAX_TERM_WRITE_LEN),
         .col = color,
         .ptr = (void *)buf,
-    };
-}
-
-static ALWAYS_INLINE void
-term_make_action_del_prev_char(struct term_action *a)
-{
-    *a = (struct term_action) {
-        .type1 = a_del_generic,
-        .arg = TERM_DEL_PREV_CHAR,
     };
 }
 
@@ -307,6 +297,8 @@ static void ts_buf_clear_row(struct vterm *t, u16 row, u8 color);
 static void ts_clear_row(struct vterm *t, u16 row, u8 color);
 static void term_int_scroll_up(struct vterm *t, u32 lines);
 static void term_internal_write_char2(struct vterm *t, char c, u8 color);
+static void term_internal_erase_cell(struct vterm *t, u8 color);
+static void term_internal_erase_tab(struct vterm *t, u8 color);
 static void term_internal_write_backspace(struct vterm *t, u8 color);
 static inline void term_redraw(struct vterm *t);
 static void term_redraw2(struct vterm *t, u16 s, u16 e);

@@ -76,13 +76,6 @@ tty_def_state_shift_in(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 }
 
 static enum term_fret
-tty_def_state_verase(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
-{
-    term_make_action_del_prev_char(a);
-    return TERM_FILTER_WRITE_BLANK;
-}
-
-static enum term_fret
 tty_def_state_vwerase(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
     term_make_action_del_prev_word(a);
@@ -149,7 +142,6 @@ void tty_update_default_state_tables(struct tty *t)
     cd->def_state_funcs[0x7f]   = tty_def_state_ignore;
     cd->def_state_funcs[0x9b]   = tty_def_state_csi;
 
-    cd->def_state_funcs[c_term->c_cc[VERASE]]  = tty_def_state_verase;
     cd->def_state_funcs[c_term->c_cc[VWERASE]] = tty_def_state_vwerase;
     cd->def_state_funcs[c_term->c_cc[VKILL]]   = tty_def_state_vkill;
 }

@@ -18,6 +18,9 @@
 
 STATIC_ASSERT(STERM_UNIT_MAX <= TERM_UNIT_MAX_LEN);
 
+/* The bytes to send for the erase of a character's echo, at most */
+#define STERM_ERASE_MAX            (3 * TERM_ECHO_MAX_CELLS)
+
 struct sterm {
 
     bool initialized;
@@ -75,6 +78,40 @@ sterm_write(term *_t, struct io_cursor *c, u8 color)
                                &sterm_draw,
                                c,
                                color);
+}
+
+/*
+ * There is nothing like an erase on a serial line: go back, write a space over
+ * the character, and go back again. A tab counts as one cell.
+ */
+static void
+sterm_draw_erased_echo(term *_t, const u8 *echoed, size_t count, bool last)
+{
+    struct sterm *const t = _t;
+
+    for (size_t i = 0; i < count; i++) {
+
+        const u32 cells = echoed[i] == TERM_ECHO_TAB ? 1 : echoed[i];
+
+        for (u32 j = 0; j < cells; j++) {
+            serial_write(t->serial_port_fwd, '\b');
+            serial_write(t->serial_port_fwd, ' ');
+            serial_write(t->serial_port_fwd, '\b');
+        }
+    }
+}
+
+static void
+sterm_erase_echo(term *_t, const u8 *echoed, size_t count)
+{
+    struct sterm *const t = _t;
+
+    term_erase_echo_in_units(t,
+                             &t->write_lock,
+                             STERM_UNIT_MAX / STERM_ERASE_MAX,
+                             &sterm_draw_erased_echo,
+                             echoed,
+                             count);
 }
 
 /*
@@ -141,6 +178,7 @@ static const struct term_interface intf = {
 
     .write = sterm_write,
     .write_raw = sterm_write_raw,
+    .erase_echo = sterm_erase_echo,
     .scroll_up = (void*)sterm_ignored,
     .scroll_down = (void*)sterm_ignored,
     .pause_output = (void*)sterm_ignored,

@@ -64,10 +64,5 @@ send_string_to_vm(r"{ctrl-l}printf '\033[" + ";" * 50 + r"mok\n'{ret}")
 wait_for_screen("ok", lambda t: "ok" in screen_rows(t))
 wait_for_shell_prompt()
 
-# A row full of text, and then a tab, an erase and one more character
-send_string_to_vm(r"{ctrl-l}printf '%080d\t\177y\n' 0{ret}")
-wait_for_screen("79 zeros and a y",
-                lambda t: "0" * 79 + "y" in screen_rows(t))
-wait_for_shell_prompt()
 send_string_to_vm(r"{ctrl-l}")
 wait_for_shell_prompt()

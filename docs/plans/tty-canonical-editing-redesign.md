@@ -1,5 +1,53 @@
 # TTY canonical line-editing redesign — plan & post-mortem
 
+## The design now (2026-12-27)
+
+What follows this section is the history: how the line editing got to work, and
+what went wrong before that. The part of it that is not true anymore is the way
+in which an erase reached the screen: the tty wrote the erase character itself
+on the terminal, as if it was text, and the console's parser took that byte for
+an erase. So a program that wrote the same byte erased text too, `stty erase`
+changed what the bytes of the programs did, and a serial terminal, which has no
+parser, erased nothing.
+
+**The line discipline owns the line** (`kernel/tty/tty_input.c`).
+
+- The line that is being typed is what comes after the last end of a line in the
+  input ring. Nothing before that can be edited.
+- ERASE takes its last character back. It is an editing command, handled with the
+  other special characters: it never goes in the ring.
+- Beside each byte of the ring there is how it was echoed: not at all, as it is,
+  or as `^X`. It is decided once, when the byte goes in the ring. So an erase
+  takes away what the echo has drawn, also when the flags have changed since
+  then, and nothing for what was never echoed: the reply to a query, or what was
+  typed with ECHO off.
+
+**An erase reaches a terminal as an operation of its interface**: `erase_echo()`
+in `struct term_interface`. For each character, the last one first, the discipline
+says what its echo has drawn: a number of cells, or a tab. No byte that anybody
+writes means that.
+
+**Each terminal knows its own geometry**, and the discipline knows no column.
+
+- The video terminal goes back one cell at a time, and from the first column to
+  the end of the row above. For a tab, it has the map of the tabs: the last cell
+  of a tab holds its width. A tab on the last column has no cells. The map has
+  the number of those tabs, at the last cell of the row, where no tab can end:
+  their erase moves nothing. The cells that become empty take the color of the
+  one at the cursor, where nothing has been typed: the row looks as before.
+- The serial terminal sends backspace, space, backspace for each cell. A line that
+  is longer than a row of the terminal on the other side is erased there only up
+  to the beginning of its last row: a backspace does not go to the row above.
+
+**The flags** (termios(3)). With ECHO and ECHOE, the erase is shown as above. With
+ECHO alone, the echo is the one of the erase character itself, `^?`, when there
+was something to erase. Without ECHO, nothing is shown. The line changes in the
+same way in all of the three cases. ECHOPRT is not supported.
+
+---
+
+## The history
+
 Status: **RESOLVED (2026-06-05)** — implemented on `exp-work`, verified live and
 across configs. See the RESOLUTION section directly below; the rest of the
 document is kept as the post-mortem and reference.

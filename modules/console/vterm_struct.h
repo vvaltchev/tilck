@@ -54,7 +54,8 @@ struct vterm {
      * Per-cell tab map: 0 means "no tab ends here", a non-zero value N means a
      * tab ends at this cell and spans N cells, so backspace can jump the cursor
      * straight back to where the tab began. One byte per cell (not bool: it
-     * must hold the width, not just a flag).
+     * must hold the width, not just a flag). No tab can end at the last cell of
+     * a row: there, it's the number of tabs on the last column, with no cells.
      */
     u8 *tabs_buf;
     u8 *main_tabs_buf;

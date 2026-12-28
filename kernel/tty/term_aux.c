@@ -86,3 +86,46 @@ term_write_in_units(term *t,
     kmutex_unlock(write_lock);
     return tot;
 }
+
+/*
+ * The erase of the echo of `count` characters, in units of `unit_max` of them,
+ * at most. It follows the rules of a write: see above.
+ */
+void
+term_erase_echo_in_units(term *t,
+                         struct kmutex *write_lock,
+                         size_t unit_max,
+                         term_erase_func erase,
+                         const u8 *echoed,
+                         size_t count)
+{
+    size_t n;
+
+    if (in_panic() || !is_preemption_enabled()) {
+
+        term_unit_begin();
+        {
+            erase(t, echoed, count, true);
+        }
+        term_unit_end();
+        return;
+    }
+
+    kmutex_lock(write_lock);
+    {
+        for (size_t i = 0; i < count; i += n) {
+
+            n = MIN(count - i, unit_max);
+
+            term_unit_begin();
+            {
+                erase(t, echoed + i, n, i + n == count);
+            }
+            term_unit_end();
+
+            if (need_reschedule())
+                schedule();
+        }
+    }
+    kmutex_unlock(write_lock);
+}
