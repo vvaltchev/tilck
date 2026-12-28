@@ -1075,14 +1075,21 @@ tty_state_osc2(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     return tty_state_string(c, color, a, ctx);
 }
 
-/* ESC ] P nrrggbb: the color number n gets another value. We don't do that */
+/*
+ * ESC ] P nrrggbb: the color number n gets another value. We don't do that.
+ * They are seven hex digits: at any other byte, the sequence is over.
+ */
 static enum term_fret
 tty_state_osc2_palette(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
     struct twfilter_ctx *const ctx = ctx_arg;
+    int rc;
 
-    if (*c < ' ')
-        return tty_state_string(c, color, a, ctx);
+    if ((rc = tty_pre_filter(ctx, c)) >= 0)
+        return (enum term_fret)rc;
+
+    if (!isxdigit(*c))
+        return tty_filter_other_byte(c, color, a, ctx);
 
     if (!--ctx->palette_bytes_left)
         tty_reset_filter_ctx(ctx->t);

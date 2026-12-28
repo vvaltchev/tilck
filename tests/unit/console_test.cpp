@@ -1805,6 +1805,40 @@ TEST_F(console_test_ignored_seq, palette)
     });
 }
 
+/* The first byte that is not one of its seven hex digits is text again */
+TEST_F(console_test_ignored_seq, palette_without_all_of_its_digits)
+{
+    const struct {
+        string text;
+        string row;
+    } cases[] = {
+        { "\033]Phello world",     "hello world" },
+        { "\033]P1ff00zz",         "zz"          },
+        { "\033]P1ff000G",         "G"           },
+        { "\033]P1ff0000zz",       "zz"          },
+        { "\033]P1ff00001",        "1"           },
+        { "\033]P@",               "@"           },
+        { "\033]P1`a",             "`a"          },
+        { "\033]P1ff:0000",        ":0000"       },
+        { "\033]P x",              " x"          },
+        { "\033]P1\xc3\xa9",       "??"          },
+    };
+
+    for (const auto &c : cases) {
+
+        write_in_two_ways(c.text, [&]() {
+
+            string s;
+
+            for (u16 entry : test_video_framebuffer[0])
+                s += (char)vgaentry_get_char(entry);
+
+            EXPECT_EQ(s.substr(0, s.find_last_not_of(' ') + 1), c.row)
+                << "text: '" << c.text << "'";
+        });
+    }
+}
+
 /*
  * A control character in the middle of a sequence does what it does anywhere,
  * and the sequence goes on. CAN and SUB cancel it: what comes next is text. The
@@ -1829,6 +1863,9 @@ TEST_F(console_test_ignored_seq, control_chars_in_a_sequence)
         { "ab\033[31\a\x01\x7f\x1fmX", { "abX",       ""   }, red   },
         { "ab\033[?\r25hX",            { "Xb",        ""   }, plain },
         { "ab\033(\rBX",               { "Xb",        ""   }, plain },
+        { "ab\033]P1ff\r0000X",       { "Xb",        ""   }, plain },
+        { "ab\033]P1\nff0000X",       { "ab",        "X"  }, plain },
+        { "ab\033]P1ff\a\x7f" "0000X", { "abX",       ""   }, plain },
         { "ab\033#\n8X",               { "ab",        "X"  }, plain },
         { "ab\033[31\030mX",           { "abmX",      ""   }, plain },
         { "ab\033[31\032mX",           { "abmX",      ""   }, plain },
