@@ -7,6 +7,7 @@
 # when one comes. The processes of these tests are the package manager and
 # Ruby; they end by themselves, and nothing here is Linux's.
 #
+require 'socket'
 require_relative 'test_helper'
 require_relative '../stops'
 
@@ -137,10 +138,11 @@ end
 # with 1, whatever the run was doing.
 class TestAStopEndsTheRun < Minitest::Test
 
-  MAIN  = File.join(__dir__, "..", "main.rb")
-  STOPS = File.join(__dir__, "..", "stops.rb")
-  AT    = File.join(__dir__, "stops", "at.rb")
-  LINE  = "\n*** Interrupted ***\n"
+  MAIN    = File.join(__dir__, "..", "main.rb")
+  STOPS   = File.join(__dir__, "..", "stops.rb")
+  PROGRAM = File.join(__dir__, "..", "program.rb")
+  AT      = File.join(__dir__, "stops", "at.rb")
+  LINE    = "\n*** Interrupted ***\n"
 
   def setup
     @dir = Dir.mktmpdir("stops-")
@@ -168,12 +170,15 @@ class TestAStopEndsTheRun < Minitest::Test
   end
 
   # The package manager itself, on a toolchain of its own with nothing in it,
-  # stopped at `at`.
-  def package_manager(at, *argv)
+  # stopped at `at`. If it is not, it gets to no network and to no program: it
+  # ends there with NOT_STOPPED (stops/at.rb).
+  def package_manager(at, *argv, **env)
     return begun(RbConfig.ruby, "-r", AT, MAIN, "-q", *argv,
                  STOP_AT: at, ARCH: "i386", TCROOT_PARENT: @dir,
-                 TCROOT: File.join(@dir, TC.basename))
+                 TCROOT: File.join(@dir, TC.basename), **env)
   end
+
+  NOT_STOPPED = 99
 
   # All of them at once: each is a third of a second of loading.
   def test_wherever_it_comes_it_is_one_line_and_1
@@ -190,8 +195,61 @@ class TestAStopEndsTheRun < Minitest::Test
 
     for at, process in all do
       rc, out, err = ended(process)
+      refute_equal NOT_STOPPED, rc, err
       assert_equal [1, LINE], [rc, err], "#{at}\n#{out}"
       refute_match(/ERROR|Could not/, out, at)
+    end
+  end
+
+  # A stop at a method that nobody has: the package manager goes on to the
+  # first thing that it needs for a lua, which is a compiler from the network,
+  # and is ended before it asks. Whoever asks is seen, since all that is asked
+  # for goes to a proxy, which is a server of ours that hangs up.
+  def test_without_its_stop_it_asks_the_network_for_nothing
+    asked = 0
+    server = TCPServer.new("127.0.0.1", 0)
+    hangs_up = Thread.new {
+      loop { client = server.accept; asked += 1; client.close }
+    }
+    proxy = "http://127.0.0.1:#{server.addr[1]}"
+    env = { http_proxy: proxy, https_proxy: proxy, no_proxy: "" }
+
+    # An address that is nobody's (RFC 5737), and no name to look up.
+    ended(begun(RbConfig.ruby, "-r", "net/http", "-e",
+                "Net::HTTP.start('192.0.2.1', 443, use_ssl: true)", **env))
+    assert_equal 1, asked, "who asks is not seen"
+
+    rc, out, err = ended(package_manager("call nobody_has_this_name",
+                                         "-s", "lua", **env))
+    assert_equal 1, asked, "something was asked for\n#{out}"
+    assert_equal NOT_STOPPED, rc, "#{out}\n#{err}"
+    assert_equal "STOP_AT \"call nobody_has_this_name\" was never reached: " \
+                 "the run came to the network, by Net::HTTP#start, and is " \
+                 "ended there\n", err
+  ensure
+    hangs_up&.kill
+    server&.close
+  end
+
+  # Nor does it start a program, ours or the installer of a system package;
+  # and no more so after a stop that somebody made nothing of.
+  def test_without_its_stop_it_starts_no_program
+    made = File.join(@dir, "made")
+    touch = ["touch", made].inspect
+    swallowed = "Signal.trap('INT') { }; def here = 1; here; "
+    for text, says in {
+      "Program.run(#{touch})" =>
+        "never reached: the run came to a program, by Process.spawn",
+      "system(*#{touch})" =>
+        "never reached: the run came to a program, by Kernel#system",
+      "#{swallowed}Program.run(#{touch})" =>
+        "reached, and nobody stopped: the run came to a program, by Process",
+    } do
+      rc, _, err = ended(begun(RbConfig.ruby, "-r", AT, "-r", PROGRAM, "-e",
+                               text, STOP_AT: "call here"))
+      assert_equal NOT_STOPPED, rc, err
+      assert_includes err, "STOP_AT \"call here\" was #{says}"
+      refute File.exist?(made), text
     end
   end
 
