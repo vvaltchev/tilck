@@ -493,18 +493,11 @@ term_action_ins_blank_lines(struct vterm *const t, u32 n)
     if (!t->buffer || !n)
         return;
 
-    if (t->r >= eR)
+    if (!ts_is_cursor_in_scroll_region(t))
         return; /* we're outside the scrolling region: do nothing */
 
     t->c = 0;
-    n = MIN(n, (u32)(eR - t->r));
-
-    for (u32 row = eR - n; row > t->r; row--)
-        buf_copy_row(t, row - 1 + n, row - 1);
-
-    for (u16 row = t->r; row < t->r + n; row++)
-        ts_buf_clear_row(t, row, DEFAULT_COLOR16);
-
+    ts_buf_shift_rows_down(t, t->r, eR, n);
     term_redraw_scroll_region(t);
 }
 
