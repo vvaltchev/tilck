@@ -63,6 +63,18 @@ Decisions that every area below is designed under.
   watched by the others and rebootable on its own.
 - Details: `multi-kernel.md` (a draft of ideas; years away).
 
+### Threads in user programs
+
+- Today: a process has one thread. The kernel has its own threads.
+- Direction: threads for user programs, with pthreads on top, soon (the
+  owner, 2026-12-27). The threads of a process share its address space and
+  its table of descriptors, and so every open file behind it: what is
+  designed now for a process's descriptors, mappings and signals has to
+  hold when two of its threads use them at the same time, on one CPU, with
+  preemption.
+- Details: no plan file yet. The shared open-file object (P2 of
+  `storage-stack-review.html`) is the first design made with it in mind.
+
 ### Storage and filesystems
 
 - Today: ramfs, a read-only FAT32 over the RAM disk, devfs, sysfs; no block
