@@ -64,27 +64,41 @@ def split_long_words(test_name):
 
     return ' '.join(words)
 
+# The options of QEMU that do not depend on what it boots
+def get_common_args(vm):
+
+    args = []
+
+    if vm.arch in ['i386', 'x86_64']:
+        # With this device, the kernel can turn off the VM
+        args += ['-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04']
+
+    if is_kvm_installed():
+        args += ['-enable-kvm', '-cpu', 'host']
+
+    return args
+
+# The ones to make QEMU load the kernel itself and give it `cmdline`. Where the
+# serial port goes is up to the caller.
+def get_direct_boot_args(vm, cmdline):
+
+    return [
+        vm.qemu_bin,
+        '-m', str(VM_MEMORY_SIZE_IN_MB),
+        *vm.common_opts,
+        *vm.machine_opts,
+        '-kernel', vm.kernel_file,
+        '-initrd', vm.fatpart_file,
+        '-append', cmdline,
+        *get_common_args(vm),
+    ]
+
 class BootMode:
 
     def __init__(self, vm, test_type, test_name):
-
         self.vm = vm
         self.test_type = test_type
         self.test_name = test_name
-
-    # The options of QEMU that do not depend on what it boots
-    def get_common_args(self):
-
-        args = []
-
-        if self.vm.arch in ['i386', 'x86_64']:
-            # With this device, the kernel can turn off the VM
-            args += ['-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04']
-
-        if is_kvm_installed():
-            args += ['-enable-kvm', '-cpu', 'host']
-
-        return args
 
 class DirectBoot(BootMode):
 
@@ -109,21 +123,13 @@ class DirectBoot(BootMode):
 
     def get_qemu_args(self):
 
-        args = [
-            self.vm.qemu_bin,
-            '-m', str(VM_MEMORY_SIZE_IN_MB),
-            '-nographic',
-            *self.vm.common_opts,
-            *self.vm.machine_opts,
-            '-kernel', self.vm.kernel_file,
-            '-initrd', self.vm.fatpart_file,
-            '-append', self.get_kernel_cmdline(),
-        ]
+        args = get_direct_boot_args(self.vm, self.get_kernel_cmdline())
+        args += ['-nographic']
 
         if self.vm.arch == 'riscv64':
             args += ['-monitor', 'none'] # as in arch_opts
 
-        return args + self.get_common_args()
+        return args
 
     # The kernel has the command already: there is nothing to do
     def on_shell_prompt(self, process):
@@ -157,7 +163,7 @@ class LoaderBoot(BootMode):
             '-drive', f'id=img1,format=raw,if=none,file={self.vm.image_file}',
             *self.vm.common_opts,
             *self.vm.arch_opts,
-            *self.get_common_args(),
+            *get_common_args(self.vm),
         ]
 
     def on_shell_prompt(self, process):

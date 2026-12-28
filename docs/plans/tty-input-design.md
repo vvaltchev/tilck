@@ -547,3 +547,8 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   ports read from there forever, and the console had no input until the next
   boot. With more VMs than CPUs, 2 to 4 boots of 100 ended like that. Now the
   handler asks the UART if it has an interrupt pending.
+- 2026-12-28, step 0. The serial runner is there: `tests/runners/run_serial_test`
+  and the tests in `tests/serial`, a new type of tests for `run_all_tests`, so CI
+  runs them on i386 and riscv64 with nothing to change. Problems 8 and 9 are two
+  tests in `tests/serial/failing`, `long_line` and `full_input`: with step 1 they
+  move one level up.

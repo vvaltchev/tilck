@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# pylint: disable=unused-wildcard-import, wildcard-import
+# pylint: disable=missing-function-docstring, wrong-import-position
+# pylint: disable=invalid-name, missing-class-docstring
+# pylint: disable=global-statement
+#
+# The runner of the serial tests. Each of them types on the console of a VM that
+# has it on the serial port, as a user on the other side of the line does, and
+# compares the bytes that come back with the ones that have to. See the README
+# in tests/serial.
+
+import os
+import re
+import sys
+import time
+import select
+import argparse
+import subprocess
+
+# Constants coming from CMake (this file gets pre-processed by CMake)
+RUNNERS_DIR = '@CMAKE_SOURCE_DIR@/tests/runners'
+SERIAL_TESTS = '@CMAKE_SOURCE_DIR@/tests/serial'
+SERIAL_FAILING = '@CMAKE_SOURCE_DIR@/tests/serial/failing'
+KERNEL_DIRECT_BOOT_FILE = '@KERNEL_DIRECT_BOOT_FILE@'
+FATPART_FILE = '@CMAKE_BINARY_DIR@/fatpart'
+KERNEL_FORCE_TC_ISYSTEM = '@KERNEL_FORCE_TC_ISYSTEM@'
+ARCH = '@ARCH@'
+QEMU_BIN = 'qemu-system-@ARCH@'
+QEMU_COMMON_OPTS = '@QEMU_COMMON_OPTS@'
+QEMU_MACHINE_OPTS = '@QEMU_MACHINE_OPTS@'
+
+CMAKE_CONFIG = {
+    "MOD_serial": ("@MOD_serial@", True),
+    "USERAPPS_busybox": ("@USERAPPS_busybox@", True),
+}
+
+sys.path.append(RUNNERS_DIR)
+from lib.utils import *
+from lib.detect_kvm import *
+from lib.boot_modes import VmConfig, get_direct_boot_args
+
+# No messages from the "sched alive" thread, one per second, which some builds
+# have: here, the bytes of the kernel come on the same line as all the others.
+KERNEL_CMDLINE = '-sercon -noacpi -pr -sat 0'
+
+# How long a test waits for the bytes that have to come, in seconds. The longest
+# wait is the first one, for the shell's prompt after the boot. That takes less
+# than a second also without KVM: on a machine ten times slower, there is time.
+STEP_TIMEOUT = 15
+
+# The shell's prompt in the root directory, as the PS1 of the kernel's default
+# environment writes it: the user and the host have a color.
+SHELL_PROMPT = b'\033[01;32mroot@tilck\033[00m:/# '
+
+class SerialTestFailure(Exception):
+
+    def __init__(self, reason, msg):
+        super().__init__(msg)
+        self.reason = reason
+
+# Global state variables
+g_process = None
+g_deadline = None                # when the time of the whole test ends
+g_output = b''                   # all that the VM has sent
+g_unread = b''                   # the last part of it: no step took it yet
+
+# Wait for more bytes from the VM, until `deadline`. `what` is what the test is
+# waiting for: it's just for the message of a failure.
+def receive_more(deadline, what):
+
+    global g_output, g_unread
+
+    left = min(deadline, g_deadline) - time.monotonic()
+    ready, _, _ = select.select([g_process.stdout], [], [], max(left, 0))
+
+    if not ready:
+        raise SerialTestFailure(
+            Fail.timeout,
+            f"Timeout.\nWaiting for: {what}\nGot:         {g_unread}"
+        )
+
+    data = os.read(g_process.stdout.fileno(), 65536)
+
+    if not data:
+        raise SerialTestFailure(
+            Fail.qemu_died_unexpectedly,
+            f"The VM is off.\nWaiting for: {what}\nGot:         {g_unread}"
+        )
+
+    g_output += data
+    g_unread += data
+
+# Get the rest of what the VM is sending, for a second at most. The first bytes
+# that a test did not expect can be the beginning of a kernel panic.
+def receive_the_rest():
+
+    deadline = time.monotonic() + 1
+
+    try:
+        while True:
+            receive_more(deadline, "nothing")
+    except SerialTestFailure:
+        pass
+
+# NOTE: utility function used by the serial tests
+#
+# What does: types some bytes.
+#
+def send(data):
+
+    msg_print(f"Type:   {data}")
+
+    try:
+        g_process.stdin.write(data)
+    except BrokenPipeError:
+        pass # the VM is off: the next wait finds that out
+
+# NOTE: utility function used by the serial tests
+#
+# What does: checks that the next bytes to come back are exactly these ones. The
+# bytes after them, if any, are for the next step.
+#
+def expect(expected):
+
+    global g_unread
+
+    msg_print(f"Expect: {expected}")
+    deadline = time.monotonic() + STEP_TIMEOUT
+
+    while len(g_unread) < len(expected) and expected.startswith(g_unread):
+        receive_more(deadline, expected)
+
+    if not g_unread.startswith(expected):
+        raise SerialTestFailure(
+            Fail.some_tests_failed,
+            f"Other bytes came.\nExpected: {expected}\nGot:      {g_unread}"
+        )
+
+    g_unread = g_unread[len(expected):]
+
+# NOTE: utility function used by the serial tests
+#
+# What does: waits for some bytes that match a regular expression, and skips
+# what comes before them. Returns the match.
+#
+def wait_for(regex):
+
+    global g_unread
+
+    msg_print(f"Wait:   {regex}")
+    deadline = time.monotonic() + STEP_TIMEOUT
+    m = re.search(regex, g_unread)
+
+    while not m:
+        receive_more(deadline, regex)
+        m = re.search(regex, g_unread)
+
+    g_unread = g_unread[m.end():]
+    return m
+
+# NOTE: utility function used by the serial tests
+#
+# What does: types some bytes, and checks that exactly these ones come back.
+#
+def type_and_expect(data, expected):
+    send(data)
+    expect(expected)
+
+# NOTE: utility function used by the serial tests
+#
+# What does: waits until the shell is at its prompt. The shell sets the terminal
+# before writing it, so from here on what is typed is for its line editor.
+#
+def wait_for_shell_prompt():
+    wait_for(re.escape(SHELL_PROMPT))
+
+# NOTE: utility function used by the serial tests
+#
+# What does: runs a program from the shell, that has to be at its prompt. When
+# this returns, the program is in the foreground, and the terminal is in the
+# canonical mode: what is typed from here on is for the program, and has its
+# echo, even if the program has not begun to read yet.
+#
+# Reason: the process that becomes the program writes "ready", after the shell
+# has given the terminal to it. In the echo of the command line, that word is
+# not at the end of a line. Up to the exec, that process is still a shell, and
+# ignores SIGQUIT as all of them.
+#
+def start_program(cmd):
+    send(f"sh -c 'echo ready; exec {cmd}'\r".encode())
+    wait_for(rb'\nready\r\n')
+
+# NOTE: utility function used by the serial tests
+#
+# What does: runs a command from the shell, that has to be at its prompt, until
+# the next prompt, and checks that what the command writes is this and no more.
+#
+def run_in_shell(cmd, output):
+    start_program(cmd)
+    expect(output + SHELL_PROMPT)
+
+###############################################################################
+
+def get_test_file(name):
+
+    for path in [SERIAL_TESTS, SERIAL_FAILING]:
+
+        file = os.path.join(path, name + ".py")
+
+        if os.path.isfile(file):
+            return file
+
+    return None
+
+# One test per line. NOTE: run_all_tests reads this list
+def dump_list_of_tests():
+
+    for f in sorted(os.listdir(SERIAL_TESTS)):
+        if f.endswith(".py"):
+            raw_print(os.path.splitext(f)[0])
+
+def start_vm():
+
+    global g_process
+
+    vm = VmConfig(
+        arch=ARCH,
+        qemu_bin=QEMU_BIN,
+        common_opts=QEMU_COMMON_OPTS.split(),
+        machine_opts=QEMU_MACHINE_OPTS.split(),
+        arch_opts=None,
+        image_file=None,
+        kernel_file=KERNEL_DIRECT_BOOT_FILE,
+        fatpart_file=FATPART_FILE
+    )
+
+    # Not with -nographic, as there Ctrl+A is a key for QEMU itself
+    args = get_direct_boot_args(vm, KERNEL_CMDLINE) + [
+        '-display', 'none',
+        '-monitor', 'none',
+        '-serial', 'stdio',
+    ]
+
+    g_process = subprocess.Popen(args,
+                                 stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE,
+                                 bufsize=0)
+
+def stop_vm():
+    g_process.kill()
+    g_process.wait()
+
+def run_test(file):
+
+    with open(file, 'r') as fh:
+        code = compile(fh.read(), file, 'exec')
+
+    wait_for_shell_prompt()
+    exec(code, globals(), {})
+
+def parse_args():
+
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "-l", "--list",
+        action="store_true",
+        help="list all the tests"
+    )
+
+    parser.add_argument(
+        "test_type",
+        nargs="?",
+        choices=["serial"],
+        help="type of the test"
+    )
+
+    parser.add_argument(
+        "test_name",
+        nargs="?",
+        help="name of the test to run"
+    )
+
+    parser.add_argument(
+        "timeout",
+        nargs="?",
+        type=int,
+        default=60,
+        help="max test run time before timeout (seconds)"
+    )
+
+    parser.add_argument(
+        "qemu_kvm_version",
+        nargs="?",
+        help=argparse.SUPPRESS
+    )
+
+    try:
+        args = parser.parse_args()
+    except SystemExit:
+        sys.exit(Fail.invalid_args.value)
+
+    if not args.list and not args.test_name:
+        parser.print_usage()
+        sys.exit(Fail.invalid_args.value)
+
+    return args
+
+def main():
+
+    global g_deadline
+
+    set_runner_name("serial test runner")
+    args = parse_args()
+    check_cmake_config(CMAKE_CONFIG)
+
+    if args.list:
+        dump_list_of_tests()
+        sys.exit(0)
+
+    file = get_test_file(args.test_name)
+
+    if not file:
+        msg_print(f"ERROR: no such test '{args.test_name}'")
+        sys.exit(Fail.invalid_args.value)
+
+    if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
+        unrunnable_build_graceful_exit()
+
+    if ARCH in ['i386', 'x86_64']:
+
+        if args.qemu_kvm_version:
+            set_qemu_kvm_version(args.qemu_kvm_version)
+
+        detect_kvm(QEMU_BIN)
+
+    g_deadline = time.monotonic() + args.timeout
+    start_vm()
+
+    try:
+
+        run_test(file)
+
+    except SerialTestFailure as e:
+
+        msg_print(f"FAILED. {e}")
+        receive_the_rest()
+        msg_print("All that the VM has sent:")
+        direct_print(g_output + b'\n')
+
+        if g_output.find(b'KERNEL PANIC') != -1:
+            set_once_fail_reason(Fail.panic)
+
+        set_once_fail_reason(e.reason)
+
+    except KeyboardInterrupt:
+
+        msg_print("KeyboardInterrupt")
+        set_once_fail_reason(Fail.user_interruption)
+
+    finally:
+        stop_vm()
+
+    sys.exit(get_fail_reason().value)
+
+###############################
+if __name__ == '__main__':
+    main()

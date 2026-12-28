@@ -2,7 +2,7 @@
 Testing Tilck
 ------------------------
 
-The project has four types of tests:
+The project has five types of tests:
 
    * [Unit tests](#unit-tests): the arch-independent part of the kernel (most of
      it) is built as a static library for the *host* architecture and linked
@@ -16,6 +16,9 @@ The project has four types of tests:
    * [Kernel self-tests](#kernel-self-tests): a special type of tests built as
      part of the kernel itself, runnable through a special Tilck syscall. They
      are located in the `tests/self` directory.
+
+   * [Serial tests](#serial-tests): they type on the serial console of a VM and
+     check each byte that comes back. They are in the `tests/serial` directory.
 
    * [Interactive tests](#interactive-tests): a special type of tests that
      simulate real user input via a virtual PS/2 keyboard (through QEMU's
@@ -130,8 +133,9 @@ infrastructure instead, runs `devshell -l`.
 Another way of running Tilck's system tests is using `run_all_tests`: a python
 script designed to run multiple types of tests. It runs all the types of tests
 supported in the Tilck project: the host-side `unit` tests, the in-kernel
-`selftest`s, the syscall-based `shellcmd`s, and the `interactive` tests. Back to
-the topic, running just the classic system tests is simple as:
+`selftest`s, the syscall-based `shellcmd`s, the `serial` tests and the
+`interactive` ones. Back to the topic, running just the classic system tests is
+simple as:
 
     <BUILD_DIR>/st/run_all_tests -T shellcmd
 
@@ -167,8 +171,8 @@ runner writes the command on the serial port when the shell shows its prompt.
 The tests are the same in both cases, but only the second one tests the
 bootloader too: after a change to a bootloader or to the layout of the kernel's
 image, run them in both ways. The option has no effect on the unit tests, which
-have no VM, and on the interactive tests, which need the framebuffer and always
-use the bootloader.
+have no VM, on the serial tests, which always start the kernel directly, and on
+the interactive tests, which need the framebuffer and always use the bootloader.
 
     <BUILD_DIR>/st/run_all_tests -c --boot loader
 
@@ -244,6 +248,27 @@ same *target* architecture as the kernel itself (using `ARCH_GTESTS=1`, see
 *host* machine a performance test with results very close to what we get can
 on get Tilck: that makes a lot easier to measure and improve the implementation
 of any piece of kernel code.
+
+Serial tests
+-------------------
+
+The system tests write on the serial port, but nobody types there. That's what
+these tests do: each of them boots a VM, waits for the prompt of the shell,
+types on the serial console and compares the bytes that come back with the
+expected ones. So, they check what a user on the other side of the line sees
+while typing: the echo, the bytes that erase a character, a tab or a whole line,
+the keys that send a signal. They don't need a special build configuration, and
+run on every architecture where Tilck has a console.
+
+    <BUILD_DIR>/st/run_all_tests -T serial
+
+To see each step of a test, run just that one with its own runner:
+
+    <BUILD_DIR>/st/run_serial_test serial edit
+
+With the `-c` option of `run_all_tests` too, each of these tests has a VM of its
+own. The file `tests/serial/README` tells how to write one.
+
 
 Interactive tests
 -------------------

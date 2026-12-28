@@ -1,0 +1,40 @@
+SERIAL TESTS
+---------------------------------------------
+
+Each test in this directory boots a VM with the console on the serial port,
+types there, and checks the bytes that come back: the echo of what is typed,
+the bytes that erase it, and what the programs write. It's what a user on the
+other side of the line sends and gets. For a terminal with a screen, there are
+the interactive tests.
+
+They run on any build with the serial port and BusyBox, on every architecture
+where Tilck has a console: on i386 and riscv64.
+
+    <BUILD_DIR>/st/run_all_tests -T serial              all of them
+    <BUILD_DIR>/st/run_all_tests -T serial -f <regex>   just some
+    <BUILD_DIR>/st/run_serial_test serial <name>        one, with each step
+
+Those are python3 source files, but not independent ones: `run_serial_test`
+compiles and executes them in its own global context, as `run_interactive_test`
+does with its tests. What they can use is there, under the comment "utility
+function used by the serial tests".
+
+When a test begins, the shell is at its prompt, and its working directory is /.
+Each test has a VM of its own, so it can end anywhere. The reason for that: a
+terminal that has stopped taking what is typed, because of a defect, stays like
+that until the next boot.
+
+How to write one:
+
+  - Never sleep. Wait for the bytes that say that something has happened: that
+    a program has the terminal, for example, see start_program().
+
+  - Check all the bytes, with expect(), where they come from the terminal. What
+    comes too much, or too late, makes the next step fail. Skip some with
+    wait_for() only where they are not the matter of the test, as for what the
+    shell's line editor draws.
+
+A test in `failing/`, when that directory exists, shows a defect that is known
+and not fixed yet. The runner does not list those tests, and runs one of them
+only when it's asked for by its name. When the defect is fixed, the test moves
+in this directory.
