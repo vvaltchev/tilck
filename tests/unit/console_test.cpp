@@ -1530,16 +1530,18 @@ TEST_F(console_test, sm_unknown_csi_final_byte_silently_dropped)
    )");
 }
 
-TEST_F(console_test, sm_csi_alt_byte_9b)
+TEST_F(console_test, sm_byte_9b_is_not_csi)
 {
-    /* 0x9B is the alternate single-byte CSI introducer. */
-    const char seq[] = {'\x9b', '3', ';', '5', 'H', 'X', '\0'};
-    console_write(seq);
+    /*
+     * 0x9b is CSI among the 8-bit controls of ECMA-48, but here it's the second
+     * byte of many UTF-8 characters, as U+00DB: the text after it is just text.
+     */
+    console_write("\xc3\x9b" "123 hello");
     check_screen_vs_expected(R"(
       +--------------------+
+      |??123 hello$        |
       |                    |
       |                    |
-      |    X$              |
       |                    |
       |                    |
       +--------------------+

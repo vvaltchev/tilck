@@ -76,16 +76,6 @@ tty_def_state_shift_in(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 }
 
 static enum term_fret
-tty_def_state_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
-{
-    struct twfilter_ctx *const ctx = ctx_arg;
-
-    tty_reset_filter_ctx(ctx->t);
-    tty_set_state(ctx, &tty_state_esc2_csi);
-    return TERM_FILTER_WRITE_BLANK;
-}
-
-static enum term_fret
 tty_def_state_backspace(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
     term_make_action_move_cursor_rel(a, 0, -1);
@@ -125,7 +115,6 @@ void tty_update_default_state_tables(struct tty *t)
     cd->def_state_funcs['\016'] = tty_def_state_shift_out;
     cd->def_state_funcs['\017'] = tty_def_state_shift_in;
     cd->def_state_funcs[0x7f]   = tty_def_state_ignore;
-    cd->def_state_funcs[0x9b]   = tty_def_state_csi;
 }
 
 static enum term_fret
