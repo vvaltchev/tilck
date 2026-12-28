@@ -76,20 +76,6 @@ tty_def_state_shift_in(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 }
 
 static enum term_fret
-tty_def_state_vwerase(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
-{
-    term_make_action_del_prev_word(a);
-    return TERM_FILTER_WRITE_BLANK;
-}
-
-static enum term_fret
-tty_def_state_vkill(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
-{
-    /* TODO: add support for VKILL */
-    return TERM_FILTER_WRITE_BLANK;
-}
-
-static enum term_fret
 tty_def_state_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
     struct twfilter_ctx *const ctx = ctx_arg;
@@ -121,7 +107,6 @@ tty_def_state_raw_lf(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 
 void tty_update_default_state_tables(struct tty *t)
 {
-    const struct termios *const c_term = &t->c_term;
     struct console_data *cd = t->console_data;
 
     if (!cd)
@@ -141,9 +126,6 @@ void tty_update_default_state_tables(struct tty *t)
     cd->def_state_funcs['\017'] = tty_def_state_shift_in;
     cd->def_state_funcs[0x7f]   = tty_def_state_ignore;
     cd->def_state_funcs[0x9b]   = tty_def_state_csi;
-
-    cd->def_state_funcs[c_term->c_cc[VWERASE]] = tty_def_state_vwerase;
-    cd->def_state_funcs[c_term->c_cc[VKILL]]   = tty_def_state_vkill;
 }
 
 static enum term_fret

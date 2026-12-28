@@ -562,38 +562,6 @@ TEST_F(console_test, ctrl_del_ignored)
    )");
 }
 
-TEST_F(console_test, ctrl_vwerase_deletes_prev_word)
-{
-    /* VWERASE (0x17 by default) = Ctrl+W: deletes the last word. */
-    const char seq[] = {'a', 'b', ' ', 'c', 'd', 0x17, '\0'};
-    console_write(seq);
-    check_screen_vs_expected(R"(
-      +--------------------+
-      |ab $                |
-      |                    |
-      |                    |
-      |                    |
-      |                    |
-      +--------------------+
-   )");
-}
-
-TEST_F(console_test, ctrl_vkill_is_noop)
-{
-    /* VKILL (0x15) handler is intentionally a no-op; 'X' still renders. */
-    const char seq[] = {'a', 'b', 'c', 0x15, 'X', '\0'};
-    console_write(seq);
-    check_screen_vs_expected(R"(
-      +--------------------+
-      |abcX$               |
-      |                    |
-      |                    |
-      |                    |
-      |                    |
-      +--------------------+
-   )");
-}
-
 /* =============================================================== */
 /* Cluster 2: cursor-movement CSI sequences                        */
 /* =============================================================== */
@@ -2582,28 +2550,6 @@ TEST_F(console_test, termios_reset_restores_the_control_chars)
    )");
 }
 
-TEST_F(console_test, term_word_erase_uses_backspace)
-{
-    /*
-     * VWERASE (word erase) walks term_internal_write_backspace back over any
-     * trailing spaces and then the last word; exercise both loops on the term
-     * side.
-     */
-    const char ww = (char)t->c_term.c_cc[VWERASE];
-
-    console_write("hello world  ");
-    console_write(&ww, 1);
-    check_screen_vs_expected(R"(
-      +--------------------+
-      |hello $             |
-      |                    |
-      |                    |
-      |                    |
-      |                    |
-      +--------------------+
-   )");
-}
-
 /* =============================================================== */
 /* The editing of a line in canonical mode, on the video terminal  */
 /* =============================================================== */
@@ -2831,6 +2777,146 @@ TEST_F(console_test_editing, erase_without_echoe)
     set_lflags(ECHO, false);
     type("bc" + erase);
     check("a^A^?^?", 7, "b");
+}
+
+/*
+ * termios(3), WERASE and ECHOE: "WERASE erases the preceding word". That's the
+ * blanks before the cursor, and then what is there up to the previous blank.
+ */
+TEST_F(console_test_editing, werase_erases_the_last_word)
+{
+    const struct {
+        const char *line;
+        const char *after;      /* after one WERASE */
+        const char *shown;
+        int col;
+    } cases[] = {
+        { "one two",          "one ",       "> one",    6  },
+        { "one two  ",        "one ",       "> one",    6  },
+        { "one",              "",           ">",        2  },
+        { "  one",            "  ",         ">",        4  },
+        { "   ",              "",           ">",        2  },
+        { "",                 "",           ">",        2  },
+        { "one\ttwo",         "one\t",      "> one",    8  },
+        { "one two \t ",      "one ",       "> one",    6  },
+        { "\tone\t\t",        "\t",         ">",        8  },
+        { "a,b c-d\x01.e",    "a,b ",       "> a,b",    6  },
+        { "\x01 \x01\x1b",    "\x01 ",      "> ^A",     5  },
+        { "one\xc3\xa9" "a",  "",           ">",        2  },
+    };
+
+    for (const auto &c : cases) {
+
+        console_write("\033[2J\033[1;1H> ");
+        type(c.line + werase);
+        check(c.shown, c.col, c.after);
+
+        /* Many of them don't go beyond the beginning of the line */
+        type(werase + werase + werase + werase + werase);
+        check(">", 2, "");
+    }
+}
+
+/* termios(3), KILL: "This erases the input since ... beginning-of-line" */
+TEST_F(console_test_editing, kill_erases_the_line)
+{
+    for (const char *line : {"one two", "\tone\x01\t\ttwo", " ", ""}) {
+        console_write("\033[2J\033[1;1Ha b> ");
+        type(line + kill);
+        check("a b>", 5, "");
+        type(kill);
+        check("a b>", 5, "");
+    }
+
+    /* Not the lines before it, that have their end */
+    console_write("\033[2J\033[1;1H> ");
+    type("one\ntwo" + kill + "three");
+    EXPECT_EQ(input(), "one\nthree");
+    EXPECT_EQ(text_at(0), "> one");
+    EXPECT_EQ(text_at(1), "three");
+    type(werase + werase + kill);
+    EXPECT_EQ(input(), "one\n");
+    EXPECT_EQ(t->end_line_delim_count, 1);
+}
+
+/* A line, or a word, that takes most of the screen */
+TEST_F(console_test_editing, erase_of_a_long_line)
+{
+    const string word(90, 'x');
+    const string many_words = string(30, 'x') + "\t" + string(30, 'y') + " z";
+
+    for (const auto &key : {werase, kill}) {
+        console_write("\033[2J\033[1;1H> ");
+        type(word);
+        type(key);
+        check(">", 2, "");
+
+        for (int row = 1; row < TEST_TERM_ROWS; row++)
+            EXPECT_EQ(text_at(row), "");
+    }
+
+    type(many_words + kill);
+    check(">", 2, "");
+}
+
+/*
+ * termios(3): what each flag does to the echo of the two. The line changes in
+ * the same way in all of the cases.
+ */
+TEST_F(console_test_editing, echo_of_werase_and_kill)
+{
+    const struct {
+        const char *what;
+        tcflag_t off;
+        string werase_row;
+        string kill_row;
+        int kill_cursor_row;
+    } cases[] = {
+        { "all on",          0,             "one",         "",          0 },
+        { "no ECHO",         ECHO,          "",            "",          0 },
+        { "no ECHOE",        ECHOE,         "one two^W",   "one two^U", 1 },
+        { "no ECHOKE",       ECHOKE,        "one",         "one two^U", 1 },
+        { "no ECHOK",        ECHOK,         "one",         "one two^U", 0 },
+        { "no ECHOK/ECHOKE", ECHOK|ECHOKE,  "one",         "one two^U", 0 },
+    };
+
+    for (const auto &c : cases) {
+
+        set_lflags(ECHO | ECHOE | ECHOK | ECHOKE, true);
+        set_lflags(c.off, false);
+
+        console_write("\033[2J\033[1;1H");
+        type("one two" + werase);
+        EXPECT_EQ(input(), "one ") << c.what;
+        EXPECT_EQ(text_at(0), c.werase_row) << c.what;
+        tty_inbuf_reset(t);
+
+        console_write("\033[2J\033[1;1H");
+        type("one two" + kill);
+        EXPECT_EQ(input(), "") << c.what;
+        EXPECT_EQ(text_at(0), c.kill_row) << c.what;
+        EXPECT_EQ(cursor_row, c.kill_cursor_row) << c.what;
+
+        /* There is nothing left to erase: they do nothing */
+        type(kill + werase + erase);
+        EXPECT_EQ(text_at(0), c.kill_row) << c.what;
+        EXPECT_EQ(cursor_row, c.kill_cursor_row) << c.what;
+    }
+}
+
+/* WERASE needs IEXTEN too. In raw mode, the three are ordinary characters */
+TEST_F(console_test_editing, when_the_erase_keys_are_ordinary)
+{
+    set_lflags(IEXTEN, false);
+    type("one two" + werase);
+    check("one two^W", 9, "one two" + werase);
+    type(erase + kill);
+    check("", 0, "");
+
+    set_lflags(IEXTEN, true);
+    set_lflags(ICANON, false);
+    type("a" + erase + werase + kill);
+    check("a^?^W^U", 7, "a" + erase + werase + kill);
 }
 
 /*

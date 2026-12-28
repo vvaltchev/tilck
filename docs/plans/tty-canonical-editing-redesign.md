@@ -14,8 +14,10 @@ parser, erased nothing.
 
 - The line that is being typed is what comes after the last end of a line in the
   input ring. Nothing before that can be edited.
-- ERASE takes its last character back. It is an editing command, handled with the
-  other special characters: it never goes in the ring.
+- ERASE takes its last character back. WERASE takes back the last word: the blanks
+  at the end, spaces and tabs, and then what is there up to the previous blank.
+  KILL takes back the whole line. They are editing commands, handled with the
+  other special characters: they never go in the ring, so no program reads them.
 - Beside each byte of the ring there is how it was echoed: not at all, as it is,
   or as `^X`. It is decided once, when the byte goes in the ring. So an erase
   takes away what the echo has drawn, also when the flags have changed since
@@ -25,7 +27,8 @@ parser, erased nothing.
 **An erase reaches a terminal as an operation of its interface**: `erase_echo()`
 in `struct term_interface`. For each character, the last one first, the discipline
 says what its echo has drawn: a number of cells, or a tab. No byte that anybody
-writes means that.
+writes means that. One call carries up to 64 characters, so KILL does not take a
+call for each one.
 
 **Each terminal knows its own geometry**, and the discipline knows no column.
 
@@ -39,10 +42,21 @@ writes means that.
   is longer than a row of the terminal on the other side is erased there only up
   to the beginning of its last row: a backspace does not go to the row above.
 
-**The flags** (termios(3)). With ECHO and ECHOE, the erase is shown as above. With
-ECHO alone, the echo is the one of the erase character itself, `^?`, when there
-was something to erase. Without ECHO, nothing is shown. The line changes in the
-same way in all of the three cases. ECHOPRT is not supported.
+**The flags** (termios(3)). The line changes in the same way in all of the cases:
+the flags tell what is shown, when there was something to erase.
+
+| Character        | Flags                          | What is shown             |
+|------------------|--------------------------------|---------------------------|
+| any of the three | no ECHO                        | nothing                   |
+| ERASE, WERASE    | ECHO, ECHOE                    | the erase, as above       |
+| ERASE, WERASE    | ECHO                           | the character: `^?`, `^W` |
+| KILL             | ECHO, ECHOE, ECHOK, ECHOKE     | the erase, as above       |
+| KILL             | ECHO, ECHOK, not all the other | `^U` and a new line       |
+| KILL             | ECHO, not ECHOK                | `^U`                      |
+
+ERASE and KILL are recognized with ICANON, and WERASE with ICANON and IEXTEN.
+Otherwise, they are characters as any other. ECHOPRT is not supported: it's
+accepted, and it does nothing.
 
 ---
 

@@ -159,6 +159,27 @@ TEST_F(serial_tty_test, erase_of_the_echo)
     EXPECT_EQ(sent_by_write("ab" + erase), "ab" + erase);
 }
 
+TEST_F(serial_tty_test, erase_of_a_word_and_of_the_line)
+{
+    const string werase = "\x17";
+    const string kill = "\x15";
+    const string cell = "\b \b";
+    string expected;
+
+    echo_of("one two ");
+    EXPECT_EQ(echo_of(werase), cell + cell + cell + cell);
+    EXPECT_EQ(echo_of(kill), cell + cell + cell + cell);
+    EXPECT_EQ(echo_of(werase + kill), "");
+    EXPECT_EQ(t->input_ringbuf.elems, 0u);
+
+    echo_of(string(200, 'x'));
+
+    for (int i = 0; i < 200; i++)
+        expected += cell;
+
+    EXPECT_EQ(echo_of(kill), expected);
+}
+
 /* The parts of a UTF-8 character, for example, are not control characters */
 TEST_F(serial_tty_test, echo_of_the_bytes_over_127)
 {

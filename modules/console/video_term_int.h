@@ -51,7 +51,6 @@ enum term_action_type {
 
 enum term_del_type {
 
-    TERM_DEL_PREV_WORD,
     TERM_DEL_ERASE_IN_DISPLAY,
     TERM_DEL_ERASE_IN_LINE,
 };
@@ -114,15 +113,6 @@ term_make_action_direct_write(struct term_action *a,
         .len = UNSAFE_MIN((u32)len, MAX_TERM_WRITE_LEN),
         .col = color,
         .ptr = (void *)buf,
-    };
-}
-
-static ALWAYS_INLINE void
-term_make_action_del_prev_word(struct term_action *a)
-{
-    *a = (struct term_action) {
-        .type1 = a_del_generic,
-        .arg = TERM_DEL_PREV_WORD,
     };
 }
 
@@ -299,11 +289,9 @@ static void term_int_scroll_up(struct vterm *t, u32 lines);
 static void term_internal_write_char2(struct vterm *t, char c, u8 color);
 static void term_internal_erase_cell(struct vterm *t, u8 color);
 static void term_internal_erase_tab(struct vterm *t, u8 color);
-static void term_internal_write_backspace(struct vterm *t, u8 color);
 static inline void term_redraw(struct vterm *t);
 static void term_redraw2(struct vterm *t, u16 s, u16 e);
 static inline void term_redraw_scroll_region(struct vterm *t);
-static void term_internal_delete_last_word(struct vterm *t, u8 color);
 static int term_allocate_alt_buffers(struct vterm *t);
 static void buf_copy_row(struct vterm *t, u32 dest, u32 src);
 static void ts_buf_shift_rows_up(struct vterm *t, u16 begin, u16 end, u32 n);
@@ -389,5 +377,4 @@ static const struct video_interface no_output_vi =
 #define get_buf_row(t, r) (&(t)->buffer[calc_buf_row((t), (r)) * (t)->cols])
 #define buf_set_entry(t, r, c, e) (get_buf_row((t), (r))[(c)] = (e))
 #define buf_get_entry(t, r, c) (get_buf_row((t), (r))[(c)])
-#define buf_get_char_at(t, r, c) (vgaentry_get_char(buf_get_entry((t),(r),(c))))
 

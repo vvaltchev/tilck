@@ -40,7 +40,8 @@ def wait_for_rows(what, expected, more=False):
 back = r"{backspace}"
 x79 = "x" * 79
 
-# Some keys, and the line as it has to be after them
+# Some keys, and the line as it has to be after them. It's None where there is a
+# tab in it, as its width depends on the prompt too.
 lines = [
 
     # Characters, and then more erases than them: never what is before the line
@@ -64,6 +65,15 @@ lines = [
         (back + "d",             "abcd"),
     ],
 
+    # The last word, and the whole line
+    [
+        (r"one two  {ctrl-w}",   "one"),
+        (r"3{tab}{ctrl-a}4",     None),
+        (r"{ctrl-w}{ctrl-w}5",   "one 5"),
+        (r"{tab}{ctrl-a}",       None),
+        (r"{ctrl-u}{ctrl-u}",    ""),
+        (r"{ctrl-w}ok",          "ok"),
+    ],
 ]
 
 # A full row: a tab has no cells there, and its erase takes nothing away. After
@@ -75,6 +85,7 @@ long_line = [
     (back + "z",                 x79 + "z"),
     ("0123456789",               x79 + "z0123456789"),
     (back * 12 + "z",            x79[1:] + "z"),
+    (r"{ctrl-u}ok",              "ok"),
 ]
 
 # A command, the prompt that it writes, the text around the line in its output
@@ -93,8 +104,12 @@ for cmd, prompt, begin, end in [cat, read]:
         wait_for_rows(f"the start of `{cmd}`", rows + rows_of(prompt, True))
 
         for keys, line in steps:
+
             send_string_to_vm(keys)
-            wait_for_rows(f"after {keys}", rows + rows_of(prompt + line, True))
+
+            if line is not None:
+                wait_for_rows(f"after {keys}",
+                              rows + rows_of(prompt + line, True))
 
         rows += rows_of(prompt + line) + rows_of(begin + line + end)
         send_string_to_vm(r"{ret}")

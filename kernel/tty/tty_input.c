@@ -23,7 +23,7 @@
 
 static void tty_inbuf_write_elem(struct tty *t, u8 c, bool block);
 static void tty_keypress_echo(struct tty *t, u8 c);
-static void tty_erase_last_char(struct tty *t);
+static void tty_edit_line(struct tty *t, int ctrl_type);
 
 /*
  * Is the typed byte `c` the special character `ctrl_type`: VINTR, VERASE, ...?
@@ -73,16 +73,6 @@ static enum tty_echo_type tty_get_echo_type(struct tty *t, u8 c)
         if (tty_is_special_char(t, c, VEOF)) {
             /* In canonical mode, EOF is never echoed */
             return tty_echo_none;
-        }
-
-        if (c_term->c_lflag & ECHOK) {
-            if (tty_is_special_char(t, c, VKILL))
-                return tty_echo_as_is;
-        }
-
-        if (c_term->c_lflag & ECHOE) {
-            if (tty_is_special_char(t, c, VWERASE))
-                return tty_echo_as_is;
         }
     }
 
@@ -267,51 +257,99 @@ tty_inbuf_try_write(struct tty *t, u8 c, enum tty_echo_type echo, bool block)
 }
 
 /*
- * Takes back the last character of the line that is being typed, and says what
- * its echo has drawn. Returns false if there are none: a line begins after the
- * character that ends the one before it, and what has its end can't be edited.
+ * Takes back the last characters of the line that is being typed, `max` of them
+ * at most, and sets `drawn` to what the echo of each one has drawn. Returns how
+ * many they are, for ERASE, WERASE or KILL: 0 when there are no more.
+ *
+ * That line begins after the character that ends the one before it, if any, as
+ * what has its end can't be edited. WERASE takes back the blanks at the end and
+ * then a word, up to the blank before it: `in_word` keeps its state.
  */
-static bool tty_take_back_char(struct tty *t, u8 *drawn)
+static u32
+tty_take_back(struct tty *t, int ctrl_type, bool *in_word, u8 *drawn, u32 max)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
-    const u32 elems = (u32)ringbuf_get_elems(rb);
     enum tty_echo_type echo;
-    u8 c;
+    u32 n = 0;
 
     ASSERT(!is_preemption_enabled());
 
-    if (!elems || tty_is_line_delim_char(t, ringbuf_peek_elem1(rb, elems - 1)))
-        return false;
+    while (n < max && !ringbuf_is_empty(rb)) {
 
-    DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &c, &echo));
-    *drawn = tty_get_drawn_echo(c, echo);
-    return true;
+        u8 c = ringbuf_peek_elem1(rb, (u32)ringbuf_get_elems(rb) - 1);
+        const bool blank = c == ' ' || c == '\t';
+
+        if (tty_is_line_delim_char(t, c))
+            break;
+
+        if (ctrl_type == VWERASE && *in_word && blank)
+            break;
+
+        DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &c, &echo));
+        drawn[n++] = tty_get_drawn_echo(c, echo);
+        *in_word = *in_word || !blank;
+    }
+
+    return n;
 }
 
 /*
- * What ERASE does. With ECHO and ECHOE, the echo of the character goes away as
- * well. With ECHO alone, there is just the echo of ERASE itself: a terminal on
- * paper cannot do more than that.
+ * What ERASE, WERASE and KILL do. The line changes in any case, while what the
+ * user sees depends on the flags. From termios' man page:
+ *
+ *    ECHOE
+ *        If ICANON is also set, the ERASE character erases the preceding input
+ *        character, and WERASE erases the preceding word.
+ *
+ *    ECHOK
+ *        If ICANON is also set, the KILL character erases the current line.
+ *
+ *    ECHOKE
+ *        If ICANON is also set, KILL is echoed by erasing each character on the
+ *        line, as specified by ECHOE and ECHOPRT.
+ *
+ * Without the flags for that, the echo is the one of the character itself, as a
+ * terminal on paper cannot do more. After KILL there is a new line, with ECHOK.
  */
-static void tty_erase_last_char(struct tty *t)
+static void tty_edit_line(struct tty *t, int ctrl_type)
 {
-    const tcflag_t flags = ECHO | ECHOE;
-    bool found;
-    u8 drawn;
+    const tcflag_t lflag = t->c_term.c_lflag;
+    tcflag_t flags = ECHO | ECHOE;
+    bool in_word = false;
+    bool found = false;
+    bool erase_echo;
+    u8 drawn[64];
+    u32 n;
 
-    disable_preemption();
-    {
-        found = tty_take_back_char(t, &drawn);
-    }
-    enable_preemption();
+    if (ctrl_type == VKILL)
+        flags |= ECHOK | ECHOKE;
 
-    if (!found)
+    erase_echo = t->kd_gfx_mode == KD_TEXT && (lflag & flags) == flags;
+
+    do {
+
+        const u32 max = ctrl_type == VERASE ? 1 : sizeof(drawn);
+
+        disable_preemption();
+        {
+            n = tty_take_back(t, ctrl_type, &in_word, drawn, max);
+        }
+        enable_preemption();
+
+        if (n && erase_echo)
+            t->tintf->erase_echo(t->tstate, drawn, n);
+
+        found = found || n;
+
+    } while (n == sizeof(drawn));
+
+    if (!found || erase_echo || !(lflag & ECHO))
         return;
 
-    if (t->kd_gfx_mode == KD_TEXT && (t->c_term.c_lflag & flags) == flags)
-        t->tintf->erase_echo(t->tstate, &drawn, 1);
-    else
-        tty_keypress_echo(t, t->c_term.c_cc[VERASE]);
+    tty_keypress_echo(t, t->c_term.c_cc[ctrl_type]);
+
+    if (ctrl_type == VKILL && (lflag & ECHOK))
+        tty_keypress_echo(t, '\n');
 }
 
 static void

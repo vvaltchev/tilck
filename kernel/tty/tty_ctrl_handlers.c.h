@@ -63,20 +63,38 @@ static bool tty_ctrl_quit(struct tty *t)
     return tty_ctrl_send_signal(t, VQUIT, SIGQUIT);
 }
 
-static bool tty_ctrl_erase(struct tty *t)
-{
-    if (!(t->c_term.c_lflag & ICANON))
-        return false;
-
-    tty_erase_last_char(t);
-    return true;
-}
-
 /* Do the flags enable the characters that are not in POSIX: see IEXTEN */
 static bool tty_has_extended_chars(struct tty *t)
 {
     const tcflag_t flags = ICANON | IEXTEN;
     return (t->c_term.c_lflag & flags) == flags;
+}
+
+static bool tty_ctrl_erase(struct tty *t)
+{
+    if (!(t->c_term.c_lflag & ICANON))
+        return false;
+
+    tty_edit_line(t, VERASE);
+    return true;
+}
+
+static bool tty_ctrl_werase(struct tty *t)
+{
+    if (!tty_has_extended_chars(t))
+        return false;
+
+    tty_edit_line(t, VWERASE);
+    return true;
+}
+
+static bool tty_ctrl_kill(struct tty *t)
+{
+    if (!(t->c_term.c_lflag & ICANON))
+        return false;
+
+    tty_edit_line(t, VKILL);
+    return true;
 }
 
 /*
@@ -122,6 +140,8 @@ static const struct {
     { VSTART,   tty_ctrl_start   },
     { VSTOP,    tty_ctrl_stop    },
     { VERASE,   tty_ctrl_erase   },
+    { VWERASE,  tty_ctrl_werase  },
+    { VKILL,    tty_ctrl_kill    },
     { VREPRINT, tty_ctrl_ignored },
     { VLNEXT,   tty_ctrl_ignored },
     { VDISCARD, tty_ctrl_discard },
