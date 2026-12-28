@@ -278,7 +278,10 @@ module TestHelper
   # The laws (tests/laws.rb) are checked around every run made inside
   # a fake toolchain -- there is no world to read outside one. A test
   # that must switch them off says why: `laws: false, because: "..."`.
-  def run_cli(*argv, laws: :auto, because: nil)
+  #
+  # Nobody is at the terminal, whoever runs the suite and from where; or
+  # somebody who says `answer` (Request#answer) to the question of -u.
+  def run_cli(*argv, laws: :auto, because: nil, answer: nil)
 
     argv = argv.flatten.map(&:to_s)
     checking = laws == true || (laws == :auto && TC != REAL_TC)
@@ -296,7 +299,7 @@ module TestHelper
     # A copy: parse_options consumes argv in place, and the laws need
     # the line as it was typed.
     begin
-      rc = Main.main(argv.dup)
+      rc = with_answer(answer) { Main.main(argv.dup) }
     rescue SystemExit => e
       rc = e.status
     ensure
@@ -306,13 +309,23 @@ module TestHelper
 
     if checking
       after = Bridge.snapshot
-      broken = Laws.check(argv, before, after)
+      broken = Laws.check(argv, before, after, answer: answer)
       assert broken.empty?,
              "the command line broke a law:\n" +
              broken.map(&:to_s).join("\n\n")
     end
 
     return [rc, out]
+  end
+
+  # The block with a user at the terminal who types that, or with none.
+  def with_answer(answer)
+    was = Term.method(:interactive?)
+    Term.define_singleton_method(:interactive?) { !answer.nil? }
+    typed = "#{Main::ANSWERS.key(answer)}\n"
+    with_context(STDIN: StringIO.new(typed)) { yield }
+  ensure
+    Term.define_singleton_method(:interactive?, was)
   end
 
   # For a test whose subject really is the installed tree.

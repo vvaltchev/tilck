@@ -149,6 +149,14 @@ module Bridge
     }.to_set
   end
 
+  # What a removal breaks (Breaks), in the words of the model.
+  def breaks_said(breaks)
+    return "" if breaks.nil?
+    keys = ->(installs) { installs.map { |i| key_with(i, :ok) } }
+    return Model.breaks(keys.(breaks.direct.keys), keys.(breaks.through),
+                        !breaks.again.nil?)
+  end
+
   # --- invocation -----------------------------------------------------------
 
   # The stack is the one in effect -- a with_host_stack around the

@@ -92,7 +92,9 @@ module Mutation
       build_dep_graph clean get_installed_compilers
       compose_stack_sysroot sysroot_fragments_of sysroot_left_behind?
     ],
-    "main.rb" => %w[select_host_stack request_of run_outcome run_act],
+    "main.rb" => %w[select_host_stack request_of run_outcome run_act
+                    ask_about],
+    "term.rb" => %w[choose interactive?],
   }.freeze
 
   Mutant = Struct.new(:site, :file) do

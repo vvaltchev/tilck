@@ -1265,6 +1265,102 @@ class TestModelRebuild < Minitest::Test
     assert_equal "", said.(w + [back])
   end
 
+  # -u of what others were built against, with none of the ways out taken by
+  # itself. top names dep, and app names top. The implementation removed dep
+  # and said nothing.
+  def test_u_asks_about_what_was_built_against_it
+    r = reg(Model::Shape.make("app", :target, arch_list: %w[i386],
+                              deps: [["top", nil]]),
+            Model::Shape.make("top", :target, arch_list: %w[i386],
+                              deps: [["dep", nil]]),
+            Model::Shape.make("dep", :target, arch_list: %w[i386],
+                              default_ver: "2.0.0"))
+    go = ->(world, argv, answer = nil) {
+      Model.step(r, world, Model.parse(argv.split).with(answer: answer), ctx)
+    }
+    dep = ->(v) { Model.key("dep", v, tgt, mark: :auto) }
+    top = ->(v) { Model.key("top", "1.0.0", tgt, against: { "dep" => v }) }
+    app = Model.key("app", "1.0.0", tgt, against: { "top" => "1.0.0" })
+    old, now = "1.0.0", "2.0.0"
+    w = Set[app, top.(old), dep.(old)]
+    at = "at #{tgt}"
+    said = "breaks top:1.0.0 #{at}; through them app:1.0.0 #{at}; "
+
+    # Nobody to ask, or "nothing": nothing, and the exit code says so.
+    for answer in [nil, :nothing] do
+      o = go.(w, "-u dep:1.0.0", answer)
+      assert_equal [1, w, "#{said}can be built again"], [o.rc, o.world, o.out]
+    end
+    # Built again, against today's, which is put in first; app is not.
+    o = go.(w, "-u dep:1.0.0", :rebuild)
+    assert_equal [0, Set[app, top.(now), dep.(now)]], [o.rc, o.world]
+    # Removed too, and what was built against that.
+    o = go.(w, "-u dep:1.0.0", :remove)
+    assert_equal [0, Set[]], [o.rc, o.world]
+    # -f does it and tells; -d tells.
+    o = go.(w, "-u dep:1.0.0 -f")
+    assert_equal [0, Set[app, top.(old)]], [o.rc, o.world]
+    assert_match(/\Abreaks top/, o.out)
+    o = go.(w, "-u dep:1.0.0 -d")
+    assert_equal [0, w, "#{said}can be built again"], [o.rc, o.world, o.out]
+
+    # Of today's nothing else can be used: there it is no answer.
+    w = Set[top.(now), dep.(now)]
+    o = go.(w, "-u dep", :rebuild)
+    assert_equal [1, w], [o.rc, o.world]
+    assert_match(/cannot be built again/, o.out)
+
+    # Nobody is asked about what goes too, in the same line or by ALL; nor
+    # about one that finds what it needs, that does not say what it was built
+    # against, or that is not whole.
+    w = Set[app, top.(old), dep.(old)]
+    for argv in ["-u dep:1.0.0 top app", "-u ALL"] do
+      assert_equal [0, Set[], ""], go.(w, argv).then { |x|
+        [x.rc, x.world, x.out]
+      }, argv
+    end
+    for x in [top.(now), Model.key("top", "1.0.0", tgt),
+              top.(old).with(record: :broken)] do
+      w = Set[x, dep.(old), dep.(now)]
+      o = go.(w, "-u dep:1.0.0")
+      assert_equal [0, w - [dep.(old)], ""], [o.rc, o.world, o.out], x.to_s
+    end
+  end
+
+  # ...and a stack is asked about by nobody: it was built against nothing.
+  # One at a version that the tree does not know is, but it cannot be built
+  # again; and neither can one whose recipe pins what goes.
+  def test_who_can_be_built_again_and_who_is_not_asked_about
+    r = reg(Model::Shape.make("bb", :target, default: true,
+                              arch_list: %w[i386]),
+            Model::Shape.make("tilck-i386-pc", :target, versions: %w[1],
+                              arch_list: %w[i386], board_list: %w[pc],
+                              meta: true),
+            Model::Shape.make("host_t", :distro, default_ver: "2.0.0",
+                              deps: [["host_x", "1.0.0"]]),
+            Model::Shape.make("host_x", :distro,
+                              versions: %w[1.0.0 2.0.0],
+                              default_ver: "2.0.0"))
+    go = ->(world, argv, answer = nil) {
+      Model.step(r, world, Model.parse(argv.split).with(answer: answer), ctx)
+    }
+    list = Model.key("tilck-i386-pc", "1", tgt, against: { "bb" => "1.0.0" })
+    w = Set[list, Model.key("bb", "1.0.0", tgt)]
+    o = go.(w, "-u bb")
+    assert_equal [0, Set[list], ""], [o.rc, o.world, o.out]
+
+    distro = Coords.new(HOST_OS_ARCH, HOST_DISTRO, nil)
+    x = Model.key("host_x", "1.0.0", distro)
+    for v in %w[1.0.0 2.0.0] do
+      w = Set[x, Model.key("host_t", v, distro,
+                           against: { "host_x" => "1.0.0" })]
+      o = go.(w, "-u host_x:1.0.0", :rebuild)
+      assert_equal [1, w], [o.rc, o.world], v
+      assert_match(/\Abreaks host_t.*cannot be built again/, o.out, v)
+      assert_equal Set[], go.(w, "-u host_x:1.0.0", :remove).world, v
+    end
+  end
+
   # A Tilck stack is a list of packages: a member at any version will do,
   # and one that is gone is missing. Its own record says 1.0.0.
   def test_a_stack_needs_its_members_at_whichever_version_is_there

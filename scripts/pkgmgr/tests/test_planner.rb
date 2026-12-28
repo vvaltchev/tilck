@@ -732,6 +732,99 @@ class TestPlanner < Minitest::Test
     end
   end
 
+  # What a removal breaks, as a value: who names it, each with what it loses;
+  # who names those; and the builds that would do without it. Not a list of
+  # packages, though its record has a version of each.
+  def test_what_a_removal_breaks
+    with_fake_tc do
+      d = moved_on("d")
+      t = FakePackage.new("t", dep_list: [Dep("d", false)])
+      u = FakePackage.new("u", dep_list: [Dep("t", false)])
+      list = FakePackage.new("list", dep_list: [Dep("d", false)])
+      list.define_singleton_method(:metapackage?) { true }
+      [t, u, list].each { |p| pkgmgr.register(p) }
+      old = Ver("1.0.0")
+      fake_install(d, old, origin: :pinned)
+      fake_install(t, against: { "d" => old })
+      fake_install(u, against: { "t" => Ver("1.0.0") })
+      fake_install(list, against: { "d" => old })
+
+      w = world_now
+      gone = w.of("d")
+      b = Planner.breaks_of(pkgmgr, w, gone, scope)
+      assert_equal({ w.of("t").first => gone }, b.direct)
+      assert_equal w.of("u"), b.through
+      assert_equal w.of("t") + w.of("u"), b.installs
+      assert_equal [Build, Replace], b.again.map(&:class)
+      assert_equal ["d", Ver("2.0.0")], [b.again[0].name, b.again[0].ver]
+
+      # Not looked for where nobody asks; and nothing at all of what
+      # nobody names, or of what goes together.
+      assert_nil Planner.breaks_of(pkgmgr, w, gone, scope, again: false)
+                        .again
+      assert_nil Planner.breaks_of(pkgmgr, w, w.of("u"), scope)
+      assert_nil Planner.breaks_of(pkgmgr, w,
+                                   gone + w.of("t") + w.of("u"), scope)
+    end
+  end
+
+  # One build can write two installs, for two archs, and either will do for
+  # who needs it: that one is broken when both go.
+  def test_a_removal_that_leaves_another_install_breaks_nothing
+    with_fake_tc do
+      archs = [ALL_ARCHS["i386"], ALL_ARCHS["x86_64"]]
+      d = FakePackage.new("d", arch_list: archs)
+      d.define_singleton_method(:install_archs) { |v = nil| archs }
+      t = FakePackage.new("t", dep_list: [Dep("d", false)])
+      [d, t].each { |p| pkgmgr.register(p) }
+      archs.each { |a| fake_install(d, at: d.at(scope.with(arch: a)).coords) }
+      fake_install(t, against: { "d" => Ver("1.0.0") })
+
+      w = world_now
+      one, two = w.of("d")
+      assert_nil Planner.breaks_of(pkgmgr, w, [one], scope)
+      assert_nil Planner.breaks_of(pkgmgr, w, [two], scope)
+      b = Planner.breaks_of(pkgmgr, w, [one, two], scope)
+      assert_equal({ w.of("t").first => [one, two] }, b.direct)
+    end
+  end
+
+  # All that name it can be built again, or it is not on offer: not with one
+  # at a version that the tree does not know, one that is for another board,
+  # or one of which nobody knows what else it was built against.
+  def test_all_can_be_built_again_or_none
+    old = Ver("1.0.0")
+    d_and_e = [Dep("d", false), Dep("e", false)]
+    tool = { on_host: true, host_tier: :portable,
+             arch_list: ALL_HOST_ARCHS.values,
+             board_list: ["licheerv-nano"] }
+    for what, kw, now, can in [
+      ["fine",            {},                    old,          true],
+      ["unknown version", {},                    Ver("3.0.0"), false],
+      ["another board",   tool,                  old,          false],
+      ["no record",       { dep_list: d_and_e }, old,          false],
+    ] do
+      reset_pkgmgr!
+      with_fake_tc do
+        d = moved_on("d")
+        e = moved_on("e")
+        t = FakePackage.new("t", dep_list: [Dep("d", false)])
+        x = FakePackage.new(kw[:on_host] ? "host_x" : "x",
+                            **{ dep_list: [Dep("d", false)] }, **kw)
+        x.define_singleton_method(:default_ver) { now }
+        [t, x].each { |p| pkgmgr.register(p) }
+        fake_install(d, old, origin: :pinned)
+        [old, Ver("2.0.0")].each { |v| fake_install(e, v, origin: :pinned) }
+        [t, x].each { |p| fake_install(p, old, against: { "d" => old }) }
+        w = world_now
+        b = Planner.breaks_of(pkgmgr, w, w.of("d"), scope)
+        assert_equal [t, x].map(&:name).sort,
+                     b.direct.keys.map(&:pkgname).sort, what
+        assert_equal can, !b.again.nil?, what
+      end
+    end
+  end
+
   # ...and nobody has to put back what only that one was built against.
   def test_what_an_install_that_is_not_judged_needs_is_not_missing
     with_fake_tc do

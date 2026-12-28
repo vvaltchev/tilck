@@ -139,7 +139,7 @@ module Exhaustive
   def run_case(c)
 
     f = fixtures_for(c.shape)
-    req = request_of(c.argv)
+    req = request_of(c.argv).with(answer: c.answer)
 
     # -H, as main takes it: the stack the run is in, once the compiler
     # package says it can build it.
@@ -156,7 +156,8 @@ module Exhaustive
     end
     reg = f.registries[scope] ||= Bridge.registry(scope)
     inv = f.invs[scope] ||= Bridge.inv(scope)
-    want = Model.step(reg, keys, Model.parse(c.argv), inv)
+    want = Model.step(reg, keys, Model.parse(c.argv).with(answer: c.answer),
+                      inv)
 
     problems = compare(c.argv, keys, got, want)
     problems += unprepared(c.argv, reg, world, got) if !req.dry
@@ -179,6 +180,12 @@ module Exhaustive
     if got.rc != want.rc
       out << "rc  #{argv.join(' ')}\n  planner: #{got.rc}\n" \
              "  model:   #{want.rc}"
+    end
+    # What -u says of the installs that stay.
+    said = Bridge.breaks_said(got.breaks)
+    if (got.breaks || want.out.start_with?("breaks")) && said != want.out
+      out << "says  #{argv.join(' ')}\n  planner: #{said}\n" \
+             "  model:   #{want.out}"
     end
     # What the check says, and not only that it says something.
     if argv.include?("--check-for-updates") && got.message.nil? &&

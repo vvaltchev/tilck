@@ -415,7 +415,7 @@ module Exhaustive
   QUERIES = ["-l", "--list-installable", "--list-inputs", "--print-layout",
              *ABOUT.map { |t| "--check-for-updates #{t}".strip }].freeze
 
-  def argv_lines(pkgs)
+  def argv_lines(pkgs, recorded: false)
 
     lines = []
 
@@ -432,6 +432,10 @@ module Exhaustive
         lines << "-s #{n}:#{v}" << "-s #{n}:#{v} -f" << "-u #{n}:#{v}" \
               << "--mark-auto #{n}:#{v}"
       }
+      # One that it has moved on from, which is what a clean-up is about.
+      for v in versions_of(p).last do
+        lines << "-u #{n}:#{v}" << "-u #{n}:#{v} -f" << "-u #{n}:#{v} -d"
+      end
       # Every version at once, by ALL and by name: once per version.
       lines << "-s #{n}:ALL" << "-C #{n}:ALL"
       lines << "-s #{n}:#{vers[0]} #{n}:#{vers[1]}" if vers.length > 1
@@ -505,15 +509,37 @@ module Exhaustive
                  .map { |mode| "#{mode} -H #{STACK_B}" }
     end
 
-    return lines.map { |l| (l.split + ["-q"]) }
+    # Two names in one line are one request.
+    if pkgs.length > 1
+      two = pkgs.first(2).map(&:name).join(" ")
+      lines << "-u #{two}" << "-u #{two} -f" << "--mark-auto #{two}"
+    end
+
+    # Each as it is where nobody can be asked. And where installs say what
+    # they were built against, -u of one, of two and of all, with what the
+    # user says to its question.
+    said = []
+    if recorded
+      one = pkgs.flat_map { |p|
+        [p.name, *versions_of(p).last.map { |v| "#{p.name}:#{v}" }]
+      }
+      asks = one + pkgs.map(&:name).combination(2).map { |x| x.join(" ") }
+      asks += ["ALL", "ALL -a ALL"]
+      said = asks.map { |x| "-u #{x}" }.product(%i[rebuild remove])
+    end
+    return (lines.map { |l| [l, nil] } + said).map { |l, answer|
+      [l.split + ["-q"], answer]
+    }
   end
 
   # --- cases ----------------------------------------------------------------
 
-  Case = Struct.new(:id, :shape, :world, :ctx, :argv) do
+  # `answer`: what the user says if the line asks (Request#answer).
+  Case = Struct.new(:id, :shape, :world, :ctx, :argv, :answer) do
     def to_s
       "#{id}\n  world: #{world.empty? ? "(empty)" : world.join(", ")}\n" \
-      "  ctx:   #{ctx}\n  argv:  #{argv.join(' ')}"
+      "  ctx:   #{ctx}\n  argv:  #{argv.join(' ')}" \
+      "#{"\n  answer: #{answer}" if answer}"
     end
   end
 
@@ -540,7 +566,7 @@ module Exhaustive
       # biggest, had twice the cases (which were run once, and agreed). What
       # is about dependencies needs all three.
       Tables.new(worlds(cands, with_broken: places ? 2 : BOUND),
-                 argv_lines(pkgs))
+                 argv_lines(pkgs, recorded: RECORDED.include?(shape)))
     }
   end
 
@@ -565,7 +591,7 @@ module Exhaustive
       t.worlds.each_with_index { |w, wi|
         CONTEXTS.each_with_index { |c, ci|
           t.argvs.each_with_index { |a, ai|
-            yield Case.new("#{shape}/#{wi}/#{ci}/#{ai}", shape, w, c, a)
+            yield Case.new("#{shape}/#{wi}/#{ci}/#{ai}", shape, w, c, *a)
           }
         }
       }
@@ -576,7 +602,7 @@ module Exhaustive
     shape, wi, ci, ai = id.split("/")
     t = tables_for(shape)
     return Case.new(id, shape, t.worlds.fetch(wi.to_i),
-                    CONTEXTS.fetch(ci.to_i), t.argvs.fetch(ai.to_i))
+                    CONTEXTS.fetch(ci.to_i), *t.argvs.fetch(ai.to_i))
   end
 
   # A fixed-seed sample of `n` ids across every shape, evenly.

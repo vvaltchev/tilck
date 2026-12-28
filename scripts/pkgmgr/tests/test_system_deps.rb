@@ -818,6 +818,43 @@ class TestAskYesNo < Minitest::Test
     assert_equal false, ask("\n", default: false)
   end
 
+  # Both ends have to be a terminal: the question is seen, and answered.
+  def test_who_can_be_asked
+    end_of = ->(tty) {
+      StringIO.new.tap { |io| io.define_singleton_method(:tty?) { tty } }
+    }
+    for i, o in [true, false].product([true, false]) do
+      with_context(STDIN: end_of.(i), STDOUT: end_of.(o)) do
+        assert_equal i && o, Term.interactive?, [i, o].to_s
+      end
+    end
+  end
+
+  # One of several: a key, enter for the last, and again for what is none.
+  def test_a_choice
+    choices = { "b" => "build", "n" => "nothing" }
+    said = nil
+    pick = ->(typed, tty: true) {
+      got = nil
+      said = capture_output {
+        with_context(STDIN: StringIO.new(typed)) {
+          Term.stub(:interactive?, tty) {
+            got = Term.choose("What?", choices)
+          }
+        }
+      }
+      got
+    }
+    assert_equal "b", pick.(" B \n")
+    assert_equal "  b  build\n  n  nothing\nWhat? [b/N]: ", said
+    assert_equal "n", pick.("\n")
+    assert_equal "b", pick.("x\nb\n")
+    assert_equal 2, said.scan("What?").length
+    assert_nil pick.("")
+    assert_nil pick.("b\n", tty: false)
+    assert_equal "", said
+  end
+
   # EOF -- a pipe, a closed stdin -- must not block forever.
   def test_eof_takes_the_default
     assert_equal true, ask("", default: true)

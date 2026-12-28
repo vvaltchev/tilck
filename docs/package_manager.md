@@ -16,6 +16,7 @@
     - [A package's own version can decide its dependencies'](#a-packages-own-version-can-decide-its-dependencies)
   * [System dependencies](#system-dependencies)
   * [Default packages and upgrades](#default-packages-and-upgrades)
+    - [Removing what others were built against](#removing-what-others-were-built-against)
   * [Build identity](#build-identity)
     - [Which installs a question is about](#which-installs-a-question-is-about)
   * [How the build system finds the toolchain](#how-the-build-system-finds-the-toolchain)
@@ -825,6 +826,30 @@ are indistinguishable from the directory tree alone — both are just
 `.install` record (below). Installs predating the record read as default,
 which is what they were: naming a version at install time is newer than they
 are.
+
+### Removing what others were built against
+
+`-u` does not take a package away from the installs that were built against it
+without a word. If one that stays names it in its record (`against:`), and there
+is no other install that would do, `-u` removes nothing yet: it lists these
+installs, each with the target or the stack that it is in, and those that were
+built against them in turn, and asks:
+
+  * **b**, build again: those that name it are built against the version that a
+    new install would get, which is installed first if it is not there, and
+    only then the old one is removed. If a build fails, nothing is removed.
+    This is not on offer where it would need what goes: when that is today's
+    version, when a recipe pins it, or when one of these installs is itself at
+    a version that this source tree does not build;
+  * **r**, remove: all of the list goes too, the dependents first;
+  * **n**, nothing, and exit code 1, as when there is no terminal to ask at.
+
+What is named in one command line, or by `ALL`, goes together, and nobody asks
+about it. `-d` shows the list and the choices. `-f` removes it in any case, with
+a warning that has the same list, and `--check-for-updates` says then what they
+need (see [Build identity](#build-identity)). A Tilck stack is never in the
+list: it is only a list of packages itself, so there is nothing to build again,
+and the next run without a mode installs what is missing from it.
 
 ## Manual and automatic installs
 

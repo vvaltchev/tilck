@@ -330,9 +330,14 @@ module Planner
       }.map { |i| [p, i] }
     }
 
-    order = DepResolver.resolve(pairs.map { |p, _| p.name }.uniq,
+    return dependencies_first(registry, pairs, scope)
+  end
+
+  # `found`, a list of [package, ...], in the order to build them in.
+  def dependencies_first(registry, found, scope)
+    order = DepResolver.resolve(found.map { |p, _| p.name }.uniq,
                                 graph(registry, scope))
-    return pairs.sort_by { |p, _| order.index(p.name) }
+    return found.sort_by { |p, _| order.index(p.name) }
   end
 
   # Why `pkg` cannot be built at `scope`, or nil: the host it needs
@@ -389,14 +394,28 @@ module Planner
       notes << "  #{pkg.name}:#{inst.ver} at #{inst.coords}"
     }
 
-    # What each was built against, all of it settled before anything
-    # is planned around it. Not what is gone and nobody can put back: the
-    # version is then the one that a new install would get.
+    # Not against what is gone and nobody can put back: the version is then
+    # the one that a new install would get.
     away = targets.to_h { |t| [t, absent(registry, world, t)] }
-    against = stale.map { |pkg, inst, scope|
+    lost = stale.to_h { |_, inst, scope| [inst, away[scope][inst].last] }
+    actions = build_again(registry, world, stale, lost)
+    return actions if actions.is_a?(Refusal)
+
+    return Plan.new(actions: actions, scope: targets.first, bound: {},
+                    notes: notes)
+  end
+
+  # The actions that build `found` again, each [package, install, scope] and
+  # dependencies first, or a Refusal. `without`: the names, per install, of
+  # what it was built against and is not to be asked for again.
+  def build_again(registry, world, found, without)
+
+    # What each was built against, all of it settled before anything
+    # is planned around it.
+    against = found.map { |pkg, inst, scope|
       versions, ambiguous = deps_of_install(registry, world, pkg, inst,
                                             scope)
-      versions = versions.except(*away[scope][inst].last)
+      versions = versions.except(*without.fetch(inst))
       if inst.broken
         next versions.select { |n, _| inst.against.key?(n) }
       end
@@ -413,7 +432,7 @@ module Planner
     actions = []
     after = world
 
-    stale.zip(against).each do |(pkg, inst, scope), versions|
+    found.zip(against).each do |(pkg, inst, scope), versions|
       sc = pkg.scope_at(inst, scope)
       # In the world as the rebuilds before it leave it, and without it,
       # since it is going to be built: all that it needs has to be there,
@@ -442,8 +461,7 @@ module Planner
       after = sub.with(actions: mine).apply(registry, after)
     end
 
-    return Plan.new(actions: actions, scope: targets.first, bound: {},
-                    notes: notes)
+    return actions
   end
 
   # --- the observations -------------------------------------------------------
@@ -764,6 +782,72 @@ module Planner
                     scope: scope, bound: {}, notes: notes.compact)
   end
 
+  # What the removal of `gone` does to the installs that stay, or nil if it
+  # does nothing to any. `again`: whether to find out how to build them
+  # again without it.
+  def breaks_of(registry, world, gone, scope, again: true)
+
+    needs = install_graph(registry, world, scope)[1]
+    direct = losses(needs, gone)
+    return nil if direct.empty?
+
+    all = direct.keys
+    until (more = losses(needs, gone + all).keys - all).empty? do
+      all += more
+    end
+
+    return Breaks.new(
+      direct: direct, through: all - direct.keys,
+      again: again ? plan_without(registry, world, gone, direct, scope) : nil
+    )
+  end
+
+  # The installs that lose something with `gone`, each with what: they were
+  # built against it, by their own record, and find no other install of it
+  # that would do. Not one that goes itself, nor one that is not whole, which
+  # is built again in any case. And not a Tilck stack: it is a list, and was
+  # built against nothing.
+  def losses(needs, gone)
+    gone = gone.to_set
+    return needs.filter_map { |i, there|
+      next if gone.include?(i) || i.broken || i.pkg.metapackage?
+      lost = there.group_by(&:pkgname).select { |n, all|
+        i.against.key?(n) && all.all? { |d| gone.include?(d) }
+      }.values.flatten
+      [i, lost] if !lost.empty?
+    }.to_h
+  end
+
+  # The actions that build the installs of `direct` (losses) again while
+  # `gone` is still there, so that it can go then; or nil if that cannot be
+  # done. It is the plan of --rebuild for the world without it. If that puts
+  # any of it back it is needed: by a pin, or as today's default.
+  def plan_without(registry, world, gone, direct, scope)
+
+    known = registry.known_versions(scope: scope)
+    found = direct.keys.map { |i| [i.pkg, i, scope] }
+    return nil if !found.all? { |pkg, i, sc|
+      known[pkg.name].include?(i.ver) &&
+        unsupported_reason(registry, pkg, pkg.scope_at(i, sc)).nil?
+    }
+
+    rest = World.of(world.installs - gone)
+    away = absent(registry, rest, scope)
+    without = direct.to_h { |i, lost|
+      [i, lost.map(&:pkgname) | away[i].last]
+    }
+    actions = build_again(registry, rest,
+                          dependencies_first(registry, found, scope),
+                          without)
+    return nil if actions.is_a?(Refusal)
+
+    place = ->(i) { [i.pkgname, i.ver, i.coords] }
+    after = Plan.new(actions: actions, scope: scope, bound: {}, notes: [])
+                .apply(registry, rest)
+    back = after.installs.map(&place) & gone.map(&place)
+    return back.empty? ? actions : nil
+  end
+
   # --mark-manual / --mark-auto: the same selection as -u, re-marked.
   def plan_mark(registry, world, name, manual, scope, ver: nil,
                 compiler: nil, arch: nil, board: nil, force: false,
@@ -1020,7 +1104,7 @@ module Planner
     when :check_updates
       rc, lines = check_updates(registry, world, targets_of(req, scope),
                                 stack: req.stack)
-      Outcome.new(rc: rc, world: world, acts: [], notes: lines, message: nil)
+      Outcome.ok(world, notes: lines).with(rc: rc)
     when :list, :installable, :inputs, :layout, :context, :other
       Outcome.ok(world)
     else
@@ -1334,9 +1418,22 @@ module Planner
   # `-u`, one target at a time, each from the world the one before
   # leaves. ALL is a keyword; a name no package has but the scan found
   # -- left behind by a rename -- is removable by that name, as -l
-  # lists it; anything else resolves.
+  # lists it; anything else resolves, and all of it before anything goes.
+  #
+  # If installs that stay were built against what goes, all the targets
+  # taken together, that is not done by itself: the outcome has them
+  # (Outcome#breaks), and exit code 1. Whoever can ask the user does, and
+  # comes back with the answer in the request:
+  #
+  #   :rebuild  they are built again first, without what goes;
+  #   :remove   they go too, with all that was built against them in turn,
+  #             those first: a run that is stopped has broken nothing;
+  #   :nothing  nothing is done.
+  #
+  # With -f it is done, and with -d nothing is, and both say the same.
   def step_uninstall(registry, world, req, scope)
     acts = []
+    after = world
     for name, ver in req.targets do
       if name == :all
         n, v = "ALL", ver
@@ -1344,20 +1441,48 @@ module Planner
         n, v = name, ver
       else
         t = resolve_target(registry, name, ver)
-        return Outcome.refused(world, t.message, acts: acts) \
-          if t.is_a?(Refusal)
+        return Outcome.refused(world, t.message) if t.is_a?(Refusal)
         n, v, note = t
         acts << Act.make(nil, notes: [note]) if note
       end
-      plan = plan_uninstall(registry, world, n, scope,
+      plan = plan_uninstall(registry, after, n, scope,
                             ver: v == :all ? "ALL" : v,
                             compiler: cc_word(req), arch: arch_word(req),
                             board: board_word(req), force: req.force,
                             host_packages: req.host_packages)
       acts << Act.make(plan)
-      world = plan.apply(registry, world) if !req.dry
+      after = plan.apply(registry, after)
     end
-    return Outcome.ok(world, acts: acts)
+
+    gone = acts.filter_map(&:plan).flat_map(&:removes).map(&:install)
+    breaks = breaks_of(registry, world, gone, scope, again: !req.force)
+    return Outcome.ok(world, acts: acts, breaks: breaks) if req.dry
+    return Outcome.ok(after, acts: acts, breaks: breaks) \
+      if breaks.nil? || req.force
+
+    if req.answer == :nothing
+      return Outcome.ok(world, notes: ["Nothing was removed"],
+                        breaks: breaks).with(rc: 1)
+    end
+    first = answered(registry, breaks, req.answer, scope)
+    return Outcome.refused(world, "Nothing was removed", breaks: breaks) \
+      if first.nil?
+    return Outcome.ok(first.apply(registry, after),
+                      acts: [Act.make(first), *acts], breaks: breaks)
+  end
+
+  # What the answer to the question of -u does before the removal, or nil if
+  # there is to be none.
+  def answered(registry, breaks, answer, scope)
+    actions = case answer
+      when :rebuild then breaks.again
+      when :remove
+        dependencies_first(registry, breaks.installs.map { |i| [i.pkg, i] },
+                           scope)
+          .reverse.map { |_, i| Remove.new(install: i) }
+      end
+    return actions && Plan.new(actions: actions, scope: scope, bound: {},
+                               notes: [])
   end
 
   # --mark-manual / --mark-auto: the same selection as -u, re-marked.

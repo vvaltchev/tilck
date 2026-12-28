@@ -270,9 +270,6 @@ module SystemPkgs
     return ["su", "-c", argv.map { |a| Shellwords.escape(a.to_s) }.join(" ")]
   end
 
-  # Can we ask the user a question and expect an answer?
-  def interactive? = STDIN.tty? && STDOUT.tty?
-
   def in_ci?
     return !ENV["RUNNING_IN_CI"].to_s.strip.empty? ||
            !ENV["CI"].to_s.strip.empty?

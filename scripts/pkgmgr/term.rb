@@ -39,6 +39,9 @@ module Term
     return cols > 0 ? [cols, max].min : default
   end
 
+  # Can we ask the user a question and expect an answer?
+  def interactive? = STDIN.tty? && STDOUT.tty?
+
   # Ask a yes/no question on the terminal.
   #
   # Returns `default` on EOF -- a closed stdin, a pipe, a CI runner --
@@ -46,12 +49,33 @@ module Term
   # an answer that is not coming. That also means this cannot tell
   # "the user pressed enter" from "there is nobody there": a caller
   # whose question must not be answered by default has to check
-  # SystemPkgs.interactive? before asking.
+  # interactive? before asking.
   def ask_yes_no(question, default: true)
     print "#{question} #{default ? "[Y/n]" : "[y/N]"}: "
     answer = STDIN.gets&.strip&.downcase
     return default if answer.nil? || answer.empty?
     return answer.start_with?("y")
+  end
+
+  # Ask which of `choices` it is to be, {key => what it does}: the key, or
+  # nil if there is nobody to ask. The last one is for a user who only
+  # presses enter, so it has to be the one that does no harm. What is none
+  # of them is asked again.
+  def choose(question, choices)
+    return nil if !interactive?
+    show_choices(choices)
+    *others, default = choices.keys
+    loop do
+      print "#{question} [#{[*others, default.upcase].join("/")}]: "
+      answer = STDIN.gets&.strip&.downcase
+      return nil if answer.nil?
+      return default if answer.empty?
+      return answer if choices.key?(answer)
+    end
+  end
+
+  def show_choices(choices)
+    choices.each { |key, what| puts "  #{key}  #{what}" }
   end
 
   def makeWhite(s) = "#{WHITE}#{s}#{RESET}"

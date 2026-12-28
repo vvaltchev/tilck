@@ -154,7 +154,8 @@ class TestLintAmbient < Minitest::Test
     # what the user is asked
     "term.rb#ask_yes_no" =>
       "a question before anything is built: what the host is missing",
-    "system_pkgs.rb#interactive?" => "is there anybody to ask",
+    "term.rb#choose" => "a question before anything is removed",
+    "term.rb#interactive?" => "is there anybody to ask",
     "busybox.rb#config_impl" => "-C: the question after the menu",
     "uboot.rb#config_impl" => "-C: the question after the menu",
 

@@ -60,10 +60,11 @@ module Laws
 
   module_function
 
-  def check(argv, before, after)
+  # `answer`: what the user said if it asked (Request#answer).
+  def check(argv, before, after, answer: nil)
 
     out = []
-    req = parse(argv)
+    req = parse(argv)&.with(answer: answer)
 
     if req
       Laws.checked += 1
@@ -77,7 +78,7 @@ module Laws
                              worlds(before.world, found, expected))
       end
 
-      planned = planned(argv, before)&.then(&word)
+      planned = planned(argv, before, answer)&.then(&word)
       if planned && planned != expected
         out << Violation.new(:L1_planner, argv,
                              worlds(before.world, planned, expected,
@@ -169,7 +170,7 @@ module Laws
   # applied. nil when the snapshot carries no world, when the line is
   # not one main parses, or when -H names a stack the compiler cannot
   # build -- main refuses that before planning.
-  def planned(argv, before)
+  def planned(argv, before, answer)
     return nil if before.installs.nil?
     require_relative '../main'
     begin
@@ -177,7 +178,7 @@ module Laws
     rescue OptionParser::ParseError
       return nil
     end
-    req = Main.request_of(opts)
+    req = Main.request_of(opts).with(answer: answer)
     if req.stack
       gcc = pkgmgr.stack_compiler
       return nil if gcc.nil? || !gcc.installable_versions.include?(req.stack)

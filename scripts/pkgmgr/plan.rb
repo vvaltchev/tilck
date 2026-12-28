@@ -115,7 +115,7 @@ end
 # first, and which of the builds are upgrades. An act with no plan is
 # a note alone (an arch skipped). A dry run has its acts and leaves
 # the world as it was. `message` is why the exit code is not zero, or
-# nil.
+# nil. `breaks` is what a removal does to the installs that stay, or nil.
 Act = Data.define(:plan, :roots, :arch, :board, :notes, :upgrades) do
   def self.make(plan, roots: [], arch: nil, board: nil, notes: [],
                 upgrades: [])
@@ -125,16 +125,27 @@ Act = Data.define(:plan, :roots, :arch, :board, :notes, :upgrades) do
 
 end
 
-Outcome = Data.define(:rc, :world, :acts, :notes, :message) do
-  def self.ok(world, acts: [], notes: [])
-    new(rc: 0, world: world, acts: acts, notes: notes, message: nil)
+Outcome = Data.define(:rc, :world, :acts, :notes, :message, :breaks) do
+  def self.ok(world, acts: [], notes: [], breaks: nil)
+    new(rc: 0, world: world, acts: acts, notes: notes, message: nil,
+        breaks: breaks)
   end
 
-  def self.refused(world, message, rc: 1, acts: [], notes: [])
-    new(rc: rc, world: world, acts: acts, notes: notes, message: message)
+  def self.refused(world, message, rc: 1, acts: [], notes: [], breaks: nil)
+    new(rc: rc, world: world, acts: acts, notes: notes, message: message,
+        breaks: breaks)
   end
 
   def plans = acts.filter_map(&:plan)
+end
+
+# What a removal does to the installs that stay (Planner.breaks_of).
+# `direct`: those that were built against something that goes, each with
+# what it loses, {install => [installs]}. `through`: those that were built
+# against these, however far. `again`: the actions that build the direct
+# ones again without what goes, or nil where that cannot be done.
+Breaks = Data.define(:direct, :through, :again) do
+  def installs = direct.keys + through
 end
 
 # A request the planner will not turn into a plan, and why.

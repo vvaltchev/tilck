@@ -796,7 +796,8 @@ module Main
 
     p.on(
       '-u', '--uninstall PKG[:VER]',
-      'Uninstall the given version (optional) of a package [MODE]'
+      'Uninstall the given version (optional) of a package. If installs',
+      'that stay were built against it, ask what to do about them. [MODE]'
     ) do |first|
       get_multiple_args.call(first, :uninstall)
     end
@@ -906,7 +907,8 @@ module Main
     p.on(
       '-f', '--force',
       'Force. Meaning depends on the MODE. In uninstall mode, this includes',
-      'the cross-compilers, when the package name is ALL. In install mode',
+      'the cross-compilers, when the package name is ALL, and removes also',
+      'what other installs were built against, with a warning. In install mode',
       '(-s), each requested package is built again where it is installed',
       'already: the old one stays if that fails. Refused in the modes',
       'where it would mean nothing, like --rebuild. [FLAG]'
@@ -1324,8 +1326,78 @@ module Main
     # records, so its world is judged first.
     world = pkgmgr.world
     world = world.judged(pkgmgr, scope) if req.mode == :rebuild
-    return run_outcome(Planner.step(pkgmgr, world, req, scope), req, scope)
+    out = Planner.step(pkgmgr, world, req, scope)
+    if out.breaks
+      req = ask_about(out.breaks, req)
+      out = Planner.step(pkgmgr, world, req, scope) if req.answer
+    end
+    return run_outcome(out, req, scope)
   end # method main()
+
+  # --- the question of -u ---------------------------------------------------
+
+  # What the user types, and what that is in a request.
+  ANSWERS = { "b" => :rebuild, "r" => :remove, "n" => :nothing }.freeze
+
+  # -u takes something away that installs which stay were built against
+  # (Breaks): say which they are, and ask what is to be done about them. The
+  # request with the answer in it, or as it was: with -f nobody is asked, it
+  # is a warning; with -d the question is only shown; and without a terminal
+  # there is nobody to ask.
+  def ask_about(breaks, req)
+
+    n = breaks.installs.length
+    if req.force
+      warning "This #{req.dry ? "would break" : "breaks"} #{n} " \
+              "installation(s), built against what is removed:"
+      show_breaks(breaks)
+      info "--check-for-updates says what they need then"
+      return req
+    end
+
+    info "#{n} installation(s) that stay were built against what is " \
+         "removed:"
+    show_breaks(breaks)
+
+    choices = {}
+    if breaks.again
+      names = breaks.again.map { |a|
+        b = a.is_a?(Replace) ? a.build : a
+        "#{b.name}:#{b.ver}"
+      }
+      choices["b"] = "build again without it, then remove it: " \
+                     "#{names.join(", ")}"
+    end
+    choices["r"] = "remove #{n == 1 ? "that one" : "all #{n}"} too"
+    choices["n"] = "remove nothing"
+
+    if req.dry
+      info "Without -d the question is what to do about that:"
+      Term.show_choices(choices)
+      return req
+    end
+
+    answer = ANSWERS[Term.choose("What is to be done?", choices)]
+    if answer.nil?
+      info "There is nobody to ask what to do about that. Name them too, " \
+           "to remove them"
+      info "with it; or -f removes it in any case, and " \
+           "--check-for-updates says then"
+      info "what they need"
+    end
+    return req.with(answer: answer)
+  end
+
+  def show_breaks(breaks)
+    name = ->(i) { "#{i.pkgname}:#{i.ver}" }
+    breaks.direct.each { |i, lost|
+      puts "  #{name.(i)} at #{i.coords}: built against " \
+           "#{lost.map(&name).uniq.join(", ")}"
+    }
+    breaks.through.each { |i|
+      puts "  #{name.(i)} at #{i.coords}: through these"
+    }
+  end
 
   # --- running what a step came to ------------------------------------------
 
@@ -1455,6 +1527,11 @@ module Main
     when :uninstall, :clean
       return 0 if plan.nil?
       plan.notes.each { |n| warning n }
+      if !plan.builds.empty?
+        show_name_list("#{plan.builds.length} package(s) to build first, " \
+                       "in this order:", plan.builds.map(&:name),
+                       @opts[:ascii])
+      end
       pkgmgr.say_removals(plan, dry)
       return 1 if !dry && !Executor.run(pkgmgr, plan)
       if req.mode == :clean

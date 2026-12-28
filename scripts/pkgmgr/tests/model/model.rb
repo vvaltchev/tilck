@@ -740,7 +740,7 @@ module Model
     return (world - keys + fresh).to_set
   end
 
-  # What `-u` names. Total: a subset of the world, always.
+  # What one target of `-u` names. Total: a subset of the world, always.
   def select(registry, world, req, scope)
 
     name, ver = req.targets.first
@@ -853,30 +853,135 @@ module Model
     }.to_set
   end
 
-  def uninstall(registry, world, req, scope)
-    name, _ = req.targets.first
-    if name != :all && !registry.key?(name) && keys_of(world, name).empty?
-      return Outcome.new(1, world, "Package not found: #{name}")
+  # The targets of -u or of a mark, or why there are none: every name is
+  # looked at before anything is done about the first.
+  def named(registry, world, targets)
+    for name, _ in targets do
+      next if name == :all || registry.key?(name)
+      return [nil, "Package not found: #{name}"] \
+        if keys_of(world, name).empty?
     end
-    targets, refused = resolve_versions(registry, req.targets)
+    return resolve_versions(registry, targets)
+  end
+
+  # SPEC: the targets of a line one after the other, each in the world that
+  # the one before leaves.
+  def uninstall(registry, world, req, scope)
+    targets, refused = named(registry, world, req.targets)
     return Outcome.new(1, world, refused) if refused
-    req = req.with(targets: targets, contrib: false)
-    gone = select(registry, world, req, scope)
-    return Outcome.new(0, world, "dry run") if req.dry
-    return Outcome.new(0, (world - gone).to_set, "removed #{gone.size}")
+    gone = targets.reduce(Set.new) { |out, t|
+      out | select(registry, world - out, req.with(targets: [t]), scope)
+    }
+
+    hit = broken_by(registry, world, gone, scope)
+    all = hit
+    until (more = broken_by(registry, world, gone | all, scope)).empty? do
+      all |= more
+    end
+    again = built_without(registry, world, gone, hit, scope) \
+      if !hit.empty? && !req.force
+    said = breaks(hit, all - hit, !again.nil?)
+
+    return Outcome.new(0, world, said) if req.dry
+    return Outcome.new(0, (world - gone).to_set, said) \
+      if hit.empty? || req.force
+    return Outcome.new(0, (world - gone - all).to_set, said) \
+      if req.answer == :remove
+    return Outcome.new(0, again, said) if req.answer == :rebuild && again
+    return Outcome.new(1, world, said)
+  end
+
+  # What the answer of -u says of the installs that stay, as one text: which
+  # are built against something that goes, which against those, and whether
+  # they can be built again. Empty if there are none.
+  def breaks(hit, through, again)
+    return "" if hit.empty?
+    says = ->(keys) {
+      keys.map { |k| "#{k.name}:#{k.ver} at #{k.coords}" }.sort.join(", ")
+    }
+    return "breaks #{says.(hit)}; through them #{says.(through)}; " \
+           "#{again ? "can" : "cannot"} be built again"
+  end
+
+  # SPEC: THE QUESTION OF -u. An install that stays, and that was built
+  # against something that goes, does not work after it. So -u does not take
+  # that away by itself: it says which they are, and asks. What it is about
+  # is all that the command line selects, by all its targets together: what
+  # goes itself is not broken by it. The answers (Request#answer):
+  #
+  #   :rebuild  those are built again first, without what goes
+  #             (built_without). Where that cannot be done it is no answer.
+  #   :remove   they go too, and all that was built against them in turn.
+  #   :nothing  nothing is done; and so it is with nil, with nobody to ask.
+  #             The exit code says that what was asked for was not done.
+  #
+  # -f is for those who know: it goes, and what is broken is told. What the
+  # check and --rebuild say after that is read from the tree (lost). -d
+  # tells the same, and does nothing.
+  #
+  # Broken is one that says itself that it was built against it, and that
+  # finds no other install of it that would do. Of one that does not say,
+  # nothing is guessed. One that is not whole is built again in any case. And
+  # a Tilck stack was not built against anything: a package that goes from
+  # its list is installed again by the next run without a mode, which is
+  # what the check says, and there is nothing to rebuild.
+  #
+  # One at a version that the tree does not know is broken as any other: it
+  # is not judged, but it works, and it can be used.
+  def broken_by(registry, world, gone, scope)
+    return (world - gone).select { |k|
+      k.whole? && !takes(registry, world, gone, k, scope).empty?
+    }.to_set
+  end
+
+  # The names of what one install loses to that.
+  def takes(registry, world, gone, key, scope)
+    return [] if registry[key.name]&.meta
+    return needs(registry, world, key, scope).select { |d, _, there|
+      key.against.key?(d) && !there.empty? && (there.to_set - gone).empty?
+    }.map(&:first)
+  end
+
+  # The world in which the direct ones are built again and all that was
+  # selected is gone, or nil.
+  #
+  # SPEC: they are built as --rebuild would build them if what goes was
+  # gone and nobody could put it back: against the version that a new
+  # install would get, which is installed first where it is not there. It is
+  # no answer if that needs something that goes: a version that their recipe
+  # pins, today's default itself, or the compiler of the host stack that
+  # they are in. Nor if one of them is of a version that
+  # the tree does not know, or not for this host, arch or board, or if it
+  # is not knowable what it was built against. All of them, or none.
+  def built_without(registry, world, gone, hit, scope)
+    ok = hit.all? { |k|
+      known?(registry, k, scope) &&
+        supported?(registry[k.name], scope_at(registry, k, scope), registry)
+    }
+    return nil if !ok
+    rest = (world - gone).to_set
+    found = hit.map { |k|
+      [k, scope_at(registry, k, scope),
+       built_against(registry, rest, k, scope_to_guess(registry, k, scope),
+                     without: takes(registry, world, gone, k, scope))]
+    }
+    return nil if found.any? { |_, _, deps| deps.nil? }
+    after = built_again(registry, rest, dependencies_first(registry, found))
+    place = ->(k) { [k.name, k.ver, k.coords] }
+    return nil if after.map(&place).intersect?(gone.map(&place))
+    return after
+  rescue Conflict
+    return nil
   end
 
   # SPEC: --mark-manual / --mark-auto mark exactly what -u would remove
   # -- the same selection, the same modifiers -- and -d marks nothing.
   def mark(registry, world, req, scope, mark)
-    name, _ = req.targets.first
-    if name != :all && !registry.key?(name) && keys_of(world, name).empty?
-      return Outcome.new(1, world, "Package not found: #{name}")
-    end
-    targets, refused = resolve_versions(registry, req.targets)
+    targets, refused = named(registry, world, req.targets)
     return Outcome.new(1, world, refused) if refused
-    req = req.with(targets: targets, contrib: false)
-    picked = select(registry, world, req, scope)
+    picked = targets.map { |t|
+      select(registry, world, req.with(targets: [t]), scope)
+    }.reduce(:|)
     return Outcome.new(0, world, "dry run") if req.dry
     return Outcome.new(0, remarked(world, picked, mark), "marked")
   end
@@ -947,7 +1052,7 @@ module Model
   # -a ALL -c ALL` is the line that takes them -- and the bootstrap
   # Ruby, which NEVER_REMOVE keeps from everything.
   def clean(registry, world, req, scope)
-    all = Request.new(mode: :uninstall, targets: [[:all, :all]],
+    all = Request.make(:uninstall, targets: [[:all, :all]],
                       force: false, dry: req.dry, arch: :all, board: nil,
                       cc: nil, stack: nil, contrib: false,
                       host_packages: true)
@@ -995,7 +1100,7 @@ module Model
     for t in targets do
       roots = upgradable(registry, world, t).map { |n| [n, nil] }
       next if roots.empty?
-      plain = Request.new(mode: :install, targets: roots, force: false,
+      plain = Request.make(:install, targets: roots, force: false,
                           dry: req.dry, arch: nil, board: nil, cc: nil,
                           stack: nil, contrib: false, host_packages: false)
       # An upgrade claims nothing: the new version is the user's exactly
@@ -1130,13 +1235,13 @@ module Model
     return Scope.new(**scope.to_h.merge(arch: a, board: key.coords.env))
   end
 
-  # ...and the one to build it again in.
+  # ...and the one that says a version for it, where its record does not.
   #
   # SPEC: which compiler made an install of a host stack is what its record
   # says. A whole one that does not say it, from before it was written
   # down, is built by the one in effect if its own is gone: to rebuild
   # something is no reason to put a compiler back that nobody asked for.
-  def scope_to_build(registry, key, scope)
+  def scope_to_guess(registry, key, scope)
     return scope if key.whole? && registry[key.name].stack?
     return scope_at(registry, key, scope)
   end
@@ -1150,9 +1255,10 @@ module Model
   # and is built as a new one would be in its place.
   #
   # SPEC: what is lost is not asked for again: the version is the one that
-  # a new install would be built against.
-  def built_against(registry, world, key, scope)
-    gone = lost(registry, world, key, scope)
+  # a new install would be built against. So it is with what is about to go
+  # (`without`), whether the tree knows its version or not.
+  def built_against(registry, world, key, scope, without: [])
+    gone = lost(registry, world, key, scope) | without
     deps = registry.deps_of(key.name, scope)
                    .reject { |d, _| gone.include?(d) }
     deps = deps.select { |d, _| key.against.key?(d) } if !key.whole?
@@ -1182,29 +1288,38 @@ module Model
   def rebuild(registry, world, req, targets)
     found = targets.flat_map { |t|
       stale(registry, world, t, req.stack)
-        .map { |k| [k, scope_to_build(registry, k, t)] }
+        .map { |k|
+          [k, scope_at(registry, k, t),
+           built_against(registry, world, k, scope_to_guess(registry, k, t))]
+        }
     }.uniq(&:first)
     return Outcome.new(0, world, "nothing stale") if found.empty?
+    found = dependencies_first(registry, found)
 
-    order = found.flat_map { |k, sc|
-      closure_of(registry, k.name, sc) + [k.name]
-    }.uniq
-    found = found.sort_by { |k, _| order.index(k.name) }
-
-    against = found.map { |k, sc| built_against(registry, world, k, sc) }
-    if (i = against.index(nil))
-      return Outcome.new(1, world, "#{found[i][0].name}: built against what?")
+    if (k, = found.find { |_, _, deps| deps.nil? })
+      return Outcome.new(1, world, "#{k.name}: built against what?")
     end
     return Outcome.new(0, world, "dry run") if req.dry
 
-    found.zip(against).each do |(k, sc), deps|
-      begin
-        entries, sc, bound = plan(registry, world - [k],
-                                  [[k.name, k.ver], *deps], sc,
-                                  asked: false)
-      rescue Conflict => e
-        return Outcome.new(1, world, "Version conflict: #{e.message}")
-      end
+    return Outcome.new(0, built_again(registry, world, found), "rebuilt")
+  rescue Conflict => e
+    return Outcome.new(1, world, "Version conflict: #{e.message}")
+  end
+
+  def dependencies_first(registry, found)
+    order = found.flat_map { |k, sc|
+      closure_of(registry, k.name, sc) + [k.name]
+    }.uniq
+    return found.sort_by { |k, _| order.index(k.name) }
+  end
+
+  # The world with each of `found`, [install, its scope, what to build it
+  # against], built again where it is.
+  def built_again(registry, world, found)
+    for k, sc, deps in found do
+      entries, sc, bound = plan(registry, world - [k],
+                                [[k.name, k.ver], *deps], sc,
+                                asked: false)
       for name, ver, origin in entries do
         next if name == k.name
         world = with_built(registry, world, name, ver, origin, sc, :auto,
@@ -1214,8 +1329,7 @@ module Model
                      against: recorded(registry, k.name, sc, bound))
       world = (world - [k] + [fresh]).to_set
     end
-
-    return Outcome.new(0, world, "rebuilt")
+    return world
   end
 
   # No mode at all: the Tilck stack of this target -- the meta-package
@@ -1231,7 +1345,7 @@ module Model
     claimed = names.dup
     names |= upgradable(registry, world, scope)
     return Outcome.new(0, world, "nothing to do") if names.empty?
-    plain = Request.new(mode: :install, targets: names.map { |n| [n, nil] },
+    plain = Request.make(:install, targets: names.map { |n| [n, nil] },
                         force: false, dry: req.dry, arch: nil, board: nil,
                         cc: nil, stack: nil, contrib: false,
                         host_packages: false)
@@ -1539,9 +1653,9 @@ module Model
       end
     end
 
-    return Request.new(mode: mode, targets: targets, force: force, dry: dry,
-                       arch: arch, board: board, cc: cc, stack: stack,
-                       contrib: false, host_packages: host_packages)
+    return Request.make(mode, targets: targets, force: force, dry: dry,
+                        arch: arch, board: board, cc: cc, stack: stack,
+                        contrib: false, host_packages: host_packages)
 
   end
 

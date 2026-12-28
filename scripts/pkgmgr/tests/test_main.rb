@@ -677,6 +677,112 @@ class TestMainIntegration < Minitest::Test
     end
   end
 
+  # -u of the version that top was built against, and app against top, with
+  # a new one of dep that is not there yet.
+  def with_an_old_dependency
+    with_fake_tc do
+      with_stubbed_externals do
+        now = "0.9.0"
+        dep = FakePackage.new("dep")
+        dep.define_singleton_method(:default_ver) { Ver(now) }
+        top = FakePackage.new("top", dep_list: [Dep("dep", false)])
+        app = FakePackage.new("app", dep_list: [Dep("top", false)])
+        [dep, top, app].each { |p| pkgmgr.register(p) }
+        assert_equal 0, run_cli("-s", "app", "-q").first
+        now = "1.0.0"
+        FakePackage.clear_log!
+        yield top
+      end
+    end
+  end
+
+  def here = pkgmgr.world.installs.map { |i| "#{i.pkgname}:#{i.ver}" }.sort
+
+  U_OLD = %w[-u dep:0.9.0 -q].freeze
+
+  def test_u_removes_nothing_with_nobody_to_ask
+    with_an_old_dependency do
+      rc, out = run_cli(*U_OLD)
+      assert_equal 1, rc
+      assert_match(/^INFO: 2 installation\(s\) that stay were built against/,
+                   out)
+      assert_match(/^  top:1\.0\.0 at tilck-\S+: built against dep:0\.9\.0$/,
+                   out)
+      assert_match(/^  app:1\.0\.0 at tilck-\S+: through these$/, out)
+      assert_match(/nobody to ask/, out)
+      assert_match(/^ERROR: Nothing was removed$/, out)
+      assert_equal %w[app:1.0.0 dep:0.9.0 top:1.0.0], here
+    end
+  end
+
+  def test_u_asks_and_does_what_the_user_says
+    with_an_old_dependency do
+      rc, out = run_cli(*U_OLD, answer: :nothing)
+      assert_equal [1, []], [rc, FakePackage.install_log]
+      assert_match(/^  b  build again .*: dep:1\.0\.0, top:1\.0\.0$/, out)
+      assert_match(/^  r  remove all 2 too\n  n  remove nothing$/, out)
+      assert_match(%r{\[b/r/N\]: INFO: Nothing was removed$}, out)
+      assert_equal %w[app:1.0.0 dep:0.9.0 top:1.0.0], here
+
+      rc, out = run_cli(*U_OLD, answer: :rebuild)
+      assert_equal [0, %w[dep top]], [rc, FakePackage.install_log]
+      assert_match(/2 package\(s\) to build first.*^Remove pkg 'dep'/m, out)
+      assert_equal %w[app:1.0.0 dep:1.0.0 top:1.0.0], here
+      assert_equal [0, ""], run_cli("--check-for-updates", "-q")
+
+      # Now it is today's, so to build them again is not on offer.
+      rc, out = run_cli("-u", "dep", "-q", answer: :remove)
+      assert_equal [0, []], [rc, here]
+      refute_match(/^  b  /, out)
+      assert_equal %w[app top dep], out.scan(/Remove pkg '(\w+)'/).flatten
+    end
+  end
+
+  # With -d it says all of that and does nothing; with -f it is a warning.
+  def test_u_tells_with_d_and_warns_with_f
+    with_an_old_dependency do
+      rc, out = run_cli(*U_OLD, "-d", answer: :remove)
+      assert_equal 0, rc
+      assert_match(/^  top:1.*^  app:1.*Without -d.*^  b  .*^  r  .*^  n  /m,
+                   out)
+      assert_match(/^\[DRY RUN\] Remove pkg 'dep'/, out)
+      refute_match(/\[b/, out)
+
+      rc, out = run_cli(*U_OLD, "-f", "-d")
+      assert_equal 0, rc
+      assert_match(/^WARNING: This would break 2 installation/, out)
+      rc, out = run_cli(*U_OLD, "-f")
+      assert_equal 0, rc
+      assert_match(/^WARNING: This breaks 2 installation.*^  top:1.*^  app:1/m,
+                   out)
+      assert_equal %w[app:1.0.0 top:1.0.0], here
+    end
+  end
+
+  # What cannot be built again leaves all as it was, the old one too: only
+  # the new dependency, which went in before it, is there besides.
+  def test_u_removes_nothing_if_a_build_fails
+    with_an_old_dependency do |top|
+      top.define_singleton_method(:install_impl_internal) { |_| false }
+      rc, = run_cli(*U_OLD, answer: :rebuild, laws: false,
+                    because: "a build fails, which no plan says")
+      assert_equal 1, rc
+      assert_equal %w[app:1.0.0 dep:0.9.0 dep:1.0.0 top:1.0.0], here
+      assert_equal({ "dep" => Ver("0.9.0") },
+                   pkgmgr.world.of("top").first.against)
+    end
+  end
+
+  # A name that is none stops the line before anything of it is done.
+  def test_u_looks_at_every_name_first
+    with_an_old_dependency do
+      rc, out = run_cli("-u", "app", "nosuch", "-q")
+      assert_equal 1, rc
+      assert_match(/Package not found: nosuch/, out)
+      assert_equal %w[app:1.0.0 dep:0.9.0 top:1.0.0], here
+    end
+  end
+
   def test_upgrade_nothing_to_do
     with_fake_tc do
       with_stubbed_externals do

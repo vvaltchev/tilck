@@ -407,7 +407,7 @@ module SystemDeps
 
     def run(argv) = !!system(*argv.map(&:to_s))
     def ask(q, default: true) = Term.ask_yes_no(q, default: default)
-    def interactive? = SystemPkgs.interactive?
+    def interactive? = Term.interactive?
     def in_ci? = SystemPkgs.in_ci?
   end
 
