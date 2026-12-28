@@ -32,7 +32,7 @@ static ALWAYS_INLINE u8 *ts_get_tabs_row(struct vterm *t, u32 row)
 
 static ALWAYS_INLINE size_t ts_get_tabs_buf_size(struct vterm *t)
 {
-    return (t->rows + 1u) * (t->cols + 1u);
+    return t->rows * (t->cols + 1u);
 }
 
 static void
@@ -269,14 +269,34 @@ static void ts_reset_alt_screen(struct vterm *t)
     memset(t->alt_tabs_buf, 0, ts_get_tabs_buf_size(t));
 }
 
-/* The tab stops at the beginning and after a reset */
+/* The tab stops at the beginning and after a reset: the bit 0 of each byte */
 static void ts_reset_tab_stops(struct vterm *t)
 {
-    if (!t->tab_stops)
-        return;
+    STATIC_ASSERT(DEFAULT_TAB_SIZE == 8);
+    memset(t->tab_stops, 1, sizeof(t->tab_stops));
+}
 
-    for (u32 col = 0; col < t->cols; col++)
-        t->tab_stops[col] = !(col % DEFAULT_TAB_SIZE);
+static void ts_set_tab_stop(struct vterm *t, u32 col, bool enabled)
+{
+    const u8 bit = (u8)(1u << (col % 8));
+
+    if (enabled)
+        t->tab_stops[col / 8] |= bit;
+    else
+        t->tab_stops[col / 8] &= (u8)~bit;
+}
+
+/* Where a tab goes, from the column `col`: to the last one, at most */
+static u16 ts_get_next_tab_stop(struct vterm *t, u32 col)
+{
+    const u32 last_col = t->cols - 1u;
+
+    for (col++; col < last_col; col++) {
+        if (t->tab_stops[col / 8] & (1u << (col % 8)))
+            break;
+    }
+
+    return (u16)col;
 }
 
 static void ts_clear_row(struct vterm *t, u16 row, u8 color)
@@ -507,7 +527,7 @@ static void term_internal_write_tab(struct vterm *t, u8 color)
     u32 end, width;
     u8 *marks;
 
-    if (!t->tab_stops) {
+    if (!t->tabs_buf) {
 
         if (t->c < last_col)
             term_internal_write_printable_char(t, ' ', color);
@@ -529,11 +549,7 @@ static void term_internal_write_tab(struct vterm *t, u8 color)
         return;
     }
 
-    for (end = t->c + 1u; end < last_col; end++) {
-        if (t->tab_stops[end])
-            break;
-    }
-
+    end = ts_get_next_tab_stop(t, t->c);
     width = end - t->c;
 
     memset(&marks[t->c], TAB_INSIDE, width - 1);
@@ -606,7 +622,7 @@ static void term_internal_erase_tab(struct vterm *t, u8 color)
     u32 width;
     u8 *marks;
 
-    if (!t->tab_stops) {
+    if (!t->tabs_buf) {
         term_internal_erase_cell(t, color);
         return;
     }
@@ -884,8 +900,6 @@ init_vterm(term *_t,
         if (t->main_tabs_buf) {
 
             t->tabs_buf = t->main_tabs_buf;
-            t->tab_stops = ts_get_tabs_row(t, t->rows);
-            ts_reset_tab_stops(t);
 
         } else {
 
@@ -931,6 +945,7 @@ init_vterm(term *_t,
     for (u16 i = 0; i < t->rows; i++)
         ts_clear_row(t, i, DEFAULT_COLOR16);
 
+    ts_reset_tab_stops(t);
     t->autowrap = true;
     t->blank_color = DEFAULT_COLOR16;
     t->cursor_enabled = true;

@@ -256,13 +256,10 @@ DEFINE_TERM_ACTION_0(restore_cursor)
 static void
 term_action_set_tab_stops(struct vterm *const t, bool all, bool enabled)
 {
-    if (!t->tab_stops)
-        return;
-
     if (all)
-        memset(t->tab_stops, enabled, t->cols);
+        memset(t->tab_stops, enabled ? 0xff : 0, sizeof(t->tab_stops));
     else
-        t->tab_stops[ts_get_cursor_col(t)] = enabled;
+        ts_set_tab_stop(t, ts_get_cursor_col(t), enabled);
 }
 
 DEFINE_TERM_ACTION_2(set_tab_stops, bool, bool)

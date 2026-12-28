@@ -86,13 +86,12 @@ struct vterm {
     u8 *alt_tabs_buf;
 
     /*
-     * The tab stops, the same ones for both of the screens: for each column, if
-     * there is one. They say where the next tab goes, and nothing about the
-     * tabs that are already there. They are in the main map, in one more row
-     * after the ones of the screen. NULL without that map: then, a tab is just
-     * a space.
+     * The tab stops, the same ones for both of the screens: one bit for each
+     * column. They say where the next tab goes, and nothing about the tabs that
+     * are already there. There is space for the widest terminal: that's just
+     * 512 bytes, and setting a stop cannot fail.
      */
-    u8 *tab_stops;
+    u8 tab_stops[(TERM_ACTION_ARG_MAX + 1) / 8];
 
     term_filter filter;
     void *filter_ctx;
