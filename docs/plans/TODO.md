@@ -372,22 +372,32 @@ width. It cannot know how wide the terminal on the other side is: a window
 of 120 or 200 columns is common. Where the two differ, the erase of a typed
 line is not exact:
 
-- a tab typed in columns 72 to 79: a wider terminal has a tab stop at
-  column 80, and we take 79 for the last column, so the erase goes back one
-  cell less than the tab went forward;
-- from the 160th cell of a typed line on: our column starts again from 0
-  after 80 and theirs does not, so the column that the erase names
-  (`ESC [ 80 G`) is the wrong one, and 80 cells are blanked;
+- a tab typed in columns 72 to 79 of a wider terminal: it has a tab stop
+  at column 80, and we take 79 for the last column, so the erase goes back
+  one cell less than the tab went forward. A tab after the 80th cell goes
+  to 88 there, and its erase sends nothing;
+- the 160th cell of a typed line on a wider terminal, and each 80 after
+  it: our column starts again from 0 after 80 and theirs does not, so the
+  column that the erase names (`ESC [ 80 G`) is the wrong one, and 80 cells
+  are blanked;
+- the last column of a wider terminal (the 100th cell on 100 columns): we
+  do not know that its row is full, and `BS SP BS` erases the cell before;
+- on a wider terminal, what is typed after a line of more than 80 cells
+  was erased back to before the 80th: our column is wrong until the next
+  carriage return;
 - on a terminal of exactly 80 columns, with `ECHOCTL` off, after the erase
-  of a backspace typed past the last cell, the next character goes over
-  that cell;
+  of a backspace or of a carriage return typed past the last cell, the
+  next character goes over that cell;
 - on exactly 80 columns, a line longer than a row is erased only in its
   last row, as a backspace does not go up.
 
-What is exact today: a line with tabs within the first 80 cells, on 80
-columns or more, and plain text up to the 159th cell on a wider terminal.
-The programs have the same problem in their own way: a full-screen one
-draws for 80x25 whatever the window is.
+What is exact today: a line of text and tabs within the first 80 cells, on
+80 columns or more (on more, with no tab from column 72 on); and plain text
+up to the 159th cell on a wider terminal, if it does not reach that
+terminal's last column and does not go on after an erase that took it back
+to before the 80th cell. The list with the bytes of each case is at the top
+of `modules/serial/serial_term.c`. The programs have the same problem in
+their own way: a full-screen one draws for 80x25 whatever the window is.
 
 **Why it was put off.** The owner's decision: the limits are written down
 (in `modules/serial/serial_term.c` and in
