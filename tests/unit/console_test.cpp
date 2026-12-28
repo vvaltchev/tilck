@@ -2795,7 +2795,9 @@ TEST_F(console_test, backspace_wraps_to_previous_row)
      * across the wrap must step back onto the previous row's last column and
      * keep erasing there, rather than stalling at the left margin.
      */
-    console_write("abcdefghijklmnopqrstuvwxy");   /* 20 on row 0, 5 on row 1 */
+    for (char c = 'a'; c <= 'y'; c++)   /* 20 on row 0, 5 on row 1 */
+        feed_key((u8)c);
+
     check_screen_vs_expected(R"(
       +--------------------+
       |abcdefghijklmnopqrst|
@@ -2807,7 +2809,7 @@ TEST_F(console_test, backspace_wraps_to_previous_row)
    )");
 
     for (int i = 0; i < 6; i++)   /* erase uvwxy, then wrap and erase t */
-        erase_echo({1});
+        feed_key((u8)t->c_term.c_cc[VERASE]);
 
     check_screen_vs_expected(R"(
       +--------------------+
@@ -3088,7 +3090,6 @@ TEST_F(console_test_editing, erase_goes_back_step_by_step)
     const string prompts[] = {
         "", "> ", "name:\t", "\t\t\t", "123456789\t\t\t",
     };
-    const int last_col = TEST_TERM_COLS - 1;
     vector<string> lines = {
         "\t\t\t\t\t", "0123456789abcdefgh\t\t", "0123456789abcdefghi\t\t",
         "0123456789abcdefghij\t\t", "0123456789abcdef\t\ti\t\tj\t",
@@ -3130,25 +3131,8 @@ TEST_F(console_test_editing, erase_goes_back_step_by_step)
             }
 
             for (; !screens.empty(); screens.pop_back()) {
-
-                vector<int> &expected = screens.back();
-                const int row = expected[expected.size() - 2];
-
                 type(erase);
-
-                /*
-                 * After a full row, the cursor is still on its last column.
-                 * When it comes back from the next row, it is at the beginning
-                 * of that one: the same place, as the next character goes
-                 * there.
-                 */
-                if (expected.back() == last_col && cursor_row == row + 1) {
-                    ASSERT_EQ(cursor_col, 0);
-                    expected[expected.size() - 2]++;
-                    expected.back() = 0;
-                }
-
-                ASSERT_EQ(screen(), expected)
+                ASSERT_EQ(screen(), screens.back())
                     << "prompt: '" << prompt << "', line: '" << line
                     << "', characters left: " << screens.size() - 1;
             }
@@ -4068,15 +4052,17 @@ TEST_F(console_test_counts, a_tab_after_a_full_row_does_nothing)
         check_screen({full, "ab", "", "", ""}, "text after the tab")
     );
 
-    /* Its erase does nothing as well: then, there is the last character */
+    /* The erase of a typed one does nothing as well: then, there is the text */
     draw_rows();
     set_cursor_to(4, 0);
-    console_write((full + "\t").c_str());
-    erase_echo({TERM_ECHO_TAB});
+    console_write(full.substr(1).c_str());
+    feed_key('x');
+    feed_key('\t');
+    feed_key(0x7f);
     ASSERT_NO_FATAL_FAILURE(
         check_screen({"r0", "r1", "r2", "r3", full}, "after the first erase")
     );
-    erase_echo({1});
+    feed_key(0x7f);
     ASSERT_EQ(cursor_row, 4);
     ASSERT_EQ(cursor_col, TEST_TERM_COLS - 1);
     console_write("y");
@@ -5401,7 +5387,7 @@ TEST_F(console_test_counts, tab_stops)
         console_write("\033[2;1H\033[2K");
 
         for (size_t i = 0; i < c.stops.size(); i++) {
-            console_write("\t");
+            feed_key('\t');
             stops.push_back(cursor_col);
         }
 
@@ -5411,7 +5397,7 @@ TEST_F(console_test_counts, tab_stops)
         console_write("\033[3g");
 
         for (size_t i = stops.size(); i > 0; i--) {
-            erase_echo({TERM_ECHO_TAB});
+            feed_key(0x7f);
             EXPECT_EQ(cursor_col, i > 1 ? stops[i - 2] : 0) << c.text;
         }
 
@@ -5740,11 +5726,11 @@ public:
 
 TEST_F(console_test_no_memory, for_a_tty_with_its_own_terminal)
 {
-    /* The tty, its input, the console's data, the terminal (3), the file */
-    EXPECT_EQ(fail_each_allocation(2, 0), 7);
+    /* The tty, its input (2), the console's data, the terminal (3), the file */
+    EXPECT_EQ(fail_each_allocation(2, 0), 8);
 
-    /* The tty, its input, the terminal, the file */
-    EXPECT_EQ(fail_each_allocation(65, COM2), 4);
+    /* The tty, its input (2), the terminal, the file */
+    EXPECT_EQ(fail_each_allocation(65, COM2), 5);
 }
 
 /* That terminal is there since the boot, with the messages of the kernel */
@@ -5754,7 +5740,7 @@ TEST_F(console_test_no_memory, for_the_tty_of_the_first_terminal)
     const u8 color = DEFAULT_COLOR16;
 
     console_write("before");
-    EXPECT_EQ(fail_each_allocation(1, 0), 4);
+    EXPECT_EQ(fail_each_allocation(1, 0), 5);
 
     /* It has no tty now, so it's just plain text */
     io_cursor_kernel(&c, (void *)"\033[31m", 5);
@@ -5831,7 +5817,10 @@ TEST_F(console_test_big_screen, any_geometry)
             {
                 console_write(pos);
                 console_write(op);
-                erase_echo({1, TERM_ECHO_TAB, 2});
+
+                for (u8 key : {'a', '\t', '\x01', '\x7f', '\t', '\x15'})
+                    feed_key(key);
+
                 ASSERT_LT(cursor_row, rows);
                 ASSERT_LT(cursor_col, cols);
             }
@@ -5892,12 +5881,28 @@ TEST_F(console_test_big_screen, a_geometry_that_is_refused)
 /* The echo of the typed bytes, and what it takes to undo it        */
 /* =============================================================== */
 
-/* What the user sees */
+/* What the user sees. The foreground of an empty cell cannot be seen */
 struct screen_state {
 
     vector<vector<u16>> cells;
     int row;
     int col;
+
+    static u16 visible(u16 entry) {
+
+        const u8 bg = get_color_bg(vgaentry_get_color(entry));
+        return vgaentry_get_char(entry) == ' '
+                   ? make_vgaentry(' ', make_color(DEFAULT_FG_COLOR, bg))
+                   : entry;
+    }
+
+    void add_row(vector<u16> entries) {
+
+        for (u16 &entry : entries)
+            entry = visible(entry);
+
+        cells.push_back(entries);
+    }
 
     bool operator==(const screen_state &other) const {
         return cells == other.cells && row == other.row && col == other.col;
@@ -5914,9 +5919,9 @@ struct screen_state {
     }
 
     /* The same text, after it has scrolled up by `n` rows */
-    screen_state scrolled(int n) const {
+    screen_state scrolled(int n, u16 blank = make_vgaentry(' ', 7)) const {
 
-        const vector<u16> empty(cells[0].size(), make_vgaentry(' ', 7));
+        const vector<u16> empty(cells[0].size(), visible(blank));
         screen_state res = *this;
 
         for (int i = 0; i < n; i++) {
@@ -5933,12 +5938,23 @@ static ostream &operator<<(ostream &os, const screen_state &s)
 {
     for (const auto &row : s.cells) {
 
+        int last_color = -1;
+
         os << "\n|";
 
         for (u16 entry : row)
             os << (char)vgaentry_get_char(entry);
 
-        os << "|";
+        os << "| colors:" << hex;
+
+        for (size_t i = 0; i < row.size(); i++) {
+            if (vgaentry_get_color(row[i]) != last_color) {
+                last_color = vgaentry_get_color(row[i]);
+                os << " " << dec << i << ":" << hex << last_color;
+            }
+        }
+
+        os << dec;
     }
 
     return os << "\ncursor at row " << s.row << ", col " << s.col;
@@ -5952,7 +5968,7 @@ public:
         screen_state s;
 
         for (const auto &fb_row : test_video_framebuffer)
-            s.cells.push_back(vector<u16>(begin(fb_row), end(fb_row)));
+            s.add_row(vector<u16>(begin(fb_row), end(fb_row)));
 
         s.row = cursor_row;
         s.col = cursor_col;
@@ -6143,5 +6159,597 @@ TEST_F(console_test_echo, any_value_can_be_given_back)
         }
 
         ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    }
+}
+
+/* =============================================================== */
+/* The editing of a line: any line, on any screen                   */
+/* =============================================================== */
+
+/*
+ * Where the cursor has to be while a line is typed. It's written after what the
+ * keys do, and not after the code of the terminal. `row` counts from the first
+ * row of the screen as it was at the beginning: so, it can be more than the
+ * rows of the screen. `col` is `cols` when the row is full.
+ */
+struct typed_pos {
+
+    int row;
+    int col;
+    int max_row;            /* the last row that was ever reached */
+
+    bool is_before(const typed_pos &p) const {
+        return row < p.row || (row == p.row && col < p.col);
+    }
+
+    void go_down() {
+        row++;
+        max_row = max(max_row, row);
+    }
+};
+
+/*
+ * A prompt, a line typed after it with some editing, and then all of it erased,
+ * by KILL, by ERASE or by WERASE: the screen, the cursor and the input are the
+ * ones that there were after the prompt.
+ */
+class console_test_typed_line : public console_test_big_screen {
+public:
+
+    /* No ESC, as what it begins is a sequence, and no special characters */
+    static constexpr const char *text_keys = "abcdefghijkl      \x01\x02\x05";
+    static constexpr const char *move_keys = "\t\t\t\t\b\b\b\r\v\f\a\x06";
+    static constexpr const char *edit_keys = "\x7f\x7f\x7f\x7f\x17";
+
+    mt19937 rng;
+    vector<bool> stops;
+    bool wrap = true;
+    string log;                     /* to do it again by hand */
+
+    int rnd(int n) {
+        return (int)(rng() % (unsigned)n);
+    }
+
+    char pick(const char *s) {
+        return s[rnd((int)strlen(s))];
+    }
+
+    void write(const string &s) {
+        log += "write: '" + s + "'\n";
+        console_write(s.c_str());
+    }
+
+    void set_screen(int r, int c) {
+        TearDown();
+        rows = r;
+        cols = c;
+        SetUp();
+    }
+
+    static screen_state big_state() {
+
+        screen_state s;
+
+        for (const auto &fb_row : big_fb)
+            s.add_row(fb_row);
+
+        s.row = cursor_row;
+        s.col = cursor_col;
+        return s;
+    }
+
+    void set_lflag(tcflag_t flag, bool on) {
+        if (on)
+            t->c_term.c_lflag |= flag;
+        else
+            t->c_term.c_lflag &= ~flag;
+    }
+
+    bool has_lflag(tcflag_t flag) {
+        return !!(t->c_term.c_lflag & flag);
+    }
+
+    void put_cell(typed_pos &p) {
+
+        if (p.col == cols) {
+
+            if (wrap) {
+                p.go_down();
+                p.col = 0;
+            } else {
+                p.col--;
+            }
+        }
+
+        p.col++;
+    }
+
+    /* What the echo of a key does to the cursor */
+    void move(typed_pos &p, char key) {
+
+        if (!has_lflag(ECHO))
+            return;
+
+        if (key == '\t') {
+
+            if (p.col < cols - 1)
+                do { p.col++; } while (p.col < cols - 1 && !stops[p.col]);
+
+        } else if (key >= ' ') {
+
+            put_cell(p);
+
+        } else if (has_lflag(ECHOCTL)) {
+
+            put_cell(p);
+            put_cell(p);
+
+        } else if (key == '\b') {
+
+            p.col = max(min(p.col, cols - 1) - 1, 0);
+
+        } else if (key == '\r') {
+
+            p.col = 0;
+
+        } else if (key == '\v' || key == '\f') {
+
+            p.go_down();
+            p.col = min(p.col, cols - 1);
+        }
+    }
+
+    int scrolled_rows(const typed_pos &p) {
+        return max(p.max_row - (rows - 1), 0);
+    }
+
+    void check_cursor(const typed_pos &p) {
+        ASSERT_EQ(cursor_row, p.row - scrolled_rows(p)) << log;
+        ASSERT_EQ(cursor_col, min(p.col, cols - 1)) << log;
+    }
+
+    /* The modes, the tab stops, some text and the prompt */
+    typed_pos begin_line() {
+
+        const int size = min(rnd(rnd(3) ? min(cols, 30) + 1 : 2 * cols + 1),
+                             rows * cols);
+        const string prompt((size_t)size, 'P');
+        const int max_top = rows - 1 - max(size - 1, 0) / cols;
+        const int top = rnd(3) ? max_top : rnd(max_top + 1);
+        typed_pos p = { top, 0, top };
+
+        log = "";
+        write("\033c");
+        t->c_term.c_iflag &= ~(tcflag_t)ICRNL;
+        stops.assign((size_t)cols, false);
+
+        for (int i = 0; i < cols; i += 8)
+            stops[(size_t)i] = true;
+
+        if (!rnd(3)) {
+
+            write("\033[3g");
+            stops.assign((size_t)cols, false);
+
+            for (int i = rnd(6); i > 0; i--) {
+                const int col = rnd(cols);
+                write("\033[1;" + to_string(col + 1) + "H\033H");
+                stops[(size_t)col] = true;
+            }
+        }
+
+        if (!rnd(3))
+            write("\033[?1049h");
+
+        write("\033[H");
+
+        for (int i = 0; i < top; i++)
+            write(string(1, (char)('A' + i % 26)) + "\r\n");
+
+        if (!rnd(3))
+            write("\033[44m\033[K\033[31m");
+
+        wrap = true;
+
+        for (size_t i = 0; i < prompt.size(); i++)
+            put_cell(p);
+
+        write(prompt);
+
+        /* On a full row, the first character would go over the prompt's one */
+        if (p.col < cols && !rnd(3)) {
+            write("\033[?7l");
+            wrap = false;
+        }
+
+        return p;
+    }
+
+    void type_line(vector<typed_pos> &before, typed_pos &p) {
+
+        const typed_pos start = p;
+
+        for (int i = rnd(4) ? rnd(40) : rnd(3 * cols + 40); i > 0; i--) {
+
+            if (!rnd(10))
+                set_lflag(ECHOCTL, rnd(2));
+
+            set_lflag(ECHO, !!rnd(12));
+
+            if (!rnd(7)) {
+
+                set_lflag(ECHO, true); /* or the screen would be left behind */
+                press(pick(edit_keys));
+
+                /* Back to where the first of the erased bytes began */
+                if (before.size() > t->input_ringbuf.elems) {
+                    const int max_row = p.max_row;
+                    p = before[t->input_ringbuf.elems];
+                    p.max_row = max_row;
+                    before.resize(t->input_ringbuf.elems);
+                }
+
+            } else {
+
+                const char key = pick(rnd(3) ? text_keys : move_keys);
+                typed_pos next = p;
+
+                move(next, key);
+
+                /* The beginning of the line must be still on the screen */
+                if (start.row - scrolled_rows(next) < 0)
+                    continue;
+
+                /* What the prompt has written does not come back */
+                if (p.is_before(start) && (key >= ' ' || has_lflag(ECHOCTL)))
+                    if (key != '\t')
+                        continue;
+
+                before.push_back(p);
+                p = next;
+                press(key);
+            }
+
+            ASSERT_NO_FATAL_FAILURE(check_cursor(p));
+        }
+    }
+
+    void press(char key) {
+
+        char buf[32];
+
+        snprintf(buf, sizeof(buf), "%02x%s ", (u8)key,
+                 !has_lflag(ECHO) ? "(-ECHO)" :
+                 !has_lflag(ECHOCTL) ? "(-ECHOCTL)" : "");
+
+        log += buf;
+        feed_key((u8)key);
+    }
+
+    void erase_line() {
+
+        const char key = "\x15\x7f\x17"[rnd(3)];
+
+        set_lflag(ECHO, true);
+        press(key);
+
+        while (key != '\x15' && t->input_ringbuf.elems > 0)
+            press(key);
+
+        ASSERT_EQ(t->input_ringbuf.elems, 0u) << log;
+    }
+
+    void check_any_line() {
+
+        vector<typed_pos> before;
+        typed_pos p = begin_line();
+        const typed_pos start = p;
+        const screen_state expected = big_state();
+        const u16 blank = make_vgaentry(' ', t->curr_color);
+
+        ASSERT_NO_FATAL_FAILURE(check_cursor(p));
+        ASSERT_NO_FATAL_FAILURE(type_line(before, p));
+        ASSERT_NO_FATAL_FAILURE(erase_line());
+
+        const int n = scrolled_rows(p);
+        ASSERT_EQ(big_state(), expected.scrolled(n, blank)) << log;
+
+        /* If the row was full, it's full again */
+        console_write("Y");
+        p = start;
+        put_cell(p);
+        ASSERT_EQ(vgaentry_get_char(big_state().cells
+            [(size_t)(p.row - max(p.max_row - (rows - 1), n))]
+            [(size_t)p.col - 1]), 'Y') << log;
+    }
+};
+
+TEST_F(console_test_typed_line, any_line_can_be_erased)
+{
+    const struct {
+        int rows;
+        int cols;
+        int lines;
+    } screens[] = {
+        { 40, 1, 300 }, { 30, 2, 300 }, { 12, 7, 300 }, { 1, 20, 300 },
+        { 5, 20, 1500 }, { 25, 80, 700 }, { 6, 300, 200 },
+    };
+
+    rng.seed(1);
+
+    for (const auto &s : screens) {
+
+        set_screen(s.rows, s.cols);
+
+        for (int i = 0; i < s.lines; i++) {
+
+            check_any_line();
+
+            if (HasFatalFailure()) {
+                FAIL() << "with a screen of " << rows << "x" << cols
+                       << ", line number " << i;
+            }
+        }
+
+        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    }
+}
+
+/*
+ * Without the autowrap, what is typed after the last column goes over the last
+ * cell. The erase of those characters has no cell to clear: the last one that
+ * was written there stays, until the turn of the one that had the cell.
+ */
+TEST_F(console_test_editing, erase_without_the_autowrap)
+{
+    const string prompt(15, 'p');
+    const struct {
+        string key;
+        string line;            /* what the user sees after the prompt */
+        string text;            /* what the program would get */
+        int col;
+    } steps[] = {
+        { "abcde", "abcde", "abcde",    19 },
+        { "f",     "abcdf", "abcdef",   19 },
+        { "gh",    "abcdh", "abcdefgh", 19 },
+        { "\x7f",  "abcdh", "abcdefg",  19 },
+        { "\x7f",  "abcdh", "abcdef",   19 },
+        { "\x7f",  "abcdh", "abcde",    19 },
+        { "\x7f",  "abcd",  "abcd",     19 },
+        { "\x7f",  "abc",   "abc",      18 },
+        { "xyz",   "abcxz", "abcxyz",   19 },
+        { "\x15",  "",      "",         15 },
+    };
+
+    console_write(("\033[?7l" + prompt).c_str());
+
+    for (const auto &s : steps) {
+        type(s.key);
+        ASSERT_EQ(text_at(0), prompt + s.line) << "key: " << s.key;
+        ASSERT_EQ(input(), s.text) << "key: " << s.key;
+        ASSERT_EQ(cursor_row, 0);
+        ASSERT_EQ(cursor_col, s.col) << "key: " << s.key;
+    }
+}
+
+/*
+ * Without ECHOCTL, a backspace that is not the ERASE character is echoed as it
+ * is, and moves the cursor. Its erase moves it back to where it was.
+ */
+TEST_F(console_test_editing, erase_of_a_backspace)
+{
+    const struct {
+        string prompt;
+        string typed;
+        vector<int> cols;       /* after each ERASE */
+    } cases[] = {
+
+        { "prompt> ",      "ab\b",       { 10, 9, 8 }           },
+        { "prompt> ",      "ab\b\b\b",   { 8, 9, 10, 9, 8 }     },
+
+        /* In the first column it does not move */
+        { "",              "\b",         { 0 }                  },
+        { "",              "a\b\bb\b",   { 1, 0, 0, 1, 0 }      },
+
+        /* After a full row, it moves by two */
+        { string(18, 'p'), "ab\b",       { 19, 19, 18 }         },
+        { string(18, 'p'), "ab\b\b",     { 18, 19, 19, 18 }     },
+    };
+
+    set_lflags(ECHOCTL, false);
+
+    for (const auto &c : cases) {
+
+        console_write(("\r\033[2K" + c.prompt).c_str());
+        type(c.typed);
+
+        for (int col : c.cols) {
+            type("\x7f");
+            ASSERT_EQ(cursor_col, col) << c.prompt << c.typed;
+        }
+
+        ASSERT_EQ(text_at(0), c.prompt == "prompt> " ? "prompt>" : c.prompt);
+        ASSERT_EQ(input(), "");
+    }
+}
+
+/*
+ * The echo of a typed byte waits for its turn to draw, and the byte is in the
+ * ring already. In the meantime, others can take it from there, and can put
+ * something else in its place. What undoes the echo is for that byte only.
+ */
+TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
+{
+    const u32 slots = TTY_INPUT_BS;
+    const string reply = "\033[1;1R";
+    write_mutex_taken mutex;
+
+    const auto read_all = [&]() {
+
+        char buf[64];
+        struct io_cursor c;
+
+        while (t->input_ringbuf.elems > 0) {
+            io_cursor_kernel(&c, buf, sizeof(buf));
+            ASSERT_GT(tty_read_int(t, nullptr, &c), 0);
+        }
+    };
+
+    const struct {
+        const char *what;
+        function<void()> others;    /* what happens during the echo of 'b' */
+        string input;               /* what there is in the ring after it */
+    } cases[] = {
+
+        { "nothing", [] { }, "b" },
+
+        { "a reply after it", [&] { console_write("\033[6n"); }, "b" + reply },
+
+        { "a flush", [&] { tty_inbuf_reset(t); }, "" },
+
+        { "a flush, and a reply in the same slot", [&] {
+            tty_inbuf_reset(t);
+            console_write("\033[6n");
+        }, reply },
+
+        { "a reset, and a reply in the same slot", [&] {
+            console_write("\033c\033[6n");
+            set_lflags(ICANON, false);
+        }, reply },
+
+        { "a reader", [&] { read_all(); }, "" },
+
+        { "a reader, and a reply in the next slot", [&] {
+            read_all();
+            console_write("\033[6n");
+        }, reply },
+
+        { "a reader, and so many replies that one is in the same slot", [&] {
+
+            const u32 slot = t->input_ringbuf.write_pos - 1;
+
+            do {
+                read_all();
+                console_write("\033[1;1H\033[6n");
+            } while ((slot + slots - t->input_ringbuf.read_pos) % slots >=
+                     reply.size());
+
+        }, reply },
+    };
+
+    for (const auto &c : cases) {
+
+        const struct ringbuf *const rb = &t->input_ringbuf;
+
+        console_write("\033c");
+        set_lflags(ICANON, false);          /* a reader gets any byte */
+        mutex.first = c.others;
+        force_enable_preemption();
+        feed_key('b');
+        disable_preemption();
+
+        ASSERT_FALSE(mutex.first) << c.what;
+        ASSERT_EQ(input(), c.input) << c.what;
+
+        for (u32 i = 0; i < rb->elems; i++) {
+            const u32 slot = (rb->read_pos + i) % slots;
+            ASSERT_EQ(!!t->input_echo[slot], rb->buf[slot] == 'b') << c.what;
+        }
+
+        /* And it's the right one */
+        if (c.input == "b") {
+            ASSERT_EQ(text_at(0), "b");
+            set_lflags(ICANON, true);
+            type(erase);
+            check("", 0, "");
+        }
+    }
+}
+
+/*
+ * What happens when the program writes on the terminal while a line is typed.
+ * Nobody can do it right in all of the cases: the user sees something that is
+ * not the line anymore. A tab goes back by the width it had, the characters
+ * clear as many cells as they had, and nothing goes out of the row of the
+ * cursor when it's not where the line has been.
+ */
+TEST_F(console_test_editing, a_program_writes_while_a_line_is_typed)
+{
+    const struct {
+        const char *what;
+        string typed;
+        string written;
+        string then_typed;
+        vector<string> rows;
+        int row;
+        int col;
+    } cases[] = {
+
+        { "over a tab, and the cursor is back there",
+          "ab\t",   "\033[s\r12345678\033[u",    "\x7f",
+          { "12345678" }, 0, 4 },
+
+        { "over a tab, and then the line is erased",
+          "ab\t",   "\033[s\r12345678\033[u",    "\x15",
+          { "12  5678" }, 0, 2 },
+
+        { "the rows move, and the cursor does not",
+          "ab\t",   "\033[S",                    "\x15",
+          { "" }, 0, 2 },
+
+        { "the rows move down, below the cursor",
+          "ab\t",   "\033[T",                    "\x7f",
+          { "", "> ab" }, 0, 4 },
+
+        { "the screen is cleared",
+          "ab\t",   "\033[2J",                   "\x15",
+          { "" }, 0, 2 },
+
+        { "the screen is cleared, and the cursor is at its beginning",
+          "ab\tc",  "\033[H\033[2J",             "\x15",
+          { "" }, 0, 0 },
+
+        { "a whole line, and the rest of ours is below it",
+          "ab",     "\r\nmessage\r\n",           "c\t\x15",
+          { "> ab", "message" }, 2, 0 },
+
+        { "some characters after ours",
+          "ab\t",   "XYZ",                       "\x15",
+          { "> ab    XYZ" }, 0, 5 },
+
+        { "the alternate screen, and back",
+          "a\tb",   "\033[?1049hABC\033[?1049l", "\x15",
+          { ">" }, 0, 2 },
+
+        { "the alternate screen, and we are still there",
+          "a\tb",   "\033[?1049h",               "\x15",
+          { "" }, 0, 2 },
+
+        { "the alternate screen, with the line erased there",
+          "ab",     "\033[?1049h",               "\x15\033[?1049l",
+          { "> ab" }, 0, 4 },
+    };
+
+    for (const auto &c : cases) {
+
+        string keys = c.then_typed;
+        const size_t esc = keys.find('\033');
+
+        console_write("\033c> ");
+        type(c.typed);
+        console_write(c.written.c_str());
+        type(keys.substr(0, esc));
+
+        if (esc != string::npos)
+            console_write(keys.substr(esc).c_str());
+
+        for (int i = 0; i < TEST_TERM_ROWS; i++) {
+            const string row = i < (int)c.rows.size() ? c.rows[i] : "";
+            EXPECT_EQ(text_at(i), row) << c.what << ", row: " << i;
+        }
+
+        EXPECT_EQ(cursor_row, c.row) << c.what;
+        EXPECT_EQ(cursor_col, c.col) << c.what;
+        console_write("\033[?1049l");
     }
 }

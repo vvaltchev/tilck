@@ -39,7 +39,8 @@ struct tty {
     u16 serial_port_fwd;
 
     char *input_buf;             /* the buffer of input_ringbuf */
-    u8 *input_echo;              /* how each byte in input_buf was echoed */
+    u16 *input_echo;             /* for each byte there, what undoes its echo */
+    u32 echo_slot;               /* the one that is being echoed, if any */
     u32 kd_gfx_mode;
     struct termios c_term;
 };
