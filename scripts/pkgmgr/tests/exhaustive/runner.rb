@@ -469,10 +469,19 @@ module Exhaustive
   # the at_exit hooks it inherited (the test runner's): a part that
   # raises says so on stderr and exits 1, and the lane, which checks
   # how every part ended, reports it.
+  # Ruby compiles the methods that run often, if it can and is asked to: a
+  # part is some forty thousand cases of the same few hundred methods, and
+  # takes two thirds of the time then. The answers are the same.
+  def compile_what_runs_often
+    return if !defined?(RubyVM::YJIT)
+    RubyVM::YJIT.enable if RubyVM::YJIT.respond_to?(:enable)
+  end
+
   def run_part(dir, shape, part, limit)
     rc = 1
     begin
       $stdout.reopen(File::NULL)
+      compile_what_runs_often
       f = progress_path(dir, shape, part)
       out = in_lane {
         run_shape(shape, part: part, parts: parts_of(shape), limit: limit,
