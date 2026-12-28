@@ -533,37 +533,152 @@ image, so it waits with the others.
   and takes the distro's default CPU still: it is built by the vendor's
   scripts, whose makefiles say `HOSTCC = cc` and pass on no compiler. It
   would take a patch of those, or a `MAKEFLAGS` in the recipe (not tried on
-  the vendor's build), and can be booted on the real board only. The helpers
-  that busybox, ncurses, tcc and micropython leave in their installs are not
-  run by anything once the package is built, but for the menu of `-C`.
+  the vendor's build), and can be booted on the real board only. **The owner
+  accepts it (2026-12-27): the support of that board is second tier.** The
+  helpers that busybox, ncurses, tcc and micropython leave in their installs
+  are not run by anything once the package is built, but for the menu of
+  `-C`.
 - glibc links pieces of the distro's own static libgcc, built for whatever
   CPU the distro chose.
 - A change of `dep_list` alone makes no install stale: the digest is of the
   steps. fontconfig was built again in a copy and is the same, bit for bit.
-- `-s A -s B -f` removes all that it names first, and then builds in an order
-  that misses a dependency which goes through a package already installed:
-  with sixteen packages of one stack it stopped at a traceback (`host_cairo
-  ... is not installed`), eleven of them removed and not built. Seen in a
-  copy of the toolchain. `--rebuild` replaces one install at a time.
-- dbus would take libaudit and libcap-ng if a package of a stack ever brought
-  them, as it took libX11: no flag of ours says. Nothing brings them today.
 - pixman finds glib and libpng when it is built again in a stack that has
   them, and did not when the stack was built from nothing; its files are the
   same. More packages may look into the sysroot for what they do not declare:
   only what changed an install was followed up.
-- A package manager killed while it composes a sysroot leaves an install in
-  place with no records and a sysroot with a part of its links. `-s` says
-  "already installed"; `--rebuild` refuses, not knowing which GCC built it;
-  `-s <pkg> -f` repairs it (by reading).
-- A signal to the package manager alone leaves its `make` running, and the
-  lock free: that `make` can write into staging while the next build starts.
-- By reading: a kill during an uninstall can leave a half of an install that
-  looks whole; records are not written atomically; a stopped build of the
-  bootstrap's Ruby leaves a `source/` that the next one stops at; `--clean`
-  leaves `staging/`. gnuefi builds in its final place, so two sentences of
-  the manual on atomic installs do not hold for it.
+- By reading: a stopped build of the bootstrap's Ruby leaves a `source/` that
+  the next one stops at; `--clean` leaves `staging/`. gnuefi builds in its
+  final place, so two sentences of the manual on atomic installs do not hold
+  for it.
 - The bootstrap's Ruby does not build against OpenSSL 4. mconf is compiled
   without `-O2`, since our include flags replace busybox's `HOSTCFLAGS`.
 - QEMU 6.2 was not built again with the corrected headers of GCC 11.5: it is
   not stale, and one of its files (`nbd/client.c`) would compile to other
   code.
+
+What this list had about a build that is stopped or killed, about `-s -f` and
+about dbus is in the fifth round, fixed.
+
+## The fifth round, 2026-12-27: what a run leaves that is stopped or killed
+
+The fourth round ended with a list of ways in which a run that did not come
+to its end left the toolchain in a state that the next one could not repair,
+or did not see. The owner asked for all of them to be fixed, and set the
+rules.
+
+### The owner's rules
+
+- **An install says of itself that it is whole**, with a file that is written
+  last. One without it is repaired by removing it and building it from its
+  sources. The file is `.build_inputs`, which was the last one written
+  already, and which all the 353 installs of the tree have: nothing had to be
+  migrated.
+- **A signal that we can handle leaves nothing half done; only a `SIGKILL`
+  ends the run at once.** A stop that comes during a removal waits for it and
+  for the sysroots.
+- **The old install is deleted only when the new one is accepted**, for
+  `-s -f` as for `--rebuild`, and whatever is left under staging is bounded:
+  one tree of a build and one old install for each package and version.
+- **A download that is stopped says so**, and the next run resumes it.
+
+### Fixed
+
+- **A record is written whole, or not at all** (`69f522517`), **a sysroot is
+  never seen in part** (`ae01435ec`: composed beside the old one and renamed
+  in), and **a removal takes an install out whole** (`a6e0b8297`: renamed out
+  to staging and deleted there). A run killed during an uninstall left a part
+  of an install that read as whole: 8 files of 24.
+- **`-s A -s B -f` built in an order that missed a dependency behind an
+  installed package**, and stopped at a traceback with eleven packages
+  removed and not built (`8f186d888`). What fails is said in one place,
+  whatever the command line was (`938a21a00`).
+- **dbus says no to libaudit** (`28f26297b`), as to X11: it would have taken
+  it from the sysroot the day a package brought it.
+- **Every program of a build is started in one place** (`1cfa9e9c1`,
+  `program.rb`), in a process group of its own. **A signal to the package
+  manager alone ends its `make` and all that is under it** (`68c90ac22`):
+  asked to end, and killed after five seconds. Before, the `make` ran on with
+  the lock free. The lock of a build is held by its programs too
+  (`2f9f450e9`), so after a `SIGKILL` of the package manager the next build
+  waits for what still runs. Ctrl-Z stops the build and not the package
+  manager alone (`05509f184`).
+- **Wherever a stop comes, what is there is the old install or the new one,
+  whole** (`6e0331c87`). A test puts a Ctrl-C after every rename, move,
+  deletion, check and record of a rebuild; three places broke: a second
+  Ctrl-C while the old install was put back, a stop between moving the old
+  tree aside and noting it, and one between the sysroot's acceptance and the
+  install's, which were two instants and are one.
+- **A stop ends the run in one way** (`bb26640bf`, `stops.rb`): one line,
+  exit code 1, no traceback of Ruby, in every mode. A signal that was ignored
+  before the start stays ignored, in the build step too.
+- **A download that is stopped is no failed install** (`da3bb0f34`): a line
+  names the file and the bytes that are kept, and the next run asks for the
+  rest. A file that was complete and not yet renamed was thrown away and
+  fetched again: it is recognized and held to its pin.
+- **A stop in a removal waits** for the removal and for the sysroots
+  (`7b78692e0`): 0.04 seconds for the largest install, 2.3 for the six
+  sysroots. Before, a stop between the rename and the empty directories left
+  a stack that the next composition refused.
+- **An install is whole, or it is not installed** (`2d23bef8b`, `whole.rb`).
+  While an install is built again its place is held by its `.install` alone,
+  so a killed build leaves something for the check to report
+  (`NEEDS_REBUILD`) and to build again as what it was: a pinned version stays
+  pinned, and a package asked for by name is not made a dependency.
+- **The old install that a killed build had set aside comes back**
+  (`b3532245b`), at the next build of the same package and version, before
+  anything else. A sysroot with links to what is gone is composed by the next
+  run that writes.
+- **`-s -f` replaces, and does not remove first** (`758873299`). The lane
+  found on the way that `-s A X -f`, where A pins X at another version than
+  its default, removed X's default version and never built it again.
+- **`-C` holds the build while it rebuilds**, from the end of its menu, and
+  enters the install of the board that was asked for (`6685e4fcf`): with
+  `BOARD=licheerv-nano` it rebuilt qemu-virt's busybox. Its install is not
+  whole from the start of its make to the end.
+- **`--rebuild` and `--check-for-updates` are about the stack of `-H`**
+  (`d0fb7cc5b`), and **the suite says its seed** (`708abab24`), since a
+  failure that came once was one of the order of the tests (`fb7dcb9b8`:
+  every test has a package manager of its own).
+
+Kill trials on an overlay of the real toolchain, in the sandbox: `-H 11.5.0
+-s host_fribidi -f` killed with `SIGKILL` at 26 different times. In the
+eight that fell in the build or before the acceptance, the check said
+`NEEDS_REBUILD`, and the next `-s` put the old install back, built the new
+one, and left nothing under staging and no link to nothing.
+
+### Held back, for the next rebuild of the CI images
+
+One more on the local branch `exp-containers`: **`-C busybox` with a host
+compiler that is GCC 14 or later.** BusyBox 1.36.1 looks for ncurses by
+compiling a `main() {}` with no return type, which those compilers refuse,
+and says that ncurses is missing. The patch is the one that mconf has, a
+second copy for busybox. A patch makes every busybox install stale, the
+ones of the images too. The owner upgrades BusyBox to releases that its
+upstream calls stable only: 1.37.0 and 1.38.0 are not, so it stays at 1.36.1.
+
+### Open
+
+- `--upgrade` leaves the check at `NEEDS_UPGRADE`, exit code 2, for as long
+  as the old default version stays installed. The model says what the code
+  does: it needs a decision.
+- If one package manager composes the sysroot of a stack while the rebuild
+  of another in that stack then fails, the old install can be left without
+  its links until the next composition.
+- `-u` of a package does not wait for a `-C` of it that is running.
+- `-s -f` and `--rebuild` do not get through a file that moved from one
+  package to another: remove both and install them.
+- In the instant between two renames nothing is at the place of an install,
+  and the check is silent; a kill can leave the few bytes of a record's
+  temporary file, or the empty directory of a package.
+- While a stop waits for a removal, nothing on the screen says that it was
+  heard. A Ctrl-C in the few instructions before the handlers of the undo
+  are in place leaves the old install under staging, as a kill does, and is
+  repaired the same way.
+- Every run that writes spends 10 to 14 seconds in `write_missing_records`
+  before it starts.
+- `-C` asks about updating the config file, and rebuilds, when its menu was
+  left without saving.
+- The next upgrade of BusyBox has to move `HOST_VER_MCONF` with it: mconf's
+  build runs its own release's `silentoldconfig` on `other/busybox.config`,
+  and stops at an option that the file does not have.
+- macOS and FreeBSD: none of this round was run there.

@@ -443,6 +443,32 @@ document, "The fourth round"). What it changes for you:
   its build log, and then a riscv64 boot through U-Boot
   (`run_all_tests -c --boot loader`).
 
+**And a fifth round** (commit `708abab24` and the ones before it; the same
+document, "The fifth round"). It is about what a run leaves that is stopped
+or killed, and it is the part of all this that depends most on the system:
+none of it was run on a Mac. What to check there, beyond the suite passing:
+
+- **Signals and process groups** (`scripts/pkgmgr/program.rb`,
+  `stops.rb`). Every program of a build is started in a process group of its
+  own, is asked to end on INT, TERM, HUP or QUIT and killed after five
+  seconds, and inherits the lock of its build as an open file
+  (`File#flock`). Start a build of something that takes a minute, press
+  Ctrl-C, and look: one line, `*** Interrupted ***`, exit code 1, no `make`
+  or compiler left (`ps`), and the same build starts again at once. Then
+  Ctrl-Z and `fg` in the middle of a build: all of it stops, and goes on.
+- **The tests of `tests/test_program.rb` send real signals**, each to one
+  process that the test started. They were written to use Ruby's own
+  primitives only; if one fails or hangs on a Mac, that is a finding, with
+  the test's name and the seed (the first line of the run says `SEED=<n>`).
+- **An install is whole when it has its `.build_inputs`.** Every install
+  made before has it, so nothing changes state. If
+  `--check-for-updates` now names an install under `NEEDS_REBUILD` that was
+  fine before, look whether that file is there.
+- **`-s <pkg> -f` no longer removes first**: the old install goes under
+  `staging/replaced/` and is back if the build fails.
+- With the next rebuild of the CI images, busybox gets a patch (the check
+  for ncurses of its menu) and WILL be stale on the Mac too.
+
 ## Results on macOS
 
 (yours)
