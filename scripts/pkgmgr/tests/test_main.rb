@@ -648,6 +648,35 @@ class TestMainIntegration < Minitest::Test
     end
   end
 
+  # The version that top was built against was the default, then an old one,
+  # and then somebody removed it. The check named a remedy that had nothing
+  # to do, for ever. Its remedy ends it now, and it is one build.
+  def test_the_check_is_content_after_the_old_dependency_is_removed
+    with_fake_tc do
+      with_stubbed_externals do
+        now = "0.9.0"
+        dep = FakePackage.new("dep")
+        dep.define_singleton_method(:default_ver) { Ver(now) }
+        top = FakePackage.new("top", dep_list: [Dep("dep", false)])
+        app = FakePackage.new("app", dep_list: [Dep("top", false)])
+        [dep, top, app].each { |p| pkgmgr.register(p) }
+        assert_equal 0, run_cli("-s", "app", "-q").first
+        now = "1.0.0"
+        assert_equal 0, run_cli("--upgrade", "-q").first
+        assert_equal [0, ""], run_cli("--check-for-updates", "-q")
+        assert_equal 0, run_cli("-u", "dep:0.9.0", "-f", "-q").first
+        assert_equal [2, "NEEDS_REBUILD top\n"],
+                     run_cli("--check-for-updates", "-q")
+        FakePackage.clear_log!
+        assert_equal 0, run_cli("--rebuild", "-q").first
+        assert_equal %w[top], FakePackage.install_log
+        assert_equal [0, ""], run_cli("--check-for-updates", "-q")
+        assert_equal({ "dep" => Ver("1.0.0") },
+                     pkgmgr.world.of("top").first.against)
+      end
+    end
+  end
+
   def test_upgrade_nothing_to_do
     with_fake_tc do
       with_stubbed_externals do

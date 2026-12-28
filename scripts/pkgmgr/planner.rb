@@ -313,15 +313,20 @@ module Planner
   # install] pairs, dependencies first: a stale glibc is rebuilt before
   # the gcc that links it. `stack`: of_stack?.
   #
+  # And one that was built against something that is gone and that nobody
+  # can put back (absent): it is built again against what there is now.
+  #
   # One at a version that this tree does not know is not among them, whole
   # or not: it is not judged, and nothing here could build it again.
   def stale_installs(registry, world, scope, stack: nil)
 
+    away = absent(registry, world, scope)
     pairs = registry.all_packages.flat_map { |p|
       world.of(p.name).select { |i|
         raise ArgumentError, "#{p.name}: an unjudged world" if i.record.nil?
         next false if !of_target?(i, scope) || !of_stack?(i, stack)
-        !%i[ok unknown].include?(i.record)
+        next false if i.record == :unknown
+        i.record != :ok || !away[i].last.empty?
       }.map { |i| [p, i] }
     }
 
@@ -385,10 +390,13 @@ module Planner
     }
 
     # What each was built against, all of it settled before anything
-    # is planned around it.
+    # is planned around it. Not what is gone and nobody can put back: the
+    # version is then the one that a new install would get.
+    away = targets.to_h { |t| [t, absent(registry, world, t)] }
     against = stale.map { |pkg, inst, scope|
       versions, ambiguous = deps_of_install(registry, world, pkg, inst,
                                             scope)
+      versions = versions.except(*away[scope][inst].last)
       if inst.broken
         next versions.select { |n, _| inst.against.key?(n) }
       end
@@ -470,19 +478,36 @@ module Planner
     return [upgrades, stale, gone - upgrades - stale]
   end
 
+  # What each install needs and is not there, in two lists of names: what
+  # can be installed again, and what nobody can put back, since it was at a
+  # version that this tree does not build any more. The first is the
+  # check's NEEDS_INSTALL, and nothing that was built against it has to be
+  # built again. For the second the install itself has to be: NEEDS_REBUILD.
+  #
+  # Read from the tree each time: so it is the same whether somebody forced
+  # a removal, or it was killed, or a directory was deleted by hand.
+  def absent(registry, world, scope)
+    known = registry.known_versions(scope: scope)
+    return install_graph(registry, world, scope).last
+      .transform_values { |gone|
+        gone.group_by(&:first).partition { |n, all|
+          all.any? { |_, v| known[n].include?(v) }
+        }.map { |part| part.map(&:first) }
+      }
+  end
+
   # The packages some installed package was built against and that
-  # are not there: the names install_graph finds missing, for the
+  # can be installed again (absent), for the
   # installs of the scope's target. `stack`: of_stack?. In a judged world,
   # as nobody is asked to put back what only an install at a version that
   # this tree does not know was built against.
   def missing_dependencies(registry, world, scope, stack: nil)
-    _, _, missing = install_graph(registry, world, scope)
-    return missing.flat_map { |i, gone|
-      # mutation: equivalent -- an empty list maps to an empty list
-      next [] if gone.empty?
+    return absent(registry, world, scope).flat_map { |i, (again, _)|
+      # mutation: equivalent -- an empty list is an empty list
+      next [] if again.empty?
       next [] if !of_target?(i, scope) || !of_stack?(i, stack)
       next [] if i.record == :unknown
-      gone.map(&:first)
+      again
     }.uniq
   end
 
@@ -779,13 +804,18 @@ module Planner
   # this. `scope` is the request's; the recipe is asked at the
   # install's own. Returns [versions, ambiguous], the second naming
   # the dependencies with two installs and no record.
+  #
+  # A Tilck stack was built against nothing: it is a list of packages, and
+  # needs each at whichever version is there. What its record says is of the
+  # day on which it was installed.
   def deps_of_install(registry, world, pkg, inst, scope)
 
     ambiguous = []
     sc = pkg.scope_at(inst, scope)
 
+    said = pkg.metapackage? ? {} : inst.against
     versions = pkg.at(sc).dep_list_for(inst.ver).to_h { |d|
-      next [d.name, inst.against[d.name]] if inst.against.key?(d.name)
+      next [d.name, said[d.name]] if said.key?(d.name)
       next [d.name, d.ver] if d.ver
       dep = registry.get(d.name)
       # One that is not whole was as much there when this was built.
@@ -810,22 +840,35 @@ module Planner
   # found at from this install's own scope, plus the cross compiler a
   # target install is built by. A dependency whose version cannot be
   # known -- no record, two present -- keeps every version present:
-  # --autoremove must never take the one that was meant.
+  # --autoremove must never take the one that was meant. So each is
+  # [name, versions, coordinates], and any of the versions will do.
+  #
+  # What the install says that it was built against is among them where
+  # today's recipe has no use for it too: this one was built with it. But
+  # for a name that is no package any more, of which nobody can say where
+  # it would be.
   def needs_of(registry, world, inst, scope)
 
     pkg = inst.pkg
     sc = pkg.scope_at(inst, scope)
     versions, ambiguous = deps_of_install(registry, world, pkg, inst, scope)
 
-    wanted = versions.flat_map { |n, v|
-      dep = registry.get(n)
+    if !pkg.metapackage?
+      versions = inst.against.select { |n, _| registry.get(n) }
+                             .merge(versions)
+    end
+
+    wanted = versions.map { |n, v|
       vers = ambiguous.include?(n) ? world.of(n).map(&:ver).uniq : [v]
-      vers.map { |dv| [n, dv, coords_of_install_for(dep, dv, sc)] }
+      dep = registry.get(n)
+      [n, vers, vers.flat_map { |dv|
+        coords_of_install_for(dep, dv, sc)
+      }.uniq]
     }
 
     if pkg.target? && (cc = registry.get(sc.arch.cross_cc_pkg))
       v = cc.at(sc).default_ver
-      wanted << [cc.name, v, coords_of_install_for(cc, v, sc)]
+      wanted << [cc.name, [v], coords_of_install_for(cc, v, sc)]
     end
 
     return wanted
@@ -846,9 +889,11 @@ module Planner
       found = []
       gone = []
 
-      for n, v, coords in needs_of(registry, world, i, scope) do
-        here = (by_key[[n, v]] || []).select { |d| coords.include?(d.coords) }
-        here.empty? ? gone << [n, v] : found.concat(here)
+      for n, vers, coords in needs_of(registry, world, i, scope) do
+        here = vers.flat_map { |v| by_key[[n, v]] || [] }
+                   .select { |d| coords.include?(d.coords) }
+        found.concat(here)
+        gone.concat(vers.map { |v| [n, v] }) if here.empty?
       end
 
       needs[i] = found

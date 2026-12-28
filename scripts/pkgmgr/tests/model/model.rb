@@ -885,27 +885,45 @@ module Model
   # list of those that it can have been: the one that it says; else the
   # pin, the one version present, or the default. Every version present
   # when there are two, since the one meant is not knowable.
+  #
+  # SPEC: a Tilck stack was not built, and against nothing: it is a list of
+  # packages. It needs each of today's members, at whichever version is
+  # there, and what its record says of the day on which it was installed is
+  # not a need. By the record, an upgrade of busybox and the removal of the
+  # old one left every stack without its busybox, with the new one there.
   def versions_meant(registry, world, key, dep, pin, scope)
-    said = key.against[dep] || pin
+    said = registry[key.name].meta ? pin : key.against[dep] || pin
     return [said] if said
     present = keys_of(world, dep).map(&:ver).uniq
     return present if present.length > 1
     return [present.first || default_of(registry, dep, scope)]
   end
 
-  # What one install needs: each dependency at the version it was built
+  # What one install needs, as [name, versions that will do, the installs
+  # of them that are there]: each dependency at the version it was built
   # against, at the coordinates it is found at from the install's own
   # context. deps_of includes the cross compiler a target is built by.
-  def needed_by(registry, world, key, scope)
-    sc = scope_at(registry, key, scope)
+  #
+  # SPEC: what the install says that it was built against is needed too
+  # where today's recipe has no use for it any more: this one was built
+  # with it. (Of a name that is no package now nobody can say anything.)
+  def needs(registry, world, key, scope)
     return [] if registry[key.name].nil?
-    registry.deps_of(key.name, sc).flat_map { |d, pin|
-      next [] if registry[d].nil?
+    sc = scope_at(registry, key, scope)
+    deps = registry.deps_of(key.name, sc)
+    if !registry[key.name].meta
+      deps += (key.against.keys - deps.map(&:first)).map { |d| [d, nil] }
+    end
+    return deps.reject { |d, _| registry[d].nil? }.map { |d, pin|
       vers = versions_meant(registry, world, key, d, pin, sc)
       at = install_coords(registry[d], sc)
-      world.select { |x| x.name == d && vers.include?(x.ver) &&
-                         at.include?(x.coords) }
+      [d, vers, world.select { |x| x.name == d && vers.include?(x.ver) &&
+                                   at.include?(x.coords) }]
     }
+  end
+
+  def needed_by(registry, world, key, scope)
+    return needs(registry, world, key, scope).flat_map(&:last)
   end
 
   # SPEC: --autoremove removes every :auto install that nothing kept
@@ -1064,12 +1082,36 @@ module Model
     return known_versions(registry, key.name, scope).include?(key.ver)
   end
 
-  # Those that are not whole, and those that were built from something
-  # else.
+  # What an install was built against and that is gone, at a version that
+  # the tree does not know: nobody can put it back.
+  #
+  # SPEC: which of the two remedies is right follows from that. A version
+  # that the tree knows can be installed again, and nothing that was built
+  # against it has to be built again: NEEDS_INSTALL (missing_dependencies).
+  # For one that it does not know what was built against it is built again,
+  # against the version that its recipe asks for now: NEEDS_REBUILD. It is
+  # read from the tree, so it is the same after -u -f, after a removal that
+  # was killed, and after somebody deleted a directory. And it is of the
+  # installs whose own record names what is gone. What was built against
+  # those is not stale: they are there, and stay at their version.
+  #
+  # The implementation said NEEDS_INSTALL in both cases. In the second, -s
+  # answered that the package is installed, and --rebuild wanted the old
+  # version back.
+  def lost(registry, world, key, scope)
+    return needs(registry, world, key, scope).select { |d, vers, there|
+      there.empty? && (vers & known_versions(registry, d, scope)).empty?
+    }.map(&:first)
+  end
+
+  # Those that are not whole, those that were built from something else,
+  # and those that have lost something that nobody can put back.
   def stale(registry, world, scope, stack)
     return world.select { |k|
       of_target?(registry, k, scope) && of_stack?(registry, k, stack) &&
-        known?(registry, k, scope) && (!k.whole? || k.record != :ok)
+        known?(registry, k, scope) &&
+        (!k.whole? || k.record != :ok ||
+         !lost(registry, world, k, scope).empty?)
     }
   end
 
@@ -1090,11 +1132,15 @@ module Model
   # nothing pins, that is unknowable, and nil says so.
   #
   # SPEC: of one that is not whole nothing is guessed that it does not say,
-  # and nothing of it
-  # refuses a run: it is not there to be used as it was, and is built as a
-  # new one would be in its place.
+  # and nothing of it refuses a run: it is not there to be used as it was,
+  # and is built as a new one would be in its place.
+  #
+  # SPEC: what is lost is not asked for again: the version is the one that
+  # a new install would be built against.
   def built_against(registry, world, key, scope)
+    gone = lost(registry, world, key, scope)
     deps = registry.deps_of(key.name, scope)
+                   .reject { |d, _| gone.include?(d) }
     deps = deps.select { |d, _| key.against.key?(d) } if !key.whole?
     return deps.map { |d, pin|
       meant = versions_meant(registry, world, key, d, pin, scope)
@@ -1219,7 +1265,8 @@ module Model
   # SPEC: a dependency an installed package was built against that has
   # no install at the version and coordinates it would be found at is
   # missing, and --check-for-updates says so: an installed package
-  # nothing can build with is not a tree that is up to date. Asked of
+  # nothing can build with is not a tree that is up to date. One that
+  # nobody can put back is not said here (lost). Asked of
   # the installs of the target, and of the stack that -H names, and at the
   # versions that the tree knows, as the rest of the report is.
   def missing_dependencies(registry, world, scope, stack)
@@ -1227,15 +1274,9 @@ module Model
       next [] if !of_target?(registry, k, scope)
       next [] if !of_stack?(registry, k, stack)
       next [] if !known?(registry, k, scope)
-      sc = scope_at(registry, k, scope)
-      registry.deps_of(k.name, sc).filter_map { |d, pin|
-        next nil if registry[d].nil?
-        vers = versions_meant(registry, world, k, d, pin, sc)
-        at = install_coords(registry[d], sc)
-        found = world.any? { |x| x.name == d && vers.include?(x.ver) &&
-                                 at.include?(x.coords) }
-        found ? nil : d
-      }
+      needs(registry, world, k, scope)
+        .select { |_, _, there| there.empty? }.map(&:first) -
+        lost(registry, world, k, scope)
     }.uniq
   end
 

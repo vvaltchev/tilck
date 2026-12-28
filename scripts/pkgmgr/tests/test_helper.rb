@@ -437,7 +437,7 @@ module TestHelper
   #   origin:  :default or :pinned, what .install says under origin
   #
   def fake_install(pkg, ver = nil, at: nil, record: :ok, origin: :default,
-                   mark: :manual)
+                   mark: :manual, against: {})
 
     b = bound(pkg)
     ver ||= b.default_ver
@@ -460,7 +460,7 @@ module TestHelper
                         coords: at || b.coords(ver),
                         default_install: origin == :default,
                         manual: mark == :manual, host: Host.env, stack: nil,
-                        against: {})
+                        against: against)
     pkgmgr.installs_changed!
     pkgmgr.refresh
 

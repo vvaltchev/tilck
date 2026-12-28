@@ -216,7 +216,8 @@ module Exhaustive
   def keys_of(cands)
     return cands.map { |x|
       Model::Key.new(name: x.name, ver: x.ver, coords: x.coords,
-                     record: x.record, origin: x.origin, mark: x.mark)
+                     record: x.record, origin: x.origin, mark: x.mark,
+                     against: x.against)
     }.to_set
   end
 
@@ -264,7 +265,8 @@ module Exhaustive
                            at: cand.coords,
                            record: cand.record == :unknown ? :changed
                                                            : cand.record,
-                           origin: cand.origin, mark: cand.mark)
+                           origin: cand.origin, mark: cand.mark,
+                           against: cand.against)
           }
           read = World.scan(pkgmgr.all_packages)
           if read.installs.to_set != built.installs.to_set

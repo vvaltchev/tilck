@@ -1226,6 +1226,65 @@ class TestModelRebuild < Minitest::Test
                                           "--check-for-updates").out
   end
 
+  # What an install was built against is gone. If the tree knows the version,
+  # it can be put back, and nothing else has to be done. If not, what was
+  # built against it is built again with the version there is now: that
+  # install, and not what was built against it in its turn, which finds it
+  # at the version that it always had. The implementation wanted the old one
+  # back, and no command could end that but a forced build.
+  def test_what_an_install_was_built_against_is_gone
+    r = reg(Model::Shape.make("app", :target, arch_list: %w[i386],
+                              deps: [["top", nil]]),
+            Model::Shape.make("top", :target, arch_list: %w[i386],
+                              deps: [["dep", nil]]),
+            Model::Shape.make("dep", :target, arch_list: %w[i386],
+                              default_ver: "2.0.0"))
+    go = ->(world, *argv) { Model.step(r, world, Model.parse(argv), ctx) }
+    said = ->(w) { go.(w, "--check-for-updates").out }
+    dep = ->(v) { Model.key("dep", v, tgt, mark: :auto) }
+    top = ->(v) { Model.key("top", "1.0.0", tgt, against: { "dep" => v }) }
+    app = Model.key("app", "1.0.0", tgt, against: { "top" => "1.0.0" })
+
+    # With the old one there, whatever else is, nothing is needed.
+    assert_equal "", said.(Set[app, top.("1.0.0"), dep.("1.0.0"),
+                              dep.("2.0.0")])
+    # Gone, and unknown: top is built again, with the new one, which is put
+    # in first where it is not there.
+    whole = Set[app, top.("2.0.0"), dep.("2.0.0")]
+    for w in [Set[app, top.("1.0.0"), dep.("2.0.0")],
+              Set[app, top.("1.0.0")]] do
+      assert_equal "NEEDS_REBUILD top", said.(w)
+      assert_equal whole, go.(w, "--rebuild").world
+    end
+    # Gone, and known: it is installed again, and nothing is built again.
+    w = Set[app, top.("2.0.0")]
+    assert_equal "NEEDS_INSTALL dep", said.(w)
+    assert_equal w, go.(w, "--rebuild").world
+    back = Model.key("dep", "2.0.0", tgt)
+    assert_equal w + [back], go.(w, "-s", "dep").world
+    assert_equal "", said.(w + [back])
+  end
+
+  # A Tilck stack is a list of packages: a member at any version will do,
+  # and one that is gone is missing. Its own record says 1.0.0.
+  def test_a_stack_needs_its_members_at_whichever_version_is_there
+    r = reg(Model::Shape.make("bb", :target, default: true,
+                              arch_list: %w[i386], default_ver: "2.0.0"),
+            Model::Shape.make("tilck-i386-pc", :target, versions: %w[1],
+                              arch_list: %w[i386], board_list: %w[pc],
+                              meta: true))
+    list = Model.key("tilck-i386-pc", "1", tgt, against: { "bb" => "1.0.0" })
+    go = ->(world, *argv) { Model.step(r, world, Model.parse(argv), ctx) }
+    said = ->(w) { go.(w, "--check-for-updates").out }
+    assert_equal "", said.(Set[list, Model.key("bb", "2.0.0", tgt)])
+    assert_equal "", said.(Set[list, Model.key("bb", "1.0.0", tgt,
+                                               origin: :pinned)])
+    assert_equal "NEEDS_INSTALL bb", said.(Set[list])
+    # ...and holds whichever is there from --autoremove.
+    w = Set[list, Model.key("bb", "2.0.0", tgt, mark: :auto)]
+    assert_equal w, go.(w, "--autoremove").world
+  end
+
   # A version that the package offers, or at which another one pins it, is
   # known beside the default, and each is judged by itself.
   def test_every_version_that_the_tree_knows_is_judged

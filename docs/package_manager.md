@@ -1000,7 +1000,20 @@ is another one then, or none, `-C` says so and builds nothing.
 
 **A rebuild of a dependency does not make what was built against it stale**,
 not even a rebuild from another recipe. Of the packages an install was built
-against, only one that is no longer there is reported, as `NEEDS_INSTALL`.
+against (`against:` in its `.install`), only one that is no longer there is
+reported, and what has to be done depends on its version:
+
+  * this source tree still builds that version: `NEEDS_INSTALL`, and `-s` puts
+    it back. Nothing that was built against it has to be built again;
+  * it does not, so nobody can put it back: `NEEDS_REBUILD`, for the installs
+    whose own record names it. `--rebuild` builds each against the version
+    that a new install would get, and installs that one first if it is not
+    there. What was built against *those* installs is not touched.
+
+This is read from the tree each time, so it is the same whether the removal was
+forced, was killed, or was done by hand. A Tilck stack was not built against
+anything, whatever its record says: it is a list of packages, and it is content
+with whichever version of each is there.
 
 **A recipe is only a recipe at some coordinates.** A build step may name
 the archiver as `#{default_arch.gcc_tc}-linux-ar`, so the same version

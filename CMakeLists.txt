@@ -483,7 +483,9 @@ if (_upgrade_rc EQUAL 2)
     #                distro moved them), so what is installed no
     #                longer matches what it was built from; or an
     #                install is not whole, since the run that was
-    #                building it was killed
+    #                building it was killed; or what it was built
+    #                against is gone, at a version that this source
+    #                tree does not build any more
     #                -> --rebuild
     # NEEDS_INSTALL: a package an installed one was built against is
     #                gone -> -s <pkg>, or the plain default install

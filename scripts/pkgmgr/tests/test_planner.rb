@@ -688,6 +688,50 @@ class TestPlanner < Minitest::Test
     end
   end
 
+  # What an install needs and is not there, in two: what can be put back and
+  # what cannot. The recipe of today is not the only one who says what is
+  # needed: the install was built with what its record names. Of a name that
+  # is no package nobody knows where it would be, and none is asked for.
+  def test_what_is_absent_can_be_put_back_or_not
+    with_fake_tc do
+      d = moved_on("d")
+      old, now = Ver("1.0.0"), Ver("2.0.0")
+      e = FakePackage.new("e")
+      t = FakePackage.new("t", dep_list: [Dep("d", false)])
+      [e, t].each { |p| pkgmgr.register(p) }
+      away = ->(against) {
+        fake_install(t, against: against)
+        w = judged
+        [Planner.absent(pkgmgr, w, scope).values_at(*w.of("t")).first,
+         Planner.check_updates(pkgmgr, w, [scope]).last]
+      }
+      assert_equal [[["d"], []], ["NEEDS_INSTALL d"]], away.({ "d" => now })
+      assert_equal [[[], ["d"]], ["NEEDS_REBUILD t"]], away.({ "d" => old })
+      assert_equal [[["d", "e"], []], ["NEEDS_INSTALL d e"]],
+                   away.({ "d" => now, "e" => old })
+      assert_equal [[["d"], ["e"]],
+                    ["NEEDS_REBUILD t", "NEEDS_INSTALL d"]],
+                   away.({ "d" => now, "e" => Ver("0.5.0"), "x" => old })
+
+      # Built again it is against what the recipe names, at the version of
+      # today, which is put in first.
+      p = Planner.plan_rebuild(pkgmgr, judged, [scope])
+      assert_equal [["d", now], ["t", Ver("1.0.0")]],
+                   p.builds.map { |b| [b.name, b.ver] }
+      assert_equal({ "d" => now }, p.builds.last.against)
+
+      # Not from before its version was written down: with none there it is
+      # the one of today. With two, elsewhere, it was one or the other, and
+      # one of them can be put back. And where one of them is here, it does.
+      assert_equal ["NEEDS_INSTALL d"], away.({}).last
+      there = d.at(scope.with(arch: RV))
+      [old, now].each { |v| fake_install(d, v, at: there.coords(v)) }
+      assert_equal [[["d"], []], ["NEEDS_INSTALL d"]], away.({})
+      fake_install(d, old, origin: :pinned)
+      assert_equal [[[], []], []], away.({})
+    end
+  end
+
   # ...and nobody has to put back what only that one was built against.
   def test_what_an_install_that_is_not_judged_needs_is_not_missing
     with_fake_tc do

@@ -158,6 +158,14 @@ module Exhaustive
     "gone"         => -> { [Pkg.new("a", arch_list: [I386], gone: ["0.9.0"],
                                     dep_list: [Dep("b", false)]),
                             Pkg.new("b", arch_list: [I386])] },
+    # ...and what was built with the version that is gone, two levels of
+    # it: b was built against c, and a against b.
+    "built_with"   => -> { [Pkg.new("a", arch_list: [I386],
+                                    dep_list: [Dep("b", false)]),
+                            Pkg.new("b", arch_list: [I386],
+                                    dep_list: [Dep("c", false)]),
+                            Pkg.new("c", arch_list: [I386],
+                                    gone: ["0.9.0"])] },
     "chain"        => -> { [Pkg.new("a", dep_list: [Dep("b", false)]),
                             Pkg.new("b", dep_list: [Dep("c", false)]),
                             Pkg.new("c")] },
@@ -205,9 +213,13 @@ module Exhaustive
 
   # One installation that could exist: what fake_install needs.
   Candidate = Struct.new(:name, :ver, :coords, :record, :origin,
-                         :mark) do
+                         :mark, :against) do
     def same_place?(o) = name == o.name && ver == o.ver && coords == o.coords
-    def to_s = "#{name}@#{ver} #{coords} #{record}/#{origin}/#{mark}"
+    def to_s
+      with = against.map { |n, v| " #{n}:#{v}" }.join
+      return "#{name}@#{ver} #{coords} #{record}/#{origin}/#{mark}" \
+             "#{" against#{with}" if !with.empty?}"
+    end
   end
 
   # Each shape enumerates the axis it is about. A single-package shape
@@ -218,14 +230,31 @@ module Exhaustive
   # single-package shapes already ask, and made one shape (diamond)
   # cost more than the other fourteen together.
   NARROW = %w[stack_pin stack_cc_dep cross_cc cross_cc_two chain diamond
-              conflict default meta world gone].freeze
+              conflict default meta world gone built_with].freeze
 
   # ...but for the records of a chain: a rebuild is of an install whose
   # record says that it is stale, and what it needs may be missing behind
   # one that is there. Or it may be there beside one that nobody judges.
   STALE_TOO = %w[chain gone].freeze
 
-  def candidates(pkgs, narrow: false, stale: !narrow)
+  # The shapes in which an install says what it was built against, and that
+  # is any version of it that there can have been. In the others none says
+  # it, as if all were from before that was written down: what they are
+  # about does not depend on it, and each version makes one case more.
+  RECORDED = %w[built_with].freeze
+
+  # What an install of `p` can say about that: one version or another of
+  # each package that it needs.
+  def againsts(p, pkgs)
+    choices = p.dep_list.map { |d|
+      dep = pkgs.find { |x| x.name == d.name }
+      (dep.installable_versions + dep.gone).map { |v| [d.name, v] }
+    }
+    return choices.empty? ? [{}] : choices[0].product(*choices[1..])
+                                             .map(&:to_h)
+  end
+
+  def candidates(pkgs, narrow: false, stale: !narrow, recorded: false)
     out = []
     for p in pkgs do
       b = p.at(Exhaustive.harness.scope)
@@ -240,11 +269,12 @@ module Exhaustive
         records = stale ? [:ok, :changed] : [:ok]
         records = [:unknown] if gone.include?(v)
         marks = [:manual, :auto]
-        for c in coords do
+        said = recorded ? againsts(p, pkgs) : [{}]
+        for c, a in coords.product(said) do
           for r in records do
             for o in origins do
               for m in marks do
-                out << Candidate.new(p.name, v, c, r, o, m)
+                out << Candidate.new(p.name, v, c, r, o, m, a)
               end
             end
           end
@@ -252,7 +282,7 @@ module Exhaustive
           # Its origin is the one that a request by version would not give
           # it, so that a build which does not keep it is seen.
           for m in marks do
-            out << Candidate.new(p.name, v, c, :broken, :default, m)
+            out << Candidate.new(p.name, v, c, :broken, :default, m, a)
           end
         end
       end
@@ -326,7 +356,7 @@ module Exhaustive
     return with_the_cross_compiler_of(cand.coords) {
       pkg.at(sc).future_install(
         cand.ver, default_install: cand.origin == :default,
-        manual: cand.mark == :manual
+        manual: cand.mark == :manual, against: cand.against
       ).with_broken(cand.record == :broken)
        .with_record(gone ? :unknown : cand.record)
     }
@@ -480,7 +510,8 @@ module Exhaustive
       pkgs = SHAPES.fetch(shape).call
       narrow = NARROW.include?(shape)
       cands = candidates(pkgs, narrow: narrow,
-                         stale: !narrow || STALE_TOO.include?(shape))
+                         stale: !narrow || STALE_TOO.include?(shape),
+                         recorded: RECORDED.include?(shape))
       # One that is not whole and one beside it, where the shape is about
       # the places of one package: with two beside it these shapes, the
       # biggest, had twice the cases (which were run once, and agreed). What
