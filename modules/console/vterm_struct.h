@@ -38,6 +38,9 @@ struct vterm {
     u16 saved_cur_row;         /* keeps primary buffer's cursor's row */
     u16 saved_cur_col;         /* keeps primary buffer's cursor's col */
 
+    u16 prog_saved_r;          /* the cursor saved by a program: as it was, */
+    u16 prog_saved_c;          /* so also with a wrap pending */
+
     u16 main_scroll_region_start;
     u16 main_scroll_region_end;
 

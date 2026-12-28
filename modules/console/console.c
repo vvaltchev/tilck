@@ -45,8 +45,6 @@ void reset_console_data(struct tty *t)
 {
     struct console_data *const cd = t->console_data;
 
-    cd->saved_cur_row = 0;
-    cd->saved_cur_col = 0;
     cd->attrs = 0;
     cd->user_color = t->curr_color;
     cd->c_set = 0;
@@ -355,11 +353,8 @@ tty_csi_s_handler(u32 *params,
                   struct term_action *a,
                   struct twfilter_ctx *ctx)
 {
-    struct tty *const t = ctx->t;
-
     /* SCP (Save Cursor Position) */
-    ctx->cd->saved_cur_row = vterm_get_curr_row(t->tstate);
-    ctx->cd->saved_cur_col = vterm_get_curr_col(t->tstate);
+    term_make_action_save_cursor(a);
 }
 
 static void
@@ -370,14 +365,8 @@ tty_csi_u_handler(u32 *params,
                   struct term_action *a,
                   struct twfilter_ctx *ctx)
 {
-    struct console_data *const cd = ctx->cd;
-
     /* RCP (Restore Cursor Position) */
-    term_make_action_move_cursor(
-        a,
-        cd->saved_cur_row,
-        cd->saved_cur_col
-    );
+    term_make_action_restore_cursor(a);
 }
 
 static void

@@ -19,6 +19,8 @@ enum term_action_type {
     a_move_cur,
     a_move_cur_rel,
     a_reverse_line_feed,
+    a_save_cursor,
+    a_restore_cursor,
     a_reset,
     a_enable_cursor,
     a_use_alt_buffer,
@@ -179,6 +181,22 @@ term_make_action_reverse_line_feed(struct term_action *a)
 {
     *a = (struct term_action) {
         .type1 = a_reverse_line_feed,
+    };
+}
+
+static ALWAYS_INLINE void
+term_make_action_save_cursor(struct term_action *a)
+{
+    *a = (struct term_action) {
+        .type1 = a_save_cursor,
+    };
+}
+
+static ALWAYS_INLINE void
+term_make_action_restore_cursor(struct term_action *a)
+{
+    *a = (struct term_action) {
+        .type1 = a_restore_cursor,
     };
 }
 

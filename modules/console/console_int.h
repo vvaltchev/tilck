@@ -29,8 +29,6 @@ struct twfilter_ctx {
 
 struct console_data {
 
-    u16 saved_cur_row;
-    u16 saved_cur_col;
     u32 attrs;
 
     u8 user_color;       /* color before attrs */

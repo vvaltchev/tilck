@@ -3485,8 +3485,6 @@ TEST_F(console_test_full_row, the_cursor_reports_the_last_column)
     for (int row = 0; row < TEST_TERM_ROWS; row++) {
 
         const string last_cell = report_of(row, TEST_TERM_COLS - 1);
-        vector<string> expected = rows;
-        expected[row] = full_row;
 
         draw_full_row(row);
         ASSERT_EQ(reported_position(), last_cell);
@@ -3494,16 +3492,6 @@ TEST_F(console_test_full_row, the_cursor_reports_the_last_column)
         /* To ask does not move it: the next character goes on the next row */
         console_write("Z");
         ASSERT_EQ(cursor_col, 1);
-
-        /* That's the position to save too, and there is a cell to go back to */
-        draw_full_row(row);
-        console_write("\033[s\033[1;1H\033[u");
-        ASSERT_EQ(reported_position(), last_cell);
-        console_write("Z");
-        expected[row].back() = 'Z';
-        ASSERT_NO_FATAL_FAILURE(
-            check_screen(expected, "save and restore at row " + to_string(row))
-        );
 
         /* In any other column, it's just the column */
         set_cursor_to(row, 7);
@@ -3555,7 +3543,6 @@ TEST_F(console_test_full_row, the_moves_begin_from_the_last_column)
         { "\033[7G",    row,     6        },
         { "\033[7`",    row,     6        },
         { "\033[2;3H",  1,       2        },
-        { "\033[s\033[1;1H\033[u", row, last },
     };
 
     for (const auto &m : moves) {
@@ -3985,5 +3972,29 @@ TEST_F(console_test_big_screen, the_terminal_is_not_bigger_than_its_buffer)
                        << (mem ? "" : ", and no memory for it");
             }
         }
+    }
+}
+
+TEST_F(console_test_full_row, csi_s_saves_the_pending_wrap_too)
+{
+    const int last = TEST_TERM_COLS - 1;
+
+    for (int row = 0; row < TEST_TERM_ROWS; row++) {
+
+        /* From the end of a full row, the text goes on where it was */
+        draw_full_row(row);
+        console_write("\033[s\033[1;1H\033[u");
+        ASSERT_EQ(reported_position(), report_of(row, last));
+        console_write("Z");
+        ASSERT_EQ(cursor_col, 1);
+        ASSERT_EQ(screen()[cursor_row - 1], full_row);
+        ASSERT_EQ(screen()[cursor_row].substr(0, 1), "Z");
+
+        /* On the last column, but with no wrap pending there */
+        draw_full_row(row);
+        set_cursor_to(row, last);
+        console_write("\033[s\033[1;1H" "\033[uZ");
+        const u16 cell = test_video_framebuffer[row][last];
+        ASSERT_EQ((char)vgaentry_get_char(cell), 'Z');
     }
 }
