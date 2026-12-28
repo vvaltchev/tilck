@@ -3004,8 +3004,9 @@ TEST_F(console_test_editing, erase_after_a_change_of_echoctl)
 
 /*
  * The key that erases is for the line discipline: what a program writes is not
- * a key. With `stty erase ^H`, the two have the same code: one takes a character
- * away and the other one just moves the cursor, as ash does for the left arrow.
+ * a key. With `stty erase ^H`, the two have the same code: one takes away a
+ * character and the other one just moves the cursor, as ash does for the left
+ * arrow.
  */
 TEST_F(console_test_editing, the_erase_key_is_only_for_the_input)
 {
@@ -3090,7 +3091,8 @@ TEST_F(console_test_editing, erase_goes_back_step_by_step)
                 /*
                  * After a full row, the cursor is still on its last column.
                  * When it comes back from the next row, it is at the beginning
-                 * of that one: the same place, as the next character goes there.
+                 * of that one: the same place, as the next character goes
+                 * there.
                  */
                 if (expected.back() == last_col && cursor_row == row + 1) {
                     ASSERT_EQ(cursor_col, 0);
