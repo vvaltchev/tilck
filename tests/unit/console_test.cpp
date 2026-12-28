@@ -1734,7 +1734,7 @@ public:
  */
 TEST_F(console_test_ignored_seq, esc_and_one_final_byte)
 {
-    const string known = "[]PX^_cDEM78";
+    const string known = "[]PX^_cDEM78H";
 
     for (char c = 0x30; c <= 0x7e; c++) {
         if (known.find(c) == string::npos)
@@ -5243,4 +5243,76 @@ TEST_F(console_test_alt_screen, the_view_goes_to_the_alternate_screen)
     ASSERT_NO_FATAL_FAILURE(
         check_screen({"main 16", "main 17", "main 18", "main 19", ""}, "main")
     );
+}
+
+/*
+ * The tab stops: `hts` (ESC H) and `tbc` (CSI 3 g) in terminfo, HTS and TBC in
+ * ECMA-48 (8.3.62 and 8.3.154).
+ */
+TEST_F(console_test_counts, tab_stops)
+{
+    const int last = TEST_TERM_COLS - 1;
+
+    const struct {
+        string text;                /* what a program writes */
+        vector<int> stops;          /* where the tabs go after that */
+    } cases[] = {
+
+        { "",                                   { 8, 16, last }             },
+        { "\033[1;4H\033H",                     { 3, 8, 16, last }          },
+        { "\033[3;4H\033H\033[2;11H\033H",      { 3, 8, 10, 16, last }      },
+        { "\033[1;4H\033H\033H",                { 3, 8, 16, last }          },
+        { "\033[1;9H\033[g",                    { 16, last }                },
+        { "\033[1;9H\033[0g",                   { 16, last }                },
+        { "\033[1;8H\033[g",                    { 8, 16, last }             },
+        { "\033[3g",                            { last }                    },
+        { "\033[3g\033[1;6H\033H",              { 5, last }                 },
+
+        /* From the last column, also after a full row */
+        { "\033[1;20H\033H",                    { 8, 16, last }             },
+        { string(20, 'x') + "\033H",            { 8, 16, last }             },
+
+        /* The other ones of ECMA-48, that nobody uses */
+        { "\033[1;9H\033[1g",                   { 8, 16, last }             },
+        { "\033[1;9H\033[4g",                   { 8, 16, last }             },
+
+        /* The two screens have the same ones */
+        { "\033[1;4H\033H\033[?1049h",          { 3, 8, 16, last }          },
+        { "\033[?1049h\033[3g\033[?1049l",      { last }                    },
+
+        /* What clears the screen or moves the text does nothing to them */
+        { "\033[1;4H\033H\033[2J\033[3J",       { 3, 8, 16, last }          },
+        { "\033[1;4H\033H\033[99S\n\n\n\n\n\n", { 3, 8, 16, last }          },
+
+        /* A reset does */
+        { "\033[1;4H\033H\033c",                { 8, 16, last }             },
+        { "\033[3g\033c",                       { 8, 16, last }             },
+    };
+
+    for (const auto &c : cases) {
+
+        vector<int> stops;
+
+        console_write("\033c");
+        console_write(c.text.c_str());
+        console_write("\033[2;1H\033[2K");
+
+        for (size_t i = 0; i < c.stops.size(); i++) {
+            console_write("\t");
+            stops.push_back(cursor_col);
+        }
+
+        EXPECT_EQ(stops, c.stops) << "text: '" << c.text << "'";
+
+        /* The erase goes back over them, whatever the stops are now */
+        console_write("\033[3g");
+
+        for (size_t i = stops.size(); i > 0; i--) {
+            erase_echo({TERM_ECHO_TAB});
+            EXPECT_EQ(cursor_col, i > 1 ? stops[i - 2] : 0) << c.text;
+        }
+
+        console_write("\033[?1049l");
+        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    }
 }

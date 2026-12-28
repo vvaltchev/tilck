@@ -42,6 +42,7 @@ static const struct actions_table_item actions_table[] = {
     [a_insert_blank_chars]   = ENTRY(ins_blank_chars, 1),
     [a_simple_del_chars]     = ENTRY(del_chars_in_line, 1),
     [a_simple_erase_chars]   = ENTRY(erase_chars_in_line, 1),
+    [a_set_tab_stops]        = ENTRY(set_tab_stops, 2),
 };
 
 #undef ENTRY

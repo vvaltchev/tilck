@@ -38,12 +38,15 @@ call for each one.
   inside of one. What changes a cell, or moves it, does the same to its mark: so
   the tab is there as long as all of its cells are. A tab on the last column has
   no cells: for each row, the map has the number of those tabs, and their erase
-  moves nothing. The cells that become empty take the color of the one at the
-  cursor, where nothing has been typed: the row looks as before.
+  moves nothing. The map is about the tabs that are there, whatever the tab stops
+  are now: these ones, that a program can change (ESC H, CSI g), only say where
+  the next tab goes. The cells that become empty take the color of the one at
+  the cursor, where nothing has been typed: the row looks as before.
 - The serial terminal sends backspace, space, backspace for each cell. For a tab,
   it sends the backspaces that it takes to go back to where the tab began: it
   keeps track of the column, from the bytes that it sends, and of the width of
-  the tab that ends at each stop of the row, ten numbers for 80 columns. After an
+  the tab that ends at each stop of the row, ten numbers for 80 columns. The stops
+  are every 8 columns: it does not know of the ones that a program sets. After an
   escape sequence or a byte over 127, it does not know the column until the next
   CR: then a tab counts as one cell. A line that is longer than a row of the
   terminal on the other side is erased there only up to the beginning of its last

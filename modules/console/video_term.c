@@ -32,7 +32,7 @@ static ALWAYS_INLINE u8 *ts_get_tabs_row(struct vterm *t, u32 row)
 
 static ALWAYS_INLINE size_t ts_get_tabs_buf_size(struct vterm *t)
 {
-    return t->rows * (t->cols + 1u);
+    return (t->rows + 1u) * (t->cols + 1u);
 }
 
 static void
@@ -253,6 +253,16 @@ static void ts_reset_alt_screen(struct vterm *t)
 
     memset16(t->other_screen, entry, (size_t)t->rows * t->cols);
     memset(t->alt_tabs_buf, 0, ts_get_tabs_buf_size(t));
+}
+
+/* The tab stops at the beginning and after a reset */
+static void ts_reset_tab_stops(struct vterm *t)
+{
+    if (!t->tab_stops)
+        return;
+
+    for (u32 col = 0; col < t->cols; col++)
+        t->tab_stops[col] = !(col % DEFAULT_TAB_SIZE);
 }
 
 static void ts_clear_row(struct vterm *t, u16 row, u8 color)
@@ -481,7 +491,7 @@ static void term_internal_write_tab(struct vterm *t, u8 color)
     u32 end, width;
     u8 *marks;
 
-    if (!t->tabs_buf) {
+    if (!t->tab_stops) {
 
         if (t->c < last_col)
             term_internal_write_printable_char(t, ' ', color);
@@ -503,7 +513,11 @@ static void term_internal_write_tab(struct vterm *t, u8 color)
         return;
     }
 
-    end = MIN((u32)round_up_at(t->c + 1, t->tabsize), last_col);
+    for (end = t->c + 1u; end < last_col; end++) {
+        if (t->tab_stops[end])
+            break;
+    }
+
     width = end - t->c;
 
     memset(&marks[t->c], TAB_INSIDE, width - 1);
@@ -571,7 +585,7 @@ static void term_internal_erase_tab(struct vterm *t, u8 color)
     u32 width;
     u8 *marks;
 
-    if (!t->tabs_buf) {
+    if (!t->tab_stops) {
         term_internal_erase_cell(t, color);
         return;
     }
@@ -790,8 +804,6 @@ init_vterm(term *_t,
      */
     bzero(t, sizeof(struct vterm));
 
-    t->tabsize = 8;
-
     if (intf) {
 
         t->cols = cols;
@@ -829,6 +841,8 @@ init_vterm(term *_t,
         if (t->main_tabs_buf) {
 
             t->tabs_buf = t->main_tabs_buf;
+            t->tab_stops = ts_get_tabs_row(t, t->rows);
+            ts_reset_tab_stops(t);
 
         } else {
 

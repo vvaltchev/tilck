@@ -30,6 +30,7 @@ enum term_action_type {
     a_insert_blank_chars,
     a_simple_del_chars,
     a_simple_erase_chars,
+    a_set_tab_stops,
 };
 
 /*
@@ -257,6 +258,16 @@ term_make_action_set_scroll_region(struct term_action *a,
 }
 
 static ALWAYS_INLINE void
+term_make_action_set_tab_stops(struct term_action *a, bool all, bool enabled)
+{
+    *a = (struct term_action) {
+        .type2 = a_set_tab_stops,
+        .arg1 = all,
+        .arg2 = enabled,
+    };
+}
+
+static ALWAYS_INLINE void
 term_make_action_ins_blank_chars(struct term_action *a, u16 num)
 {
     *a = (struct term_action) {
@@ -296,6 +307,7 @@ static void ts_clear_row(struct vterm *t, u16 row, u8 color);
 static void ts_clear_cells(struct vterm *t, u16 begin, u16 end, u8 color);
 static void ts_shift_cells(struct vterm *t, u16 dest, u16 src);
 static void ts_reset_alt_screen(struct vterm *t);
+static void ts_reset_tab_stops(struct vterm *t);
 static void term_int_scroll_up(struct vterm *t, u32 lines);
 static void term_internal_write_char2(struct vterm *t, char c, u8 color);
 static void term_internal_erase_cell(struct vterm *t, u8 color);

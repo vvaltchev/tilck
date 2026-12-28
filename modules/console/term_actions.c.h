@@ -242,6 +242,21 @@ term_action_restore_cursor(struct vterm *const t)
 
 DEFINE_TERM_ACTION_0(restore_cursor)
 
+/* The stop of the cursor's column, or all of them */
+static void
+term_action_set_tab_stops(struct vterm *const t, bool all, bool enabled)
+{
+    if (!t->tab_stops)
+        return;
+
+    if (all)
+        memset(t->tab_stops, enabled, t->cols);
+    else
+        t->tab_stops[ts_get_cursor_col(t)] = enabled;
+}
+
+DEFINE_TERM_ACTION_2(set_tab_stops, bool, bool)
+
 static void ts_use_main_screen(struct vterm *const t)
 {
     t->using_alt_buffer = false;
@@ -267,6 +282,7 @@ static void term_action_reset(struct vterm *const t)
 {
     ts_use_main_screen(t);
     ts_reset_alt_screen(t);
+    ts_reset_tab_stops(t);
 
     t->main_scroll_region_start = t->alt_scroll_region_start = 0;
     t->main_scroll_region_end = t->alt_scroll_region_end = t->rows - 1;

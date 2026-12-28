@@ -11,6 +11,8 @@
 #define TAB_MAX_WIDTH                                  0xfe
 #define TAB_INSIDE                                     0xff
 
+#define DEFAULT_TAB_SIZE                                  8
+
 /* The position of a cursor: as it was, so also with a wrap pending */
 struct saved_cursor {
     u16 r;
@@ -25,7 +27,6 @@ struct vterm {
 
     struct kmutex write_lock;  /* held by a write for all its units */
 
-    u16 tabsize;               /* term's current tab size */
     u16 rows;                  /* term's rows count */
     u16 cols;                  /* term's columns count */
 
@@ -81,6 +82,15 @@ struct vterm {
     u8 *tabs_buf;
     u8 *main_tabs_buf;
     u8 *alt_tabs_buf;
+
+    /*
+     * The tab stops, the same ones for both of the screens: for each column, if
+     * there is one. They say where the next tab goes, and nothing about the
+     * tabs that are already there. They are in the main map, in one more row
+     * after the ones of the screen. NULL without that map: then, a tab is just
+     * a space.
+     */
+    u8 *tab_stops;
 
     term_filter filter;
     void *filter_ctx;

@@ -649,6 +649,19 @@ tty_csi_X_handler(u32 *params,
     term_make_action_simple_erase_chars(a, n);
 }
 
+static void
+tty_csi_g_handler(u32 *params,
+                  int pc,
+                  u8 c,
+                  u8 *color,
+                  struct term_action *a,
+                  struct twfilter_ctx *ctx)
+{
+    /* 0: the tab stop at the cursor's column, 3: all of them */
+    if (params[0] == 0 || params[0] == 3)
+        term_make_action_set_tab_stops(a, params[0] == 3, false);
+}
+
 
 typedef void (*csi_seq_handler)(u32 *params,
                                 int pc,
@@ -681,7 +694,7 @@ static csi_seq_handler csi_handlers[256] =
     ['d'] = tty_csi_d_handler,         /* VPA: Move to row N (abs), same col */
     ['e'] = tty_csi_e_handler,         /* VPR: move down # rows */
     ['f'] = tty_csi_fH_handler,        /* HVP: Move to (N, M) [abs, 1-based] */
-    ['g'] = NULL,                      /* TBC: not implemented */
+    ['g'] = tty_csi_g_handler,         /* TBC: Clear the tab stops */
     ['h'] = NULL,                      /* SM: not implemented */
     ['l'] = NULL,                      /* RM: not implemented */
     ['m'] = tty_csi_m_handler,         /* SGR: Select Graphic Rendition */
@@ -934,6 +947,10 @@ tty_filter_end_esc_seq(u8 *c,
         case '8': /* DECRC: restore the cursor */
             tty_restore_style(ctx, color, vterm_is_on_alt_screen(t->tstate));
             term_make_action_restore_cursor(a);
+            break;
+
+        case 'H': /* HTS: a tab stop at the cursor's column */
+            term_make_action_set_tab_stops(a, false, true);
             break;
 
         case 'c':
