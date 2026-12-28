@@ -31,6 +31,9 @@
 #define IER_SLEEP_MODE_INTR        0b00010000
 #define IER_LOW_PWR_INTR           0b00100000
 
+/* Interrupt Identification Register (IIR) */
+#define IIR_NO_INTR_PENDING        0b00000001
+
 /* Line Status Register (LSR) */
 #define LSR_DATA_READY             0b00000001
 #define LSR_OVERRUN_ERROR          0b00000010
@@ -127,6 +130,15 @@ void init_serial_port(u16 port)
 
     outb(port + UART_MCR, MCR_DTR | MCR_RTS | MCR_AUX_OUTPUT_2);
     outb(port + UART_IER, IER_RCV_AVAIL_INTR);
+}
+
+/*
+ * It's right also when there is no UART at that address, as for COM3 and COM4
+ * on most of the machines: all the bits that are read from there are 1.
+ */
+bool serial_irq_pending(u16 port)
+{
+    return !(inb(port + UART_IIR) & IIR_NO_INTR_PENDING);
 }
 
 bool serial_read_ready(u16 port)

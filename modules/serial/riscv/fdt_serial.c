@@ -64,6 +64,15 @@ void init_serial_port(u16 port)
     /* do nothing */
 }
 
+/*
+ * Here, the UART cannot tell that: its interrupt has been turned off by now, in
+ * fdt_serial_generic_irq_handler(), until its data is read.
+ */
+bool serial_irq_pending(u16 port)
+{
+    return serial_read_ready(port);
+}
+
 bool serial_read_ready(u16 port)
 {
     struct fdt_serial_dev *uart;

@@ -33,6 +33,7 @@ bool hi_vmem_avail(void) { return false; }
 void setup_usermode_task_regs(void *r, void *entry, void *stack_addr) { }
 void invalidate_page(ulong vaddr) { }
 void init_serial_port(u16 port) { }
+bool serial_irq_pending(u16 port) { return false; }
 bool serial_read_ready(u16 port) { return false; }
 char serial_read(u16 port) { NOT_REACHED(); return 0; }
 void handle_fault(void *r) { }

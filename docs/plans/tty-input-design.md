@@ -540,3 +540,10 @@ readers are not woken; `tty_int.h` declares two `static` functions of
 - 2026-12-28: the design review, the prototype on `exp-tty-proto`, and the
   six decisions. Recorded here, in `tty-input-redesign.html` and in the
   roadmap.
+- 2026-12-28, step 0. The serial runner found a defect of the serial driver, on
+  a PC with no COM3, which is almost any of them. IRQ 4 is for COM1 and COM3.
+  When it came with COM1's data taken already, COM3 was asked if it had some,
+  and an address with no UART says always yes: the thread that serves the four
+  ports read from there forever, and the console had no input until the next
+  boot. With more VMs than CPUs, 2 to 4 boots of 100 ended like that. Now the
+  handler asks the UART if it has an interrupt pending.

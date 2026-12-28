@@ -6,6 +6,9 @@
 
 void init_serial_port(u16 port);
 
+/* Has the port an interrupt pending? For the handlers of a shared IRQ */
+bool serial_irq_pending(u16 port);
+
 bool serial_read_ready(u16 port);
 void serial_wait_for_read(u16 port);
 char serial_read(u16 port);
