@@ -44,10 +44,25 @@ map of the tabs. That was only for the tabs, it had to follow each change of the
 screen, and it cost a store in memory for each character that anybody wrote.
 
 **The value comes later than the byte.** The byte goes in the ring first, and
-its echo can wait for the end of a program's write. In the meantime, others can
-take the byte, empty the ring, and put a reply there. It's right in any case:
-a push sets the value of its slot to 0, and from then on nobody waits for the
-value of that slot. See the comment of `tty_inbuf_push()`.
+then its echo is drawn. In between, others can take the byte, empty the ring,
+and put something else in the same slot, as the reply to a query. It's right in
+any case: a push sets the value of its slot to 0, and from then on nobody waits
+for the value of that slot. That holds with one source of typed bytes for each
+tty, as today. See the comment of `tty_inbuf_push()`.
+
+**When the echo is drawn** depends on who types (`term_echo_in_unit()`):
+
+- On a serial tty, the bottom half of the port runs with the preemption enabled.
+  The echo waits for the terminal's write lock, that is for the end of a
+  program's write. This is the only place where something can happen between the
+  byte and its value.
+- On a video tty, the bottom half of the keyboard calls the handlers of the keys
+  with the preemption disabled (`modules/kb8042/generic_x86/kb.c`). The echo
+  takes no lock and is drawn at once, between two units of a program's write, as
+  it was before this design. So, during a write of more than one unit (80 bytes)
+  with no newline, a typed key can be echoed in the middle of that text, and
+  also inside an escape sequence of it, which is broken then. `TODO.md` has an
+  entry for that.
 
 **What comes back from outside is checked.** A program can write on the terminal
 in the middle of a line, and then the cursor is not where the line has left
@@ -74,17 +89,53 @@ The video terminal (`modules/console/term_echo.c.h`):
 The serial terminal (`modules/serial/serial_term.c`):
 
 - It has the same, without the colors, from the column that it keeps track
-  of. It knows it from the bytes that it sends, and it counts on 80 columns and
-  on a tab stop every 8, as nobody can tell it more than that.
-- It sends backspace, space, backspace for each cell. After the column 80, the
-  cursor of the other side is still there, or after it when that terminal is
-  wider: to erase that cell, it sends its number and an erase of the rest of the
-  row, which is right for both.
+  of. It knows it from the bytes that it sends. It counts on 80 columns, on a
+  tab stop every 8 of them, and on one in the last column.
+- It sends backspace, space, backspace for each cell. After the 80th cell of a
+  row, the cursor of the other side is still there, or after it when that
+  terminal is wider: to erase that cell, it sends its number and an erase of the
+  rest of the row, which is right for both.
 - After an escape sequence or a byte over 127, it does not know the column until
   the next CR: then a tab, or a backspace, counts as one column.
-- A line that is longer than 80 columns is erased exactly on a wider terminal.
-  With 80 columns, just its last row is erased: a backspace does not go up, and
-  the terminal cannot know if there is a row to go to.
+
+The serial terminal cannot know how wide the other side is, and on a wider one
+the row goes on where our count begins again. So, its erase is exact only in
+part (`TODO.md` has an entry for asking the other side its size). Here, the
+columns are from 0. It's exact for:
+
+- a line of text and tabs that stays within the first 80 cells of a row, on 80
+  columns or more. With more than 80, no tab from the column 72 on
+- text without tabs up to the 159th cell, on a wider terminal, when it does not
+  get to the last column there, and does not go on again after an erase that
+  took it back before the 80th cell
+
+On a wider terminal, it's not exact for:
+
+- a tab typed in the columns 72 to 79. There, it goes to the stop at 80, while
+  79 is the last column for us. Its erase is one backspace less than it takes: 7
+  of them from 72, 1 from 78, none from 79. After the 80th cell, a tab goes to
+  88, and its erase is nothing
+- the 160th cell of a line, and each 80 after that. Its erase is `ESC [80G`,
+  `ESC [K`, as for the 80th: the cursor goes to the column 79, and the cells
+  from there on are erased
+- the cell in the last column there, as the 100th with 100 columns. Its erase is
+  backspace, space, backspace, that erases the cell before that one
+- what is typed after a line of more than 80 cells was erased up to a cell
+  before the 80th: our column is not the one there, up to the next CR. After 120
+  cells and 79 erases, for example, a tab goes from 41 to 48, and its erase is 8
+  backspaces. With 80 more characters in place of the tab, the erase of the last
+  one is the one of the 80th cell
+
+And, on exactly 80 columns, for:
+
+- a line longer than 80 cells: only what is in its last row is erased, as a
+  backspace does not go up
+- a backspace, or a carriage return, typed after the 80th cell with ECHOCTL off.
+  Its erase is `ESC [81G`, that leaves the cursor on the last cell: the next
+  character is written over that one, and not in the next row
+
+These cases come from the model of the other side in the unit tests, and not
+from a real terminal.
 
 **The flags** (termios(3)). The line changes in the same way in all of the
 cases: the flags tell what is shown, when there was something to erase.

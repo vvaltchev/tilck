@@ -21,7 +21,49 @@ STATIC_ASSERT(STERM_UNIT_MAX <= TERM_UNIT_MAX_LEN);
 
 /*
  * The terminal on the other side of the line. We cannot know its size: this is
- * the one that the programs get from us as well.
+ * the one that the programs get from us as well. The other side can be wider,
+ * as any window can. We count the columns up to 80 and then again from the
+ * first one, while in a wider terminal the row just goes on. So, the erase of
+ * what is typed is exact only in part, also when we know the column (when we
+ * don't: see sterm_send()). Here, the columns are from 0.
+ *
+ * It's exact for:
+ *
+ *    - A line of text and tabs that stays within the first 80 cells of a row,
+ *      on 80 columns or more. With more of them, no tab from the column 72 on.
+ *
+ *    - Text without tabs up to the 159th cell, on a wider terminal. It must not
+ *      get to the last column there, and must not go on again after an erase
+ *      that took it back before the 80th cell.
+ *
+ * It's not exact on a wider terminal for:
+ *
+ *    - A tab typed in the columns 72 to 79. There, it goes to the stop at 80,
+ *      while the last column is 79 for us: from 72, its erase is 7 backspaces,
+ *      and the cursor stays at 73. From 79, it's nothing. After the 80th cell a
+ *      tab goes to 88, and its erase is nothing as well.
+ *
+ *    - The 160th cell, and each 80 after that: our row is full again. Its erase
+ *      is ESC [80G ESC [K, as for the 80th: the cursor goes to the column 79,
+ *      and all the cells from there on are erased.
+ *
+ *    - The last column there, as the 100th cell with 100 columns: we don't know
+ *      that the row is full. BS SP BS erases the cell before that one.
+ *
+ *    - What is typed after a line of more than 80 cells was erased up to a cell
+ *      before the 80th. Up to the next CR, our column is not the one there: a
+ *      tab can go back by too many columns, or the case of the 160th cell can
+ *      come earlier.
+ *
+ * And, on exactly 80 columns, for:
+ *
+ *    - A line longer than 80 cells: only what is in its last row is erased, as
+ *      a backspace does not go up.
+ *
+ *    - A backspace, or a carriage return, that is typed after the 80th cell and
+ *      echoed as it is, with ECHOCTL off. Its erase is ESC [81G, that goes to
+ *      the last cell: the next character is written over that one, and not in
+ *      the next row.
  */
 #define STERM_ROWS                                       25
 #define STERM_COLS                                       80
@@ -110,7 +152,10 @@ static void sterm_send(struct sterm *t, u8 c)
             break;
 
         case '\t':
-            /* There is a stop every 8 columns, and the last column is one */
+            /*
+             * There is a stop every 8 columns, and the last column is one. It's
+             * so with 80 columns: a wider terminal goes to the one at 80.
+             */
             if (t->col < STERM_COLS - 1) {
                 t->col = (u16)((t->col / STERM_TABSIZE + 1) * STERM_TABSIZE);
                 t->col = (u16)MIN(t->col, STERM_COLS - 1);
@@ -184,6 +229,9 @@ sterm_write(term *_t, struct io_cursor *c, const u8 *color)
  * erase up to the end of the row. It's right on both, and it leaves the cursor
  * where the next character has to go. They are `hpa` and `el` of `linux`, the
  * terminal type that the programs get from us.
+ *
+ * That's for the 80th cell of a row. After 80 more of them, a wider terminal is
+ * at the 160th, and the number is wrong there: see STERM_COLS.
  */
 static void sterm_erase_cell(struct sterm *t)
 {
@@ -294,9 +342,11 @@ static void sterm_undo_right(struct sterm *t, u32 cols)
 /*
  * Moves to the right, back to where a backspace or a carriage return came from.
  * After the last column, that could be in two places: on the last one, or after
- * it when the other side is wider than what we say. The number of the column is
- * right on both, and we need it also because there a backspace has moved to one
- * of two places. That's what STERM_COLS means here, for both of them.
+ * it when the other side is wider than what we say. With the number of the
+ * column, the cursor goes back there on both, and we need it also because there
+ * a backspace has moved to one of two places. So, that's what STERM_COLS means
+ * here, for both of them. But, with 80 columns, the row is not full anymore for
+ * that terminal: the next character goes over the last cell.
  */
 static void sterm_undo_left(struct sterm *t, u32 cols)
 {

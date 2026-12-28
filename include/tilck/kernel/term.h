@@ -113,7 +113,8 @@ struct term_interface {
      * The cells don't get back a text that was under the echo. A value that
      * does not fit with where the cursor is now does nothing.
      *
-     * As a write, it waits for its turn, and it's drawn in units.
+     * As echo(), it waits for the end of a program's write only when the caller
+     * can sleep, and the keyboard cannot: see term_echo_in_unit().
      */
     void (*undo_echo)(term *t, const u16 *echoes, size_t count);
 

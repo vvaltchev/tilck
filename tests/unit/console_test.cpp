@@ -5430,7 +5430,12 @@ TEST_F(console_test_units, the_color_is_read_when_the_write_begins_to_draw)
     ASSERT_EQ(test_video_framebuffer[0][0], make_vgaentry('A', red));
     ASSERT_EQ(test_video_framebuffer[0][1], make_vgaentry('b', red));
 
-    /* The echo of a character */
+    /*
+     * The echo of a character, from a caller that can sleep. In the kernel,
+     * that's the bottom half of a serial port, whose terminal has no colors.
+     * The keyboard's one cannot sleep: on a video tty, the echo never waits
+     * for the end of a write. See term_echo_in_unit().
+     */
     console_write("\033c");
     mutex.first = write_A_in_red;
     force_enable_preemption();
@@ -6364,9 +6369,14 @@ TEST_F(console_test_editing, erase_of_a_backspace)
 }
 
 /*
- * The echo of a typed byte waits for its turn to draw, and the byte is in the
+ * When the echo of a typed byte waits for its turn to draw, the byte is in the
  * ring already. In the meantime, others can take it from there, and can put
  * something else in its place. What undoes the echo is for that byte only.
+ *
+ * In the kernel, that happens only on a serial tty: here, on a video tty, the
+ * echo of the keyboard never waits, as it's drawn with the preemption disabled
+ * (see term_echo_in_unit()). The test enables it, to have the same wait here:
+ * it's the same code for both, and only a video terminal sends the replies.
  */
 TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
 {

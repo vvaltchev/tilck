@@ -8,9 +8,9 @@
 /*
  * A write on a terminal. A caller that can sleep holds the terminal's write
  * mutex for the whole write, and draws it unit by unit: two such writes never
- * interleave, while printk() and the scrolling, which do not take the mutex,
- * land between two units. A caller that cannot sleep draws its write as one
- * unit.
+ * interleave, while printk(), the scrolling and the echo of the keyboard, which
+ * do not take the mutex, land between two units. A caller that cannot sleep
+ * draws its write as one unit.
  *
  * The color is read when the write has got its turn: the one before it can have
  * left another color on the terminal.
@@ -95,8 +95,19 @@ term_write_in_units(term *t,
 }
 
 /*
- * The echo of a typed byte follows the rules of a write too, but it's so short
- * that it's always one unit, and its text is in the kernel's memory.
+ * The echo of a typed byte: it's so short that it's always one unit, and its
+ * text is in the kernel's memory. When it's drawn depends on who types:
+ *
+ *    - The bottom half of a serial port can sleep. So, the echo of a serial tty
+ *      waits for the write mutex, and it's never inside a program's write.
+ *
+ *    - The one of the keyboard, kb_irq_bottom_half(), calls the handlers of the
+ *      keys with the preemption disabled. So, on a video tty, the echo takes no
+ *      mutex and never waits: during a program's write, it's drawn between two
+ *      of its units. When the first of them has ended just because it had the
+ *      longest size, with no newline, the echo goes in the middle of a line.
+ *      It can go even inside an escape sequence, and break it, as the parser
+ *      gets the echo as well.
  */
 u16
 term_echo_in_unit(term *t,
@@ -127,7 +138,11 @@ term_echo_in_unit(term *t,
     return res;
 }
 
-/* The opposite, for `count` typed bytes, in units of `unit_max` at most */
+/*
+ * The opposite, for `count` typed bytes, with the same rules. A caller that can
+ * sleep draws it in units of `unit_max` of them at most, and the keyboard, that
+ * cannot, as one unit.
+ */
 void
 term_undo_echo_in_units(term *t,
                         struct kmutex *write_lock,
