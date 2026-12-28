@@ -421,6 +421,12 @@ module Exhaustive
     lines += lines.map { |l| "#{l} -d".strip }
     lines += QUERIES
 
+    # The same three about one host stack, which is not the one in effect.
+    if pkgs.any? { |p| p.is_a?(FakeHostGcc) || p.host_tier == :stack }
+      lines += %w[--upgrade --rebuild --check-for-updates]
+                 .map { |mode| "#{mode} -H #{STACK_B}" }
+    end
+
     return lines.map { |l| (l.split + ["-q"]) }
   end
 

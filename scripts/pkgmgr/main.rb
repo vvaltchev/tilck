@@ -622,7 +622,9 @@ module Main
     p.on('-H', '--host-gcc STACK',
          'Build for, and look at, the stack of the given host GCC',
          'instead of the one HOST_VER_GCC names. Applies to every',
-         'mode: -s builds into that stack, -l and -L report on it.',
+         'mode: -s builds into that stack, -l and -L report on it,',
+         'and --rebuild and --check-for-updates leave out what is in',
+         'the other stacks, which they look at without it.',
          'Written either way: "gcc-14.4.0", as -L prints it, or the',
          'bare "14.4.0". The stack does not have to exist yet --',
          'asking for it is what builds it. [OPTION]') { |v|

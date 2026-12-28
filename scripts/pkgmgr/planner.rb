@@ -274,6 +274,15 @@ module Planner
     return coords_of_install_for(pkg, inst.ver, scope).include?(inst.coords)
   end
 
+  # ...and of those, the ones that `stack`, the host stack that -H names, is
+  # a question about: of what belongs to a stack, what belongs to that one.
+  # What belongs to none is asked about whichever the stack is, and so is
+  # everything when -H names none (nil).
+  def of_stack?(inst, stack)
+    own = inst.pkg.stack_of_install(inst)
+    return stack.nil? || own.nil? || own == stack
+  end
+
   # --- upgrades, staleness, rebuilds ---------------------------------------
 
   # Packages with an install at the scope's coordinates that was made
@@ -302,14 +311,14 @@ module Planner
   # install] pairs, dependencies first: a stale glibc is rebuilt before
   # the gcc that links it. A package whose version was bumped is
   # --upgrade's and is left out, but for an install of it that is not
-  # whole, which no upgrade mends.
-  def stale_installs(registry, world, scope)
+  # whole, which no upgrade mends. `stack`: of_stack?.
+  def stale_installs(registry, world, scope, stack: nil)
 
     pairs = registry.all_packages.flat_map { |p|
       bumped = p.at(scope, world: world).needs_upgrade?
       world.of(p.name).select { |i|
         raise ArgumentError, "#{p.name}: an unjudged world" if i.record.nil?
-        next false if !of_target?(i, scope)
+        next false if !of_target?(i, scope) || !of_stack?(i, stack)
         i.broken || i.record != :ok && !bumped
       }.map { |i| [p, i] }
     }
@@ -349,16 +358,20 @@ module Planner
   # One that is not whole is not there to be used as it was. What it
   # does not say of itself is not guessed, and does not stop the run: it
   # is built as a new one would be in its place, in its stack.
-  def plan_rebuild(registry, world, targets)
+  #
+  # `stack`: of_stack?.
+  def plan_rebuild(registry, world, targets, stack: nil)
 
     # Each once, and with the first target it is of: a host tool for one
     # board is built for that board, which its coordinates do not say.
     stale = targets.flat_map { |t|
-      stale_installs(registry, world, t).map { |pkg, inst| [pkg, inst, t] }
+      stale_installs(registry, world, t, stack: stack)
+        .map { |pkg, inst| [pkg, inst, t] }
     }.uniq { |_, inst, _| inst }
 
     if stale.empty?
       where = targets.map(&:target).join(", ")
+      where += " and the #{Coords.stack_name(stack)} stack" if stack
       return Plan.new(actions: [], scope: targets.first, bound: {},
                       notes: ["Every install for #{where} was built from " \
                               "the sources we have"])
@@ -433,9 +446,11 @@ module Planner
   # built against and that is gone -- a stack's compiler removed with
   # its distro env, the case a tree that reads "not installed" for a
   # missing package could never say -- needs installing again (-s).
-  # 0 when nothing is needed, 2 otherwise.
-  def check_updates(registry, world, targets)
-    needs = targets.map { |t| needs_of_target(registry, world, t) }.transpose
+  # 0 when nothing is needed, 2 otherwise. `stack`: of_stack?.
+  def check_updates(registry, world, targets, stack: nil)
+    needs = targets.map { |t|
+      needs_of_target(registry, world, t, stack: stack)
+    }.transpose
     names = needs.map { |of_each| of_each.flatten.uniq.sort.join(" ") }
     lines = %w[UPGRADE REBUILD INSTALL].zip(names)
                                        .reject { |_, n| n.empty? }
@@ -446,22 +461,23 @@ module Planner
   # The names under each of the three, for one target. A package is said
   # once, under the first that has it: its upgrade rebuilds it, and
   # either puts it there.
-  def needs_of_target(registry, world, scope)
+  def needs_of_target(registry, world, scope, stack:)
     upgrades = upgradable(registry, world, scope).map(&:name)
-    stale = stale_installs(registry, world, scope).map { |p, _| p.name }
-    gone = missing_dependencies(registry, world, scope)
+    stale = stale_installs(registry, world, scope, stack: stack)
+              .map { |p, _| p.name }
+    gone = missing_dependencies(registry, world, scope, stack: stack)
     return [upgrades, stale, gone - upgrades - stale]
   end
 
   # The packages some installed package was built against and that
   # are not there: the names install_graph finds missing, for the
-  # installs of the scope's target.
-  def missing_dependencies(registry, world, scope)
+  # installs of the scope's target. `stack`: of_stack?.
+  def missing_dependencies(registry, world, scope, stack: nil)
     _, _, missing = install_graph(registry, world, scope)
     return missing.flat_map { |i, gone|
       # mutation: equivalent -- an empty list maps to an empty list
       next [] if gone.empty?
-      next [] if !of_target?(i, scope)
+      next [] if !of_target?(i, scope) || !of_stack?(i, stack)
       gone.map(&:first)
     }.uniq
   end
@@ -961,7 +977,8 @@ module Planner
     when :clean         then step_clean(registry, world, req, scope)
     when :configure     then step_configure(registry, world, req, scope)
     when :check_updates
-      rc, lines = check_updates(registry, world, targets_of(req, scope))
+      rc, lines = check_updates(registry, world, targets_of(req, scope),
+                                stack: req.stack)
       Outcome.new(rc: rc, world: world, acts: [], notes: lines, message: nil)
     when :list, :installable, :inputs, :layout, :context, :other
       Outcome.ok(world)
@@ -1249,7 +1266,8 @@ module Planner
   end
 
   def step_rebuild(registry, world, req, scope)
-    plan = plan_rebuild(registry, world, targets_of(req, scope))
+    plan = plan_rebuild(registry, world, targets_of(req, scope),
+                        stack: req.stack)
     return Outcome.refused(world, plan.message) if plan.is_a?(Refusal)
     world = plan.apply(registry, world) if !req.dry
     return Outcome.ok(world, acts: [Act.make(plan)])

@@ -785,6 +785,48 @@ class TestPlanner < Minitest::Test
     end
   end
 
+  # The host stack that -H names: --rebuild and the check leave the others'
+  # installs out, and what is in no stack in.
+  def test_the_questions_about_one_host_stack
+    with_fake_tc do
+      dep, lib = %w[host_dep host_lib].map { |n|
+        FakePackage.new(n, on_host: true, host_tier: :stack,
+                        arch_list: ALL_HOST_ARCHS.values)
+      }
+      tool = FakePackage.new("host_tool", **HOST)
+      [dep, lib, tool].each { |p| pkgmgr.register(p) }
+      a, b = Ver("7.7.7"), Ver("8.8.8")
+      at = ->(v) { lib.at(scope.with(stack: v)).coords }
+      [a, b].each { |v| fake_install(lib, at: at.(v), record: :changed) }
+      fake_install(tool, record: :changed)
+
+      ask = ->(mode, v) {
+        Planner.step(pkgmgr, judged, req(mode, stack: v), scope)
+      }
+      built = ->(v) {
+        ask.(:rebuild, v).acts.flat_map { |x| x.plan.replaces }
+                         .map { |r| [r.install.pkgname, r.install.coords] }
+      }
+      none = ["host_tool", tool.at(scope).coords]
+      assert_equal [["host_lib", at.(a)], none].to_set, built.(a).to_set
+      assert_equal [["host_lib", at.(b)], none].to_set, built.(b).to_set
+      assert_equal 3, built.(nil).length
+      assert_equal ["NEEDS_REBUILD host_lib host_tool"],
+                   ask.(:check_updates, b).notes
+
+      # What an install of the stack was built with, and is gone.
+      fake_install(tool)
+      fake_install(lib, at: at.(b))
+      lib.define_singleton_method(:dep_list) { [Dep("host_dep", true)] }
+      fake_install(dep, at: at.(b))
+      assert_equal [], ask.(:check_updates, b).notes
+      assert_equal ["NEEDS_REBUILD host_lib", "NEEDS_INSTALL host_dep"],
+                   ask.(:check_updates, a).notes
+      assert_match(%r{Every install for i386/pc and the gcc-8.8.8 stack was},
+                   ask.(:rebuild, b).acts.first.plan.notes.first)
+    end
+  end
+
   # An install at a board the package no longer builds for is no
   # target's: nobody can rebuild it, and the check does not ask to, not
   # even about that board.

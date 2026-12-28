@@ -55,6 +55,8 @@
 #       not looked for
 #   O25 a build in the place of an install  Replace.new(install: i,
 #       that does not know of it              build: b) -> b
+#   O26 a stack that was named, and not     f(w, stack: s) ->
+#       passed on                             f(w, stack: nil)
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -100,6 +102,10 @@ module Mutation
   # word that an install is whole among them (Whole).
   FREES = %i[take_out keep rm_rf remove_tree discard unsay
              clear_place].freeze
+
+  # The questions that -H narrows to one host stack.
+  OF_ONE_STACK = %i[stale_installs plan_rebuild check_updates needs_of_target
+                    missing_dependencies].freeze
 
   # The calls that reach another process: a signal, a lock.
   TELLS = %i[signal flock].freeze
@@ -352,6 +358,12 @@ module Mutation
       if name == :new && recv && tree.text(recv) == "Replace" &&
          (as = tree.text(args.last)[/\bbuild: (.*)\z/m, 1])
         add(out, file, tree, unit.range, "O25", as)
+      end
+
+      # O26: --rebuild took -H and rebuilt every stack.
+      if OF_ONE_STACK.include?(name) && !args.empty? &&
+         tree.text(args.last).start_with?("stack:")
+        add(out, file, tree, args.last.range, "O26", "stack: nil")
       end
 
     when :assign

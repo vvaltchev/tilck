@@ -322,6 +322,45 @@ class TestModel < Minitest::Test
     end
   end
 
+  # -H says which stack, and was taken and ignored: a --rebuild for GCC 16's
+  # built what was stale of GCC 14's too, hours of it. What is in no stack
+  # is asked about with any.
+  def test_a_stack_says_for_which
+    gcc = Model::Shape.make("host_gcc", :stack_cc,
+                            versions: %w[14.4.0 16.2.0])
+    r = reg(gcc, Model::Shape.make("host_lib", :stack),
+            Model::Shape.make("host_tool", :distro),
+            Model::Shape.make("t", :target, arch_list: %w[i386]))
+    at = ->(a, b, none) {
+      Model.world(k("host_gcc", "14.4.0", distro, record: a),
+                  k("host_gcc", "16.2.0", distro, record: b),
+                  k("host_lib", "1.0.0", stack(A), record: a),
+                  k("host_lib", "1.0.0", stack(B), record: b),
+                  k("host_tool", "1.0.0", distro, record: none),
+                  k("t", "1.0.0", tgt(I386), record: none))
+    }
+    w = at.(:changed, :changed, :changed)
+    { "" => at.(:ok, :ok, :ok), "-H 14.4.0" => at.(:ok, :changed, :ok),
+      "-H 16.2.0" => at.(:changed, :ok, :ok) }.each do |flags, want|
+      assert_equal want, go(r, w, "--rebuild #{flags}", inv).world, flags
+    end
+
+    # ...and the check answers about the same.
+    half = at.(:changed, :ok, :ok)
+    said = ->(argv) { go(r, half, "--check-for-updates #{argv}", inv).out }
+    assert_equal "", said.("-H 16.2.0")
+    assert_equal "NEEDS_REBUILD host_gcc host_lib", said.("-H 14.4.0")
+    assert_equal "NEEDS_REBUILD host_gcc host_lib", said.("")
+
+    # So it is for what an install of the stack was built with, and is gone.
+    r = reg(gcc, Model::Shape.make("host_lib", :stack,
+                                   deps: [["host_gcc", nil]]))
+    w = Model.world(k("host_lib", "1.0.0", stack(A)))
+    said = ->(argv) { go(r, w, "--check-for-updates #{argv}", inv).out }
+    assert_equal "NEEDS_INSTALL host_gcc", said.("-H 14.4.0")
+    assert_equal "", said.("-H 16.2.0")
+  end
+
   # What is of no arch or board, or is of two: a host tool is every
   # target's, one for a board is that board's, and gnuefi's install for
   # x86_64 is i386's as well, whose UEFI loader is built with it.

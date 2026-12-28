@@ -1052,6 +1052,13 @@ The installs of a target are those of the packages that build for it:
     whichever stack it is: every target is built with those. A host tool
     for one board belongs to that board.
 
+`-H <stack>` leaves out the installs that belong to another host stack, so
+`--rebuild -H 16.2.0` builds again what is stale in that stack, its GCC
+included, and nothing of the others (`Planner.of_stack?`). What belongs to no
+stack, a target package or a tool built by the distro's compiler, is looked at
+with it as without it. `--upgrade` is about one stack in any case: the one that
+`-H` names, or else the default one.
+
 So an i386 configure does not stop for a busybox of riscv64, nor for a
 u-boot, which only riscv64 has; and `-a ALL` sees all of them. An install
 made by another version of the cross compiler is no target's, with `-a ALL`

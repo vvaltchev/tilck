@@ -985,13 +985,28 @@ module Model
     return !s.target? || install_coords(s, scope).include?(key.coords)
   end
 
+  # SPEC: with -H, of the installs that are part of a host stack they look
+  # at those of that stack alone: what was built in it, and the compiler
+  # that defines it. What is in no stack is looked at as without -H, and
+  # so is all of it when no stack is named. --upgrade is about one stack
+  # in any case, the one in effect. The implementation took -H and ignored
+  # it, and built what was stale in the other stacks too.
+  def of_stack?(registry, key, stack)
+    return true if stack.nil?
+    case registry[key.name].kind
+    when :stack    then key.coords.stack_ver == stack
+    when :stack_cc then key.ver == stack
+    else true
+    end
+  end
+
   # Those that are not whole, and those that were built from something
   # else. A package whose version was bumped is --upgrade's, but for an
   # install of it that is not whole: no upgrade mends that.
-  def stale(registry, world, scope)
+  def stale(registry, world, scope, stack)
     bumped = upgradable(registry, world, scope)
     return world.select { |k|
-      of_target?(registry, k, scope) &&
+      of_target?(registry, k, scope) && of_stack?(registry, k, stack) &&
         (!k.whole? || k.record != :ok && !bumped.include?(k.name))
     }
   end
@@ -1044,7 +1059,7 @@ module Model
   # in, whichever the invocation's is.
   def rebuild(registry, world, req, targets)
     found = targets.flat_map { |t|
-      stale(registry, world, t).map { |k|
+      stale(registry, world, t, req.stack).map { |k|
         sc = scope_at(registry, k, t)
         sc = sc.with(stack: k.coords.stack_ver) \
           if !k.whole? && registry[k.name].stack?
@@ -1120,12 +1135,13 @@ module Model
   # SPEC: about several targets, what each needs, together: a package can
   # need an upgrade for one and a rebuild for another, and is then said
   # under both.
-  def observe_check_updates(registry, world, targets)
+  def observe_check_updates(registry, world, req, targets)
     needs = { "UPGRADE" => [], "REBUILD" => [], "INSTALL" => [] }
     for t in targets do
       bumped = upgradable(registry, world, t)
-      old = stale(registry, world, t).map(&:name)
-      gone = missing_dependencies(registry, world, t) - bumped - old
+      old = stale(registry, world, t, req.stack).map(&:name)
+      gone = missing_dependencies(registry, world, t, req.stack) -
+             bumped - old
       needs["UPGRADE"] |= bumped
       needs["REBUILD"] |= old
       needs["INSTALL"] |= gone
@@ -1140,10 +1156,12 @@ module Model
   # no install at the version and coordinates it would be found at is
   # missing, and --check-for-updates says so: an installed package
   # nothing can build with is not a tree that is up to date. Asked of
-  # the installs of the target, as the rest of the report is.
-  def missing_dependencies(registry, world, scope)
+  # the installs of the target, and of the stack that -H names, as the
+  # rest of the report is.
+  def missing_dependencies(registry, world, scope, stack)
     return world.flat_map { |k|
       next [] if !of_target?(registry, k, scope)
+      next [] if !of_stack?(registry, k, stack)
       sc = scope_at(registry, k, scope)
       registry.deps_of(k.name, sc).filter_map { |d, pin|
         next nil if registry[d].nil?
@@ -1206,7 +1224,7 @@ module Model
     when :configure then configure(registry, world, req, sc)
     when :default   then default_install(registry, world, req, sc)
     when :check_updates
-      observe_check_updates(registry, world, targets(inv, req))
+      observe_check_updates(registry, world, req, targets(inv, req))
     when :list, :installable, :inputs, :layout, :context
       Outcome.new(0, world, "")
     else raise "unknown mode #{req.mode}"
