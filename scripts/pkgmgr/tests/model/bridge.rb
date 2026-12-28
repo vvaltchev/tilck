@@ -87,9 +87,8 @@ module Bridge
 
   # --- world ----------------------------------------------------------------
 
-  # Every installation on disk, as keys. Broken installs (expected
-  # files missing) are left out: the model has no such state, and the
-  # implementation hides them from find_install for the same reason.
+  # Every installation on disk, as keys, the ones that are not whole
+  # among them.
   # `fresh` reads the tree again whatever the lists remember of it.
   def world(fresh: true)
 
@@ -100,7 +99,7 @@ module Bridge
 
     keys = pkgmgr.all_packages.flat_map { |p|
       p.get_install_list
-       .select { |i| !i.path.nil? && !i.broken }
+       .select { |i| !i.path.nil? }
        .map { |i| key_of(p, i) }
     }
 
@@ -113,7 +112,7 @@ module Bridge
   # downstream -- rebuild, report stale, refuse to build against it --
   # is the same one.
   RECORDS = { ok: :ok, changed: :changed, old_format: :changed,
-              unknown: :missing }.freeze
+              broken: :broken }.freeze
 
   def key_of(pkg, inst)
 
@@ -121,7 +120,7 @@ module Bridge
       RECORDS.fetch(pkg.at(env, world: pkgmgr.world)
                        .build_inputs_state_of(inst))
     else
-      BuildInputs.comparable(inst.path).nil? ? :missing : :ok
+      Whole.said?(inst.path) ? :ok : :broken
     end
 
     return key_with(inst, record)
@@ -143,7 +142,7 @@ module Bridge
   # plan was applied to (Plan#apply) what the plan left. No disk is
   # read: this is how a world the planner computed is compared.
   def keys_of_world(world)
-    return world.installs.select { |i| !i.broken }.map { |i|
+    return world.installs.map { |i|
       raise ArgumentError, "#{i.pkgname}: an unjudged world" if i.record.nil?
       key_with(i, RECORDS.fetch(i.record))
     }.to_set

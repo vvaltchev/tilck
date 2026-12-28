@@ -251,7 +251,7 @@ class TestPortableStackBinding < Minitest::Test
         pkg = FakePackage.new("host_h", on_host: true, host_tier: :stack,
                               arch_list: ALL_HOST_ARCHS.values)
         pkgmgr.register(pkg)
-        bound(pkg).install_impl(Ver("1.0.0"))
+        pkgmgr.install(pkg, Ver("1.0.0"))
 
         assert bound(pkg).installed?(Ver("1.0.0"))
 
@@ -330,7 +330,7 @@ class TestPortableStackBinding < Minitest::Test
         pkg = FakePackage.new("host_h", on_host: true, host_tier: :stack,
                               arch_list: ALL_HOST_ARCHS.values)
         pkgmgr.register(pkg)
-        bound(pkg).install_impl(Ver("1.0.0"))
+        pkgmgr.install(pkg, Ver("1.0.0"))
 
         own = pkgmgr.default_stack_cc_ver
         refute_empty bound(pkg).sysroot_fragments(own)

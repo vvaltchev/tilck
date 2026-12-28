@@ -191,13 +191,21 @@ class TestShowStatus < Minitest::Test
 
   # ...and without one, it says so rather than claiming the install is
   # good. A directory somebody created by hand is exactly the case.
-  def test_an_install_with_no_record_shows_stale
+  def test_an_install_with_no_record_shows_broken
     with_fake_tc do |tc|
       FileUtils.mkdir_p(noarch_pkgs / "handmade" / "1.0.0")
       pkg = FakePackage.new("handmade", arch_list: nil)
       pkgmgr.register(pkg)
       pkgmgr.refresh()
 
+      output = capture_stdout {
+        pkgmgr.show_status("handmade", nil, pkg.get_install_list)
+      }
+      assert_match(/broken/, output)
+
+      # Beside one that is whole, the line of both says that something is
+      # to be built again.
+      fake_install(pkg, Ver("2.0.0"))
       output = capture_stdout {
         pkgmgr.show_status("handmade", nil, pkg.get_install_list)
       }

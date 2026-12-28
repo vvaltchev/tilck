@@ -481,7 +481,9 @@ if (_upgrade_rc EQUAL 2)
     # NEEDS_REBUILD: sources changed under an installed package, or
     #                the host's libraries it links did (a rolling
     #                distro moved them), so what is installed no
-    #                longer matches what it was built from
+    #                longer matches what it was built from; or an
+    #                install is not whole, since the run that was
+    #                building it was killed
     #                -> --rebuild
     # NEEDS_INSTALL: a package an installed one was built against is
     #                gone -> -s <pkg>, or the plain default install

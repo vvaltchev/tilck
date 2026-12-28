@@ -91,7 +91,7 @@ class TestLaws < Minitest::Test
 
   # L4: something got installed without a record that reads ok.
   def test_l4_sees_an_install_without_a_record
-    after = Model.world(Model.key("foo", "1.0.0", tgt, record: :missing))
+    after = Model.world(Model.key("foo", "1.0.0", tgt, record: :broken))
     broken = Laws.check(%w[-s foo], snap(Model.world, [foo]),
                         snap(after, [foo]))
     assert_includes broken.map(&:law), :L4_recorded

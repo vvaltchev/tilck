@@ -250,18 +250,15 @@ module BuildInputs
   # Are two such lines about one file?
   def same_file?(a, b) = a.split.first == b.split.first
 
-  # The record in `dir` made to say that what was in the file `path`
-  # when the install was built has `digest`: for an install built again
-  # in place, from another content of that one file. Its other lines
-  # are as true as they were, and the format is what says how to read
-  # them. An install with no record has nothing to correct.
-  def record_file(dir, path, digest)
-    at = dir / FILE
-    return if !at.file?
-    kv = read_any(File.read(at))
+  # A record, as text, made to say that what was in the file `path` when
+  # the install was built has `digest`: for an install built again in
+  # place, from another content of that one file. Its other lines are as
+  # true as they were, and the format is what says how to read them.
+  def with_file(text, path, digest)
+    kv = read_any(text)
     line = file_line(path, digest)
     kv["file"] = kv["file"].reject { |l| same_file?(l, line) } + [line]
-    Record.write(at, pairs_of(kv, kv["format"].first.to_i))
+    return Record.render(pairs_of(kv, kv["format"].first.to_i))
   end
 
   # The system libraries a record names, as {path => digest then}.

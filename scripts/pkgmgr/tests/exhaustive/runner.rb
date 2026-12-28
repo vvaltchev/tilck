@@ -230,18 +230,25 @@ module Exhaustive
     return problems
   end
 
-  # A world built in memory is the world built on disk: for one
-  # two-install world per shape, fake_install each candidate, scan
-  # the tree, and hold the scan to the value -- every field of every
-  # install, path included, and the record once judged.
+  # A world built in memory is the world built on disk: for two
+  # two-install worlds per shape, one of them with an install that is not
+  # whole, fake_install each candidate, scan the tree, and hold the scan
+  # to the value -- every field of every install, path included, and the
+  # record once judged.
   def world_self_test
 
     problems = []
     h = harness
 
-    for shape in SHAPES.keys do
-      c = each_case([shape]).find { |x| x.world.length == 2 }
-      next if c.nil?
+    picked = SHAPES.keys.product([true, false]).filter_map { |shape, whole|
+      c = each_case([shape]).find { |x|
+        x.world.length == 2 &&
+          x.world.none? { |i| i.record == :broken } == whole
+      }
+      [shape, c] if c
+    }
+
+    for shape, c in picked do
       h.reset_pkgmgr!
       by_name = register(shape)
 

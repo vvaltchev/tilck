@@ -47,6 +47,10 @@
 #       to have from its start
 #   O21 a part that is accepted by itself,  undoing(undo) { } ->
 #       and not with what it is a part of     undoing { }
+#   O22 what is judged, not there for who   w.counting(p) -> w
+#       judges it
+#   O23 no word left for whoever comes      hold_place(d, from: o) -> nil
+#       after a kill
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -88,8 +92,10 @@ module Mutation
   # stop in its middle (Stops).
   ENVIRONMENTS = %i[enter leave holding_the_sysroot later].freeze
 
-  # The calls that make a path free: what is there goes, or goes aside.
-  FREES = %i[take_out keep rm_rf remove_tree discard].freeze
+  # The calls that make a path free: what is there goes, or goes aside. The
+  # word that an install is whole among them (Whole).
+  FREES = %i[take_out keep rm_rf remove_tree discard unsay
+             clear_place].freeze
 
   # The calls that reach another process: a signal, a lock.
   TELLS = %i[signal flock].freeze
@@ -317,6 +323,18 @@ module Mutation
       # the sysroot of the new one.
       if name == :undoing && blocked && args.length == 1
         add(out, file, tree, unit.children[0].range, "O21", "undoing")
+      end
+
+      # O22: a check that finds no install has nothing against it, and says
+      # that all is well.
+      if name == :counting && recv
+        add(out, file, tree, unit.range, "O22", tree.text(recv))
+      end
+
+      # O23: a rebuild that was killed once left nothing at the place of the
+      # install, and the check had nothing to report.
+      if name == :hold_place && !args.empty?
+        add(out, file, tree, unit.range, "O23", "nil")
       end
 
     when :assign

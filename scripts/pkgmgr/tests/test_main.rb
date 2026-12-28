@@ -540,7 +540,7 @@ class TestMainIntegration < Minitest::Test
       with_stubbed_externals do
         gcc_ver = FAKE_GCC_VER.to_s
         old_dir = target_pkgs(ARCH, gcc_ver) / "foo" / "0.9.0"
-        FileUtils.mkdir_p(old_dir)
+        planted(old_dir)
 
         pkgmgr.register(FakePackage.new("foo"))
 
@@ -590,7 +590,7 @@ class TestMainIntegration < Minitest::Test
       with_stubbed_externals do
         gcc_ver = FAKE_GCC_VER.to_s
         old_dir = target_pkgs(ARCH, gcc_ver) / "foo" / "0.9.0"
-        FileUtils.mkdir_p(old_dir)
+        planted(old_dir)
         pkgmgr.register(FakePackage.new("foo"))
 
         result = run_cli("--upgrade").first
@@ -793,7 +793,7 @@ class TestMainDryRunInstall < Minitest::Test
         # upgradable.
         gcc_ver = FAKE_GCC_VER.to_s
         old_dir = target_pkgs(ARCH, gcc_ver) / "foo" / "0.9.0"
-        FileUtils.mkdir_p(old_dir)
+        planted(old_dir)
         pkgmgr.register(FakePackage.new("foo"))
 
         result = nil

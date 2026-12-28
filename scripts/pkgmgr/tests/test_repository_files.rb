@@ -186,42 +186,33 @@ class TestReconfiguredInstall < Minitest::Test
   def setup = reset_pkgmgr!
 
   def test_a_record_is_made_to_say_the_other_content
-    Dir.mktmpdir do |d|
-      dir = Pathname(d)
-      f = MAIN_DIR / "other" / "a"
-      rest = "source: a.tgz git:2\nsyslib: /lib/x sha256:3\n"
+    f = MAIN_DIR / "other" / "a"
+    rest = "source: a.tgz git:2\nsyslib: /lib/x sha256:3\n"
 
-      File.write(dir / BI::FILE, "format: 6\nrecipe: sha256:0\n" \
-                                 "file: $SRC/other/a sha256:old\n" \
-                                 "file: $SRC/z.diff sha256:1\n" + rest)
-      BI.record_file(dir, f, "sha256:new")
-      assert_equal "format: 6\nrecipe: sha256:0\n" \
-                   "file: $SRC/z.diff sha256:1\n" \
-                   "file: $SRC/other/a sha256:new\n" + rest,
-                   File.read(dir / BI::FILE)
+    text = "format: 6\nrecipe: sha256:0\n" \
+           "file: $SRC/other/a sha256:old\n" \
+           "file: $SRC/z.diff sha256:1\n" + rest
+    assert_equal "format: 6\nrecipe: sha256:0\n" \
+                 "file: $SRC/z.diff sha256:1\n" \
+                 "file: $SRC/other/a sha256:new\n" + rest,
+                 BI.with_file(text, f, "sha256:new")
 
-      # An older record keeps its format, which says how its digest was
-      # computed, whichever way it was spelled.
-      for text in ["format: 5\nrecipe: sha256:0\n",
-                   "recipe sha256:0\nformat 5\n"] do
-        File.write(dir / BI::FILE, text)
-        BI.record_file(dir, f, "sha256:new")
-        assert_equal "format: 5\nrecipe: sha256:0\n" \
-                     "file: $SRC/other/a sha256:new\n",
-                     File.read(dir / BI::FILE)
-      end
-
-      FileUtils.rm(dir / BI::FILE)
-      BI.record_file(dir, f, "sha256:new")
-      refute (dir / BI::FILE).exist?, "no record to correct"
+    # An older record keeps its format, which says how its digest was
+    # computed, whichever way it was spelled.
+    for text in ["format: 5\nrecipe: sha256:0\n",
+                 "recipe sha256:0\nformat 5\n"] do
+      assert_equal "format: 5\nrecipe: sha256:0\n" \
+                   "file: $SRC/other/a sha256:new\n",
+                   BI.with_file(text, f, "sha256:new")
     end
   end
 
   # -C uboot, in a repository and a toolchain of the test's: menuconfig
   # leaves the config with one more symbol, and make sets aside the
-  # .config it is given and writes one of its own, or fails. `answer` is
-  # what is typed at "Update u-boot.config with the new config?". Yields
-  # the install and its record's verdict before and after.
+  # .config it is given and writes one of its own, or fails, or is stopped
+  # by what `make` names. `answer` is what is typed at "Update u-boot.config
+  # with the new config?". Yields the install, its record's verdict before
+  # and after, and whether it was whole while make ran.
   def reconfigured(answer, record: ->(text) { text }, make: true)
     with_fake_tc do
       Dir.mktmpdir("pkgmgr-src-") do |src|
@@ -241,16 +232,24 @@ class TestReconfiguredInstall < Minitest::Test
             File.write(f, record.call(File.read(f)))
 
             verdict = -> {
-              uboot.build_inputs_state_of(uboot.find_install(
-                uboot.default_ver
-              ))
+              uboot.build_inputs_state_of(pkgmgr.world.of("uboot").first)
             }
             before = verdict.call
-            ok = in_place_of_the_terminal(uboot, answer, make) {
-              uboot.configure
+            meanwhile = nil
+            run = -> {
+              meanwhile = Whole.said?(dir)
+              raise make if make.is_a?(Class)
+              make
             }
-            assert_equal make, ok
-            yield uboot, before, verdict.call
+            ok = in_place_of_the_terminal(uboot, answer, run) {
+              begin
+                uboot.configure
+              rescue Interrupt
+                :stopped
+              end
+            }
+            assert_equal make.is_a?(Class) ? :stopped : make, ok
+            yield uboot, before, verdict.call, meanwhile
           end
         end
       end
@@ -271,7 +270,7 @@ class TestReconfiguredInstall < Minitest::Test
       config = File.read(".config")
       File.rename(".config", ".config.old")
       File.write(".config", "# by make\n" + config)
-      make
+      make.call
     }
     gets = STDIN.method(:gets)
     STDIN.define_singleton_method(:gets) { answer }
@@ -301,15 +300,26 @@ class TestReconfiguredInstall < Minitest::Test
   end
 
   # It did not: what is installed is not what the sources say, and the
-  # record says so. So does a build that failed after the repository's
-  # file was updated: what is installed is from the config before.
+  # record says so.
   def test_a_config_kept_out_of_the_repository_makes_the_install_stale
     reconfigured("n\n") { |uboot, before, after|
       assert_equal "CONFIG_A=y\n", File.read(uboot.uboot_config)
       assert_equal [:ok, :changed], [before, after]
     }
-    reconfigured("y\n", make: false) { |_, before, after|
-      assert_equal [:ok, :changed], [before, after]
-    }
+  end
+
+  # A make that failed, or was stopped, in an install that is changed where
+  # it is, has left some of the old one and some of the new: it is not
+  # whole, whatever the config, from before make starts.
+  def test_an_install_whose_reconfiguration_does_not_end_is_not_whole
+    for how in [true, false, Interrupt] do
+      reset_pkgmgr!
+      reconfigured("y\n", make: how) { |uboot, before, after, meanwhile|
+        assert_equal [:ok, false], [before, meanwhile]
+        assert_equal how == true ? :ok : :broken, after
+        found = uboot.find_install(uboot.default_ver)
+        assert_equal how == true, !found.nil?
+      }
+    end
   end
 end

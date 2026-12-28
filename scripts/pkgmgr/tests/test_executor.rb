@@ -392,6 +392,7 @@ class TestARefusedInstall < Minitest::Test
       install_archs.each_with_index { |a, i|
         return false if i == 1 && now[:fails]
         dir = at(scope.with(arch: a)).install_dir(ver)
+        InstallRecord.clear_place(dir)
         # Not over what is there: an archive extracted onto a tree lands
         # inside of it.
         raise "#{dir} is there" if dir.exist?
@@ -548,17 +549,97 @@ class TestARefusedInstall < Minitest::Test
   end
 
   # A run that is killed can put nothing back. What it leaves in place was
-  # not accepted by all that could refuse it, and does not read as if it was.
-  def test_an_install_has_no_record_until_it_is_accepted
-    with_a_stack do |lib|
-      seen = nil
+  # not accepted by all that could refuse it, and does not read as if it
+  # was: it has only what says what it is, and why. But what can refuse it
+  # finds it there, in the world it is given.
+  def test_an_install_is_not_whole_until_it_is_accepted
+    lib = Lib.new("host_lib", dep_list: [Dep("host_other", true)])
+    with_a_stack(lib) do
+      seen = []
+      look = -> {
+        World.scan(pkgmgr.all_packages).of("host_lib").first.then { |i|
+          [i.broken, i.manual, InstallRecord.against(i.path)]
+        }
+      }
       lib.define_singleton_method(:post_sysroot_check) { |v = nil|
-        seen = build_inputs_state_of(find_install(default_ver))
+        seen << [find_install(default_ver).broken, *look.call]
         true
       }
       install(lib)
-      assert_equal :unknown, seen
+      against = { "host_other" => Ver("1.0.0") }
+      assert_equal [[false, true, true, against]], seen
+      assert_equal [false, true, against], look.call
       assert_equal [:ok, :ok], tree.installs.map(&:record)
+    end
+  end
+
+  # ...and has that before the tree is read for it, which takes long in a
+  # real one.
+  def test_a_new_install_says_what_it_is_before_the_tree_is_read
+    with_a_stack do |lib|
+      said = []
+      really = World.method(:scan)
+      look = ->(*args, **kw) {
+        really.call(*args, **kw).tap { |w|
+          w.of("host_lib").each { |i| said << (i.path / ".install").file? }
+        }
+      }
+      World.stub(:scan, look) { install(lib) }
+      assert_equal [true], said.uniq
+    end
+  end
+
+  # While it is built again, the place of an install is held by what it was
+  # and why it was there. A run that is killed then leaves one that is not
+  # whole, and not nothing: the check says it, and a rebuild has all that it
+  # needs. A build finds none there, as before.
+  def test_the_place_of_an_install_is_held_while_it_is_built_again
+    lib = Lib.new("host_lib", dep_list: [Dep("host_other", true)])
+    with_a_stack(lib) do
+      install(lib)
+      dir = bound(lib).install_dir(lib.default_ver)
+      InstallRecord.remark(dir, false, false)
+      record = File.read(dir / ".install")
+      lib.now[:text] = "second"
+      seen = nil
+      lib.define_singleton_method(:install_impl_internal) { |d|
+        w = World.scan(pkgmgr.all_packages)
+        i = w.of("host_lib").first
+        seen = [Dir.children(dir), File.read(dir / ".install"), i.broken,
+                i.default_install, i.manual, InstallRecord.against(dir)]
+        super(d)
+      }
+      capture_output { assert build(rebuilding) }
+      assert_equal [[".install"], record, true, false, false,
+                    { "host_other" => Ver("1.0.0") }], seen
+      assert_equal %w[.build_inputs .install install], Dir.children(dir).sort
+    end
+  end
+
+  # An install from before the one record has a pair, and the pair holds
+  # the place as well. What has more in it than a record is no place that is
+  # held, and nothing clears it.
+  def test_what_holds_a_place
+    with_fake_tc do
+      from = TC / "from"
+      at = TC / "at"
+      FileUtils.mkdir_p(from / "bin")
+      for f in %w[.install_origin .built_against] do File.write(from / f, f) end
+      InstallRecord.hold_place(at, from: from)
+      assert_equal %w[.built_against .install_origin], Dir.children(at).sort
+      assert_equal ".install_origin", File.read(at / ".install_origin")
+
+      File.write(at / "mine", "")
+      InstallRecord.clear_place(at)
+      assert_equal 3, Dir.children(at).length
+      FileUtils.rm(at / "mine")
+      InstallRecord.clear_place(at)
+      refute at.exist?
+      InstallRecord.clear_place(at)          # nothing is there already
+
+      # An install with no record at all leaves its place, all the same.
+      InstallRecord.hold_place(at, from: from / "bin")
+      assert_empty Dir.children(at)
     end
   end
 
@@ -1159,7 +1240,7 @@ class TestARefusedInstall < Minitest::Test
           Executor.holding_the_sysroot(pkgmgr.default_stack_cc_ver) {
             held << true
             1000.times { break if waiting?; sleep 0.01 }
-            dir = bound(third).install_dir(third.default_ver)
+            dir = planted(bound(third).install_dir(third.default_ver))
             FileUtils.mkdir_p(dir / "install/usr/lib")
             File.write(dir / "install/usr/lib/libhost_third.so", "theirs")
           }

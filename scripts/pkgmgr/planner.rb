@@ -108,15 +108,11 @@ module Planner
   # The installations a forced install of `name` at `ver` recreates:
   # exactly those coordinates, and nothing about the compiler or the
   # arch on their own -- the coordinates ARE the compiler and the
-  # arch. One per arch the install writes (gnuefi writes three).
+  # arch. One per arch the install writes (gnuefi writes three), whole or
+  # not.
   def forced(registry, world, name, ver, scope)
-
-    pkg = registry.get(name)
-    v = ver || pkg.at(scope).default_ver
-    return pkg.at(scope).install_archs(v).filter_map { |a|
-      sc = a ? scope.with(arch: a) : scope
-      world.find(name, v, pkg.at(sc).coords(v))
-    }
+    v = ver || registry.get(name).at(scope).default_ver
+    return at_the_place_of(registry, world, name, v, scope)
   end
 
   # --- the install plan ------------------------------------------------------
@@ -131,9 +127,13 @@ module Planner
   #   claimed     names the request speaks for: asked for by name, or
   #               the default set. Manual when built, and re-marked
   #               manual when already here as somebody's dependency
+  #   upgrades    names in it for having an older version here: they
+  #               inherit the mark of what they replace
+  #
+  # What is built besides is a dependency.
   #
   def plan_install(registry, world, requested, scope, force: false,
-                   claimed: nil)
+                   claimed: nil, upgrades: [])
 
     claimed ||= requested.map(&:first)
 
@@ -193,25 +193,34 @@ module Planner
     order = DepResolver.resolve(requested.map(&:first),
                                 graph(registry, scope), installed, walked)
 
-    named = requested.select { |_, v| v }.map(&:first).to_set
-    asked = requested.map(&:first).to_set
+    # The versions that the user asked for: a root that nobody claims has
+    # one for the plan's own reasons (plan_rebuild).
+    named = requested.select { |n, v| v && claimed.include?(n) }
+                     .map(&:first).to_set
 
-    # What was claimed is the user's; a root that was not claimed is
-    # an upgrade and inherits the mark of what it replaces; what the
-    # plan brings in besides is a dependency.
     for name in order do
       pkg = registry.get(name)
       ver = bound[name]
       moved = ver != pkg.at(scope).default_ver
+      origin = named.include?(name) || moved ? :pinned : :default
       mark = if claimed.include?(name) then :manual
-             elsif asked.include?(name) then inherited_mark(world, name)
+             elsif upgrades.include?(name) then inherited_mark(world, name)
              else :auto
              end
+
+      # Built because the one that is there is not whole, it is that one
+      # again, there for the same reasons. A package that the user asked
+      # for would else be somebody's dependency after a killed rebuild,
+      # and --autoremove's to take.
+      here = at_the_place_of(registry, world, name, ver, scope)
+      if !here.empty?
+        origin = here.all?(&:default_install) ? :default : :pinned
+        mark = :manual if here.any?(&:manual)
+      end
+
       actions << Build.new(
-        name: name, ver: ver, scope: scope,
-        origin: named.include?(name) || moved ? :pinned : :default,
-        mark: mark, bound: bound,
-        against: against_of(pkg.at(scope), ver, bound)
+        name: name, ver: ver, scope: scope, origin: origin, mark: mark,
+        bound: bound, against: against_of(pkg.at(scope), ver, bound)
       )
     end
 
@@ -219,12 +228,18 @@ module Planner
                     notes: notes)
   end
 
+  # What is where an install of `name` at `ver` would go, whole or not.
+  def at_the_place_of(registry, world, name, ver, scope)
+    at = coords_of_install_for(registry.get(name), ver, scope)
+    return world.of(name).select { |i|
+      i.ver == ver && at.include?(i.coords)
+    }
+  end
+
   # The mark an upgrade inherits: manual if any default install of the
   # name is the user's, since that is what the new version replaces.
   def inherited_mark(world, name)
-    manual = world.of(name).any? { |i|
-      i.default_install && !i.broken && i.manual
-    }
+    manual = world.of(name).any? { |i| i.default_install && i.manual }
     return manual ? :manual : :auto
   end
 
@@ -284,24 +299,27 @@ module Planner
   # by nobody -- the new version is the user's exactly as much as the
   # old was, and inherits its mark.
   def plan_upgrade(registry, world, scope)
-    roots = upgradable(registry, world, scope).map { |p| [p.name, nil] }
-    return plan_install(registry, world, roots, scope, claimed: [])
+    names = upgradable(registry, world, scope).map(&:name)
+    return plan_install(registry, world, names.map { |n| [n, nil] }, scope,
+                        claimed: [], upgrades: names)
   end
 
-  # The installs of the scope's target that are not from the sources we
-  # have now: a patch was added, a flag changed, or the recipe did. Read
-  # off a JUDGED world (World#judged): every install carries its record's
-  # verdict, made at ITS coordinates. [package, install] pairs,
-  # dependencies first: a stale glibc is rebuilt before the gcc that
-  # links it. A package whose version was bumped is --upgrade's and is
-  # left out.
+  # The installs of the scope's target that are not whole, or not from
+  # the sources we have now: a patch was added, a flag changed, or the
+  # recipe did. Read off a JUDGED world (World#judged): every install
+  # carries its record's verdict, made at ITS coordinates. [package,
+  # install] pairs, dependencies first: a stale glibc is rebuilt before
+  # the gcc that links it. A package whose version was bumped is
+  # --upgrade's and is left out, but for an install of it that is not
+  # whole, which no upgrade mends.
   def stale_installs(registry, world, scope)
 
     pairs = registry.all_packages.flat_map { |p|
-      next [] if p.at(scope, world: world).needs_upgrade?
+      bumped = p.at(scope, world: world).needs_upgrade?
       world.of(p.name).select { |i|
         raise ArgumentError, "#{p.name}: an unjudged world" if i.record.nil?
-        !i.broken && i.record != :ok && of_target?(i, scope)
+        next false if !of_target?(i, scope)
+        i.broken || i.record != :ok && !bumped
       }.map { |i| [p, i] }
     }
 
@@ -336,6 +354,10 @@ module Planner
   # (QEMU learned libslirp) is put in first and nothing already there
   # moves. An install whose dependencies cannot be known -- no record,
   # two present -- refuses the whole run before anything moves.
+  #
+  # One that is not whole is not there to be used as it was. What it
+  # does not say of itself is not guessed, and does not stop the run: it
+  # is built as a new one would be in its place, in its stack.
   def plan_rebuild(registry, world, targets)
 
     # Each once, and with the first target it is of: a host tool for one
@@ -361,6 +383,10 @@ module Planner
     against = stale.map { |pkg, inst, scope|
       versions, ambiguous = deps_of_install(registry, world, pkg, inst,
                                             scope)
+      if inst.broken
+        said = InstallRecord.against(inst.path)
+        next versions.select { |n, _| said.key?(n) }
+      end
       if !ambiguous.empty?
         return Refusal.new(message:
           "#{pkg.name}:#{inst.ver} has no record of which " \
@@ -372,35 +398,35 @@ module Planner
     }
 
     actions = []
-    seen = Set.new
+    after = world
 
     stale.zip(against).each do |(pkg, inst, scope), versions|
       sc = pkg.scope_at(inst, scope)
-      # In a world without it, since it is going to be built: all that
-      # it needs has to be there, and not only what it was built against.
-      rest = World.of(world.installs.reject { |i| i == inst })
+      # In the world as the rebuilds before it leave it, and without it,
+      # since it is going to be built: all that it needs has to be there,
+      # and not only what it was built against.
+      rest = World.of(after.installs.reject { |i| i == inst })
       sub = plan_install(registry, rest, [[pkg.name, inst.ver],
                                           *versions.to_a], sc, claimed: [])
       return sub if sub.is_a?(Refusal)
 
-      # The dependencies grown since, once each across the plan. The
-      # install itself is not among them: it is rebuilt where it is,
-      # by the Replace -- at its own stack, whichever stack the request
-      # resolved to. An install of a :stack package whose compiler is
-      # gone resolves to the stack in effect, and a plan at that stack
-      # builds the package there: a second copy at the wrong stack,
-      # pinned, with the old one set aside and never put back.
-      for b in sub.builds do
-        next if b.name == pkg.name
-        actions << b if seen.add?([b.name, b.ver, b.scope])
-      end
+      # The dependencies grown since, or gone. The install itself is not
+      # among them: it is rebuilt where it is, by the Replace -- at its
+      # own stack, whichever stack the request resolved to. An install of
+      # a :stack package whose compiler is gone resolves to the stack in
+      # effect, and a plan at that stack builds the package there: a
+      # second copy at the wrong stack, pinned, with the old one set
+      # aside and never put back.
+      mine = sub.builds.reject { |b| b.name == pkg.name }
 
-      actions << Replace.new(install: inst, build: Build.new(
+      mine << Replace.new(install: inst, build: Build.new(
         name: pkg.name, ver: inst.ver, scope: sc,
         origin: inst.default_install ? :default : :pinned,
         mark: inst.manual ? :manual : :auto, bound: sub.bound,
         against: against_of(pkg.at(sc), inst.ver, sub.bound)
       ))
+      actions += mine
+      after = sub.with(actions: mine).apply(registry, after)
     end
 
     return Plan.new(actions: actions, scope: targets.first, bound: {},
@@ -760,7 +786,8 @@ module Planner
       next [d.name, recorded[d.name]] if recorded.key?(d.name)
       next [d.name, d.ver] if d.ver
       dep = registry.get(d.name)
-      here = dep ? world.of(d.name).reject(&:broken).map(&:ver).uniq : []
+      # One that is not whole was as much there when this was built.
+      here = dep ? world.of(d.name).map(&:ver).uniq : []
       ambiguous << d.name if here.length > 1
       [d.name, here.first || dep&.at(scope)&.default_ver]
     }.compact
@@ -1195,13 +1222,14 @@ module Planner
       end
     end
 
-    claimed = all.map(&:name) - (upgrades.map(&:name) - defaults.map(&:name))
+    upgrades = upgrades.map(&:name)
+    claimed = all.map(&:name) - (upgrades - defaults.map(&:name))
     plan = plan_install(registry, world, all.map { |p| [p.name, nil] },
-                        scope, claimed: claimed)
+                        scope, claimed: claimed, upgrades: upgrades)
     return Outcome.refused(world, plan.message, notes: notes) \
       if plan.is_a?(Refusal)
 
-    act = Act.make(plan, roots: all.map(&:name), upgrades: upgrades.map(&:name))
+    act = Act.make(plan, roots: all.map(&:name), upgrades: upgrades)
     world = plan.apply(registry, world) if !req.dry
     return Outcome.ok(world, acts: [act], notes: notes)
   end

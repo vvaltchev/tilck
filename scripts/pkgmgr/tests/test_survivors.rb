@@ -396,20 +396,20 @@ class TestSurvivors < Minitest::Test
     end
   end
 
-  # package_manager.rb:233  `!i.broken && ...` -> drop `!i.broken`
-  # A broken install is not stale; it is broken, which is another list.
-  def test_a_broken_install_is_not_stale
+  # A broken install has to be rebuilt as a stale one has.
+  def test_a_broken_install_is_one_to_rebuild
     with_fake_tc do
       p = FakePackage.new("t")
       p.define_singleton_method(:expected_files) { |_v = nil|
         [["bin/thing", false]]
       }
       pkgmgr.register(p)
-      dir = fake_install(p, V1, record: :changed)
+      dir = fake_install(p, V1)
+      assert_empty pkgmgr.get_stale_packages
       FileUtils.rm_f(dir / "bin" / "thing")
       pkgmgr.installs_changed!
       pkgmgr.refresh
-      assert_empty pkgmgr.get_stale_packages
+      assert_equal ["t"], pkgmgr.get_stale_packages.map(&:name)
     end
   end
 
@@ -775,7 +775,7 @@ class TestLayoutNamesTheQemus < Minitest::Test
       bin = bound(q).coords(Ver(ver)).pkgs_dir / "qemu" / ver / "install" /
             "bin"
       FileUtils.mkdir_p(bin)
-      inst = bin.parent.parent
+      inst = planted(bin.parent.parent)
       q.expected_files.each { |f, _| FileUtils.touch(inst / f) } if !broken
     end
   end

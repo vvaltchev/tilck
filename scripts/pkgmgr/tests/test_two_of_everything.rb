@@ -34,10 +34,7 @@ class TestTwoOfEverything < Minitest::Test
 
   def mk(name, **kw) = FakePackage.new(name, **kw)
 
-  def touch(dir)
-    FileUtils.mkdir_p(dir)
-    return dir
-  end
+  def touch(dir) = planted(dir)
 
   # --- two boards of one arch ----------------------------------------
 

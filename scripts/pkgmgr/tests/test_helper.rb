@@ -415,6 +415,14 @@ module TestHelper
 
   def noarch_pkgs = Coords.new("noarch", nil, nil).pkgs_dir
 
+  # The directory `dir` as an install, whole, with nothing more said of it:
+  # for a test that is about where one is.
+  def planted(dir)
+    FileUtils.mkdir_p(dir)
+    FileUtils.touch(dir / Whole::FILE)
+    return dir
+  end
+
   # An installation of `pkg` in the world the test is building.
   #
   # Everything expected_files names is created, because that list is
@@ -425,7 +433,7 @@ module TestHelper
   #   at:      explicit coordinates (another board, another stack);
   #            default: where the package puts `ver` in this scope
   #   record:  :ok (a record matching the recipe), :changed (one that
-  #            does not), :missing (none)
+  #            does not), :broken (nothing says that it is whole)
   #   origin:  :default or :pinned, what .install says under origin
   #
   def fake_install(pkg, ver = nil, at: nil, record: :ok, origin: :default,
@@ -467,7 +475,7 @@ module TestHelper
       Record.write(dir / BuildInputs::FILE,
                    [["format", BuildInputs::FORMAT],
                     ["recipe", "sha256:not-what-it-was-built-from"]])
-    when :missing
+    when :broken
       nil
     else
       raise ArgumentError, "record: #{record.inspect}"

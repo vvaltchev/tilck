@@ -273,12 +273,10 @@ module Executor
   # The coordinates under `host`'s machine, whatever the env, holding
   # a complete install of `pkg` at `ver`; nil when none does.
   def compiler_anywhere(pkg, ver, host)
-    machine = TC / host.machine
-    return nil if !machine.directory?
-    for env in Dir.children(machine).sort do
+    for env in Dir.children(TC / host.machine).sort do
       c = Coords.new(host.machine, env, nil)
       dir = pkg.pkg_dir_at(c) / pkg.ver_dirname(ver)
-      return c if dir.directory? && pkg.check_install_dir(dir, ver)
+      return c if pkg.whole?(dir, ver)
     end
     return nil
   end
@@ -501,8 +499,8 @@ module Executor
   end
 
   # The package of a build, bound to its plan and to the world as it is.
-  def bound(registry, action)
-    return registry.get(action.name).at(action.scope, world: pkgmgr.world,
+  def bound(registry, action, world = pkgmgr.world)
+    return registry.get(action.name).at(action.scope, world: world,
                                         versions: action.bound)
   end
 
@@ -529,16 +527,18 @@ module Executor
 
     # What a build writes over goes aside, all of it: a package that is
     # there for one of its two archs is built for both. A package that is
-    # whole is left alone, and says so itself.
+    # whole is left alone, and says so itself. The place of each is held
+    # meanwhile, by a record alone (InstallRecord.hold_place).
     wanted = per_install(pkg, ver)
+    places = wanted.map { |p| p.install_dir(ver) }
     if again || !wanted.all? { |p| p.find_install(ver) }
-      for p in wanted do
-        dir = p.install_dir(ver)
+      for p, dir in wanted.zip(places) do
         if dir.exist? && !p.find_install(ver)
-          warning "#{p.name}: the install at #{dir} is broken (expected " \
-                  "files missing): it is replaced"
+          warning "#{p.name}: the install at #{dir} is broken: it is built " \
+                  "again"
         end
-        undo.keep(dir)
+        old = undo.keep(dir)
+        InstallRecord.hold_place(dir, from: old) if old
       end
       pkgmgr.installs_changed!
       pkg = bound(registry, action)
@@ -546,20 +546,24 @@ module Executor
 
     ok = pkg.install_impl(ver)
     return ok if !ok                # failed, or already installed
+    record(pkg, action)
 
     # The tree changed, whoever wrote it: the package that moved one
     # install there, or one that installs itself whole (gnuefi). Said here,
-    # once, for every kind of install, and the world read again.
+    # once, for every kind of install, and the world read again. The new
+    # install is not whole until it is accepted, and counts as if it were
+    # for what accepts it.
     pkgmgr.installs_changed!
-    pkg = bound(registry, action)
+    judged = -> { bound(registry, action, pkgmgr.world.counting(places)) }
+    pkg = judged.call
 
     # What changes of the stack for it is put back or dropped right here,
     # while the sysroot is still held.
     judge = -> {
       undoing(undo) { |of_the_stack|
-        pkg = bound(registry, action)
+        pkg = judged.call
         next false if !accept(pkg, action, of_the_stack)
-        record(pkg, action)
+        say_it_is_whole(pkg, action)
         true
       }
     }
@@ -577,19 +581,28 @@ module Executor
     return true
   end
 
-  # The records come last: they are what says that an install is one of
-  # ours and from which sources, and a run that is killed before this
-  # leaves one to build again. Every install that was written, not just
-  # the first: recording only what find_install happened to return left
-  # two thirds of gnuefi unverifiable -- and an install with no origin
-  # reads as the default, manual, which is right only by chance.
+  # What an install is and why it is there, right when it is in its place: a
+  # run that is killed meanwhile leaves one to build again, as what it is.
+  # Before the tree is even read for it, which takes long enough for a kill
+  # to fall there.
+  #
+  # Every install that was written, not just the first: recording only
+  # what find_install happened to return left two thirds of gnuefi
+  # unverifiable -- and an install with no origin reads as the default,
+  # manual, which is right only by chance.
   def record(pkg, action)
+    why = { default_install: action.origin == :default,
+            manual: action.mark == :manual }
     for p in per_install(pkg, action.ver) do
-      i = p.find_install(action.ver)
-      write_install_record(p, i, default_install: action.origin == :default,
-                           manual: action.mark == :manual,
-                           against: action.against)
-      p.write_build_inputs(i)
+      write_install_record(p, p.future_install(action.ver, **why),
+                           against: action.against, **why)
+    end
+  end
+
+  # ...and that it is whole, which is the last thing that is written.
+  def say_it_is_whole(pkg, action)
+    for p in per_install(pkg, action.ver) do
+      Whole.say(p, p.find_install(action.ver))
     end
   end
 
@@ -629,7 +642,9 @@ module Executor
     stack = pkg.stack_gcc_ver(ver)
 
     if !pkg.sysroot_fragments(stack).empty?
-      pkgmgr.compose_stack_sysroot(stack) { |old| undo.keep(old) }
+      pkgmgr.compose_stack_sysroot(stack, world: pkg.world) { |old|
+        undo.keep(old)
+      }
       # Now that the sysroot includes this package, let it check
       # whatever it could not check before.
       return false if !pkg.post_sysroot_check(stack)
@@ -678,9 +693,10 @@ module Executor
 
     # A tree that an interrupted run left there, of this same path, is
     # older than the one that is in place now. What was moved is known to
-    # have been: no stop comes between the two.
+    # have been: no stop comes between the two. Returns where it is now, or
+    # nil when there was nothing.
     def keep(path)
-      Stops.later {
+      return Stops.later {
         aside = nil
         if path.exist?
           aside = TC_STAGING / DIR / path.relative_path_from(TC)
@@ -689,6 +705,7 @@ module Executor
           FileUtils.mv(path, aside)
         end
         @kept << [path, aside]
+        aside
       }
     end
 

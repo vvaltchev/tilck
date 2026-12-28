@@ -309,7 +309,7 @@ class TestPackageNeedsUpgrade < Minitest::Test
       # that file existed, and so reads as a default install.
       gcc_ver = ARCH.gcc_ver.to_s
       old_dir = target_pkgs(ARCH, gcc_ver) / "foo" / "0.9.0"
-      FileUtils.mkdir_p(old_dir)
+      planted(old_dir)
 
       pkg = FakePackage.new("foo")
       pkgmgr.register(pkg)
@@ -360,7 +360,7 @@ class TestPackageNeedsUpgrade < Minitest::Test
       # later default bump must not drag them off it.
       gcc_ver = ARCH.gcc_ver.to_s
       old_dir = target_pkgs(ARCH, gcc_ver) / "foo" / "0.9.0"
-      FileUtils.mkdir_p(old_dir)
+      planted(old_dir)
       InstallRecord.remark(old_dir, false, true)
 
       pkg = FakePackage.new("foo")
@@ -375,7 +375,7 @@ class TestPackageNeedsUpgrade < Minitest::Test
     with_fake_tc do |tc|
       gcc_ver = ARCH.gcc_ver.to_s
       old_dir = target_pkgs(ARCH, gcc_ver) / "foo" / "0.9.0"
-      FileUtils.mkdir_p(old_dir)
+      planted(old_dir)
       refute (old_dir / InstallRecord::FILE).exist?
       refute (old_dir / InstallRecord::LEGACY_ORIGIN).exist?
 

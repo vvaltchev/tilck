@@ -18,6 +18,7 @@ require_relative 'planner'
 require_relative 'build_inputs'
 require_relative 'recipe'
 require_relative 'postcondition'
+require_relative 'whole'
 
 PackageDep = Struct.new(
 
@@ -195,6 +196,30 @@ module InstallRecord
     kv = Record.read(dir / FILE)
     return !kv.nil? && Record.format_of(kv) == FORMAT
   end
+
+  #
+  # THE PLACE OF AN INSTALL THAT IS BEING BUILT AGAIN: a directory with the
+  # record of the old one and nothing else, for as long as the build takes.
+  # It is no install (Whole), and it says that there was one, which version,
+  # why, and against what: what a run that is killed meanwhile leaves for the
+  # check to report and for --rebuild to build. With nothing in its place,
+  # a package that no other one needs would have been gone without a word.
+  #
+  FILES = [FILE, LEGACY_ORIGIN, LEGACY_DEPS].freeze
+
+  def hold_place(dir, from:)
+    FileUtils.mkdir_p(dir)
+    for f in FILES do
+      FileUtils.cp(from / f, dir / f) if (from / f).file?
+    end
+  end
+
+  # ...gone, for the new install to be put there. Anything with more in it
+  # than a record is not one, and stays.
+  def clear_place(dir)
+    return if !dir.directory? || !(Dir.children(dir) - FILES).empty?
+    remove_tree(dir)
+  end
 end
 
 class InstallInfo
@@ -211,13 +236,13 @@ class InstallInfo
     ver,      # package version (Version object)
     path,     # installation path (directory)
     pkg = nil,# Package object or nil.
-    broken      = nil, # is the package broken?
+    broken      = nil, # is it not whole? (Package#whole?)
     target_arch = nil, # target architecture [only for compilers]
     libc        = nil, # libc (e.g. "musl") [only for compilers]
     default_install: false, # installed as the default version?
     coords: nil,            # Coords: where this installation lives
     manual: true,           # asked for by name, not pulled in as a dep?
-    record: nil             # what .build_inputs says (World#judged), or
+    record: nil             # what it was built from (World#judged), or
                             # nil when nobody has asked yet
   )
     @pkgname = pkgname         # package name
@@ -247,24 +272,23 @@ class InstallInfo
 
   def compiler? = !@target_arch.nil?
 
-  # The same installation, re-marked: what a Mark does to a world.
-  def with_mark(manual)
+  # The same installation, with something else said of it.
+  def with(manual: @manual, record: @record, broken: @broken)
     return InstallInfo.new(@pkgname, @compiler, @on_host, @arch, @ver,
-                           @path, @pkg, @broken, @target_arch, @libc,
+                           @path, @pkg, broken, @target_arch, @libc,
                            default_install: @default_install,
-                           coords: @coords, manual: manual,
-                           record: @record)
+                           coords: @coords, manual: manual, record: record)
   end
 
-  # The same installation, with what its record says about it:
-  # :ok, :changed, :old_format or :unknown (Package#build_inputs_state_of).
-  def with_record(state)
-    return InstallInfo.new(@pkgname, @compiler, @on_host, @arch, @ver,
-                           @path, @pkg, @broken, @target_arch, @libc,
-                           default_install: @default_install,
-                           coords: @coords, manual: @manual,
-                           record: state)
-  end
+  # Re-marked: what a Mark does to a world.
+  def with_mark(manual) = with(manual: manual)
+
+  # With what its record says about it: :ok, :changed, :old_format or
+  # :broken (Package#build_inputs_state_of).
+  def with_record(state) = with(record: state)
+
+  # Whole, or not.
+  def with_broken(broken) = with(broken: broken)
 
   # Two readings of one installation are equal: what identifies it,
   # and what the tree says about it -- not the judgement of its
@@ -1347,7 +1371,7 @@ class Package
   #   :changed        built from something else
   #   :old_format     recorded by an older digest scheme, so the two
   #                   numbers cannot be compared at all
-  #   :unknown        no record at all
+  #   :broken         the install is not whole, whatever its record says
   #
   # :old_format is not :changed. The install may be perfect; what
   # moved is how a recipe is fingerprinted, and the remedy is not the
@@ -1355,13 +1379,12 @@ class Package
   # sources did not move would be the instrument lying about which
   # question it failed to answer.
   #
-  # :unknown is reported rather than assumed benign. toolchain5 starts
-  # empty, so every install is made by this mechanism and a missing
-  # record means something went wrong -- expat's record write raised
-  # midway through the first rebuild, and gnuefi wrote one for a
-  # single arch out of three. Both were invisible while a missing
-  # record counted as fine. An instrument has to say when it does not
-  # know.
+  # An install with no record is :broken too, rather than assumed
+  # benign. toolchain5 starts empty, so every install is made by this
+  # mechanism and a missing record means something went wrong --
+  # expat's record write raised midway through the first rebuild, and
+  # gnuefi wrote one for a single arch out of three. Both were
+  # invisible while a missing record counted as fine.
   #
   def build_inputs_state_of(inst)
 
@@ -1370,7 +1393,7 @@ class Package
     # Judged as the recipe reads AT the install's own coordinates.
     me = at(scope_at(inst))
     record = me.record_of(inst)
-    return :unknown if record.nil?
+    return :broken if inst.broken || record.nil?
 
     # On the keys the record has: a record from before sources were
     # written is judged without them.
@@ -1425,7 +1448,7 @@ class Package
   # it may get back is the honest answer to "is there one here".
   def build_inputs_changed?(inst)
     return [:changed, :old_format,
-            :unknown].include?(build_inputs_state_of(inst))
+            :broken].include?(build_inputs_state_of(inst))
   end
 
   # What this package needs from the HOST -- things pkgmgr does not
@@ -1751,7 +1774,10 @@ class Package
     m = StackManifest.read(pkgmgr.stack_coords(ver, host: scope.host))
     if m && (c = m.compiler_coords) && m.compiler_name == name
       dir = pkg_dir_at(c) / ver_dirname(ver)
-      return dir if check_install_dir(dir, ver)
+      # As the world has it, where it does: one that is being judged
+      # counts there (World#counting). It has none of another env.
+      here = world.of(name).find { |i| i.path == dir }
+      return dir if here ? !here.broken : whole?(dir, ver)
     end
     return find_install(ver)&.path
   end
@@ -2060,6 +2086,7 @@ class Package
     final_ver_dir = final_pkg_dir / ver_dirname(ver)
 
     FileUtils.mkdir_p(final_pkg_dir)
+    InstallRecord.clear_place(final_ver_dir)
 
     # Guard against Ruby's FileUtils.mv falling back to POSIX "mv src
     # existing_dir/" semantics, which silently nests staging INSIDE
@@ -2112,8 +2139,13 @@ class Package
     return true
   end
 
+  # Is what is in `d` an install of `ver`, all of it? It says so itself,
+  # last of all (Whole), and has what this package says one has: a file
+  # that somebody deleted since is seen too.
+  def whole?(d, ver) = Whole.said?(d) && check_install_dir(d, ver)
+
   # The InstallInfo for `ver` at THIS package's coordinates, or nil when
-  # that exact install is missing or incomplete. Single source of truth
+  # that exact install is missing or not whole. Single source of truth
   # for "which install do we mean": never scan get_install_list() for
   # "the first one that isn't broken", as that picks whichever version
   # the filesystem happens to list first.
@@ -2128,10 +2160,9 @@ class Package
   # a coordinate is added, so ask Coords, which owns that knowledge.
   def find_install(ver) = world.find(name, ver, coords(ver))
 
-  # A package is only "installed" if the install tree is complete (not
-  # broken). Otherwise a failed earlier install (e.g. a crash after the
-  # ver dir was created but before all expected files were produced)
-  # would prevent `install_impl` from ever retrying on its own.
+  # A package is only "installed" if its install is whole. Otherwise what
+  # an earlier build left when it was killed would prevent `install_impl`
+  # from ever retrying on its own.
   def installed?(ver) = !find_install(ver).nil?
 
   # Absolute path of the install tree for `ver`. Raises when that
@@ -2289,18 +2320,21 @@ class Package
   # record made to say so. `file` is the file of the repository the
   # recipe copies there. The install is then current if that file was
   # updated with the new config, and stale if it was not: what is
-  # installed is not what the sources say.
+  # installed is not what the sources say. There is no old one to put
+  # back, so an install whose make fails or is stopped is not whole.
   #
   # The menu was the user's; this is a build like any other, with nothing
   # of the terminal's (BaseEnv).
   def rebuild_from_config(file, &make)
     read = BuildInputs.digest_file(".config")
-    ok = BaseEnv.leave {
-      BaseEnv.enter { pkgmgr.with_cc(default_arch.name, &make) }
+    return Whole.changing(Pathname.pwd) { |said|
+      ok = BaseEnv.leave {
+        BaseEnv.enter { pkgmgr.with_cc(default_arch.name, &make) }
+      }
+      ok && BuildInputs.with_file(said, file, read)
     }
-    return false if !ok
-    BuildInputs.record_file(Pathname.pwd, file, read)
-    return true
+  ensure
+    pkgmgr.installs_changed!
   end
 
   def configure(ver = nil)
@@ -2376,7 +2410,7 @@ class Package
           ver,                              # package version
           dir / d,                          # install path
           self,                             # package object
-          !check_install_dir(dir / d, ver), # broken?
+          !whole?(dir / d, ver),            # broken?
           default_install: InstallRecord.default_install?(dir / d),
           manual: InstallRecord.manual?(dir / d),
           coords: c                         # which stack it lives in
@@ -2430,7 +2464,7 @@ class Package
               ver,                              # package version
               dir / d,                          # install path
               self,                             # package object
-              !check_install_dir(dir / d, ver), # broken?
+              !whole?(dir / d, ver),            # broken?
               default_install: InstallRecord.default_install?(dir / d),
               manual: InstallRecord.manual?(dir / d),
               coords: coords                    # this arch+board+stack
@@ -2458,7 +2492,7 @@ class Package
           ver,                              # version
           dir / d,                          # install path
           self,                             # package object
-          !check_install_dir(dir / d, ver), # broken?
+          !whole?(dir / d, ver),            # broken?
           default_install: InstallRecord.default_install?(dir / d),
           manual: InstallRecord.manual?(dir / d),
           coords: coords                    # noarch/any/any

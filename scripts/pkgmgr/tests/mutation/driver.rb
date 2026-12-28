@@ -41,7 +41,7 @@ module Mutation
              install_selector.rb dep_resolver.rb sysroot.rb
              version_solver.rb build_inputs.rb layout.rb
              tilck_stack.rb planner.rb plan.rb request.rb
-             program.rb stops.rb].freeze
+             program.rb stops.rb world.rb whole.rb].freeze
 
   # Files where only these methods are in scope.
   METHODS = {
@@ -55,7 +55,7 @@ module Mutation
                         holding_the_sysroot sweep_the_garbage discard
                         refuse_outside remove_empty_parents
                         run act attempt recompose_after_removals accepted?
-                        remove_all],
+                        remove_all say_it_is_whole compiler_anywhere],
     "source_ref.rb" => %w[download],
     "portability.rb" => %w[resolve_libs listed],
     "elfhack.rb" => %w[build_steps],
@@ -75,6 +75,7 @@ module Mutation
       default_cc install_archs get_install_list read_install_list
       stack_of_install future_install with_mark
       links_the_host? host_libs_of stack_parts
+      whole? hold_place clear_place stack_compiler_dir
     ],
     "package_manager.rb" => %w[
       env_scope stack_coords uninstall

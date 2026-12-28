@@ -141,6 +141,7 @@ class GnuefiPackage < Package
 
   # One arch's build, by the copy bound to it.
   def build_one_arch(ver)
+    InstallRecord.clear_place(install_dir(ver))
     pkgmgr.with_cc(default_arch.name) do |arch_dir|
       chdir_package_base_dir(arch_dir) do
         return false if !@source.extract(ver, ver_dirname(ver))

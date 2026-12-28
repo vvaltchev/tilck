@@ -236,7 +236,8 @@ class TestBuildIdentity < Minitest::Test
   # there means something went wrong. Two real cases were invisible
   # while this counted as fine -- expat's record write raised midway
   # through a rebuild, and gnuefi recorded one arch out of three.
-  def test_an_install_without_a_record_is_unknown_and_needs_rebuilding
+  # Read before it went or after, it is not whole.
+  def test_an_install_without_a_record_is_broken_and_needs_rebuilding
     with_fake_tc do
       with_stubbed_externals do
         reset_pkgmgr!
@@ -245,14 +246,37 @@ class TestBuildIdentity < Minitest::Test
         pkgmgr.install("foo")
         pkgmgr.refresh
 
-        FileUtils.rm_f(bound(pkg).find_install(Ver("1.0.0")).path /
-                       BuildInputs::FILE)
-
         b = bound(pkg)
         i = b.find_install(Ver("1.0.0"))
-        assert_equal :unknown, b.build_inputs_state_of(i)
+        FileUtils.rm_f(i.path / BuildInputs::FILE)
+        assert_equal :broken, b.build_inputs_state_of(i)
+
+        pkgmgr.refresh
+        assert_nil b.find_install(Ver("1.0.0"))
+        i = pkgmgr.world.of("foo").first
+        assert i.broken
+        assert_equal :broken, b.build_inputs_state_of(i)
         assert b.build_inputs_changed?(i)
       end
+    end
+  end
+
+  # The record can be there, and right, and a file of the install not.
+  def test_an_install_that_lost_a_file_is_broken_whatever_its_record_says
+    with_fake_tc do
+      pkg = FakePackage.new("foo")
+      pkg.define_singleton_method(:expected_files) { |v = nil|
+        [["bin/foo", false]]
+      }
+      pkgmgr.register(pkg)
+      dir = fake_install(pkg)
+      state = -> {
+        bound(pkg).build_inputs_state_of(pkgmgr.world.of("foo").first)
+      }
+      assert_equal :ok, state.call
+      FileUtils.rm(dir / "bin" / "foo")
+      pkgmgr.refresh
+      assert_equal :broken, state.call
     end
   end
 

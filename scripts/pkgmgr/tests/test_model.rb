@@ -997,9 +997,79 @@ class TestModelRebuild < Minitest::Test
 
   def test_dry_run_moves_nothing
     r = reg(Model::Shape.make("t", :target, arch_list: %w[i386]))
-    k = Model.key("t", "1.0.0", tgt, record: :missing)
+    k = Model.key("t", "1.0.0", tgt, record: :broken)
     o = Model.step(r, Set[k], Model.parse(%w[--rebuild -d]), ctx)
     assert_equal Set[k], o.world
+  end
+
+  # One that is not whole, which a killed run leaves: each command on it.
+  # The implementation said "already installed", and the check nothing.
+  def test_what_each_command_does_with_an_install_that_is_not_whole
+    r = reg(Model::Shape.make("t", :target, arch_list: %w[i386]),
+            Model::Shape.make("top", :target, arch_list: %w[i386],
+                              deps: [["t", nil]]))
+    part = Model.key("t", "1.0.0", tgt, record: :broken, origin: :pinned)
+    whole = Model.key("t", "1.0.0", tgt, origin: :pinned)
+    top = Model.key("top", "1.0.0", tgt)
+    go = ->(world, *argv) { Model.step(r, world, Model.parse(argv), ctx) }
+
+    assert_equal "NEEDS_REBUILD t", go.(Set[part], "--check-for-updates").out
+    for argv in [%w[-s t], %w[--rebuild], %w[-s t:1.0.0]] do
+      assert_equal Set[whole], go.(Set[part], *argv).world, argv.to_s
+    end
+    # ...for a package that needs it too, and it stays the user's.
+    assert_equal Set[whole, top], go.(Set[part], "-s", "top").world
+    # But one that is there and needs it is not built for it, and the
+    # check says it once.
+    assert_equal Set[part, top], go.(Set[part, top], "-s", "top").world
+    assert_equal "NEEDS_REBUILD t",
+                 go.(Set[part, top], "--check-for-updates").out
+    # Forced, it is one asked for anew.
+    assert_equal Set[Model.key("t", "1.0.0", tgt)],
+                 go.(Set[part], "-s", "t", "-f").world
+
+    # The marks and the removals take it as any other.
+    assert_empty go.(Set[part], "-u", "t").world
+    assert_equal Set[part.with(mark: :auto)],
+                 go.(Set[part], "--mark-auto", "t").world
+    assert_empty go.(Set[part.with(mark: :auto)], "--autoremove").world
+    assert_equal Set[part], go.(Set[part], "--autoremove").world
+  end
+
+  # No upgrade mends it, and none is asked for on its account; one that is
+  # not whole at the new version is what the upgrade builds.
+  def test_an_upgrade_and_an_install_that_is_not_whole
+    r = reg(Model::Shape.make("t", :target, arch_list: %w[i386],
+                              versions: %w[2.0.0 1.0.0]))
+    old = Model.key("t", "1.0.0", tgt)
+    part = ->(v) { Model.key("t", v, tgt, record: :broken, mark: :auto) }
+    go = ->(world, *argv) { Model.step(r, world, Model.parse(argv), ctx) }
+
+    assert_equal "NEEDS_REBUILD t",
+                 go.(Set[part.("1.0.0")], "--check-for-updates").out
+    assert_equal Set[part.("1.0.0")],
+                 go.(Set[part.("1.0.0")], "--upgrade").world
+    assert_equal "NEEDS_UPGRADE t\nNEEDS_REBUILD t",
+                 go.(Set[old, part.("2.0.0")], "--check-for-updates").out
+    assert_equal Set[old, Model.key("t", "2.0.0", tgt)],
+                 go.(Set[old, part.("2.0.0")], "--upgrade").world
+  end
+
+  # Of what an install that is not whole was built against, two versions
+  # there and no word of which: a whole one is not touched before somebody
+  # says, and this one is built against the default.
+  def test_one_that_is_not_whole_is_never_refused
+    r = reg(Model::Shape.make("dep", :target, arch_list: %w[i386],
+                              versions: %w[2.0.0 1.0.0]),
+            Model::Shape.make("t", :target, arch_list: %w[i386],
+                              deps: [["dep", nil]]))
+    deps = [Model.key("dep", "1.0.0", tgt, origin: :pinned),
+            Model.key("dep", "2.0.0", tgt)]
+    for record, rc in { changed: 1, broken: 0 } do
+      k = Model.key("t", "1.0.0", tgt, record: record)
+      o = Model.step(r, Set[k, *deps], Model.parse(%w[--rebuild]), ctx)
+      assert_equal rc, o.rc, o.out
+    end
   end
 
   def test_a_bumped_version_is_not_a_rebuild

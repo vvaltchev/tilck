@@ -147,7 +147,11 @@ class TestPlanner < Minitest::Test
     end
   end
 
-  def test_an_unclaimed_root_inherits_the_mark_of_what_it_replaces
+  # An upgrade has the mark of what it replaces. A root that is neither
+  # claimed nor an upgrade is a dependency that is named by its version,
+  # as --rebuild names them: another version that the user has asked for
+  # does not make it the user's.
+  def test_only_an_upgrade_inherits_the_mark_of_what_it_replaces
     with_fake_tc do
       t = FakePackage.new("t")
       t.define_singleton_method(:installable_versions) {
@@ -155,10 +159,79 @@ class TestPlanner < Minitest::Test
       }
       pkgmgr.register(t)
       fake_install(t, Ver("1.0.0"), mark: :manual)
-      b = plan([["t", Ver("2.0.0")]], claimed: []).builds.first
-      assert_equal :manual, b.mark, "the old default install was the user's"
-      p2 = plan([["t", Ver("2.0.0")]], claimed: ["t"]).builds.first
-      assert_equal :manual, p2.mark
+      two = [["t", Ver("2.0.0")]]
+      mark = ->(**kw) { plan(two, **kw).builds.first.mark }
+      assert_equal :manual, mark.call(claimed: [], upgrades: ["t"]),
+                   "the old default install was the user's"
+      assert_equal :auto, mark.call(claimed: [])
+      assert_equal :manual, mark.call(claimed: ["t"])
+    end
+  end
+
+  # What a rebuild puts in is a dependency at a version that nobody asked
+  # for: not pinned at its default, which --upgrade has then to move. And
+  # an install that is not whole is built against what its record names,
+  # and where it names nothing against what a new one would be, however
+  # many versions there are.
+  def test_what_a_rebuild_puts_in_is_nobody_s_wish
+    with_fake_tc do
+      a, b, = chain
+      b.define_singleton_method(:installable_versions) {
+        [Ver("1.0.0"), Ver("2.0.0")]
+      }
+      dir = fake_install(a, record: :broken)
+      build = ->(name) {
+        Planner.plan_rebuild(pkgmgr, judged, [scope]).builds
+               .find { |x| x.name == name }
+               .then { |x| [x.ver.to_s, x.origin, x.mark] }
+      }
+      assert_equal ["1.0.0", :default, :auto], build.call("b")
+      InstallRecord.remark_against(dir, { "b" => Ver("2.0.0"),
+                                          "gone" => Ver("1.0.0") })
+      pkgmgr.refresh
+      assert_equal ["2.0.0", :pinned, :auto], build.call("b")
+
+      InstallRecord.remark_against(dir, {})
+      fake_install(b, Ver("1.0.0"))
+      fake_install(b, Ver("2.0.0"), origin: :pinned)
+      plan = Planner.plan_rebuild(pkgmgr, judged, [scope])
+      assert_equal({ "b" => Ver("1.0.0") }, plan.builds.last.against)
+    end
+  end
+
+  # What is built because the one that is there is not whole is that one
+  # again: pinned if it was, and the user's if it was. Neither is what a
+  # request that needs it as a dependency would say.
+  def test_a_build_in_the_place_of_a_broken_install_keeps_its_reasons
+    for origin, mark in %i[default pinned].product(%i[manual auto]) do
+      reset_pkgmgr!
+      with_fake_tc do
+        chain
+        fake_install(pkgmgr.get("c"), record: :broken, origin: origin,
+                     mark: mark)
+        c, b, = plan([["b", nil]]).builds
+        assert_equal ["c", origin, mark], [c.name, c.origin, c.mark]
+        assert_equal ["b", :default, :manual], [b.name, b.origin, b.mark]
+
+        # Asked for by name it is the user's, as one that is whole is.
+        c, = plan([["c", nil]]).builds
+        assert_equal [origin, :manual], [c.origin, c.mark]
+      end
+    end
+  end
+
+  # A build that writes two installs keeps what either of them says.
+  def test_a_build_of_two_installs_keeps_the_reasons_of_both
+    with_fake_tc do
+      archs = [ALL_ARCHS["i386"], ALL_ARCHS["x86_64"]]
+      t = FakePackage.new("t", arch_list: archs)
+      t.define_singleton_method(:install_archs) { |v = nil| archs }
+      pkgmgr.register(t)
+      i386, x64 = archs.map { |a| t.at(scope.with(arch: a)).coords }
+      fake_install(t, at: i386, record: :broken, origin: :pinned)
+      fake_install(t, at: x64, mark: :auto)
+      b = plan([["t", nil]], claimed: []).builds.first
+      assert_equal %i[pinned manual], [b.origin, b.mark]
     end
   end
 
@@ -235,9 +308,9 @@ class TestPlanner < Minitest::Test
   end
 
   # The mark an upgrade inherits comes from a DEFAULT install that is
-  # the user's and whole: a pinned one, an automatic one and a broken
-  # one say nothing.
-  def test_an_inherited_mark_comes_only_from_a_whole_manual_default
+  # the user's, whole or not: a pinned one and an automatic one say
+  # nothing.
+  def test_an_inherited_mark_comes_only_from_a_manual_default
     with_fake_tc do
       t = FakePackage.new("t")
       t.define_singleton_method(:expected_files) { |v = nil|
@@ -251,7 +324,8 @@ class TestPlanner < Minitest::Test
 
       FileUtils.rm_f(dir / "bin" / "t")                   # broken now
       pkgmgr.installs_changed!
-      assert_equal :auto, Planner.inherited_mark(pkgmgr.world, "t")
+      assert pkgmgr.world.of("t").first.broken
+      assert_equal :manual, Planner.inherited_mark(pkgmgr.world, "t")
 
       FileUtils.rm_rf(dir)
       fake_install(t, one, origin: :pinned, mark: :manual)
@@ -480,9 +554,9 @@ class TestPlanner < Minitest::Test
       a, b, c = chain
       fake_install(c, record: :changed)
       fake_install(b)
-      fake_install(a, record: :missing)
+      fake_install(a, record: :broken)
       w = judged
-      assert_equal %i[changed ok unknown],
+      assert_equal %i[changed ok broken],
                    %w[c b a].map { |n| w.of(n).first.record }
       stale = Planner.stale_installs(pkgmgr, w, scope)
       assert_equal %w[c a], stale.map { |p, _| p.name }

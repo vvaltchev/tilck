@@ -29,7 +29,7 @@ require_relative 'early_logic'
 require_relative 'arch'
 require_relative 'version'
 require_relative 'coords'
-require_relative 'build_inputs'
+require_relative 'whole'
 
 # `tc` is the tree the installs were read from: the tests swap TC,
 # and a world of another tree answers nothing about this one.
@@ -63,12 +63,8 @@ World = Data.define(:installs, :tc) do
   # graph is built, so a linear scan here made that graph quadratic
   # in the tree.
   def initialize(installs:, tc:)
-    index = Hash.new { |h, k| h[k] = [] }
-    for i in installs do
-      index[i.pkgname] << i if !i.pkg.nil?
-    end
+    index = installs.reject { |i| i.pkg.nil? }.group_by(&:pkgname)
     index.each_value(&:freeze)
-    index.default = nil
     @by_name = index.freeze
     super
   end
@@ -77,10 +73,23 @@ World = Data.define(:installs, :tc) do
 
   def of(name) = @by_name.fetch(name, EMPTY)
 
+  # The same world, in which the installs at `paths` count as whole: the
+  # one that has been built and moved into place, for what can still
+  # refuse it to look at. Nothing else says that it is there to look at,
+  # since it does not say so itself until it is accepted (Whole), and a
+  # check of an install that is not there has nothing to refuse. One that
+  # lacks a file it should have does not count.
+  def counting(paths)
+    return World.new(installs: installs.map { |i|
+      next i if !i.broken || !paths.include?(i.path)
+      i.with_broken(!i.pkg.check_install_dir(i.path, i.ver))
+    }.freeze, tc: tc)
+  end
+
   # The same world, every install carrying what its record says
   # (InstallInfo#record), each judged as its package's recipe reads
   # at the install's own coordinates. An orphan has no recipe to
-  # judge against: it is :ok with a record and :unknown without.
+  # judge against: it is :ok where it says that it is whole.
   # Asked for by the modes that need it (-l, --check-for-updates,
   # --rebuild); a build has no use for it and does not pay for it.
   def judged(registry, scope)
@@ -88,13 +97,13 @@ World = Data.define(:installs, :tc) do
       state = if i.pkg
         i.pkg.at(scope, world: self).build_inputs_state_of(i)
       else
-        BuildInputs.comparable(i.path).nil? ? :unknown : :ok
+        Whole.said?(i.path) ? :ok : :broken
       end
       i.with_record(state)
     }.freeze, tc: tc)
   end
 
-  # The one install of `name` at `ver` and `coords` that is complete.
+  # The one install of `name` at `ver` and `coords`, if it is whole.
   def find(name, ver, coords)
     return of(name).find { |i|
       i.ver == ver && i.coords == coords && !i.broken
@@ -111,6 +120,7 @@ World = Data.define(:installs, :tc) do
     return list if !TC.directory?
 
     for machine in Dir.children(TC).sort
+      # mutation: equivalent -- no machine is called so either
       next if NON_INSTALL_DIRS.include?(machine)
 
       m_dir = TC / machine

@@ -49,17 +49,24 @@ module Model
 
   # --- types --------------------------------------------------------------
 
-  # One installation, entire. `record` is what .build_inputs says about
-  # it (:ok built from the sources we have, :changed built from
-  # something else -- judge says which -- :missing no record); `origin`
-  # and `mark` are what
-  # .install_origin says: how the version was chosen (:default
-  # installed as the default version, :pinned asked for by name), and
-  # why it is here (:manual asked for by name, :auto pulled in as a
-  # dependency -- what --autoremove may take).
+  # One installation, entire. `record` is what it was built from (:ok the
+  # sources we have, :changed something else -- judge says which), or
+  # :broken for one that is not whole; `origin` and `mark` are what
+  # .install says: how the version was chosen (:default installed as the
+  # default version, :pinned asked for by name), and why it is here
+  # (:manual asked for by name, :auto pulled in as a dependency -- what
+  # --autoremove may take).
+  #
+  # SPEC: an install is whole when all of it is there and nothing can
+  # refuse it any more. A run that is killed leaves one that is not: it is
+  # there, at its place, with a version and the reasons it is there, and
+  # is installed for nothing that asks. No build uses it, `-s` of it
+  # builds it, and the check says that it has to be rebuilt. The
+  # implementation took any with the expected files in it for whole.
   Key = Data.define(:name, :ver, :coords, :record, :origin, :mark) do
     def to_s = "#{name}@#{ver} #{coords} #{record}/#{origin}/#{mark}"
     def same_install?(o) = name == o.name && ver == o.ver && coords == o.coords
+    def whole? = record != :broken
   end
 
   # A package as the model sees it: no recipe, only what decides
@@ -298,7 +305,9 @@ module Model
 
   def installed?(world, shape, ver, scope)
     return install_coords(shape, scope).all? { |c|
-      world.any? { |k| k.name == shape.name && k.ver == ver && k.coords == c }
+      world.any? { |k|
+        k.name == shape.name && k.ver == ver && k.coords == c && k.whole?
+      }
     }
   end
 
@@ -439,7 +448,9 @@ module Model
   # implementation stopped at anything installed: with b installed and c
   # not, or both a and c removed by -f, it built a, which needs b, which
   # needs c, first of all and with no c.
-  def plan(registry, world, roots, scope)
+  #
+  # `asked`: the versions in the roots are the user's words.
+  def plan(registry, world, roots, scope, asked: true)
 
     bound, pinned = bind_versions(registry, roots, scope)
 
@@ -464,7 +475,7 @@ module Model
     # pin is pinned only when it moved the version OFF the default --
     # a pin equal to the default is still a default install, so that
     # a later bump of the default still upgrades it.
-    named = roots.select { |_, v| v }.map(&:first).to_set
+    named = roots.select { |_, v| v && asked }.map(&:first).to_set
 
     entries = order.map { |n|
       moved = bound[n] != default_of(registry, n, scope)
@@ -627,11 +638,28 @@ module Model
              elsif asked.include?(name) then inherited_mark(world, name)
              else :auto
              end
-      world = with_installed(registry, world, name, ver, origin, scope,
-                             mark: mark)
+      world = with_built(registry, world, name, ver, origin, scope, mark)
     end
 
     return Outcome.new(0, world, "installed")
+  end
+
+  # SPEC: an install that is built because the one at its place is not
+  # whole is that one again, there for the same reasons: a version that
+  # was pinned stays so, and one that the user had asked for is not made
+  # somebody's dependency because it is built for one. A build that was
+  # killed must not be how --autoremove comes to take a package.
+  def with_built(registry, world, name, ver, origin, scope, mark)
+    at = install_coords(registry[name], scope)
+    here = keys_of(world, name).select { |k|
+      k.ver == ver && at.include?(k.coords)
+    }
+    if !here.empty?
+      origin = here.any? { |k| k.origin == :pinned } ? :pinned : :default
+      mark = :manual if here.any? { |k| k.mark == :manual }
+    end
+    return with_installed(registry, world, name, ver, origin, scope,
+                          mark: mark)
   end
 
   # -f: the exact installations the requested roots would recreate,
@@ -870,7 +898,8 @@ module Model
 
   # Which installed packages want a newer default: one installed AS the
   # default, at the coordinates the default would take, whose version
-  # is no longer the default. A pinned install is left alone -- and so
+  # is no longer the default. One that is not whole is --rebuild's first.
+  # A pinned install is left alone -- and so
   # is the stack compiler, every install of which is the stack it
   # names: a bumped HOST_VER_GCC is a new stack, not an old one moving.
   # A stack compiler never: each install is the stack it names. A
@@ -883,7 +912,7 @@ module Model
       next false if s.kind == :stack_cc
       c = coords_of(s, scope)
       mine = world.select { |k|
-        k.name == s.name && k.coords == c && k.origin == :default
+        k.name == s.name && k.coords == c && k.origin == :default && k.whole?
       }
       if s.kind == :cross_cc
         next false if s.versions.empty?
@@ -949,13 +978,14 @@ module Model
     return !s.target? || install_coords(s, scope).include?(key.coords)
   end
 
-  # Those that were built from something else. A package whose version
-  # was bumped is --upgrade's.
+  # Those that are not whole, and those that were built from something
+  # else. A package whose version was bumped is --upgrade's, but for an
+  # install of it that is not whole: no upgrade mends that.
   def stale(registry, world, scope)
     bumped = upgradable(registry, world, scope)
     return world.select { |k|
-      of_target?(registry, k, scope) && !bumped.include?(k.name) &&
-        state_of(k) != :ok
+      of_target?(registry, k, scope) &&
+        (!k.whole? || k.record != :ok && !bumped.include?(k.name))
     }
   end
 
@@ -975,7 +1005,12 @@ module Model
   # without its record: the dependency's pin, else the one version of
   # it present, else its default. Two present and no pin is unknowable,
   # and nil says so.
+  #
+  # SPEC: of one that is not whole nothing is guessed, and nothing of it
+  # refuses a run: it is not there to be used as it was, and is built as a
+  # new one would be in its place.
   def built_against(registry, world, key, scope)
+    return [] if !key.whole?
     registry.deps_of(key.name, scope).map { |d, pin|
       next [d, pin] if pin
       here = keys_of(world, d).map(&:ver).uniq
@@ -984,9 +1019,10 @@ module Model
     }
   end
 
-  # SPEC: --rebuild builds again every stale install of its targets,
-  # where it is, at its version, as it was asked for, and its record then
-  # reads :ok. Exactly what --check-for-updates lists as NEEDS_REBUILD.
+  # SPEC: --rebuild builds again every stale install of its targets, the
+  # ones that are not whole among them, where it is, at its version, as it
+  # was asked for, and its record then reads :ok. Exactly what
+  # --check-for-updates lists as NEEDS_REBUILD.
   # Nothing else moves, and -d moves nothing.
   #
   # Planned as the install itself was, with what it was built
@@ -994,13 +1030,19 @@ module Model
   # the install was made, or one that is gone, from behind an installed
   # package too, is put in first, and nothing already there moves. An
   # install whose dependencies cannot be known refuses the whole run,
-  # before anything moves.
+  # before anything moves. What is put in is a dependency, at a version
+  # that nobody asked for: --upgrade moves it when its default does.
   #
-  # Dependencies first: what is put in is so for the first that needs it,
-  # and its record says whether that one asked for it by name.
+  # Dependencies first; and one that is not whole in the stack that it is
+  # in, whichever the invocation's is.
   def rebuild(registry, world, req, targets)
     found = targets.flat_map { |t|
-      stale(registry, world, t).map { |k| [k, scope_at(registry, k, t)] }
+      stale(registry, world, t).map { |k|
+        sc = scope_at(registry, k, t)
+        sc = sc.with(stack: k.coords.stack_ver) \
+          if !k.whole? && registry[k.name].stack?
+        [k, sc]
+      }
     }.uniq(&:first)
     return Outcome.new(0, world, "nothing stale") if found.empty?
 
@@ -1018,14 +1060,13 @@ module Model
     found.zip(against).each do |(k, sc), deps|
       begin
         entries, sc = plan(registry, world - [k],
-                           [[k.name, k.ver], *deps], sc)
+                           [[k.name, k.ver], *deps], sc, asked: false)
       rescue Conflict => e
         return Outcome.new(1, world, "Version conflict: #{e.message}")
       end
       for name, ver, origin in entries do
         next if name == k.name
-        world = with_installed(registry, world, name, ver, origin, sc,
-                               mark: :auto)
+        world = with_built(registry, world, name, ver, origin, sc, :auto)
       end
       fresh = Key.new(name: k.name, ver: k.ver, coords: k.coords,
                       record: :ok, origin: k.origin, mark: k.mark)
@@ -1065,12 +1106,8 @@ module Model
 
   # --- observations ---------------------------------------------------------
 
-  def state_of(key)
-    return key.record == :missing ? :unknown : key.record
-  end
-
   def observe_list(registry, world, scope)
-    return world.map { |k| [k.name, k.ver, k.coords, state_of(k)] }.to_set
+    return world.map { |k| [k.name, k.ver, k.coords, k.record] }.to_set
   end
 
   # SPEC: about several targets, what each needs, together: a package can

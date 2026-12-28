@@ -407,7 +407,7 @@ class TestPackageManagerUpgrade < Minitest::Test
       # (no origin file, like any pre-existing installation)
       gcc_ver = ARCH.gcc_ver.to_s
       old_dir = target_pkgs(ARCH, gcc_ver) / "foo" / "0.9.0"
-      FileUtils.mkdir_p(old_dir)
+      planted(old_dir)
 
       pkg = FakePackage.new("foo")
       pkgmgr.register(pkg)
@@ -427,7 +427,7 @@ class TestPackageManagerUpgrade < Minitest::Test
     with_fake_tc do |tc|
       # Create old install for riscv64
       gcc_ver = ARCH.gcc_ver.to_s
-      FileUtils.mkdir_p(target_pkgs(ALL_ARCHS["riscv64"], gcc_ver) / "foo" / "0.9.0")
+      planted(target_pkgs(ALL_ARCHS["riscv64"], gcc_ver) / "foo" / "0.9.0")
 
       pkg = FakePackage.new("foo",
         arch_list: Archs("riscv64"))

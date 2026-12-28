@@ -958,12 +958,20 @@ now, and reports three distinguishable states:
 |-------|---------|--------|
 | `ok` | built from the sources we have | — |
 | `changed` | built from something else | `--rebuild` (or `-s <pkg>:<ver> -f`) |
-| `unknown` | no record at all | `--rebuild` (or `-s <pkg>:<ver> -f`) |
+| `broken` | not whole: see below | `--rebuild` (or `-s <pkg>`) |
 
-`unknown` is reported rather than assumed benign. Every install is made
-by this mechanism, so a missing record means something went wrong while
-writing it — which is exactly the case that stays invisible if a missing
-record counts as fine.
+**An install is whole, or it is not installed.** It is whole when it has its
+expected files and its `.build_inputs`. That is the last file a build writes, all
+of it at once, when nothing can refuse the install any more: a run that is killed
+at any instant before leaves an install without it (`scripts/pkgmgr/whole.rb`).
+Such an install is `broken`: no build uses it, and `--check-for-updates` lists it
+under `NEEDS_REBUILD`, so CMake does not build. `--rebuild`, or `-s` of it or of
+what needs it, repairs it: it is removed, and built from the sources again. Why it
+was there is kept: a version that was pinned stays pinned, and a package that you
+asked for by name is still yours when it is built again for another one.
+
+`-C` changes an install where it is, with no old one to put back: from the start
+of its `make` to the end the install is not whole, and it stays so if that fails.
 
 **A rebuild of a dependency does not make what was built against it stale**,
 not even a rebuild from another recipe. Of the packages an install was built
@@ -1129,10 +1137,10 @@ which is composed with the install in it. So after the move come, in this order:
      that g++ makes portable programs);
   4. the portability audit, for a `:stack` package.
 
-An install that can still be refused is not installed yet. Its records
-(`.install` and `.build_inputs`) are written last, and until then **a build that
-is refused, that fails in any other way or that is interrupted leaves what is
-installed as it was**:
+An install that can still be refused is not installed yet: it has its `.install`,
+and no `.build_inputs`. Until that is written, **a build that is refused, that
+fails in any other way or that is interrupted leaves what is installed as it
+was**:
 
   * a package that was not there is not there: no directory, no record, nothing
     in the sysroot, and no stack if it was the first install of one;
@@ -1151,11 +1159,12 @@ This is the work of the executor (`Executor.build`), the one that sees all of
 what a build changes: the installs, the manifest of the stack and its sysroot.
 Whatever a build is about to write over is moved to `staging/replaced/` first,
 at the path that it has in the toolchain; it is moved back, or removed once the
-new install is accepted. A run that is killed (`SIGKILL`, a power cut) can do
-neither: the old install is then still under `staging/replaced/`, and a new one
-that was not accepted yet has no `.build_inputs` and reads as one to rebuild.
-Nor does it end what it had started: that runs on, and the next build waits for
-it (see "One package manager at a time").
+new install is accepted. The place of an install is held meanwhile by a directory
+with its `.install` alone. A run that is killed (`SIGKILL`) can move nothing
+back: the old install is then still under `staging/replaced/`, and what is in its
+place, that directory or a new install that was not accepted yet, is not whole
+and reads as one to rebuild. Nor does it end what it had started: that runs on,
+and the next build waits for it (see "One package manager at a time").
 
 `-s <pkg> -f` is not a rebuild: it uninstalls and then installs. When that
 install fails, there is none.
@@ -1523,7 +1532,7 @@ what world it leaves and with what exit code, and what
 nothing is scanned: a case is a value, and costs a fraction of a
 millisecond. One law is about the way there and not the end: each build
 finds all that its package needs in the world that the actions before it
-have left. About 3.3 million cases; `-t --exhaustive` runs them
+have left. About 4.7 million cases; `-t --exhaustive` runs them
 all -- each shape cut into parts of forty thousand cases, the parts
 spread over every core, what the cases of a shape share built once --
 in half a minute on a desktop and a few minutes on a CI runner, in
@@ -1541,7 +1550,8 @@ leaves must equal the world the plan says it leaves. No build fails in
 the model, nor in the lane: what a run leaves that ends at a build that
 failed is what the actions before it leave, and that is judged there too,
 once per thing that can refuse an install. The worlds of the
-lane carry the verdicts of their records, `:ok` or `:changed`; that a
+lane carry the verdicts of their records, `:ok` or `:changed`, and at most
+one install of a world is `:broken`; that a
 verdict is right is asked first, over every way a record can have come
 to be -- what the install was built from, what there is now, the host's
 compiler then and now, the format that says it

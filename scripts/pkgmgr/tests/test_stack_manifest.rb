@@ -216,7 +216,7 @@ class TestStackManifestOnDisk < Minitest::Test
         v = pkgmgr.default_stack_cc_ver
         old = Coords.new(HOST_OS_ARCH, "olddistro-1.0", nil)
         dir = bound(gcc).pkg_dir_at(old) / v.to_s
-        FileUtils.mkdir_p(dir)
+        planted(dir)
         InstallRecord.remark(dir, true, true)
         FileUtils.mkdir_p(pkgmgr.stack_coords(v).pkgs_dir)
         assert_empty pkgmgr.world.of("host_gcc"), "the world sees it?"
@@ -233,6 +233,37 @@ class TestStackManifestOnDisk < Minitest::Test
     end
   end
 
+  # Where the manifest says is where it is looked for, and it has to be
+  # there, whole: one that is being judged is, for who judges it. And the
+  # manifest has to be about this compiler.
+  def test_the_compiler_that_a_manifest_names_has_to_be_whole
+    with_fake_tc do
+      gcc = compiler
+      pkgmgr.register(gcc)
+      v = pkgmgr.default_stack_cc_ver
+      at = pkgmgr.stack_coords(v)
+      dir = fake_install(gcc, v, record: :broken)
+      FileUtils.mkdir_p(at.pkgs_dir)
+      m = bound(gcc).stacks_defined(v, {}).first.last
+      StackManifest.write(at, m)
+      assert_nil bound(gcc).stack_compiler_dir(v)
+      seen = pkgmgr.world.counting([dir])
+      assert_equal dir, gcc.at(scope, world: seen).stack_compiler_dir(v)
+
+      # Another env, which no world has.
+      old = Coords.new(HOST_OS_ARCH, "olddistro-1.0", nil)
+      there = bound(gcc).pkg_dir_at(old) / v.to_s
+      FileUtils.mkdir_p(there)
+      StackManifest.write(at, m.with(compiler_at: old.to_s))
+      assert_nil bound(gcc).stack_compiler_dir(v)
+      planted(there)
+      assert_equal there, bound(gcc).stack_compiler_dir(v)
+      StackManifest.write(at, m.with(compiler_at: old.to_s,
+                                     compiler_name: "host_clang"))
+      assert_nil bound(gcc).stack_compiler_dir(v)
+    end
+  end
+
   # The listing reads the manifest: a stack whose compiler is where
   # the manifest says is built, wherever this invocation would put
   # the compiler today.
@@ -245,7 +276,7 @@ class TestStackManifestOnDisk < Minitest::Test
         gcc.define_singleton_method(:installable_versions) { [v] }
         old = Coords.new(HOST_OS_ARCH, "olddistro-1.0", nil)
         dir = bound(gcc).pkg_dir_at(old) / v.to_s
-        FileUtils.mkdir_p(dir)
+        planted(dir)
         InstallRecord.remark(dir, true, true)
         FileUtils.mkdir_p(pkgmgr.stack_coords(v).pkgs_dir)
 

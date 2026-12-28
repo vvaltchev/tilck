@@ -82,11 +82,81 @@ class TestWorld < Minitest::Test
       }
       pkgmgr.register(pkg)
       dir = bound(pkg).install_dir(bound(pkg).default_ver)
-      FileUtils.mkdir_p(dir)                     # no bin/t: broken
-      w = World.scan([pkg])
-      assert_equal 1, w.of("t").length
-      assert w.of("t").first.broken
-      assert_nil w.find("t", bound(pkg).default_ver, bound(pkg).coords)
+      # Whole is what says so and has all of its files. Neither is enough.
+      says = -> { FileUtils.touch(dir / Whole::FILE) }
+      has = -> {
+        FileUtils.mkdir_p(dir / "bin")
+        FileUtils.touch(dir / "bin" / "t")
+      }
+      for made, whole in { [] => false, [says] => false, [has] => false,
+                           [says, has] => true } do
+        FileUtils.rm_rf(dir)
+        FileUtils.mkdir_p(dir)
+        made.each(&:call)
+        w = World.scan([pkg])
+        assert_equal [!whole], w.of("t").map(&:broken)
+        found = w.find("t", bound(pkg).default_ver, bound(pkg).coords)
+        assert_equal whole, !found.nil?
+      end
+    end
+  end
+
+  # The install that is being judged counts, in the world of who judges it
+  # and in no other; one with a file missing does not, nor does any other
+  # install that is not whole.
+  def test_an_install_counts_for_who_judges_it
+    with_fake_tc do
+      reset_pkgmgr!
+      pkgs = %w[a b c].map { |n|
+        FakePackage.new(n).tap { |p|
+          p.define_singleton_method(:expected_files) { |v = nil|
+            [["bin/#{name}", false]]
+          }
+          pkgmgr.register(p)
+        }
+      }
+      a, b, c = pkgs.map { |p| fake_install(p, record: :broken) }
+      FileUtils.rm(c / "bin" / "c")
+      w = World.scan(pkgs)
+      broken = ->(x) { x.installs.map { |i| [i.pkgname, i.broken] }.to_h }
+
+      seen = w.counting([a, c])
+      assert_equal({ "a" => false, "b" => true, "c" => true }, broken.(seen))
+      assert_equal({ "a" => true, "b" => true, "c" => true }, broken.(w))
+      assert_equal w.installs.map(&:path), seen.installs.map(&:path)
+      assert_equal w.tc, seen.tc
+      assert_predicate seen.installs, :frozen?
+
+      # One that is whole stays so.
+      FileUtils.touch(b / Whole::FILE)
+      w = World.scan(pkgs)
+      assert_equal w.of("b"), w.counting([b]).of("b")
+      refute w.of("b").first.broken
+    end
+  end
+
+  # A file where a directory of the layout could be is none, at any level.
+  def test_a_file_in_the_way_is_passed_over
+    with_fake_tc do
+      reset_pkgmgr!
+      planted(noarch_pkgs / "gone" / "1.0")
+      FileUtils.touch(TC / "tilck-i386")
+      FileUtils.touch(TC / "noarch" / "a_file")
+      FileUtils.touch(TC / "noarch" / "any" / "a_file")
+      FileUtils.touch(noarch_pkgs / "a_file")
+      assert_equal ["gone"], World.scan([]).installs.map(&:pkgname)
+    end
+  end
+
+  # What no package claims is judged by what it says itself.
+  def test_an_orphan_is_whole_where_it_says_so
+    with_fake_tc do
+      reset_pkgmgr!
+      planted(noarch_pkgs / "gone" / "1.0")
+      FileUtils.mkdir_p(noarch_pkgs / "left" / "1.0")
+      w = World.scan([]).judged(pkgmgr, scope)
+      assert_equal({ "gone" => :ok, "left" => :broken },
+                   w.orphans.to_h { |i| [i.pkgname, i.record] })
     end
   end
 
@@ -97,6 +167,7 @@ class TestWorld < Minitest::Test
       pkg = two_installs
       scanned = World.scan([pkg])
       built = World.of(scanned.installs)
+      assert_equal [TC, nil, nil], [scanned, built, World.empty].map(&:tc)
       assert_equal scanned.installs, built.installs
       want = pkg.at(scope.with(arch: I386)).coords
       assert_equal scanned.find("t", pkg.default_ver, want),

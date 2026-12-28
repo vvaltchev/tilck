@@ -724,8 +724,9 @@ class PackageManager
     if list.any? { |x| !x.pkg.nil? }
       if !installed.empty?
         # Present, but built from something other than the current
-        # sources. Shown here so the condition is visible without
-        # starting a build and discovering it the hard way.
+        # sources, or beside one that is not whole. Shown here so the
+        # condition is visible without starting a build and discovering
+        # it the hard way.
         #
         # Judged at each install's OWN coordinates, exactly as
         # get_stale_packages does. Asking the package for the state of
@@ -738,8 +739,8 @@ class PackageManager
           next false if e.pkg.nil?
           st = states ? states[e] : e.pkg.at(env_scope, world: world)
                                         .build_inputs_state_of(e)
-          [:changed, :old_format, :unknown].include?(st)
-        }
+          [:changed, :old_format].include?(st)
+        } || !broken.empty?
         n = installed.length
         auto = installed.none?(&:manual)
 
@@ -1145,8 +1146,10 @@ class PackageManager
   #
   # A sysroot that is right already is not touched, and nothing is said.
   # The block is given the one that is about to be replaced, to take it
-  # away: the executor's to do, which may have to put it back.
-  def compose_stack_sysroot(stack)
+  # away: the executor's to do, which may have to put it back. `world` is
+  # the one whose installs it is made of: the executor's, for one in which
+  # an install that is not accepted yet counts.
+  def compose_stack_sysroot(stack, world: self.world)
 
     stack = StackId.coerce(stack)
 
@@ -1160,7 +1163,7 @@ class PackageManager
     end
 
     gcc_ver = stack.ver
-    fragments = sysroot_fragments_of(gcc_ver)
+    fragments = sysroot_fragments_of(gcc_ver, world: world)
 
     # No fragments has two very different causes, and only one of
     # them is a bug.
@@ -1173,10 +1176,12 @@ class PackageManager
     #     refusing leaves a farm of symlinks pointing at things that
     #     were just uninstalled. --clean hit precisely this.
     #
-    # So look at the tree rather than at the fragment count alone.
+    # So look at the tree rather than at the fragment count alone. What
+    # a killed build left there is no package that is installed.
     root = stack_sysroot(gcc_ver)
-    pkgs = stack_coords(gcc_ver).pkgs_dir
-    has_pkgs = pkgs.directory? && !Dir.empty?(pkgs.to_s)
+    has_pkgs = stack_coords(gcc_ver).pkgs_dir.glob("*/*/").any? { |d|
+      Whole.said?(d)
+    }
 
     if fragments.empty? && has_pkgs
       error "Refusing to empty the composed sysroot of #{stack}: " \
@@ -1204,8 +1209,8 @@ class PackageManager
   end
 
   # What the installs of the plain gcc stack of `gcc_ver` contribute to
-  # its sysroot, as the world is now.
-  def sysroot_fragments_of(gcc_ver)
+  # its sysroot, as `world` has them.
+  def sysroot_fragments_of(gcc_ver, world: self.world)
     at_stack = env_scope.with(stack: gcc_ver)
     return @packages.values.flat_map { |p|
       p.at(at_stack, world: world).sysroot_fragments(gcc_ver)

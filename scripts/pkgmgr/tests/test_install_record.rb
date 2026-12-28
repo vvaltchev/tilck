@@ -115,6 +115,32 @@ class TestARecordIsWrittenWhole < Minitest::Test
       assert_equal ["f"], Dir.children(path.dirname), what
     end
   end
+
+  # What says that an install is whole says it whole: an install that has
+  # been changed where it is has no word of it but the right one.
+  def test_an_install_that_changes_is_whole_again_all_at_once
+    Dir.mktmpdir do |d|
+      dir = Pathname(d)
+      File.write(dir / Whole::FILE, "was")
+      during = nil
+      change = -> {
+        Whole.changing(dir) { |said|
+          during = [said, Whole.said?(dir)]
+          "is"
+        }
+      }
+      no = ->(*) { raise Errno::ENOSPC }
+      File.stub(:rename, no) { assert_raises(Errno::ENOSPC) { change.call } }
+      assert_equal ["was", false], during
+      refute Whole.said?(dir)
+
+      File.write(dir / Whole::FILE, "was")
+      assert_equal true, change.call
+      assert_equal "is", File.read(dir / Whole::FILE)
+      assert_equal false, Whole.changing(dir) { nil }
+      refute Whole.said?(dir)
+    end
+  end
 end
 
 class TestInstallRecord < Minitest::Test

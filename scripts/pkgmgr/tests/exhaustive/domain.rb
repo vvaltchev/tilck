@@ -15,7 +15,8 @@
 # two arches -- and a fixture with one of each cannot tell "the right
 # one" from "the only one". A case is a value now, and three costs
 # what two did before, so three it is: the two the bugs need, and one
-# beside them to be the wrong one nobody meant.
+# beside them to be the wrong one nobody meant. Where one is not whole
+# there are two in the shapes about one package (tables_for).
 #
 # Shapes are small on purpose: one feature each, so a failure names
 # the feature. A shape for a new package feature is added when the
@@ -233,6 +234,12 @@ module Exhaustive
               end
             end
           end
+          # ...and one that is not whole, for either reason to be there.
+          # Its origin is the one that a request by version would not give
+          # it, so that a build which does not keep it is seen.
+          for m in marks do
+            out << Candidate.new(p.name, v, c, :broken, :default, m)
+          end
         end
       end
     end
@@ -244,11 +251,15 @@ module Exhaustive
 
   # Every world of at most `max` installations: the empty one, and
   # every set of up to `max` candidates no two of which are records
-  # of one place.
-  def worlds(cands, max: BOUND)
+  # of one place. At most one is not whole: a run is killed at one build,
+  # and whoever asks after it finds one install so. And there are at most
+  # `with_broken` with it, itself included.
+  def worlds(cands, max: BOUND, with_broken: max)
     out = [[]]
     for n in 1..max do
       cands.combination(n).each { |w|
+        broken = w.count { |c| c.record == :broken }
+        next if broken > 1 || broken == 1 && n > with_broken
         out << w if w.combination(2).none? { |a, b| a.same_place?(b) }
       }
     end
@@ -300,7 +311,7 @@ module Exhaustive
       pkg.at(sc).future_install(
         cand.ver, default_install: cand.origin == :default,
         manual: cand.mark == :manual
-      ).with_record(cand.record)
+      ).with_broken(cand.record == :broken).with_record(cand.record)
     }
   end
 
@@ -438,7 +449,12 @@ module Exhaustive
       narrow = NARROW.include?(shape)
       cands = candidates(pkgs, narrow: narrow,
                          stale: !narrow || STALE_TOO.include?(shape))
-      Tables.new(worlds(cands), argv_lines(pkgs))
+      # One that is not whole and one beside it, where the shape is about
+      # the places of one package: with two beside it these shapes, the
+      # biggest, had twice the cases (which were run once, and agreed). What
+      # is about dependencies needs all three.
+      Tables.new(worlds(cands, with_broken: narrow ? BOUND : 2),
+                 argv_lines(pkgs))
     }
   end
 

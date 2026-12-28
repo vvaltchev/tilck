@@ -69,7 +69,7 @@ class TestInstallsAreBoardSpecific < Minitest::Test
   VER = Ver("1.0.0")
 
   def fake_install(board)
-    FileUtils.mkdir_p(target_pkgs(RV, nil, board) / "boardpkg" / VER.to_s)
+    planted(target_pkgs(RV, nil, board) / "boardpkg" / VER.to_s)
   end
 
   # Registered, because what is installed is what the registry's

@@ -52,6 +52,7 @@ class TestSysrootCompositionAcrossStacks < Minitest::Test
       dir = bound(pkg).coords.pkgs_dir / pkg.pkg_dirname / "1.0.0" / "install"
       FileUtils.mkdir_p(File.dirname(dir / rel))
       File.write(dir / rel, "x")
+      planted(dir.dirname)
       pkgmgr.installs_changed!
       pkgmgr.refresh()
     end
@@ -224,6 +225,7 @@ class TestSysrootHoldsThePrograms < Minitest::Test
       FileUtils.mkdir_p(bin)
       pkg.expected_files.each { |f, _| FileUtils.touch(bin.parent.parent / f) }
       File.write(bin / "qemu-system-i386", ver)
+      planted(bin.parent.parent)
       pkgmgr.installs_changed!
       pkgmgr.refresh()
     end
