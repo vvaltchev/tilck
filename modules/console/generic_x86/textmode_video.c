@@ -119,6 +119,26 @@ static const struct video_interface ega_text_mode_i =
     NULL, /* set_term_size: it is never bigger than the text mode */
 };
 
+/*
+ * The highest bit of a cell's color can mean two things: a bright background,
+ * or text that blinks on one of the first 8 backgrounds. The firmware chooses
+ * the second. For us there are 16 backgrounds, as on the framebuffer.
+ *
+ * It's the bit 3 of the register 0x10 (mode control) of the VGA's attribute
+ * controller. Its index and its data are written on the same port, in turns:
+ * reading the port 0x3DA makes the next one an index. Without its bit 5, the
+ * screen goes blank. See: www.osdever.net/FreeVGA/vga/attrreg.htm
+ */
+static void textmode_enable_bright_backgrounds(void)
+{
+    u8 mode_control;
+
+    inb(0x3DA);
+    outb(0x3C0, 0x20 | 0x10);
+    mode_control = inb(0x3C1);
+    outb(0x3C0, mode_control & (u8)~0x08);
+}
+
 void init_textmode_console(void)
 {
     pdir_t *pdir = get_curr_pdir();
@@ -134,5 +154,6 @@ void init_textmode_console(void)
                   "in the virt space");
     }
 
+    textmode_enable_bright_backgrounds();
     init_first_video_term(&ega_text_mode_i, VIDEO_ROWS, VIDEO_COLS, -1);
 }
