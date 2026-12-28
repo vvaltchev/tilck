@@ -3640,18 +3640,18 @@ TEST_F(console_test_full_row, a_reverse_line_feed_keeps_the_last_column)
     }
 }
 
-TEST_F(console_test, csi_ed_3_J_erases_the_history_too)
+TEST_F(console_test, csi_ed_3_J_erases_only_the_history)
 {
     write_numbered_rows(12);
     console_write("\033[3;6H\033[3JX");
 
-    /* The cursor stays where it is, and the next character goes there */
+    /* The screen and the cursor stay: the next character goes there */
     const char *const after = R"(
       +--------------------+
-      |                    |
-      |                    |
-      |     X$             |
-      |                    |
+      |row08               |
+      |row09               |
+      |row10X$             |
+      |row11               |
       |                    |
       +--------------------+
    )";
@@ -3666,8 +3666,8 @@ TEST_F(console_test, csi_ed_3_J_erases_the_history_too)
     console_write("\033[5;1Hlast\r\nnew\r\n");
     check_screen_vs_expected(R"(
       +--------------------+
-      |     X              |
-      |                    |
+      |row10X              |
+      |row11               |
       |last                |
       |new                 |
       |$                   |
@@ -3677,10 +3677,10 @@ TEST_F(console_test, csi_ed_3_J_erases_the_history_too)
     t->tintf->scroll_up(t->tstate, 100);
     check_screen_vs_expected(R"(
       +--------------------+
-      |                    |
-      |                    |
-      |     X              |
-      |                    |
+      |row08               |
+      |row09               |
+      |row10X              |
+      |row11               |
       |last                |
       +--------------------+
    )");

@@ -292,13 +292,8 @@ term_action_erase_in_display(struct vterm *const t, int mode)
             break;
 
         case 3:
-            /* Clear the whole screen and erase the history */
-            {
-                for (u16 i = 0; i < t->rows; i++)
-                    ts_clear_row(t, i, DEFAULT_COLOR16);
-
-                t->history_start = t->max_scroll;
-            }
+            /* Erase the history, and nothing on the screen */
+            t->history_start = t->max_scroll;
             break;
 
         default:
