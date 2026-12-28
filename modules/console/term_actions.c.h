@@ -216,17 +216,36 @@ term_action_reverse_line_feed(struct vterm *const t)
 
 DEFINE_TERM_ACTION_0(reverse_line_feed)
 
+static void ts_use_main_screen(struct vterm *const t)
+{
+    t->using_alt_buffer = false;
+    t->tabs_buf = t->main_tabs_buf;
+    t->start_scroll_region = &t->main_scroll_region_start;
+    t->end_scroll_region = &t->main_scroll_region_end;
+}
+
+/*
+ * Back to the initial state, for all that the terminal has: after init_vterm(),
+ * whatever a sequence can change has to be set here too. The state that is not
+ * of the terminal but of the escape parser is in reset_console_data().
+ */
 static void term_action_reset(struct vterm *const t)
 {
-    t->vi->enable_cursor();
-    term_int_move_cur(t, 0, 0);
-    t->scroll = t->max_scroll = t->history_start = 0;
+    ts_use_main_screen(t);
 
+    t->main_scroll_region_start = t->alt_scroll_region_start = 0;
+    t->main_scroll_region_end = t->alt_scroll_region_end = t->rows - 1;
+    t->scroll = t->max_scroll = t->history_start = 0;
+    t->r = t->c = 0;
+
+    /* This clears the map of the tabs too, but only the main screen's one */
     for (u16 i = 0; i < t->rows; i++)
         ts_clear_row(t, i, DEFAULT_COLOR16);
 
-    if (t->tabs_buf)
-        memset(t->tabs_buf, 0, t->cols * t->rows);
+    if (t->alt_tabs_buf)
+        memset(t->alt_tabs_buf, 0, t->cols * t->rows);
+
+    term_int_enable_cursor(t, true);
 }
 
 DEFINE_TERM_ACTION_0(reset)
@@ -487,9 +506,7 @@ term_action_use_alt_buffer(struct vterm *const t, bool use_alt_buffer)
 
         t->r = t->saved_cur_row;
         t->c = t->saved_cur_col;
-        t->tabs_buf = t->main_tabs_buf;
-        t->start_scroll_region = &t->main_scroll_region_start;
-        t->end_scroll_region = &t->main_scroll_region_end;
+        ts_use_main_screen(t);
     }
 
     t->using_alt_buffer = use_alt_buffer;

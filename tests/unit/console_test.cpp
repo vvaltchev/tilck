@@ -3689,3 +3689,91 @@ TEST_F(console_test, csi_ed_3_J_erases_the_history_too)
     ASSERT_EQ(cursor_row, 4);
     ASSERT_EQ(cursor_col, 0);
 }
+
+/*
+ * A terminal after a reset is like a new one. For each piece of state that it
+ * has: change that, reset, and then do something that depends on it. What that
+ * draws must be the same as on a terminal where nothing had happened before.
+ */
+TEST_F(console_test_counts, a_reset_terminal_is_like_a_new_one)
+{
+    const char erase = (char)t->c_term.c_cc[VERASE];
+    const string rows_to_scroll = "a\r\nb\r\nc\r\nd\r\ne\r\nf\r\n";
+
+    const struct {
+        const char *what;
+        string change;
+        string use;
+    } cases[] = {
+        { "text",            "\033[3;5Habc",           "X"                   },
+        { "pending wrap",    string(20, 'x'),          "X"                   },
+        { "color",           "\033[31;44m",            "X"                   },
+        { "bold",            "\033[1m",                "\033[31mX"           },
+        { "reverse",         "\033[7m",                "\033[31mX"           },
+        { "charset",         "\033(0",                 "q"                   },
+        { "other charset",   "\033)B",                 "\016q"               },
+        { "shift out",       "\016",                   "q"                   },
+        { "saved cursor",    "\033[3;5H\033[s",        "\033[uX"             },
+        { "hidden cursor",   "\033[?25l",              "X"                   },
+        { "scroll region",   "\033[2;4r",              rows_to_scroll        },
+        { "tab",             "\t",                     "\033[1;9H" +
+                                                       string(1, erase)      },
+        { "alternate screen", "main\033[?1049h",       "X\033[?1049lY"       },
+        { "alternate region", "\033[?1049h\033[2;4r",  "\033[?1049h" +
+                                                       rows_to_scroll        },
+        { "alternate tab",   "\033[?1049h\t",          "\033[?1049h\033[1;9H" +
+                                                       string(1, erase)      },
+        { "parser",          "\033[31",                "X"                   },
+    };
+
+    const auto draw = [&](const string &s) {
+
+        console_write(s.c_str(), s.size());
+
+        const u16 *const fb = &test_video_framebuffer[0][0];
+        vector<int> state(fb, fb + TEST_TERM_ROWS * TEST_TERM_COLS);
+
+        state.insert(state.end(), {
+            cursor_enabled, cursor_row, cursor_col, cursor_color
+        });
+        return state;
+    };
+
+    for (const auto &c : cases) {
+
+        /* A new terminal */
+        TearDown();
+        SetUp();
+        const vector<int> expected = draw(c.use);
+
+        /* All in one write, and then in different ones */
+        TearDown();
+        SetUp();
+        EXPECT_EQ(draw(c.change + "\033c" + c.use), expected) << c.what;
+
+        TearDown();
+        SetUp();
+        draw(c.change);
+        draw("\033c");
+        EXPECT_EQ(draw(c.use), expected) << c.what << ", in three writes";
+    }
+}
+
+TEST_F(console_test, a_reset_terminal_has_no_history)
+{
+    const char *const empty = R"(
+      +--------------------+
+      |$                   |
+      |                    |
+      |                    |
+      |                    |
+      |                    |
+      +--------------------+
+   )";
+
+    write_numbered_rows(12);
+    console_write("\033[3J\r\nabc\r\n\033c");
+    check_screen_vs_expected(empty);
+    t->tintf->scroll_up(t->tstate, 100);
+    check_screen_vs_expected(empty);
+}

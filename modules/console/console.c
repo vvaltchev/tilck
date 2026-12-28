@@ -45,6 +45,9 @@ void reset_console_data(struct tty *t)
 {
     struct console_data *const cd = t->console_data;
 
+    cd->saved_cur_row = 0;
+    cd->saved_cur_col = 0;
+    cd->attrs = 0;
     cd->user_color = t->curr_color;
     cd->c_set = 0;
     cd->c_sets_tables[0] = tty_default_trans_table;
@@ -787,6 +790,7 @@ tty_state_esc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
                 term_make_action_reset(a);
                 tty_inbuf_reset(t);
                 t->curr_color = DEFAULT_COLOR16;
+                *color = t->curr_color; /* for the rest of this write */
                 reset_console_data(t);
                 tty_reset_termios(t);
                 tty_reset_filter_ctx(t);
