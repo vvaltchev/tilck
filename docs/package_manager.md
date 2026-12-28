@@ -1673,6 +1673,27 @@ compiler then and now, the format that says it
 (`tests/exhaustive/records.rb`), against `Model.judge` -- and all of
 those run in every `-t`.
 
+**The full lane runs with Ruby's JIT, and nothing else does.** `-t
+--exhaustive` starts the lane's process with `RUBY_YJIT_ENABLE=1`, which every
+Ruby from 3.2.0 on understands if it was built with YJIT, and ignores without a
+word if it was not. (At the end of 2026 those of Debian 13 and Ubuntu 24.04 were
+not, and those of Arch and Fedora 45 were.) The lane runs the same few hundred
+methods for minutes, and takes a third less time with it. **Do not set the
+variable for a shell or for a whole CI job:** everything else ends before the
+compiling has paid for itself, and is slower. On one machine, with four CPUs and
+Ruby 3.4.13:
+
+| | without | with YJIT |
+|---|---|---|
+| the full lane | 216 s | 144 s |
+| the suite (`-t`) | 23.6 s | 25.5 s |
+| the mutation run | 242 s | 315 s |
+| `--check-for-updates` | 0.36 s | 0.45 s |
+| `--print-layout` | 0.13 s | 0.16 s |
+| `-s zlib -d` | 0.13 s | 0.19 s |
+
+`tests/test_jit.rb` holds who has it and who has not.
+
 **Mutation** (`-t --mutation`, or `scripts/dev/claude/pmmutate` to
 run a subset) is the certificate that the above is enough. Each of ~1250
 sites in the logic core is rewritten one way it could be wrong -- a

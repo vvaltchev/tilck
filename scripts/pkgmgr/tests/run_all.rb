@@ -466,13 +466,20 @@ Minitest.after_run {
   # The full enumeration: every shape, every world of at most three
   # installations, every context, every command line -- in processes of
   # its own (exhaustive/run.rb). Minutes, which is why it is a flag.
+  #
+  # And with Ruby's JIT, for those processes alone: they run the same few
+  # hundred methods for minutes, and take a third less time with it. All the
+  # rest is slower with it (docs/package_manager.md has the numbers), so the
+  # variable is not in our own environment. A Ruby built without the JIT
+  # ignores it.
   if $unit_tests_passed && $exhaustive
     puts Term::HLINE
     puts "#{Term::BOLD}  Exhaustive lane#{Term::RESET}"
     puts Term::HLINE
     puts
     $stdout.flush
-    ok = system(RbConfig.ruby, File.join(__dir__, "exhaustive", "run.rb"),
+    ok = system({ "RUBY_YJIT_ENABLE" => "1" }, RbConfig.ruby,
+                File.join(__dir__, "exhaustive", "run.rb"),
                 *$exhaustive_jobs&.to_s)
     puts
     puts ok ? "  #{Term::GREEN256}#{Term::BOLD}EXHAUSTIVE: ALL AGREE" \
