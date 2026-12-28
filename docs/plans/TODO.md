@@ -318,3 +318,45 @@ and in text mode, on real hardware, and so the worst unit.
 more than a row, or carry a budget of work instead of a count of bytes. The
 software scroll of the whole screen at each line feed is the largest cost,
 and a framebuffer scroll that moves the pixels would shrink all of it.
+
+## A study of where Tilck differs from POSIX with no reason
+
+**Added:** 2026-12-27, during the design of the shared open-file object
+(P2 of `storage-stack-review.html`).
+
+**What is missing.** Nobody has gone through what Tilck implements and
+compared it with what POSIX requires. The differences are found one at a
+time, each when a program trips on it, and each turned out to be a defect
+and not a decision. The ones found in December 2026 alone:
+
+- `dup()` and `fork()` give each descriptor its own file position, where
+  POSIX has them share one (D-1): a shell loop redirected to a file kept
+  only the last command's output.
+- `close()` removes the mappings made through the descriptor, where POSIX
+  says that a mapping holds its own reference to the file and survives the
+  close. A program that opens, maps and closes loses its mapping.
+- A special character of the terminal set to 0 was not disabled: a typed
+  NUL ended the line.
+- Ctrl+W and Ctrl+U in canonical mode reached the reader as bytes.
+- `dup()` and `fork()` can fail with `-ENOMEM` where POSIX does not allow
+  it for `dup()`.
+
+The owner's rule is that a difference from Linux needs a design reason, and
+that one without a reason is a defect. The study is the list of them: for
+each system call and each kernel interface that Tilck has, what POSIX and
+Linux require, what Tilck does, and for every difference whether it is
+decided (with the reason and where it is written) or a defect.
+
+**Why it was put off.** The owner's decision: it is a large piece of work of
+its own, and the storage stack's design comes first.
+
+**How to start.** By interface, not by program: the list of the system calls
+that Tilck implements is short (about a hundred), and each has a POSIX page
+and a Linux manual page with a section on what is standard. The areas where
+the defects above were found are the ones to read first: descriptors and
+open files, memory mappings, the terminal, signals and job control, the
+semantics of `fork()` and `execve()`. The deliberate differences that exist
+are few and known: the mode bits are enforced on root, and a terminal in
+graphics mode goes back to text when its process ends. Whether an existing
+conformance test suite can be run against Tilck, as a tool outside the
+tree, is a question for the owner: its license decides how.
