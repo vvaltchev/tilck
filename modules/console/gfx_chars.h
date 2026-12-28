@@ -24,3 +24,9 @@
 #define CHAR_RARROW       0x1a
 #define CHAR_DARROW       0x19
 #define CHAR_UARROW       0x18
+#define CHAR_LESS_EQ      0xf3
+#define CHAR_GREATER_EQ   0xf2
+#define CHAR_PI           0xe3
+#define CHAR_POUND        0x9c
+#define CHAR_NOT_EQ       0xd8  //  no such glyph: = with a vertical line
+#define CHAR_LANTERN      0xce  //  no such glyph: a cross of double lines

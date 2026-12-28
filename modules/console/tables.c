@@ -69,11 +69,15 @@ const s16 tty_default_trans_table[256] =
 };
 /* clang-format on */
 
+/*
+ * The DEC special graphics, with the glyphs of code page 437: all the fonts we
+ * have use that. When it does not have one, there is the closest one.
+ */
 const s16 tty_gfx_trans_table[256] =
 {
-    [0 ... 255] = -1,       /* not translated by default */
+    [0 ... 255] = -1,       /* not replaced */
 
-    [' '] = ' ',
+    ['_'] = ' ',
     ['l'] = CHAR_ULCORNER,
     ['m'] = CHAR_LLCORNER,
     ['k'] = CHAR_URCORNER,
@@ -96,6 +100,23 @@ const s16 tty_gfx_trans_table[256] =
     ['-'] = CHAR_UARROW,
     ['h'] = CHAR_BLOCK_LIGHT,
     ['0'] = CHAR_BLOCK_HEAVY,
+    ['y'] = CHAR_LESS_EQ,
+    ['z'] = CHAR_GREATER_EQ,
+    ['{'] = CHAR_PI,
+    ['}'] = CHAR_POUND,
+    ['c'] = CHAR_POUND,     /* the entry of `linux` in terminfo has it here */
+    ['|'] = CHAR_NOT_EQ,
+    ['i'] = CHAR_LANTERN,
+
+    /*
+     * Horizontal lines at five heights: scan lines 1, 3, 5, 7 and 9. The one in
+     * the middle is 'q'. The font has no other line near that, and none at the
+     * top: a tilde is the highest thing it has.
+     */
+    ['o'] = '~',
+    ['p'] = CHAR_HLINE,
+    ['r'] = CHAR_HLINE,
+    ['s'] = '_',
 };
 
 #pragma GCC diagnostic pop

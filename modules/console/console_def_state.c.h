@@ -145,8 +145,10 @@ tty_state_default(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     if (*c < ' ' || *c == 0x7f)
         return tty_handle_ctrl_char(c, color, a, ctx_arg);
 
-    /* unknown character */
-    *c = '?';
+    /* A charset replaces only some characters. The others are themselves */
+    if (*c > 0x7f)
+        *c = '?'; /* unknown character */
+
     return TERM_FILTER_WRITE_C;
 
     // DEBUG: uncomment for debugging untranslated characters

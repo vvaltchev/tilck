@@ -5460,3 +5460,56 @@ TEST_F(console_test_counts, the_erase_without_autowrap)
     erase_echo({TERM_ECHO_TAB});
     ASSERT_EQ(cursor_row, 1);
 }
+
+/*
+ * The DEC special graphics: `acsc` in terminfo. The glyphs are the ones of code
+ * page 437, that all of our fonts have.
+ */
+TEST_F(console_test_counts, the_graphic_characters)
+{
+    const struct {
+        char c;
+        u8 glyph;
+    } glyphs[] = {
+
+        /* All the characters that the entry of `linux` has in `acsc` */
+        { '+', 0x1a }, { ',', 0x1b }, { '-', 0x18 }, { '.', 0x19 },
+        { '0', 0xdb }, { '_', ' '  }, { '`', 0x04 }, { 'a', 0xb1 },
+        { 'c', 0x9c }, { 'f', 0xf8 }, { 'g', 0xf1 }, { 'h', 0xb0 },
+        { 'i', 0xce }, { 'j', 0xd9 }, { 'k', 0xbf }, { 'l', 0xda },
+        { 'm', 0xc0 }, { 'n', 0xc5 }, { 'o', '~'  }, { 'p', 0xc4 },
+        { 'q', 0xc4 }, { 'r', 0xc4 }, { 's', '_'  }, { 't', 0xc3 },
+        { 'u', 0xb4 }, { 'v', 0xc1 }, { 'w', 0xc2 }, { 'x', 0xb3 },
+        { 'y', 0xf3 }, { 'z', 0xf2 }, { '{', 0xe3 }, { '|', 0xd8 },
+        { '~', 0x07 },
+
+        /* In other entries, and in the table of DEC, the pound is there */
+        { '}', 0x9c },
+    };
+
+    string replaced;
+
+    for (const auto &g : glyphs) {
+        console_write((string("\r\033(0") + g.c + "\033(B").c_str());
+        EXPECT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), g.glyph)
+            << "character: " << g.c;
+        replaced += g.c;
+    }
+
+    /* All the other ones are themselves, both in G0 and in G1 */
+    for (const char *charset : {"\033(0", "\033)0\016"}) {
+
+        console_write("\033c");
+        console_write(charset);
+
+        for (char c = ' '; c < 0x7f; c++) {
+            if (replaced.find(c) == string::npos) {
+                console_write((string("\r") + c).c_str());
+                EXPECT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), c);
+            }
+        }
+
+        console_write("\rAB12\xc3");
+        EXPECT_EQ(screen()[0], "AB12?");
+    }
+}
