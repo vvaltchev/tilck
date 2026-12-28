@@ -184,17 +184,27 @@ static void check_color_at(int row, int col, u8 expected_color)
         << " bg=" << (int)get_color_bg(expected_color) << ")";
 }
 
+/*
+ * What is drawn out of the screen fails the test, and is not written anywhere.
+ *
+ * That's what ASSERT_LT() does too, but a compiler cannot know it: a failed
+ * check is what a function of gtest has returned, and that could also mean a
+ * success. So, for GCC 13 there is a way to go on from there, with a row that
+ * the array does not have, and with _FORTIFY_SOURCE that's a warning. FAIL() is
+ * just a return.
+ */
 static void test_vi_set_char_at(u16 row, u16 col, u16 entry)
 {
-    ASSERT_LT(row, TEST_TERM_ROWS);
-    ASSERT_LT(col, TEST_TERM_COLS);
+    if (row >= TEST_TERM_ROWS || col >= TEST_TERM_COLS)
+        FAIL() << "cell out of the screen: " << row << ", " << col;
 
     test_video_framebuffer[row][col] = entry;
 }
 
 static void test_vi_set_row(u16 row, u16 *data, bool fpu_allowed)
 {
-    ASSERT_LT(row, TEST_TERM_ROWS);
+    if (row >= TEST_TERM_ROWS)
+        FAIL() << "row out of the screen: " << row;
 
     memcpy(&test_video_framebuffer[row],
            data,
@@ -206,7 +216,8 @@ static void test_vi_set_row(u16 row, u16 *data, bool fpu_allowed)
 
 static void test_vi_clear_row(u16 row, u8 color)
 {
-    ASSERT_LT(row, TEST_TERM_ROWS);
+    if (row >= TEST_TERM_ROWS)
+        FAIL() << "row out of the screen: " << row;
 
     fill_n(test_video_framebuffer[row],
            TEST_TERM_COLS,
