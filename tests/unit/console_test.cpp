@@ -6543,3 +6543,89 @@ TEST_F(console_test_editing, a_program_writes_while_a_line_is_typed)
         console_write("\033[?1049l");
     }
 }
+
+/*
+ * Anything at all: what a program writes, what the user types, what printk()
+ * says, and values for undo_echo() that the terminal has never made. Nothing is
+ * drawn out of the screen, and nothing is written out of a buffer: the first
+ * thing is checked by the functions that draw, and the second by the kmalloc()
+ * of this fixture.
+ */
+TEST_F(console_test_typed_line, anything_at_all)
+{
+    static const char *const seqs[] = {
+        "\r", "\n", "\b", "\t", "\v", "\033M", "\033D", "\033E", "\0337",
+        "\0338", "\033H", "\033[g", "\033[3g", "\033[?7l", "\033[?7h",
+        "\033[4h", "\033[4l", "\033[?47h", "\033[?47l", "\033[?1049h",
+        "\033[?1049l", "\033[r", "\033[2;3r", "\033[H", "\033[99;999H",
+        "\033[5C", "\033[J", "\033[1J", "\033[2J", "\033[3J", "\033[K",
+        "\033[1K", "\033[3X", "\033[2@", "\033[2P", "\033[L", "\033[M",
+        "\033[S", "\033[T", "\033[44m", "\033[1;7m", "\033[m", "\033[6n",
+        "\033(0", "\033(B", "\033[s", "\033[u", "text", "a longer text ",
+    };
+    static const tcflag_t lflags[] = {
+        ICANON, ECHO, ECHOE, ECHOK, ECHOKE, ECHOCTL, IEXTEN,
+    };
+    const struct {
+        int rows;
+        int cols;
+    } screens[] = {
+        { 1, 1 }, { 1, 20 }, { 3, 1 }, { 2, 2 }, { 5, 20 }, { 25, 80 },
+        { 4, 300 },
+    };
+
+    rng.seed(1);
+
+    for (const auto &s : screens) {
+
+        set_screen(s.rows, s.cols);
+
+        for (int i = 0; i < 20000; i++) {
+
+            const int what = rnd(100);
+
+            if (what < 40) {
+
+                console_write(seqs[rnd((int)ARRAY_SIZE(seqs))]);
+
+            } else if (what < 80) {
+
+                feed_key((u8)(rnd(3) ? pick(rnd(2) ? text_keys : move_keys) :
+                              rnd(4) ? pick("\x7f\x17\x15") : rnd(256)));
+
+            } else if (what < 92) {
+
+                u16 echoes[100];
+                const int n = 1 + rnd(rnd(4) ? 5 : 100);
+
+                for (int j = 0; j < n; j++)
+                    echoes[j] = (u16)rng();
+
+                t->tintf->undo_echo(t->tstate, echoes, (size_t)n);
+
+            } else if (what < 95) {
+
+                t->c_term.c_lflag ^= lflags[rnd((int)ARRAY_SIZE(lflags))];
+                tty_on_termios_change(t);
+
+            } else if (what < 97) {
+
+                console_write_raw("printk\ttext\n");
+
+            } else if (what < 99) {
+
+                tty_inbuf_reset(t);
+
+            } else if (!rnd(5)) {
+
+                console_write("\033c");
+            }
+
+            ASSERT_FALSE(HasFatalFailure()) << rows << "x" << cols << ": " << i;
+            ASSERT_LT(cursor_row, rows);
+            ASSERT_LT(cursor_col, cols);
+        }
+
+        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    }
+}
