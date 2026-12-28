@@ -7,6 +7,10 @@
 #include <tilck/kernel/term_aux.h>
 #include "video_term_int.h"
 
+/* The marks in the map of the tabs: see `tabs_buf` below */
+#define TAB_MAX_WIDTH                                  0xfe
+#define TAB_INSIDE                                     0xff
+
 struct vterm {
 
     bool initialized;
@@ -58,11 +62,16 @@ struct vterm {
     u16 *end_scroll_region;
 
     /*
-     * Per-cell tab map: 0 means "no tab ends here", a non-zero value N means a
-     * tab ends at this cell and spans N cells, so backspace can jump the cursor
-     * straight back to where the tab began. One byte per cell (not bool: it
-     * must hold the width, not just a flag). No tab can end at the last cell of
-     * a row: there, it's the number of tabs on the last column, with no cells.
+     * The map of the tabs, by rows, so that the erase of the echo of a tab can
+     * jump the cursor straight back to where the tab began. For each cell:
+     *
+     *    - in the last cell of a tab, there is its width, up to TAB_MAX_WIDTH
+     *    - in the other cells of a tab, TAB_INSIDE
+     *    - in all of the other cells, 0
+     *
+     * What changes a cell changes its mark too. So, a tab is there as long as
+     * all of its cells are. After its cells, each row has one byte more: the
+     * number of the tabs on the last column. They have no cells.
      */
     u8 *tabs_buf;
     u8 *main_tabs_buf;

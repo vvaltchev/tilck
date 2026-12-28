@@ -4903,3 +4903,71 @@ TEST_F(console_test_counts, a_wrapped_line_brings_in_a_row_with_its_color)
         );
     }
 }
+
+/*
+ * The mark of a tab lives as long as the tab: all of its cells have to be as
+ * the tab left them. When they move, it goes with them.
+ */
+TEST_F(console_test_counts, a_mark_lives_as_long_as_its_tab)
+{
+    const struct {
+        string text;            /* what a program writes */
+        int col;                /* where the cursor is after that */
+        int col_after;          /* and after the erase of a tab */
+    } cases[] = {
+
+        { "\t",                             8,  0  },
+        { "ab\t",                           8,  2  },
+
+        /* Written over, in any of its cells, or near them */
+        { "\t\r12345678",                   8,  8  },
+        { "\t\033[1;1Hx",                   8,  8  },
+        { "\t\033[1;4Hx",                   8,  8  },
+        { "\t\033[1;8Hx",                   8,  8  },
+        { "\t\033[1;9Hx",                   8,  0  },
+        { "ab\t\033[1;2Hx",                 8,  2  },
+        { "\t\033[1;4Hx",                   3,  3  },
+
+        /* Erased */
+        { "\t\033[1;1H\033[K",              8,  8  },
+        { "\t\033[1;4H\033[K",              8,  8  },
+        { "\t\033[1;4H\033[K",              3,  3  },
+        { "\t\033[1;9H\033[K",              8,  0  },
+        { "\t\033[1;1H\033[1K",             8,  8  },
+        { "ab\t\033[1;2H\033[1K",           8,  2  },
+        { "\t\033[2K",                      8,  8  },
+        { "\t\033[1;8H\033[J",              8,  8  },
+        { "\t\033[1;1H\033[1J",             8,  8  },
+        { "\t\033[2J",                      8,  8  },
+        { "\t\033[3J",                      8,  8  },
+        { "\t\033[1;5H\033[X",              8,  8  },
+        { "\t\033[1;9H\033[5X",             8,  0  },
+
+        /* Moved with its cells, or broken */
+        { "ab\tcd\033[1;1H\033[2P",         6,  0  },
+        { "ab\tcd\033[1;1H\033[2@",         10, 4  },
+        { "ab\tcd\033[1;1H\033[3P",         5,  5  },
+        { "ab\tcd\033[1;5H\033[P",          7,  7  },
+        { "ab\tcd\033[1;5H\033[@",          9,  9  },
+        { "ab\tcd\033[1;9H\033[P",          8,  2  },
+        { "\t\t\033[1;1H\033[5@",           13, 5  },
+
+        /* A new tab over a part of another one */
+        { "\t\033[1;4H\t",                  8,  3  },
+        { "\t\033[1;4H\t",                  3,  3  },
+
+        /* Each screen has its own tabs, and the alternate one begins empty */
+        { "\t\033[?1049h",                  8,  8  },
+        { "\t\033[?1049h\033[2J\033[?1049l", 8, 0  },
+        { "\033[?1049h\t\033[?1049l\033[?1049h", 8, 8 },
+    };
+
+    for (const auto &c : cases) {
+        console_write("\033c");
+        console_write(c.text.c_str());
+        write_csi("1;" + to_string(c.col + 1), 'H');
+        erase_echo({TERM_ECHO_TAB});
+        EXPECT_EQ(cursor_col, c.col_after) << "text: '" << c.text << "'";
+        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    }
+}

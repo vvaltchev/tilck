@@ -24,6 +24,17 @@ static struct vterm first_instance;
 static u16 failsafe_buffer[FAILSAFE_COLS * FAILSAFE_ROWS];
 
 
+/* The marks of a row in the map of the tabs: see struct vterm */
+static ALWAYS_INLINE u8 *ts_get_tabs_row(struct vterm *t, u32 row)
+{
+    return &t->tabs_buf[row * (t->cols + 1u)];
+}
+
+static ALWAYS_INLINE size_t ts_get_tabs_buf_size(struct vterm *t)
+{
+    return t->rows * (t->cols + 1u);
+}
+
 static void
 buf_copy_row(struct vterm *t, u32 dest, u32 src)
 {
@@ -37,9 +48,7 @@ buf_copy_row(struct vterm *t, u32 dest, u32 src)
 
     /* Move the tab map with the content, so tab-erase stays correct. */
     if (t->tabs_buf)
-        memcpy(t->tabs_buf + dest * t->cols,
-               t->tabs_buf + src * t->cols,
-               t->cols);
+        memcpy(ts_get_tabs_row(t, dest), ts_get_tabs_row(t, src), t->cols + 1u);
 }
 
 static ALWAYS_INLINE bool ts_is_at_bottom(struct vterm *t)
@@ -225,7 +234,7 @@ static void ts_buf_clear_row(struct vterm *t, u16 row, u8 color)
     /* A cleared row holds no tabs: drop any tab marks so they cannot be
      * mistaken for tabs when the row is later reused. */
     if (t->tabs_buf)
-        memset(t->tabs_buf + row * t->cols, 0, t->cols);
+        memset(ts_get_tabs_row(t, row), 0, t->cols + 1u);
 }
 
 static void ts_clear_row(struct vterm *t, u16 row, u8 color)
@@ -243,6 +252,35 @@ static void ts_clear_cells(struct vterm *t, u16 begin, u16 end, u8 color)
         buf_set_entry(t, t->r, col, entry);
         t->vi->set_char_at(t->r, col, entry);
     }
+
+    if (t->tabs_buf)
+        memset(ts_get_tabs_row(t, t->r) + begin, 0, end - begin);
+}
+
+/*
+ * Moves the cells of the cursor's row, from the column `src` on, to `dest`. The
+ * ones that have no place in the row anymore are lost, and the ones that nobody
+ * takes the place of become empty.
+ */
+static void ts_shift_cells(struct vterm *t, u16 dest, u16 src)
+{
+    const bool right = dest > src;
+    const u16 n = right ? dest - src : src - dest;
+    const u16 count = (u16)(t->cols - MAX(dest, src));
+    const u16 empty = right ? src : t->cols - n;
+    u16 *const cells = get_buf_row(t, t->r);
+
+    memmove(&cells[dest], &cells[src], count * sizeof(cells[0]));
+    memset16(&cells[empty], make_vgaentry(' ', t->blank_color), n);
+
+    if (t->tabs_buf) {
+        u8 *const marks = ts_get_tabs_row(t, t->r);
+        memmove(&marks[dest], &marks[src], count);
+        memset(&marks[empty], 0, n);
+    }
+
+    for (u16 col = (u16)MIN(dest, src); col < t->cols; col++)
+        t->vi->set_char_at(t->r, col, cells[col]);
 }
 
 static void term_int_scroll_up(struct vterm *t, u32 lines)
@@ -371,9 +409,9 @@ static void term_internal_incr_row(struct vterm *t, u8 color)
      * bottom row is cleared just below by ts_*_clear_row().
      */
     if (t->tabs_buf)
-        memmove(t->tabs_buf,
-                t->tabs_buf + t->cols,
-                (size_t)(t->rows - 1) * t->cols);
+        memmove(ts_get_tabs_row(t, 0),
+                ts_get_tabs_row(t, 1),
+                (t->rows - 1u) * (t->cols + 1u));
 
     if (t->vi->scroll_one_line_up) {
         t->scroll++;
@@ -411,14 +449,18 @@ static void term_internal_write_printable_char(struct vterm *t, u8 c, u8 color)
     const u16 entry = make_vgaentry(c, color);
     buf_set_entry(t, t->r, t->c, entry);
     t->vi->set_char_at(t->r, t->c, entry);
+
+    if (LIKELY(t->tabs_buf != NULL))
+        ts_get_tabs_row(t, t->r)[t->c] = 0;
+
     t->c++;
 }
 
 static void term_internal_write_tab(struct vterm *t, u8 color)
 {
     const u32 last_col = t->cols - 1u;
+    u32 end, width;
     u8 *marks;
-    u32 end;
 
     if (!t->tabs_buf) {
 
@@ -428,40 +470,56 @@ static void term_internal_write_tab(struct vterm *t, u8 color)
         return;
     }
 
-    marks = &t->tabs_buf[t->r * t->cols];
+    marks = ts_get_tabs_row(t, t->r);
 
     /*
      * A tab goes to the last column at most. From there on, also after a full
-     * row, there are no cells for it. Its erase has to know that: the mark of
-     * the last cell, where no tab can end, is the count of those tabs.
+     * row, there are no cells for it: we just count it, for its erase.
      */
     if (t->c >= last_col) {
 
-        if (marks[last_col] < 0xff)
-            marks[last_col]++;
+        if (marks[t->cols] < 0xff)
+            marks[t->cols]++;
 
         return;
     }
 
     end = MIN((u32)round_up_at(t->c + 1, t->tabsize), last_col);
+    width = end - t->c;
 
-    /*
-     * Store the tab's *width* (the number of cells it spans) at its last cell,
-     * rather than a bare "this is a tab" flag. The erase of its echo then jumps
-     * straight back to where the tab began: the line discipline does not know
-     * the column of what it echoes.
-     */
-    marks[end - 1] = (u8)(end - t->c);
+    memset(&marks[t->c], TAB_INSIDE, width - 1);
+    marks[end - 1] = (u8)MIN(width, (u32)TAB_MAX_WIDTH);
     t->c = (u16)end;
 
     if (end == last_col)
-        marks[last_col] = 0; /* the ones that come after this one count */
+        marks[t->cols] = 0; /* the ones that come after this one count */
+}
+
+/*
+ * The width of the tab that ends before the column `end`, or 0 if there isn't
+ * one: all of its cells must have their marks.
+ */
+static u32 ts_get_tab_width(const u8 *marks, u32 end)
+{
+    const u32 width = end ? marks[end - 1] : 0;
+    u32 n = 1;
+
+    if (!width || width == TAB_INSIDE)
+        return 0;
+
+    while (n < end && marks[end - 1 - n] == TAB_INSIDE) {
+
+        if (n == width && width < TAB_MAX_WIDTH)
+            break;
+
+        n++;
+    }
+
+    return n >= width ? n : 0;
 }
 
 static void term_internal_erase_cell(struct vterm *t, u8 color)
 {
-    const u16 space_entry = make_vgaentry(' ', color);
-
     if (!t->c) {
 
         /*
@@ -478,26 +536,20 @@ static void term_internal_erase_cell(struct vterm *t, u8 color)
     }
 
     t->c--;
-    buf_set_entry(t, t->r, t->c, space_entry);
-    t->vi->set_char_at(t->r, t->c, space_entry);
-
-    /* No tab ends there anymore. In the last column, it's another mark */
-    if (t->tabs_buf && t->c < t->cols - 1)
-        t->tabs_buf[t->r * t->cols + t->c] = 0;
+    ts_clear_cells(t, t->c, t->c + 1, color);
 }
 
 /*
- * Goes back over the tab that ends at the cursor, if any: its mark tells how
- * many cells it takes, which are already blank. For a tab with no cells, there
- * is just one less to count: see term_internal_write_tab(). That one can be at
- * the end of the row above, when the cursor has come back from the row after a
- * full one. Without the map, a tab is just a space.
+ * Goes back over the tab that ends at the cursor, if any: its cells are already
+ * blank. For a tab with no cells, there is just one less to count. That one can
+ * be at the end of the row above, when the cursor has come back from the row
+ * after a full one. Without the map, a tab is just a space.
  */
 static void term_internal_erase_tab(struct vterm *t, u8 color)
 {
     const bool row_above = !t->c && t->r > 0;
     const u32 row = row_above ? t->r - 1u : t->r;
-    const u32 last_col = t->cols - 1u;
+    u32 width;
     u8 *marks;
 
     if (!t->tabs_buf) {
@@ -505,19 +557,16 @@ static void term_internal_erase_tab(struct vterm *t, u8 color)
         return;
     }
 
-    marks = &t->tabs_buf[row * t->cols];
+    marks = ts_get_tabs_row(t, row);
 
-    if ((row_above || t->c >= last_col) && marks[last_col] > 0) {
-
-        marks[last_col]--;
-
-    } else if (IN_RANGE_INC(t->c, 1, last_col)) {
-
-        u8 *const mark = &marks[t->c - 1];
-
-        t->c = (u16)(t->c - *mark);
-        *mark = 0;
+    if ((row_above || t->c >= t->cols - 1) && marks[t->cols] > 0) {
+        marks[t->cols]--;
+        return;
     }
+
+    width = ts_get_tab_width(marks, t->c);
+    t->c = (u16)(t->c - width);
+    memset(&marks[t->c], 0, width);
 }
 
 static void term_internal_write_char2(struct vterm *t, char c, u8 color)
@@ -559,7 +608,7 @@ term_allocate_alt_buffers(struct vterm *t)
 
     if (!t->alt_tabs_buf) {
 
-        t->alt_tabs_buf = kzmalloc(t->rows * t->cols);
+        t->alt_tabs_buf = kmalloc(ts_get_tabs_buf_size(t));
 
         if (!t->alt_tabs_buf) {
             kfree_array_obj(t->screen_buf_copy, u16, t->rows * t->cols);
@@ -650,12 +699,12 @@ dispose_term(term *_t)
     }
 
     if (t->main_tabs_buf) {
-        kfree2(t->main_tabs_buf, t->cols * t->rows);
+        kfree2(t->main_tabs_buf, ts_get_tabs_buf_size(t));
         t->main_tabs_buf = NULL;
     }
 
     if (t->alt_tabs_buf) {
-        kfree2(t->alt_tabs_buf, t->cols * t->rows);
+        kfree2(t->alt_tabs_buf, ts_get_tabs_buf_size(t));
         t->alt_tabs_buf = NULL;
     }
 
@@ -757,7 +806,7 @@ init_vterm(term *_t,
 
     if (t->buffer) {
 
-        t->main_tabs_buf = kzmalloc(t->cols * t->rows);
+        t->main_tabs_buf = kzmalloc(ts_get_tabs_buf_size(t));
 
         if (t->main_tabs_buf) {
 

@@ -265,7 +265,7 @@ static void term_action_reset(struct vterm *const t)
         ts_clear_row(t, i, DEFAULT_COLOR16);
 
     if (t->alt_tabs_buf)
-        memset(t->alt_tabs_buf, 0, t->cols * t->rows);
+        memset(t->alt_tabs_buf, 0, ts_get_tabs_buf_size(t));
 
     term_int_enable_cursor(t, true);
 }
@@ -379,19 +379,9 @@ DEFINE_TERM_ACTION_2(del, enum term_del_type, int)
 static void
 term_action_ins_blank_chars(struct vterm *const t, u16 n)
 {
-    const u16 row = t->r;
-    u16 *const buf_row = get_buf_row(t, row);
-
     ts_end_pending_wrap(t);
     n = (u16)MIN(n, t->cols - t->c);
-
-    memmove(&buf_row[t->c + n], &buf_row[t->c], 2 * (t->cols - t->c - n));
-
-    for (u16 c = t->c; c < t->c + n; c++)
-        buf_row[c] = make_vgaentry(' ', t->blank_color);
-
-    for (u16 c = t->c; c < t->cols; c++)
-        t->vi->set_char_at(row, c, buf_row[c]);
+    ts_shift_cells(t, t->c + n, t->c);
 }
 
 DEFINE_TERM_ACTION_1(ins_blank_chars, u16)
@@ -399,21 +389,9 @@ DEFINE_TERM_ACTION_1(ins_blank_chars, u16)
 static void
 term_action_del_chars_in_line(struct vterm *const t, u16 n)
 {
-    const u16 row = t->r;
-    u16 *const buf_row = get_buf_row(t, row);
-
     ts_end_pending_wrap(t);
-
-    const u16 maxN = (u16)MIN(n, t->cols - t->c);
-    const u16 cN = t->cols - t->c - maxN; /* copied count */
-
-    memmove(&buf_row[t->c], &buf_row[t->c + maxN], 2 * cN);
-
-    for (u16 c = t->c + cN; c < t->cols; c++)
-        buf_row[c] = make_vgaentry(' ', t->blank_color);
-
-    for (u16 c = t->c; c < t->cols; c++)
-        t->vi->set_char_at(row, c, buf_row[c]);
+    n = (u16)MIN(n, t->cols - t->c);
+    ts_shift_cells(t, t->c, t->c + n);
 }
 
 DEFINE_TERM_ACTION_1(del_chars_in_line, u16)
@@ -477,6 +455,7 @@ term_use_alt_buffer(struct vterm *const t, bool use_alt_buffer)
         t->start_scroll_region = &t->alt_scroll_region_start;
         t->end_scroll_region = &t->alt_scroll_region_end;
         t->tabs_buf = t->alt_tabs_buf;
+        memset(t->tabs_buf, 0, ts_get_tabs_buf_size(t));
         t->saved_cur_row = t->r;
         t->saved_cur_col = t->c;
 

@@ -286,6 +286,8 @@ static void term_internal_decr_row(struct vterm *t);
 static void ts_buf_clear_row(struct vterm *t, u16 row, u8 color);
 static void ts_clear_row(struct vterm *t, u16 row, u8 color);
 static void ts_clear_cells(struct vterm *t, u16 begin, u16 end, u8 color);
+static void ts_shift_cells(struct vterm *t, u16 dest, u16 src);
+static ALWAYS_INLINE size_t ts_get_tabs_buf_size(struct vterm *t);
 static void term_int_scroll_up(struct vterm *t, u32 lines);
 static void term_internal_write_char2(struct vterm *t, char c, u8 color);
 static void term_internal_erase_cell(struct vterm *t, u8 color);

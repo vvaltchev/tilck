@@ -34,10 +34,12 @@ call for each one.
 
 - The video terminal goes back one cell at a time, and from the first column to
   the end of the row above. For a tab, it has the map of the tabs: the last cell
-  of a tab holds its width. A tab on the last column has no cells. The map has
-  the number of those tabs, at the last cell of the row, where no tab can end:
-  their erase moves nothing. The cells that become empty take the color of the
-  one at the cursor, where nothing has been typed: the row looks as before.
+  of a tab holds its width, and the other ones a mark that says that they are
+  inside of one. What changes a cell, or moves it, does the same to its mark: so
+  the tab is there as long as all of its cells are. A tab on the last column has
+  no cells: for each row, the map has the number of those tabs, and their erase
+  moves nothing. The cells that become empty take the color of the one at the
+  cursor, where nothing has been typed: the row looks as before.
 - The serial terminal sends backspace, space, backspace for each cell. For a tab,
   it sends the backspaces that it takes to go back to where the tab began: it
   keeps track of the column, from the bytes that it sends, and of the width of
