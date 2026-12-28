@@ -464,15 +464,16 @@ Minitest.after_run {
   puts
 
   # The full enumeration: every shape, every world of at most three
-  # installations, every context, every command line -- one process
-  # per shape. A couple of minutes, which is why it is a flag.
+  # installations, every context, every command line -- in processes of
+  # its own (exhaustive/run.rb). Minutes, which is why it is a flag.
   if $unit_tests_passed && $exhaustive
-    require_relative 'exhaustive/runner'
     puts Term::HLINE
     puts "#{Term::BOLD}  Exhaustive lane#{Term::RESET}"
     puts Term::HLINE
     puts
-    ok = Exhaustive.run_all(jobs: $exhaustive_jobs)
+    $stdout.flush
+    ok = system(RbConfig.ruby, File.join(__dir__, "exhaustive", "run.rb"),
+                *$exhaustive_jobs&.to_s)
     puts
     puts ok ? "  #{Term::GREEN256}#{Term::BOLD}EXHAUSTIVE: ALL AGREE" \
               "#{Term::RESET}"
