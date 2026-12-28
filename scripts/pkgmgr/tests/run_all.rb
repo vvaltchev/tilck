@@ -22,6 +22,10 @@
 # before everything else; and the source audits (SourceAudit in
 # test_helper.rb), which no operator can fail, are left out.
 #
+# SEED=N in the environment is minitest's: the tests run in the order that
+# it gives. Each run says its own at the start, so that one that failed, or
+# that was killed, can be run in the same order again.
+#
 
 # --- Parse runner options before minitest loads ---
 
@@ -162,6 +166,8 @@ class PrettyReporter < Minitest::AbstractReporter
     puts HLINE
     puts "#{BOLD}  Ruby pkgmgr test suite#{RESET}"
     puts HLINE
+    puts "  #{DIM}in the order of SEED=#{Minitest.seed}, which can be set " \
+         "in the environment#{RESET}"
     puts
   end
 

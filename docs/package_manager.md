@@ -1425,6 +1425,11 @@ since what is installed is not what the sources say.
 The package manager has a comprehensive test suite with 1000+ tests. All tests
 are run via `./scripts/build_toolchain -t`.
 
+The tests run in a random order, a new one each time, and the first line says
+which: `SEED=<n>`. A failure that depends on what ran before it is seen again in
+the same order: `SEED=<n> ./scripts/build_toolchain -t`. (`--seed` is another
+one, of the sampled lane: see [Correctness guarantees](#correctness-guarantees).)
+
 ### Unit tests
 
 Unit tests use minitest (Ruby stdlib) with a custom pretty reporter. They
