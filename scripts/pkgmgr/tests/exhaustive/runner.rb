@@ -470,6 +470,9 @@ module Exhaustive
 
   PROGRESS_SECONDS = 30
 
+  # How soon the lane sees that a part has ended, and starts the next one.
+  LOOK_SECONDS = 0.02
+
   # The full lane: every part of every shape in a process of its own,
   # biggest shapes first, results through a file each; a summary per
   # shape once its parts are all in, every failure printed by the
@@ -568,7 +571,7 @@ module Exhaustive
       }
       next if !ended.empty?
 
-      sleep 1
+      sleep LOOK_SECONDS
       if Process.clock_gettime(Process::CLOCK_MONOTONIC) - last >=
          PROGRESS_SECONDS
         print_progress.call

@@ -112,10 +112,11 @@ class TestExhaustive < Minitest::Test
 
   # The full lane over the smallest shapes, one per entry of `parts`:
   # each shape's work is stood in for by its entry (called with
-  # run_shape's arguments), the self-test and the fake toolchain left
-  # out. What is judged is how the parts' processes and the lane talk.
+  # run_shape's arguments), the self-test, the records (test_record_lane.rb)
+  # and the fake toolchain left out: `misjudged` is what the records come to.
+  # What is judged is how the parts' processes and the lane talk.
   # Returns [the shapes, run_all's answer, its output].
-  def lane_with_parts(*parts)
+  def lane_with_parts(*parts, misjudged: [])
     shapes = Exhaustive::SHAPES.keys.min_by(parts.length) { |s|
       Exhaustive.count(s)
     }
@@ -124,9 +125,11 @@ class TestExhaustive < Minitest::Test
     ok = nil
     out, = capture_io {
       Exhaustive.stub(:self_test, []) {
-        Exhaustive.stub(:in_lane, ->(&blk) { blk.call }) {
-          Exhaustive.stub(:run_shape, run) {
-            ok = Exhaustive.run_all(shapes: shapes, jobs: shapes.length)
+        Exhaustive::Records.stub(:problems, misjudged) {
+          Exhaustive.stub(:in_lane, ->(&blk) { blk.call }) {
+            Exhaustive.stub(:run_shape, run) {
+              ok = Exhaustive.run_all(shapes: shapes, jobs: shapes.length)
+            }
           }
         }
       }
@@ -135,12 +138,18 @@ class TestExhaustive < Minitest::Test
   end
 
   def test_the_lane_sums_what_its_parts_publish
-    shapes, ok, out = lane_with_parts(->(sh, progress:, **) {
+    part = ->(sh, progress:, **) {
       progress.call(500, 1, 0.5)
       [Exhaustive::Summary.new(sh, 7, 0, 0.5), []]
-    })
+    }
+    shapes, ok, out = lane_with_parts(part)
     assert ok, out
     assert_match(/^  #{shapes[0]}\s+7 cases\s+0 failed\s+0\.5s$/, out)
+
+    # The records are judged first, and count too.
+    _, ok, out = lane_with_parts(part, misjudged: ["a record"])
+    refute ok, out
+    assert_match(/^  records .* 1 failed\n\na record$/, out)
   end
 
   # A part that dies -- raising, or killed before it can say anything
