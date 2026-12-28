@@ -703,12 +703,6 @@ init_vterm(term *_t,
         t->vi = &no_output_vi;
     }
 
-    /* Scroll region spans the whole screen (the *_start fields are 0 above). */
-    t->main_scroll_region_end = t->alt_scroll_region_end = t->rows - 1;
-
-    t->start_scroll_region = &t->main_scroll_region_start;
-    t->end_scroll_region = &t->main_scroll_region_end;
-
     kmutex_init(&t->write_lock, 0);
 
     if (!in_panic() && intf) {
@@ -759,6 +753,19 @@ init_vterm(term *_t,
         if (!in_panic() && intf)
             printk("ERROR: unable to allocate the term buffer.\n");
     }
+
+    /*
+     * The terminal's size depends on its buffer, so it's final only here. All
+     * that depends on the size has to come after this point.
+     */
+    if (t->vi->set_term_size)
+        t->vi->set_term_size(t->rows, t->cols);
+
+    /* Scroll region spans the whole screen (the *_start fields are 0 above). */
+    t->main_scroll_region_end = t->alt_scroll_region_end = t->rows - 1;
+
+    t->start_scroll_region = &t->main_scroll_region_start;
+    t->end_scroll_region = &t->main_scroll_region_end;
 
     for (u16 i = 0; i < t->rows; i++)
         ts_clear_row(t, i, DEFAULT_COLOR16);

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck_gen_headers/mod_fb.h>
-#include <tilck_gen_headers/mod_console.h>
 
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/color_defs.h>
@@ -223,6 +222,12 @@ static void fb_enable_banner_refresh(void)
     fb_draw_banner();
 }
 
+static void fb_set_term_size(u16 rows, u16 cols)
+{
+    fb_term_rows = rows;
+    fb_term_cols = cols;
+}
+
 // ---------------------------------------------
 
 static struct video_interface framebuffer_vi =
@@ -237,6 +242,7 @@ static struct video_interface framebuffer_vi =
     fb_draw_banner,
     fb_disable_banner_refresh,
     fb_enable_banner_refresh,
+    fb_set_term_size,
 };
 
 
@@ -608,6 +614,7 @@ void init_fb_console(void)
     if (KRN_FB_CONSOLE_BANNER)
         fb_setup_banner();
 
+    /* The biggest terminal for this screen: see fb_set_term_size() */
     fb_term_rows = (fb_get_height() - fb_offset_y) / font_h;
     fb_term_cols = fb_get_width() / font_w;
 
@@ -618,11 +625,6 @@ void init_fb_console(void)
         if (!under_cursor_buf)
             printk("WARNING: fb_console: unable to allocate "
                    "under_cursor_buf!\n");
-
-    } else {
-
-        fb_term_cols = MIN(fb_term_cols, FAILSAFE_COLS);
-        fb_term_rows = MIN(fb_term_rows, FAILSAFE_ROWS);
     }
 
     init_first_video_term(&framebuffer_vi,

@@ -321,6 +321,7 @@ static void no_vi_scroll_one_line_up(void) { }
 static void no_vi_redraw_static_elements(void) { }
 static void no_vi_disable_static_elems_refresh(void) { }
 static void no_vi_enable_static_elems_refresh(void) { }
+static void no_vi_set_term_size(u16 rows, u16 cols) { }
 
 static const struct video_interface no_output_vi =
 {
@@ -333,7 +334,8 @@ static const struct video_interface no_output_vi =
     no_vi_scroll_one_line_up,
     no_vi_redraw_static_elements,
     no_vi_disable_static_elems_refresh,
-    no_vi_enable_static_elems_refresh
+    no_vi_enable_static_elems_refresh,
+    no_vi_set_term_size,
 };
 
 /* --------------------------------------------------------- */

@@ -244,6 +244,7 @@ static const struct video_interface test_console_vi =
     NULL, /* redraw_static_elements */
     NULL, /* disable_static_elems_refresh */
     NULL, /* enable_static_elems_refresh */
+    NULL, /* set_term_size */
 };
 
 class console_test : public Test {
@@ -254,13 +255,17 @@ public:
         return -1;
     }
 
-    void SetUp() override {
-        init_kmalloc_for_tests();
-        suppress_printk = true;
+    virtual void init_first_term() {
         init_first_video_term(&test_console_vi,
                               TEST_TERM_ROWS,
                               TEST_TERM_COLS,
                               history_rows());
+    }
+
+    void SetUp() override {
+        init_kmalloc_for_tests();
+        suppress_printk = true;
+        init_first_term();
 
         /* What init_console() does next, with the interrupts disabled */
         disable_interrupts_forced();
@@ -2908,7 +2913,12 @@ class guarded_kmalloc : public KernelSingleton {
 
 public:
 
+    size_t max_size = SIZE_MAX;     /* there is no memory for more than this */
+
     void *general_kmalloc(size_t *size, u32 flags) override {
+
+        if (*size > max_size)
+            return nullptr;
 
         u8 *const ptr = (u8 *)malloc(zone + *size + zone) + zone;
 
@@ -3791,5 +3801,171 @@ TEST_F(console_test_full_row, il_and_dl_do_not_move_the_cursor)
         console_write(seq);
         ASSERT_EQ(reported_position(), report_of(2, TEST_TERM_COLS - 1))
             << seq + 1 << ", after a full row";
+    }
+}
+
+/*
+ * A screen of any size, for a terminal that may have no memory for it. This
+ * video interface does as the framebuffer console: it draws whole rows, with as
+ * many cells as the columns of the terminal, that the terminal tells it.
+ */
+static struct term_params big_screen;
+static vector<vector<u16>> big_fb;
+
+static void big_vi_set_char_at(u16 row, u16 col, u16 entry)
+{
+    ASSERT_LT(row, big_screen.rows);
+    ASSERT_LT(col, big_screen.cols);
+    big_fb[row][col] = entry;
+}
+
+static void big_vi_set_row(u16 row, u16 *data, bool fpu_allowed)
+{
+    ASSERT_LT(row, big_screen.rows);
+    copy_n(data, big_screen.cols, big_fb[row].begin());
+}
+
+static void big_vi_clear_row(u16 row, u8 color)
+{
+    ASSERT_LT(row, big_screen.rows);
+    fill(big_fb[row].begin(), big_fb[row].end(), make_vgaentry(' ', color));
+}
+
+static void big_vi_move_cursor(u16 row, u16 col, int color)
+{
+    ASSERT_LT(row, big_screen.rows);
+    ASSERT_LT(col, big_screen.cols);
+    cursor_row = row;
+    cursor_col = col;
+}
+
+static void big_vi_set_term_size(u16 rows, u16 cols)
+{
+    big_screen.rows = rows;
+    big_screen.cols = cols;
+}
+
+static const struct video_interface big_screen_vi =
+{
+    big_vi_set_char_at,
+    big_vi_set_row,
+    big_vi_clear_row,
+    big_vi_move_cursor,
+    test_vi_enable_cursor,
+    test_vi_disable_cursor,
+    NULL, /* scroll_one_line_up */
+    NULL, /* redraw_static_elements */
+    NULL, /* disable_static_elems_refresh */
+    NULL, /* enable_static_elems_refresh */
+    big_vi_set_term_size,
+};
+
+class console_test_big_screen : public console_test_counts {
+public:
+
+    int rows = TEST_TERM_ROWS;
+    int cols = TEST_TERM_COLS;
+    bool enough_memory = true;
+
+    void init_first_term() override {
+
+        big_screen = {};     /* nobody can draw before knowing the size */
+        big_fb.assign(rows, vector<u16>(cols));
+
+        if (!enough_memory)
+            kmalloc_with_guards.max_size = 2 * KB;
+
+        init_first_video_term(&big_screen_vi, (u16)rows, (u16)cols, -1);
+        kmalloc_with_guards.max_size = SIZE_MAX;
+    }
+
+    static string row_text(int row) {
+
+        string s;
+
+        for (u16 entry : big_fb[row])
+            s += (char)vgaentry_get_char(entry);
+
+        return s.substr(0, s.find_last_not_of(' ') + 1);
+    }
+};
+
+TEST_F(console_test_big_screen, the_terminal_is_not_bigger_than_its_buffer)
+{
+    const auto check = [&]() {
+
+        const int max_rows = enough_memory ? rows : min(rows, 25);
+        const int max_cols = enough_memory ? cols : min(cols, 80);
+        const int last = max_rows - 1;
+
+        ASSERT_EQ(big_screen.rows, max_rows);
+        ASSERT_EQ(big_screen.cols, max_cols);
+        ASSERT_EQ(t->tparams.rows, max_rows);
+        ASSERT_EQ(t->tparams.cols, max_cols);
+
+        /* More text than the screen: it scrolls, and the last row is empty */
+        for (int i = 0; i < 99; i++)
+            console_write(("line " + to_string(i) + "\r\n").c_str());
+
+        const auto check_lines = [&]() {
+            for (int i = 0; i < last; i++)
+                ASSERT_EQ(row_text(i), "line " + to_string(99 - last + i));
+        };
+
+        ASSERT_NO_FATAL_FAILURE(check_lines());
+        ASSERT_EQ(row_text(last), "");
+        ASSERT_EQ(cursor_row, last);
+
+        /* The whole screen is the scroll region: rows move up to the last */
+        console_write("\033[1;1H\033[M");
+        ASSERT_EQ(row_text(last - 2), "line 98");
+        console_write("\033[L");
+        ASSERT_EQ(row_text(last - 1), "line 98");
+        console_write("\033[T\033[S");
+        ASSERT_EQ(row_text(last - 1), "line 98");
+        ASSERT_EQ(row_text(last), "");
+        console_write(("\rline " + to_string(99 - last)).c_str());
+        ASSERT_NO_FATAL_FAILURE(check_lines());
+
+        /* The alternate screen, down to its last cell, and then back */
+        console_write("\033[?1049h");
+
+        for (int i = 0; i < rows + 5; i++)
+            console_write("\n");
+
+        ASSERT_EQ(cursor_row, last);
+
+        for (int i = 0; i < cols; i++)
+            console_write("\t");
+
+        ASSERT_EQ(cursor_row, last);
+        ASSERT_EQ(cursor_col, max_cols - 1);
+        console_write("\033[99S\033[99T\033[99L\033[99M");
+        console_write("\033[?1049l");
+        ASSERT_NO_FATAL_FAILURE(check_lines());
+        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    };
+
+    const struct {
+        int rows;
+        int cols;
+    } sizes[] = { {10, 40}, {25, 80}, {37, 100}, {25, 100}, {37, 80} };
+
+    for (const auto &s : sizes) {
+        for (bool mem : {true, false}) {
+
+            TearDown();
+            rows = s.rows;
+            cols = s.cols;
+            enough_memory = mem;
+            SetUp();
+
+            check();
+
+            if (HasFatalFailure()) {
+                FAIL() << "with a screen of " << rows << "x" << cols
+                       << (mem ? "" : ", and no memory for it");
+            }
+        }
     }
 }

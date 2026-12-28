@@ -30,6 +30,13 @@ struct video_interface {
     void (*redraw_static_elements)(void);
     void (*disable_static_elems_refresh)(void);
     void (*enable_static_elems_refresh)(void);
+
+    /*
+     * The size of the terminal, from the terminal itself, before it draws
+     * anything. It can be smaller than the one that its creator asked for, when
+     * there is no memory for that: then, a row has less cells than the screen.
+     */
+    void (*set_term_size)(u16 rows, u16 cols);
 };
 
 enum term_type {

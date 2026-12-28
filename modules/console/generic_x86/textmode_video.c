@@ -116,6 +116,7 @@ static const struct video_interface ega_text_mode_i =
     NULL, /* redraw_static_elements */
     NULL, /* disable_static_elems_refresh */
     NULL, /* enable_static_elems_refresh */
+    NULL, /* set_term_size: it is never bigger than the text mode */
 };
 
 void init_textmode_console(void)
