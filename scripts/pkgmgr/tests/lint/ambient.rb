@@ -127,8 +127,15 @@ module AmbientLint
     return scan_source(src, file: Pathname(path).basename.to_s)
   end
 
+  # A source parsed once, for whoever asks: to parse them all is half a
+  # second, and each entry of an allowlist is a question about one.
+  def tree_of(src)
+    @trees ||= {}
+    return @trees[src] ||= RubyTree.new(src)
+  end
+
   def scan_source(src, file: "<string>")
-    tree = RubyTree.new(src)
+    tree = tree_of(src)
     out = []
     tree.each_node { |node, up| check(tree, node, up, file, out) }
     return out
@@ -228,7 +235,7 @@ module AmbientLint
   # allowlist entry has to still point at.
   def methods_of(path)
 
-    tree = RubyTree.new(File.binread(path.to_s))
+    tree = tree_of(File.binread(path.to_s))
     out = []
 
     tree.each_node { |n, _|
