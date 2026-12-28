@@ -10,6 +10,7 @@
 #include <memory>
 #include <map>
 #include <set>
+#include <deque>
 #include <algorithm>
 #include <functional>
 
@@ -2567,6 +2568,195 @@ TEST_F(console_test_read, line_longer_than_the_buffer)
     EXPECT_EQ(read_tty(&h1), "ab\n");
     EXPECT_EQ(read_tty(&h1), string(max - 4, 'a') + "\n");
     EXPECT_EQ(read_tty(&h1), nothing);
+}
+
+/*
+ * The input of a terminal in canonical mode, as the programs see it: the lines
+ * that can be read, each one with its end, and the one that is being typed.
+ */
+struct input_model {
+
+    const size_t max;       /* how many bytes the terminal can keep */
+    const char eof;
+    const char eol;         /* 0 if it's disabled */
+    deque<string> lines;
+    string line;
+
+    size_t size() const {
+
+        size_t tot = line.size();
+
+        for (const string &s : lines)
+            tot += s.size();
+
+        return tot;
+    }
+
+    bool is_end(char c) const {
+        return c == '\n' || c == eof || (eol && c == eol);
+    }
+
+    void add(char c) {
+
+        if (size() == max) {
+
+            if (!is_end(c))
+                return;
+
+            /* There is always a place for an end: the one of the last byte */
+            if (line.empty()) {
+                lines.back().back() = c;
+                return;
+            }
+
+            line.pop_back();
+        }
+
+        line += c;
+
+        if (is_end(c)) {
+            lines.push_back(line);
+            line.clear();
+        }
+    }
+
+    void reply(const string &s) {
+        if (size() + s.size() <= max)
+            for (char c : s)
+                add(c);
+    }
+
+    void erase() {
+        if (!line.empty())
+            line.pop_back();
+    }
+
+    void erase_word() {
+        line.erase(line.find_last_not_of(" \t") + 1);
+        line.erase(line.find_last_of(" \t") + 1);
+    }
+
+    void flush() {
+        lines.clear();
+        line.clear();
+    }
+
+    /* A line, or a part of it. An EOF ends it, and is not a part of it */
+    string read(size_t n) {
+
+        string &first = lines.front();
+        const size_t len = first.size() - (first.back() == eof);
+        const string res = first.substr(0, min(n, len));
+
+        if (res.size() == len)
+            lines.pop_front();
+        else
+            first.erase(0, res.size());
+
+        return res;
+    }
+};
+
+/*
+ * Any sequence of what can happen to the input: keys, replies of the terminal,
+ * a flush, and two programs that read it, a part of a line at a time or more.
+ * The buffer gets full, sometimes. After each step, there must be a line to
+ * read, or none, as in the model, and what a program gets must be the same.
+ */
+TEST_F(console_test_read, any_sequence_of_operations)
+{
+    static const char text_keys[] = "aab  \tn";
+    const string reply = "\033[0n";
+    mt19937 rng(1);
+
+    const auto rnd = [&](u32 n) { return (u32)rng() % n; };
+
+    for (int i = 0; i < 100; i++) {
+
+        input_model m = {
+            t->input_ringbuf.max_elems,
+            (char)t->c_term.c_cc[VEOF],
+            i % 2 ? 'n' : '\0',
+            {},
+            {},
+        };
+
+        tty_inbuf_reset(t);
+        t->c_term.c_cc[VEOL] = (u8)m.eol;
+        tty_on_termios_change(t);
+
+        for (int j = 0; j < 1000; j++) {
+
+            const u32 what = rnd(100);
+            const string ctx = "sequence " + to_string(i) + ", step " +
+                               to_string(j) + ", what: " + to_string(what);
+
+            if (what < 45) {
+
+                const char key = text_keys[rnd(sizeof(text_keys) - 1)];
+                type(string(1, key));
+                m.add(key);
+
+            } else if (what < 53) {
+
+                const char key = rnd(4) ? '\n' : m.eof;
+                type(string(1, key));
+                m.add(key);
+
+            } else if (what < 63) {
+
+                type(string(1, (char)t->c_term.c_cc[VERASE]));
+                m.erase();
+
+            } else if (what < 66) {
+
+                type(string(1, (char)t->c_term.c_cc[VWERASE]));
+                m.erase_word();
+
+            } else if (what < 68) {
+
+                type(string(1, (char)t->c_term.c_cc[VKILL]));
+                m.line.clear();
+
+            } else if (what < 76) {
+
+                tty_send_reply(t, reply.data(), reply.size());
+                m.reply(reply);
+
+            } else if (what < 78) {
+
+                /* A long line, that often does not fit */
+                for (u32 n = rnd(2 * TTY_INPUT_BS); n > 0; n--) {
+                    type("x");
+                    m.add('x');
+                }
+
+            } else if (what < 79) {
+
+                if (rnd(2))
+                    type(string(1, (char)t->c_term.c_cc[VINTR]));
+                else
+                    tty_inbuf_reset(t);
+
+                m.flush();
+
+            } else if (what < 82) {
+
+                t->c_term.c_lflag ^= ECHO;
+                tty_on_termios_change(t);
+
+            } else {
+
+                const size_t n = rnd(4) ? 1 + rnd(8) : 2 * TTY_INPUT_BS;
+                const string exp = m.lines.empty() ? nothing : m.read(n);
+
+                ASSERT_EQ(read_tty(rnd(2) ? &h1 : &h2, n), exp) << ctx;
+            }
+
+            ASSERT_EQ(tty_read_ready_int(t), !m.lines.empty()) << ctx;
+            ASSERT_EQ(t->input_ringbuf.elems, m.size()) << ctx;
+        }
+    }
 }
 
 TEST_F(console_test, canon_erase_full_arrow_key_sequence)

@@ -556,3 +556,8 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   takes to get its line. Problem 11 is measured now: with a task in `poll()`
   there before it, the line comes after 250 ms, each time. The limit of the test
   is 500 ms, until step 2.
+- 2026-12-28, step 0. The random unit test, `any_sequence_of_operations`: keys,
+  replies, flushes and reads, against a model of the lines. The model has the
+  rule of today for a full buffer, where the end of a line takes the place of
+  the byte before it: step 6 changes that in the model too. It has no change of
+  ICANON yet, for the same reason: it comes with steps 6 and 7.
