@@ -136,10 +136,6 @@ tty_state_default(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     struct console_data *cd = ctx->cd;
 
     s16 tv = cd->c_sets_tables[cd->c_set][*c];
-    int rc;
-
-    if ((rc = tty_pre_filter(ctx, c)) >= 0)
-        return (enum term_fret)rc;
 
     if (tv >= 0) {
         *c = (u8) tv;

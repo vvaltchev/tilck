@@ -1701,6 +1701,65 @@ TEST_F(console_test_ignored_seq, palette)
     });
 }
 
+/*
+ * A control character in the middle of a sequence does what it does anywhere,
+ * and the sequence goes on. CAN and SUB cancel it: what comes next is text. The
+ * same for a byte that cannot be in any sequence.
+ */
+TEST_F(console_test_ignored_seq, control_chars_in_a_sequence)
+{
+    const u8 plain = DEFAULT_COLOR16;
+    const u8 red = make_color(COLOR_RED, DEFAULT_BG_COLOR);
+
+    const struct {
+        string text;
+        string rows[2];
+        u8 color;               /* of the character X */
+    } cases[] = {
+        { "ab\033[3\r1mX",             { "Xb",        ""   }, red   },
+        { "ab\033[3\n1mX",             { "ab",        "X"  }, red   },
+        { "ab\033[3\v1mX",             { "ab",        "  X"}, red   },
+        { "ab\033[3\b1mX",             { "aX",        ""   }, red   },
+        { "ab\033[3\t1mX",             { "ab      X", ""   }, red   },
+        { "ab\033\r[31mX",             { "Xb",        ""   }, red   },
+        { "ab\033[31\a\x01\x7f\x1fmX", { "abX",       ""   }, red   },
+        { "ab\033[?\r25hX",            { "Xb",        ""   }, plain },
+        { "ab\033(\rBX",               { "Xb",        ""   }, plain },
+        { "ab\033#\n8X",               { "ab",        "X"  }, plain },
+        { "ab\033[31\030mX",           { "abmX",      ""   }, plain },
+        { "ab\033[31\032mX",           { "abmX",      ""   }, plain },
+        { "ab\033\030X",               { "abX",       ""   }, plain },
+        { "ab\033#\032X",              { "abX",       ""   }, plain },
+        { "ab\033(\030X",              { "abX",       ""   }, plain },
+        { "ab\033[3\xc3\xa9mX",        { "ab??mX",    ""   }, plain },
+        { "ab\033\xc3\xa9X",           { "ab??X",     ""   }, plain },
+    };
+
+    for (const auto &c : cases) {
+
+        write_in_two_ways(c.text, [&]() {
+
+            for (int row = 0; row < 2; row++) {
+
+                string s;
+
+                for (u16 entry : test_video_framebuffer[row]) {
+
+                    s += (char)vgaentry_get_char(entry);
+
+                    if (s.back() == 'X') {
+                        EXPECT_EQ(vgaentry_get_color(entry), c.color)
+                            << "text: '" << c.text << "'";
+                    }
+                }
+
+                EXPECT_EQ(s.substr(0, s.find_last_not_of(' ') + 1), c.rows[row])
+                    << "text: '" << c.text << "', row " << row;
+            }
+        });
+    }
+}
+
 TEST_F(console_test, sm_param_bytes_overflow_recovers)
 {
     /*

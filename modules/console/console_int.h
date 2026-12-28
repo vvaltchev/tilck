@@ -21,7 +21,6 @@ struct twfilter_ctx {
     char param_bytes[64];    /* zero-terminated */
     char tmpbuf[16];
 
-    bool non_default_state;
     u8 pbc;                  /* param bytes count */
     u8 interm;               /* the intermediate byte, if any */
     bool unknown;            /* the console does not know this sequence */

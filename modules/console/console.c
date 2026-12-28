@@ -672,6 +672,25 @@ tty_filter_end_csi_seq(u8 c,
     return TERM_FILTER_WRITE_BLANK;
 }
 
+/*
+ * A byte that is not a part of the sequence where it is. A control character
+ * does what it does anywhere, and the sequence goes on: ECMA-48 does not say
+ * that, but it's what the terminals do since the VT100. With any other byte,
+ * the sequence is over, and that comes after it.
+ */
+static enum term_fret
+tty_filter_other_byte(u8 *c,
+                      u8 *color,
+                      struct term_action *a,
+                      struct twfilter_ctx *ctx)
+{
+    if (*c < ' ' || *c == 0x7f)
+        return tty_handle_ctrl_char(c, color, a, ctx);
+
+    tty_reset_filter_ctx(ctx->t);
+    return tty_state_default(c, color, a, ctx);
+}
+
 static void tty_add_interm_byte(struct twfilter_ctx *ctx, u8 c)
 {
     /* There can be any number of them, but we know no sequence with two */
@@ -721,10 +740,7 @@ tty_state_esc2_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
         return tty_filter_end_csi_seq(*c, color, a, ctx);
     }
 
-    /* We shouldn't get here. Something's gone wrong: return the default
-     * state */
-    tty_reset_filter_ctx(ctx->t);
-    return TERM_FILTER_WRITE_BLANK;
+    return tty_filter_other_byte(c, color, a, ctx);
 }
 
 /* ESC ( F and ESC ) F: use for G0, or for G1, the charset with the name F */
@@ -851,9 +867,7 @@ tty_state_esc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     if (IN_RANGE_INC(*c, 0x30, 0x7e))
         return tty_filter_end_esc_seq(c, color, a, ctx);
 
-    /* It cannot be in a sequence: so, that is over, and this comes after it */
-    tty_reset_filter_ctx(ctx->t);
-    return tty_state_default(c, color, a, ctx);
+    return tty_filter_other_byte(c, color, a, ctx);
 }
 
 /*
@@ -870,9 +884,6 @@ tty_state_string(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 
     if ((rc = tty_pre_filter(ctx, c)) >= 0)
         return (enum term_fret)rc;
-
-    if (*c == '\030' || *c == '\032')
-        tty_reset_filter_ctx(ctx->t); /* CAN and SUB cancel it */
 
     return TERM_FILTER_WRITE_BLANK;
 }
@@ -936,27 +947,30 @@ tty_state_osc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 static void tty_set_state(struct twfilter_ctx *ctx, term_filter new_state)
 {
     struct tty *const t = ctx->t;
-    ctx->non_default_state = new_state != &tty_state_default;
     t->tintf->set_filter(t->tstate, new_state, ctx);
 }
 
+/*
+ * To be called first in each state but the default one. It handles the control
+ * characters that end any sequence, and returns -1 for all the other ones.
+ */
 static int tty_pre_filter(struct twfilter_ctx *ctx, u8 *c)
 {
-    if (ctx->non_default_state) {
+    switch (*c) {
 
-        switch (*c) {
+        case '\033':
+            /* ESC in the middle of any sequence, just starts a new one */
+            tty_reset_filter_ctx(ctx->t);
+            tty_set_state(ctx, &tty_state_esc1);
+            return TERM_FILTER_WRITE_BLANK;
 
-            case '\033':
-                /* ESC in the middle of any sequence, just starts a new one */
-                tty_reset_filter_ctx(ctx->t);
-                tty_set_state(ctx, &tty_state_esc1);
-                return TERM_FILTER_WRITE_BLANK;
+        case '\030':
+        case '\032':
+            /* CAN and SUB cancel the sequence */
+            tty_reset_filter_ctx(ctx->t);
+            return TERM_FILTER_WRITE_BLANK;
 
-            default:
-                /* fall-through */
-                break;
-        }
+        default:
+            return -1;
     }
-
-    return -1;
 }
