@@ -1,0 +1,116 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+
+/*
+ * The serial terminal and the tty on top of it. It has no screen: what counts
+ * is each byte that goes out on the line.
+ */
+
+#include <string>
+#include <utility>
+
+#include <gtest/gtest.h>
+
+#include "fake_funcs_utils.h"
+#include "kernel_init_funcs.h"
+
+extern "C" {
+    #include <tilck/kernel/term.h>
+    #include <tilck/kernel/tty_struct.h>
+    #include <tilck/kernel/test/tty_test.h>
+    #include <tilck/kernel/hal.h>
+    #include <tilck/common/color_defs.h>
+    #include <tilck/common/printk.h>
+
+    /* See the same declaration in console_test.cpp */
+    void tty_input_init(struct tty *t);
+}
+
+using namespace std;
+using namespace testing;
+
+/* What has been sent on the line so far */
+static string sent_bytes;
+
+extern "C" void serial_write(u16 port, char c)
+{
+    ASSERT_EQ(port, COM2);
+    sent_bytes += c;
+}
+
+class serial_tty_test : public Test {
+public:
+
+    struct tty *t;
+
+    void SetUp() override {
+        init_kmalloc_for_tests();
+        init_first_serial_term(COM2);
+
+        /* What init_console() does next, with the interrupts disabled */
+        disable_interrupts_forced();
+        printk_flush_ringbuf();
+        enable_interrupts_forced();
+
+        t = allocate_and_init_tty(65 /* ttyS1 */, COM2, 0);
+        ASSERT_NE(t, nullptr);
+        tty_input_init(t);
+        sent_bytes.clear();
+    }
+
+    void TearDown() override {
+        __curr_term_intf = nullptr;
+    }
+
+    /* The bytes that went out since the last call */
+    string sent() {
+        return exchange(sent_bytes, "");
+    }
+
+    /* A program's write */
+    string sent_by_write(const string &s) {
+        struct io_cursor c;
+        io_cursor_kernel(&c, (void *)s.data(), s.size());
+        EXPECT_EQ(t->tintf->write(t->tstate, &c, t->curr_color), s.size());
+        return sent();
+    }
+
+    /* What printk() does: see console_write_raw() in console_test.cpp */
+    string sent_by_raw_write(const string &s) {
+        EXPECT_FALSE(printk_begin_drawing());
+        t->tintf->write_raw(t->tstate, s.data(), s.size(), DEFAULT_COLOR16);
+        printk_end_drawing();
+        return sent();
+    }
+
+    /* The echo of some bytes, as they come from the line */
+    string echo_of(const string &s) {
+        for (char c : s)
+            tty_send_keyevent(t, make_key_event(0, c, true), false);
+        return sent();
+    }
+};
+
+TEST_F(serial_tty_test, text_goes_out_as_it_is)
+{
+    /* There is no filter: the terminal on the other side has its own */
+    const string text = "abc\t\033[31mred\033[m \x7f\a\b\xc3\xa9\r";
+
+    EXPECT_EQ(sent_by_write(text), text);
+    EXPECT_EQ(sent_by_raw_write(text), text);
+}
+
+TEST_F(serial_tty_test, a_line_feed_goes_out_as_cr_lf)
+{
+    EXPECT_EQ(sent_by_write("ab\ncd\n"), "ab\r\ncd\r\n");
+    EXPECT_EQ(sent_by_raw_write("ab\ncd\n"), "ab\r\ncd\r\n");
+}
+
+TEST_F(serial_tty_test, echo_of_typed_text)
+{
+    /* The Enter key sends a CR: ICRNL makes it a LF */
+    EXPECT_EQ(echo_of("ab c\r"), "ab c\r\n");
+    EXPECT_EQ(echo_of("\033[A"), "^[[A");
+
+    t->c_term.c_lflag &= ~(tcflag_t)ECHO;
+    EXPECT_EQ(echo_of("ab c\r"), "");
+}

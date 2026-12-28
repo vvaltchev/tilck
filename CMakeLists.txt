@@ -860,6 +860,7 @@ list(
     tracing
     sysfs
     null
+    serial
 )
 
 list(

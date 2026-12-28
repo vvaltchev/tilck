@@ -69,6 +69,8 @@
         #define COM3 2
         #define COM4 3
         #define X86_PC_TIMER_IRQ 0
+        #define X86_PC_COM2_COM4_IRQ 3
+        #define X86_PC_COM1_COM3_IRQ 4
 
         /*
          * IRQ-state stubs for tests live in the cross-arch
