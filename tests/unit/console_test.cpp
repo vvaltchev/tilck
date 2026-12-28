@@ -8,6 +8,8 @@
 #include <string>
 #include <random>
 #include <memory>
+#include <map>
+#include <algorithm>
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
@@ -2875,4 +2877,229 @@ TEST_F(console_test_units, the_color_carries_over_to_the_next_unit)
     check_color_at(0, 0, make_color(COLOR_RED, COLOR_BLACK));
     check_color_at(4, 14, make_color(COLOR_RED, COLOR_BLACK));
     ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[4][14]), 'r');
+}
+
+
+/* =============================================================== */
+/* The counts of the escape sequences: any value, in any place      */
+/* =============================================================== */
+
+/*
+ * A kmalloc() that puts a guard zone before and after each block. A write out
+ * of the bounds of a terminal's buffer changes one of them, no matter how much
+ * space the real kmalloc() would have left there. Each byte of a zone depends
+ * on its position: copying one place of a zone over another one changes it too.
+ */
+class guarded_kmalloc : public KernelSingleton {
+
+    static constexpr size_t zone = 512;
+    map<u8 *, size_t> blocks;
+
+    static u8 zone_byte(size_t i) {
+        return (u8)(1 + i % 251);
+    }
+
+    static bool is_zone_intact(const u8 *z) {
+
+        for (size_t i = 0; i < zone; i++) {
+            if (z[i] != zone_byte(i))
+                return false;
+        }
+
+        return true;
+    }
+
+public:
+
+    void *general_kmalloc(size_t *size, u32 flags) override {
+
+        u8 *const ptr = (u8 *)malloc(zone + *size + zone) + zone;
+
+        for (size_t i = 0; i < zone; i++)
+            ptr[i - zone] = ptr[*size + i] = zone_byte(i);
+
+        blocks[ptr] = *size;
+        return ptr;
+    }
+
+    void general_kfree(void *ptr, size_t *size, u32 flags) override {
+        const auto it = blocks.find((u8 *)ptr);
+        ASSERT_NE(it, blocks.end());
+        free(it->first - zone);
+        blocks.erase(it);
+    }
+
+    ~guarded_kmalloc() override {
+        for (const auto &b : blocks)
+            free(b.first - zone);
+    }
+
+    bool are_guard_zones_intact() const {
+        return all_of(blocks.begin(), blocks.end(), [](const auto &b) {
+            return is_zone_intact(b.first - zone) &&
+                   is_zone_intact(b.first + b.second);
+        });
+    }
+};
+
+/* A count comes from a program, so it can be anything */
+static const char *const all_counts[] =
+{
+    "", "0", "1", "2", "3", "4", "5", "6", "19", "20", "21", "4095",
+};
+
+class console_test_counts : public console_test {
+public:
+
+    guarded_kmalloc kmalloc_with_guards;
+    const vector<string> rows = { "r0", "r1", "r2", "r3", "r4" };
+
+    /* The number that a parameter means, when it's a count: never 0 */
+    static int count_of(const char *param) {
+        return (int)CLAMP(strtod(param, nullptr), 1.0, 9999.0);
+    }
+
+    void write_csi(const string &params, char op) {
+        console_write(("\033[" + params + op).c_str());
+    }
+
+    /* The whole screen as the scroll region, with the text in `rows` */
+    void draw_rows() {
+
+        console_write("\033[r\033[2J");
+
+        for (int i = 0; i < TEST_TERM_ROWS; i++) {
+            set_cursor_to(i, 0);
+            console_write(rows[i].c_str());
+        }
+    }
+
+    /* The text on the screen, without the spaces at the end of each row */
+    static vector<string> screen() {
+
+        vector<string> res;
+
+        for (const auto &fb_row : test_video_framebuffer) {
+
+            string s;
+
+            for (u16 entry : fb_row)
+                s += (char)vgaentry_get_char(entry);
+
+            res.push_back(s.substr(0, s.find_last_not_of(' ') + 1));
+        }
+
+        return res;
+    }
+
+    /* Both what is on the screen and what the terminal has in its buffer */
+    void check_screen(const vector<string> &expected, const string &what) {
+
+        ASSERT_EQ(screen(), expected) << what << ": on the screen";
+
+        t->tintf->pause_output(t->tstate);
+        t->tintf->restart_output(t->tstate);
+        ASSERT_EQ(screen(), expected) << what << ": in the buffer";
+
+        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact())
+            << what << ": wrote out of the bounds of a buffer";
+    }
+
+    /*
+     * What the sequences on whole rows do: DL (M) and SU (S) take `n` rows out
+     * and put as many empty ones at the end, IL (L) and SD (T) do the opposite.
+     * DL and IL begin at the cursor's row, SU and SD at the region's first one.
+     */
+    vector<string> rows_after(char op, int top, int end, int row, int n) {
+
+        const bool at_cursor = op == 'M' || op == 'L';
+        const bool up = op == 'M' || op == 'S';
+        const int begin = at_cursor ? row : top;
+        vector<string> res = rows;
+
+        if (at_cursor && (row < top || row >= end))
+            return res;
+
+        n = min(n, end - begin);
+
+        const auto first_out = res.begin() + (up ? begin : end - n);
+        res.erase(first_out, first_out + n);
+        res.insert(res.begin() + (up ? end - n : begin), n, "");
+        return res;
+    }
+
+    /* A sequence on whole rows, for a region, a row of the cursor, a count */
+    void check_rows_op(char op, int top, int end, int row, const char *count) {
+
+        const string what =
+            string("CSI ") + count + op + ", cursor at row " + to_string(row) +
+            ", region " + to_string(top) + ".." + to_string(end - 1);
+
+        draw_rows();
+        write_csi(to_string(top + 1) + ";" + to_string(end), 'r');
+        set_cursor_to(row, 0);
+        write_csi(count, op);
+
+        ASSERT_EQ(cursor_row, row) << what;
+        ASSERT_EQ(cursor_col, 0) << what;
+        check_screen(rows_after(op, top, end, row, count_of(count)), what);
+    }
+
+    /* All of the regions, rows of the cursor and counts */
+    void check_rows_op_on_screen(char op) {
+
+        for (int top = 0; top < TEST_TERM_ROWS; top++) {
+            for (int end = top + 2; end <= TEST_TERM_ROWS; end++) {
+                for (int row = 0; row < TEST_TERM_ROWS; row++) {
+                    for (const char *count : all_counts) {
+
+                        check_rows_op(op, top, end, row, count);
+
+                        if (HasFatalFailure())
+                            return;
+                    }
+                }
+            }
+        }
+    }
+
+    /* The same, on both the main screen and the alternate one */
+    void check_rows_op_everywhere(char op) {
+        ASSERT_NO_FATAL_FAILURE(check_rows_op_on_screen(op));
+        console_write("\033[?1049h");
+        ASSERT_NO_FATAL_FAILURE(check_rows_op_on_screen(op));
+        console_write("\033[?1049l");
+    }
+
+    /* A tab must be erased as a whole in the row where it is now, not before */
+    void check_tab_moves(char op, int from, int to) {
+
+        const char bs = (char)t->c_term.c_cc[VERASE];
+
+        console_write("\033[r\033[2J");
+        set_cursor_to(from, 0);
+        console_write("\t");
+        set_cursor_to(0, 0);
+        write_csi("1", op);
+
+        set_cursor_to(from, 8);
+        console_write(&bs, 1);
+        ASSERT_EQ(cursor_col, 7);
+
+        set_cursor_to(to, 8);
+        console_write(&bs, 1);
+        ASSERT_EQ(cursor_col, 0);
+    }
+};
+
+TEST_F(console_test_counts, dl_M_deletes_the_rows_from_the_cursor_on)
+{
+    check_rows_op_everywhere('M');
+    check_tab_moves('M', 3, 2);
+}
+
+TEST_F(console_test_counts, su_S_scrolls_the_region_up)
+{
+    check_rows_op_everywhere('S');
+    check_tab_moves('S', 3, 2);
 }

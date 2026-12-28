@@ -518,17 +518,10 @@ term_action_del_lines(struct vterm *const t, u32 n)
     if (!t->buffer || !n)
         return;
 
-    if (t->r >= eR)
+    if (!ts_is_cursor_in_scroll_region(t))
         return; /* we're outside the scrolling region: do nothing */
 
-    n = MIN(n, (u32)(eR - t->r));
-
-    for (u32 row = t->r; row <= t->r + n; row++)
-        buf_copy_row(t, row, row + n);
-
-    for (u32 row = eR - n; row < eR; row++)
-        ts_buf_clear_row(t, (u16)row, DEFAULT_COLOR16);
-
+    ts_buf_shift_rows_up(t, t->r, eR, n);
     term_redraw_scroll_region(t);
 }
 

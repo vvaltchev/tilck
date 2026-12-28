@@ -27,6 +27,9 @@ static u16 failsafe_buffer[FAILSAFE_COLS * FAILSAFE_ROWS];
 static void
 buf_copy_row(struct vterm *t, u32 dest, u32 src)
 {
+    ASSERT(dest < t->rows);
+    ASSERT(src < t->rows);
+
     if (UNLIKELY(dest == src))
         return;
 
@@ -42,6 +45,11 @@ buf_copy_row(struct vterm *t, u32 dest, u32 src)
 static ALWAYS_INLINE bool ts_is_at_bottom(struct vterm *t)
 {
     return t->scroll == t->max_scroll;
+}
+
+static ALWAYS_INLINE bool ts_is_cursor_in_scroll_region(struct vterm *t)
+{
+    return IN_RANGE_INC(t->r, *t->start_scroll_region, *t->end_scroll_region);
 }
 
 static ALWAYS_INLINE u8 get_curr_cell_color(struct vterm *t)
@@ -220,6 +228,23 @@ static void term_int_scroll_down(struct vterm *t, u32 lines)
     }
 }
 
+/*
+ * Moves the rows in [begin, end) up by `n`: the first `n` of them go away and
+ * the last `n` become empty. When there are no more than `n` rows, all of them
+ * become empty. The rows out of that range don't change.
+ */
+static void
+ts_buf_shift_rows_up(struct vterm *t, u16 begin, u16 end, u32 n)
+{
+    n = MIN(n, (u32)(end - begin));
+
+    for (u32 row = begin; row < end - n; row++)
+        buf_copy_row(t, row, row + n);
+
+    for (u32 row = end - n; row < end; row++)
+        ts_buf_clear_row(t, (u16)row, DEFAULT_COLOR16);
+}
+
 static void term_internal_non_buf_scroll_up(struct vterm *t, u16 n)
 {
     const u16 sR = *t->start_scroll_region;
@@ -228,14 +253,7 @@ static void term_internal_non_buf_scroll_up(struct vterm *t, u16 n)
     if (!t->buffer || !n)
         return;
 
-    n = (u16)MIN(n, eR - sR);
-
-    for (u32 row = sR; (int)row < eR - n; row++)
-        buf_copy_row(t, row, row + n);
-
-    for (u16 row = eR - n; row < eR; row++)
-        ts_buf_clear_row(t, row, DEFAULT_COLOR16);
-
+    ts_buf_shift_rows_up(t, sR, eR, n);
     term_redraw_scroll_region(t);
 }
 
