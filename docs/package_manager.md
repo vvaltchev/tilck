@@ -1212,6 +1212,8 @@ takes the place of the old one when it is accepted, and not before. They differ
 in what that is. `--rebuild` is about every install that is stale or broken, each
 at its version and against what it was built against. `-s -f` is about the
 packages named, stale or not, built as if they were asked for for the first time.
+So `--rebuild -f` would say nothing more than `--rebuild`, and is refused, as is
+`-f` in any other mode than `-s`, `-u` and the marks.
 A file that has moved from one package to another is the one thing that this does
 not go through, as the old install of the first still has it: remove both, and
 install them.

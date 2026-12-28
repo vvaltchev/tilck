@@ -908,7 +908,8 @@ module Main
       'Force. Meaning depends on the MODE. In uninstall mode, this includes',
       'the cross-compilers, when the package name is ALL. In install mode',
       '(-s), each requested package is built again where it is installed',
-      'already: the old one stays if that fails. [FLAG]'
+      'already: the old one stays if that fails. Refused in the modes',
+      'where it would mean nothing, like --rebuild. [FLAG]'
     ) { @opts[:force] = true }
 
     p.on(
@@ -1179,6 +1180,13 @@ module Main
       return 0
     end
 
+    # For every mode, those that the planner has no part in included.
+    req = request_of(options)
+    if (why = Planner.force_refusal(req))
+      error why
+      return 1
+    end
+
     if options[:just_context]
       return 0
     end
@@ -1199,8 +1207,6 @@ module Main
       # loaded after start).
       exec(RbConfig.ruby, *args)
     end
-
-    req = request_of(options)
 
     if req.mode == :clean
       pkgmgr.refresh()

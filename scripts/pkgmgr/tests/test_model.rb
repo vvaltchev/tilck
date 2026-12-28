@@ -518,6 +518,21 @@ class TestModel < Minitest::Test
     assert_equal pinned, go(r, pinned, "--upgrade", inv).world
   end
 
+  # -f is for -s, -u and the marks. --rebuild took it and ignored it.
+  def test_f_is_refused_where_it_means_nothing
+    r = reg(Model::Shape.make("t", :target, arch_list: %w[i386]))
+    w = Model.world(k("t", "1.0.0", tgt(I386), record: :changed))
+    for mode in ["--rebuild", "--upgrade", "--check-for-updates", "",
+                 "--autoremove", "--clean", "-C t", "-l"] do
+      o = go(r, w, "#{mode} -f", inv)
+      assert_equal [1, w], [o.rc, o.world], mode
+      assert_match(/-f means nothing/, o.out)
+    end
+    for mode in ["-s t", "-u t", "--mark-auto t"] do
+      assert_equal 0, go(r, w, "#{mode} -f", inv).rc, mode
+    end
+  end
+
   # The check asked for the upgrade as long as the old install was there:
   # after one that went well too, when --upgrade had nothing left to do, and
   # CMake refused to configure until the old one was removed by hand. It is

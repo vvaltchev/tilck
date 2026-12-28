@@ -956,7 +956,8 @@ module Planner
   # its records already. The observations (-l and its kin) change
   # nothing and return the world as it was: what they print is main's.
   def step(registry, world, req, scope)
-    if (why = board_refusal(req, scope) || host_packages_refusal(req))
+    if (why = board_refusal(req, scope) || host_packages_refusal(req) ||
+              force_refusal(req))
       return Outcome.refused(world, why)
     end
     case req.mode
@@ -1079,6 +1080,23 @@ module Planner
     return nil if a.all_boards.include?(req.board)
     return "Unknown board #{req.board} for #{a.name}"
   end
+
+  # The modes in which -f says something: build again what is there, take
+  # the compilers too. In any other it would be ignored, and --rebuild -f
+  # reads as if everything were to be built again.
+  FORCED = %i[install uninstall mark_manual mark_auto].freeze
+
+  def force_refusal(req)
+    return nil if !req.force || FORCED.include?(req.mode)
+    if req.mode == :rebuild
+      return "-f means nothing with --rebuild, which builds again what is " \
+             "stale or not whole. To build a package again whatever its " \
+             "state: -s <pkg> -f"
+    end
+    return "-f means nothing in this mode: it is for -s, -u, " \
+           "--mark-manual and --mark-auto"
+  end
+
   # --with-host-packages widens ALL and nothing else: given with a
   # name, it would either be ignored or mean something unsaid.
   def host_packages_refusal(req)
@@ -1327,8 +1345,8 @@ module Planner
     return Outcome.ok(world, acts: [Act.make(plan)])
   end
 
-  # --clean keeps the cross compilers whatever -f says: `-u ALL -f
-  # -a ALL -c ALL` is the line that takes them.
+  # --clean keeps the cross compilers: `-u ALL -f -a ALL -c ALL` is the
+  # line that takes them.
   def step_clean(registry, world, req, scope)
     plan = plan_clean(registry, world, scope)
     world = plan.apply(registry, world) if !req.dry

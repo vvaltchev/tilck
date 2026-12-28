@@ -438,6 +438,15 @@ module Exhaustive
     lines += lines.map { |l| "#{l} -d".strip }
     lines += QUERIES
 
+    # -f where it means nothing is refused at the door, whatever the world
+    # is: once, in one of the smallest shapes.
+    if pkgs.length == 1 && pkgs.first.noarch?
+      lines += %w[--upgrade --rebuild --check-for-updates --autoremove -l
+                  --list-installable --list-inputs --print-layout]
+                 .flat_map { |mode| ["#{mode} -f", "#{mode} -f -d"] }
+      lines << "-f" << "-f -d" << "-C #{pkgs.first.name} -f"
+    end
+
     # The same three about one host stack, which is not the one in effect.
     if pkgs.any? { |p| p.is_a?(FakeHostGcc) || p.host_tier == :stack }
       lines += %w[--upgrade --rebuild --check-for-updates]

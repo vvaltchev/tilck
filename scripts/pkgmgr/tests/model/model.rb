@@ -1263,7 +1263,8 @@ module Model
   SCOPED_BY_ARCH = %i[install default installable].freeze
 
   def step(registry, world, req, inv)
-    if (why = board_refusal(req, inv) || host_packages_refusal(req))
+    if (why = board_refusal(req, inv) || host_packages_refusal(req) ||
+              force_refusal(req))
       return Outcome.new(1, world, why)
     end
     sc = scope(inv, req, arch_is_scope: SCOPED_BY_ARCH.include?(req.mode))
@@ -1292,9 +1293,16 @@ module Model
     end
   end
 
-  # SPEC: -b names one arch's board. With -a ALL it is refused, and
-  # so is a board the arch in effect does not have -- for every mode,
-  # at the door, before anything is read.
+  # SPEC: -f has a meaning for -s, for -u and for the marks. Anywhere else
+  # it is refused, with -d too: the implementation took it and ignored it,
+  # and --rebuild -f reads like "build everything again".
+  def force_refusal(req)
+    return nil if !req.force
+    return nil if %i[install uninstall mark_manual mark_auto]
+                    .include?(req.mode)
+    return "-f means nothing in this mode"
+  end
+
   # SPEC: --with-host-packages widens ALL and nothing else.
   def host_packages_refusal(req)
     return nil if !req.host_packages
@@ -1302,6 +1310,9 @@ module Model
     return "--with-host-packages applies to ALL"
   end
 
+  # SPEC: -b names one arch's board. With -a ALL it is refused, and
+  # so is a board the arch in effect does not have -- for every mode,
+  # at the door, before anything is read.
   def board_refusal(req, inv)
     return nil if !req.board.is_a?(String)
     return "one arch's board" if req.arch == :all

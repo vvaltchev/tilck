@@ -685,6 +685,39 @@ class TestCliMatrix < Minitest::Test
     end
   end
 
+  # --- -f where it means nothing --------------------------------------
+
+  # It was taken and ignored: --rebuild -f reads as if everything were to
+  # be built again, and said that all is up to date. A mode that has no
+  # use for it refuses it, with -d too, and says what has one.
+  def test_f_is_refused_where_it_means_nothing
+    with_fake_tc do
+      with_stubbed_externals do
+        foo = FakePackage.new("foo")
+        foo.define_singleton_method(:configurable?) { true }
+        pkgmgr.register(foo)
+        fake_install(foo, record: :changed)
+        modes = %w[--rebuild --upgrade --check-for-updates --autoremove
+                   --clean --list-installable --list-inputs --print-layout
+                   -l -L -j].map { |m| [m] }
+        modes += [[], %w[-C foo], %w[--deps foo]]
+        for mode, dry in modes.product([[], %w[-d]]) do
+          line = [*mode, "-f", *dry, "-q"]
+          before = Bridge.tree
+          rc, out = run_cli(*line)
+          assert_equal 1, rc, line.to_s
+          assert_match(/^ERROR: -f means nothing/, out, line.to_s)
+          assert_equal before, Bridge.tree, line.to_s
+        end
+        assert_match(/builds again what is stale.*-s <pkg> -f/,
+                     run_cli("--rebuild", "-f").last)
+        for line in [%w[--mark-auto foo], %w[-s foo], %w[-u foo]] do
+          assert_equal 0, run_cli(*line, "-f", "-q").first, line.to_s
+        end
+      end
+    end
+  end
+
   # --- dry run touches nothing ----------------------------------------
 
   DESTRUCTIVE = {
