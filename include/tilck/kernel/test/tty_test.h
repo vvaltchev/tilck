@@ -11,6 +11,12 @@ struct io_cursor;
 STATIC struct tty *
 allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf);
 
+STATIC int
+internal_init_tty(u16 major, u16 minor, u16 serial_port_fwd);
+
+STATIC void
+tty_full_destroy(struct tty *t);
+
 ssize_t
 tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 
@@ -22,6 +28,12 @@ bool tty_read_ready_int(struct tty *t);
 STATIC void
 tty_on_termios_change(struct tty *t);
 
+#ifdef UNIT_TEST_ENVIRONMENT
+    /* A static of tty.c, set by init_tty(), that the unit tests don't call */
+    extern struct term_params first_term_i;
+#endif
+
+extern struct tty *ttys[128];
 extern term *__curr_term;
 extern const struct term_interface *__curr_term_intf;
 extern const struct term_interface *video_term_intf;

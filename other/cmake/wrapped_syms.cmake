@@ -18,6 +18,7 @@ set(
     general_kmalloc
     general_kfree
     kmalloc_get_first_heap
+    create_dev_file
     get_sys_time
     vfs_dup
     vfs_close

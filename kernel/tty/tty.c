@@ -32,7 +32,7 @@ STATIC_ASSERT(TTY_COUNT <= MAX_TTYS);
 
 struct tty *ttys[128];
 struct tty *__curr_tty;
-static struct term_params first_term_i;
+STATIC struct term_params first_term_i;
 
 static struct keypress_handler_elem tty_keypress_handler_elem =
 {
@@ -157,7 +157,7 @@ tty_allocate_and_init_new_video_term(int rows_buf)
     term *new_term = intf->alloc();
 
     if (!new_term)
-        panic("TTY: no enough memory a new term instance");
+        return NULL;
 
     if (intf->video_term_init(new_term,
                               first_term_i.vi,
@@ -179,7 +179,7 @@ tty_allocate_and_init_new_serial_term(u16 serial_port_fwd)
     term *new_term = serial_term_intf->alloc();
 
     if (!new_term)
-        panic("TTY: no enough memory a new term instance");
+        return NULL;
 
     if (intf->serial_term_init(new_term, serial_port_fwd) < 0)
     {
@@ -190,13 +190,28 @@ tty_allocate_and_init_new_serial_term(u16 serial_port_fwd)
     return new_term;
 }
 
+/*
+ * The first terminal is there since the boot, before any tty, and shows the
+ * messages of the kernel: it stays there. Just, it has to forget the filter,
+ * which is a part of the tty.
+ */
 static void
+tty_release_term(struct tty *t)
+{
+    if (t->tstate == t->tintf->get_first_term()) {
+        t->tintf->set_filter(t->tstate, NULL, NULL);
+        return;
+    }
+
+    t->tintf->dispose(t->tstate);
+    t->tintf->free(t->tstate);
+}
+
+STATIC void
 tty_full_destroy(struct tty *t)
 {
-    if (t->tstate) {
-        t->tintf->dispose(t->tstate);
-        t->tintf->free(t->tstate);
-    }
+    if (t->tstate)
+        tty_release_term(t);
 
     if (MOD_console_actual) {
         free_console_data(t->console_data);
@@ -247,7 +262,7 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf)
     }
 
     if (!new_term) {
-        kfree_obj(t, struct tty);
+        tty_full_destroy(t);
         return NULL;
     }
 
@@ -270,7 +285,7 @@ struct tty *create_tty_nodev(void)
     return t;
 }
 
-static int internal_init_tty(u16 major, u16 minor, u16 serial_port_fwd)
+STATIC int internal_init_tty(u16 major, u16 minor, u16 serial_port_fwd)
 {
     ASSERT(minor < ARRAY_SIZE(ttys));
     ASSERT(!ttys[minor]);
@@ -317,6 +332,10 @@ static void init_serial_ttys(void)
 
     for (u16 i = 0; i < 4; i++) {
         if (internal_init_tty(TTY_MAJOR, i + TTYS0_MINOR, com_ports[i]) < 0) {
+
+            if (kopt_sercon && !i)
+                panic("No enough memory for any TTY device");
+
             printk("WARNING: no enough memory for creating /dev/ttyS%d\n", i);
             break;
         }

@@ -9,6 +9,7 @@
 #include <random>
 #include <memory>
 #include <map>
+#include <set>
 #include <algorithm>
 #include <functional>
 
@@ -5560,4 +5561,130 @@ TEST_F(console_test_units, the_color_is_read_when_the_write_begins_to_draw)
 
     ASSERT_EQ(test_video_framebuffer[0][0], make_vgaentry('A', red));
     ASSERT_EQ(test_video_framebuffer[0][1], make_vgaentry('b', red));
+}
+
+/* =============================================================== */
+/* The creation of a tty without enough memory                     */
+/* =============================================================== */
+
+/* The allocation number `fail_at` fails. Knows which blocks are in use */
+class failing_alloc : public KernelSingleton {
+public:
+
+    int fail_at;
+    int count = 0;
+    set<void *> blocks;
+
+    explicit failing_alloc(int n) : fail_at(n) { }
+
+    void *general_kmalloc(size_t *size, u32 flags) override {
+
+        if (count++ == fail_at)
+            return nullptr;
+
+        void *const ptr = malloc(*size);
+        blocks.insert(ptr);
+        return ptr;
+    }
+
+    void general_kfree(void *ptr, size_t *size, u32 flags) override {
+
+        if (!ptr)
+            return;
+
+        EXPECT_EQ(blocks.erase(ptr), 1u);
+        free(ptr);
+    }
+
+    /* The file in /dev is an allocation as well, and here there is no devfs */
+    int create_dev_file(const char *, u16, u16, void **) override {
+        return count++ == fail_at ? -ENOMEM : 0;
+    }
+};
+
+class console_test_no_memory : public console_test {
+public:
+
+    static constexpr int tty_major = 4;
+
+    void SetUp() override {
+        console_test::SetUp();
+        process_term_read_info(&first_term_i);
+    }
+
+    /* Returns how many allocations there are */
+    static int fail_each_allocation(u16 minor, u16 port) {
+
+        for (int n = 0; n < 100; n++) {
+
+            failing_alloc mem(n);
+            const int rc = internal_init_tty(tty_major, minor, port);
+
+            if (!rc) {
+                tty_full_destroy(ttys[minor]);
+                ttys[minor] = nullptr;
+                EXPECT_TRUE(mem.blocks.empty()) << "after a regular destroy";
+                return n;
+            }
+
+            EXPECT_EQ(rc, -ENOMEM) << "allocation: " << n;
+            EXPECT_EQ(ttys[minor], nullptr) << "allocation: " << n;
+            EXPECT_TRUE(mem.blocks.empty()) << "allocation: " << n;
+        }
+
+        return -1;
+    }
+};
+
+TEST_F(console_test_no_memory, for_a_tty_with_its_own_terminal)
+{
+    /* The tty, its input, the console's data, the terminal (3), the file */
+    EXPECT_EQ(fail_each_allocation(2, 0), 7);
+
+    /* The tty, its input, the terminal, the file */
+    EXPECT_EQ(fail_each_allocation(65, COM2), 4);
+}
+
+/* That terminal is there since the boot, with the messages of the kernel */
+TEST_F(console_test_no_memory, for_the_tty_of_the_first_terminal)
+{
+    struct io_cursor c;
+    const u8 color = DEFAULT_COLOR16;
+
+    console_write("before");
+    EXPECT_EQ(fail_each_allocation(1, 0), 4);
+
+    /* It has no tty now, so it's just plain text */
+    io_cursor_kernel(&c, (void *)"\033[31m", 5);
+    __curr_term_intf->write(__curr_term, &c, &color);
+
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][5]), 'e');
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][6]), '\033');
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][10]), 'm');
+    ASSERT_EQ(cursor_col, 11);
+}
+
+TEST_F(console_test_no_memory, for_the_alternate_screen)
+{
+    console_write("main");
+
+    for (int n = 0; n < 2; n++) {
+
+        failing_alloc mem(n);
+
+        console_write("\033[?1049h");
+        EXPECT_TRUE(mem.blocks.empty()) << "allocation: " << n;
+        console_write("+");
+        console_write("\033[?1049l");
+    }
+
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |main++$             |
+      |                    |
+      |                    |
+      |                    |
+      |                    |
+      +--------------------+
+   )");
 }

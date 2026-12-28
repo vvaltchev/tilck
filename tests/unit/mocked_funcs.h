@@ -26,6 +26,7 @@ DEF_1(real, vfs_close, void, fs_handle)
 DEF_1(real, handle_sys_trace_arg, int , const char *);
 DEF_1(real, tracing_get_syscall_name, const char *, u32);
 DEF_4(real, copy_str_from_user, int, void *, const void *, size_t, size_t *);
+DEF_4(real, create_dev_file, int, const char *, u16, u16, void **);
 DEF_3(real, copy_from_user, int, void *, const void *, size_t);
 DEF_3(real, user_prepare_range, int, void *, size_t, bool);
 DEF_1(real, find_addr_of_symbol, ulong, const char *);
