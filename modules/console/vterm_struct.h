@@ -30,6 +30,8 @@ struct vterm {
     u32 scroll;                /* != max_scroll only while scrolling */
     u32 max_scroll;            /* buffer rows used - rows. Its value is 0 until
                                   the screen scrolls for the first time */
+    u32 history_start;         /* the lowest value for scroll: the rows before
+                                  that one have been erased (CSI 3 J) */
     u32 total_buffer_rows;     /* >= term rows */
     u32 extra_buffer_rows;     /* => total_buffer_rows - rows. Always >= 0 */
 

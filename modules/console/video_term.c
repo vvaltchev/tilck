@@ -142,11 +142,15 @@ static u32 ts_get_min_scroll(struct vterm *t)
      *    In other words, if for example total_buffer_rows is 26, and max_scroll
      *    is 1000, scroll cannot be less than 1000 + 25 - 26 = 999, which means
      *    exactly 1 scroll row (extra_buffer_rows == 1).
+     * 3. scroll cannot be < history_start
      */
 
-    return t->max_scroll > t->extra_buffer_rows
-             ? t->max_scroll - t->extra_buffer_rows
-             : 0;
+    const u32 oldest_row =
+        t->max_scroll > t->extra_buffer_rows
+            ? t->max_scroll - t->extra_buffer_rows
+            : 0;
+
+    return MAX(oldest_row, t->history_start);
 }
 
 static void ts_set_scroll(struct vterm *t, u32 requested_scroll)

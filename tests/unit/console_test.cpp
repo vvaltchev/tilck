@@ -3639,3 +3639,53 @@ TEST_F(console_test_full_row, a_reverse_line_feed_keeps_the_last_column)
         ASSERT_EQ(screen()[next_row + 1], full_row);
     }
 }
+
+TEST_F(console_test, csi_ed_3_J_erases_the_history_too)
+{
+    write_numbered_rows(12);
+    console_write("\033[3;6H\033[3JX");
+
+    /* The cursor stays where it is, and the next character goes there */
+    const char *const after = R"(
+      +--------------------+
+      |                    |
+      |                    |
+      |     X$             |
+      |                    |
+      |                    |
+      +--------------------+
+   )";
+    check_screen_vs_expected(after);
+
+    /* There is nothing to scroll back to */
+    t->tintf->scroll_up(t->tstate, 100);
+    ASSERT_TRUE(cursor_enabled);
+    check_screen_vs_expected(after);
+
+    /* What goes out of the screen from now on is history, as usual */
+    console_write("\033[5;1Hlast\r\nnew\r\n");
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |     X              |
+      |                    |
+      |last                |
+      |new                 |
+      |$                   |
+      +--------------------+
+   )");
+
+    t->tintf->scroll_up(t->tstate, 100);
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |                    |
+      |                    |
+      |     X              |
+      |                    |
+      |last                |
+      +--------------------+
+   )");
+
+    t->tintf->scroll_down(t->tstate, 100);
+    ASSERT_EQ(cursor_row, 4);
+    ASSERT_EQ(cursor_col, 0);
+}

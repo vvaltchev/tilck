@@ -220,7 +220,7 @@ static void term_action_reset(struct vterm *const t)
 {
     t->vi->enable_cursor();
     term_int_move_cur(t, 0, 0);
-    t->scroll = t->max_scroll = 0;
+    t->scroll = t->max_scroll = t->history_start = 0;
 
     for (u16 i = 0; i < t->rows; i++)
         ts_clear_row(t, i, DEFAULT_COLOR16);
@@ -273,14 +273,12 @@ term_action_erase_in_display(struct vterm *const t, int mode)
             break;
 
         case 3:
-            /* Clear the whole screen and erase the scroll buffer */
+            /* Clear the whole screen and erase the history */
             {
-                u16 row = t->r;
-                u16 col = t->c;
-                term_action_reset(t);
+                for (u16 i = 0; i < t->rows; i++)
+                    ts_clear_row(t, i, DEFAULT_COLOR16);
 
-                if (t->cursor_enabled)
-                    t->vi->move_cursor(row, col, DEFAULT_COLOR16);
+                t->history_start = t->max_scroll;
             }
             break;
 
