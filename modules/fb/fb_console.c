@@ -8,6 +8,7 @@
 #include <tilck/common/printk.h>
 
 #include <tilck/kernel/term.h>
+#include <tilck/kernel/term_aux.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/sched.h>
@@ -243,10 +244,21 @@ static void fb_blink_thread(void *unused)
 {
     while (true) {
 
-        if (cursor_enabled) {
-            cursor_visible = !cursor_visible;
-            fb_move_cursor(cursor_row, cursor_col, -1);
+        /*
+         * The cursor belongs to the terminal on the screen, so it blinks inside
+         * a draw unit, as everything else that a terminal draws. Without that,
+         * a write or a switch to another terminal could run in the middle of
+         * fb_move_cursor() and move the cursor: then we'd draw it again where
+         * it was before, and nobody would ever clear the one drawn meanwhile.
+         */
+        term_unit_begin();
+        {
+            if (cursor_enabled) {
+                cursor_visible = !cursor_visible;
+                fb_move_cursor(cursor_row, cursor_col, -1);
+            }
         }
+        term_unit_end();
 
         kernel_sleep(blink_half_period);
     }
