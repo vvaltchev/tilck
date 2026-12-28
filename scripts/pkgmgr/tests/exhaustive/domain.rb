@@ -42,16 +42,17 @@ module Exhaustive
   OTHER_CROSS = Ver("12.4.0")
 
   # A fake with a version list: the first is the default. And, for the
-  # shape that is about it, one that can have been installed by another
-  # cross compiler too.
+  # shapes that are about it, one that can have been installed by another
+  # cross compiler too, or at a version that it offers no longer (gone).
   class Pkg < TestHelper::FakePackage
 
-    attr_reader :cross
+    attr_reader :cross, :gone
 
-    def initialize(name, versions: ["1.0.0"], cross: [CROSS], **kw)
+    def initialize(name, versions: ["1.0.0"], cross: [CROSS], gone: [], **kw)
       super(name, **kw)
       @versions = versions.map { |v| Ver(v) }
       @cross = cross
+      @gone = gone.map { |v| Ver(v) }
     end
 
     def default_ver = @versions.first
@@ -143,12 +144,14 @@ module Exhaustive
                             host("host_q", :portable, world_root: true,
                                  dep_list: [Dep("host_only", true)])] },
     # A cross compiler offering two GCCs, as the real ones do: an
-    # install of the one that is not the default is not behind.
+    # install of the one that is not the default is not behind. One of a
+    # GCC that it offered once is, until the default is there.
     "cross_cc_two" => -> { [Pkg.new("gcc-i386-musl", on_host: true,
                                     is_compiler: true, host_tier: :portable,
                                     arch_list: ALL_HOST_ARCHS.values,
                                     target_arch: I386,
-                                    versions: ["1.0.0", "2.0.0"])] },
+                                    versions: ["1.0.0", "2.0.0"],
+                                    gone: ["0.9.0"])] },
     "chain"        => -> { [Pkg.new("a", dep_list: [Dep("b", false)]),
                             Pkg.new("b", dep_list: [Dep("c", false)]),
                             Pkg.new("c")] },
@@ -220,9 +223,13 @@ module Exhaustive
     out = []
     for p in pkgs do
       b = p.at(Exhaustive.harness.scope)
-      for v in b.installable_versions.empty? ? [b.default_ver]
-                                              : b.installable_versions do
-        origins = v == b.default_ver ? [:default] : [:default, :pinned]
+      gone = p.is_a?(Pkg) ? p.gone : []
+      offered = b.installable_versions
+      for v in (offered.empty? ? [b.default_ver] : offered) + gone do
+        # The default version asked for by name is another origin only where
+        # it matters why it is there: beside one that is behind for good.
+        by_name = v != b.default_ver || !gone.empty?
+        origins = by_name ? [:default, :pinned] : [:default]
         coords = narrow ? coords_for(p).first(1) : coords_for(p)
         records = stale ? [:ok, :changed] : [:ok]
         marks = [:manual, :auto]

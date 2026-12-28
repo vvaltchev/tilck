@@ -903,29 +903,38 @@ module Model
     return uninstall(registry, world, all, scope)
   end
 
-  # Which installed packages want a newer default: one installed AS the
-  # default, at the coordinates the default would take, whose version
-  # is no longer the default. One that is not whole is --rebuild's first.
-  # A pinned install is left alone -- and so
-  # is the stack compiler, every install of which is the stack it
-  # names: a bumped HOST_VER_GCC is a new stack, not an old one moving.
-  # A stack compiler never: each install is the stack it names. A
-  # cross compiler at a version it still offers never: its default is
-  # the invocation's GCC_TC_VER, and every offered version is in use
-  # at once; one at a version it no longer offers is behind.
+  # An install that is BEHIND: made as the default version of its package,
+  # which is another one now. A pinned one is where somebody wants it,
+  # however old. A stack compiler never is: every install of it is the
+  # stack that it names, and a bumped HOST_VER_GCC is a new stack, not an
+  # old one moving. A cross compiler is not at a version that it still
+  # offers: its default is the invocation's GCC_TC_VER, and every offered
+  # version is in use at once.
+  def behind?(registry, key)
+    s = registry[key.name]
+    return false if key.origin != :default || s.kind == :stack_cc
+    return key.ver != s.default_ver if s.kind != :cross_cc
+    return !s.versions.empty? && !s.versions.include?(key.ver)
+  end
+
+  # SPEC: an upgrade is needed by a PACKAGE, at the coordinates its default
+  # would take: one of its installs there is behind, and the default version
+  # is not there. Once it is, whole, and whoever asked for it, nothing is
+  # needed any more. The one that is behind stays, as usable as it was, for
+  # as long as nobody removes it. The implementation asked for an upgrade as
+  # long as it was there, and had nothing to do when it got one.
+  #
+  # One that is not whole is --rebuild's first, and is not the default
+  # version being there.
   def upgradable(registry, world, scope)
     return registry.shapes.select { |s|
       next false if !supported?(s, scope, registry)
-      next false if s.kind == :stack_cc
       c = coords_of(s, scope)
-      mine = world.select { |k|
-        k.name == s.name && k.coords == c && k.origin == :default && k.whole?
+      here = world.select { |k|
+        k.name == s.name && k.coords == c && k.whole?
       }
-      if s.kind == :cross_cc
-        next false if s.versions.empty?
-        next mine.any? { |k| !s.versions.include?(k.ver) }
-      end
-      mine.any? { |k| k.ver != s.default_ver }
+      here.none? { |k| k.ver == default_of(registry, s.name, scope) } &&
+        here.any? { |k| behind?(registry, k) }
     }.map(&:name)
   end
 
@@ -1001,13 +1010,17 @@ module Model
   end
 
   # Those that are not whole, and those that were built from something
-  # else. A package whose version was bumped is --upgrade's, but for an
-  # install of it that is not whole: no upgrade mends that.
+  # else.
+  #
+  # SPEC: but not one that is behind, before the upgrade or after it. The
+  # repository has let go of its version, its pin first of all: it would
+  # read as built from something else for ever, and no rebuild could change
+  # that. One that is not whole is said all the same, as no upgrade mends
+  # it.
   def stale(registry, world, scope, stack)
-    bumped = upgradable(registry, world, scope)
     return world.select { |k|
       of_target?(registry, k, scope) && of_stack?(registry, k, stack) &&
-        (!k.whole? || k.record != :ok && !bumped.include?(k.name))
+        (!k.whole? || k.record != :ok && !behind?(registry, k))
     }
   end
 

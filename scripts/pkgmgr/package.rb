@@ -2181,16 +2181,29 @@ class Package
     return info.path
   end
 
-  # Was this package installed as its default version, and has that
-  # default since been bumped in the version file? Only then does it
-  # need upgrading.
+  # Does this package need an upgrade at these coordinates? One of its
+  # installs there is behind, and the default version is not there. It is
+  # a question about the package: once the default version is there, there
+  # is nothing to do, and the old one can stay for as long as anybody
+  # wants it. Asked of each install alone, it was yes for as long as the
+  # old one stayed: --upgrade had nothing to build, and CMake refused.
+  def needs_upgrade?
+    want = coords()
+    here = get_install_list.select { |x| x.coords == want && !x.broken }
+    return here.none? { |x| x.ver == default_ver } &&
+           here.any? { |x| behind?(x) }
+  end
+
+  # Was `inst` made as the default version of this package, and is that
+  # another one now?
   #
   # A version the user asked for by name is deliberate and is left
   # alone, however old it is — which is why the two cases have to be
   # distinguishable on disk at all (see InstallRecord).
-  def needs_upgrade?
+  def behind?(inst)
+    return false if !inst.default_install
 
-    # The stack compiler never does. Each of its installs IS the stack
+    # The stack compiler never is. Each of its installs IS the stack
     # it names, and its default version is whichever stack the call is
     # scoped to -- so a gcc 12.5.0 installed as the default of the
     # 12.5.0 stack, seen from the 14.4.0 one, read as a default whose
@@ -2198,24 +2211,17 @@ class Package
     # "fixed" it. HOST_VER_GCC moving means a new stack beside this
     # one, never this one moving.
     return false if pkgmgr.stack_compiler&.name == name
+    return inst.ver != default_ver if !is_compiler
 
-    want = coords()
-    list = get_install_list.select { |x| x.coords == want && !x.broken }
-
-    # Nor does a cross compiler at a version this host still offers.
+    # Nor is a cross compiler at a version this host still offers.
     # Its default is whichever GCC_TC_VER the call is scoped to, and
     # every version it offers is in use at once -- the CI matrix builds
     # with both -- so a 12.4.0 installed as the default of a 12.4.0
     # invocation, seen from a 13.3.0 one, is not behind anything. One
     # at a version no longer offered is: it cannot be installed again,
     # and what it builds is not supported.
-    if is_compiler
-      offered = installable_versions
-      return false if offered.empty?
-      return list.any? { |x| x.default_install && !offered.include?(x.ver) }
-    end
-
-    list.any? { |x| x.default_install && x.ver != default_ver }
+    offered = installable_versions
+    return !offered.empty? && !offered.include?(inst.ver)
   end
 
   # Does this package have anything to build at all?

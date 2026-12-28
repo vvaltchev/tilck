@@ -600,6 +600,54 @@ class TestMainIntegration < Minitest::Test
     end
   end
 
+  # A version moves, and one --upgrade is the end of it: the check, which is
+  # what CMake asks, is content, and so is another --upgrade. The old install
+  # stays as it was, to the last byte of its record. An upgrade that does not
+  # go well has not ended anything.
+  def test_the_check_is_content_after_an_upgrade_that_went_well
+    { "foo" => {},
+      "host_foo" => { on_host: true, host_tier: :stack,
+                      arch_list: ALL_HOST_ARCHS.values } }.each do |name, kind|
+      reset_pkgmgr!
+      with_fake_tc do
+        with_stubbed_externals do
+          now = "0.9.0"
+          pkg = FakePackage.new(name, **kind)
+          pkg.define_singleton_method(:default_ver) { Ver(now) }
+          works = true
+          pkg.define_singleton_method(:install_impl_internal) { |dir|
+            works && super(dir)
+          }
+          pkgmgr.register(pkg)
+          assert_equal 0, run_cli("-s", name, "-q").first
+          old = bound(pkg).find_install(Ver("0.9.0")).path
+          was = Dir.children(old).sort.to_h { |f| [f, File.binread(old / f)] }
+
+          now = "1.0.0"
+          needed = [2, "NEEDS_UPGRADE #{name}\n"]
+          assert_equal needed, run_cli("--check-for-updates", "-q")
+          works = false
+          rc, = run_cli("--upgrade", "-q", laws: false,
+                        because: "the model has no build that fails")
+          assert_equal 1, rc
+          assert_equal needed, run_cli("--check-for-updates", "-q")
+
+          works = true
+          assert_equal 0, run_cli("--upgrade", "-q").first
+          assert_equal [0, ""], run_cli("--check-for-updates", "-q")
+          FakePackage.clear_log!
+          rc, out = run_cli("--upgrade", "-q")
+          assert_equal 0, rc
+          assert_match(/up to date/, out)
+          assert_empty FakePackage.install_log
+          assert_equal was, Dir.children(old).sort
+                               .to_h { |f| [f, File.binread(old / f)] }
+          assert bound(pkg).installed?(Ver("0.9.0"))
+        end
+      end
+    end
+  end
+
   def test_upgrade_nothing_to_do
     with_fake_tc do
       with_stubbed_externals do

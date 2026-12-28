@@ -734,7 +734,8 @@ module Main
     p.on(
       '--upgrade',
       'Upgrade installed packages whose version was bumped in',
-      'pkg_versions. Does not install new packages. [MODE]'
+      'pkg_versions. Does not install new packages, and does not',
+      'remove the old versions. [MODE]'
     ) { @opts[:upgrade] = true }
 
     p.on(

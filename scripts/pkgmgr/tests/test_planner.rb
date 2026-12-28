@@ -620,8 +620,67 @@ class TestPlanner < Minitest::Test
     end
   end
 
+  # A package as most are: it offers no choice of versions, and has moved on
+  # to 2.0.0.
+  def moved_on(name, **kw)
+    p = FakePackage.new(name, **kw)
+    p.define_singleton_method(:default_ver) { Ver("2.0.0") }
+    pkgmgr.register(p)
+    return p
+  end
+
+  # ...until the default version is there, whole, whoever asked for it, and
+  # at the same place: the one of another arch is that arch's.
+  def test_nothing_is_upgradable_once_the_default_version_is_there
+    v1, v2 = Ver("1.0.0"), Ver("2.0.0")
+    rv = scope.with(arch: RV)
+    for how in [{}, { origin: :pinned }, { mark: :auto }] do
+      reset_pkgmgr!
+      with_fake_tc do
+        t = moved_on("t")
+        fake_install(t, v1, record: :changed)
+        fake_install(t, v2, at: t.at(rv).coords)
+        assert_equal [t.name],
+                     Planner.upgradable(pkgmgr, judged, scope).map(&:name)
+        fake_install(t, v2, record: :broken)
+        assert_equal [2, ["NEEDS_UPGRADE t", "NEEDS_REBUILD t"]],
+                     Planner.check_updates(pkgmgr, judged, [scope])
+        fake_install(t, v2, **how)
+        assert_empty Planner.upgradable(pkgmgr, judged, scope)
+        assert Planner.plan_upgrade(pkgmgr, judged, scope).empty?
+        assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope, rv])
+
+        # The old one is behind still, and that is all right.
+        old, new = [v1, v2].map { |v| bound(t).find_install(v) }
+        assert bound(t).behind?(old)
+        refute bound(t).behind?(new)
+      end
+    end
+  end
+
+  # An install that is behind is not judged: its version's pin has to go when
+  # the default moves, so it reads as changed for good and cannot be built.
+  # So it is wherever the install is, and a stale new one is built again,
+  # which it was not as long as the old one was there.
+  def test_an_install_that_is_behind_is_not_stale
+    with_fake_tc do
+      s = moved_on("host_s", on_host: true, host_tier: :stack,
+                   arch_list: ALL_HOST_ARCHS.values)
+      other = s.at(scope.with(stack: Ver("8.8.8"))).coords
+      v1, v2 = Ver("1.0.0"), Ver("2.0.0")
+      stale = -> { Planner.stale_installs(pkgmgr, judged, scope).map(&:last) }
+      fake_install(s, v1, record: :changed)
+      fake_install(s, v1, at: other, record: :changed)
+      assert_empty stale.call
+      new = fake_install(s, v2, record: :changed)
+      assert_equal [new], stale.call.map(&:path)
+      p = Planner.plan_rebuild(pkgmgr, judged, [scope])
+      assert_equal [new], p.replaces.map { |r| r.install.path }
+    end
+  end
+
   # A judged world carries each install's record; stale is what does
-  # not read :ok, dependencies first, and a bumped version is not stale.
+  # not read :ok, dependencies first.
   def test_stale_installs_read_the_judged_world_dependencies_first
     with_fake_tc do
       a, b, c = chain
@@ -674,12 +733,16 @@ class TestPlanner < Minitest::Test
 
       # One asked for by name at a version no longer offered is the
       # user's, and left alone; the same version installed as a
-      # default is behind.
+      # default is behind, until the default one is there.
+      gone = fake_install(cc, Ver("1.0.0"))
+      FileUtils.rm_rf(gone)
       fake_install(cc, Ver("0.9.0"), origin: :pinned)
       assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope])
-      fake_install(cc, Ver("0.8.0"))
+      fake_install(cc, Ver("0.8.0"), record: :changed)
       assert_equal [2, ["NEEDS_UPGRADE gcc-i386-musl"]],
                    Planner.check_updates(pkgmgr, judged, [scope])
+      fake_install(cc, Ver("1.0.0"))
+      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope])
     end
   end
 

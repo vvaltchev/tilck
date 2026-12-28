@@ -577,7 +577,8 @@ class TestStackCompilerNeverUpgrades < Minitest::Test
         assert inst.default_install, "the premise: recorded as a default"
 
         with_host_stack(Ver("14.4.0")) do
-          refute gcc.needs_upgrade?, "a stack compiler read as upgradable"
+          refute bound(gcc).needs_upgrade?,
+                 "a stack compiler read as upgradable"
           rc, out = run_cli("--check-for-updates")
           assert_equal 0, rc, out
         end

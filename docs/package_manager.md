@@ -806,6 +806,17 @@ with the stacks, built or not, and how many packages each holds.
 `build_toolchain --upgrade` (or just `build_toolchain` with no arguments)
 installs the new version alongside the old one. The old version is NOT deleted.
 
+It is the package that needs the upgrade, and not each of its installs:
+`--check-for-updates` says `NEEDS_UPGRADE` for as long as the new default
+version is not there, whole, and not after that, whoever installed it. An
+upgrade that fails or is stopped has changed nothing, and the check says the
+same as before it. The old install can go on being used, and stays until you
+remove it (`-u <pkg>:<ver>`). From the bump on, neither the check nor
+`--rebuild` compares it with the sources: the repository has moved on from its
+version, its pin included, so its record would never agree again and a rebuild
+could not get its source. (For a cross compiler, which offers several versions
+at once, all of this is about an install of one that it no longer offers.)
+
 It looks at the installs of one target, or of those that `-a` and `-b` name
 (see [Which installs a question is
 about](#which-installs-a-question-is-about)).

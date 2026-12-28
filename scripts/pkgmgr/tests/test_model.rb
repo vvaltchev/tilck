@@ -518,11 +518,64 @@ class TestModel < Minitest::Test
     assert_equal pinned, go(r, pinned, "--upgrade", inv).world
   end
 
+  # The check asked for the upgrade as long as the old install was there:
+  # after one that went well too, when --upgrade had nothing left to do, and
+  # CMake refused to configure until the old one was removed by hand. It is
+  # the package that needs it, until its default version is there: from
+  # --upgrade, or because somebody asked for that version by name.
+  def test_an_upgrade_is_needed_until_the_default_version_is_there
+    r = reg(Model::Shape.make("t", :target, default_ver: "2.0.0",
+                              arch_list: %w[i386]),
+            Model::Shape.make("host_s", :stack, default_ver: "2.0.0"))
+    for name, at in { "t" => tgt(I386), "host_s" => stack(A) } do
+      old = k(name, "1.0.0", at, mark: :auto)
+      said = ->(w) { go(r, w, "--check-for-updates", inv).out }
+      assert_equal "NEEDS_UPGRADE #{name}", said.(Set[old])
+      after = go(r, Set[old], "--upgrade", inv).world
+      assert_equal Set[old, k(name, "2.0.0", at, mark: :auto)], after
+      assert_equal "", said.(after)
+      assert_equal after, go(r, after, "--upgrade", inv).world
+      assert_equal "", said.(Set[old, k(name, "2.0.0", at, origin: :pinned)])
+
+      # A new one that is not whole is not there.
+      part = k(name, "2.0.0", at, record: :broken)
+      assert_equal "NEEDS_UPGRADE #{name}\nNEEDS_REBUILD #{name}",
+                   said.(Set[old, part])
+    end
+
+    # One stack is upgraded, and the other is not.
+    w = Model.world(k("host_s", "1.0.0", stack(A)),
+                    k("host_s", "2.0.0", stack(A)),
+                    k("host_s", "1.0.0", stack(B)))
+    assert_equal 0, go(r, w, "--check-for-updates -H 14.4.0", inv).rc
+    assert_equal "NEEDS_UPGRADE host_s",
+                 go(r, w, "--check-for-updates -H 16.2.0", inv).out
+  end
+
+  # What is behind is not judged against today's sources, which have let go
+  # of it: neither before the upgrade nor after it, here or in another
+  # stack. The new one is, and was left out as long as the old one was there.
+  def test_an_install_that_is_behind_is_never_stale
+    r = reg(Model::Shape.make("host_s", :stack, default_ver: "2.0.0"))
+    old = ->(at) { k("host_s", "1.0.0", at, record: :changed) }
+    new = ->(record) { k("host_s", "2.0.0", stack(A), record: record) }
+    said = ->(w) { go(r, w, "--check-for-updates", inv).out }
+    w = Set[old.(stack(A)), old.(stack(B)), new.(:changed)]
+    assert_equal "NEEDS_REBUILD host_s", said.(w)
+    after = go(r, w, "--rebuild", inv).world
+    assert_equal Set[old.(stack(A)), old.(stack(B)), new.(:ok)], after
+    assert_equal "", said.(after)
+
+    w = Set[old.(stack(A))]
+    assert_equal "NEEDS_UPGRADE host_s", said.(w)
+    assert_equal w, go(r, w, "--rebuild", inv).world
+  end
+
   # A cross compiler offers more than one GCC and every one is in use
   # at once, so an install of the one that is not the default -- put
   # there as the default of a GCC_TC_VER=12.4.0 invocation -- is not
   # behind: neither --check-for-updates nor --upgrade touches it. One
-  # at a version no longer offered is behind, and is upgraded.
+  # at a version no longer offered is behind, and is upgraded: once.
   def test_a_cross_compiler_at_an_offered_version_is_not_behind
     r = reg(Model::Shape.make("gcc-i386-musl", :cross_cc,
                               target_arch: "i386",
@@ -536,9 +589,10 @@ class TestModel < Minitest::Test
     old = Model.world(k("gcc-i386-musl", "11.0.0", port))
     o = go(r, old, "--check-for-updates", inv)
     assert_equal [2, "NEEDS_UPGRADE gcc-i386-musl"], [o.rc, o.out]
+    after = go(r, old, "--upgrade", inv).world
     assert_equal Model.world(k("gcc-i386-musl", "11.0.0", port),
-                             k("gcc-i386-musl", "13.3.0", port)),
-                 go(r, old, "--upgrade", inv).world
+                             k("gcc-i386-musl", "13.3.0", port)), after
+    assert_equal 0, go(r, after, "--check-for-updates", inv).rc
   end
 
   # --- ALL and the host world -------------------------------------------

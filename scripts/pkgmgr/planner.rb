@@ -287,8 +287,9 @@ module Planner
   # --- upgrades, staleness, rebuilds ---------------------------------------
 
   # Packages with an install at the scope's coordinates that was made
-  # as the default version and whose default has since moved. The
-  # package says (needs_upgrade?): the stack compiler never does.
+  # as the default version, which has since moved, and where the new one
+  # is not there yet. The package says (needs_upgrade?): the stack
+  # compiler never does.
   def upgradable(registry, world, scope)
     return registry.all_packages.select { |p|
       b = p.at(scope, world: world)
@@ -310,17 +311,22 @@ module Planner
   # recipe did. Read off a JUDGED world (World#judged): every install
   # carries its record's verdict, made at ITS coordinates. [package,
   # install] pairs, dependencies first: a stale glibc is rebuilt before
-  # the gcc that links it. A package whose version was bumped is
-  # --upgrade's and is left out, but for an install of it that is not
-  # whole, which no upgrade mends. `stack`: of_stack?.
+  # the gcc that links it. `stack`: of_stack?.
+  #
+  # An install that is behind (Package#behind?) is not among them, before
+  # the upgrade or after it. The repository let go of its version when it
+  # moved the default, and the pin of its source leaves other/pkg_hashes
+  # with that, if nothing else reads it: the record disagrees for ever then,
+  # and a rebuild would not get the source. It stays as it is. One that is
+  # not whole is said all the same, as no upgrade mends it.
   def stale_installs(registry, world, scope, stack: nil)
 
     pairs = registry.all_packages.flat_map { |p|
-      bumped = p.at(scope, world: world).needs_upgrade?
+      b = p.at(scope, world: world)
       world.of(p.name).select { |i|
         raise ArgumentError, "#{p.name}: an unjudged world" if i.record.nil?
         next false if !of_target?(i, scope) || !of_stack?(i, stack)
-        i.broken || i.record != :ok && !bumped
+        i.broken || i.record != :ok && !b.behind?(i)
       }.map { |i| [p, i] }
     }
 

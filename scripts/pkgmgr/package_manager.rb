@@ -154,9 +154,8 @@ class PackageManager
   # Installed, but not from the sources we have now: a patch was
   # added, a flag changed, or the code that drives the build did.
   # Reported separately from a version bump because the remedy
-  # differs -- a rebuild rather than a new version -- and a package
-  # whose version was bumped is left to --upgrade, which rebuilds it
-  # anyway, at the new version.
+  # differs: a rebuild rather than a new version. Which installs are
+  # asked about, and which are not: Planner.stale_installs.
   #
   # The installs of the scope's target (Planner.of_target?), each judged
   # against the recipe as it reads at ITS coordinates. [package, install]

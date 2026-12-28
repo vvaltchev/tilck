@@ -70,7 +70,7 @@ module Mutation
       scope_at build_inputs_state_of build_inputs_changed?
       find_install installed? install_prefix install_dir pkg_dir_at
       fresh_source
-      needs_upgrade? syscc_package_get_install_list
+      needs_upgrade? behind? syscc_package_get_install_list
       regular_target_package_get_install_list
       noarch_package_get_install_list stack_coords_on_disk stack_gcc_ver
       default_cc install_archs get_install_list read_install_list
