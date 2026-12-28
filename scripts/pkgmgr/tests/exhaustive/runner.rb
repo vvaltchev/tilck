@@ -92,12 +92,6 @@ module Exhaustive
     forget_fixtures!
   end
 
-  # The command line as main reads it, once per distinct line.
-  def request_of(argv)
-    @requests ||= {}
-    @requests[argv] ||= Main.request_of(Main.parse_options(argv.dup))
-  end
-
   # --- one case -------------------------------------------------------------
 
   # The case's registry: the shape's packages, registered fresh.
@@ -111,23 +105,53 @@ module Exhaustive
   # What the cases of one shape share, built once and kept while the
   # shape is the one being run: the registry -- a package is bound
   # per question and carries nothing over, so one set serves every
-  # case -- and, per scope, the model's view of it and each world as
-  # a World and as the model's keys. A world is the same array object
-  # for every case that has it (the tables are built once), so it is
-  # the key. The registry is reset when the shape changes; a case is
-  # then the two steps and the comparison, which is what it costs.
-  Fixtures = Struct.new(:shape, :by_name, :worlds, :keys, :registries,
-                        :invs) do
-    def self.for(shape, by_name)
-      new(shape, by_name, Hash.new { |h, k| h[k] = {}.compare_by_identity },
-          {}.compare_by_identity, {}, {})
+  # case -- and each world as the model's keys; per command line, what main
+  # and the model read in it (Asked); and per context and stack, the scope,
+  # the model's view of the registry, and each world as a World (Place). A
+  # world, a context and a line are the same objects for every case that has
+  # them (the tables are built once), so they are the keys themselves: to
+  # compare a scope field by field, twice per case, was a good part of a
+  # case. The registry is reset when the shape changes; a case is then the
+  # two steps and the comparison, which is what it costs.
+  Asked = Struct.new(:req, :of_the_model, :stack)
+  Place = Struct.new(:scope, :worlds, :registry, :inv)
+
+  class Fixtures
+
+    attr_reader :shape, :by_name, :keys
+
+    def initialize(shape, by_name)
+      @shape = shape
+      @by_name = by_name
+      @keys = {}.compare_by_identity
+      @asked = {}.compare_by_identity
+      @places = {}.compare_by_identity
+    end
+
+    def asked(line)
+      return @asked[line] ||= begin
+        req = Main.request_of(Main.parse_options(line.argv.dup))
+        # -H, as main takes it: the stack the run is in, once the compiler
+        # package says it can build it.
+        Asked.new(req.with(answer: line.answer),
+                  Model.parse(line.argv).with(answer: line.answer),
+                  req.stack || STACK_A)
+      end
+    end
+
+    def place(ctx, stack)
+      return (@places[ctx] ||= {})[stack.to_s] ||= begin
+        scope = Exhaustive.scope_for(ctx, stack: stack)
+        Place.new(scope, {}.compare_by_identity, Bridge.registry(scope),
+                  Bridge.inv(scope))
+      end
     end
   end
 
   def fixtures_for(shape)
     return @fixtures if @fixtures && @fixtures.shape == shape
     harness.reset_pkgmgr!
-    @fixtures = Fixtures.for(shape, register(shape))
+    @fixtures = Fixtures.new(shape, register(shape))
     return @fixtures
   end
 
@@ -139,14 +163,12 @@ module Exhaustive
   def run_case(c)
 
     f = fixtures_for(c.shape)
-    req = request_of(c.argv).with(answer: c.answer)
-
-    # -H, as main takes it: the stack the run is in, once the compiler
-    # package says it can build it.
-    stack = req.stack || STACK_A
-    scope = scope_for(c.ctx, stack: stack)
-    world = f.worlds[scope][c.world] ||= world_of(c.world, f.by_name, scope)
+    asked = f.asked(c.line)
+    req = asked.req
+    at = f.place(c.ctx, asked.stack)
+    scope = at.scope
     keys = f.keys[c.world] ||= keys_of(c.world)
+    world = at.worlds[c.world] ||= world_with(keys, c.world, f, scope)
 
     got = if req.stack && !pkgmgr.stack_compiler&.installable_versions
                                   &.include?(req.stack)
@@ -154,13 +176,12 @@ module Exhaustive
     else
       Planner.step(pkgmgr, world, req, scope)
     end
-    reg = f.registries[scope] ||= Bridge.registry(scope)
-    inv = f.invs[scope] ||= Bridge.inv(scope)
-    want = Model.step(reg, keys, Model.parse(c.argv).with(answer: c.answer),
-                      inv)
+    want = Model.step(at.registry, keys, asked.of_the_model, at.inv)
 
-    problems = compare(c.argv, keys, got, want)
-    problems += unprepared(c.argv, reg, world, got) if !req.dry
+    # The world as it was has the keys that it had (world_with).
+    left = got.world.equal?(world) ? keys : Bridge.keys_of_world(got.world)
+    problems = compare(c.argv, keys, left, got, want)
+    problems += unprepared(c.argv, at.registry, world, got) if !req.dry
     detail = problems.empty? ? "" : "#{c}\n#{problems.join("\n\n")}"
     return Result.new(c.id, problems.empty?, detail)
   rescue StandardError => e
@@ -168,11 +189,18 @@ module Exhaustive
                                    e.backtrace.first(8).join("\n"))
   end
 
-  # The planner's outcome against the model's: the world each leaves,
-  # and the exit code. Words, empty when they agree.
-  def compare(argv, before, got, want)
+  # The World of some candidates, whose keys are `keys`: asked once, here.
+  def world_with(keys, cands, f, scope)
+    w = world_of(cands, f.by_name, scope)
+    raise "a world and its keys differ" if Bridge.keys_of_world(w) != keys
+    return w
+  end
+
+  # The planner's outcome against the model's: the world each leaves
+  # (`left`: the planner's, as keys), and the exit code. Words, empty when
+  # they agree.
+  def compare(argv, before, left, got, want)
     out = []
-    left = Bridge.keys_of_world(got.world)
     if left != want.world
       out << "L1_planner  #{argv.join(' ')}\n" +
              Laws.worlds(before, left, want.world, subject: "planner")
@@ -310,7 +338,7 @@ module Exhaustive
     by_name = register(c.shape)
     scope = scope_for(c.ctx)
     world = world_of(c.world, by_name, scope)
-    req = request_of(c.argv)
+    req = Main.request_of(Main.parse_options(c.argv.dup))
     a = Bridge.keys_of_world(Planner.step(pkgmgr, world, req, scope).world)
     b = Bridge.keys_of_world(Planner.step(pkgmgr, world, req, scope).world)
     problems << "the planner is not deterministic" if a != b
@@ -328,7 +356,7 @@ module Exhaustive
 
     # ...and a planted disagreement is seen.
     wrong = Outcome.ok(World.of([]))
-    if compare(c.argv, keys_of(c.world), wrong,
+    if compare(c.argv, keys_of(c.world), Set.new, wrong,
                Model::Outcome.new(0, keys_of(c.world), "")).empty?
       problems << "a planted disagreement went unreported"
     end
@@ -364,8 +392,8 @@ module Exhaustive
   # and a lane that says nothing for minutes looks hung.
   PROGRESS_CASES = 500
 
-  # One part of a shape: every PARTS-th case from PART on. A shape is
-  # cut into parts of at most PART_CASES, and the parts of every
+  # One part of a shape: the cases of every PARTS-th world from PART on. A
+  # shape is cut into parts of about PART_CASES, and the parts of every
   # shape are the lane's work: with one process per shape, the lane
   # took as long as its biggest shape however many cores there were
   # -- ten minutes for target_2v on CI, while the rest sat finished.
@@ -379,8 +407,7 @@ module Exhaustive
     t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     now = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0 }
 
-    each_case([shape]).each_with_index { |c, i|
-      next if i % parts != part
+    each_case([shape], part: part, parts: parts) { |c|
       break if limit && total >= limit
       total += 1
       r = run_case(c)

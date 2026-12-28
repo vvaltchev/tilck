@@ -63,6 +63,19 @@ class TestExhaustive < Minitest::Test
     end
   end
 
+  # The parts of a shape are its cases, each in one of them; and a world is
+  # in one, since what costs is to make it.
+  def test_the_parts_are_the_whole
+    parts = (0...3).map { |i|
+      Exhaustive.each_case(["meta"], part: i, parts: 3).to_a
+    }
+    whole = Exhaustive.each_case(["meta"]).map(&:id)
+    assert_equal Exhaustive.count("meta"), whole.length
+    assert_equal whole.sort, parts.flatten.map(&:id).sort
+    worlds = parts.map { |l| l.map { |c| c.at[0] }.uniq }
+    assert_equal worlds.flatten.uniq.length, worlds.sum(&:length)
+  end
+
   # The bound is what the domain says it is, and it is reached: the
   # shape the bugs needed two of has worlds of three.
   def test_no_world_exceeds_the_bound

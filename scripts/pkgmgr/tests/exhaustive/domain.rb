@@ -555,8 +555,16 @@ module Exhaustive
 
   # --- cases ----------------------------------------------------------------
 
-  # `answer`: what the user says if the line asks (Request#answer).
-  Case = Struct.new(:id, :shape, :world, :ctx, :argv, :answer) do
+  # A command line, and what the user says if it asks (Request#answer). The
+  # same object for every case that has it, as a world and a context are.
+  Line = Struct.new(:argv, :answer)
+
+  # `at`: the indexes of the three in the shape's tables.
+  Case = Struct.new(:shape, :at, :world, :ctx, :line) do
+    def id = [shape, *at].join("/")
+    def argv = line.argv
+    def answer = line.answer
+
     def to_s
       "#{id}\n  world: #{world.empty? ? "(empty)" : world.join(", ")}\n" \
       "  ctx:   #{ctx}\n  argv:  #{argv.join(' ')}" \
@@ -565,7 +573,7 @@ module Exhaustive
   end
 
   # The per-shape tables, built once per process.
-  Tables = Struct.new(:worlds, :argvs)
+  Tables = Struct.new(:worlds, :lines)
 
   # Built under the lane's own context -- the stack every case runs
   # with -- because the candidates read it: the stack compiler's
@@ -587,7 +595,8 @@ module Exhaustive
       # biggest, had twice the cases (which were run once, and agreed). What
       # is about dependencies needs all three.
       Tables.new(worlds(cands, with_broken: places ? 2 : BOUND),
-                 argv_lines(pkgs, recorded: RECORDED.include?(shape)))
+                 argv_lines(pkgs, recorded: RECORDED.include?(shape))
+                   .map { |argv, answer| Line.new(argv, answer) })
     }
   end
 
@@ -598,21 +607,25 @@ module Exhaustive
 
   def count(shape)
     t = tables_for(shape)
-    return t.worlds.length * CONTEXTS.length * t.argvs.length
+    return t.worlds.length * CONTEXTS.length * t.lines.length
   end
 
   # ids are "shape/world/ctx/argv" with the three indexes, so that a
-  # failure is replayable from its id alone.
-  def each_case(shapes = SHAPES.keys)
+  # failure is replayable from its id alone. `part` of `parts`: the cases of
+  # every PARTS-th world, all of them, since what costs is to make a world:
+  # a part of the cases of each world would make them all.
+  def each_case(shapes = SHAPES.keys, part: 0, parts: 1)
 
-    return to_enum(:each_case, shapes) if !block_given?
+    return to_enum(:each_case, shapes, part: part, parts: parts) \
+      if !block_given?
 
     for shape in shapes do
       t = tables_for(shape)
       t.worlds.each_with_index { |w, wi|
+        next if wi % parts != part
         CONTEXTS.each_with_index { |c, ci|
-          t.argvs.each_with_index { |a, ai|
-            yield Case.new("#{shape}/#{wi}/#{ci}/#{ai}", shape, w, c, *a)
+          t.lines.each_with_index { |l, li|
+            yield Case.new(shape, [wi, ci, li], w, c, l)
           }
         }
       }
@@ -620,10 +633,11 @@ module Exhaustive
   end
 
   def case_by_id(id)
-    shape, wi, ci, ai = id.split("/")
+    shape, *at = id.split("/")
+    at = at.map(&:to_i)
     t = tables_for(shape)
-    return Case.new(id, shape, t.worlds.fetch(wi.to_i),
-                    CONTEXTS.fetch(ci.to_i), *t.argvs.fetch(ai.to_i))
+    return Case.new(shape, at, t.worlds.fetch(at[0]), CONTEXTS.fetch(at[1]),
+                    t.lines.fetch(at[2]))
   end
 
   # A fixed-seed sample of `n` ids across every shape, evenly; of those,
@@ -637,7 +651,7 @@ module Exhaustive
       t = tables_for(shape)
       per.times {
         ids << "#{shape}/#{rng.rand(t.worlds.length)}/" \
-               "#{rng.rand(CONTEXTS.length)}/#{rng.rand(t.argvs.length)}"
+               "#{rng.rand(CONTEXTS.length)}/#{rng.rand(t.lines.length)}"
       }
     end
     return ids.uniq.first(n)
