@@ -812,6 +812,11 @@ tty_state_esc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
             *c = '\n';
             return TERM_FILTER_WRITE_C;
 
+        case 'E': /* NEL: next line (as IND, and then CR) */
+            tty_set_state(ctx, &tty_state_default);
+            term_make_action_direct_write(a, "\n\r", 2, *color);
+            break;
+
         case 'M': /* reverse linefeed */
             tty_set_state(ctx, &tty_state_default);
             return tty_def_state_ri(c, color, a, ctx_arg);

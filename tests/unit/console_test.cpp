@@ -3582,7 +3582,7 @@ TEST_F(console_test_full_row, a_line_feed_keeps_the_last_column)
  * The line feeds, for each scroll region and row of the cursor. On the last row
  * of the region, ESC D moves the text up; on the first, ESC M moves it down.
  * Anywhere else, also out of the region, they just move the cursor by one row,
- * if there is one.
+ * if there is one. ESC E is ESC D, and then to the first column.
  */
 TEST_F(console_test_counts, line_feeds_and_the_scroll_region)
 {
@@ -3604,13 +3604,13 @@ TEST_F(console_test_counts, line_feeds_and_the_scroll_region)
         console_write(seq);
 
         ASSERT_EQ(cursor_row, scroll ? row : next) << what;
-        ASSERT_EQ(cursor_col, 7) << what;
+        ASSERT_EQ(cursor_col, seq[1] == 'E' ? 0 : 7) << what;
         check_screen(
             scroll ? rows_after(down ? 'S' : 'T', top, end, row, 1) : rows, what
         );
     };
 
-    for (const char *seq : {"\033D", "\033M"}) {
+    for (const char *seq : {"\033D", "\033E", "\033M"}) {
         for (int top = 0; top < TEST_TERM_ROWS; top++) {
             for (int end = top + 2; end <= TEST_TERM_ROWS; end++) {
                 for (int row = 0; row < TEST_TERM_ROWS; row++)
