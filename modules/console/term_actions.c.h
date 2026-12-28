@@ -147,7 +147,8 @@ DEFINE_TERM_ACTION_3(direct_write, char *, u32, u8)
  * printk()'s text: plain, no filter, '\n' starts a new line at column 0,
  * and the view stays where it is. When the user has scrolled back, the text
  * goes only into the buffer, at the live position, and shows when the view
- * returns to the bottom.
+ * returns to the bottom. The modes that a program has set for its own text are
+ * not for this one.
  */
 static void
 term_action_raw_write(struct vterm *const t,
@@ -158,11 +159,14 @@ term_action_raw_write(struct vterm *const t,
     const struct video_interface *const vi = t->vi;
     const u32 view = t->scroll;
     const bool at_bottom = ts_is_at_bottom(t);
+    const bool insert_mode = t->insert_mode;
 
     if (!at_bottom) {
         t->scroll = t->max_scroll;      /* address the live screen */
         t->vi = &no_output_vi;
     }
+
+    t->insert_mode = false;
 
     for (u32 i = 0; i < len; i++) {
 
@@ -171,6 +175,8 @@ term_action_raw_write(struct vterm *const t,
 
         term_internal_write_char2(t, buf[i], color);
     }
+
+    t->insert_mode = insert_mode;
 
     if (!at_bottom) {
         t->vi = vi;
@@ -293,6 +299,7 @@ static void term_action_reset(struct vterm *const t)
     for (u16 i = 0; i < t->rows; i++)
         ts_clear_row(t, i, DEFAULT_COLOR16);
 
+    t->insert_mode = false;
     term_int_enable_cursor(t, true);
 }
 
@@ -549,6 +556,9 @@ term_action_set_modes(struct vterm *const t, u32 modes, bool enabled)
 {
     if (modes & TERM_MODES_ALT_SCREEN)
         term_set_alt_screen(t, modes, enabled);
+
+    if (modes & term_mode_insert)
+        t->insert_mode = enabled;
 
     if (modes & term_mode_cursor)
         term_int_enable_cursor(t, enabled);

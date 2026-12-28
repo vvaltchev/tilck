@@ -5316,3 +5316,64 @@ TEST_F(console_test_counts, tab_stops)
         ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
     }
 }
+
+/*
+ * The insert mode: `smir` and `rmir` in terminfo, IRM in ECMA-48 (7.2.10). A
+ * character moves the ones from the cursor on, instead of taking their place.
+ */
+TEST_F(console_test_counts, insert_mode)
+{
+    const string full = "abcdefghijklmnopqrst";
+    const vector<vector<string>> cases = {
+
+        /* text, then the first rows of the screen */
+        { "abcd\033[1;3H\033[4hXY",               "abXYcd"                 },
+        { "abcd\033[1;3H\033[4hX\033[4lY",        "abXYd"                  },
+        { "abcd\033[1;3H\033[4;20hXY",            "abXYcd"                 },
+        { "abcd\033[1;3H\033[20;4hXY",            "abXYcd"                 },
+        { "abcd\033[1;3H\033[4h\033[1;4lXY",      "abXY"                   },
+        { "abcd\033[1;3H\033[4h\033cXY",          "XY"                     },
+
+        /* Not that mode */
+        { "abcd\033[1;3H\033[?4hXY",              "abXY"                   },
+        { "abcd\033[1;3H\033[40hXY",              "abXY"                   },
+        { "abcd\033[1;3H\033[hXY",                "abXY"                   },
+        { "abcd\033[1;3H\033[4h\033[?4lXY",       "abXYcd"                 },
+
+        /* What goes out of the row is lost, and the next one doesn't move */
+        { full + "12\033[1;1H\033[4hXY",     "XY" + full.substr(0, 18), "12" },
+        { full + "12\033[1;20H\033[4hX",     full.substr(0, 19) + "X",  "12" },
+        { full + "12\033[1;20H\033[4hXYZ",
+          full.substr(0, 19) + "X", "YZ12"                         },
+
+        /* Nor what's not a character to write */
+        { "abcd\033[1;3H\033[4h\rX\b\tY",         "Xabcd   Y"              },
+        { "abcd\033[1;3H\033[4h\nX",              "abcd",       "  X" },
+    };
+
+    for (const auto &c : cases) {
+
+        vector<string> expected(TEST_TERM_ROWS);
+        copy(c.begin() + 1, c.end(), expected.begin());
+
+        console_write("\033c");
+        t->c_term.c_oflag &= ~(tcflag_t)OPOST;
+        console_write(c[0].c_str());
+        ASSERT_NO_FATAL_FAILURE(check_screen(expected, c[0]));
+    }
+
+    /* The colors and the tabs move with their characters */
+    console_write("\033c\033[41ma\t\033[m\033[1;1H\033[4h12");
+    check_color_at(0, 2, make_color(DEFAULT_FG_COLOR, COLOR_RED));
+    set_cursor_to(0, 10);
+    erase_echo({TERM_ECHO_TAB});
+    ASSERT_EQ(cursor_col, 3);
+}
+
+TEST_F(console_test_counts, raw_write_ignores_the_insert_mode)
+{
+    console_write("abcd\r\033[4h");
+    console_write_raw("XY");
+    console_write("Z");
+    ASSERT_EQ(screen()[0], "XYZcd");
+}

@@ -474,6 +474,21 @@ tty_csi_hpa_handler(u32 *params,
     );
 }
 
+/* SM and RM, the modes that are not private. We know just the insert mode */
+static void
+tty_csi_hl_handler(u32 *params,
+                   int pc,
+                   u8 c,
+                   u8 *color,
+                   struct term_action *a,
+                   struct twfilter_ctx *ctx)
+{
+    for (int i = 0; i < pc; i++) {
+        if (params[i] == 4)
+            term_make_action_set_modes(a, term_mode_insert, c == 'h');
+    }
+}
+
 static void
 tty_csi_pvt_ext_handler(u32 *params,
                         int pc,
@@ -695,8 +710,8 @@ static csi_seq_handler csi_handlers[256] =
     ['e'] = tty_csi_e_handler,         /* VPR: move down # rows */
     ['f'] = tty_csi_fH_handler,        /* HVP: Move to (N, M) [abs, 1-based] */
     ['g'] = tty_csi_g_handler,         /* TBC: Clear the tab stops */
-    ['h'] = NULL,                      /* SM: not implemented */
-    ['l'] = NULL,                      /* RM: not implemented */
+    ['h'] = tty_csi_hl_handler,        /* SM: Set modes */
+    ['l'] = tty_csi_hl_handler,        /* RM: Reset modes */
     ['m'] = tty_csi_m_handler,         /* SGR: Select Graphic Rendition */
     ['n'] = tty_csi_n_handler,         /* DSR: Device Status Report */
     ['q'] = NULL,                      /* DECLL: not implemented */

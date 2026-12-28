@@ -476,6 +476,10 @@ static void term_internal_decr_row(struct vterm *t)
 static void term_internal_write_printable_char(struct vterm *t, u8 c, u8 color)
 {
     const u16 entry = make_vgaentry(c, color);
+
+    if (UNLIKELY(t->insert_mode))
+        ts_shift_cells(t, t->c + 1, t->c);
+
     buf_set_entry(t, t->r, t->c, entry);
     t->vi->set_char_at(t->r, t->c, entry);
 

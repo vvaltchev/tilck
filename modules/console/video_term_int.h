@@ -55,6 +55,7 @@ enum term_action_type {
 enum term_mode {
 
     term_mode_cursor      = (1 << 0),
+    term_mode_insert      = (1 << 4),
 
     /* The alternate screen: see term_set_alt_screen() */
     term_mode_alt_47      = (1 << 1),
