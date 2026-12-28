@@ -1663,18 +1663,26 @@ compiler then and now, the format that says it
 those run in every `-t`.
 
 **Mutation** (`-t --mutation`, or `scripts/dev/claude/pmmutate` to
-run a subset) is the certificate that the above is enough. Each of ~450 sites in the logic core is
-rewritten one way it could be wrong -- a comparison flipped, a
-conjunct dropped, a guard deleted, `nil` for `"ALL"`, a scope not
-opened or not restored, the ways this tree has actually been wrong --
+run a subset) is the certificate that the above is enough. Each of ~1250
+sites in the logic core is rewritten one way it could be wrong -- a
+comparison flipped, a conjunct dropped, a guard deleted, `nil` for `"ALL"`, a
+scope not opened or not restored, the ways this tree has actually been wrong --
 and the suite must fail. A survivor is a test that does not exist,
 named to the line; a mutant that hangs is a walk without a bound,
 which is a defect in the code. The score to defend is zero of either.
 The unmutated suite must pass first, or nothing is judged. A mutant
-is dead at its first failure, so the run that judges one stops there,
-runs the sampled lane -- the quickest killer -- before everything
-else, and leaves out the tests that audit the sources rather than the
-behaviour (`SourceAudit`): a dead mutant costs about a second.
+is dead at its first failure, so what it costs is what runs before that one.
+The unmutated run finds out which tests enter which method, and what each test
+costs. A mutant then meets the tests that enter its method first, the cheapest
+before the others, and after them **all the rest**: the order saves the time,
+and nothing is left out for it (`tests/mutation/reach.rb`, `judge.rb`). The
+sample of the lane is in that order too, a part per shape. Only the tests that
+audit the sources rather than the behaviour (`SourceAudit`) do not run. At the
+median a mutant dies in its third test, in a fifth of a second. A kill says
+something only if the same tests pass in the same order without the mutant, so
+at the end each of these orders runs once on the code as it is, up to the last
+test that killed: that is the control, and no kill of an order that fails there
+counts.
 The suite sends real signals, and runs on somebody's desktop: a line whose
 mutants must never run there is marked `# mutation: excluded -- <reason>`. A
 test that sends nothing holds it, and every run names it with its reason. There

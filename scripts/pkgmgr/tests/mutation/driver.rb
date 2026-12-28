@@ -28,6 +28,7 @@ require 'tmpdir'
 require 'fileutils'
 require 'timeout'
 require_relative 'operators'
+require_relative 'reach'
 
 module Mutation
 
@@ -102,7 +103,8 @@ module Mutation
     def id = site.id
   end
 
-  Verdict = Struct.new(:mutant, :status, :seconds, :tail)
+  # `by`: the test that the run was in when it ended; nil if it came to none.
+  Verdict = Struct.new(:mutant, :status, :seconds, :tail, :by)
   # status: :killed | :survived | :timeout | :error
 
   module_function
@@ -133,6 +135,20 @@ module Mutation
     end
 
     return out
+  end
+
+  # The method that each mutant is in, as Reach names it: "file:line", from
+  # the root of the repository. The innermost one; nil outside of any.
+  def methods_of(mutants)
+    return mutants.group_by(&:file).flat_map { |path, ms|
+      src = File.binread(path)
+      file = path.delete_prefix(MAIN_DIR + "/")
+      all = method_ranges(src)
+      ms.map { |m|
+        r = all.select { |x| x.cover?(m.site.range.begin) }.max_by(&:begin)
+        [m, r && "#{file}:#{src.byteslice(0, r.begin).count("\n") + 1}"]
+      }
+    }.to_h
   end
 
   # The lines that are in scope and not mutated, each with its reason
@@ -191,36 +207,40 @@ module Mutation
 
     def path_of(file) = File.join(@dir, file.delete_prefix(MAIN_DIR + "/"))
 
-    def run(mutant, timeout:)
+    # `order`: the names of the tests in the order to run them (Reach).
+    def run(mutant, timeout:, order:)
 
+      names = File.join(@dir, "mutant.order")
+      File.write(names, order.join("\n"))
       target = path_of(mutant.file)
       original = File.binread(target)
       File.binwrite(target, Mutation.apply(original, mutant.site))
       t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
-      status, tail = run_suite(timeout)
+      status, tail = run_suite(timeout, "MUTATION_ORDER" => names)
 
       dt = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
-      return Verdict.new(mutant, status, dt, tail)
+      return Verdict.new(mutant, status, dt, tail, last_part)
     ensure
       File.binwrite(target, original) if original
     end
 
-    def run_suite(timeout)
+    def run_suite(timeout, env = {})
 
       runner = File.join(@dir, "scripts", "pkgmgr", "tests", "run_all.rb")
       out = File.join(@dir, "mutant.log")
-      # MUTATION_RUN: the runner judges -- the sampled lane first, the
-      # source audits left out, the run over at its first failure
-      # (run_all.rb). Traced, so that a suite killed at the timeout
-      # names the test it was in, and watched, so that its stack is
-      # in the log before the kill: the two facts a timeout report is
-      # otherwise without.
+      # MUTATION_RUN: the runner judges, in the order that it is given, and
+      # the run is over at its first failure (judge.rb). Unbuffered, so that
+      # a suite killed at the timeout names the test it was in, and
+      # watched, so that its stack is in the log before the kill: the two
+      # facts a timeout report is otherwise without. With nothing to read,
+      # whoever runs us: a mutant that gives a program our input would wait
+      # at a terminal, and fail its test without one.
       pid = Process.spawn(
         { "MUTATION_RUN" => "1", "PKGMGR_TRACE" => "1",
-          "PKGMGR_WATCHDOG" => (timeout * 0.8).to_i.to_s },
-        @ruby, runner, "--seed", "1",
-        chdir: @dir, out: out, err: out
+          "PKGMGR_WATCHDOG" => (timeout * 0.8).to_i.to_s, **env },
+        @ruby, runner,
+        chdir: @dir, in: File::NULL, out: out, err: [:child, :out]
       )
 
       begin
@@ -232,6 +252,30 @@ module Mutation
       end
 
       return [$?.success? ? :survived : :killed, tail(out)]
+    end
+
+    # The name of the last test that the run came to (judge.rb says each).
+    def last_part
+      return File.foreach(File.join(@dir, "mutant.log"))
+                 .grep(/\A    -> /).last&.strip&.delete_prefix("-> ")
+    end
+
+    # The tests of `order` up to `last`, on the code as it is.
+    def run_control(order, last, timeout:)
+      names = File.join(@dir, "mutant.order")
+      File.write(names, order.join("\n"))
+      return run_suite(timeout, "MUTATION_ORDER" => names,
+                                "MUTATION_LAST" => last)
+    end
+
+    # The clean run: whether it passes, what it says, and what each test
+    # costs and enters of `methods`.
+    def run_clean(timeout, methods)
+      asked, told = %w[methods reach].map { |n| File.join(@dir, "clean.#{n}") }
+      File.write(asked, methods.join("\n"))
+      status, tail = run_suite(timeout, "MUTATION_METHODS" => asked,
+                                        "MUTATION_REACH" => told)
+      return [status, tail, status == :survived ? Reach.read(told) : nil]
     end
 
     def tail(log, lines = 12) = File.read(log).lines.last(lines).join
@@ -250,17 +294,20 @@ module Mutation
   # in a worker's copy, or nothing can be judged -- a suite that fails on
   # its own would "kill" every mutant. That run also sets the timeout:
   # a mutant is given several times what the clean suite took, so the
-  # bound follows the machine rather than a number chosen elsewhere.
+  # bound follows the machine rather than a number chosen elsewhere. And it
+  # finds out which tests enter which method, for their order (reach.rb).
   def certify(mutants, jobs:, ruby:, timeout: nil, out: $stdout)
 
     out.puts "mutation: #{mutants.length} mutants, #{jobs} workers"
     excluded.each { |l| out.puts "mutation: never run: #{l}" }
     out.puts "mutation: the suite must pass unmutated first..."
 
+    where = methods_of(mutants)
     probe = Worker.new("probe", ruby: ruby)
     begin
       t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      status, tail = probe.run_suite(timeout || 1800)
+      status, tail, reach = probe.run_clean(timeout || 1800,
+                                            where.values.compact.uniq)
       clean = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
     ensure
       probe.remove
@@ -276,11 +323,14 @@ module Mutation
     timeout ||= [120, (clean * 5).ceil].max
     out.puts format("mutation: clean suite %.0fs, timeout %ds per mutant",
                     clean, timeout)
+    out.puts reach.summary(where.values.compact.uniq)
 
     verdicts = []
     lock = Mutex.new
 
-    run(mutants, jobs: jobs, ruby: ruby, timeout: timeout) { |v|
+    order = ->(m) { reach.order(where[m]) }
+    run(mutants, jobs: jobs, ruby: ruby, timeout: timeout,
+        order: order) { |v|
       lock.synchronize {
         verdicts << v
         mark = { killed: "killed  ", survived: "SURVIVED",
@@ -291,6 +341,9 @@ module Mutation
       }
     }
 
+    false_kills = control(verdicts, where, reach, jobs: jobs, ruby: ruby,
+                          timeout: timeout, out: out)
+
     by = verdicts.group_by(&:status).transform_values(&:length)
     survivors = verdicts.select { |v| v.status == :survived }
     hung = verdicts.select { |v| v.status == :timeout }
@@ -298,6 +351,8 @@ module Mutation
     out.puts
     out.puts "mutation: #{verdicts.length} mutants: #{by[:killed] || 0} " \
              "killed, #{hung.length} timed out, #{survivors.length} survived"
+    out.puts "mutation: #{verdicts.count { |v| v.by.nil? }} of them before " \
+             "the first test, as the files were loaded"
 
     if !survivors.empty?
       out.puts
@@ -322,18 +377,57 @@ module Mutation
           }
     end
 
-    return survivors.empty? && hung.empty?
+    return survivors.empty? && hung.empty? && false_kills.empty?
+  end
+
+  # THE CONTROL. A kill says something of the mutant only if the same tests
+  # pass in the same order without it. The clean run is one order, and each
+  # method has one of its own, the same in every run: a test that cannot be
+  # the first one would kill all the mutants of some method, always, and
+  # nobody would see that nothing else does. So each of these orders is run
+  # on the code as it is, up to the last test that has killed. Returns the
+  # methods for which that fails, having said why.
+  def control(verdicts, where, reach, jobs:, ruby:, timeout:, out:)
+
+    t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    killed = verdicts.select { |v| v.status == :killed && v.by }
+    orders = killed.group_by { |v| where[v.mutant] }.map { |method, vs|
+      names = reach.order(method)
+      [method, names, vs.map(&:by).max_by { |n| names.index(n) }]
+    }
+    bad = []
+    each_in_a_worker(orders, jobs: jobs, ruby: ruby) { |w, order|
+      method, names, last = order
+      status, tail = w.run_control(names, last, timeout: timeout)
+      bad << [method, status, tail] if status != :survived
+    }
+    secs = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
+    out.puts format("mutation: the control, %d orders without a mutant: " \
+                    "%d fail (%.0fs)", orders.length, bad.length, secs)
+    for method, status, tail in bad do
+      out.puts "  no kill in #{method || "no method"} counts (#{status}):"
+      tail.lines.each { |l| out.puts "      #{l.rstrip}" }
+    end
+    return bad.map(&:first)
   end
 
   # Run `mutants` over `jobs` workers; yields each verdict as it lands.
-  def run(mutants, jobs:, ruby:, timeout:, &on_verdict)
+  # `order` says the order of the tests for one of them.
+  def run(mutants, jobs:, ruby:, timeout:, order:, &on_verdict)
+    each_in_a_worker(mutants, jobs: jobs, ruby: ruby) { |w, m|
+      on_verdict.call(w.run(m, timeout: timeout, order: order.(m)))
+    }
+  end
+
+  # The block with a worker and an item, for each of `items`, `jobs` at once.
+  def each_in_a_worker(items, jobs:, ruby:)
 
     workers = (0...jobs).map { |i| Worker.new(i, ruby: ruby) }
-    queue = mutants.dup
+    queue = items.dup
     threads = workers.map { |w|
       Thread.new {
-        while (m = queue.shift)
-          on_verdict.call(w.run(m, timeout: timeout))
+        while (x = queue.shift)
+          yield w, x
         end
       }
     }

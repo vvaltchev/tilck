@@ -474,16 +474,16 @@ module Mutation
 
   # Byte ranges of the named methods in a file, for files where only
   # some methods are in scope.
-  def method_ranges(src, names)
+  def method_ranges(src, names = nil)
 
     tree = RubyTree.new(src)
-    want = names.map(&:to_s).to_set
+    want = names&.map(&:to_s)&.to_set
     out = []
 
     tree.each_node { |n, _|
       next if !%i[def defs].include?(n.type)
       name = n.type == :def ? n.children[0].text : n.children[2].text
-      out << n.range if want.include?(name)
+      out << n.range if want.nil? || want.include?(name)
     }
 
     return out

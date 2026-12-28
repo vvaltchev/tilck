@@ -24,6 +24,7 @@
 #
 
 require 'set'
+require 'zlib'
 require_relative '../test_helper'
 require_relative '../../tilck_stack'
 require_relative '../model/model'
@@ -625,12 +626,14 @@ module Exhaustive
                     CONTEXTS.fetch(ci.to_i), *t.argvs.fetch(ai.to_i))
   end
 
-  # A fixed-seed sample of `n` ids across every shape, evenly.
-  def sample_ids(n, seed:)
-    rng = Random.new(seed)
+  # A fixed-seed sample of `n` ids across every shape, evenly; of those,
+  # the ones of `shapes`. Each shape has numbers of its own, so that its part
+  # is the same alone, and the tables of the others are not needed for it.
+  def sample_ids(n, seed:, shapes: SHAPES.keys)
     per = (n.to_f / SHAPES.length).ceil
     ids = []
-    for shape in SHAPES.keys do
+    for shape in shapes do
+      rng = Random.new(seed + Zlib.crc32(shape))
       t = tables_for(shape)
       per.times {
         ids << "#{shape}/#{rng.rand(t.worlds.length)}/" \

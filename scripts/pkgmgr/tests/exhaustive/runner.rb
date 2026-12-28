@@ -338,12 +338,13 @@ module Exhaustive
 
   # --- the sample -----------------------------------------------------------
 
-  # The fixed-seed sample every `-t` runs (tests/test_exhaustive.rb),
-  # and the first thing a run that judges a mutant does: the cases
-  # that disagree, as Results, empty when all agree. `ids` names the
-  # cases instead of a sample -- the one a failure printed.
-  def sample_problems(n, seed:, ids: nil)
-    ids ||= sample_ids(n, seed: seed)
+  # The fixed-seed sample every `-t` runs (tests/test_exhaustive.rb): the
+  # cases that disagree, as Results, empty when all agree. `shapes`: what is
+  # in it of these only, as a run that judges a mutant asks for it, a part
+  # at a time (mutation/judge.rb). `ids` names the cases instead of a sample
+  # -- the one a failure printed.
+  def sample_problems(n, seed:, ids: nil, shapes: SHAPES.keys)
+    ids ||= sample_ids(n, seed: seed, shapes: shapes)
     failed = []
     in_lane do
       for id in ids do

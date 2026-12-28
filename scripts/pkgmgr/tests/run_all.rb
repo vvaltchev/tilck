@@ -17,10 +17,7 @@
 #   --fail-fast           Stop at the first failure
 #
 # MUTATION_RUN=1 in the environment is how the mutation driver runs
-# this: the run judges a mutant, which is dead at its first failure,
-# so it stops there; the sampled lane -- the quickest killer -- runs
-# before everything else; and the source audits (SourceAudit in
-# test_helper.rb), which no operator can fail, are left out.
+# this: the run judges a mutant (mutation/judge.rb).
 #
 # SEED=N in the environment is minitest's: the tests run in the order that
 # it gives. Each run says its own at the start, so that one that failed, or
@@ -38,7 +35,7 @@ $run_tilck_tests     = ARGV.delete("--run-also-tilck-tests")
 $exhaustive          = ARGV.delete("--exhaustive")
 $mutation            = ARGV.delete("--mutation")
 $judging             = !ENV["MUTATION_RUN"].to_s.empty?
-$fail_fast           = ARGV.delete("--fail-fast") || $judging
+$fail_fast           = ARGV.delete("--fail-fast")
 
 # A trace is for reading after a kill, and a kill takes the buffer
 # with it: unbuffered, or the last lines -- the ones that matter --
@@ -387,23 +384,12 @@ end
 
 Dir.glob(File.join(__dir__, "test_*.rb")).sort.each { |f| require f }
 
-# --- Judging a mutant: the quickest killer first, the audits not at all ---
+# --- Judging a mutant: all of it is here, and nothing is left to run ---
 
 if $judging && !$dry_run
-  require_relative 'exhaustive/runner'
-  Minitest::Runnable.runnables.reject! { |k| k.include?(SourceAudit) }
-  Minitest::Runnable.runnables.delete(TestExhaustive)
-
-  seed = ($exhaustive_seed || TestExhaustive::DEFAULT_SEED).to_i
-  problems = Exhaustive.self_test
-  problems += Exhaustive.sample_problems(TestExhaustive::SAMPLE, seed: seed)
-                        .first(3).map(&:to_s) if problems.empty?
-  if !problems.empty?
-    puts "  #{Term::RED256}the sampled lane disagrees (seed #{seed}):" \
-         "#{Term::RESET}"
-    problems.each { |p| puts p }
-    exit 1
-  end
+  require_relative 'mutation/judge'
+  exit 1 if !Judge.run(PrettyReporter.new)
+  Minitest::Runnable.runnables.clear
 end
 
 # --- Dry-run: list tests without running, then continue to system tests ---
