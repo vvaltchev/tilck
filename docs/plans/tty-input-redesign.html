@@ -1,0 +1,1396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tilck: the input side of the tty, before and after</title>
+<style>
+:root {
+    --bg: #fbfaf7;
+    --fg: #1d1f21;
+    --muted: #5f6368;
+    --rule: #dcd8cf;
+    --panel: #f2efe8;
+    --code-bg: #efece4;
+    --accent: #a5491f;
+    --link: #1f5fa5;
+    --ok: #2e6b3a;
+    --warn: #9a6a00;
+    --bad: #a12b2b;
+    --add-bg: #dff1e2;
+    --del-bg: #fae3e1;
+    --hl: #ffe27a;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #17181a;
+        --fg: #e3e1dc;
+        --muted: #9a9ca0;
+        --rule: #34363a;
+        --panel: #202225;
+        --code-bg: #23262a;
+        --accent: #e08a5b;
+        --link: #7fb2ea;
+        --ok: #7fc48d;
+        --warn: #d9b35a;
+        --bad: #e58080;
+        --add-bg: #1c3523;
+        --del-bg: #43201f;
+        --hl: #6f5a00;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.6 var(--sans);
+}
+main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem 6rem; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; letter-spacing: -.01em; }
+h2 {
+    font-size: 1.45rem; margin: 3.5rem 0 1rem; padding-top: 1rem;
+    border-top: 2px solid var(--rule);
+}
+h3 { font-size: 1.12rem; margin: 2.2rem 0 .6rem; }
+p, ul, ol, table, pre, .note { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.4rem; }
+li { margin-bottom: .3rem; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre {
+    font-family: var(--mono); font-size: .86em;
+    font-variant-ligatures: none;
+}
+code { background: var(--code-bg); padding: .08em .32em; border-radius: 3px; }
+.lede { font-size: 1.08rem; color: var(--muted); margin-bottom: 1.5rem; }
+.meta { color: var(--muted); font-size: .9rem; margin-bottom: 2rem; }
+.id {
+    font-family: var(--mono); font-size: .82em; font-weight: 600;
+    color: var(--accent); white-space: nowrap;
+}
+.note {
+    background: var(--panel); border-left: 3px solid var(--accent);
+    padding: .8rem 1rem; border-radius: 0 5px 5px 0;
+}
+.note > :last-child { margin-bottom: 0; }
+.tbl { overflow-x: auto; margin-bottom: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 0; }
+th, td {
+    text-align: left; vertical-align: top; padding: .5rem .65rem;
+    border-bottom: 1px solid var(--rule);
+}
+th {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); border-bottom: 2px solid var(--rule); white-space: nowrap;
+}
+td.diff { color: var(--bad); font-weight: 600; }
+td.was { background: var(--del-bg); }
+td.now { background: var(--add-bg); }
+tr.grp td {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); font-weight: 600; padding-top: 1rem;
+}
+.pill {
+    display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .03em;
+    padding: .05rem .45rem; border-radius: 999px; border: 1px solid currentColor;
+    white-space: nowrap;
+}
+.pill.warn { color: var(--warn); }
+.pill.ok { color: var(--ok); }
+.pill.muted { color: var(--muted); }
+details.more {
+    border-left: 3px solid var(--rule); padding: 0 0 0 1rem;
+    margin: 0 0 1rem;
+}
+details.more > summary {
+    cursor: pointer; color: var(--link); font-size: .9rem; padding: .15rem 0;
+}
+details.more[open] > summary { margin-bottom: .7rem; }
+details.more > :last-child { margin-bottom: 0; }
+.short {
+    background: var(--panel); border-radius: 6px; padding: .8rem 1rem;
+    margin: 0 0 1rem;
+}
+.short > :last-child { margin-bottom: 0; }
+.short ul { margin: .35rem 0 .6rem; }
+.cap { color: var(--muted); font-size: .88rem; }
+svg.dia {
+    display: block; width: 100%; height: auto; margin: 0 0 .5rem;
+    font-family: var(--sans);
+}
+svg.dia text { fill: var(--fg); font-size: 12.5px; }
+svg.dia text.m { fill: var(--muted); }
+svg.dia text.b { font-weight: 700; }
+svg.dia .mono { font-family: var(--mono); font-size: 11.5px; }
+svg.dia text.lab {
+    fill: var(--muted); font-size: 11px; font-weight: 700;
+    letter-spacing: .06em;
+}
+svg.dia text.badt { fill: var(--bad); }
+svg.dia text.okt { fill: var(--ok); }
+svg.dia .bx { fill: var(--panel); stroke: var(--rule); }
+svg.dia .sec { fill: var(--add-bg); stroke: var(--ok); }
+svg.dia .win { fill: var(--del-bg); stroke: var(--bad); stroke-dasharray: 5 3; }
+svg.dia .emp { fill: none; stroke: var(--rule); stroke-dasharray: 2 3; }
+svg.dia .arb { fill: none; stroke: var(--bad); stroke-width: 1.6; }
+svg.dia .aro { fill: none; stroke: var(--ok); stroke-width: 1.6; }
+svg.dia .dash { stroke-dasharray: 4 3; }
+.hdb { fill: var(--bad); }
+.hdo { fill: var(--ok); }
+svg.dia .dotb { fill: var(--bad); }
+svg.dia .doto { fill: var(--ok); }
+.gd {
+    border: 1px solid var(--rule); border-radius: 6px; margin-bottom: 1.5rem;
+    margin-top: 1.2rem;
+    background: var(--bg);
+    width: min(92vw, 94rem);
+    margin-left: calc((100% - min(92vw, 94rem)) / 2);
+}
+.gd-head {
+    background: var(--panel); padding: .4rem .8rem; font-size: .8rem;
+    color: var(--muted); display: flex; gap: .4rem 1rem; flex-wrap: wrap;
+    justify-content: space-between; border-radius: 6px 6px 0 0;
+}
+.gd-cols {
+    display: grid; grid-template-columns: 1fr 1fr; font-size: .72rem;
+    text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    border-top: 1px solid var(--rule); font-weight: 600;
+}
+.gd-cols > div { padding: .25rem .8rem; }
+.gd-cols > div + div { border-left: 1px solid var(--rule); }
+.gd-cols code { text-transform: none; letter-spacing: 0; }
+.gd-step { border-top: 1px solid var(--rule); }
+.gd-note {
+    display: flex; gap: .6rem; padding: .55rem .8rem; font-size: .9rem;
+    line-height: 1.45; background: var(--panel);
+}
+.gd-note .n {
+    flex: none; width: 1.45rem; height: 1.45rem; border-radius: 50%;
+    background: var(--accent); color: var(--bg); font-weight: 700;
+    font-size: .78rem; display: flex; align-items: center;
+    justify-content: center;
+}
+.gd-panes { display: grid; grid-template-columns: 1fr 1fr; }
+.pane { min-width: 0; background: var(--code-bg); }
+.pane + .pane { border-left: 1px solid var(--rule); }
+.pane pre {
+    margin: 0; border-radius: 0; padding: .45rem 0; font-size: .76rem;
+    line-height: 1.5; overflow-x: auto; background: none;
+}
+.pane pre .l {
+    display: block; position: relative; padding: 0 .7rem 0 1.5rem;
+    min-width: max-content;
+}
+.pane pre .l.add { background: var(--add-bg); }
+.pane pre .l.del { background: var(--del-bg); }
+.pane pre .l.add::before, .pane pre .l.del::before {
+    position: absolute; left: .5rem; font-weight: 700;
+}
+.pane pre .l.add::before { content: "+"; color: var(--ok); }
+.pane pre .l.del::before { content: "\2212"; color: var(--bad); }
+.pane pre .l.gap { color: var(--muted); font-style: italic; }
+.gd mark, mark.demo {
+    background: var(--hl); color: inherit; border-radius: 2px;
+    padding: 0 .12em; cursor: help; border-bottom: 1px dotted currentColor;
+}
+.gd mark:hover, .gd mark:focus { outline: 2px solid var(--accent); }
+#tip {
+    position: fixed; z-index: 20; max-width: 26rem; background: var(--fg);
+    color: var(--bg); padding: .45rem .65rem; border-radius: 5px;
+    font: .82rem/1.4 var(--sans); box-shadow: 0 3px 12px rgba(0, 0, 0, .3);
+    pointer-events: none;
+}
+#tip[hidden] { display: none; }
+.gd-legend { font-size: .9rem; color: var(--muted); }
+.gd-legend .lg { padding: 0 .35em; border-radius: 2px; white-space: nowrap; }
+.gd-legend .lg.add { background: var(--add-bg); color: var(--fg); }
+.gd-legend .lg.del { background: var(--del-bg); color: var(--fg); }
+.gd-legend mark.demo { color: var(--fg); cursor: default; }
+@media (max-width: 1000px) {
+    .gd { width: auto; margin-left: 0; }
+    .gd-cols { display: none; }
+    .gd-panes { grid-template-columns: 1fr; }
+    .pane + .pane { border-left: 0; border-top: 1px dashed var(--rule); }
+    .pane.old::before, .pane.new::before {
+        display: block; padding: .25rem .8rem 0; font: 600 .7rem var(--sans);
+        text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    }
+    .pane.old::before { content: "Today"; }
+    .pane.new::before { content: "Proposed"; }
+}
+nav.toc {
+    background: var(--panel); padding: 1rem 1.25rem; border-radius: 6px;
+    columns: 2; column-gap: 2rem; font-size: .93rem;
+}
+nav.toc ol { margin: 0; padding-left: 1.3rem; }
+nav.toc li { break-inside: avoid; }
+@media (max-width: 640px) { nav.toc { columns: 1; } }
+dl.q dt { font-weight: 600; margin-top: 1.2rem; }
+dl.q dd { margin: .25rem 0 0 0; }
+dl.q dd p { margin-bottom: .4rem; }
+</style>
+</head>
+<body>
+
+<!-- The arrow heads that the diagrams share -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdb"/></marker>
+<marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdo"/></marker>
+</defs>
+</svg>
+
+<main>
+
+<h1>The input side of the tty, before and after</h1>
+<p class="lede">
+What the code that takes typed bytes does today, the problems that come from
+it, and one design that removes them together.
+</p>
+<p class="meta">
+Draft 3 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
+(<a href="#decisions">chapter 13</a>); nothing of it is merged yet
+&middot; &ldquo;today&rdquo; is <code>exp-work</code> as pushed
+(<code>6f7e1317d</code>) &middot; the prototype is on the local branch
+<code>exp-tty-proto</code> &middot; the working plan is
+<a href="tty-input-design.md"><code>tty-input-design.md</code></a>.
+</p>
+
+<div class="note">
+<p><b>How to read this.</b> Every chapter opens with its short version, and
+shows today next to the proposal. What is below a blue
+&ldquo;Details&rdquo; line is for when you want more. In the code
+comparisons, today's code is on the left and the proposed code is on the
+right: <span class="gd-legend"><span class="lg del">removed</span>,
+<span class="lg add">added</span>, and a
+<mark class="demo">highlight</mark></span> has a note that appears when the
+pointer is on it. In the diagrams, green is a piece of code in which nobody
+else can run, and red is where something goes wrong.</p>
+<p>What stands behind a statement is marked:
+<span class="pill ok">measured</span> in a VM or on Linux,
+<span class="pill warn">prototype</span> run on the prototype,
+<span class="pill muted">by reading</span> the code.</p>
+</div>
+
+<nav class="toc">
+<ol>
+    <li><a href="#short">The short version</a></li>
+    <li><a href="#problems">The problems today</a></li>
+    <li><a href="#structures">The structures</a></li>
+    <li><a href="#key">A typed byte</a></li>
+    <li><a href="#full">A full buffer</a></li>
+    <li><a href="#wait">Input never waits for output</a></li>
+    <li><a href="#reader">A reader, and what wakes it</a></li>
+    <li><a href="#map">One design, every problem</a></li>
+    <li><a href="#linux">What a program sees, against Linux</a></li>
+    <li><a href="#others">The alternatives considered</a></li>
+    <li><a href="#proof">What is proven, and what is not</a></li>
+    <li><a href="#way">The way there</a></li>
+    <li><a href="#decisions">The decisions</a></li>
+</ol>
+</nav>
+
+<!-- ===================================================================== -->
+<h2 id="short">1. The short version</h2>
+
+<div class="short">
+<p><b>The input side of the tty has fourteen problems today that look
+unrelated.</b> Some are defects that a user can hit; some are code that is
+right only by a careful argument. Almost all of them come from two things:</p>
+<ul>
+    <li><b>The step that handles a typed byte has a wait in its
+        middle.</b></li>
+    <li><b>Where a line begins and where it ends is never written
+        down.</b></li>
+</ul>
+<p><b>The proposal changes those two things</b>, and the problems go away
+together:</p>
+<ul>
+    <li><b>A key is one step, with no wait inside.</b> With the preemption
+        disabled: draw the echo, then store the byte together with the value
+        that undoes that echo.</li>
+    <li><b>The boundaries are written down.</b> The ring stays; the last
+        <code>line_len</code> bytes of it are the line being typed, and
+        everything before them can be read. Where each finished line ends is
+        recorded with its last byte, when it is typed.</li>
+</ul>
+</div>
+
+<div class="tbl"><table>
+<tr><th></th><th>Today</th><th>Proposed</th></tr>
+<tr><td><b>A typed byte</b></td>
+    <td class="was">stored, then echoed, then its undo value stored later, if
+        a check says that it still counts</td>
+    <td class="now">echoed, then stored once with its value, in one step</td></tr>
+<tr><td><b>The line being typed</b></td>
+    <td class="was">not marked: found each time by searching for the
+        characters that end a line</td>
+    <td class="now">the last <code>line_len</code> bytes of the ring</td></tr>
+<tr><td><b>Where a finished line ends</b></td>
+    <td class="was">looked up when it is read, under the termios of that
+        moment</td>
+    <td class="now">recorded when it is typed</td></tr>
+<tr><td><b>A full buffer, serial</b></td>
+    <td class="was">who types waits for a reader, forever if the line has no
+        end</td>
+    <td class="now">the byte is dropped; a line end always fits</td></tr>
+<tr><td><b>A key during a program's write, serial</b></td>
+    <td class="was">waits for the whole write: Ctrl+C too, up to
+        5.7&nbsp;s</td>
+    <td class="now">handled at once, between two units of the write</td></tr>
+<tr><td><b>A blocked <code>read()</code></b></td>
+    <td class="was">wakes every 250&nbsp;ms to look again</td>
+    <td class="now">sleeps until there is input or a signal</td></tr>
+<tr><td><b>A <code>read()</code> in raw mode</b></td>
+    <td class="was">one byte</td>
+    <td class="now">all that is there</td></tr>
+</table></div>
+
+<p><b>It is not a rewrite of the subsystem.</b> In the prototype,
+<code>tty_input.c</code> goes from 884 lines to 792, and the terminal's
+interface (<code>echo()</code> returns 16 bits, <code>undo_echo()</code>
+takes them back) stays as it is.</p>
+
+<p><b>The six decisions</b> are taken: <a href="#decisions">chapter 13</a>.</p>
+
+<!-- ===================================================================== -->
+<h2 id="problems">2. The problems today</h2>
+
+<div class="short">
+<p>Fourteen problems, in four groups. The first two groups each have one
+cause. The other two are defects in the same code, which the same change
+removes on the way.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>#</th><th>Problem</th><th>What a user or a program sees</th><th>How known</th></tr>
+
+<tr class="grp"><td colspan="4">Cause A: a wait in the middle of a key</td></tr>
+<tr><td class="id">1</td>
+    <td><b>The undo value of a byte is stored later than the byte</b>, and a
+        check by slot decides whether it still counts.</td>
+    <td>Nothing today. The check is right only while a tty has one source of
+        typed bytes; with two, a value can land on another byte.</td>
+    <td><span class="pill muted">by reading</span></td></tr>
+<tr><td class="id">2</td>
+    <td><b>On a serial tty a key waits for the end of a program's
+        write.</b></td>
+    <td>Ctrl+C is not handled for up to 5.7&nbsp;s, on any of the four
+        serial ports.</td>
+    <td><span class="pill muted">by reading</span></td></tr>
+<tr><td class="id">3</td>
+    <td><b>A serial key reads the termios in pieces.</b></td>
+    <td>Nothing found; a <code>tcsetattr()</code> can come in between, and
+        nothing makes each mix harmless.</td>
+    <td><span class="pill muted">by reading</span></td></tr>
+
+<tr class="grp"><td colspan="4">Cause B: the boundaries of a line are not written down</td></tr>
+<tr><td class="id">4</td>
+    <td><b>The line ends are counted, and recounted at each
+        <code>tcsetattr()</code></b> by a scan of the ring.</td>
+    <td>Nothing today. One too many in the count, and a <code>read()</code>
+        returns 0, which is the end of the file.</td>
+    <td><span class="pill muted">by reading</span></td></tr>
+<tr><td class="id">5</td>
+    <td><b>In a full ring, the end of a line takes the place of the last
+        typed byte.</b></td>
+    <td>The last character of a very long line is lost.</td>
+    <td><span class="pill muted">by reading</span></td></tr>
+<tr><td class="id">6</td>
+    <td><b>ERASE takes bytes that were never a part of the line</b>: what was
+        typed before ICANON came on, and a terminal's reply.</td>
+    <td>A byte is erased from the input with nothing erased on the
+        screen.</td>
+    <td><span class="pill ok">measured</span></td></tr>
+<tr><td class="id">7</td>
+    <td><b>What was typed in raw mode cannot be read after ICANON comes
+        on</b>, until the next Enter.</td>
+    <td>Linux gives it at once.</td>
+    <td><span class="pill ok">measured</span></td></tr>
+<tr><td class="id">14</td>
+    <td><b>Where a finished line ends is judged again when it is read</b>,
+        under the termios of that moment.</td>
+    <td>A Ctrl+D typed as data in raw mode is the end of the file for the
+        next canonical reader. Two lines can come out as one, or not,
+        depending on when the reader runs. Linux keeps each line as it was
+        typed.</td>
+    <td><span class="pill ok">measured</span></td></tr>
+
+<tr class="grp"><td colspan="4">Who types waits for the readers</td></tr>
+<tr><td class="id">8</td>
+    <td><b>A line of more than 1024 characters stops a serial console's input
+        for good.</b></td>
+    <td>After it, Enter, Ctrl+D and Ctrl+C do nothing. The other three ports
+        stop too.</td>
+    <td><span class="pill ok">measured</span></td></tr>
+<tr><td class="id">9</td>
+    <td><b>Ctrl+C does nothing after 1&nbsp;KB typed ahead on a serial
+        console.</b></td>
+    <td><code>sleep 15</code> ended by itself, 12.7&nbsp;s after the Ctrl+C.
+        With five lines typed ahead: 0.05&nbsp;s.</td>
+    <td><span class="pill ok">measured</span></td></tr>
+
+<tr class="grp"><td colspan="4">What a reader takes, and how it sleeps</td></tr>
+<tr><td class="id">10</td>
+    <td><b>A blocked <code>read()</code> wakes every 250&nbsp;ms.</b> The
+        timeout covers a lost wake-up, and also a second thing that no
+        comment names.</td>
+    <td>Four wake-ups a second for each blocked reader.</td>
+    <td><span class="pill warn">prototype</span></td></tr>
+<tr><td class="id">11</td>
+    <td><b>One wake-up for the readers and for <code>poll()</code>.</b></td>
+    <td>If the task in <code>poll()</code> gets it, a blocked reader gets its
+        line up to 250&nbsp;ms late.</td>
+    <td><span class="pill muted">by reading</span></td></tr>
+<tr><td class="id">12</td>
+    <td><b>Without ICANON a <code>read()</code> returns one byte.</b></td>
+    <td>One system call for each byte of each escape sequence. Linux returns
+        all that is there.</td>
+    <td><span class="pill ok">measured</span></td></tr>
+<tr><td class="id">13</td>
+    <td><b><code>poll()</code> with VMIN at 0 always says
+        &ldquo;readable&rdquo;.</b></td>
+    <td>A program that polls spins.</td>
+    <td><span class="pill muted">by reading</span></td></tr>
+</table></div>
+
+<p class="cap">Measured in a VM: i386, KVM, the serial console, the default
+build. &ldquo;Against Linux&rdquo; means a pseudo terminal in the
+sandbox.</p>
+
+<details class="more">
+<summary>Details: who runs where today</summary>
+<div class="tbl"><table>
+<tr><th>Who</th><th>Runs in</th><th>Preemption</th></tr>
+<tr><td>The keyboard's handlers, down to the echo</td>
+    <td>the worker thread of the keyboard</td>
+    <td>disabled for all of it (<code>kb.c:232-242</code>)</td></tr>
+<tr><td>The serial port's bottom half</td>
+    <td>the worker thread of the serial ports, one for the four ports</td>
+    <td>enabled. It sleeps in two places: on the write lock (the echo), and
+        waiting for room in a full ring</td></tr>
+<tr><td>A reply of the terminal to a query</td>
+    <td>inside a draw unit of whoever writes</td><td>disabled</td></tr>
+<tr><td>A reader</td><td>a task in <code>read()</code></td>
+    <td>enabled, with one section for the take</td></tr>
+<tr><td><code>tcsetattr()</code></td><td>a task in <code>ioctl()</code></td>
+    <td>one section</td></tr>
+</table></div>
+<p>So the two terminals differ today, by accident: the keyboard happens to
+type with the preemption disabled, and the serial port does not. Problems 1,
+2, 3, 8 and 9 exist only on a serial tty for that reason.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="structures">3. The structures</h2>
+
+<div class="short">
+<p><b>Today:</b> one ring for everything that nobody has read, an undo value
+for each of its 1024 slots, and three more fields that keep them in step.</p>
+<p><b>Proposed:</b> the same ring, one number, a plain stack for the line
+only, and a mark where each finished line ends.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 920 352" role="img"
+     aria-label="The input structures today and proposed. Today: one ring whose content is not divided, a parallel array of undo values for every slot, and three bookkeeping fields. Proposed: the same ring divided by line_len into what can be read and the line being typed, with a stack of undo values for the line only.">
+<text x="0" y="12" class="lab">TODAY</text>
+
+<rect class="emp" x="0" y="24" width="110" height="42" rx="3"/>
+<text x="55" y="49" text-anchor="middle" class="m">free</text>
+<rect class="bx" x="110" y="24" width="680" height="42" rx="3"/>
+<text x="330" y="42" text-anchor="middle" class="b">finished lines</text>
+<text x="330" y="58" text-anchor="middle" class="m">a read() can take them</text>
+<text x="675" y="42" text-anchor="middle" class="b">the line being typed</text>
+<text x="675" y="58" text-anchor="middle" class="m">ERASE can edit it</text>
+<rect class="emp" x="790" y="24" width="130" height="42" rx="3"/>
+<text x="855" y="49" text-anchor="middle" class="m">free</text>
+<path class="arb dash" d="M560 18 V74"/>
+<text x="560" y="90" text-anchor="middle" class="badt">where does the line begin? Not stored: searched for at each erase, under the termios of that moment</text>
+
+<rect class="bx" x="0" y="104" width="920" height="28" rx="3"/>
+<text x="460" y="122" text-anchor="middle"><tspan class="mono">input_echo[1024]</tspan>: one undo value for every slot of the ring, also the slots that no erase can reach</text>
+
+<rect class="bx" x="0" y="142" width="130" height="28" rx="3"/>
+<text x="65" y="160" text-anchor="middle" class="mono">echo_slot</text>
+<rect class="bx" x="140" y="142" width="200" height="28" rx="3"/>
+<text x="240" y="160" text-anchor="middle" class="mono">end_line_delim_count</text>
+<rect class="bx" x="350" y="142" width="130" height="28" rx="3"/>
+<text x="415" y="160" text-anchor="middle" class="mono">output_cond</text>
+<text x="494" y="160" class="m">three fields that exist to keep the rest in step</text>
+
+<text x="0" y="214" class="lab">PROPOSED</text>
+
+<rect class="emp" x="0" y="226" width="110" height="42" rx="3"/>
+<text x="55" y="251" text-anchor="middle" class="m">free</text>
+<rect class="bx" x="110" y="226" width="450" height="42" rx="3"/>
+<text x="335" y="244" text-anchor="middle" class="b">what a read() can take</text>
+<text x="335" y="260" text-anchor="middle" class="m">nobody edits this part</text>
+<rect class="sec" x="560" y="226" width="230" height="42" rx="3"/>
+<text x="675" y="244" text-anchor="middle" class="b">the line being typed</text>
+<text x="675" y="260" text-anchor="middle" class="m">only who types touches it</text>
+<rect class="emp" x="790" y="226" width="130" height="42" rx="3"/>
+<text x="855" y="251" text-anchor="middle" class="m">free</text>
+
+<path class="aro" d="M230 226 V268 M450 226 V268 M560 226 V268"/>
+<text x="335" y="290" text-anchor="middle" class="okt">the marks: where each line ended, recorded when it was typed</text>
+<path class="aro" d="M560 274 V290 M790 274 V290 M560 282 H790"/>
+<text x="675" y="304" text-anchor="middle" class="okt"><tspan class="mono">line_len</tspan> bytes</text>
+
+<rect class="sec" x="560" y="314" width="230" height="28" rx="3"/>
+<text x="675" y="332" text-anchor="middle"><tspan class="mono">line_undo[]</tspan>: a stack</text>
+<text x="548" y="332" text-anchor="end" class="m">one undo value for each byte of the line, pushed and popped with it</text>
+</svg>
+
+<ul>
+    <li><b>Ending a line</b> is <code>line_len = 0</code>. Nothing is copied,
+        so nothing can fail to fit.</li>
+    <li><b>Without ICANON</b> the line is always empty: each byte can be read
+        as soon as it comes.</li>
+    <li><b>An erase</b> stops when <code>line_len</code> is 0. It cannot reach
+        a byte that a reader can take.</li>
+    <li><b>A reader</b> takes from the front, at most what is before the
+        line.</li>
+    <li><b>The end of a line is a mark</b> stored with its last byte: two
+        bits for each place of the ring. A canonical reader stops at the
+        first mark, and does not look at the termios.</li>
+</ul>
+
+<h3>Where a finished line ends</h3>
+<div class="tbl"><table>
+<tr><th></th><th>Today</th><th>Proposed</th></tr>
+<tr><td>When it is decided</td>
+    <td class="was">when the line is read: the reader looks for a byte that
+        ends a line under the termios of that moment</td>
+    <td class="now">when the byte is typed: it is stored with a mark</td></tr>
+<tr><td>A Ctrl+D typed with ICANON</td>
+    <td class="was">the byte 0x04 in the ring; a reader that finds it there
+        takes it for the end of the file, however it was typed</td>
+    <td class="now">a place with the mark &ldquo;end of file, not
+        data&rdquo;</td></tr>
+<tr><td>ICANON is switched with input pending</td>
+    <td class="was">nothing is recorded: what is pending joins the line typed
+        after it, unless a reader comes in between</td>
+    <td class="now">what is pending is closed with a mark: it is read by
+        itself, whenever the reader comes</td></tr>
+<tr><td>What a read returns depends on</td>
+    <td class="was">what was typed, the termios now, and when the reader
+        runs</td>
+    <td class="now">what was typed, and the mode it was typed in</td></tr>
+</table></div>
+<p>The marks are written in the same section as their byte, so they need no
+check of their own. Without ICANON a reader does not look at them.</p>
+<p>What goes away: the undo value per slot, <code>echo_slot</code>,
+<code>end_line_delim_count</code> and its recount,
+<code>output_cond</code>. Nothing is allocated while a key is handled, today
+or in the proposal.</p>
+
+<details class="more">
+<summary>Details: memory</summary>
+<p>Today: 1 KB for the ring and 2 KB for the undo values, for each tty. The
+proposal: the same, with lines of 1023 characters as today
+(<a href="#decisions">decision 4</a>), and 256 bytes for the marks.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="key">4. A typed byte</h2>
+
+<div class="short">
+<p><b>Today:</b> three stages, and between the first and the third the thread
+that types can sleep while everybody else runs.</p>
+<p><b>Proposed:</b> one stage. Everybody else runs before it or after it.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 920 290" role="img"
+     aria-label="How a typed byte is handled. Today: a first section stores the byte, then the echo is drawn, which on a serial tty sleeps behind a program's write while readers, flushes and termios changes can happen, then a second section stores the undo value if a check passes. Proposed: one section that checks the room, draws the echo and stores the byte with its value.">
+<text x="0" y="12" class="lab">TODAY</text>
+<text x="0" y="58" class="m">who types</text>
+
+<rect class="sec" x="110" y="26" width="170" height="60" rx="3"/>
+<text x="195" y="45" text-anchor="middle" class="b">Section 1</text>
+<text x="195" y="62" text-anchor="middle">store the byte</text>
+<text x="195" y="78" text-anchor="middle">its undo value: 0</text>
+
+<rect class="win" x="290" y="26" width="440" height="60" rx="3"/>
+<text x="510" y="45" text-anchor="middle" class="b">Draw the echo</text>
+<text x="510" y="62" text-anchor="middle">on a serial tty this sleeps on the terminal's write lock,</text>
+<text x="510" y="78" text-anchor="middle">for as long as a program's write lasts</text>
+
+<rect class="sec" x="740" y="26" width="180" height="60" rx="3"/>
+<text x="830" y="45" text-anchor="middle" class="b">Section 2</text>
+<text x="830" y="62" text-anchor="middle">store the undo value,</text>
+<text x="830" y="78" text-anchor="middle">if the slot still waits</text>
+
+<text x="0" y="131" class="m">everybody else</text>
+<rect class="bx" x="290" y="114" width="150" height="28" rx="3"/>
+<text x="365" y="132" text-anchor="middle">a reader takes the byte</text>
+<rect class="bx" x="448" y="114" width="156" height="28" rx="3"/>
+<text x="526" y="132" text-anchor="middle">a flush empties the ring</text>
+<rect class="bx" x="612" y="114" width="118" height="28" rx="3"/>
+<text x="671" y="132" text-anchor="middle">termios change</text>
+<path class="arb" d="M365 114 V90" marker-end="url(#ahb)"/>
+<path class="arb" d="M526 114 V90" marker-end="url(#ahb)"/>
+<path class="arb" d="M671 114 V90" marker-end="url(#ahb)"/>
+
+<text x="0" y="186" class="lab">PROPOSED</text>
+<text x="0" y="232" class="m">who types</text>
+
+<rect class="sec" x="110" y="200" width="810" height="60" rx="3"/>
+<text x="515" y="219" text-anchor="middle" class="b">One section</text>
+<text x="515" y="236" text-anchor="middle">is there room?  &#8594;  draw the echo, get its undo value  &#8594;  store the byte and the value together</text>
+<text x="515" y="252" text-anchor="middle">&#8594;  if it ends the line: <tspan class="mono">line_len = 0</tspan>, wake the readers</text>
+
+<text x="110" y="282" class="m">everybody else runs before the section or after it, never inside</text>
+</svg>
+
+<p><b>The late store today.</b> Because the byte is in the ring before its
+echo is drawn, the code remembers which slot waits for an undo value, and
+stores the value only if that slot still waits. With one source of typed
+bytes for each tty, as today, that is right. It is a property that holds by
+a check at the right moment; in the proposal there is no such moment.</p>
+
+<div class="gd">
+<div class="gd-head"><span><b>Typing a byte</b></span>
+<span><code>kernel/tty/tty_input.c</code></span></div>
+<div class="gd-cols"><div>Today: <code>tty_inbuf_write_elem()</code></div>
+<div>Proposed: <code>tty_type()</code> (from the prototype)</div></div>
+
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>The order.</b> Today: store, then draw, then store again. Proposed: draw, then store once.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l del">static void</span><span class="l del">tty_inbuf_write_elem(struct tty *t, u8 c, <mark tabindex="0" data-tip="True for a serial port: the caller may sleep until a reader makes room. The argument goes through five functions. See chapter 5.">bool block</mark>)</span><span class="l">{</span><span class="l del">    enum tty_echo_type echo;</span><span class="l del">    u32 <mark tabindex="0" data-tip="Remembered across the sleep, to find out afterwards whether the byte is still there.">slot</mark> = TTY_NO_SLOT;</span><span class="l del">    bool ok;</span><span class="l gap">⋮</span><span class="l del">    while (true) {</span><span class="l del"> </span><span class="l del">        disable_preemption();</span><span class="l del">        {</span><span class="l del">            echo = tty_get_echo_type(t, c);</span><span class="l del">            ok = <mark tabindex="0" data-tip="Stage 1: the byte goes in the ring, with 0 as its undo value. From here on, readers can take it.">tty_inbuf_try_write</mark>(t, c, block);</span><span class="l del"> </span><span class="l del">            if (ok)</span><span class="l del">                slot = tty_inbuf_wait_for_echo(t);</span><span class="l del">        }</span><span class="l del">        <mark tabindex="0" data-tip="The section ends here. On a serial tty, everybody else can run between this line and the store of the value.">enable_preemption();</mark></span><span class="l del"> </span><span class="l del">        if (LIKELY(ok)) {</span><span class="l del">            /* Everything is fine, we wrote the `c` in the ringbuf */</span><span class="l del">            tty_inbuf_set_echo(t, slot, <mark tabindex="0" data-tip="Stage 2: the echo. On a serial tty it sleeps on the terminal's write lock, for as long as a program's write lasts.">tty_draw_echo</mark>(t, c, echo));</span><span class="l del">            break;</span><span class="l del">        }</span></pre></div><div class="pane new"><pre><span class="l add">static void tty_type(struct tty *t, u8 c)</span><span class="l">{</span><span class="l add">    const bool canon = !!(t-&gt;c_term.c_lflag &amp; ICANON);</span><span class="l add">    const bool line_end = canon &amp;&amp; tty_is_line_delim_char(t, c);</span><span class="l add">    u16 undo;</span><span class="l add"> </span><span class="l add">    <mark tabindex="0" data-tip="The whole key is one section: the caller disabled the preemption before the mapping of CR and NL and the special characters, so the key sees one set of termios (problem 3).">ASSERT(!is_preemption_enabled());</mark></span><span class="l add"> </span><span class="l add">    if (!<mark tabindex="0" data-tip="Looked at before the echo: a byte that will not fit is not drawn. The last free place is kept for the end of a line.">tty_inbuf_has_room</mark>(t, 1, line_end))</span><span class="l add">        return;</span><span class="l add"> </span><span class="l add">    undo = <mark tabindex="0" data-tip="The echo is one unit, drawn at once. It takes no lock and cannot sleep.">tty_draw_echo</mark>(t, c, tty_get_echo_type(t, c));</span><span class="l add"> </span><span class="l add">    if (!<mark tabindex="0" data-tip="The byte and its undo value are stored together. This is the only store of an undo value in the file.">tty_inbuf_add</mark>(t, c, undo))</span><span class="l add">        <mark tabindex="0" data-tip="Only one way to get here: with ECHOCTL off, the echo completed a query that the user typed by hand, and the terminal's reply took the room. Nobody else drew in between, so the undo is exact.">t-&gt;tintf-&gt;undo_echo</mark>(t-&gt;tstate, &amp;undo, 1);</span><span class="l">}</span></pre></div></div></div>
+
+<div class="gd-step"><div class="gd-note"><span class="n">2</span><div><b>The store.</b> Today three functions and a field decide whether a late value still belongs to its byte. Proposed: one function stores both.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l del">static bool tty_inbuf_push(struct tty *t, u8 c)</span><span class="l">{</span><span class="l gap">⋮</span><span class="l del">    <mark tabindex="0" data-tip="Every push must clear the value of its slot: a late store may have left a stale one in a free slot. A rule for all the code that will ever write in the ring.">t-&gt;input_echo[slot] = 0;</mark></span><span class="l del"> </span><span class="l del">    if (t-&gt;echo_slot == slot)</span><span class="l del">        <mark tabindex="0" data-tip="Somebody waits for the value of this slot, for a byte that is not there anymore: the wait is cancelled.">t-&gt;echo_slot = TTY_NO_SLOT;</mark></span><span class="l del"> </span><span class="l del">    return true;</span><span class="l">}</span><span class="l gap">⋮</span><span class="l del">static u32 tty_inbuf_wait_for_echo(struct tty *t)</span><span class="l">{</span><span class="l gap">⋮</span><span class="l del">    t-&gt;echo_slot = (rb-&gt;write_pos + rb-&gt;max_elems - 1) % rb-&gt;max_elems;</span><span class="l del">    return t-&gt;echo_slot;</span><span class="l">}</span><span class="l gap">⋮</span><span class="l del">static void tty_inbuf_set_echo(struct tty *t, u32 slot, u16 echo)</span><span class="l">{</span><span class="l del">    disable_preemption();</span><span class="l del">    {</span><span class="l del">        if (<mark tabindex="0" data-tip="The check at the right moment. Right with one source of typed bytes. With two, the same slot can hold another typed byte that waits for its own value, and this test passes for the wrong one.">t-&gt;echo_slot == slot</mark>) {</span><span class="l del">            t-&gt;input_echo[slot] = echo;</span><span class="l del">            t-&gt;echo_slot = TTY_NO_SLOT;</span><span class="l del">        }</span><span class="l del">    }</span><span class="l del">    enable_preemption();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l add">static bool tty_inbuf_add(struct tty *t, u8 c, u16 undo)</span><span class="l">{</span><span class="l add">    const bool canon = !!(t-&gt;c_term.c_lflag &amp; ICANON);</span><span class="l add">    const bool line_end = canon &amp;&amp; tty_is_line_delim_char(t, c);</span><span class="l add"> </span><span class="l add">    if (!tty_inbuf_has_room(t, 1, line_end))</span><span class="l add">        return false;</span><span class="l add"> </span><span class="l add">    <mark tabindex="0" data-tip="The value goes on the stack of the line, at the same index as the byte in the line.">t-&gt;line_undo[t-&gt;line_len++] = undo;</mark></span><span class="l add">    DEBUG_CHECKED_SUCCESS(ringbuf_write_elem1(&amp;t-&gt;input_ringbuf, c));</span><span class="l add"> </span><span class="l add">    if (<mark tabindex="0" data-tip="Without ICANON every byte can be read at once, so the line is always empty. With it, the end of a line hands the whole line to the readers.">!canon || line_end</mark>)</span><span class="l add">        tty_inbuf_commit(t);</span><span class="l add"> </span><span class="l add">    return true;</span><span class="l">}</span></pre></div></div></div>
+
+<div class="gd-step"><div class="gd-note"><span class="n">3</span><div><b>The end of a line.</b> Today a count of the line-end bytes is kept in step with the ring, and recounted when the termios change. Proposed: the boundary moves.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l del">    ok = tty_inbuf_push(t, c);</span><span class="l del"> </span><span class="l del">    if (!ok &amp;&amp; delim &amp;&amp; !(block &amp;&amp; t-&gt;end_line_delim_count)) {</span><span class="l del"> </span><span class="l del">        <mark tabindex="0" data-tip="The ring is full and this byte ends the line: the last typed byte is thrown away to make room for it (problem 5).">DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &amp;last, &amp;last_echo));</mark></span><span class="l del"> </span><span class="l del">        if (tty_is_line_delim_char(t, last))</span><span class="l del">            t-&gt;end_line_delim_count--;</span><span class="l del"> </span><span class="l del">        ok = tty_inbuf_push(t, c);</span><span class="l del">    }</span><span class="l del"> </span><span class="l del">    if (ok &amp;&amp; delim)</span><span class="l del">        t-&gt;end_line_delim_count++;</span><span class="l gap">⋮</span><span class="l del">void tty_inbuf_recount_delims(struct tty *t)</span><span class="l">{</span><span class="l gap">⋮</span><span class="l del">    for (u32 i = 0; i &lt; ringbuf_get_elems(rb); i++) {</span><span class="l del">        if (<mark tabindex="0" data-tip="After each tcsetattr() the whole ring is scanned: VEOL or ICANON may have changed, and with them which bytes end a line (problem 4).">tty_is_line_delim_char</mark>(t, ringbuf_peek_elem1(rb, i)))</span><span class="l del">            t-&gt;end_line_delim_count++;</span><span class="l del">    }</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l add">static void tty_inbuf_commit(struct tty *t)</span><span class="l">{</span><span class="l add">    ASSERT(!is_preemption_enabled());</span><span class="l add"> </span><span class="l add">    <mark tabindex="0" data-tip="The line becomes a part of what can be read. Nothing is copied, so nothing can fail to fit.">t-&gt;line_len = 0;</mark></span><span class="l add">    <mark tabindex="0" data-tip="All the waiters, not one: a reader and a task in poll() wait on the same condition, and each checks again (problem 11).">kcond_signal_all</mark>(&amp;t-&gt;input_cond);</span><span class="l">}</span><span class="l gap">⋮</span><span class="l add">void tty_inbuf_on_termios_change(struct tty *t)</span><span class="l">{</span><span class="l add">    ASSERT(!is_preemption_enabled());</span><span class="l add"> </span><span class="l add">    if (!(t-&gt;c_term.c_lflag &amp; ICANON))</span><span class="l add">        <mark tabindex="0" data-tip="ICANON went off with a line half typed: its bytes can be read as they are. Constant time, no scan.">t-&gt;line_len = 0;</mark></span><span class="l add"> </span><span class="l add">    kcond_signal_all(&amp;t-&gt;input_cond);</span><span class="l">}</span></pre></div></div></div>
+
+<div class="gd-step"><div class="gd-note"><span class="n">4</span><div><b>An erase.</b> Today it looks for the beginning of the line at each byte. Proposed: it stops when the line is empty.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l del">    while (n &lt; max &amp;&amp; <mark tabindex="0" data-tip="Any byte in the ring is a candidate, also one that a reader is about to take.">!ringbuf_is_empty(rb)</mark>) {</span><span class="l"> </span><span class="l">        u8 c = ringbuf_peek_elem1(rb, (u32)ringbuf_get_elems(rb) - 1);</span><span class="l">        const bool blank = c == &#x27; &#x27; || c == &#x27;\t&#x27;;</span><span class="l"> </span><span class="l del">        if (<mark tabindex="0" data-tip="Where the line begins is found here, under the termios of now. Bytes typed before ICANON came on, and a terminal's reply, have no line end before them: ERASE takes them (problem 6).">tty_is_line_delim_char(t, c)</mark>)</span><span class="l del">            break;</span><span class="l del"> </span><span class="l">        if (ctrl_type == VWERASE &amp;&amp; *in_word &amp;&amp; blank)</span><span class="l">            break;</span><span class="l"> </span><span class="l del">        DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &amp;c, &amp;echoes[n]));</span></pre></div><div class="pane new"><pre><span class="l add">    while (n &lt; max &amp;&amp; <mark tabindex="0" data-tip="The erase cannot reach a byte that can be read: it stops at the boundary.">t-&gt;line_len &gt; 0</mark>) {</span><span class="l"> </span><span class="l">        u8 c = ringbuf_peek_elem1(rb, (u32)ringbuf_get_elems(rb) - 1);</span><span class="l">        const bool blank = c == &#x27; &#x27; || c == &#x27;\t&#x27;;</span><span class="l"> </span><span class="l">        if (ctrl_type == VWERASE &amp;&amp; *in_word &amp;&amp; blank)</span><span class="l">            break;</span><span class="l"> </span><span class="l add">        DEBUG_CHECKED_SUCCESS(<mark tabindex="0" data-tip="Removes the last byte of the ring and pops its value from line_undo[]: the byte and the value leave together, as they came.">tty_inbuf_take_back</mark>(t, &amp;c, &amp;echoes[n]));</span></pre></div></div></div>
+</div>
+
+<h3>What holds by construction</h3>
+
+<ol>
+    <li>The input changes only in sections with the preemption disabled, and
+        no section sleeps.</li>
+    <li>A byte of the line and what undoes its echo are stored together,
+        after the echo is drawn.</li>
+    <li>A reader never takes a byte of the line, and who types never touches
+        a byte that can be read.</li>
+    <li><b>The line and what the screen shows of it change together:</b> an
+        echo with its store, a take-back with its undo, each in one
+        section.</li>
+    <li>A line being typed can always be ended.</li>
+    <li>Who types never waits for a reader, and a reader that waits misses no
+        line.</li>
+    <li>A key is handled under one set of termios.</li>
+</ol>
+
+<details class="more">
+<summary>Details: why each one cannot be broken</summary>
+<div class="tbl"><table>
+<tr><th>#</th><th>Why it holds</th></tr>
+<tr><td>1</td><td>Each of the seven functions that touch the input asserts it;
+    the terminal's <code>echo()</code> and <code>undo_echo()</code> draw one
+    unit and take no lock.</td></tr>
+<tr><td>2</td><td><code>tty_inbuf_add()</code> is the only store of an undo
+    value, and it stores the byte in the next line.</td></tr>
+<tr><td>3</td><td>A reader takes at most <code>elems - line_len</code> bytes
+    from the front; a take-back does nothing when <code>line_len</code> is
+    0.</td></tr>
+<tr><td>4</td><td>The two halves of each pair are in the same section, so
+    wherever another task can run, the values of the line, undone last
+    first, undo what the screen shows of it (as long as no program has
+    written there).</td></tr>
+<tr><td>5</td><td>A byte that does not end a line needs two free places, so
+    after it one is left; only a line end takes it, and that hands the line
+    to the readers.</td></tr>
+<tr><td>6</td><td>The typing path has no wait at all. The check and the sleep
+    of a reader are one section, and the end of a line wakes all: chapter
+    7.</td></tr>
+<tr><td>7</td><td>The key is one section, and so is
+    <code>tcsetattr()</code>.</td></tr>
+</table></div>
+</details>
+
+<details class="more">
+<summary>Details: what happens when the modes change, and on a flush</summary>
+<div class="tbl"><table>
+<tr><th>What happens</th><th>Today</th><th>Proposed</th></tr>
+<tr><td>ICANON goes off with a line half typed</td>
+    <td>The count of the line ends is set to 0; the bytes can be read.</td>
+    <td><code>line_len = 0</code>, and the last byte gets a mark: the bytes
+        can be read, as a line by itself. As on Linux.</td></tr>
+<tr><td>ICANON comes on with bytes that nobody has read</td>
+    <td>They become the beginning of the line: no reader gets them before the
+        next Enter, and ERASE can take them.</td>
+    <td>The last of them gets a mark: they can be read at once, as a line by
+        itself, and ERASE does not reach them. As on Linux.</td></tr>
+<tr><td>ECHO goes off or on in the middle of a line</td>
+    <td colspan="2">Nothing, in both. Each byte has the value of what its own
+        echo did, which is 0 if it had none: a password typed with ECHO off
+        is still erased, and nothing is drawn for it.</td></tr>
+<tr><td>A flush from another task</td>
+    <td>The ring is emptied in a section; a key that is in the middle of its
+        three stages finds out at the third.</td>
+    <td>The ring is empty and <code>line_len</code> is 0, in one section. A
+        key is one section too: the flush comes before it or after it.</td></tr>
+<tr><td>Ctrl+C, Ctrl+\, Ctrl+Z</td>
+    <td>Echoed first, which on a serial tty waits; then the flush and the
+        signal.</td>
+    <td>Their echo, the flush and the signal are inside the key's
+        section.</td></tr>
+</table></div>
+</details>
+
+<details class="more">
+<summary>Details: what it costs</summary>
+<ul>
+    <li><b>For each typed byte</b>, one section: the mapping of CR and NL, the
+        table of the special characters, the room, the echo (one to three
+        bytes), one store in each of two arrays.</li>
+    <li><b>The longest sections.</b> An echo on a serial line at 115200 baud:
+        0.17&nbsp;ms for two bytes. An erase: one unit of undo, at most 55
+        bytes there, 4.8&nbsp;ms. A unit of a program's write is 64 bytes
+        there today, 5.6&nbsp;ms, with the preemption disabled: nothing here
+        is longer than what is accepted today.</li>
+    <li><b>A change of the termios</b> is constant time; today it scans the
+        ring.</li>
+</ul>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="full">5. A full buffer</h2>
+
+<div class="short">
+<p><b>Today:</b> on a serial tty, the thread that types waits for a reader to
+make room. If the ring is full of a line with no end, each waits for the
+other, forever.</p>
+<p><b>Proposed:</b> who types never waits. A byte that does not fit is
+dropped, and one place is always kept for the end of a line.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 920 232" role="img"
+     aria-label="The deadlock of a full ring on a serial tty today: the serial thread waits for room, room comes only when a reader takes a whole line, the line is whole only when Enter is handled, and Enter is handled by the serial thread. Proposed: nobody waits.">
+<text x="0" y="12" class="lab">TODAY: A LINE OF MORE THAN 1024 CHARACTERS, ON A SERIAL CONSOLE</text>
+
+<rect class="win" x="0" y="26" width="270" height="58" rx="3"/>
+<text x="135" y="50" text-anchor="middle" class="b">The serial thread</text>
+<text x="135" y="68" text-anchor="middle">waits for room in the ring</text>
+
+<rect class="bx" x="325" y="26" width="270" height="58" rx="3"/>
+<text x="460" y="50" text-anchor="middle" class="b">A reader</text>
+<text x="460" y="68" text-anchor="middle">makes room only by taking a whole line</text>
+
+<rect class="bx" x="650" y="26" width="270" height="58" rx="3"/>
+<text x="785" y="50" text-anchor="middle" class="b">The line</text>
+<text x="785" y="68" text-anchor="middle">is whole only when Enter is handled</text>
+
+<path class="arb" d="M270 55 H321" marker-end="url(#ahb)"/>
+<path class="arb" d="M595 55 H646" marker-end="url(#ahb)"/>
+<path class="arb" d="M785 84 V118 H135 V88" marker-end="url(#ahb)"/>
+<text x="460" y="136" text-anchor="middle" class="badt">Enter is handled by the serial thread, which is waiting. So are Ctrl+C and Ctrl+D, and the other three ports.</text>
+
+<text x="0" y="178" class="lab">PROPOSED</text>
+<rect class="sec" x="0" y="190" width="920" height="34" rx="3"/>
+<text x="460" y="211" text-anchor="middle">Nobody waits. A byte that does not end a line needs two free places; the last one is only for the end of a line.</text>
+</svg>
+
+<div class="gd">
+<div class="gd-head"><span><b>When the byte does not fit</b></span>
+<span><code>kernel/tty/tty_input.c</code></span></div>
+<div class="gd-cols"><div>Today: the rest of <code>tty_inbuf_write_elem()</code></div>
+<div>Proposed: <code>tty_inbuf_has_room()</code> (from the prototype)</div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>Wait, or have a rule.</b> Today a serial port waits and tries again. Proposed: a rule about the room, which makes the wait unnecessary.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l del">        /* Oops, our buffer is full. And now what? */</span><span class="l del"> </span><span class="l del">        if (<mark tabindex="0" data-tip="The keyboard cannot sleep, so it drops the byte. Only a serial port waits: that is why problems 8 and 9 exist only there.">!block</mark>) {</span><span class="l del">            /* We cannot block, discard the data! */</span><span class="l del">            break;</span><span class="l del">        }</span><span class="l del"> </span><span class="l del">        /* OK, signal all consumers waiting for input (tty_read()) */</span><span class="l del">        kcond_signal_all(&amp;t-&gt;input_cond);</span><span class="l del"> </span><span class="l del">        <mark tabindex="0" data-tip="The serial thread sleeps here until a reader takes something. The special characters are handled by this same thread: while it waits, Ctrl+C is a byte in the driver's queue.">kcond_wait(&amp;t-&gt;output_cond, NULL, SCHED_LATENCY_TICKS);</mark></span><span class="l del">    }</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l add">static bool tty_inbuf_has_room(struct tty *t, u32 count, bool line_end)</span><span class="l">{</span><span class="l add">    const struct ringbuf *const rb = &amp;t-&gt;input_ringbuf;</span><span class="l add">    const u32 room = rb-&gt;max_elems - rb-&gt;elems;</span><span class="l add"> </span><span class="l add">    ASSERT(!is_preemption_enabled());</span><span class="l add">    return room &gt;= <mark tabindex="0" data-tip="A byte that does not end a line needs two free places, so one is always left. Only a line end may take it. So a line being typed can always be ended, however long it is, and then a reader can take it.">count + !line_end</mark>;</span><span class="l">}</span></pre></div></div></div>
+</div>
+
+<p>With that, <code>output_cond</code>, the loop, and the
+<code>block</code> argument of five functions go away. A line that is too
+long is cut at 1023 characters and its end, and what is cut is not echoed, so
+the user sees it. The last typed character is no longer replaced (problem
+5).</p>
+
+<!-- ===================================================================== -->
+<h2 id="wait">6. Input never waits for output</h2>
+
+<div class="short">
+<p>This is the decision that the rest stands on, and you have answered it:
+on other systems the input does not wait for the output or for the echo, and
+what is typed is not lost.</p>
+<p><b>Today</b> that is true for the keyboard and false for a serial console.
+<b>Proposed:</b> true for both. A key is taken when it arrives, and its echo
+is drawn in the same step, between two units of whatever a program is
+writing.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 920 226" role="img"
+     aria-label="Ctrl+C typed during one long write on a serial console. Today the write holds the lock for 5.7 seconds and Ctrl+C is handled at its end. Proposed: the write is drawn in units and Ctrl+C is handled between two of them.">
+<text x="0" y="12" class="lab">TODAY: Ctrl+C DURING ONE write() OF 64 KB, SERIAL CONSOLE AT 115200 BAUD</text>
+<text x="0" y="44" class="m">write()</text>
+<rect class="win" x="110" y="26" width="800" height="28" rx="3"/>
+<text x="510" y="44" text-anchor="middle">the write holds the terminal's write lock for all of it: 5.7 s</text>
+<text x="0" y="82" class="m">Ctrl+C</text>
+<circle class="dotb" cx="190" cy="78" r="5"/>
+<text x="190" y="100" text-anchor="middle">typed</text>
+<path class="arb dash" d="M200 78 H902" marker-end="url(#ahb)"/>
+<text x="550" y="72" text-anchor="middle" class="badt">waits for the lock, to draw its echo</text>
+<text x="910" y="100" text-anchor="end" class="badt">handled here</text>
+
+<text x="0" y="140" class="lab">PROPOSED</text>
+<text x="0" y="172" class="m">write()</text>
+<g>
+<rect class="bx" x="110" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="177" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="244" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="311" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="378" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="445" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="512" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="579" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="646" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="713" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="780" y="154" width="62" height="28" rx="3"/>
+<rect class="bx" x="847" y="154" width="63" height="28" rx="3"/>
+</g>
+<text x="141" y="172" text-anchor="middle" class="m">unit</text>
+<text x="208" y="172" text-anchor="middle" class="m">unit</text>
+<text x="275" y="172" text-anchor="middle" class="m">unit</text>
+<text x="0" y="210" class="m">Ctrl+C</text>
+<circle class="doto" cx="190" cy="206" r="5"/>
+<path class="aro" d="M198 206 H241 V186" marker-end="url(#aho)"/>
+<text x="254" y="210" class="okt">handled between two units: at most one unit later (64 bytes, 5.6 ms)</text>
+</svg>
+<p class="cap">The 5.7&nbsp;s is by reading: QEMU's serial port has no speed,
+so it cannot be measured in a VM.</p>
+
+<h3>What it costs</h3>
+<p>On a serial line an echo can now land where the keyboard's already can:
+in the middle of a program's long line with no newline, and inside one of
+its escape sequences, if a unit of the write ends there. The second one
+breaks that sequence.</p>
+<p>The answer is at the terminal, and needs no wait: <b>a unit of a write
+never ends inside an escape sequence.</b> When it would, it ends before the
+sequence, and the sequence begins the next unit. That is one mechanism for
+both terminals, with no state. It comes in the plan before the commit that
+removes the wait, and it closes the <code>TODO.md</code> entry about the
+keyboard's echo as well.</p>
+
+<details class="more">
+<summary>Details: your lagging machines, and why the echo is not queued for
+later</summary>
+<p>On a remote machine that lags, the keys are taken by the kernel as they
+arrive and the echo shows when the path back allows it. The principle is the
+one of this design: the input path never blocks on the output path.</p>
+<p>One could go further and put each echo in a queue, to be drawn later by
+somebody else. That is what a general-purpose kernel does. Here it would
+bring back a &ldquo;later&rdquo;: the value that undoes an echo is known only
+when the echo is drawn, so a byte would again be in the line before its
+value. It would also be a queue that can be full. An echo is one to three
+bytes; drawing it in the step costs less than the queue.</p>
+<p><b>What is lost when nobody reads.</b> Typed bytes wait in the ring, 1023
+of them at most. After that they are dropped, and not echoed, so the user
+sees it. Linux drops them too, at 4095, but still echoes them
+<span class="pill ok">measured</span>.</p>
+</details>
+
+<details class="more">
+<summary>Details: the other way, if the serial echo had to keep
+waiting</summary>
+<p>The wait would come first, before anything is decided: the tty takes the
+terminal's write lock before it looks at the key, handles the key in one
+section as above, and gives the lock back. A key is still one step with
+nothing in its middle. It costs two more operations in the terminal's
+interface, and Ctrl+C on a serial console keeps waiting behind output.
+Everything else in this document is the same.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="reader">7. A reader, and what wakes it</h2>
+
+<div class="short">
+<p><b>Today:</b> a reader looks at the input, and then goes to sleep. A
+wake-up that comes between the two is lost, so the sleep has a timeout of
+250&nbsp;ms.</p>
+<p><b>Proposed:</b> the look and the sleep are one section, so no wake-up can
+come between them, and the timeout goes. The timeout was also doing a second
+job, which SIGCONT takes over.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 920 236" role="img"
+     aria-label="A blocked read. Today the check and the sleep are separate, a wake-up that comes in the gap is lost and a timeout of 250 milliseconds covers it. Proposed: the check and the sleep are one section, and the wake-up comes before the check or after the sleep has begun.">
+<text x="0" y="12" class="lab">TODAY</text>
+<text x="0" y="44" class="m">a reader</text>
+<rect class="bx" x="110" y="26" width="170" height="28" rx="3"/>
+<text x="195" y="44" text-anchor="middle">look: no line yet</text>
+<rect class="win" x="288" y="26" width="70" height="28" rx="3"/>
+<text x="323" y="44" text-anchor="middle">gap</text>
+<rect class="bx" x="366" y="26" width="330" height="28" rx="3"/>
+<text x="531" y="44" text-anchor="middle">sleeps, with a line ready, for up to 250 ms</text>
+<rect class="bx" x="704" y="26" width="206" height="28" rx="3"/>
+<text x="807" y="44" text-anchor="middle">timeout: look again</text>
+
+<text x="0" y="92" class="m">who types</text>
+<rect class="bx" x="230" y="74" width="186" height="28" rx="3"/>
+<text x="323" y="92" text-anchor="middle">Enter: wake one reader</text>
+<path class="arb" d="M323 74 V58" marker-end="url(#ahb)"/>
+<text x="428" y="92" class="badt">nobody sleeps yet: the wake-up is lost</text>
+
+<text x="0" y="142" class="lab">PROPOSED</text>
+<text x="0" y="174" class="m">a reader</text>
+<rect class="sec" x="110" y="156" width="248" height="28" rx="3"/>
+<text x="234" y="174" text-anchor="middle">look and go to sleep: one section</text>
+<rect class="bx" x="366" y="156" width="330" height="28" rx="3"/>
+<text x="531" y="174" text-anchor="middle">sleeps, with no timeout</text>
+<rect class="sec" x="704" y="156" width="206" height="28" rx="3"/>
+<text x="807" y="174" text-anchor="middle">woken: take the line</text>
+
+<text x="0" y="222" class="m">who types</text>
+<rect class="sec" x="500" y="204" width="196" height="28" rx="3"/>
+<text x="598" y="222" text-anchor="middle">Enter: wake all the waiters</text>
+<path class="aro" d="M598 204 V188" marker-end="url(#aho)"/>
+<text x="488" y="222" text-anchor="end" class="okt">before the look, or after the sleep has begun</text>
+</svg>
+
+<div class="gd">
+<div class="gd-head"><span><b>The loop of a blocked <code>read()</code></b></span>
+<span><code>tty_read_int()</code></span></div>
+<div class="gd-cols"><div>Today</div><div>Proposed (from the prototype)</div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>The look and the sleep.</b> Today they are apart, and a timeout covers the gap. Proposed: they are one section.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l del">        if (tty_inbuf_take(t, buf, MIN(c-&gt;left, sizeof(buf)), &amp;count))</span><span class="l del">            break;</span><span class="l del"> </span><span class="l del">        if (h-&gt;fl_flags &amp; O_NONBLOCK)</span><span class="l del">            return -EAGAIN;</span><span class="l del"> </span><span class="l del">        /*</span><span class="l del">         * <mark tabindex="0" data-tip="The comment is eighteen lines long. It explains the lost wake-up, and why the timeout is 250 ms and not shorter.">Use a finite timeout instead of KCOND_WAIT_FOREVER</mark>: this loop</span><span class="l del">         * re-checks the predicate with no lock held, so a writer [...]</span><span class="l del">         * that signals input_cond between our predicate check and our</span><span class="l del">         * entry into kcond_wait() will hit an empty wait_list and the</span><span class="l del">         * wakeup is lost. [...]</span><span class="l del">         */</span><span class="l del">        kcond_wait_sig(&amp;t-&gt;input_cond, NULL, <mark tabindex="0" data-tip="A blocked reader wakes four times a second, whether or not anything was typed (problem 10).">KRN_TIMER_HZ / 4</mark>);</span><span class="l"> </span><span class="l">        if (pending_signals())</span><span class="l">            return -EINTR;</span><span class="l">    }</span><span class="l del"> </span><span class="l del">    kcond_signal_all(&amp;t-&gt;output_cond); /* there might be more room now */</span></pre></div><div class="pane new"><pre><span class="l add">        <mark tabindex="0" data-tip="From here to the sleep nobody else runs. Who types ends a line with the preemption disabled too, so its wake-up comes before this line or after the sleep has begun.">disable_preemption();</mark></span><span class="l add"> </span><span class="l add">        if (tty_inbuf_take(t, buf, MIN(c-&gt;left, sizeof(buf)), &amp;count)) {</span><span class="l add">            enable_preemption();</span><span class="l add">            break;</span><span class="l add">        }</span><span class="l add"> </span><span class="l add">        if (h-&gt;fl_flags &amp; O_NONBLOCK) {</span><span class="l add">            enable_preemption();</span><span class="l add">            return -EAGAIN;</span><span class="l add">        }</span><span class="l add"> </span><span class="l add">        /* It returns with the preemption enabled */</span><span class="l add">        <mark tabindex="0" data-tip="New, about 20 lines in kcond.c: the existing wait, entered with the preemption disabled already. waitpid() and poll() sleep this way today, by hand.">kcond_wait_sig_atomic</mark>(&amp;t-&gt;input_cond, <mark tabindex="0" data-tip="No timeout: a reader sleeps until there is a line, or a signal.">KCOND_WAIT_FOREVER</mark>);</span><span class="l"> </span><span class="l">        if (pending_signals())</span><span class="l">            return -EINTR;</span><span class="l">    }</span></pre></div></div></div>
+</div>
+
+<h3>The second job of the timeout</h3>
+<p>A reader that is stopped and then continued while it sleeps is not woken
+by either signal. Today it finds out that it was moved to the background only
+at the next timeout <span class="pill warn">prototype</span>: without the
+timeout, the test <code>tty_sigttin</code> hung.</p>
+<p><b>What the design needs:</b> SIGCONT wakes a task that sleeps on a
+condition. Every wait on a condition checks again after a wake-up, so for
+every other waiter it is one more of those. It is three lines in
+<code>signal.c</code> in the prototype. It is outside the tty, in code that
+was reworked this week (<a href="#decisions">decision 2</a>).</p>
+
+<h3>What a reader takes</h3>
+<div class="tbl"><table>
+<tr><th></th><th>Today</th><th>Proposed</th></tr>
+<tr><td>With ICANON</td>
+    <td class="was">one line, or a part of it if the program asks for less;
+        its end is looked up</td>
+    <td class="now">the same, up to the first mark</td></tr>
+<tr><td>Without ICANON</td>
+    <td class="was">one byte, or VMIN of them</td>
+    <td class="now">all that is there, up to the size asked, when it is VMIN
+        bytes at least</td></tr>
+<tr><td><code>poll()</code>, VMIN = 0, nothing typed</td>
+    <td class="was">readable</td>
+    <td class="now">not readable</td></tr>
+<tr><td>Who is woken at the end of a line</td>
+    <td class="was">one waiter, which can be a task in
+        <code>poll()</code></td>
+    <td class="now">all of them; each checks again</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: threads</summary>
+<p>Nothing here belongs to a process. The sections are of the task that runs
+them, the trace of a stop is in the task, O_NONBLOCK is in the open file. Two
+threads that read one descriptor are two readers: each take gives a line, or
+a part of one, to exactly one of them, and what is left is for whoever comes
+next.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="map">8. One design, every problem</h2>
+
+<div class="short">
+<p>The fourteen problems of chapter 2, and which part of the design removes
+each. Four parts cover all of them.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>#</th><th>Problem today</th><th>What removes it</th></tr>
+<tr class="grp"><td colspan="3">A key is one section, in which nothing waits (chapters 4 and 6)</td></tr>
+<tr><td class="id">1</td><td>The undo value is stored late, by a check</td>
+    <td>The echo is drawn first; the byte and its value are stored
+        together.</td></tr>
+<tr><td class="id">2</td><td>A serial key waits for a program's write</td>
+    <td>No echo takes the write lock.</td></tr>
+<tr><td class="id">3</td><td>A serial key reads the termios in pieces</td>
+    <td>The whole key is one section, and so is
+        <code>tcsetattr()</code>.</td></tr>
+<tr class="grp"><td colspan="3">The boundaries are written down (chapter 3)</td></tr>
+<tr><td class="id">4</td><td>The line ends are counted and recounted</td>
+    <td>What can be read is <code>elems - line_len</code>. There is no
+        count.</td></tr>
+<tr><td class="id">5</td><td>A line end replaces the last typed byte</td>
+    <td>One place is always kept for it.</td></tr>
+<tr><td class="id">6</td><td>ERASE takes bytes that were never in the line</td>
+    <td>An erase stops when <code>line_len</code> is 0.</td></tr>
+<tr><td class="id">7</td><td>Raw-mode input is stuck when ICANON comes on</td>
+    <td>It was never a part of the line: it is before the boundary.</td></tr>
+<tr><td class="id">14</td><td>A line's end is judged again when read</td>
+    <td>A mark is stored with the byte that ends a line, and a switch of
+        ICANON closes what is pending.</td></tr>
+<tr class="grp"><td colspan="3">Who types never waits (chapter 5)</td></tr>
+<tr><td class="id">8</td><td>A long line stops a serial console for good</td>
+    <td rowspan="2">A byte with no room is dropped. The special characters
+        are handled before the room is looked at.</td></tr>
+<tr><td class="id">9</td><td>Ctrl+C does nothing after 1 KB typed ahead</td></tr>
+<tr class="grp"><td colspan="3">A reader looks and sleeps in one section (chapter 7)</td></tr>
+<tr><td class="id">10</td><td>A blocked <code>read()</code> wakes every 250 ms</td>
+    <td>No wake-up can be lost; SIGCONT wakes a sleeper.</td></tr>
+<tr><td class="id">11</td><td>One wake-up for readers and <code>poll()</code></td>
+    <td>The end of a line wakes all.</td></tr>
+<tr><td class="id">12</td><td>A raw <code>read()</code> returns one byte</td>
+    <td rowspan="2">A reader takes what is before the boundary; an empty
+        input is not readable.</td></tr>
+<tr><td class="id">13</td><td><code>poll()</code> with VMIN at 0</td></tr>
+</table></div>
+
+<p>Problems 8, 9 and 12 were measured again on the prototype: gone
+<span class="pill warn">prototype</span>.</p>
+
+<details class="more">
+<summary>Details: what the design does not touch</summary>
+<ul>
+    <li><b>ESC&nbsp;c in a program's output</b> resets the termios and empties
+        the input. The design is right with it or without it: decision
+        6.</li>
+    <li>The escape sequence of a function key is pushed one byte at a time,
+        and a full ring cuts it in the middle.</li>
+    <li>A file of <code>/dev/tty0</code> finds its tty again at each call: a
+        reader that sleeps stays on the tty where it began.</li>
+    <li>VTIME is not supported, and nothing says so. Here it would be the
+        timeout of the reader's wait.</li>
+    <li>START and STOP are taken out of the input with IXON and do nothing
+        else.</li>
+    <li>When a session loses its terminal the input is not flushed and the
+        readers are not woken.</li>
+    <li>A <code>read()</code> has 1&nbsp;KB on the kernel's stack. It stays:
+        the bytes are taken in a section, and the user's memory can
+        fault.</li>
+</ul>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="linux">9. What a program sees, against Linux</h2>
+
+<div class="short">
+<p>Eight cases come into line with Linux or get better. Of the cases
+measured, one difference stays: the longest line, by decision.</p>
+</div>
+
+<p>Linux was measured in the sandbox with a pseudo terminal
+<span class="pill ok">measured</span>.</p>
+
+<div class="tbl"><table>
+<tr><th>Case</th><th>Linux</th><th>Tilck today</th><th>Proposed</th></tr>
+<tr><td>Raw mode, 6 bytes typed, <code>read()</code> of 64</td>
+    <td>6</td><td class="was">1</td><td class="now">6</td></tr>
+<tr><td>VMIN = 0, nothing typed: <code>poll()</code></td>
+    <td>not readable</td><td class="was">readable</td>
+    <td class="now">not readable</td></tr>
+<tr><td><code>abc</code> typed in raw mode, then ICANON on</td>
+    <td>readable at once</td><td class="was">not before the next Enter</td>
+    <td class="now">readable at once</td></tr>
+<tr><td>A full buffer on a serial tty</td>
+    <td>not measured</td><td class="was">who types waits, forever if the
+        line has no end</td><td class="now">dropped</td></tr>
+<tr><td>Ctrl+C during a long write on a serial tty</td>
+    <td>not measured</td><td class="was">after the write</td>
+    <td class="now">at once</td></tr>
+<tr><td><code>abc</code> half typed, ICANON off and on again, ERASE,
+    <code>d</code>, Enter</td>
+    <td><code>abc</code>, then <code>d\n</code></td>
+    <td class="was"><code>abd\n</code></td>
+    <td class="now"><code>abc</code>, then <code>d\n</code></td></tr>
+<tr><td>Ctrl+D typed in raw mode, read with ICANON on</td>
+    <td>the byte 0x04</td><td class="was">end of file</td>
+    <td class="now">the byte 0x04</td></tr>
+<tr><td>VEOL changed after a line was typed</td>
+    <td>the line ends where it ended</td><td class="was">split again</td>
+    <td class="now">the line ends where it ended</td></tr>
+<tr><td>A line of 5000 characters</td>
+    <td>cut at 4095</td><td>cut at 1023</td><td>cut at 1023</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: what recording costs, and what is not measured</summary>
+<p>Two bits for each place of the ring: &ldquo;a line ends here&rdquo;, and
+&ldquo;this place is an end of file, not data&rdquo;, since an empty line has
+no byte to carry the first. That is 256 bytes for each tty, written in the
+section that stores the byte.</p>
+<p>Not measured on Linux yet: what a reader without ICANON gets from input
+that was typed with it, an end of file included. The agent measures it before
+writing that part.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="others">10. The alternatives considered</h2>
+
+<div class="short">
+<ul>
+    <li><b>Only change the order</b> (echo first, in today's ring): removes
+        problem 1, keeps the wait and the other thirteen.</li>
+    <li><b>Two buffers</b>, one for the line and one for the readers (what I
+        proposed to you first): the cut between the two brings new ways to
+        fail.</li>
+</ul>
+<p>The design is the first one's order, with the second one's two structures
+laid end to end in one ring, and with the wait removed.</p>
+</div>
+
+<details class="more">
+<summary>Details: only changing the order</summary>
+<p>Draw the echo, get its value, then put the byte and the value in today's
+ring in one section. The late store goes away.</p>
+<p>What it leaves: the echo still sleeps on a serial tty, so between the echo
+and the store the termios can change and the input can be flushed. Each case
+is harmless if the storing section decides by itself where the byte goes, but
+that is an argument by cases again. A line typed to a program on a serial tty
+is given to it only when the others have finished writing. The recount, the
+replaced byte, the reach of ERASE and the serial defects all stay.</p>
+</details>
+
+<details class="more">
+<summary>Details: two buffers, claim by claim</summary>
+<p>An edit buffer for the line being typed, and a queue for the readers; the
+line is appended to the queue when its end is typed. What the review
+found:</p>
+<ul>
+    <li><b>&ldquo;Turning ICANON off appends the half-typed line to the
+        queue.&rdquo;</b> The append needs room and can fail. So can the
+        append at the end of a line: the user sees the line, presses Enter,
+        and there is no room for it. Then the Enter is refused, or who types
+        waits, which is problem 8 again. In one ring the bytes already are
+        where they have to be.</li>
+    <li><b>&ldquo;Touched only by the typing side.&rdquo;</b> Not true: a
+        flush empties the edit buffer from another task, and the change of
+        ICANON moves it from the task of the <code>ioctl()</code>.</li>
+    <li><b>&ldquo;1.5&nbsp;KB less per tty.&rdquo;</b> True only with a line
+        of 255 characters at most. With today's limit it is 1&nbsp;KB more:
+        the bytes of the line are stored twice. The one-ring design gets the
+        same saving from the same limit.</li>
+    <li><b>&ldquo;ERASE cannot reach a reply of the terminal.&rdquo;</b> At a
+        price: a reply would go around the line, so it is read before a line
+        that was begun before it. Today, and on Linux, a reply is a part of
+        the line where it comes, and three system tests use exactly
+        that.</li>
+</ul>
+<p>For what it is worth: from memory, the classic BSD terminal driver has the
+two-queue shape, and Linux has a single buffer with positions in it. No
+source of either was looked at; the code and the names here are Tilck's
+own.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="proof">11. What is proven, and what is not</h2>
+
+<div class="short">
+<p>The reviewer built the design as one patch and ran the tests on it. It is
+a proof, not a series to merge: 13 files, i386 in the default configuration
+only, no style check.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>Check on the prototype</th><th>Result</th></tr>
+<tr><td>Unit tests of the console, the serial terminal and the tty: 211</td>
+    <td>208 pass, 3 fail (below)</td></tr>
+<tr><td>System tests <code>tty_*</code>: 21, one VM each</td><td>21 pass</td></tr>
+<tr><td><code>tty_sigttin</code>, 20 times</td><td>20 pass</td></tr>
+<tr><td>All the selftests and system tests, in one VM</td><td>pass</td></tr>
+<tr><td>Interactive tests on the video console: 30</td><td>30 pass</td></tr>
+<tr><td>Problems 8, 9 and 12 on the serial console</td><td>gone</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: the three unit tests that fail, and why each one
+should</summary>
+<ul>
+    <li>One reads the deleted count of line ends, after emptying the ring by
+        hand around the tty. Its own checks of what is read pass.</li>
+    <li>One types in raw mode, turns ICANON on, and expects ERASE to take
+        those bytes (problem 6). Linux does not, and neither does the
+        design.</li>
+    <li>One expects the echo of a caller that can sleep to come after a
+        program's write: chapter 6.</li>
+</ul>
+</details>
+
+<h3>Not proven</h3>
+<ul>
+    <li><b>An erase in units.</b> In the design, <code>undo_echo()</code>
+        returns how many values it undid in one unit, so that a KILL of a
+        long line is several short sections. The prototype does not have it:
+        there a KILL of 1023 characters is one section, a quarter of a second
+        at a real serial speed.</li>
+    <li><b>Units made of whole escape sequences</b> (chapter 6) are designed,
+        not built.</li>
+    <li><b>The marks</b> (chapter 3) are designed, not built: the prototype
+        looks the end of a line up, as today.</li>
+    <li><b>SIGCONT and the other waits.</b> By reading, a wake-up with nothing
+        to do is harmless for every wait on a condition. The tty, system and
+        interactive job-control tests ran on it; no test written for pipes
+        did.</li>
+    <li><b>Other builds:</b> riscv64, x86_64, release, UBSAN, clang.</li>
+    <li><b>Three statements about Linux</b> are from memory, not measured:
+        where its echo goes during a write, what a reply does with ICANON,
+        and whether its terminal reset touches the termios.</li>
+</ul>
+
+<!-- ===================================================================== -->
+<h2 id="way">12. The way there</h2>
+
+<div class="short">
+<p>Eight steps, each of which builds and passes the tests. Nothing is
+removed before what replaces it is proven. The tests that judge the rewrite
+come first, and one of them needs a runner that does not exist: one that
+types on the serial line.</p>
+</div>
+
+<h3>Tests first</h3>
+<p>The lesson of June: 304 unit tests passed with a backspace that did
+nothing, because a unit test drives the tty with nobody reading at the same
+time. So each property is tested where it is real.</p>
+<ul>
+    <li><b>A serial runner</b>, new: it boots a VM with the serial console,
+        types, and compares the bytes that come back. Its first draft exists,
+        150 lines of Python.</li>
+    <li><b>A system test of a blocked reader</b> that must get its line within
+        a bound, with a second waiter in <code>poll()</code>.</li>
+    <li><b>A random unit test</b> of the structure alone, which is sequential
+        by nature: any sequence of the seven operations against a model of
+        two strings.</li>
+</ul>
+
+<h3>The commits</h3>
+<div class="tbl"><table>
+<tr><th>#</th><th>Commit</th><th>Problems</th><th>What it deletes</th></tr>
+<tr><td>1</td><td><b>Who types never waits for a reader.</b> A byte with no
+    room is dropped, on a serial tty as on the screen.</td>
+    <td>8, 9</td>
+    <td>the <code>block</code> argument, the loop that waits,
+        <code>output_cond</code></td></tr>
+<tr><td>2</td><td><b>A wait in the section of its check; SIGCONT wakes a task
+    that waits on a condition; the read sleeps that way.</b></td>
+    <td>10, 11</td>
+    <td>the 250&nbsp;ms timeout and its comment, the wake-up that a stopped
+        reader passed on</td></tr>
+<tr><td>3</td><td><b>A unit of a write does not end inside an escape
+    sequence.</b></td>
+    <td></td>
+    <td>the <code>TODO.md</code> entry about the keyboard's echo</td></tr>
+<tr><td>4</td><td><b>An echo and its undo are one unit, drawn at once.</b>
+    This is the decision of chapter 6.</td>
+    <td>2</td>
+    <td>the write lock and the &ldquo;can the caller sleep&rdquo; branches of
+        the echo</td></tr>
+<tr><td>5</td><td><b>The line is the end of the ring, and each byte comes with
+    what undoes its echo.</b></td>
+    <td>1, 3</td>
+    <td>the late store and its slot, <code>input_echo[]</code> by slot, six
+        functions, the unit test of the late store</td></tr>
+<tr><td>6</td><td><b>What can be read is counted, not looked for.</b></td>
+    <td>4, 5, 6, 7</td>
+    <td>the count of the line ends, its recount, the replacement of the last
+        byte</td></tr>
+<tr><td>7</td><td><b>The end of a line is recorded when it is typed.</b></td>
+    <td>14</td>
+    <td>the reader's look at the special characters</td></tr>
+<tr><td>8</td><td><b>Without ICANON a read takes what is there;
+    <code>poll()</code> with VMIN at 0.</b></td>
+    <td>12, 13</td><td></td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: why this order</summary>
+<p>1 and 2 are defects with their own tests, and do not depend on the design.
+3 comes before 4 so that there is no commit at which a serial echo can break
+an escape sequence. 4 is the decision of chapter 6. After 4 nothing can run
+in the middle of a key, so 5 removes the late store when it has become dead
+code, and not a commit earlier. 6 and 7 change what a program can see, and
+are apart for that reason. 8 is independent.</p>
+<p>An Opus agent writes the commits, and the architect session reviews each
+one before the next step begins.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="decisions">13. The decisions</h2>
+
+<p>All six were taken by the owner on 2026-12-28.</p>
+
+<dl class="q">
+<dt>1. Does an echo wait for a program's write?
+    <span class="pill ok">decided: no</span></dt>
+<dd><p>On neither terminal. &ldquo;On other systems, the input doesn't wait
+for the output and the echo.&rdquo; The commit that keeps an echo out of an
+escape sequence comes before the one that removes the wait (the architect's
+choice of order).</p></dd>
+
+<dt>2. Does SIGCONT wake a task that sleeps on a condition?
+    <span class="pill ok">decided: yes</span></dt>
+<dd><p>So the timeout of a blocked <code>read()</code> goes.</p></dd>
+
+<dt>3. Where a line ends: looked up when read, or recorded when typed?
+    <span class="pill ok">decided: recorded</span></dt>
+<dd><p>&ldquo;I strongly prefer the recording approach.&rdquo; It is
+implemented as a part of this work, not later. It costs 256 bytes for each
+tty; what a read returns no longer depends on when the reader runs, and the
+three differences from Linux of chapter 9 go away.</p></dd>
+
+<dt>4. The longest line
+    <span class="pill ok">decided: 1023, as today</span></dt>
+<dd><p>It is one constant.</p></dd>
+
+<dt>5. A reply of the terminal with ICANON on
+    <span class="pill ok">decided: a part of the line, as today</span></dt>
+<dd><p>Three system tests rely on it to make a line without a keyboard.</p></dd>
+
+<dt>6. ESC&nbsp;c resets the termios and empties the input
+    <span class="pill ok">decided: out of this work</span></dt>
+<dd><p>The design is right with it or without it. It stays recorded as
+open.</p></dd>
+</dl>
+
+</main>
+<div id="tip" hidden></div>
+<script>
+/* The note of a highlighted piece of code, shown on hover, focus or tap */
+(function () {
+    var tip = document.getElementById('tip');
+
+    function show(el) {
+        tip.textContent = el.getAttribute('data-tip');
+        tip.hidden = false;
+
+        var r = el.getBoundingClientRect();
+        var t = tip.getBoundingClientRect();
+        var x = Math.min(r.left, window.innerWidth - t.width - 8);
+        var y = r.top - t.height - 8;
+
+        tip.style.left = Math.max(8, x) + 'px';
+        tip.style.top = (y < 8 ? r.bottom + 8 : y) + 'px';
+    }
+
+    function hide() { tip.hidden = true; }
+
+    function target(e) {
+        return e.target.closest ? e.target.closest('[data-tip]') : null;
+    }
+
+    ['mouseover', 'focusin', 'click'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            var el = target(e);
+            if (el) show(el); else if (name === 'click') hide();
+        });
+    });
+
+    ['mouseout', 'focusout'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            if (target(e)) hide();
+        });
+    });
+
+    window.addEventListener('scroll', hide, true);
+})();
+</script>
+</body>
+</html>
