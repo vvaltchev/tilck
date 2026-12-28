@@ -12,7 +12,8 @@
 # In the directory, where the command runs, it writes "said", all that it
 # prints, and "after": how much the program had written in "beat" when it
 # was over for us, and how much a little later. The two are the same if
-# nothing of it was left.
+# nothing of it was left: one that lives writes every 0.02 seconds, so five
+# lines would have come.
 #
 require_relative '../../program'
 
@@ -56,6 +57,6 @@ begin
   puts "ended: #{ok.inspect}"
 ensure
   first = written
-  sleep 0.3
+  sleep 0.1
   File.write("after", "#{first} #{written}\n")
 end

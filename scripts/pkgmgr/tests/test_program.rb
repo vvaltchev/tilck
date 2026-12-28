@@ -346,10 +346,17 @@ class TestProgramHoldsTheLocks < Minitest::Test
     }
   end
 
-  # A program that ends at once and leaves a daemon for a while.
+  # A program that ends at once and leaves a daemon, which goes when the file
+  # does (end_the_daemon, and in any case the teardown), or in ten seconds.
   def leave_a_daemon
-    assert Program.run(["sh", "-c", "sleep 0.5 & true"], input: File::NULL)
+    here = File.join(@dir, "here")
+    FileUtils.touch(here)
+    text = "( i=0; while [ -e #{here} ] && [ $i -lt 500 ]; do " \
+           "sleep 0.02; i=$((i + 1)); done ) & true"
+    assert Program.run(["sh", "-c", text], input: File::NULL)
   end
+
+  def end_the_daemon = File.delete(File.join(@dir, "here"))
 
   def test_done_is_done_whatever_was_left_behind
     assert_equal 7, Lock.held(@dir, "a") { leave_a_daemon; 7 }
@@ -372,6 +379,7 @@ class TestProgramHoldsTheLocks < Minitest::Test
       }
       assert_equal [false, false, true], %w[a b before].map { |n| free?(n) }
       assert_empty Lock.files
+      end_the_daemon
       soon("the end of the daemon") { free?("a") && free?("b") }
     end
   end
@@ -410,14 +418,20 @@ class TestProgramStops < Minitest::Test
     FileUtils.rm_rf(@dir)
   end
 
-  # A line now and then: for 4 seconds, and no test needs more.
-  def beat(times = 40)
-    return "i=0; while [ $i -lt #{times} ]; do echo >> beat; sleep 0.1; " \
+  # A line every 0.02 seconds: so many that they last for 4 seconds and more,
+  # and no test needs so long. One that waits for the end of its program has
+  # it write a few, for a quarter of a second at least, in which it is told
+  # what it is to be told.
+  MANY = 200
+  FEW = 15
+
+  def beat(times = MANY)
+    return "i=0; while [ $i -lt #{times} ]; do echo >> beat; sleep 0.02; " \
            "i=$((i + 1)); done"
   end
 
   # The same from `n` processes, none of which is the program itself.
-  def beats(n, times = 40) = "( #{beat(times)} ) & " * n + "wait; true"
+  def beats(n, times = MANY) = "( #{beat(times)} ) & " * n + "wait; true"
 
   def argv(dir, command, handlers: "ours", grace: 5, log: "log")
     return [RbConfig.ruby, WORKER, dir.to_s, handlers, grace.to_s, log, command]
@@ -453,10 +467,10 @@ class TestProgramStops < Minitest::Test
   def said(dir = @dir) = File.read(dir / "said")
 
   # Did the program write anything once it was over for the worker? And was
-  # it ended, or did it come to its own end, at 40 lines from each process?
+  # it ended, or did it come to its own end, with MANY from each process?
   def assert_nothing_left(dir = @dir)
     first, later = File.read(dir / "after").split.map(&:to_i)
-    assert_includes 1...40, first
+    assert_includes 1...MANY, first
     assert_equal first, later, "something of the program still writes"
   end
 
@@ -474,11 +488,11 @@ class TestProgramStops < Minitest::Test
   end
 
   def test_what_does_not_end_is_killed
-    w = worker("trap '' TERM; #{beats(3)}", grace: 0.5)
+    w = worker("trap '' TERM; #{beats(3)}", grace: 0.2)
     t0 = now
     tell(w, "TERM")
     assert_equal 1, over(w).exitstatus
-    assert_includes 0.5..3, now - t0
+    assert_includes 0.2..3, now - t0
     assert_equal "\n*** Stopping sh ***\n*** sh does not end: killed ***\n" \
                  "handler: TERM\n", said
     assert_nothing_left
@@ -487,7 +501,7 @@ class TestProgramStops < Minitest::Test
   # The program ends at once and leaves behind what it had started: that is
   # of the program too, whoever its parent is by now.
   def test_what_the_program_left_behind_is_killed_too
-    w = worker("( trap '' TERM; #{beats(2)} ) & #{beats(1)}", grace: 0.5)
+    w = worker("( trap '' TERM; #{beats(2)} ) & #{beats(1)}", grace: 0.2)
     tell(w, "TERM")
     assert_equal 1, over(w).exitstatus
     assert_match(/killed/, said)
@@ -497,8 +511,9 @@ class TestProgramStops < Minitest::Test
   # The end of the line is not all: this program closed it, and goes on.
   def test_a_program_that_closed_the_line_is_killed_too
     text = "IO.for_fd(#{Program::LINE}).close; trap(:TERM, :IGNORE); " \
-           '40.times { File.write("beat", ".", mode: "a"); sleep 0.1 }'
-    w = worker("exec #{RbConfig.ruby} -e '#{text}'", grace: 0.5)
+           "#{MANY}.times { File.write(%(beat), %(.), mode: %(a)); " \
+           "sleep 0.02 }"
+    w = worker("exec #{RbConfig.ruby} -e '#{text}'", grace: 0.2)
     tell(w, "TERM")
     assert_equal 1, over(w).exitstatus
     assert_match(/killed/, said)
@@ -531,7 +546,7 @@ class TestProgramStops < Minitest::Test
 
   # nohup, and what a shell does to INT and QUIT for a command with a &.
   def test_a_signal_that_was_ignored_is
-    w = worker(beat(5), handlers: "ignored")
+    w = worker(beat(FEW), handlers: "ignored")
     Program::ENDS.each { |s| tell(w, s) }
     assert_equal 0, over(w).exitstatus
     assert_equal "ended: true\n", said
@@ -550,7 +565,7 @@ class TestProgramStops < Minitest::Test
   # Nobody hears a SIGKILL, and the program goes on. Whoever wants the lock
   # is told what it waits for, and gets it when nothing writes any more.
   def test_a_killed_one_leaves_its_lock_to_what_still_runs
-    w = worker(beats(2, 6))
+    w = worker(beats(2, FEW))
     tell(w, "KILL")
     assert_equal Signal.list["KILL"], over(w).termsig
     assert_empty said
@@ -560,12 +575,12 @@ class TestProgramStops < Minitest::Test
       Lock.held(@dir.to_s, "build", what: "the build") { |x|
         waited = x
         first = (@dir / "beat").size
-        sleep 0.3
+        sleep 0.1
       }
     }
     assert waited
-    assert_equal 12, first
-    assert_equal 12, (@dir / "beat").size
+    assert_equal 2 * FEW, first
+    assert_equal 2 * FEW, (@dir / "beat").size
     assert_match(/Waiting for another package manager: the build$/, out)
     assert_match(/a program of an earlier build still runs .* `lsof #{@dir}/,
                  out)
@@ -575,7 +590,7 @@ class TestProgramStops < Minitest::Test
   # our session, with nobody else in it. It stops, and its program with it;
   # both go on when the job does.
   def test_the_program_stops_and_goes_on_with_us
-    w = worker(beats(2, 10), out: File::NULL)
+    w = worker(beats(2, FEW), out: File::NULL)
     pid = w.instance_variable_get(:@pid)
     stopped = nil
     tell(w, "TSTP", own_group: true)
@@ -584,13 +599,13 @@ class TestProgramStops < Minitest::Test
     }
     assert stopped.last.stopped?
     first = (@dir / "beat").size
-    assert_operator first, :<, 20
-    sleep 0.4
+    assert_operator first, :<, 2 * FEW
+    sleep 0.1
     assert_equal first, (@dir / "beat").size
 
     tell(w, "CONT", own_group: true)
     assert_equal 0, over(w).exitstatus
-    assert_equal 20, (@dir / "beat").size
+    assert_equal 2 * FEW, (@dir / "beat").size
     assert_equal "ended: true\n", said
   ensure
     tell(w, "CONT", own_group: true) if w&.instance_variable_get(:@pid)
@@ -619,8 +634,8 @@ class TestProgramStops < Minitest::Test
   # On this terminal there is no shell to wake up what is stopped: Ctrl-Z
   # changes nothing, and above all does not hang the build.
   def test_ctrl_z_does_not_stop_what_nobody_would_wake_up
-    assert_equal 0, typed("\x1a", beats(2, 5))
+    assert_equal 0, typed("\x1a", beats(2, FEW))
     assert_equal "ended: true\n", said
-    assert_equal 10, (@dir / "beat").size
+    assert_equal 2 * FEW, (@dir / "beat").size
   end
 end
