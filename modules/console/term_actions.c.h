@@ -224,40 +224,37 @@ term_action_erase_in_display(struct vterm *const t, int mode)
     switch (mode) {
 
         case 0:
-
             /* Clear the screen from the cursor position up to the end */
+            {
+                for (u16 col = t->c; col < t->cols; col++) {
+                    buf_set_entry(t, t->r, col, entry);
+                    t->vi->set_char_at(t->r, col, entry);
+                }
 
-            for (u16 col = t->c; col < t->cols; col++) {
-                buf_set_entry(t, t->r, col, entry);
-                t->vi->set_char_at(t->r, col, entry);
+                for (u16 i = t->r + 1; i < t->rows; i++)
+                    ts_clear_row(t, i, DEFAULT_COLOR16);
             }
-
-            for (u16 i = t->r + 1; i < t->rows; i++)
-                ts_clear_row(t, i, DEFAULT_COLOR16);
-
             break;
 
         case 1:
-
             /* Clear the screen from the beginning up to cursor's position */
+            {
+                for (u16 i = 0; i < t->r; i++)
+                    ts_clear_row(t, i, DEFAULT_COLOR16);
 
-            for (u16 i = 0; i < t->r; i++)
-                ts_clear_row(t, i, DEFAULT_COLOR16);
-
-            for (u16 col = 0; col < t->c; col++) {
-                buf_set_entry(t, t->r, col, entry);
-                t->vi->set_char_at(t->r, col, entry);
+                for (u16 col = 0; col < t->c; col++) {
+                    buf_set_entry(t, t->r, col, entry);
+                    t->vi->set_char_at(t->r, col, entry);
+                }
             }
-
             break;
 
         case 2:
-
             /* Clear the whole screen */
-
-            for (u16 i = 0; i < t->rows; i++)
-                ts_clear_row(t, i, DEFAULT_COLOR16);
-
+            {
+                for (u16 i = 0; i < t->rows; i++)
+                    ts_clear_row(t, i, DEFAULT_COLOR16);
+            }
             break;
 
         case 3:
@@ -287,16 +284,20 @@ term_action_erase_in_line(struct vterm *const t, int mode)
     switch (mode) {
 
         case 0:
-            for (u16 col = t->c; col < t->cols; col++) {
-                buf_set_entry(t, t->r, col, entry);
-                t->vi->set_char_at(t->r, col, entry);
+            {
+                for (u16 col = t->c; col < t->cols; col++) {
+                    buf_set_entry(t, t->r, col, entry);
+                    t->vi->set_char_at(t->r, col, entry);
+                }
             }
             break;
 
         case 1:
-            for (u16 col = 0; col < t->c; col++) {
-                buf_set_entry(t, t->r, col, entry);
-                t->vi->set_char_at(t->r, col, entry);
+            {
+                for (u16 col = 0; col < t->c; col++) {
+                    buf_set_entry(t, t->r, col, entry);
+                    t->vi->set_char_at(t->r, col, entry);
+                }
             }
             break;
 
@@ -346,6 +347,7 @@ term_action_ins_blank_chars(struct vterm *const t, u16 n)
 {
     const u16 row = t->r;
     u16 *const buf_row = get_buf_row(t, row);
+
     n = (u16)MIN(n, t->cols - t->c);
 
     memmove(&buf_row[t->c + n], &buf_row[t->c], 2 * (t->cols - t->c - n));
