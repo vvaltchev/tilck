@@ -517,6 +517,10 @@ tty_csi_pvt_ext_handler(u32 *params,
 
         switch (params[i]) {
 
+            case 7:
+                modes |= term_mode_autowrap;
+                break;
+
             case 25:
                 modes |= term_mode_cursor;
                 break;

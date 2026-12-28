@@ -83,6 +83,20 @@ static ALWAYS_INLINE void ts_end_pending_wrap(struct vterm *t)
     t->c = ts_get_cursor_col(t);
 }
 
+/*
+ * The mode where a full row goes on the next one. Without that mode, `t->c` can
+ * be `t->cols` as well, but the next character takes the place of the last one.
+ * So, no wrap must be pending when the mode comes back.
+ */
+static void ts_set_autowrap(struct vterm *t, bool enabled)
+{
+    if (t->autowrap == enabled)
+        return;
+
+    ts_end_pending_wrap(t);
+    t->autowrap = enabled;
+}
+
 static ALWAYS_INLINE u16 get_curr_cell(struct vterm *t)
 {
     return buf_get_entry(t, t->r, ts_get_cursor_col(t));
@@ -563,9 +577,10 @@ static void term_internal_erase_cell(struct vterm *t, u8 color)
          * At the left margin, step back onto the previous row's last column: a
          * line that wrapped is erased seamlessly across the wrap. The line
          * discipline erases only as many cells as it echoed, so this never goes
-         * past where the input began, into an earlier and unrelated line.
+         * past where the input began, into an earlier and unrelated line. When
+         * the lines don't wrap, the ones that it echoed are all in this row.
          */
-        if (!t->r)
+        if (!t->r || !t->autowrap)
             return;
 
         t->r--;
@@ -584,7 +599,7 @@ static void term_internal_erase_cell(struct vterm *t, u8 color)
  */
 static void term_internal_erase_tab(struct vterm *t, u8 color)
 {
-    const bool row_above = !t->c && t->r > 0;
+    const bool row_above = !t->c && t->r > 0 && t->autowrap;
     const u32 row = row_above ? t->r - 1u : t->r;
     u32 width;
     u8 *marks;
@@ -626,8 +641,13 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
         default:
 
             if (t->c == t->cols) {
-                t->c = 0;
-                term_internal_incr_row(t, color);
+
+                if (t->autowrap) {
+                    t->c = 0;
+                    term_internal_incr_row(t, color);
+                } else {
+                    t->c--;
+                }
             }
 
             term_internal_write_printable_char(t, (u8)c, color);
@@ -892,6 +912,7 @@ init_vterm(term *_t,
     for (u16 i = 0; i < t->rows; i++)
         ts_clear_row(t, i, DEFAULT_COLOR16);
 
+    t->autowrap = true;
     t->cursor_enabled = true;
     t->vi->enable_cursor();
     term_int_move_cur(t, 0, 0);

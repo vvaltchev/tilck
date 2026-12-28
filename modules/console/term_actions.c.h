@@ -160,6 +160,7 @@ term_action_raw_write(struct vterm *const t,
     const u32 view = t->scroll;
     const bool at_bottom = ts_is_at_bottom(t);
     const bool insert_mode = t->insert_mode;
+    const bool autowrap = t->autowrap;
 
     if (!at_bottom) {
         t->scroll = t->max_scroll;      /* address the live screen */
@@ -167,6 +168,7 @@ term_action_raw_write(struct vterm *const t,
     }
 
     t->insert_mode = false;
+    t->autowrap = true;
 
     for (u32 i = 0; i < len; i++) {
 
@@ -177,6 +179,7 @@ term_action_raw_write(struct vterm *const t,
     }
 
     t->insert_mode = insert_mode;
+    t->autowrap = autowrap;
 
     if (!at_bottom) {
         t->vi = vi;
@@ -229,7 +232,7 @@ term_action_save_cursor(struct vterm *const t)
     struct saved_cursor *const saved = &t->saved_cursors[t->using_alt_buffer];
 
     saved->r = t->r;
-    saved->c = t->c;
+    saved->c = t->autowrap ? t->c : ts_get_cursor_col(t);
 }
 
 DEFINE_TERM_ACTION_0(save_cursor)
@@ -300,6 +303,7 @@ static void term_action_reset(struct vterm *const t)
         ts_clear_row(t, i, DEFAULT_COLOR16);
 
     t->insert_mode = false;
+    t->autowrap = true;
     term_int_enable_cursor(t, true);
 }
 
@@ -559,6 +563,9 @@ term_action_set_modes(struct vterm *const t, u32 modes, bool enabled)
 
     if (modes & term_mode_insert)
         t->insert_mode = enabled;
+
+    if (modes & term_mode_autowrap)
+        ts_set_autowrap(t, enabled);
 
     if (modes & term_mode_cursor)
         term_int_enable_cursor(t, enabled);

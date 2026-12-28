@@ -25,6 +25,7 @@ struct vterm {
     bool cursor_enabled;
     bool using_alt_buffer;
     bool insert_mode;          /* a character moves the ones on its right */
+    bool autowrap;             /* after a full row, go on in the next one */
 
     struct kmutex write_lock;  /* held by a write for all its units */
 

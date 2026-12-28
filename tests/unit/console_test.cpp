@@ -5377,3 +5377,86 @@ TEST_F(console_test_counts, raw_write_ignores_the_insert_mode)
     console_write("Z");
     ASSERT_EQ(screen()[0], "XYZcd");
 }
+
+/*
+ * The private mode 7, DECAWM: `smam` and `rmam` in terminfo. Without it, the
+ * cursor stays on the last column, and each character takes the place of the
+ * last one there.
+ */
+TEST_F(console_test_counts, autowrap)
+{
+    const string full = "abcdefghijklmnopqrst";
+    const string cut = full.substr(0, 19);
+    const vector<vector<string>> cases = {
+
+        /* text, then the first rows of the screen */
+        { "\033[?7l" + full + "123",                cut + "3"              },
+        { full + "\033[?7l" "123",                  cut + "3"              },
+        { "\033[?7l" + full + "12\033[?7h" "3",     cut + "3"              },
+        { "\033[?7l" + full + "12\033[?7h" "34",    cut + "3", "4"         },
+        { "\033[?7l\033[?7h" + full + "12",         full, "12"             },
+        { "\033[?7l\033c" + full + "12",            full, "12"             },
+        { "\033[?25;7l" + full + "123",             cut + "3"              },
+
+        /* Not that mode */
+        { "\033[7l" + full + "12",                  full, "12"             },
+
+        /* A wrap that is pending is not lost, if the mode was already on */
+        { full + "\033[?7h" "12",                   full, "12"             },
+
+        /* What goes on another row does the same as before */
+        { "\033[?7l" + full + "12\r\n34",           cut + "2", "34"        },
+        { "\033[?7l" + full + "12\b3",
+          full.substr(0, 18) + "32"                                        },
+        { "\033[?7l" + full + "12\t3",              cut + "3"              },
+
+        /* ESC 7 saves a position, and no wrap */
+        { "\033[?7l" + full + "\0337\033[?7h\033[H\0338" "12",
+          cut + "1", "2"                                                   },
+        { full + "\0337\033[?7l\033[H\0338" "12",   cut + "2"              },
+
+        /* In the insert mode, too */
+        { "\033[?7l\033[4h" + full + "12",          cut + "2"              },
+
+        /* On both screens */
+        { "\033[?7l\033[?47h\r" + full + "12",      cut + "2"              },
+    };
+
+    for (const auto &c : cases) {
+
+        vector<string> expected(TEST_TERM_ROWS);
+        copy(c.begin() + 1, c.end(), expected.begin());
+
+        console_write("\033c");
+        console_write(c[0].c_str());
+        ASSERT_NO_FATAL_FAILURE(check_screen(expected, c[0]));
+    }
+}
+
+TEST_F(console_test_counts, raw_write_wraps_in_any_mode)
+{
+    console_write("\033[?7l");
+    console_write_raw("a kernel message that is long");
+    ASSERT_EQ(screen()[0], "a kernel message tha");
+    ASSERT_EQ(screen()[1], "t is long");
+
+    console_write(string(30, 'x').c_str());
+    ASSERT_EQ(screen()[2], "");
+}
+
+/* The echo cannot have come from the row above: its erase doesn't go there */
+TEST_F(console_test_counts, the_erase_without_autowrap)
+{
+    console_write("first row\r\n$ \033[?7l");
+    console_write(string(30, 'x').c_str());
+
+    for (int i = 0; i < 30; i++)
+        erase_echo({1});
+
+    ASSERT_EQ(cursor_row, 1);
+    ASSERT_EQ(cursor_col, 0);
+    ASSERT_EQ(screen()[0], "first row");
+
+    erase_echo({TERM_ECHO_TAB});
+    ASSERT_EQ(cursor_row, 1);
+}
