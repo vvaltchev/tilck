@@ -12,6 +12,7 @@
 
 #include "video_term_int.h"
 #include "term_actions.c.h"
+#include "term_echo.c.h"
 #include "vterm_struct.h"
 
 typedef void (*action_func)(struct vterm *, ulong, ulong, ulong);
@@ -103,6 +104,52 @@ vterm_write(term *_t, struct io_cursor *c, const u8 *color)
                                &vterm_draw_text,
                                c,
                                color);
+}
+
+static u16
+vterm_draw_echo(term *t, const char *buf, size_t len, u8 *color)
+{
+    return term_draw_echo(t, buf, (u32)len, color);
+}
+
+static u16
+vterm_echo(term *_t, const char *buf, size_t len, const u8 *color)
+{
+    struct vterm *const t = _t;
+
+    return term_echo_in_unit(t,
+                             &t->write_lock,
+                             &vterm_draw_echo,
+                             buf,
+                             len,
+                             color);
+}
+
+static void
+vterm_draw_undone_echo(term *_t, const u16 *echoes, size_t count, bool last)
+{
+    struct vterm *const t = _t;
+
+    ts_scroll_to_bottom(t);
+
+    for (size_t i = 0; i < count; i++)
+        term_undo_echo(t, echoes[i]);
+
+    if (last && t->cursor_enabled)
+        term_int_enable_cursor(t, true);
+}
+
+static void
+vterm_undo_echo(term *_t, const u16 *echoes, size_t count)
+{
+    struct vterm *const t = _t;
+
+    term_undo_echo_in_units(t,
+                            &t->write_lock,
+                            VTERM_UNIT_MAX / 2, /* two cells each, at most */
+                            &vterm_draw_undone_echo,
+                            echoes,
+                            count);
 }
 
 /*

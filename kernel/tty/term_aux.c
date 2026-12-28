@@ -136,3 +136,76 @@ term_erase_echo_in_units(term *t,
     }
     kmutex_unlock(write_lock);
 }
+
+/*
+ * The echo of a typed byte follows the rules of a write too, but it's so short
+ * that it's always one unit, and its text is in the kernel's memory.
+ */
+u16
+term_echo_in_unit(term *t,
+                  struct kmutex *write_lock,
+                  term_echo_func echo,
+                  const char *buf,
+                  size_t len,
+                  const u8 *color_ref)
+{
+    const bool can_sleep = !in_panic() && is_preemption_enabled();
+    u16 res;
+    u8 color;
+
+    if (can_sleep)
+        kmutex_lock(write_lock);
+
+    color = *color_ref;
+
+    term_unit_begin();
+    {
+        res = echo(t, buf, len, &color);
+    }
+    term_unit_end();
+
+    if (can_sleep)
+        kmutex_unlock(write_lock);
+
+    return res;
+}
+
+/* The opposite, for `count` typed bytes, in units of `unit_max` at most */
+void
+term_undo_echo_in_units(term *t,
+                        struct kmutex *write_lock,
+                        size_t unit_max,
+                        term_undo_func undo,
+                        const u16 *echoes,
+                        size_t count)
+{
+    size_t n;
+
+    if (in_panic() || !is_preemption_enabled()) {
+
+        term_unit_begin();
+        {
+            undo(t, echoes, count, true);
+        }
+        term_unit_end();
+        return;
+    }
+
+    kmutex_lock(write_lock);
+    {
+        for (size_t i = 0; i < count; i += n) {
+
+            n = MIN(count - i, unit_max);
+
+            term_unit_begin();
+            {
+                undo(t, echoes + i, n, i + n == count);
+            }
+            term_unit_end();
+
+            if (need_reschedule())
+                schedule();
+        }
+    }
+    kmutex_unlock(write_lock);
+}

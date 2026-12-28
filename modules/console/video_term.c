@@ -639,6 +639,20 @@ static void term_internal_erase_tab(struct vterm *t, u8 color)
     memset(&marks[t->c], 0, width);
 }
 
+/*
+ * To be called before writing a character when the row is full: it goes on the
+ * next one or, without the autowrap, in the last cell again.
+ */
+static void term_internal_leave_full_row(struct vterm *t)
+{
+    if (t->autowrap) {
+        t->c = 0;
+        term_internal_incr_row(t);
+    } else {
+        t->c--;
+    }
+}
+
 static void term_internal_write_char2(struct vterm *t, char c, u8 color)
 {
     switch (c) {
@@ -658,15 +672,8 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
 
         default:
 
-            if (t->c == t->cols) {
-
-                if (t->autowrap) {
-                    t->c = 0;
-                    term_internal_incr_row(t);
-                } else {
-                    t->c--;
-                }
-            }
+            if (t->c == t->cols)
+                term_internal_leave_full_row(t);
 
             term_internal_write_printable_char(t, (u8)c, color);
             break;
@@ -976,6 +983,8 @@ static const struct term_interface intf = {
     .write = vterm_write,
     .write_raw = vterm_write_raw,
     .erase_echo = vterm_erase_echo,
+    .echo = vterm_echo,
+    .undo_echo = vterm_undo_echo,
     .scroll_up = vterm_scroll_up,
     .scroll_down = vterm_scroll_down,
     .pause_output = vterm_pause_output,

@@ -559,3 +559,96 @@ TEST_F(serial_tty_test, echo_of_the_bytes_over_127)
     EXPECT_EQ(ringbuf_read_bytes(&t->input_ringbuf, (u8 *)buf, 16), 5u);
     EXPECT_EQ(string(buf, 5), bytes);
 }
+
+/* What goes out to undo each echo. It depends on the column where it began */
+TEST_F(serial_tty_test, the_bytes_that_undo_an_echo)
+{
+    const string cell = "\b \b";
+    const string last_cell = "\033[80G\033[K";
+
+    const struct {
+        string text;            /* from the beginning of a row */
+        string echo;
+        string undone;
+    } cases[] = {
+
+        { "",               "a",     cell                },
+        { "abc",            "^A",    cell + cell         },
+        { "abc",            "\xc3",  cell                },
+
+        /* The last column, and after it */
+        { string(79, 'x'),  "a",     last_cell           },
+        { string(78, 'x'),  "^A",    last_cell + cell    },
+        { string(80, 'x'),  "a",     cell                },
+
+        /* Tabs. In the last column, they have no cells */
+        { "",               "\t",    string(8, '\b')     },
+        { "abc",            "\t",    string(5, '\b')     },
+        { string(72, 'x'),  "\t",    string(7, '\b')     },
+        { string(79, 'x'),  "\t",    ""                  },
+        { string(80, 'x'),  "\t",    ""                  },
+
+        /* What goes back. In the first column, a backspace does nothing */
+        { "",               "\b",    ""                  },
+        { "abc",            "\b",    "\033[1C"           },
+        { string(80, 'x'),  "\b",    "\033[81G"          },
+        { "",               "\r",    ""                  },
+        { "abc",            "\r",    "\033[3C"           },
+        { string(79, 'x'),  "\r",    "\033[79C"          },
+        { string(80, 'x'),  "\r",    "\033[81G"          },
+
+        /* What goes down */
+        { "abc",            "\v",    "\033[A"            },
+        { "abc",            "\f",    "\033[A"            },
+
+        /* What does nothing, or can do anything */
+        { "abc",            "\a",    ""                  },
+        { "abc",            "\x7f",  ""                  },
+        { "abc",            "\x0e",  ""                  },
+        { "abc",            "\033",  ""                  },
+
+        /* The column is not known */
+        { "\033[mabc",      "a",     cell                },
+        { "\033[mabc",      "\t",    "\b"                },
+        { "\033[mabc",      "\b",    "\033[C"            },
+        { "\033[mabc",      "\r",    ""                  },
+    };
+
+    for (const auto &c : cases) {
+
+        u16 val;
+
+        sent_by_write("\r" + c.text);
+        val = t->tintf->echo(t->tstate,
+                             c.echo.data(),
+                             c.echo.size(),
+                             &t->curr_color);
+
+        ASSERT_EQ(sent(), c.echo) << "text: '" << c.text << "'";
+        ASSERT_EQ(!val, c.undone.empty()) << "text: '" << c.text << "'";
+        t->tintf->undo_echo(t->tstate, &val, 1);
+        ASSERT_EQ(sent(), c.undone)
+            << "text: '" << c.text << "', echo: '" << c.echo << "'";
+    }
+}
+
+/* Any value does no more than that, also when the terminal did not make it */
+TEST_F(serial_tty_test, any_value_can_be_given_back)
+{
+    for (int col : { 0, 1, 40, 79, 80 }) {
+        for (u32 val = 0; val <= 0xffff; val++) {
+
+            const u16 val16 = (u16)val;
+            string bytes;
+
+            sent_by_write("\r" + string((size_t)col, 'x'));
+            t->tintf->undo_echo(t->tstate, &val16, 1);
+            bytes = sent();
+            ASSERT_LE(bytes.size(), 14u) << hex << val;
+
+            /* It never goes on a new row, and it writes nothing but spaces */
+            ASSERT_EQ(bytes.find_first_of("\r\n\t"), string::npos);
+            ASSERT_EQ(bytes.find('x'), string::npos);
+        }
+    }
+}

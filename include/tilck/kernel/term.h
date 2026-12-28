@@ -100,6 +100,32 @@ struct term_interface {
     void (*write_raw)(term *t, const char *buf, size_t len, u8 color);
 
     /*
+     * Draws the echo of a typed byte, as write() does with a program's text,
+     * and returns what it takes to undo it. `buf` has one or two bytes, as a
+     * control character can be echoed as ^X.
+     *
+     * The value is just for this terminal, and nobody else can look into it.
+     * How many cells a tab takes, if a character went on the next row, where a
+     * carriage return came from: only the terminal knows. 0 means that there is
+     * nothing to undo.
+     */
+    u16 (*echo)(term *t, const char *buf, size_t len, const u8 *color);
+
+    /*
+     * Undoes the echo of the last `count` bytes that the user has typed: the
+     * cells are as they were, and the cursor is back where the first of them
+     * began. `echoes` has what echo() has returned for each one, the last one
+     * first.
+     *
+     * It's exact as long as nobody else has written on the terminal since then.
+     * The cells don't get back a text that was under the echo. A value that
+     * does not fit with where the cursor is now does nothing.
+     *
+     * As a write, it waits for its turn, and it's drawn in units.
+     */
+    void (*undo_echo)(term *t, const u16 *echoes, size_t count);
+
+    /*
      * Erases the echo of the last `count` characters that the user has typed,
      * and moves the cursor back to where the first of them began. `echoed` says
      * what the echo of each one drew, see above, the last one first.

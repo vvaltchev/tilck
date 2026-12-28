@@ -85,6 +85,24 @@ term_action_move_cur(struct vterm *const t, int row, int col)
 DEFINE_TERM_ACTION_2(move_cur, int, int)
 
 /*
+ * Gives a byte to the filter, that can change it. Returns true if what is in
+ * `c` after that has to be written. In any case, there can be an action.
+ *
+ * NOTE: `c` must be the caller's own copy, and not a part of the text.
+ */
+static ALWAYS_INLINE bool
+term_filter_byte(struct vterm *const t,
+                 char *c,
+                 u8 *color,
+                 struct term_action *a)
+{
+    if (UNLIKELY(t->filter == NULL))
+        return true; /* No tty on this term yet: no filter, plain text */
+
+    return t->filter((u8 *)c, color, a, t->filter_ctx) == TERM_FILTER_WRITE_C;
+}
+
+/*
  * A unit of a program's text, through the filter: the tty's escape parser.
  * `color` is the color of the text before the filter changes it, and the
  * filter's last change is left there for the next unit of the same write.
@@ -102,23 +120,10 @@ term_draw_text(struct vterm *const t,
 
     for (u32 i = 0; i < len; i++) {
 
-        if (UNLIKELY(t->filter == NULL)) {
-            /* No tty on this term yet: no filter, plain text */
-            term_internal_write_char2(t, buf[i], *color);
-            continue;
-        }
-
-        /*
-         * NOTE: We MUST store buf[i] in a local variable because the filter
-         * function is absolutely allowed to modify its contents!!
-         *
-         * (Of course, buf is *not* required to point to writable memory.)
-         */
         char c = buf[i];
         struct term_action a = { .type1 = a_none };
-        enum term_fret r = t->filter((u8 *)&c, color, &a, t->filter_ctx);
 
-        if (LIKELY(r == TERM_FILTER_WRITE_C))
+        if (LIKELY(term_filter_byte(t, &c, color, &a)))
             term_internal_write_char2(t, c, *color);
 
         if (UNLIKELY(a.type1 != a_none))

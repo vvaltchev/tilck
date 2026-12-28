@@ -84,3 +84,27 @@ term_erase_echo_in_units(term *t,
                          term_erase_func erase,
                          const u8 *echoed,
                          size_t count);
+
+/* Draws, in one unit, the echo of a typed byte: see echo() */
+typedef u16
+(*term_echo_func)(term *t, const char *buf, size_t len, u8 *color);
+
+u16
+term_echo_in_unit(term *t,
+                  struct kmutex *write_lock,
+                  term_echo_func echo,
+                  const char *buf,
+                  size_t len,
+                  const u8 *color_ref);
+
+/* Undoes, in one unit, the echo of `count` typed bytes: see undo_echo() */
+typedef void
+(*term_undo_func)(term *t, const u16 *echoes, size_t count, bool last);
+
+void
+term_undo_echo_in_units(term *t,
+                        struct kmutex *write_lock,
+                        size_t unit_max,
+                        term_undo_func undo,
+                        const u16 *echoes,
+                        size_t count);

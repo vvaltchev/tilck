@@ -5887,3 +5887,261 @@ TEST_F(console_test_big_screen, a_geometry_that_is_refused)
         t->tintf->free(t2);
     }
 }
+
+/* =============================================================== */
+/* The echo of the typed bytes, and what it takes to undo it        */
+/* =============================================================== */
+
+/* What the user sees */
+struct screen_state {
+
+    vector<vector<u16>> cells;
+    int row;
+    int col;
+
+    bool operator==(const screen_state &other) const {
+        return cells == other.cells && row == other.row && col == other.col;
+    }
+
+    screen_state without_last_col() const {
+
+        screen_state res = *this;
+
+        for (auto &cells_row : res.cells)
+            cells_row.pop_back();
+
+        return res;
+    }
+
+    /* The same text, after it has scrolled up by `n` rows */
+    screen_state scrolled(int n) const {
+
+        const vector<u16> empty(cells[0].size(), make_vgaentry(' ', 7));
+        screen_state res = *this;
+
+        for (int i = 0; i < n; i++) {
+            res.cells.erase(res.cells.begin());
+            res.cells.push_back(empty);
+            res.row--;
+        }
+
+        return res;
+    }
+};
+
+static ostream &operator<<(ostream &os, const screen_state &s)
+{
+    for (const auto &row : s.cells) {
+
+        os << "\n|";
+
+        for (u16 entry : row)
+            os << (char)vgaentry_get_char(entry);
+
+        os << "|";
+    }
+
+    return os << "\ncursor at row " << s.row << ", col " << s.col;
+}
+
+class console_test_echo : public console_test_counts {
+public:
+
+    static screen_state state() {
+
+        screen_state s;
+
+        for (const auto &fb_row : test_video_framebuffer)
+            s.cells.push_back(vector<u16>(begin(fb_row), end(fb_row)));
+
+        s.row = cursor_row;
+        s.col = cursor_col;
+        return s;
+    }
+
+    u16 echo(const string &s) {
+        return t->tintf->echo(t->tstate, s.data(), s.size(), &t->curr_color);
+    }
+
+    void undo(u16 val) {
+        t->tintf->undo_echo(t->tstate, &val, 1);
+    }
+};
+
+/* Each one goes back to what there was before it, with nothing in between */
+TEST_F(console_test_echo, each_echo_can_be_undone)
+{
+    const string full(TEST_TERM_COLS, 'x');
+    const string x19 = full.substr(1);
+    const string x18 = full.substr(2);
+    const string no_wrap = "\033[?7l";
+
+    const struct {
+        string text;                /* what a program writes */
+        vector<string> echoes;
+    } cases[] = {
+
+        { "",                       { "a", "b", "^C", "d"                } },
+        { "$ ",                     { "a", "\t", "b", "\t", "\t", "c"    } },
+
+        /* On the next row */
+        { x18,                      { "a", "b", "c", "d"                 } },
+        { x18,                      { "a", "^B", "c"                     } },
+        { x19,                      { "^A", "^B"                         } },
+        { full,                     { "a", "b"                           } },
+        { full,                     { "^A"                               } },
+        { x18 + full,               { "a", "b", "c"                      } },
+        { "",                       { full.substr(0, 1), "\t", "\t", "^A",
+                                      "a", "b", "c", "d"                 } },
+
+        /* Tabs with no cells, and with other tab stops */
+        { x19,                      { "\t", "\t", "a", "\t", "b", "\t"   } },
+        { full,                     { "\t", "a", "\t"                    } },
+        { "\033[3g",                { "\t", "a", "\t", "b", "\t"         } },
+        { "\033[3g\033[1;6H\033H\r", { "\t", "\t", "a"                   } },
+
+        /* Without the autowrap, there are characters with no cells */
+        { no_wrap + x18,            { "a", "b", "c", "d", "^E", "\t"     } },
+        { no_wrap + x19,            { "^A", "b"                          } },
+        { no_wrap + full,           { "a", "^B", "\t", "c"               } },
+        { no_wrap + x18,            { "\t", "a", "\t", "b", "\t", "^C"   } },
+
+        /* What moves the cursor. It does nothing in the first column */
+        { "",                       { "\b", "\b", "\r", "a", "\b", "\b"  } },
+        { "$ ",                     { "\b", "\b", "\b", "\r"             } },
+        { "$ ",                     { "a", "b", "\r"                     } },
+        { full,                     { "\b", "\b"                         } },
+        { full,                     { "\b", "\t"                         } },
+        { full,                     { "\r", "\r"                         } },
+        { x18,                      { "a", "b", "\b", "\t"               } },
+        { no_wrap + full,           { "a", "\b"                          } },
+        { full + "$ ",              { "\b", "\b", "\b"                   } },
+        { "$ ",                     { "\v", "a", "\f", "b"               } },
+        { full,                     { "\v", "\v"                         } },
+
+        /* What does nothing at all */
+        { "$ ",                     { "\x01", "\a", "\x7f", "\x1f", "a"  } },
+
+        /* The colors of the cells, that are not the ones of the text */
+        { "\033[44m\033[K\033[41m", { "a", "\t", "^B"                    } },
+        { "\033[44m\033[2J\033[41m" + x19, { "a", "b", "^C"              } },
+        { "\033[44m\033[2J\033[m" + full, { "a"                          } },
+        { "\033[7;1m",              { "a", "^B"                          } },
+    };
+
+    for (const char *screen : { "\033[?1049l", "\033[?1049h" }) {
+        for (const auto &c : cases) {
+
+            vector<screen_state> states;
+            vector<u16> vals;
+            const bool over = c.text.find(no_wrap) == 0;
+            const bool over_program = c.text == no_wrap + full;
+
+            console_write("\033c");
+            console_write(screen);
+            console_write(c.text.c_str());
+
+            for (const string &s : c.echoes) {
+                states.push_back(state());
+                vals.push_back(echo(s));
+            }
+
+            for (; !vals.empty(); vals.pop_back(), states.pop_back()) {
+
+                screen_state now, expected = states.back();
+                undo(vals.back());
+                now = state();
+
+                /*
+                 * What was written over the last cell does not give it back,
+                 * and that one can be of the program, when the row is full.
+                 */
+                if (over_program || (over && vals.size() > 1)) {
+                    now = now.without_last_col();
+                    expected = expected.without_last_col();
+                }
+
+                ASSERT_EQ(now, expected)
+                    << "text: '" << c.text << "', echo number "
+                    << vals.size() << " of " << c.echoes.size();
+            }
+
+            if (over_program)
+                continue;
+
+            /* Not just where it looks like, but also if the row is full */
+            const screen_state before = state();
+            console_write("Y");
+            const screen_state after = state();
+
+            console_write("\033c");
+            console_write(screen);
+            console_write(c.text.c_str());
+            ASSERT_EQ(state(), before) << "text: '" << c.text << "'";
+            console_write("Y");
+            ASSERT_EQ(state(), after) << "text: '" << c.text << "'";
+        }
+    }
+}
+
+/* On the last row, the screen scrolls: the text goes back to where it is now */
+TEST_F(console_test_echo, an_echo_that_scrolls_can_be_undone)
+{
+    const string x18(TEST_TERM_COLS - 2, 'x');
+    const vector<string> cases[] = {
+        { "a", "b", "c", "d"  },
+        { "a", "^B", "c"      },
+        { "\v", "a"           },
+        { "a", "b", "\v", "c" },
+        { "a", "b", "\t", "c", "\r", "\t" },
+    };
+
+    for (const auto &echoes : cases) {
+
+        vector<u16> vals;
+
+        console_write("\033c" "first\r\nsecond\r\nthird\r\nfourth\r\n");
+        console_write(x18.c_str());
+
+        const screen_state before = state();
+
+        for (const string &s : echoes)
+            vals.push_back(echo(s));
+
+        ASSERT_NE(state().cells[0], before.cells[0]);
+        reverse(vals.begin(), vals.end());
+        t->tintf->undo_echo(t->tstate, vals.data(), vals.size());
+        ASSERT_EQ(state(), before.scrolled(1));
+    }
+}
+
+/*
+ * The value comes back from outside of the terminal: any of them is harmless,
+ * wherever the cursor is.
+ */
+TEST_F(console_test_echo, any_value_can_be_given_back)
+{
+    const string texts[] = {
+        "", "\033[3;1H", "\033[3;9H", "\033[5;20H",
+        string(TEST_TERM_COLS, 'x'),
+        "\033[5;1H" + string(TEST_TERM_COLS, 'x'),
+        "\033[?7l" + string(TEST_TERM_COLS, 'x'),
+    };
+
+    for (const string &text : texts) {
+
+        console_write("\033c");
+        console_write(text.c_str());
+
+        for (u32 val = 0; val <= 0xffff; val++) {
+
+            console_write("\0337");
+            undo((u16)val);
+            ASSERT_LT(cursor_row, TEST_TERM_ROWS) << hex << val;
+            ASSERT_LT(cursor_col, TEST_TERM_COLS) << hex << val;
+            console_write("Z\0338");
+        }
+
+        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    }
+}
