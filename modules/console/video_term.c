@@ -64,6 +64,16 @@ static ALWAYS_INLINE u16 ts_get_cursor_col(struct vterm *t)
     return (u16)MIN(t->c, t->cols - 1);
 }
 
+/*
+ * For all that moves the cursor or changes the text: only a character that is
+ * written on the terminal goes on the next row, when the wrap is pending. What
+ * does not do that, like the colors and the queries, must leave it pending.
+ */
+static ALWAYS_INLINE void ts_end_pending_wrap(struct vterm *t)
+{
+    t->c = ts_get_cursor_col(t);
+}
+
 static ALWAYS_INLINE u16 get_curr_cell(struct vterm *t)
 {
     return buf_get_entry(t, t->r, ts_get_cursor_col(t));
@@ -488,7 +498,7 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
     switch (c) {
 
         case '\n':
-            t->c = ts_get_cursor_col(t); /* no wrap is pending after it */
+            ts_end_pending_wrap(t);
             term_internal_incr_row(t);
             break;
 

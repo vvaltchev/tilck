@@ -3156,20 +3156,21 @@ TEST_F(console_test_counts, ops_on_the_cells_of_a_row)
             string("CSI ") + count + op + ", cursor at row " + to_string(row) +
             ", col " + to_string(col);
 
-        const int n = min(count_of(count), cols - col);
+        /* After a full row, the cursor is on the last cell */
+        const int from = min(col, cols - 1);
+        const int n = min(count_of(count), cols - from);
         vector<string> expected(TEST_TERM_ROWS);
         string s = text;
 
         if (op == 'P')
-            s.erase(col, n);
+            s.erase(from, n);
         else if (op == '@')
-            s.insert(col, n, ' ').resize(cols);
+            s.insert(from, n, ' ').resize(cols);
         else
-            s.replace(col, n, n, ' ');
+            s.replace(from, n, n, ' ');
 
         expected[row] = s.substr(0, s.find_last_not_of(' ') + 1);
 
-        /* After the last character, the cursor is past the last column */
         console_write("\033[2J");
         set_cursor_to(row, 0);
         console_write(text.c_str());
@@ -3413,32 +3414,49 @@ TEST_F(console_test_full_row, an_erased_cell_keeps_the_color_of_the_row)
     }
 }
 
-TEST_F(console_test_full_row, erase_insert_and_delete_stay_in_the_row)
+/*
+ * The sequences that change the text, after a full row: they act on the last
+ * cell, where the cursor is. After them, the wrap is not pending: there is an
+ * empty cell in the row now, and the next character goes there.
+ */
+TEST_F(console_test_full_row, the_text_changes_from_the_last_cell)
 {
     for (int row = 0; row < TEST_TERM_ROWS; row++) {
         for (const char *seq : {"J", "1J", "2J", "K", "1K", "2K",
                                 "@", "9@", "P", "9P", "X", "9X"})
         {
             const string s = seq;
+            const string what = "CSI " + s + ", at row " + to_string(row);
             vector<string> expected = rows;
-            expected[row] = full_row;
 
-            /* The cells from the cursor on are none, the ones before it all */
+            /* The whole row, or just its last cell */
+            expected[row] = s == "1J" || s == "2J" || s == "1K" || s == "2K"
+                ? ""
+                : full_row.substr(1);
+
             for (int i = 0; i < TEST_TERM_ROWS; i++) {
-                if (s == "2J" || (s == "1J" && i <= row) ||
-                    (s == "J" && i > row) ||
-                    ((s == "1K" || s == "2K") && i == row))
-                {
+
+                const bool other_side = s == "J" ? i > row : i < row;
+
+                if (s == "2J" || (s.back() == 'J' && other_side))
                     expected[i] = "";
-                }
             }
 
             draw_full_row(row);
             console_write(("\033[" + s).c_str());
-            ASSERT_NO_FATAL_FAILURE(
-                check_screen(expected, "CSI " + s + ", at row " +
-                                       to_string(row))
-            );
+            ASSERT_NO_FATAL_FAILURE(check_screen(expected, what));
+
+            console_write("Z");
+            const u16 cell = test_video_framebuffer[row][TEST_TERM_COLS - 1];
+            ASSERT_EQ((char)vgaentry_get_char(cell), 'Z') << what;
+        }
+
+        /* The ones that move the rows, and the cursor's one with them */
+        for (const char *seq : {"L", "M", "S", "T"}) {
+            draw_full_row(row);
+            console_write((string("\033[") + seq + "Z").c_str());
+            const u16 cell = test_video_framebuffer[row][TEST_TERM_COLS - 1];
+            ASSERT_EQ((char)vgaentry_get_char(cell), 'Z') << "CSI " << seq;
         }
     }
 }

@@ -74,6 +74,7 @@ term_action_non_buf_scroll(struct vterm *const t,
                            enum term_scroll_type st)
 {
     ASSERT(st == term_scroll_up || st == term_scroll_down);
+    ts_end_pending_wrap(t);
 
     if (st == term_scroll_up)
         term_internal_non_buf_scroll_up(t, n);
@@ -207,7 +208,7 @@ term_action_reverse_line_feed(struct vterm *const t)
     if (!t->buffer)
         return;
 
-    t->c = ts_get_cursor_col(t); /* as for '\n' */
+    ts_end_pending_wrap(t);
     term_internal_decr_row(t);
 
     if (t->cursor_enabled)
@@ -260,7 +261,7 @@ term_action_erase_in_display(struct vterm *const t, int mode)
         case 0:
             /* Clear the screen from the cursor position up to the end */
             {
-                for (u16 col = t->c; col < t->cols; col++) {
+                for (u16 col = ts_get_cursor_col(t); col < t->cols; col++) {
                     buf_set_entry(t, t->r, col, entry);
                     t->vi->set_char_at(t->r, col, entry);
                 }
@@ -294,11 +295,13 @@ term_action_erase_in_display(struct vterm *const t, int mode)
         case 3:
             /* Erase the history, and nothing on the screen */
             t->history_start = t->max_scroll;
-            break;
+            return;
 
         default:
             return;
     }
+
+    ts_end_pending_wrap(t);
 }
 
 DEFINE_TERM_ACTION_1(erase_in_display, int)
@@ -312,7 +315,7 @@ term_action_erase_in_line(struct vterm *const t, int mode)
 
         case 0:
             {
-                for (u16 col = t->c; col < t->cols; col++) {
+                for (u16 col = ts_get_cursor_col(t); col < t->cols; col++) {
                     buf_set_entry(t, t->r, col, entry);
                     t->vi->set_char_at(t->r, col, entry);
                 }
@@ -335,6 +338,8 @@ term_action_erase_in_line(struct vterm *const t, int mode)
         default:
             return;
     }
+
+    ts_end_pending_wrap(t);
 }
 
 DEFINE_TERM_ACTION_1(erase_in_line, int)
@@ -375,6 +380,7 @@ term_action_ins_blank_chars(struct vterm *const t, u16 n)
     const u16 row = t->r;
     u16 *const buf_row = get_buf_row(t, row);
 
+    ts_end_pending_wrap(t);
     n = (u16)MIN(n, t->cols - t->c);
 
     memmove(&buf_row[t->c + n], &buf_row[t->c], 2 * (t->cols - t->c - n));
@@ -393,6 +399,9 @@ term_action_del_chars_in_line(struct vterm *const t, u16 n)
 {
     const u16 row = t->r;
     u16 *const buf_row = get_buf_row(t, row);
+
+    ts_end_pending_wrap(t);
+
     const u16 maxN = (u16)MIN(n, t->cols - t->c);
     const u16 cN = t->cols - t->c - maxN; /* copied count */
 
@@ -412,6 +421,8 @@ term_action_erase_chars_in_line(struct vterm *const t, u16 n)
 {
     const u16 row = t->r;
     u16 *const buf_row = get_buf_row(t, row);
+
+    ts_end_pending_wrap(t);
 
     for (u16 c = t->c; c < MIN(t->cols, t->c + n); c++)
         buf_row[c] = make_vgaentry(' ', vgaentry_get_color(buf_row[c]));
@@ -523,6 +534,7 @@ term_action_ins_blank_lines(struct vterm *const t, u32 n)
     if (!ts_is_cursor_in_scroll_region(t))
         return; /* we're outside the scrolling region: do nothing */
 
+    ts_end_pending_wrap(t);
     ts_buf_shift_rows_down(t, t->r, eR, n);
     term_redraw_scroll_region(t);
 }
@@ -540,6 +552,7 @@ term_action_del_lines(struct vterm *const t, u32 n)
     if (!ts_is_cursor_in_scroll_region(t))
         return; /* we're outside the scrolling region: do nothing */
 
+    ts_end_pending_wrap(t);
     ts_buf_shift_rows_up(t, t->r, eR, n);
     term_redraw_scroll_region(t);
 }
