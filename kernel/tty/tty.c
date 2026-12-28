@@ -230,7 +230,6 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf)
         }
     }
 
-    init_tty_struct(t, minor, serial_port_fwd);
     new_term_intf = serial_port_fwd ? serial_term_intf : video_term_intf;
 
     /*
@@ -255,6 +254,7 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf)
     t->tstate = new_term;
     t->tintf = new_term_intf;
     t->tintf->get_params(t->tstate, &t->tparams);
+    init_tty_struct(t, minor, serial_port_fwd);
     tty_reset_filter_ctx(t);
     return t;
 }

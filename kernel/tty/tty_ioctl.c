@@ -12,6 +12,7 @@
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/sys_types.h>
+#include <tilck/kernel/test/tty_test.h>
 
 #include "tty_int.h"
 
@@ -47,6 +48,26 @@ const struct termios default_termios =
     },
 };
 
+/*
+ * To be called after a change of the termios, in the same section with the
+ * preemption disabled. What depends on them changes with them: the count of the
+ * lines that can be read, because of the control characters that end one, and
+ * what the terminal does for a newline.
+ *
+ * So, who uses them, a worker thread that handles a key or a task that reads or
+ * writes, never sees some of them old and some of them new. No interrupt
+ * handler does that: they leave the keys to the worker threads.
+ */
+STATIC void
+tty_on_termios_change(struct tty *t)
+{
+    const tcflag_t flags = OPOST | ONLCR;
+
+    ASSERT(!is_preemption_enabled());
+    tty_inbuf_recount_delims(t);
+    t->tintf->set_onlcr(t->tstate, (t->c_term.c_oflag & flags) == flags);
+}
+
 void tty_set_raw_mode(struct tty *t)
 {
     disable_preemption();
@@ -56,6 +77,7 @@ void tty_set_raw_mode(struct tty *t)
         t->c_term.c_oflag = 0;
         t->c_term.c_cflag = CREAD | B38400 | CS8;
         t->c_term.c_lflag = 0;
+        tty_on_termios_change(t);
     }
     enable_preemption();
 }
@@ -94,9 +116,7 @@ void tty_reset_termios(struct tty *t)
     {
         t->c_term = default_termios;
         t->mediumraw_mode = false;
-
-        /* As in tty_ioctl_tcsets(): it depends on the control characters */
-        tty_inbuf_recount_delims(t);
+        tty_on_termios_change(t);
     }
     enable_preemption();
 }
@@ -121,17 +141,10 @@ static int tty_ioctl_tcsets(struct tty *t, void *argp)
     if (copy_from_user(&new_term, argp, sizeof(struct termios)))
         return -EFAULT;
 
-    /*
-     * The termios and what depends on its control characters, the count of the
-     * lines that can be read, change together: who uses them, a worker thread
-     * that handles a key or a task that reads or writes, never sees one of them
-     * old and the other one new. No interrupt handler does that: they leave the
-     * keys to the worker threads.
-     */
     disable_preemption();
     {
         t->c_term = new_term;
-        tty_inbuf_recount_delims(t);
+        tty_on_termios_change(t);
     }
     enable_preemption();
     return 0;

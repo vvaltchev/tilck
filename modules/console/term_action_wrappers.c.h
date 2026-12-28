@@ -229,6 +229,12 @@ vterm_set_filter(term *_t, term_filter func, void *ctx)
     t->filter_ctx = ctx;
 }
 
+static void
+vterm_set_onlcr(term *t, bool enabled)
+{
+    /* Nothing to do: the filter does it, see struct term_interface */
+}
+
 static bool
 vterm_is_initialized(term *_t)
 {

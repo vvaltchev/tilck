@@ -107,6 +107,48 @@ TEST_F(serial_tty_test, a_line_feed_goes_out_as_cr_lf)
     EXPECT_EQ(sent_by_raw_write("ab\ncd\n"), "ab\r\ncd\r\n");
 }
 
+/*
+ * termios(3), ONLCR: "Map NL to CR-NL on output", when OPOST is set too. That's
+ * for programs and for the echo. The text of printk() does not depend on that.
+ */
+TEST_F(serial_tty_test, opost_and_onlcr)
+{
+    const struct {
+        tcflag_t oflag;
+        string newline;
+    } cases[] = {
+        { OPOST | ONLCR, "\r\n" },
+        { OPOST,         "\n"   },
+        { ONLCR,         "\n"   },
+        { 0,             "\n"   },
+    };
+
+    for (const auto &c : cases) {
+
+        t->c_term.c_oflag = c.oflag;
+        tty_on_termios_change(t);
+
+        EXPECT_EQ(sent_by_write("a\nb"), "a" + c.newline + "b");
+        EXPECT_EQ(echo_of("c\n"), "c" + c.newline);
+        EXPECT_EQ(sent_by_raw_write("a\nb"), "a\r\nb");
+    }
+
+    tty_reset_termios(t);
+    EXPECT_EQ(sent_by_write("a\n"), "a\r\n");
+}
+
+/* What a program needs to use the port as a port, and not as a terminal */
+TEST_F(serial_tty_test, in_raw_mode_all_the_bytes_go_out_as_they_are)
+{
+    string all;
+
+    for (int c = 0; c < 256; c++)
+        all += (char)c;
+
+    tty_set_raw_mode(t);
+    EXPECT_EQ(sent_by_write(all), all);
+}
+
 TEST_F(serial_tty_test, echo_of_typed_text)
 {
     /* The Enter key sends a CR: ICRNL makes it a LF */

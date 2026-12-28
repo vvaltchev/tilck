@@ -827,6 +827,7 @@ static const struct term_interface intf = {
     .pause_output = vterm_pause_output,
     .restart_output = vterm_restart_output,
     .set_filter = vterm_set_filter,
+    .set_onlcr = vterm_set_onlcr,
 
     .get_first_term = vterm_get_first_inst,
     .video_term_init = init_vterm,

@@ -115,6 +115,17 @@ struct term_interface {
     void (*set_filter)(term *t, term_filter func, void *ctx);
 
     /*
+     * If write() has to send a CR before each '\n': that's what OPOST and ONLCR
+     * mean in the termios of the tty, which calls this when they change.
+     *
+     * The video terminal does nothing here, on purpose: the output processing
+     * of its tty is done by the filter, which looks at the termios by itself.
+     * The serial terminal has no filter. It does not change write_raw(): the
+     * text of the kernel is not the one of a program.
+     */
+    void (*set_onlcr)(term *t, bool enabled);
+
+    /*
      * The first term must be pre-allocated but _not_ pre-initialized.
      * It is expected to require init() to be called on it before use.
      */

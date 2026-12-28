@@ -39,6 +39,7 @@ STATIC_ASSERT(STERM_UNIT_MAX <= TERM_UNIT_MAX_LEN);
 struct sterm {
 
     bool initialized;
+    bool onlcr;                /* write() sends CR LF for each '\n' */
     u16 serial_port_fwd;
     struct kmutex write_lock;  /* held by a write for all its units */
 
@@ -157,17 +158,22 @@ static void sterm_send(struct sterm *t, u8 c)
 }
 
 static void
-sterm_draw(term *_t, const char *buf, size_t len, u8 *color, bool last)
+sterm_send_text(struct sterm *t, const char *buf, size_t len, bool onlcr)
 {
-    struct sterm *const t = _t;
-
     for (u32 i = 0; i < len; i++) {
 
-        if (buf[i] == '\n')
+        if (buf[i] == '\n' && onlcr)
             sterm_send(t, '\r');
 
         sterm_send(t, (u8)buf[i]);
     }
+}
+
+static void
+sterm_draw(term *_t, const char *buf, size_t len, u8 *color, bool last)
+{
+    struct sterm *const t = _t;
+    sterm_send_text(t, buf, len, t->onlcr);
 }
 
 static size_t
@@ -251,13 +257,23 @@ sterm_erase_echo(term *_t, const u8 *echoed, size_t count)
 /*
  * printk()'s entry: no unit of its own, as printk() holds the drawing bit
  * with the preemption disabled. Under panic, the caller holds nothing.
- * The serial term has no filter: its text is always raw.
+ * The serial term has no filter: the text is sent as it is in any case. Here,
+ * each line ends with CR LF, no matter what the termios of the tty say.
  */
 static void
-sterm_write_raw(term *t, const char *buf, size_t len, u8 color)
+sterm_write_raw(term *_t, const char *buf, size_t len, u8 color)
 {
+    struct sterm *const t = _t;
+
     ASSERT(in_panic() || !is_preemption_enabled());
-    sterm_draw(t, buf, len, &color, true);
+    sterm_send_text(t, buf, len, true);
+}
+
+static void
+sterm_set_onlcr(term *_t, bool enabled)
+{
+    struct sterm *const t = _t;
+    t->onlcr = enabled;
 }
 
 static term *sterm_get_first_inst(void)
@@ -292,6 +308,7 @@ sterm_init(term *_t, u16 serial_port_fwd)
     struct sterm *const t = _t;
 
     t->serial_port_fwd = serial_port_fwd;
+    t->onlcr = true; /* until there is a tty with its termios */
 
     kmutex_init(&t->write_lock, 0);
 
@@ -318,6 +335,7 @@ static const struct term_interface intf = {
     .pause_output = (void*)sterm_ignored,
     .restart_output = (void*)sterm_ignored,
     .set_filter = (void*)sterm_ignored,
+    .set_onlcr = sterm_set_onlcr,
 
     .get_first_term = sterm_get_first_inst,
     .video_term_init = NULL,

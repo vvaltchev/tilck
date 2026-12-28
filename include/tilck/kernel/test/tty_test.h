@@ -16,6 +16,9 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 
 bool tty_read_ready_int(struct tty *t);
 
+STATIC void
+tty_on_termios_change(struct tty *t);
+
 extern term *__curr_term;
 extern const struct term_interface *__curr_term_intf;
 extern const struct term_interface *video_term_intf;
