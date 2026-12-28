@@ -450,10 +450,13 @@ tty_csi_pvt_ext_handler(u32 *params,
                         struct term_action *a,
                         struct twfilter_ctx *ctx)
 {
-    if (c == 'c') {
+    u32 modes = 0;
+
+    if (c != 'h' && c != 'l') {
 
         /*
-         * Linux-specific cursor appearance manipulation.
+         * With c == 'c', it's the Linux-specific cursor appearance
+         * manipulation.
          * See: www.kernel.org/doc/html/latest/admin-guide/vga-softcursor.html
          *
          * TODO: [console] consider supporting ESC [ ? <n> c
@@ -462,36 +465,26 @@ tty_csi_pvt_ext_handler(u32 *params,
         return;
     }
 
+    for (int i = 0; i < pc; i++) {
 
-    switch (params[0]) {
+        switch (params[i]) {
 
-        case 25:
+            case 25:
+                modes |= term_mode_cursor;
+                break;
 
-            if (c == 'h')
+            case 1049:
+                modes |= term_mode_alt_screen;
+                break;
 
-                /* Show the cursor */
-                term_make_action_set_cursor_enabled(a, true);
-
-            else if (c == 'l')
-
-                /* Hide the cursor */
-                term_make_action_set_cursor_enabled(a, false);
-
-            break;
-
-        case 1049:
-
-            if (c == 'h')
-                term_make_action_use_alt_buffer(a, true);
-            else if (c == 'l')
-                term_make_action_use_alt_buffer(a, false);
-
-            break;
-
-        default:
-            /* unknown private CSI extension: do nothing */
-            break;
+            default:
+                /* unknown private CSI extension: do nothing */
+                break;
+        }
     }
+
+    if (modes)
+        term_make_action_set_modes(a, modes, c == 'h');
 }
 
 static void

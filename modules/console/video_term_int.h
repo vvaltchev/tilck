@@ -22,8 +22,7 @@ enum term_action_type {
     a_save_cursor,
     a_restore_cursor,
     a_reset,
-    a_enable_cursor,
-    a_use_alt_buffer,
+    a_set_modes,                  // [3]
     a_non_buf_scroll,             // [2]
     a_insert_blank_lines,
     a_delete_lines,
@@ -47,7 +46,16 @@ enum term_action_type {
  *          REASON: because the `CSI n S` sequence is called SU (Scroll Up) and
  *             the `CSI n T` sequence is called SD (Scroll Down), despite what
  *             traditionally up and down mean when it's about scrolling.
+ *
+ *    [3] set modes: (arg1: any number of `enum term_mode`, arg2: on or off).
+ *          A sequence can change more than one, but it makes just one action.
  */
+
+enum term_mode {
+
+    term_mode_cursor     = (1 << 0),
+    term_mode_alt_screen = (1 << 1),
+};
 
 enum term_del_type {
 
@@ -189,20 +197,12 @@ term_make_action_reset(struct term_action *a)
 }
 
 static ALWAYS_INLINE void
-term_make_action_set_cursor_enabled(struct term_action *a, bool value)
+term_make_action_set_modes(struct term_action *a, u32 modes, bool enabled)
 {
     *a = (struct term_action) {
-        .type1 = a_enable_cursor,
-        .arg = value,
-    };
-}
-
-static ALWAYS_INLINE void
-term_make_action_use_alt_buffer(struct term_action *a, bool value)
-{
-    *a = (struct term_action) {
-        .type1 = a_use_alt_buffer,
-        .arg = value,
+        .type2 = a_set_modes,
+        .arg1 = modes,
+        .arg2 = enabled,
     };
 }
 

@@ -61,14 +61,6 @@ term_action_none(struct vterm *const t)
 DEFINE_TERM_ACTION_0(none)
 
 static void
-term_action_enable_cursor(struct vterm *const t, bool val)
-{
-    term_int_enable_cursor(t, val);
-}
-
-DEFINE_TERM_ACTION_1(enable_cursor, bool)
-
-static void
 term_action_non_buf_scroll(struct vterm *const t,
                            u16 n,
                            enum term_scroll_type st)
@@ -489,7 +481,7 @@ term_action_restart_output(struct vterm *const t)
 }
 
 static void
-term_action_use_alt_buffer(struct vterm *const t, bool use_alt_buffer)
+term_use_alt_buffer(struct vterm *const t, bool use_alt_buffer)
 {
     if (t->using_alt_buffer == use_alt_buffer)
         return;
@@ -544,7 +536,17 @@ term_action_use_alt_buffer(struct vterm *const t, bool use_alt_buffer)
     term_int_enable_cursor(t, t->cursor_enabled);
 }
 
-DEFINE_TERM_ACTION_1(use_alt_buffer, bool)
+static void
+term_action_set_modes(struct vterm *const t, u32 modes, bool enabled)
+{
+    if (modes & term_mode_alt_screen)
+        term_use_alt_buffer(t, enabled);
+
+    if (modes & term_mode_cursor)
+        term_int_enable_cursor(t, enabled);
+}
+
+DEFINE_TERM_ACTION_2(set_modes, u32, bool)
 
 static void
 term_action_ins_blank_lines(struct vterm *const t, u32 n)

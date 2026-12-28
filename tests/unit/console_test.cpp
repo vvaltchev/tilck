@@ -1503,6 +1503,28 @@ TEST_F(console_test, csi_pvt_alt_buffer_1049)
    )");
 }
 
+/* ECMA-48, 8.3.125 (SM): each of the parameters is a mode */
+TEST_F(console_test, csi_pvt_with_many_modes)
+{
+    for (const char *modes : {"1049;25", "25;1049", "1;25;2004;1049;7777"}) {
+
+        const string seq = string("\033[?") + modes;
+
+        console_write("\033c" "MAIN\033[?25h");
+        console_write((seq + "l").c_str());
+        ASSERT_FALSE(cursor_enabled) << modes;
+
+        console_write((seq + "h").c_str());
+        console_write("\033[1;1HALT");
+        ASSERT_TRUE(cursor_enabled) << modes;
+        ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'A');
+
+        console_write((seq + "l").c_str());
+        ASSERT_FALSE(cursor_enabled) << modes;
+        ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'M');
+    }
+}
+
 /* =============================================================== */
 /* Cluster 10: device status reports                               */
 /* =============================================================== */
