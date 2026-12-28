@@ -36,7 +36,7 @@ static bool tty_ctrl_send_signal(struct tty *t, u8 ctrl_type, int sig)
     if (!(t->c_term.c_lflag & ISIG))
         return false;
 
-    tty_keypress_echo(t, (char)t->c_term.c_cc[ctrl_type]);
+    tty_keypress_echo(t, t->c_term.c_cc[ctrl_type]);
 
     if (!(t->c_term.c_lflag & NOFLSH))
         tty_inbuf_reset(t);
@@ -95,7 +95,7 @@ static bool tty_ctrl_reprint(struct tty *t, bool block)
 {
     if (t->c_term.c_lflag & (ICANON | IEXTEN)) {
 
-        tty_keypress_echo(t, (char)t->c_term.c_cc[VREPRINT]);
+        tty_keypress_echo(t, t->c_term.c_cc[VREPRINT]);
 
         if (!t->serial_port_fwd)
             printk("REPRINT not supported yet\n");

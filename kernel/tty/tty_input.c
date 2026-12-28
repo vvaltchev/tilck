@@ -22,7 +22,7 @@
 #include "tty_int.h"
 
 static void tty_inbuf_write_elem(struct tty *t, u8 c, bool block);
-static void tty_keypress_echo(struct tty *t, char c);
+static void tty_keypress_echo(struct tty *t, u8 c);
 
 #include "tty_ctrl_handlers.c.h"
 
@@ -31,11 +31,11 @@ static void tty_keypress_echo(struct tty *t, char c);
  * ("^X", two cells) instead of one cell: a control char with ECHOCTL on,
  * excluding the ones echoed literally (TAB, NL, START, STOP).
  */
-static bool tty_char_echoed_as_caret(struct tty *t, char c)
+static bool tty_char_echoed_as_caret(struct tty *t, u8 c)
 {
     const struct termios *const ct = &t->c_term;
 
-    return (c < ' ' || c == 0x7F)   &&
+    return (c < ' ' || c == 0x7f)   &&
            (ct->c_lflag & ECHOCTL)  &&
            c != '\t' && c != '\n'   &&
            c != ct->c_cc[VSTART]    &&
@@ -47,13 +47,13 @@ static bool tty_char_echoed_as_caret(struct tty *t, char c)
  * control chars take two; everything else takes one. (TAB is special-cased to
  * one here: the video term still tracks tab widths itself for erase.)
  */
-static int tty_echo_width(struct tty *t, char c)
+static int tty_echo_width(struct tty *t, u8 c)
 {
     return tty_char_echoed_as_caret(t, c) ? 2 : 1;
 }
 
 /* The echo: a kernel write of one or two bytes, from the input's handler */
-static void tty_echo(struct tty *t, const char *buf, size_t len)
+static void tty_echo(struct tty *t, const u8 *buf, size_t len)
 {
     struct io_cursor c;
 
@@ -61,7 +61,7 @@ static void tty_echo(struct tty *t, const char *buf, size_t len)
     t->tintf->write(t->tstate, &c, t->curr_color);
 }
 
-static void tty_keypress_echo(struct tty *t, char c)
+static void tty_keypress_echo(struct tty *t, u8 c)
 {
     struct termios *const c_term = &t->c_term;
 
@@ -129,9 +129,10 @@ static void tty_keypress_echo(struct tty *t, char c)
      *          special character. For example, character 0x08 (BS) is echoed
      *          as ^H.
      *
+     * For DEL (0x7f), it's 0x40 less: its notation is ^?, as everywhere.
      */
     if (tty_char_echoed_as_caret(t, c)) {
-        char mini_buf[2] = { '^', c + 0x40 };
+        const u8 mini_buf[2] = { '^', c ^ 0x40 };
         tty_echo(t, mini_buf, 2);
         return;
     }
@@ -253,10 +254,10 @@ static inline bool tty_inbuf_drop_last_written_elem(struct tty *t)
      */
     if (ret) {
 
-        const int width = tty_echo_width(t, (char)c);
+        const int width = tty_echo_width(t, c);
 
         for (int i = 0; i < width; i++)
-            tty_keypress_echo(t, (char)t->c_term.c_cc[VERASE]);
+            tty_keypress_echo(t, t->c_term.c_cc[VERASE]);
     }
 
     return ret;
@@ -278,7 +279,7 @@ tty_inbuf_write_elem(struct tty *t, u8 c, bool block)
 
         if (LIKELY(ok)) {
             /* Everything is fine, we wrote the `c` in the ringbuf */
-            tty_keypress_echo(t, (char)c);
+            tty_keypress_echo(t, c);
             break;
         }
 

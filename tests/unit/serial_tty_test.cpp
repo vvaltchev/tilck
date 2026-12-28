@@ -114,3 +114,24 @@ TEST_F(serial_tty_test, echo_of_typed_text)
     t->c_term.c_lflag &= ~(tcflag_t)ECHO;
     EXPECT_EQ(echo_of("ab c\r"), "");
 }
+
+/* termios(3), ECHOCTL: "^X", but for TAB and NL. DEL is "^?" everywhere */
+TEST_F(serial_tty_test, echo_of_the_control_chars)
+{
+    t->c_term.c_cc[VERASE] = '#'; /* DEL is a character as any other */
+    EXPECT_EQ(echo_of("\x01\x1f\x7f\t"), "^A^_^?\t");
+
+    t->c_term.c_lflag &= ~(tcflag_t)ECHOCTL;
+    EXPECT_EQ(echo_of("\x01\x1f\x7f\t"), "\x01\x1f\x7f\t");
+}
+
+/* The parts of a UTF-8 character, for example, are not control characters */
+TEST_F(serial_tty_test, echo_of_the_bytes_over_127)
+{
+    const string bytes = "\x80\x9b\xc3\xa9\xff";
+    char buf[16];
+
+    EXPECT_EQ(echo_of(bytes), bytes);
+    EXPECT_EQ(ringbuf_read_bytes(&t->input_ringbuf, (u8 *)buf, 16), 5u);
+    EXPECT_EQ(string(buf, 5), bytes);
+}
