@@ -1,0 +1,32 @@
+check-lxdialog.sh: give its probe program an explicit `int main(void)`.
+
+`-C busybox` runs `make menuconfig`, which first asks this script if a
+program that includes curses.h can be compiled and linked with the
+host's compiler. The program it tries is
+
+    #include CURSES_LOC
+    main() {}
+
+and a function with no return type is an error, not a warning, since
+GCC 14 and clang 16. So the probe fails where nothing is wrong with
+ncurses, the script hides what the compiler said, and the menu ends
+with "Unable to find the ncurses libraries".
+
+Upstream has the same fix in 1.38.0. Only `make menuconfig` runs the
+script: busybox itself is built the same.
+
+This file is duplicated under host_mconf, which is built from the
+same tarball, on purpose: a patch directory belongs to exactly one
+package.
+
+--- a/scripts/kconfig/lxdialog/check-lxdialog.sh
++++ b/scripts/kconfig/lxdialog/check-lxdialog.sh
+@@ -47,7 +47,7 @@
+ check() {
+         $cc -x c - -o $tmp 2>/dev/null <<'EOF'
+ #include CURSES_LOC
+-main() {}
++int main(void) { return 0; }
+ EOF
+ 	if [ $? != 0 ]; then
+ 	    echo " *** Unable to find the ncurses libraries or the"       1>&2

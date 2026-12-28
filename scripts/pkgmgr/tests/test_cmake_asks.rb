@@ -119,17 +119,26 @@ class TestWhatTheCheckReads < Minitest::Test
     ], named
   end
 
-  # tcc has a patch per arch, busybox a config, zlib neither: each adds
-  # its own, for the target asked about.
+  # tcc has a patch per arch, busybox a config and a patch, zlib neither:
+  # each adds its own, for the target asked about.
   def test_an_install_adds_what_it_is_compared_with
-    tcc = "scripts/patches/target_tcc"
-    ver = "#{tcc}/#{REAL_PACKAGES.find { |p| p.name == "tcc" }.default_ver}"
+    dirs = ->(name) {
+      pkg = REAL_PACKAGES.find { |p| p.name == name }
+      base = "scripts/patches/target_#{name}"
+      [base, "#{base}/#{pkg.default_ver}"]
+    }
     none = inputs_of([], RV)
     more = ->(names, arch, **kw) { inputs_of(names, arch, **kw) - none }
 
     assert_equal ["scripts/patches"], more.(%w[zlib], RV)
-    assert_equal ["other/busybox.config", "scripts/patches"],
-                 more.(%w[busybox], RV)
+
+    busybox, ver = dirs.("busybox")
+    patches = Dir.glob("#{ver}/*.diff", base: MAIN_DIR.to_s).sort
+    refute_empty patches
+    assert_equal ["other/busybox.config", "scripts/patches", busybox, ver,
+                  *patches], more.(%w[busybox], RV)
+
+    tcc, ver = dirs.("tcc")
     for arch in ["i386", "riscv64"] do
       patches = Dir.glob("#{ver}/{*,#{arch}/*}.diff", base: MAIN_DIR.to_s)
       assert_equal 2, patches.length

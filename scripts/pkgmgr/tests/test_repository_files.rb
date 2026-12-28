@@ -134,10 +134,10 @@ class TestConfigsBeforeTheRecordSaidThem < Minitest::Test
     end
   end
 
-  # The four installs of busybox as they were when this was found: no
-  # word of the config in the record, the config in the install. Each
-  # is current while its copy is the file, and stale at its own
-  # coordinates when it is not.
+  # The installs of busybox as they were when this was found: no word of
+  # the config in the record, which names the patches alone, and the
+  # config in the install. Each is current while its copy is the file,
+  # and stale at its own coordinates when it is not.
   def test_busybox_is_judged_by_its_config
     with_fake_tc do
       bb = REAL_PACKAGES.find { |p| p.name == "busybox" }
@@ -150,8 +150,12 @@ class TestConfigsBeforeTheRecordSaidThem < Minitest::Test
       for c in at do
         dir = fake_install(bb, at: c)
         kv = Record.read(dir / BI::FILE)
-        assert_equal 1, kv["file"].grep(/busybox\.config sha256:/).length
-        File.write(dir / BI::FILE, "format: 5\nrecipe: #{kv["recipe"].first}\n")
+        configs, patches = kv["file"].partition { |l|
+          l.match?(/busybox\.config sha256:/)
+        }
+        assert_equal 1, configs.length
+        Record.write(dir / BI::FILE, [["format", 5], ["recipe", kv["recipe"]],
+                                      ["file", patches]])
         File.write(dir / ".config", config)
       end
       states = -> {
