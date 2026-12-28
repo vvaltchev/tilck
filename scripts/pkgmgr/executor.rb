@@ -23,6 +23,7 @@ require_relative 'build_env'
 require_relative 'plan'
 require_relative 'recipe'
 require_relative 'stack_manifest'
+require_relative 'stops'
 require_relative 'sysroot'
 # InstallRecord is package.rb's, loaded by the time anything here
 # runs.
@@ -473,15 +474,20 @@ module Executor
 
   # The block's answer, once the tree is what it says: true, and what the
   # block wrote over is dropped; anything else -- false, nil for nothing
-  # done, or an exception on its way out -- and it is put back.
-  def undoing
-    undo = Undo.new
-    done = nil
+  # done, or an exception on its way out -- and it is put back. Whole, too:
+  # a stop that comes meanwhile, as the second Ctrl-C of somebody who is in
+  # a hurry, is heard after it. `part_of` is the Undo of what this is a part
+  # of (Undo#accept).
+  def undoing(part_of = nil)
+    undo = Undo.new(part_of)
     begin
       done = yield(undo)
+      undo.accept if done
     ensure
-      done ? undo.drop : undo.put_back
-      pkgmgr.installs_changed!
+      Stops.later {
+        undo.accepted? ? undo.drop : undo.put_back
+        pkgmgr.installs_changed!
+      }
     end
     return done != false
   end
@@ -542,7 +548,7 @@ module Executor
     # What changes of the stack for it is put back or dropped right here,
     # while the sysroot is still held.
     judge = -> {
-      undoing { |of_the_stack|
+      undoing(undo) { |of_the_stack|
         pkg = bound(registry, action)
         next false if !accept(pkg, action, of_the_stack)
         record(pkg, action)
@@ -637,25 +643,45 @@ module Executor
   # remembered. A rename each way: what comes back is the same tree, with
   # its records, and not one like it.
   #
+  # The one of a stack's part of a build is `part_of` the build's.
+  #
   class Undo
 
     DIR = "replaced"
 
-    def initialize
+    def initialize(part_of = nil)
       @kept = []
+      @part_of = part_of
+      @accepted = false
     end
 
+    #
+    # THE INSTANT FROM WHICH NOTHING IS PUT BACK: what was built is accepted,
+    # and stays, whatever comes next. It is one, for an install and for what
+    # it changes of its stack. With one for each, a stop between the two took
+    # the new install out and left the sysroot that was composed with it.
+    #
+    def accept
+      return @part_of.accept if @part_of
+      @accepted = true
+    end
+
+    def accepted? = @part_of ? @part_of.accepted? : @accepted
+
     # A tree that an interrupted run left there, of this same path, is
-    # older than the one that is in place now.
+    # older than the one that is in place now. What was moved is known to
+    # have been: no stop comes between the two.
     def keep(path)
-      aside = nil
-      if path.exist?
-        aside = TC_STAGING / DIR / path.relative_path_from(TC)
-        remove_tree(aside)
-        FileUtils.mkdir_p(aside.dirname)
-        FileUtils.mv(path, aside)
-      end
-      @kept << [path, aside]
+      Stops.later {
+        aside = nil
+        if path.exist?
+          aside = TC_STAGING / DIR / path.relative_path_from(TC)
+          remove_tree(aside)
+          FileUtils.mkdir_p(aside.dirname)
+          FileUtils.mv(path, aside)
+        end
+        @kept << [path, aside]
+      }
     end
 
     # Every path as it was: what is there now goes, first, since a

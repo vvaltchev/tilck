@@ -651,6 +651,196 @@ class TestARefusedInstall < Minitest::Test
     end
   end
 
+  # A run that a Ctrl-C may end: with what it ended, or nil if it went to its
+  # end. Ruby's own handler is there to begin with, whatever the suite was
+  # started with: a shell ignores INT for a command with a &.
+  def ended_by(plan)
+    before = Signal.trap("INT", "DEFAULT")
+    stop = nil
+    capture_output {
+      begin
+        @running = true
+        build(plan)
+      rescue Interrupt, SystemExit => e
+        stop = e
+      ensure
+        @running = false
+      end
+    }
+    return stop
+  ensure
+    Signal.trap("INT", before)
+  end
+
+  # What no run leaves behind, however it ended.
+  def left_over
+    held = Dir.glob("#{Cache.locks_dir}/*.lock").reject { |f|
+      File.open(f) { |l| l.flock(File::LOCK_EX | File::LOCK_NB) } == 0
+    }
+    aside = Dir.glob("#{TC_STAGING}/{replaced,removed,sysroot}")
+    return (held + aside).map { |f| File.basename(f) }
+  end
+
+  # A Ctrl-C at this very point: what handles it is called, as Ruby would,
+  # and no signal is sent.
+  def ctrl_c
+    handler = Signal.trap("INT", "DEFAULT")
+    Signal.trap("INT", handler)
+    raise Interrupt if !handler.respond_to?(:call)
+    handler.call(Signal.list["INT"])
+  end
+
+  # The block, with a Ctrl-C right after the call number `n` of of.name while
+  # `from` says so. Returns whether that many came.
+  def with_ctrl_c_after(of, name, n, from: -> { @running })
+    really = of.method(name)
+    came = false
+    calls = 0
+    of.stub(name, ->(*args, **kw, &blk) {
+      answer = really.call(*args, **kw, &blk)
+      if !came && from.call && (calls += 1) > n
+        came = true
+        ctrl_c
+      end
+      answer
+    }) { yield }
+    return came
+  end
+
+  # A program of a check is ended first, and then the old install is back,
+  # and the old sysroot. It is the new ones that the check has looked at.
+  def test_a_stop_while_a_program_checks_the_new_install
+    with_a_stack do |lib|
+      install(lib)
+      was = contents
+      lib.now[:text] = "second"
+      looked_at = held = ended = nil
+      new_one = in_sysroot(lib)
+      lib.define_singleton_method(:post_sysroot_check) { |v = nil|
+        looked_at = File.read(new_one)
+        held = Lock.files.length
+        ended = Program.run(["sh", "-c", "sleep 4; true"], out: File::NULL)
+        true
+      }
+      # The wait for the program is where the Ctrl-C comes.
+      t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      came = with_ctrl_c_after(IO, :select, 0, from: -> { looked_at }) {
+        assert_kind_of Interrupt, ended_by(rebuilding)
+      }
+      assert came
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0,
+                      :<, 3
+      assert_equal ["second", 2, nil], [looked_at, held, ended]
+      assert_empty Laws.touched(was, contents)
+      assert_empty left_over
+    end
+  end
+
+  # A compiler rebuilt by the block, in a tree of its own. It is the install
+  # that changes the most: its files, its records, the sysroot, where it
+  # puts one file more and one less, and the manifest of its stack. Returns
+  # what was there, what is there, and what no run leaves.
+  def a_rebuild
+    reset_pkgmgr!
+    with_a_stack(Compiler.new("host_cc")) do |cc|
+      make = ->(text) {
+        cc.now[:text] = text
+        cc.now[:files] = ["libhost_cc.so", "lib#{text}.so"]
+      }
+      make.call("first")
+      install(cc)
+      was = contents
+      make.call("second")
+      yield cc, rebuilding
+      return [was, contents, left_over]
+    end
+  end
+
+  # One rebuild for each call of each of `steps`, with a Ctrl-C right after
+  # it: what is wrong with what they leave, and which one each left. `cc` is
+  # what the block arranges before.
+  def stopped_at_every(steps, from: -> { @running })
+    old, new, = a_rebuild { |_, plan| capture_output { assert build(plan) } }
+    refute_empty Laws.touched(old, new)
+    wrong = []
+    left = []
+
+    for of, name in steps do
+      for n in 0.. do
+        stop = is = over = nil
+        came = with_ctrl_c_after(of, name, n, from: from) {
+          _, is, over = a_rebuild { |cc, plan|
+            yield cc if block_given?
+            stop = ended_by(plan)
+          }
+        }
+        break if !came
+        at = "after #{of}.#{name} #{n}"
+        wrong << "#{at}: the run went on" if !stop
+        wrong << "#{at}: left over: #{over}" if !over.empty?
+        left << { old => :old, new => :new }[is]
+        next if left.last
+        wrong << "#{at}: not the old one\n#{Laws.touched(old, is)}\n" \
+                 "nor the new one\n#{Laws.touched(new, is)}"
+      end
+      assert_operator n, :>, 0, "#{of}.#{name} is never called"
+    end
+    return [wrong, left.uniq]
+  end
+
+  # WHEREVER A STOP COMES, WHAT IS THERE IS THE OLD OR THE NEW, whole. After
+  # whatever a run does with the tree, and what it decides by.
+  def test_a_stop_after_any_step_leaves_the_old_or_the_new
+    wrong, left = stopped_at_every(
+      [[FileUtils, :mv], [File, :rename], [Executor, :discard],
+       [Executor, :accept], [Executor, :record],
+       [InstallRecord, :write], [StackManifest, :write]]
+    )
+    assert wrong.empty?, wrong.join("\n")
+    assert_equal %i[new old], left.sort
+  end
+
+  # Who presses Ctrl-C twice wants it to end sooner, and not half done: the
+  # second one comes while the old install is put back, at every step of it.
+  def test_a_second_stop_does_not_break_the_putting_back
+    first = false
+    me = self
+    wrong, left = stopped_at_every(
+      [[FileUtils, :mv], [File, :rename], [Executor, :discard]],
+      from: -> { @running && first }
+    ) { |cc|
+      first = false
+      cc.define_singleton_method(:post_sysroot_check) { |v = nil|
+        first = true
+        me.ctrl_c
+      }
+    }
+    assert wrong.empty?, wrong.join("\n")
+    assert_equal %i[old], left
+  end
+
+  # A stop is no failure of the action that it comes in: the run ends there,
+  # by the stop itself, and the next action is not begun.
+  def test_a_stop_is_not_a_failure_of_an_action
+    for e in [Interrupt, SystemExit, SignalException.new("SIGTERM")] do
+      reset_pkgmgr!
+      with_a_stack do |lib|
+        pkgmgr.register(Lib.new("host_third"))
+        lib.define_singleton_method(:post_sysroot_check) { |v = nil| raise e }
+        plan = Planner.plan_install(pkgmgr, World.of(tree.installs),
+                                    [["host_lib", nil], ["host_third", nil]],
+                                    scope)
+        assert_equal %w[host_lib host_third], plan.builds.map(&:name)
+        was = contents
+        out = capture_output {
+          assert_raises(e.is_a?(Class) ? e : e.class) { build(plan) }
+        }
+        assert_empty Laws.touched(was, contents)
+        refute_match(/ERROR|host_third/, out)
+      end
+    end
+  end
+
   # An install that lost a file is replaced by the build, and is not made
   # better by one that is refused.
   def test_a_broken_install_is_replaced_and_only_by_a_good_one

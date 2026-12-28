@@ -1140,6 +1140,11 @@ installed as it was**:
     the same records, and so is the sysroot;
   * what was installed before it in the same run stays.
 
+An install and what it changes of its stack are accepted in one instant: a stop
+before it leaves all of the old, one after it all of the new. And the old is put
+back whole: a second Ctrl-C that comes meanwhile is heard when that is done
+(`scripts/pkgmgr/stops.rb`).
+
 The run ends there, says why, and exits with 1.
 
 This is the work of the executor (`Executor.build`), the one that sees all of

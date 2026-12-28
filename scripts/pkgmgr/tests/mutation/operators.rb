@@ -45,6 +45,8 @@
 #       lock neither taken nor let go         f.flock(m) -> nil
 #   O20 a program without what it is        given[LOCKS + i] = f -> nil
 #       to have from its start
+#   O21 a part that is accepted by itself,  undoing(undo) { } ->
+#       and not with what it is a part of     undoing { }
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -82,8 +84,9 @@ module Mutation
   AMBIENT = { pkg_dirname: "name" }.freeze
 
   # The calls that run a block in the environment of a build, or of the
-  # shell again (BaseEnv); and with the sysroot of a stack held.
-  ENVIRONMENTS = %i[enter leave holding_the_sysroot].freeze
+  # shell again (BaseEnv); with the sysroot of a stack held; and with no
+  # stop in its middle (Stops).
+  ENVIRONMENTS = %i[enter leave holding_the_sysroot later].freeze
 
   # The calls that make a path free: what is there goes, or goes aside.
   FREES = %i[take_out keep rm_rf remove_tree discard].freeze
@@ -308,6 +311,12 @@ module Mutation
       # O19: a make was once left running by a package manager that ended.
       if TELLS.include?(name) && !args.empty?
         add(out, file, tree, unit.range, "O19", "nil")
+      end
+
+      # O21: a stop between the two instants once left the old install with
+      # the sysroot of the new one.
+      if name == :undoing && blocked && args.length == 1
+        add(out, file, tree, unit.children[0].range, "O21", "undoing")
       end
 
     when :assign

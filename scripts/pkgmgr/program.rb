@@ -43,11 +43,11 @@
 #
 require 'tmpdir'
 require_relative 'lock'
+require_relative 'stops'
 
 class Program
 
-  # The signals that end us.
-  ENDS = %w[INT TERM HUP QUIT].freeze
+  include Stops
 
   # How long a program has to end when it is asked to, in seconds.
   GRACE = 5
@@ -116,12 +116,6 @@ class Program
   end
 
   private
-
-  def note(sig)
-    @before[sig] = Signal.trap(sig) { @noted << sig }
-  end
-
-  def put_back(sig) = Signal.trap(sig, @before[sig])
 
   # Whether there is a group to signal is what the spawn was told.
   def start
@@ -217,11 +211,4 @@ class Program
   end
 
   def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-  # What the signal would have done, had no program been there.
-  def hand_over(sig)
-    handler = @before[sig]
-    return handler.call(Signal.list[sig]) if handler.respond_to?(:call)
-    raise sig == "INT" ? Interrupt.new("") : SignalException.new("SIG#{sig}")
-  end
 end
