@@ -44,12 +44,14 @@ for region, seq, expected in cases:
     send_string_to_vm(r"{ctrl-c}")
     wait_for_shell_prompt()
 
-# Without the history there is nothing to scroll back to: the prompt stays
+# Without the screen and the history there is just the new prompt, also after
+# trying to scroll back
 send_string_to_vm(r"for i in `seq 60`; do echo $i; done; printf '\033[3J'{ret}")
 wait_for_shell_prompt()
 send_string_to_vm(r"{shift-pgup}{shift-pgup}")
 time.sleep(0.5)
-wait_for_shell_prompt()
+wait_for_screen("just the prompt",
+                lambda t: "".join(screen_rows(t)) == "root@tilck:/#")
 
 # After a reset, there is nothing left of a scroll region, a hidden cursor and
 # the reverse video: the shell writes its prompt on an empty screen

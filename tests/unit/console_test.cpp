@@ -3655,18 +3655,18 @@ TEST_F(console_test_full_row, a_reverse_line_feed_keeps_the_last_column)
     }
 }
 
-TEST_F(console_test, csi_ed_3_J_erases_only_the_history)
+TEST_F(console_test, csi_ed_3_J_erases_the_history_too)
 {
     write_numbered_rows(12);
     console_write("\033[3;6H\033[3JX");
 
-    /* The screen and the cursor stay: the next character goes there */
+    /* The cursor stays where it is, and the next character goes there */
     const char *const after = R"(
       +--------------------+
-      |row08               |
-      |row09               |
-      |row10X$             |
-      |row11               |
+      |                    |
+      |                    |
+      |     X$             |
+      |                    |
       |                    |
       +--------------------+
    )";
@@ -3681,8 +3681,8 @@ TEST_F(console_test, csi_ed_3_J_erases_only_the_history)
     console_write("\033[5;1Hlast\r\nnew\r\n");
     check_screen_vs_expected(R"(
       +--------------------+
-      |row10X              |
-      |row11               |
+      |     X              |
+      |                    |
       |last                |
       |new                 |
       |$                   |
@@ -3692,10 +3692,10 @@ TEST_F(console_test, csi_ed_3_J_erases_only_the_history)
     t->tintf->scroll_up(t->tstate, 100);
     check_screen_vs_expected(R"(
       +--------------------+
-      |row08               |
-      |row09               |
-      |row10X              |
-      |row11               |
+      |                    |
+      |                    |
+      |     X              |
+      |                    |
       |last                |
       +--------------------+
    )");
@@ -3703,6 +3703,37 @@ TEST_F(console_test, csi_ed_3_J_erases_only_the_history)
     t->tintf->scroll_down(t->tstate, 100);
     ASSERT_EQ(cursor_row, 4);
     ASSERT_EQ(cursor_col, 0);
+}
+
+/*
+ * What the two `clear` programs write. The one of ncurses has the sequence for
+ * the history after the one for the screen, and the one of BusyBox does not.
+ */
+TEST_F(console_test, the_clear_programs)
+{
+    const char *const empty = R"(
+      +--------------------+
+      |$                   |
+      |                    |
+      |                    |
+      |                    |
+      |                    |
+      +--------------------+
+   )";
+
+    write_numbered_rows(12);
+    console_write("\033[H\033[J");
+    check_screen_vs_expected(empty);
+    t->tintf->scroll_up(t->tstate, 100);
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'r');
+    t->tintf->scroll_down(t->tstate, 100);
+    check_screen_vs_expected(empty);
+
+    write_numbered_rows(12);
+    console_write("\033[H\033[J\033[3J");
+    check_screen_vs_expected(empty);
+    t->tintf->scroll_up(t->tstate, 100);
+    check_screen_vs_expected(empty);
 }
 
 /*
