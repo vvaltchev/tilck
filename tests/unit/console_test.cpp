@@ -10,6 +10,7 @@
 #include <memory>
 #include <map>
 #include <algorithm>
+#include <functional>
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
@@ -53,6 +54,7 @@ using namespace testing;
 static u16 test_video_framebuffer[TEST_TERM_ROWS][TEST_TERM_COLS];
 static u16 cursor_row;
 static u16 cursor_col;
+static int cursor_color;          /* the foreground one, a VGA color */
 
 /* Records the data passed to set_row() for the bottom row (see the
  * scroll_blanks_bottom_row_before_redraw test). */
@@ -205,9 +207,9 @@ static void test_vi_clear_row(u16 row, u8 color)
 {
     ASSERT_LT(row, TEST_TERM_ROWS);
 
-    memset(&test_video_framebuffer[row],
-           make_vgaentry(' ', color),
-           TEST_TERM_COLS * sizeof(u16));
+    fill_n(test_video_framebuffer[row],
+           TEST_TERM_COLS,
+           make_vgaentry(' ', color));
 }
 
 static void test_vi_move_cursor(u16 row, u16 col, int color)
@@ -223,6 +225,7 @@ static void test_vi_move_cursor(u16 row, u16 col, int color)
     ASSERT_LE(col, TEST_TERM_COLS);
     cursor_row = row;
     cursor_col = (u16)MIN((int)col, TEST_TERM_COLS - 1);
+    cursor_color = color;
 }
 
 static void test_vi_enable_cursor()
@@ -3296,4 +3299,148 @@ TEST_F(console_test_counts, a_tab_after_a_full_row_does_nothing)
     console_write("y");
     check_screen({"r0", "r1", "r2", "r3", full.substr(1) + "y"},
                  "text after an erase");
+}
+
+/*
+ * After a character in the last column, the cursor's column is the number of
+ * the columns: there is no cell there, and what comes next in the memory is the
+ * first cell of another row. Without history, for the last row of the screen
+ * that's out of the terminal's buffer: in the guard zone.
+ *
+ * To read from there does not change anything, but what was read does show up:
+ * it's the color of the cursor, or of a cell. No row has the color of its next
+ * one here, nor the one that the bytes of the guard zone make.
+ */
+class console_test_full_row : public console_test_counts {
+public:
+
+    const u8 full_row_color = make_color(COLOR_RED, COLOR_BLUE);
+    const string full_row = string(TEST_TERM_COLS, 'x');
+
+    int history_rows() override {
+        return 0;
+    }
+
+    /* All of the rows, and then the given one, with the cursor at its end */
+    void draw_full_row(int row) {
+        console_write("\033[0;36m");
+        draw_rows();
+        console_write("\033[31;44m");
+        set_cursor_to(row, 0);
+        console_write(full_row.c_str());
+    }
+};
+
+TEST_F(console_test_full_row, the_cursor_has_the_color_of_the_last_cell)
+{
+    const struct {
+        const char *what;
+        function<void()> draw_cursor;
+    } cases[] = {
+        { "a write",          [&] { } },
+        { "show the cursor",  [&] { console_write("\033[?25l\033[?25h"); } },
+        { "scroll up",        [&] { t->tintf->scroll_up(t->tstate, 1); } },
+        { "scroll down",      [&] { t->tintf->scroll_down(t->tstate, 1); } },
+        { "alternate screen", [&] {
+            console_write("\033[?1049h\033[1;1H");
+            console_write("\033[?1049l");
+        } },
+        { "a redraw",         [&] {
+            t->tintf->pause_output(t->tstate);
+            t->tintf->restart_output(t->tstate);
+        } },
+    };
+
+    for (int row = 0; row < TEST_TERM_ROWS; row++) {
+
+        for (const auto &c : cases) {
+            draw_full_row(row);
+            c.draw_cursor();
+            ASSERT_EQ(cursor_color, get_color_fg(full_row_color))
+                << c.what << ", at row " << row;
+        }
+
+        /* What printk() does */
+        draw_full_row(row);
+        set_cursor_to(row, 0);
+        console_write_raw(full_row.c_str(), full_row_color);
+        ASSERT_EQ(cursor_color, get_color_fg(full_row_color))
+            << "a raw write, at row " << row;
+    }
+}
+
+TEST_F(console_test_full_row, an_erased_cell_keeps_the_color_of_the_row)
+{
+    for (int row = 0; row < TEST_TERM_ROWS; row++) {
+        for (int key : {VERASE, VWERASE}) {
+
+            const char c = (char)t->c_term.c_cc[key];
+            const int first = key == VERASE ? TEST_TERM_COLS - 1 : 0;
+            vector<string> expected = rows;
+
+            draw_full_row(row);
+            console_write(&c, 1);
+            expected[row] = full_row.substr(0, first);
+
+            for (int col = first; col < TEST_TERM_COLS; col++) {
+                ASSERT_NO_FATAL_FAILURE(
+                    check_color_at(row, col, full_row_color)
+                );
+            }
+
+            ASSERT_EQ(cursor_col, first);
+            ASSERT_NO_FATAL_FAILURE(
+                check_screen(expected, "erase at row " + to_string(row))
+            );
+        }
+    }
+}
+
+TEST_F(console_test_full_row, erase_insert_and_delete_stay_in_the_row)
+{
+    for (int row = 0; row < TEST_TERM_ROWS; row++) {
+        for (const char *seq : {"J", "1J", "2J", "K", "1K", "2K",
+                                "@", "9@", "P", "9P", "X", "9X"})
+        {
+            const string s = seq;
+            vector<string> expected = rows;
+            expected[row] = full_row;
+
+            /* The cells from the cursor on are none, the ones before it all */
+            for (int i = 0; i < TEST_TERM_ROWS; i++) {
+                if (s == "2J" || (s == "1J" && i <= row) ||
+                    (s == "J" && i > row) ||
+                    ((s == "1K" || s == "2K") && i == row))
+                {
+                    expected[i] = "";
+                }
+            }
+
+            draw_full_row(row);
+            console_write(("\033[" + s).c_str());
+            ASSERT_NO_FATAL_FAILURE(
+                check_screen(expected, "CSI " + s + ", at row " +
+                                       to_string(row))
+            );
+        }
+    }
+}
+
+TEST_F(console_test_full_row, the_cursor_has_the_color_of_the_cell_it_moves_to)
+{
+    for (int row = 0; row < TEST_TERM_ROWS; row++) {
+        for (const char *seq : {"[A", "[B", "[C", "[D", "[E", "[F", "[G", "[H",
+                                "[99G", "[99;99H", "[a", "[d", "[e", "[`",
+                                "[s\033[u", "[L", "[M", "[S", "[T", "D", "M"})
+        {
+            draw_full_row(row);
+            console_write((string("\033") + seq).c_str());
+
+            /* Some of them leave the cursor after the last column */
+            const u16 cell = test_video_framebuffer[cursor_row][cursor_col];
+
+            ASSERT_EQ(cursor_color, vgaentry_get_fg(cell))
+                << "ESC " << seq << ", at row " << row;
+        }
+    }
 }

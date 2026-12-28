@@ -52,12 +52,22 @@ static ALWAYS_INLINE bool ts_is_cursor_in_scroll_region(struct vterm *t)
     return IN_RANGE_INC(t->r, *t->start_scroll_region, *t->end_scroll_region);
 }
 
+/*
+ * The cell at the cursor's position. After a character in the last column, the
+ * cursor is past it (t->c == t->cols) until the next character, which goes on
+ * the next row: there is no cell there, so the current one is still the last.
+ */
+static ALWAYS_INLINE u16 get_curr_cell(struct vterm *t)
+{
+    return buf_get_entry(t, t->r, MIN(t->c, t->cols - 1));
+}
+
 static ALWAYS_INLINE u8 get_curr_cell_color(struct vterm *t)
 {
     if (!t->buffer)
         return 0;
 
-    return vgaentry_get_color(buf_get_entry(t, t->r, t->c));
+    return vgaentry_get_color(get_curr_cell(t));
 }
 
 static ALWAYS_INLINE u8 get_curr_cell_fg_color(struct vterm *t)
@@ -65,7 +75,7 @@ static ALWAYS_INLINE u8 get_curr_cell_fg_color(struct vterm *t)
     if (!t->buffer)
         return 0;
 
-    return vgaentry_get_fg(buf_get_entry(t, t->r, t->c));
+    return vgaentry_get_fg(get_curr_cell(t));
 }
 
 static void term_int_enable_cursor(struct vterm *t, bool val)
