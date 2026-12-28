@@ -153,48 +153,6 @@ vterm_undo_echo(term *_t, const u16 *echoes, size_t count)
 }
 
 /*
- * The cells that become empty take the color of the cell at the cursor, where
- * nothing has been typed yet. So, the row looks as it did before the typing, no
- * matter which color the program has set for its text since it drew that row.
- */
-static void
-vterm_draw_erased_echo(term *_t, const u8 *echoed, size_t count, bool last)
-{
-    struct vterm *const t = _t;
-    u8 color;
-
-    ts_scroll_to_bottom(t);
-    color = get_curr_cell_color(t);
-
-    for (size_t i = 0; i < count; i++) {
-
-        if (echoed[i] == TERM_ECHO_TAB) {
-            term_internal_erase_tab(t, color);
-            continue;
-        }
-
-        for (u32 j = 0; j < echoed[i]; j++)
-            term_internal_erase_cell(t, color);
-    }
-
-    if (last && t->cursor_enabled)
-        term_int_enable_cursor(t, true);
-}
-
-static void
-vterm_erase_echo(term *_t, const u8 *echoed, size_t count)
-{
-    struct vterm *const t = _t;
-
-    term_erase_echo_in_units(t,
-                             &t->write_lock,
-                             VTERM_UNIT_MAX / TERM_ECHO_MAX_CELLS,
-                             &vterm_draw_erased_echo,
-                             echoed,
-                             count);
-}
-
-/*
  * printk()'s entry: no unit of its own, as printk() holds the drawing bit
  * with the preemption disabled. Under panic, the caller holds nothing.
  */

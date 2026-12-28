@@ -7,10 +7,6 @@
 #include <tilck/kernel/term_aux.h>
 #include "video_term_int.h"
 
-/* The marks in the map of the tabs: see `tabs_buf` below */
-#define TAB_MAX_WIDTH                                  0xfe
-#define TAB_INSIDE                                     0xff
-
 #define DEFAULT_TAB_SIZE                                  8
 
 /* The position of a cursor: as it was, so also with a wrap pending */
@@ -68,22 +64,6 @@ struct vterm {
 
     u16 *start_scroll_region;
     u16 *end_scroll_region;
-
-    /*
-     * The map of the tabs, by rows, so that the erase of the echo of a tab can
-     * jump the cursor straight back to where the tab began. For each cell:
-     *
-     *    - in the last cell of a tab, there is its width, up to TAB_MAX_WIDTH
-     *    - in the other cells of a tab, TAB_INSIDE
-     *    - in all of the other cells, 0
-     *
-     * What changes a cell changes its mark too. So, a tab is there as long as
-     * all of its cells are. After its cells, each row has one byte more: the
-     * number of the tabs on the last column. They have no cells.
-     */
-    u8 *tabs_buf;
-    u8 *main_tabs_buf;
-    u8 *alt_tabs_buf;
 
     /*
      * The tab stops, the same ones for both of the screens: one bit for each

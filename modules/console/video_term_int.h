@@ -319,8 +319,6 @@ static void ts_set_autowrap(struct vterm *t, bool enabled);
 static void term_int_scroll_up(struct vterm *t, u32 lines);
 static void term_internal_write_char2(struct vterm *t, char c, u8 color);
 static void term_internal_leave_full_row(struct vterm *t);
-static void term_internal_erase_cell(struct vterm *t, u8 color);
-static void term_internal_erase_tab(struct vterm *t, u8 color);
 static inline void term_redraw(struct vterm *t);
 static void term_redraw2(struct vterm *t, u16 s, u16 e);
 static inline void term_redraw_scroll_region(struct vterm *t);

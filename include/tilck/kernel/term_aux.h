@@ -73,18 +73,6 @@ term_write_in_units(term *t,
                     struct io_cursor *c,
                     const u8 *color_ref);
 
-/* Erases, in one unit, the echo of `count` characters: see erase_echo() */
-typedef void
-(*term_erase_func)(term *t, const u8 *echoed, size_t count, bool last);
-
-void
-term_erase_echo_in_units(term *t,
-                         struct kmutex *write_lock,
-                         size_t unit_max,
-                         term_erase_func erase,
-                         const u8 *echoed,
-                         size_t count);
-
 /* Draws, in one unit, the echo of a typed byte: see echo() */
 typedef u16
 (*term_echo_func)(term *t, const char *buf, size_t len, u8 *color);

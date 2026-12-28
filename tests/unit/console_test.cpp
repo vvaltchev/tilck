@@ -339,11 +339,6 @@ public:
         return count;
     }
 
-    /* What the line discipline does to erase the echo of some characters */
-    void erase_echo(const vector<u8> &echoed) {
-        t->tintf->erase_echo(t->tstate, echoed.data(), echoed.size());
-    }
-
     /* Inject one input byte as if typed (drives the tty line discipline). */
     void feed_key(u8 c) {
         struct key_event ke = {};
@@ -2740,54 +2735,6 @@ TEST_F(console_test, canon_consecutive_tabs_erase)
    )");
 }
 
-TEST_F(console_test, tab_marks_cleared_when_row_scrolls_away)
-{
-    /*
-     * A row that scrolls off and is reused must not keep its old tab marks. Put
-     * a tab on the bottom row, scroll it away, write fresh text on the reused
-     * row: then, no tab ends at the cursor.
-     */
-    set_cursor_to(4, 0);
-    console_write("\t");             /* tab on the bottom row, ends at col 7 */
-    console_write("\r\n");           /* scroll: bottom row reused and cleared */
-    console_write("abcdefgh");       /* 8 fresh chars on the reused row       */
-    erase_echo({TERM_ECHO_TAB});
-
-    check_screen_vs_expected(R"(
-      +--------------------+
-      |                    |
-      |                    |
-      |                    |
-      |                    |
-      |abcdefgh$           |
-      +--------------------+
-   )");
-}
-
-TEST_F(console_test, tab_marks_follow_content_when_scrolling)
-{
-    /*
-     * The tab map is indexed by screen row, so it must shift with the content
-     * on scroll. A tab typed on the bottom row moves up one row when the screen
-     * scrolls; erasing it there must still jump back its full width.
-     */
-    set_cursor_to(4, 0);
-    console_write("\t");              /* tab on the bottom row (cols 0..7) */
-    console_write("\r\n");            /* scroll: the tab moves up to row 3 */
-
-    set_cursor_to(3, 8);
-    erase_echo({TERM_ECHO_TAB});
-    check_screen_vs_expected(R"(
-      +--------------------+
-      |                    |
-      |                    |
-      |                    |
-      |$                   |
-      |                    |
-      +--------------------+
-   )");
-}
-
 TEST_F(console_test, backspace_wraps_to_previous_row)
 {
     /*
@@ -2840,22 +2787,6 @@ TEST_F(console_test, canon_erase_unwraps_without_touching_prompt)
     check_screen_vs_expected(R"(
       +--------------------+
       |PROMPT> $           |
-      |                    |
-      |                    |
-      |                    |
-      |                    |
-      +--------------------+
-   )");
-}
-
-TEST_F(console_test, backspace_at_top_left_is_noop)
-{
-    /* Nothing to erase and nowhere to wrap: an erase at the home position must
-     * do nothing rather than step off-screen. */
-    erase_echo({1, TERM_ECHO_TAB, 2});
-    check_screen_vs_expected(R"(
-      +--------------------+
-      |$                   |
       |                    |
       |                    |
       |                    |
@@ -3844,47 +3775,26 @@ public:
         console_write("\033[?1049l");
     }
 
-    /* A tab must be erased as a whole in the row where it is now, not before */
-    void check_tab_moves(char op, int from, int to) {
-
-        console_write("\033[r\033[2J");
-        set_cursor_to(from, 0);
-        console_write("\t");
-        set_cursor_to(0, 0);
-        write_csi("1", op);
-
-        set_cursor_to(from, 8);
-        erase_echo({TERM_ECHO_TAB});
-        ASSERT_EQ(cursor_col, 8);
-
-        set_cursor_to(to, 8);
-        erase_echo({TERM_ECHO_TAB});
-        ASSERT_EQ(cursor_col, 0);
-    }
 };
 
 TEST_F(console_test_counts, dl_M_deletes_the_rows_from_the_cursor_on)
 {
     check_rows_op_everywhere('M');
-    check_tab_moves('M', 3, 2);
 }
 
 TEST_F(console_test_counts, su_S_scrolls_the_region_up)
 {
     check_rows_op_everywhere('S');
-    check_tab_moves('S', 3, 2);
 }
 
 TEST_F(console_test_counts, sd_T_scrolls_the_region_down)
 {
     check_rows_op_everywhere('T');
-    check_tab_moves('T', 2, 3);
 }
 
 TEST_F(console_test_counts, il_L_inserts_rows_at_the_cursor)
 {
     check_rows_op_everywhere('L');
-    check_tab_moves('L', 2, 3);
 }
 
 TEST_F(console_test_counts, params_that_have_no_place_are_ignored)
@@ -4148,32 +4058,6 @@ TEST_F(console_test_full_row, the_cursor_has_the_color_of_the_last_cell)
         console_write_raw(full_row.c_str(), full_row_color);
         ASSERT_EQ(cursor_color, get_color_fg(full_row_color))
             << "a raw write, at row " << row;
-    }
-}
-
-TEST_F(console_test_full_row, an_erased_cell_keeps_the_color_of_the_row)
-{
-    for (int row = 0; row < TEST_TERM_ROWS; row++) {
-        for (int n : {1, 2, TEST_TERM_COLS}) {
-
-            const int first = TEST_TERM_COLS - n;
-            vector<string> expected = rows;
-
-            draw_full_row(row);
-            erase_echo(vector<u8>(n, 1));
-            expected[row] = full_row.substr(0, first);
-
-            for (int col = first; col < TEST_TERM_COLS; col++) {
-                ASSERT_NO_FATAL_FAILURE(
-                    check_color_at(row, col, full_row_color)
-                );
-            }
-
-            ASSERT_EQ(cursor_col, first);
-            ASSERT_NO_FATAL_FAILURE(
-                check_screen(expected, "erase at row " + to_string(row))
-            );
-        }
     }
 }
 
@@ -4512,7 +4396,6 @@ TEST_F(console_test_counts, a_reset_terminal_is_like_a_new_one)
         const char *what;
         string change;
         string use;
-        bool erase_tab = false;     /* after `use`, if a tab ends there */
     } cases[] = {
         { "text",            "\033[3;5Habc",           "X"                   },
         { "pending wrap",    string(20, 'x'),          "X"                   },
@@ -4525,21 +4408,16 @@ TEST_F(console_test_counts, a_reset_terminal_is_like_a_new_one)
         { "saved cursor",    "\033[3;5H\033[s",        "\033[uX"             },
         { "hidden cursor",   "\033[?25l",              "X"                   },
         { "scroll region",   "\033[2;4r",              rows_to_scroll        },
-        { "tab",             "\t",                     "\033[1;9H", true     },
         { "alternate screen", "main\033[?1049h",       "X\033[?1049lY"       },
         { "alternate region", "\033[?1049h\033[2;4r",  "\033[?1049h" +
                                                        rows_to_scroll        },
-        { "alternate tab",   "\033[?1049h\t",          "\033[?1049h\033[1;9H",
-                                                       true                  },
         { "parser",          "\033[31",                "X"                   },
     };
 
-    const auto draw = [&](const string &s, bool erase_tab) {
+    const auto draw = [&](const string &s) {
 
         console_write(s.c_str(), s.size());
 
-        if (erase_tab)
-            erase_echo({TERM_ECHO_TAB});
 
         const u16 *const fb = &test_video_framebuffer[0][0];
         vector<int> state(fb, fb + TEST_TERM_ROWS * TEST_TERM_COLS);
@@ -4555,19 +4433,19 @@ TEST_F(console_test_counts, a_reset_terminal_is_like_a_new_one)
         /* A new terminal */
         TearDown();
         SetUp();
-        const vector<int> expected = draw(c.use, c.erase_tab);
+        const vector<int> expected = draw(c.use);
 
         /* All in one write, and then in different ones */
         TearDown();
         SetUp();
-        EXPECT_EQ(draw(c.change + "\033c" + c.use, c.erase_tab), expected)
+        EXPECT_EQ(draw(c.change + "\033c" + c.use), expected)
             << c.what;
 
         TearDown();
         SetUp();
-        draw(c.change, false);
-        draw("\033c", false);
-        EXPECT_EQ(draw(c.use, c.erase_tab), expected)
+        draw(c.change);
+        draw("\033c");
+        EXPECT_EQ(draw(c.use), expected)
             << c.what << ", in three writes";
     }
 }
@@ -4994,74 +4872,6 @@ TEST_F(console_test_counts, raw_write_ignores_the_background_of_the_program)
 }
 
 /*
- * The mark of a tab lives as long as the tab: all of its cells have to be as
- * the tab left them. When they move, it goes with them.
- */
-TEST_F(console_test_counts, a_mark_lives_as_long_as_its_tab)
-{
-    const struct {
-        string text;            /* what a program writes */
-        int col;                /* where the cursor is after that */
-        int col_after;          /* and after the erase of a tab */
-    } cases[] = {
-
-        { "\t",                             8,  0  },
-        { "ab\t",                           8,  2  },
-
-        /* Written over, in any of its cells, or near them */
-        { "\t\r12345678",                   8,  8  },
-        { "\t\033[1;1Hx",                   8,  8  },
-        { "\t\033[1;4Hx",                   8,  8  },
-        { "\t\033[1;8Hx",                   8,  8  },
-        { "\t\033[1;9Hx",                   8,  0  },
-        { "ab\t\033[1;2Hx",                 8,  2  },
-        { "\t\033[1;4Hx",                   3,  3  },
-
-        /* Erased */
-        { "\t\033[1;1H\033[K",              8,  8  },
-        { "\t\033[1;4H\033[K",              8,  8  },
-        { "\t\033[1;4H\033[K",              3,  3  },
-        { "\t\033[1;9H\033[K",              8,  0  },
-        { "\t\033[1;1H\033[1K",             8,  8  },
-        { "ab\t\033[1;2H\033[1K",           8,  2  },
-        { "\t\033[2K",                      8,  8  },
-        { "\t\033[1;8H\033[J",              8,  8  },
-        { "\t\033[1;1H\033[1J",             8,  8  },
-        { "\t\033[2J",                      8,  8  },
-        { "\t\033[3J",                      8,  8  },
-        { "\t\033[1;5H\033[X",              8,  8  },
-        { "\t\033[1;9H\033[5X",             8,  0  },
-
-        /* Moved with its cells, or broken */
-        { "ab\tcd\033[1;1H\033[2P",         6,  0  },
-        { "ab\tcd\033[1;1H\033[2@",         10, 4  },
-        { "ab\tcd\033[1;1H\033[3P",         5,  5  },
-        { "ab\tcd\033[1;5H\033[P",          7,  7  },
-        { "ab\tcd\033[1;5H\033[@",          9,  9  },
-        { "ab\tcd\033[1;9H\033[P",          8,  2  },
-        { "\t\t\033[1;1H\033[5@",           13, 5  },
-
-        /* A new tab over a part of another one */
-        { "\t\033[1;4H\t",                  8,  3  },
-        { "\t\033[1;4H\t",                  3,  3  },
-
-        /* Each screen has its own tabs, and the alternate one begins empty */
-        { "\t\033[?1049h",                  8,  8  },
-        { "\t\033[?1049h\033[2J\033[?1049l", 8, 0  },
-        { "\033[?1049h\t\033[?1049l\033[?1049h", 8, 8 },
-    };
-
-    for (const auto &c : cases) {
-        console_write("\033c");
-        console_write(c.text.c_str());
-        write_csi("1;" + to_string(c.col + 1), 'H');
-        erase_echo({TERM_ECHO_TAB});
-        EXPECT_EQ(cursor_col, c.col_after) << "text: '" << c.text << "'";
-        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
-    }
-}
-
-/*
  * DECSC and DECRC, `sc` and `rc` in terminfo: they are about the cursor and how
  * the next character looks like, that is position, pending wrap, attributes,
  * colors and charsets.
@@ -5451,12 +5261,9 @@ TEST_F(console_test_counts, insert_mode)
         ASSERT_NO_FATAL_FAILURE(check_screen(expected, c[0]));
     }
 
-    /* The colors and the tabs move with their characters */
+    /* The colors move with their characters */
     console_write("\033c\033[41ma\t\033[m\033[1;1H\033[4h12");
     check_color_at(0, 2, make_color(DEFAULT_FG_COLOR, COLOR_RED));
-    set_cursor_to(0, 10);
-    erase_echo({TERM_ECHO_TAB});
-    ASSERT_EQ(cursor_col, 3);
 }
 
 TEST_F(console_test_counts, raw_write_ignores_the_insert_mode)
@@ -5531,23 +5338,6 @@ TEST_F(console_test_counts, raw_write_wraps_in_any_mode)
 
     console_write(string(30, 'x').c_str());
     ASSERT_EQ(screen()[2], "");
-}
-
-/* The echo cannot have come from the row above: its erase doesn't go there */
-TEST_F(console_test_counts, the_erase_without_autowrap)
-{
-    console_write("first row\r\n$ \033[?7l");
-    console_write(string(30, 'x').c_str());
-
-    for (int i = 0; i < 30; i++)
-        erase_echo({1});
-
-    ASSERT_EQ(cursor_row, 1);
-    ASSERT_EQ(cursor_col, 0);
-    ASSERT_EQ(screen()[0], "first row");
-
-    erase_echo({TERM_ECHO_TAB});
-    ASSERT_EQ(cursor_row, 1);
 }
 
 /*
@@ -5726,8 +5516,8 @@ public:
 
 TEST_F(console_test_no_memory, for_a_tty_with_its_own_terminal)
 {
-    /* The tty, its input (2), the console's data, the terminal (3), the file */
-    EXPECT_EQ(fail_each_allocation(2, 0), 8);
+    /* The tty, its input (2), the console's data, the terminal (2), the file */
+    EXPECT_EQ(fail_each_allocation(2, 0), 7);
 
     /* The tty, its input (2), the terminal, the file */
     EXPECT_EQ(fail_each_allocation(65, COM2), 5);
@@ -5756,19 +5546,19 @@ TEST_F(console_test_no_memory, for_the_alternate_screen)
 {
     console_write("main");
 
-    for (int n = 0; n < 2; n++) {
-
-        failing_alloc mem(n);
+    {
+        failing_alloc mem(0);
 
         console_write("\033[?1049h");
-        EXPECT_TRUE(mem.blocks.empty()) << "allocation: " << n;
+        EXPECT_EQ(mem.count, 1);
+        EXPECT_TRUE(mem.blocks.empty());
         console_write("+");
         console_write("\033[?1049l");
     }
 
     check_screen_vs_expected(R"(
       +--------------------+
-      |main++$             |
+      |main+$              |
       |                    |
       |                    |
       |                    |

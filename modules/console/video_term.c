@@ -24,17 +24,6 @@ static struct vterm first_instance;
 static u16 failsafe_buffer[FAILSAFE_COLS * FAILSAFE_ROWS];
 
 
-/* The marks of a row in the map of the tabs: see struct vterm */
-static ALWAYS_INLINE u8 *ts_get_tabs_row(struct vterm *t, u32 row)
-{
-    return &t->tabs_buf[row * (t->cols + 1u)];
-}
-
-static ALWAYS_INLINE size_t ts_get_tabs_buf_size(struct vterm *t)
-{
-    return t->rows * (t->cols + 1u);
-}
-
 static void
 buf_copy_row(struct vterm *t, u32 dest, u32 src)
 {
@@ -45,10 +34,6 @@ buf_copy_row(struct vterm *t, u32 dest, u32 src)
         return;
 
     memcpy(get_buf_row(t, dest), get_buf_row(t, src), t->cols * 2);
-
-    /* Move the tab map with the content, so tab-erase stays correct. */
-    if (t->tabs_buf)
-        memcpy(ts_get_tabs_row(t, dest), ts_get_tabs_row(t, src), t->cols + 1u);
 }
 
 static ALWAYS_INLINE bool ts_is_at_bottom(struct vterm *t)
@@ -248,11 +233,6 @@ static void ts_buf_clear_row(struct vterm *t, u16 row, u8 color)
         return;
 
     memset16(get_buf_row(t, row), make_vgaentry(' ', color), t->cols);
-
-    /* A cleared row holds no tabs: drop any tab marks so they cannot be
-     * mistaken for tabs when the row is later reused. */
-    if (t->tabs_buf)
-        memset(ts_get_tabs_row(t, row), 0, t->cols + 1u);
 }
 
 /* Makes the alternate screen empty, if there is one: it must not be in use */
@@ -266,7 +246,6 @@ static void ts_reset_alt_screen(struct vterm *t)
         return;
 
     memset16(t->other_screen, entry, (size_t)t->rows * t->cols);
-    memset(t->alt_tabs_buf, 0, ts_get_tabs_buf_size(t));
 }
 
 /* The tab stops at the beginning and after a reset: the bit 0 of each byte */
@@ -314,9 +293,6 @@ static void ts_clear_cells(struct vterm *t, u16 begin, u16 end, u8 color)
         buf_set_entry(t, t->r, col, entry);
         t->vi->set_char_at(t->r, col, entry);
     }
-
-    if (t->tabs_buf)
-        memset(ts_get_tabs_row(t, t->r) + begin, 0, end - begin);
 }
 
 /*
@@ -334,12 +310,6 @@ static void ts_shift_cells(struct vterm *t, u16 dest, u16 src)
 
     memmove(&cells[dest], &cells[src], count * sizeof(cells[0]));
     memset16(&cells[empty], make_vgaentry(' ', t->blank_color), n);
-
-    if (t->tabs_buf) {
-        u8 *const marks = ts_get_tabs_row(t, t->r);
-        memmove(&marks[dest], &marks[src], count);
-        memset(&marks[empty], 0, n);
-    }
 
     for (u16 col = (u16)MIN(dest, src); col < t->cols; col++)
         t->vi->set_char_at(t->r, col, cells[col]);
@@ -464,16 +434,6 @@ static void term_internal_incr_row(struct vterm *t)
 
     t->max_scroll++;
 
-    /*
-     * The visible content just scrolled up by one row. tabs_buf is indexed by
-     * screen row (not through the ring), so shift it up to match; the new
-     * bottom row is cleared just below by ts_*_clear_row().
-     */
-    if (t->tabs_buf)
-        memmove(ts_get_tabs_row(t, 0),
-                ts_get_tabs_row(t, 1),
-                (t->rows - 1u) * (t->cols + 1u));
-
     if (t->vi->scroll_one_line_up) {
         t->scroll++;
         t->vi->scroll_one_line_up();
@@ -515,128 +475,14 @@ static void term_internal_write_printable_char(struct vterm *t, u8 c, u8 color)
     buf_set_entry(t, t->r, t->c, entry);
     t->vi->set_char_at(t->r, t->c, entry);
 
-    if (LIKELY(t->tabs_buf != NULL))
-        ts_get_tabs_row(t, t->r)[t->c] = 0;
-
     t->c++;
 }
 
-static void term_internal_write_tab(struct vterm *t, u8 color)
+/* A tab goes to the last column at most. From there on, it does nothing */
+static void term_internal_write_tab(struct vterm *t)
 {
-    const u32 last_col = t->cols - 1u;
-    u32 end, width;
-    u8 *marks;
-
-    if (!t->tabs_buf) {
-
-        if (t->c < last_col)
-            term_internal_write_printable_char(t, ' ', color);
-
-        return;
-    }
-
-    marks = ts_get_tabs_row(t, t->r);
-
-    /*
-     * A tab goes to the last column at most. From there on, also after a full
-     * row, there are no cells for it: we just count it, for its erase.
-     */
-    if (t->c >= last_col) {
-
-        if (marks[t->cols] < 0xff)
-            marks[t->cols]++;
-
-        return;
-    }
-
-    end = ts_get_next_tab_stop(t, t->c);
-    width = end - t->c;
-
-    memset(&marks[t->c], TAB_INSIDE, width - 1);
-    marks[end - 1] = (u8)MIN(width, (u32)TAB_MAX_WIDTH);
-    t->c = (u16)end;
-
-    if (end == last_col)
-        marks[t->cols] = 0; /* the ones that come after this one count */
-}
-
-/*
- * The width of the tab that ends before the column `end`, or 0 if there isn't
- * one: all of its cells must have their marks.
- */
-static u32 ts_get_tab_width(const u8 *marks, u32 end)
-{
-    const u32 width = end ? marks[end - 1] : 0;
-    u32 n = 1;
-
-    if (!width || width == TAB_INSIDE)
-        return 0;
-
-    while (n < end && marks[end - 1 - n] == TAB_INSIDE) {
-
-        if (n == width && width < TAB_MAX_WIDTH)
-            break;
-
-        n++;
-    }
-
-    return n >= width ? n : 0;
-}
-
-static void term_internal_erase_cell(struct vterm *t, u8 color)
-{
-    if (!t->c) {
-
-        /*
-         * At the left margin, step back onto the previous row's last column: a
-         * line that wrapped is erased seamlessly across the wrap. The line
-         * discipline erases only as many cells as it echoed, so this never goes
-         * past where the input began, into an earlier and unrelated line.
-         *
-         * Without the autowrap, nothing of the line is in the row above, and
-         * the erase ends here. It's not exact for a line longer than the row:
-         * the characters after the last column have no cells of their own, and
-         * so their erase takes away what is before the line, as the prompt.
-         */
-        if (!t->r || !t->autowrap)
-            return;
-
-        t->r--;
-        t->c = t->cols;
-    }
-
-    t->c--;
-    ts_clear_cells(t, t->c, t->c + 1, color);
-}
-
-/*
- * Goes back over the tab that ends at the cursor, if any: its cells are already
- * blank. For a tab with no cells, there is just one less to count. That one can
- * be at the end of the row above, when the cursor has come back from the row
- * after a full one. Without the map, a tab is just a space.
- */
-static void term_internal_erase_tab(struct vterm *t, u8 color)
-{
-    const bool row_above = !t->c && t->r > 0 && t->autowrap;
-    const u32 row = row_above ? t->r - 1u : t->r;
-    u32 width;
-    u8 *marks;
-
-    if (!t->tabs_buf) {
-        term_internal_erase_cell(t, color);
-        return;
-    }
-
-    marks = ts_get_tabs_row(t, row);
-
-    if ((row_above || t->c >= t->cols - 1) && marks[t->cols] > 0) {
-        marks[t->cols]--;
-        return;
-    }
-
-    width = ts_get_tab_width(marks, t->c);
-    t->c = (u16)(t->c - width);
-    memset(&marks[t->c], 0, width);
+    if (t->c < t->cols - 1)
+        t->c = ts_get_next_tab_stop(t, t->c);
 }
 
 /*
@@ -667,7 +513,7 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
             break;
 
         case '\t':
-            term_internal_write_tab(t, color);
+            term_internal_write_tab(t);
             break;
 
         default:
@@ -688,14 +534,6 @@ term_allocate_alt_buffers(struct vterm *t)
 
     if (!t->other_screen)
         return -ENOMEM;
-
-    t->alt_tabs_buf = kmalloc(ts_get_tabs_buf_size(t));
-
-    if (!t->alt_tabs_buf) {
-        kfree_array_obj(t->other_screen, u16, t->rows * t->cols);
-        t->other_screen = NULL;
-        return -ENOMEM;
-    }
 
     ts_reset_alt_screen(t);
     return 0;
@@ -777,16 +615,6 @@ dispose_term(term *_t)
     if (t->buffer) {
         kfree_array_obj(t->buffer, u16, t->total_buffer_rows * t->cols);
         t->buffer = NULL;
-    }
-
-    if (t->main_tabs_buf) {
-        kfree2(t->main_tabs_buf, ts_get_tabs_buf_size(t));
-        t->main_tabs_buf = NULL;
-    }
-
-    if (t->alt_tabs_buf) {
-        kfree2(t->alt_tabs_buf, ts_get_tabs_buf_size(t));
-        t->alt_tabs_buf = NULL;
     }
 
     if (t->other_screen) {
@@ -900,25 +728,7 @@ init_vterm(term *_t,
             t->buffer = kmalloc(2 * t->total_buffer_rows * t->cols);
     }
 
-    if (t->buffer) {
-
-        t->main_tabs_buf = kzmalloc(ts_get_tabs_buf_size(t));
-
-        if (t->main_tabs_buf) {
-
-            t->tabs_buf = t->main_tabs_buf;
-
-        } else {
-
-            if (t != &first_instance) {
-                kfree2(t->buffer, 2 * t->total_buffer_rows * t->cols);
-                return -ENOMEM;
-            }
-
-            printk("WARNING: unable to allocate main_tabs_buf\n");
-        }
-
-    } else {
+    if (!t->buffer) {
 
         /* We're in panic or we were unable to allocate the buffer */
 
@@ -982,7 +792,6 @@ static const struct term_interface intf = {
 
     .write = vterm_write,
     .write_raw = vterm_write_raw,
-    .erase_echo = vterm_erase_echo,
     .echo = vterm_echo,
     .undo_echo = vterm_undo_echo,
     .scroll_up = vterm_scroll_up,

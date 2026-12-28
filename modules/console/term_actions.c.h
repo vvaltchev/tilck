@@ -272,7 +272,6 @@ DEFINE_TERM_ACTION_2(set_tab_stops, bool, bool)
 static void ts_use_main_screen(struct vterm *const t)
 {
     t->using_alt_buffer = false;
-    t->tabs_buf = t->main_tabs_buf;
     t->start_scroll_region = &t->main_scroll_region_start;
     t->end_scroll_region = &t->main_scroll_region_end;
 }
@@ -280,7 +279,6 @@ static void ts_use_main_screen(struct vterm *const t)
 static void ts_use_alt_screen(struct vterm *const t)
 {
     t->using_alt_buffer = true;
-    t->tabs_buf = t->alt_tabs_buf;
     t->start_scroll_region = &t->alt_scroll_region_start;
     t->end_scroll_region = &t->alt_scroll_region_end;
 }
