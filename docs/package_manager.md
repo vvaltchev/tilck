@@ -851,10 +851,10 @@ anything is done, so a line with a wrong one removes nothing. What is named in
 one command line, or by `ALL`, goes together, and nobody asks about it.
 
 `-d` shows the list and the choices. `-f` removes it in any case, with a warning
-that has the same list, and `--check-for-updates` says then what they need (see
-[Build identity](#build-identity)). A Tilck stack is never in the list: it is
-only a list of packages itself, so there is nothing to build again, and the next
-run without a mode installs what is missing from it.
+that has the same list, and `--check-for-updates` says then what can be built
+again or put back (see [Build identity](#build-identity)). A Tilck stack is
+never in the list: it is only a list of packages itself, so there is nothing to
+build again, and the next run without a mode installs what is missing from it.
 
 ## Manual and automatic installs
 
@@ -1011,6 +1011,11 @@ ignore it, whole or not, and what only it was built against does not have to be
 there. It can go on being used until you remove it, and `-l` shows it as
 `unknown`. In an older checkout it is the other way round: there the older
 version is the one that is judged.
+
+So it is with a whole host stack whose compiler is at such a version. Nothing
+can be built into it any more, so nothing in it is judged, whatever its own
+version is (`PackageManager#builds?`), and nobody asks for the compiler if it is
+gone. `-L` lists the stack for as long as something is in it.
 
 **An install is whole, or it is not installed.** It is whole when it has its
 expected files and its `.build_inputs`. That is the last file a build writes, all

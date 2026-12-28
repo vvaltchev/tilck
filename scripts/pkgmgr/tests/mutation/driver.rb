@@ -84,6 +84,7 @@ module Mutation
       uninstall_selector uninstall_where
       resolve_install_plan install resolved_versions_for
       host_world_names compute_host_world_names host_world_roots
+      known_versions builds?
       get_stale_packages get_stale_installs get_upgradable_packages
       check_inputs built_against deps_of_install replace
       needs_of_install coords_of_install_for

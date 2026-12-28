@@ -827,7 +827,7 @@ module Planner
     known = registry.known_versions(scope: scope)
     found = direct.keys.map { |i| [i.pkg, i, scope] }
     return nil if !found.all? { |pkg, i, sc|
-      known[pkg.name].include?(i.ver) &&
+      registry.builds?(i, known) &&
         unsupported_reason(registry, pkg, pkg.scope_at(i, sc)).nil?
     }
 

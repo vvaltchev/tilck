@@ -1226,6 +1226,29 @@ class TestModelRebuild < Minitest::Test
                                           "--check-for-updates").out
   end
 
+  # Of the stack of a compiler that the tree has moved on from nothing is
+  # judged, whole or not, and nobody has to put that compiler back. Of one
+  # that it builds all is, whichever is in effect.
+  def test_a_stack_that_nobody_can_build_is_left_alone
+    r = reg(Model::Shape.make("host_gcc", :stack_cc,
+                              versions: %w[14.4.0 16.2.0]),
+            Model::Shape.make("host_s", :stack, deps: [["host_gcc", nil]]))
+    for v, says in [["12.5.0", nil], ["16.2.0", "NEEDS_REBUILD host_s"]] do
+      at = Coords.new(HOST_OS_ARCH, nil, "gcc-#{v}")
+      for how in %i[changed broken] do
+        s = Model.key("host_s", "1.0.0", at, record: how,
+                      against: { "host_gcc" => v })
+        o = Model.step(r, Set[s], Model.parse(["--check-for-updates"]), ctx)
+        assert_equal says || "", o.out.lines(chomp: true).first.to_s, v
+        assert_equal says ? 2 : 0, o.rc, v
+        next if says
+        assert_equal Set[s],
+                     Model.step(r, Set[s], Model.parse(["--rebuild"]),
+                                ctx).world
+      end
+    end
+  end
+
   # What an install was built against is gone. If the tree knows the version,
   # it can be put back, and nothing else has to be done. If not, what was
   # built against it is built again with the version there is now: that

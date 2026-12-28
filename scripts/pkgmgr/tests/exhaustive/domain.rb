@@ -36,6 +36,9 @@ module Exhaustive
   STACK_A = Ver("7.7.7")
   STACK_B = Ver("8.8.8")
 
+  # ...and one whose compiler the tree does not build any more.
+  STACK_GONE = Ver("6.6.6")
+
   # The version of the cross compiler the lane runs with, and another
   # one: what an install made under GCC_TC_VER=12.4.0 is of.
   CROSS = TestHelper::FAKE_GCC_VER
@@ -43,16 +46,19 @@ module Exhaustive
 
   # A fake with a version list: the first is the default. And, for the
   # shapes that are about it, one that can have been installed by another
-  # cross compiler too, or at a version that it offers no longer (gone).
+  # cross compiler too, or at a version that it offers no longer (gone), and
+  # the host stacks that one of a stack's packages can be in.
   class Pkg < TestHelper::FakePackage
 
-    attr_reader :cross, :gone
+    attr_reader :cross, :gone, :stacks
 
-    def initialize(name, versions: ["1.0.0"], cross: [CROSS], gone: [], **kw)
+    def initialize(name, versions: ["1.0.0"], cross: [CROSS], gone: [],
+                   stacks: [STACK_A, STACK_B], **kw)
       super(name, **kw)
       @versions = versions.map { |v| Ver(v) }
       @cross = cross
       @gone = gone.map { |v| Ver(v) }
+      @stacks = stacks
     end
 
     def default_ver = @versions.first
@@ -65,9 +71,12 @@ module Exhaustive
   # through. Mirrors HostGccPackage in the three things that matter.
   class FakeHostGcc < TestHelper::FakePackage
 
-    def initialize(dep_list: [])
+    attr_reader :gone
+
+    def initialize(dep_list: [], gone: [])
       super("host_gcc", on_host: true, host_tier: :distro,
             arch_list: ALL_HOST_ARCHS.values, dep_list: dep_list)
+      @gone = gone
     end
 
     def default_ver = scope.stack
@@ -119,6 +128,10 @@ module Exhaustive
     "two_stacks"   => -> { [stack_pkg("host_s",
                                       dep_list: [Dep("host_x", true)]),
                             stack_pkg("host_x"), FakeHostGcc.new] },
+    # A stack whose compiler the tree has moved on from, beside today's.
+    "old_stack"    => -> { [stack_pkg("host_s",
+                                      stacks: [STACK_A, STACK_GONE]),
+                            FakeHostGcc.new(gone: [STACK_GONE])] },
     # The relation the real stack compiler has with its glibc: the
     # compiler lives in the distro's env and needs a package that
     # lives in the stack the compiler itself defines.
@@ -210,7 +223,7 @@ module Exhaustive
       cross = pkg.is_a?(Pkg) ? pkg.cross : [CROSS]
       at.product(cross).map { |(arch, board), v| tgt(arch, board, v) }
     elsif pkg.host_tier == :stack
-      [stack(STACK_A), stack(STACK_B)]
+      pkg.stacks.map { |v| stack(v) }
     else
       [pkg.at(Exhaustive.harness.scope).coords]
     end
@@ -236,21 +249,21 @@ module Exhaustive
   # cost more than the other fourteen together.
   NARROW = %w[stack_pin stack_cc_dep cross_cc cross_cc_two chain diamond
               conflict default meta world gone built_with
-              two_stacks].freeze
+              two_stacks old_stack].freeze
 
   # ...but for the records of a chain: a rebuild is of an install whose
   # record says that it is stale, and what it needs may be missing behind
   # one that is there. Or it may be there beside one that nobody judges.
   STALE_TOO = %w[chain gone].freeze
 
-  # ...and for the places of the one that is about two stacks.
-  PLACES_TOO = %w[two_stacks].freeze
+  # ...and for the places of those that are about two stacks.
+  PLACES_TOO = %w[two_stacks old_stack].freeze
 
   # The shapes in which an install says what it was built against, and that
   # is any version of it that there can have been. In the others none says
   # it, as if all were from before that was written down: what they are
   # about does not depend on it, and each version makes one case more.
-  RECORDED = %w[built_with two_stacks].freeze
+  RECORDED = %w[built_with two_stacks old_stack].freeze
 
   # The versions that an install of `p` can be at: those that it can be
   # built at now, and those that it has moved on from.
@@ -258,7 +271,14 @@ module Exhaustive
     b = p.at(Exhaustive.harness.scope)
     offered = b.installable_versions
     return [offered.empty? ? [b.default_ver] : offered,
-            p.is_a?(Pkg) ? p.gone : []]
+            p.respond_to?(:gone) ? p.gone : []]
+  end
+
+  # Whether the tree has moved on from what such an install is: from its
+  # version, or from the compiler of the stack that it is in.
+  def moved_on?(p, ver, coords)
+    return versions_of(p).last.include?(ver) ||
+           p.host_tier == :stack && coords.stack_ver == STACK_GONE
   end
 
   # What an install of `p` at `coords` can say about that: one version or
@@ -287,13 +307,12 @@ module Exhaustive
         origins = by_name ? [:default, :pinned] : [:default]
         coords = places ? coords_for(p) : coords_for(p).first(1)
         records = stale ? [:ok, :changed] : [:ok]
-        records = [:unknown] if gone.include?(v)
         marks = [:manual, :auto]
         said = coords.flat_map { |c|
           (recorded ? againsts(p, pkgs, c) : [{}]).map { |a| [c, a] }
         }
         for c, a in said do
-          for r in records do
+          for r in moved_on?(p, v, c) ? [:unknown] : records do
             for o in origins do
               for m in marks do
                 out << Candidate.new(p.name, v, c, r, o, m, a)
@@ -374,13 +393,13 @@ module Exhaustive
   # that is gone nothing is known, whole or not (World#judged).
   def install_of(cand, pkg, scope)
     sc = scope_of_coords(pkg, cand.coords, scope)
-    gone = pkg.is_a?(Pkg) && pkg.gone.include?(cand.ver)
     return with_the_cross_compiler_of(cand.coords) {
       pkg.at(sc).future_install(
         cand.ver, default_install: cand.origin == :default,
         manual: cand.mark == :manual, against: cand.against
       ).with_broken(cand.record == :broken)
-       .with_record(gone ? :unknown : cand.record)
+       .with_record(moved_on?(pkg, cand.ver, cand.coords) ? :unknown
+                                                          : cand.record)
     }
   end
 

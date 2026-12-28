@@ -93,17 +93,18 @@ World = Data.define(:installs, :tc) do
   # Asked for by the modes that need it (-l, --check-for-updates,
   # --rebuild); a build has no use for it and does not pay for it.
   #
-  # Only at a version that this source tree knows is there a recipe to
-  # judge by (PackageManager#known_versions). An install of another one,
-  # that the tree has moved on from, or that a newer checkout has made, is
-  # :unknown, whole or not. That is no word against it: it can be used,
-  # and nobody asks for anything to be done about it.
+  # Only for what this source tree builds is there a recipe to judge by
+  # (PackageManager#builds?). An install of another version, that the tree
+  # has moved on from, or that a newer checkout has made, is :unknown, whole
+  # or not; and so is all that is in the stack of such a compiler. That is no
+  # word against it: it can be used, and nobody asks for anything to be done
+  # about it.
   def judged(registry, scope)
     known = registry.known_versions(scope: scope)
     return World.new(installs: installs.map { |i|
       state = if i.pkg.nil?
         Whole.said?(i.path) ? :ok : :broken
-      elsif !known[i.pkgname].include?(i.ver)
+      elsif !registry.builds?(i, known)
         :unknown
       else
         i.pkg.at(scope, world: self).build_inputs_state_of(i)

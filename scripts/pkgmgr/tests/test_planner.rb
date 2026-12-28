@@ -688,6 +688,43 @@ class TestPlanner < Minitest::Test
     end
   end
 
+  # The stack of a compiler that this tree does not build any more. What is
+  # in it is at a version that the tree knows, and is not judged; nor can it
+  # be built again there, against a new version of what it needs.
+  def test_nothing_is_judged_in_a_stack_that_this_tree_does_not_build
+    with_fake_tc do
+      gcc = FakePackage.new("host_gcc", **HOST)
+      gcc.define_singleton_method(:default_ver) { scope.stack }
+      gcc.define_singleton_method(:installable_versions) {
+        [Ver("7.7.7"), Ver("8.8.8")]
+      }
+      pkgmgr.register(gcc)
+      x = moved_on("host_x", **HOST)
+      s = FakePackage.new("host_s", on_host: true, host_tier: :stack,
+                          arch_list: ALL_HOST_ARCHS.values,
+                          dep_list: [Dep("host_gcc", true),
+                                     Dep("host_x", true)])
+      pkgmgr.register(s)
+      with_host_stack(Ver("7.7.7")) do
+        fake_install(x, Ver("1.0.0"), origin: :pinned)
+        for v, state, again in [["6.6.6", :unknown, false],
+                                ["8.8.8", :changed, true]] do
+          at = Coords.new(HOST_OS_ARCH, nil, "gcc-#{v}")
+          fake_install(s, at: at, record: :changed,
+                       against: { "host_gcc" => Ver(v),
+                                  "host_x" => Ver("1.0.0") })
+          i = judged.of("host_s").find { |e| e.coords == at }
+          assert_equal state, i.record, v
+          gone = world_now.of("host_x")
+          alone = World.of([i, *gone])
+          b = Planner.breaks_of(pkgmgr, alone, gone, scope)
+          assert_equal [i], b.direct.keys
+          assert_equal again, !b.again.nil?, v
+        end
+      end
+    end
+  end
+
   # What an install needs and is not there, in two: what can be put back and
   # what cannot. The recipe of today is not the only one who says what is
   # needed: the install was built with what its record names. Of a name that

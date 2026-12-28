@@ -1351,7 +1351,7 @@ module Main
       warning "This #{req.dry ? "would break" : "breaks"} #{n} " \
               "installation(s), built against what is removed:"
       show_breaks(breaks)
-      info "--check-for-updates says what they need then"
+      info "--check-for-updates says then what can be built again or put back"
       return req
     end
 
@@ -1383,7 +1383,7 @@ module Main
            "to remove them"
       info "with it; or -f removes it in any case, and " \
            "--check-for-updates says then"
-      info "what they need"
+      info "what can be built again or put back"
     end
     return req.with(answer: answer)
   end

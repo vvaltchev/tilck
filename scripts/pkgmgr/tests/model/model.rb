@@ -1189,8 +1189,22 @@ module Model
   # Today's recipe says nothing about an install of another one, and could
   # not build it again if it did: such an install is not judged, whole or
   # not. It stays what it is, and can be used, until somebody removes it.
+  #
+  # SPEC: an install in a host stack is also a part of that stack, and that is
+  # made by one version of the compiler. If the tree does not know that one
+  # it cannot build into the stack, so nothing in it is judged, whatever its
+  # own version. For a target package that is so already: an install of
+  # another cross compiler's is not the target's (of_target?). The
+  # implementation asked for a rebuild of all that was in a stack that
+  # nobody could build any more, each time that a recipe changed.
   def known?(registry, key, scope)
-    return known_versions(registry, key.name, scope).include?(key.ver)
+    return false if !known_versions(registry, key.name, scope)
+                       .include?(key.ver)
+    return true if !registry[key.name].stack?
+    cc = registry.shapes.find { |s| s.kind == :stack_cc }
+    return true if cc.nil?
+    return known_versions(registry, cc.name, scope)
+             .include?(key.coords.stack_ver)
   end
 
   # What an install was built against and that is gone, at a version that

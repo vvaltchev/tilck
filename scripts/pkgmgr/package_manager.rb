@@ -880,8 +880,8 @@ class PackageManager
   # any of that package's own versions. What the tree can build without
   # being told a version it has never heard of.
   #
-  # An install of any other version is not judged (World#judged): what
-  # it was built from is not in this source tree, if it ever was.
+  # An install of any other version is not judged (builds?, World#judged):
+  # what it was built from is not in this source tree, if it ever was.
   def known_versions(scope: env_scope)
     known = @packages.values.to_h { |p|
       [p.name, [p.at(scope).default_ver] + p.installable_versions]
@@ -895,6 +895,18 @@ class PackageManager
       end
     end
     return known.transform_values { |vers| vers.compact.uniq }
+  end
+
+  # Whether this tree builds what an install is, by the table above
+  # (`known`): its version is one of those, and so is, for one that is in a
+  # host stack, the version of the compiler that makes that stack. Nothing
+  # can be built into a stack whose compiler the tree has moved on from.
+  # (With no such compiler registered nobody has moved on from any.)
+  def builds?(inst, known)
+    stack = inst.pkg.stack_of_install(inst)
+    cc = stack_compiler
+    return known[inst.pkgname].include?(inst.ver) &&
+           (stack.nil? || cc.nil? || known[cc.name].include?(stack))
   end
 
   # Every file the registry can put in the cache on this host, by
