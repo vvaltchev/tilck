@@ -358,6 +358,9 @@ static void term_internal_write_tab(struct vterm *t, u8 color)
     int rem = t->cols - t->c - 1;
     u32 tab_col;
 
+    if (t->c == t->cols)
+        return; /* the row is full: there are no cells for a tab */
+
     if (!t->tabs_buf) {
 
         if (rem)

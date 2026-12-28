@@ -3274,3 +3274,26 @@ TEST_F(console_test_counts, a_scroll_region_ends_on_the_screen)
         }
     }
 }
+
+TEST_F(console_test_counts, a_tab_after_a_full_row_does_nothing)
+{
+    const char bs = (char)t->c_term.c_cc[VERASE];
+    const string full(TEST_TERM_COLS, 'x');
+
+    /* The next character goes on the next row, as without the tab */
+    console_write((full + "\tab").c_str());
+    ASSERT_NO_FATAL_FAILURE(
+        check_screen({full, "ab", "", "", ""}, "text after the tab")
+    );
+
+    /* An erase takes just the last character away */
+    draw_rows();
+    set_cursor_to(4, 0);
+    console_write((full + "\t").c_str());
+    console_write(&bs, 1);
+    ASSERT_EQ(cursor_row, 4);
+    ASSERT_EQ(cursor_col, TEST_TERM_COLS - 1);
+    console_write("y");
+    check_screen({"r0", "r1", "r2", "r3", full.substr(1) + "y"},
+                 "text after an erase");
+}
