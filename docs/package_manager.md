@@ -1537,6 +1537,10 @@ is dead at its first failure, so the run that judges one stops there,
 runs the sampled lane -- the quickest killer -- before everything
 else, and leaves out the tests that audit the sources rather than the
 behaviour (`SourceAudit`): a dead mutant costs about a second.
+The suite sends real signals, and runs on somebody's desktop: a line whose
+mutants must never run there is marked `# mutation: excluded -- <reason>`. A
+test that sends nothing holds it, and every run names it with its reason. There
+is one, in `program.rb`.
 
 What this proves, mechanically, on every commit: for the catalogue of
 shapes and worlds of up to three, the planner's answer equals the

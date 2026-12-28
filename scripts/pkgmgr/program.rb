@@ -174,6 +174,7 @@ class Program
   def next_note
     while (s = @noted.shift) do
       next if @before[s] == "IGNORE"
+      # mutation: excluded -- a TERM would stop the tests' worker, not end it
       return s if s != "TSTP"
       pause
     end

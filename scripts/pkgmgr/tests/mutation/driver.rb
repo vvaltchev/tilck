@@ -40,7 +40,8 @@ module Mutation
              cache_hashes.rb lock.rb system_libs.rb base_env.rb
              install_selector.rb dep_resolver.rb sysroot.rb
              version_solver.rb build_inputs.rb layout.rb
-             tilck_stack.rb planner.rb plan.rb request.rb].freeze
+             tilck_stack.rb planner.rb plan.rb request.rb
+             program.rb].freeze
 
   # Files where only these methods are in scope.
   METHODS = {
@@ -128,8 +129,17 @@ module Mutation
     return out
   end
 
-  # Every `# mutation: equivalent` annotation must still sit on a
-  # line that has a site; otherwise it hides nothing and lies.
+  # The lines that are in scope and not mutated, each with its reason
+  # (operators.rb, marked_lines).
+  def excluded
+    return (FILES + METHODS.keys).flat_map { |f|
+      excluded_lines(File.binread(File.join(PKGMGR, f)))
+        .map { |line, reason| "#{f}:#{line}  #{reason}" }
+    }
+  end
+
+  # Every `# mutation: equivalent` or `excluded` annotation must still sit
+  # on a line that has a site; otherwise it hides nothing and lies.
   def check_annotations
 
     bad = []
@@ -140,8 +150,8 @@ module Mutation
       lines_with_sites = sites(path, src).map(&:line).to_set
       equivalent_lines(src).each { |line, reason|
         next if lines_with_sites.include?(line)
-        bad << "#{f}:#{line}: annotated equivalent (#{reason}) but no " \
-               "mutation site is on that line"
+        bad << "#{f}:#{line}: annotated (#{reason}) but no mutation site " \
+               "is on that line"
       }
     end
 
@@ -238,6 +248,7 @@ module Mutation
   def certify(mutants, jobs:, ruby:, timeout: nil, out: $stdout)
 
     out.puts "mutation: #{mutants.length} mutants, #{jobs} workers"
+    excluded.each { |l| out.puts "mutation: never run: #{l}" }
     out.puts "mutation: the suite must pass unmutated first..."
 
     probe = Worker.new("probe", ruby: ruby)

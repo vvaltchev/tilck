@@ -41,6 +41,10 @@
 #       deleted file by file where it is      remove_tree(p)
 #   O18 a walk over all that is needed,     walk(r, g) { true } ->
 #       cut at what is installed              { !installed.include?(_1) }
+#   O19 what we started not told, or a      signal(s) -> nil;
+#       lock neither taken nor let go         f.flock(m) -> nil
+#   O20 a program without what it is        given[LOCKS + i] = f -> nil
+#       to have from its start
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -83,6 +87,13 @@ module Mutation
 
   # The calls that make a path free: what is there goes, or goes aside.
   FREES = %i[take_out keep rm_rf remove_tree discard].freeze
+
+  # The calls that reach another process: a signal, a lock.
+  TELLS = %i[signal flock].freeze
+
+  # What a program of a build has from its start: a group of its own, and
+  # the locks. Named by the index it is put at.
+  STARTS_WITH = /\A(:pgroup|LOCKS\b.*)\z/
 
   # What a token stands for on this machine: said in a recipe, another
   # recipe to the next shell.
@@ -294,6 +305,20 @@ module Mutation
             "remove_tree(#{tree.text(args[0])})")
       end
 
+      # O19: a make was once left running by a package manager that ended.
+      if TELLS.include?(name) && !args.empty?
+        add(out, file, tree, unit.range, "O19", "nil")
+      end
+
+    when :assign
+      # O20: started without it, a program was told alone, and what it had
+      # started was not; and the lock of its build was free under it.
+      to = node.children[0]
+      if to.type == :aref_field &&
+         tree.text(to.children[1]).match?(STARTS_WITH)
+        add(out, file, tree, node.range, "O20", "nil")
+      end
+
     when :if_mod, :unless_mod
       # O5: a modifier guard whose whole body is one return/next.
       _cond, stmt = node.children
@@ -390,10 +415,18 @@ module Mutation
   # when the annotation stands alone (which is what keeps a long line
   # under eighty columns). Sites on an excused line are skipped, and
   # check-annotations requires each to still sit on a site.
-  def equivalent_lines(src)
+  #
+  # `# mutation: excluded -- <reason>` is for a line that is wrong when it
+  # is mutated, and must not run so: the suite runs on somebody's desktop.
+  # A test that runs nothing holds such a line, and the run names it.
+  def equivalent_lines(src) = marked_lines(src, /equivalent|excluded/)
+
+  def excluded_lines(src) = marked_lines(src, /excluded/)
+
+  def marked_lines(src, kind)
     out = {}
     src.each_line.with_index(1) { |l, i|
-      m = l.match(/#\s*mutation:\s*equivalent\s*--\s*(.+)$/)
+      m = l.match(/#\s*mutation:\s*(?:#{kind})\s*--\s*(.+)$/)
       next if !m
       alone = l.strip.start_with?("#")
       out[alone ? i + 1 : i] = m[1].strip
