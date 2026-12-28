@@ -3777,3 +3777,19 @@ TEST_F(console_test, a_reset_terminal_has_no_history)
     t->tintf->scroll_up(t->tstate, 100);
     check_screen_vs_expected(empty);
 }
+
+TEST_F(console_test_full_row, il_and_dl_do_not_move_the_cursor)
+{
+    for (const char *seq : {"\033[L", "\033[M", "\033[9L", "\033[9M"}) {
+
+        draw_rows();
+        set_cursor_to(2, 7);
+        console_write(seq);
+        ASSERT_EQ(reported_position(), report_of(2, 7)) << seq + 1;
+
+        draw_full_row(2);
+        console_write(seq);
+        ASSERT_EQ(reported_position(), report_of(2, TEST_TERM_COLS - 1))
+            << seq + 1 << ", after a full row";
+    }
+}

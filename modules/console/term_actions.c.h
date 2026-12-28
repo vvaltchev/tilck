@@ -528,7 +528,6 @@ term_action_ins_blank_lines(struct vterm *const t, u32 n)
     if (!ts_is_cursor_in_scroll_region(t))
         return; /* we're outside the scrolling region: do nothing */
 
-    t->c = 0;
     ts_buf_shift_rows_down(t, t->r, eR, n);
     term_redraw_scroll_region(t);
 }
