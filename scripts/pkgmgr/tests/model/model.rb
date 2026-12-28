@@ -1116,15 +1116,29 @@ module Model
   end
 
   # The scope an install's own coordinates describe: its arch and its
-  # board for a target install, the invocation's otherwise.
+  # board for a target install, its stack for one that is in a host stack,
+  # the invocation's otherwise.
   def scope_at(registry, key, scope)
     # The stack compiler's install belongs to the stack it defines:
     # what it needs is looked for there, not in the stack in effect.
     return scope.with(stack: key.ver) if registry[key.name]&.kind == :stack_cc
+    return scope.with(stack: key.coords.stack_ver) \
+      if registry[key.name]&.stack?
     m = key.coords.machine
     return scope if !m.start_with?("tilck-")
     a = ALL_ARCHS[m.delete_prefix("tilck-")]
     return Scope.new(**scope.to_h.merge(arch: a, board: key.coords.env))
+  end
+
+  # ...and the one to build it again in.
+  #
+  # SPEC: which compiler made an install of a host stack is what its record
+  # says. A whole one that does not say it, from before it was written
+  # down, is built by the one in effect if its own is gone: to rebuild
+  # something is no reason to put a compiler back that nobody asked for.
+  def scope_to_build(registry, key, scope)
+    return scope if key.whole? && registry[key.name].stack?
+    return scope_at(registry, key, scope)
   end
 
   # What a stale install was built against, as [name, ver] pairs. Where
@@ -1167,12 +1181,8 @@ module Model
   # in, whichever the invocation's is.
   def rebuild(registry, world, req, targets)
     found = targets.flat_map { |t|
-      stale(registry, world, t, req.stack).map { |k|
-        sc = scope_at(registry, k, t)
-        sc = sc.with(stack: k.coords.stack_ver) \
-          if !k.whole? && registry[k.name].stack?
-        [k, sc]
-      }
+      stale(registry, world, t, req.stack)
+        .map { |k| [k, scope_to_build(registry, k, t)] }
     }.uniq(&:first)
     return Outcome.new(0, world, "nothing stale") if found.empty?
 

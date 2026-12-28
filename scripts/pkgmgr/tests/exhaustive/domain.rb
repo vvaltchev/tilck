@@ -114,6 +114,11 @@ module Exhaustive
     "distro"       => -> { [host("host_d", :distro)] },
     "compiler"     => -> { [host("host_c", :compiler)] },
     "stack"        => -> { [stack_pkg("host_s"), FakeHostGcc.new] },
+    # What an install of one host stack needs is in that stack, and an
+    # install of the same in the other stack is no help.
+    "two_stacks"   => -> { [stack_pkg("host_s",
+                                      dep_list: [Dep("host_x", true)]),
+                            stack_pkg("host_x"), FakeHostGcc.new] },
     # The relation the real stack compiler has with its glibc: the
     # compiler lives in the distro's env and needs a package that
     # lives in the stack the compiler itself defines.
@@ -230,47 +235,64 @@ module Exhaustive
   # single-package shapes already ask, and made one shape (diamond)
   # cost more than the other fourteen together.
   NARROW = %w[stack_pin stack_cc_dep cross_cc cross_cc_two chain diamond
-              conflict default meta world gone built_with].freeze
+              conflict default meta world gone built_with
+              two_stacks].freeze
 
   # ...but for the records of a chain: a rebuild is of an install whose
   # record says that it is stale, and what it needs may be missing behind
   # one that is there. Or it may be there beside one that nobody judges.
   STALE_TOO = %w[chain gone].freeze
 
+  # ...and for the places of the one that is about two stacks.
+  PLACES_TOO = %w[two_stacks].freeze
+
   # The shapes in which an install says what it was built against, and that
   # is any version of it that there can have been. In the others none says
   # it, as if all were from before that was written down: what they are
   # about does not depend on it, and each version makes one case more.
-  RECORDED = %w[built_with].freeze
+  RECORDED = %w[built_with two_stacks].freeze
 
-  # What an install of `p` can say about that: one version or another of
-  # each package that it needs.
-  def againsts(p, pkgs)
+  # The versions that an install of `p` can be at: those that it can be
+  # built at now, and those that it has moved on from.
+  def versions_of(p)
+    b = p.at(Exhaustive.harness.scope)
+    offered = b.installable_versions
+    return [offered.empty? ? [b.default_ver] : offered,
+            p.is_a?(Pkg) ? p.gone : []]
+  end
+
+  # What an install of `p` at `coords` can say about that: one version or
+  # another of each package that it needs, and of the compiler that made
+  # its stack, that one.
+  def againsts(p, pkgs, coords)
     choices = p.dep_list.map { |d|
       dep = pkgs.find { |x| x.name == d.name }
-      (dep.installable_versions + dep.gone).map { |v| [d.name, v] }
+      vers = versions_of(dep).flatten
+      vers = [coords.stack_ver] if dep.is_a?(FakeHostGcc)
+      vers.map { |v| [d.name, v] }
     }
     return choices.empty? ? [{}] : choices[0].product(*choices[1..])
                                              .map(&:to_h)
   end
 
-  def candidates(pkgs, narrow: false, stale: !narrow, recorded: false)
+  def candidates(pkgs, places: true, stale: true, recorded: false)
     out = []
     for p in pkgs do
       b = p.at(Exhaustive.harness.scope)
-      gone = p.is_a?(Pkg) ? p.gone : []
-      offered = b.installable_versions
-      for v in (offered.empty? ? [b.default_ver] : offered) + gone do
+      now, gone = versions_of(p)
+      for v in now + gone do
         # The default version asked for by name is another origin only where
         # it matters why it is there: beside one that is behind for good.
         by_name = v != b.default_ver || !gone.empty?
         origins = by_name ? [:default, :pinned] : [:default]
-        coords = narrow ? coords_for(p).first(1) : coords_for(p)
+        coords = places ? coords_for(p) : coords_for(p).first(1)
         records = stale ? [:ok, :changed] : [:ok]
         records = [:unknown] if gone.include?(v)
         marks = [:manual, :auto]
-        said = recorded ? againsts(p, pkgs) : [{}]
-        for c, a in coords.product(said) do
+        said = coords.flat_map { |c|
+          (recorded ? againsts(p, pkgs, c) : [{}]).map { |a| [c, a] }
+        }
+        for c, a in said do
           for r in records do
             for o in origins do
               for m in marks do
@@ -509,14 +531,15 @@ module Exhaustive
     @tables[shape] ||= Exhaustive.harness.with_host_stack(STACK_A) {
       pkgs = SHAPES.fetch(shape).call
       narrow = NARROW.include?(shape)
-      cands = candidates(pkgs, narrow: narrow,
+      places = !narrow || PLACES_TOO.include?(shape)
+      cands = candidates(pkgs, places: places,
                          stale: !narrow || STALE_TOO.include?(shape),
                          recorded: RECORDED.include?(shape))
       # One that is not whole and one beside it, where the shape is about
       # the places of one package: with two beside it these shapes, the
       # biggest, had twice the cases (which were run once, and agreed). What
       # is about dependencies needs all three.
-      Tables.new(worlds(cands, with_broken: narrow ? BOUND : 2),
+      Tables.new(worlds(cands, with_broken: places ? 2 : BOUND),
                  argv_lines(pkgs))
     }
   end
