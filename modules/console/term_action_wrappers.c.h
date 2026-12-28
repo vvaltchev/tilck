@@ -30,6 +30,7 @@ static const struct actions_table_item actions_table[] = {
     [a_del_generic]          = ENTRY(del, 2),
     [a_move_cur]             = ENTRY(move_cur, 4),
     [a_move_cur_rel]         = ENTRY(move_cur_rel, 4),
+    [a_reverse_line_feed]    = ENTRY(reverse_line_feed, 0),
     [a_reset]                = ENTRY(reset, 0),
     [a_enable_cursor]        = ENTRY(enable_cursor, 1),
     [a_non_buf_scroll]       = ENTRY(non_buf_scroll, 2),

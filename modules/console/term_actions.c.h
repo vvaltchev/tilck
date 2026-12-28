@@ -201,6 +201,21 @@ term_action_move_cur_rel(struct vterm *const t, s16 dr, s16 dc)
 
 DEFINE_TERM_ACTION_2(move_cur_rel, s16, s16)
 
+static void
+term_action_reverse_line_feed(struct vterm *const t)
+{
+    if (!t->buffer)
+        return;
+
+    t->c = ts_get_cursor_col(t); /* as for '\n' */
+    term_internal_decr_row(t);
+
+    if (t->cursor_enabled)
+        ts_draw_cursor(t);
+}
+
+DEFINE_TERM_ACTION_0(reverse_line_feed)
+
 static void term_action_reset(struct vterm *const t)
 {
     t->vi->enable_cursor();

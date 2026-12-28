@@ -367,6 +367,18 @@ static void term_internal_incr_row(struct vterm *t)
     }
 }
 
+/*
+ * The opposite: the text moves, and not the cursor, when that is on the first
+ * row of the scroll region. There is no history to bring back from there.
+ */
+static void term_internal_decr_row(struct vterm *t)
+{
+    if (t->r == *t->start_scroll_region)
+        term_internal_non_buf_scroll_down(t, 1);
+    else if (t->r > 0)
+        --t->r;
+}
+
 static void term_internal_write_printable_char(struct vterm *t, u8 c, u8 color)
 {
     const u16 entry = make_vgaentry(c, color);

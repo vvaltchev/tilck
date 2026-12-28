@@ -18,6 +18,7 @@ enum term_action_type {
     a_del_generic,
     a_move_cur,
     a_move_cur_rel,
+    a_reverse_line_feed,
     a_reset,
     a_enable_cursor,
     a_use_alt_buffer,
@@ -174,6 +175,14 @@ term_make_action_move_cursor_rel(struct term_action *a, int dr, int dc)
 }
 
 static ALWAYS_INLINE void
+term_make_action_reverse_line_feed(struct term_action *a)
+{
+    *a = (struct term_action) {
+        .type1 = a_reverse_line_feed,
+    };
+}
+
+static ALWAYS_INLINE void
 term_make_action_reset(struct term_action *a)
 {
     *a = (struct term_action) {
@@ -275,6 +284,7 @@ static void term_int_enable_cursor(struct vterm *t, bool val);
 static void term_int_scroll_up(struct vterm *t, u32 lines);
 static void term_int_scroll_down(struct vterm *t, u32 lines);
 static void term_int_move_cur(struct vterm *t, int row, int col);
+static void term_internal_decr_row(struct vterm *t);
 static void ts_buf_clear_row(struct vterm *t, u16 row, u8 color);
 static void ts_clear_row(struct vterm *t, u16 row, u8 color);
 static void term_int_scroll_up(struct vterm *t, u32 lines);

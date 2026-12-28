@@ -3577,3 +3577,65 @@ TEST_F(console_test_full_row, a_line_feed_keeps_the_last_column)
         }
     }
 }
+
+/*
+ * The line feeds, for each scroll region and row of the cursor. On the last row
+ * of the region, ESC D moves the text up; on the first, ESC M moves it down.
+ * Anywhere else, also out of the region, they just move the cursor by one row,
+ * if there is one.
+ */
+TEST_F(console_test_counts, line_feeds_and_the_scroll_region)
+{
+    const int last_row = TEST_TERM_ROWS - 1;
+
+    const auto check = [&](const char *seq, int top, int end, int row) {
+
+        const string what =
+            string("ESC ") + (seq + 1) + ", cursor at row " + to_string(row) +
+            ", region " + to_string(top) + ".." + to_string(end - 1);
+
+        const bool down = seq[1] != 'M';
+        const bool scroll = row == (down ? end - 1 : top);
+        const int next = down ? min(row + 1, last_row) : max(row - 1, 0);
+
+        draw_rows();
+        write_csi(to_string(top + 1) + ";" + to_string(end), 'r');
+        set_cursor_to(row, 7);
+        console_write(seq);
+
+        ASSERT_EQ(cursor_row, scroll ? row : next) << what;
+        ASSERT_EQ(cursor_col, 7) << what;
+        check_screen(
+            scroll ? rows_after(down ? 'S' : 'T', top, end, row, 1) : rows, what
+        );
+    };
+
+    for (const char *seq : {"\033D", "\033M"}) {
+        for (int top = 0; top < TEST_TERM_ROWS; top++) {
+            for (int end = top + 2; end <= TEST_TERM_ROWS; end++) {
+                for (int row = 0; row < TEST_TERM_ROWS; row++)
+                    ASSERT_NO_FATAL_FAILURE(check(seq, top, end, row));
+            }
+        }
+    }
+}
+
+TEST_F(console_test_full_row, a_reverse_line_feed_keeps_the_last_column)
+{
+    const int last = TEST_TERM_COLS - 1;
+
+    /* On the first row, the text moves down and the cursor stays there */
+    for (int row : {0, 2}) {
+
+        const int next_row = max(row - 1, 0);
+
+        draw_full_row(row);
+        console_write("\033M");
+        ASSERT_EQ(reported_position(), report_of(next_row, last));
+
+        console_write("Z");
+        const u16 cell = test_video_framebuffer[next_row][last];
+        ASSERT_EQ((char)vgaentry_get_char(cell), 'Z');
+        ASSERT_EQ(screen()[next_row + 1], full_row);
+    }
+}

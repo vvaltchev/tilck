@@ -37,17 +37,7 @@ tty_def_state_lf(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 static enum term_fret
 tty_def_state_ri(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
-    struct twfilter_ctx *const ctx = ctx_arg;
-
-    if (vterm_get_curr_row(ctx->t->tstate) > 0) {
-
-        term_make_action_move_cursor_rel(a, -1, 0);
-
-    } else {
-
-        term_make_action_non_buf_scroll(a, term_scroll_down, 1);
-    }
-
+    term_make_action_reverse_line_feed(a);
     return TERM_FILTER_WRITE_BLANK;
 }
 
