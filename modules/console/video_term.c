@@ -162,7 +162,11 @@ static u32 ts_get_min_scroll(struct vterm *t)
      *    is 1000, scroll cannot be less than 1000 + 25 - 26 = 999, which means
      *    exactly 1 scroll row (extra_buffer_rows == 1).
      * 3. scroll cannot be < history_start
+     * 4. the alternate screen has no history: what there is, is of the main one
      */
+
+    if (t->using_alt_buffer)
+        return t->max_scroll;
 
     const u32 oldest_row =
         t->max_scroll > t->extra_buffer_rows
@@ -235,6 +239,20 @@ static void ts_buf_clear_row(struct vterm *t, u16 row, u8 color)
      * mistaken for tabs when the row is later reused. */
     if (t->tabs_buf)
         memset(ts_get_tabs_row(t, row), 0, t->cols + 1u);
+}
+
+/* Makes the alternate screen empty, if there is one: it must not be in use */
+static void ts_reset_alt_screen(struct vterm *t)
+{
+    const u16 entry = make_vgaentry(' ', DEFAULT_COLOR16);
+
+    ASSERT(!t->using_alt_buffer);
+
+    if (!t->other_screen)
+        return;
+
+    memset16(t->other_screen, entry, (size_t)t->rows * t->cols);
+    memset(t->alt_tabs_buf, 0, ts_get_tabs_buf_size(t));
 }
 
 static void ts_clear_row(struct vterm *t, u16 row, u8 color)
@@ -391,7 +409,8 @@ static void term_internal_incr_row(struct vterm *t, u8 color)
 
     t->blank_color = color;
 
-    if (sR || eR < t->rows) {
+    /* The rows that go out of the alternate screen are not history */
+    if (sR || eR < t->rows || t->using_alt_buffer) {
 
         if (t->r == eR - 1)
             term_internal_non_buf_scroll_up(t, 1);
@@ -598,25 +617,24 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
     }
 }
 
+/* The alternate screen, empty: it takes no memory until the first use */
 static int
 term_allocate_alt_buffers(struct vterm *t)
 {
-    t->screen_buf_copy = kalloc_array_obj(u16, t->rows * t->cols);
+    t->other_screen = kalloc_array_obj(u16, t->rows * t->cols);
 
-    if (!t->screen_buf_copy)
+    if (!t->other_screen)
         return -ENOMEM;
 
+    t->alt_tabs_buf = kmalloc(ts_get_tabs_buf_size(t));
+
     if (!t->alt_tabs_buf) {
-
-        t->alt_tabs_buf = kmalloc(ts_get_tabs_buf_size(t));
-
-        if (!t->alt_tabs_buf) {
-            kfree_array_obj(t->screen_buf_copy, u16, t->rows * t->cols);
-            t->screen_buf_copy = NULL;
-            return -ENOMEM;
-        }
+        kfree_array_obj(t->other_screen, u16, t->rows * t->cols);
+        t->other_screen = NULL;
+        return -ENOMEM;
     }
 
+    ts_reset_alt_screen(t);
     return 0;
 }
 
@@ -708,9 +726,9 @@ dispose_term(term *_t)
         t->alt_tabs_buf = NULL;
     }
 
-    if (t->screen_buf_copy) {
-        kfree_array_obj(t->screen_buf_copy, u16, t->rows * t->cols);
-        t->screen_buf_copy = NULL;
+    if (t->other_screen) {
+        kfree_array_obj(t->other_screen, u16, t->rows * t->cols);
+        t->other_screen = NULL;
     }
 }
 
@@ -767,7 +785,7 @@ init_vterm(term *_t,
     /*
      * Start from a fully-zeroed term so init_vterm() is self-contained: every
      * field left untouched below (scroll, max_scroll,
-     * using_alt_buffer, screen_buf_copy, ...) is reset rather than inherited.
+     * using_alt_buffer, other_screen, ...) is reset rather than inherited.
      * The term struct is therefore allocated with a non-zeroing kalloc_obj().
      */
     bzero(t, sizeof(struct vterm));

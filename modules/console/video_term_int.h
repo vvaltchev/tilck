@@ -53,9 +53,16 @@ enum term_action_type {
 
 enum term_mode {
 
-    term_mode_cursor     = (1 << 0),
-    term_mode_alt_screen = (1 << 1),
+    term_mode_cursor      = (1 << 0),
+
+    /* The alternate screen: see term_set_alt_screen() */
+    term_mode_alt_47      = (1 << 1),
+    term_mode_alt_1047    = (1 << 2),
+    term_mode_alt_1049    = (1 << 3),
 };
+
+#define TERM_MODES_ALT_SCREEN                                        \
+    (term_mode_alt_47 | term_mode_alt_1047 | term_mode_alt_1049)
 
 enum term_del_type {
 
@@ -288,7 +295,7 @@ static void ts_buf_clear_row(struct vterm *t, u16 row, u8 color);
 static void ts_clear_row(struct vterm *t, u16 row, u8 color);
 static void ts_clear_cells(struct vterm *t, u16 begin, u16 end, u8 color);
 static void ts_shift_cells(struct vterm *t, u16 dest, u16 src);
-static ALWAYS_INLINE size_t ts_get_tabs_buf_size(struct vterm *t);
+static void ts_reset_alt_screen(struct vterm *t);
 static void term_int_scroll_up(struct vterm *t, u32 lines);
 static void term_internal_write_char2(struct vterm *t, char c, u8 color);
 static void term_internal_erase_cell(struct vterm *t, u8 color);

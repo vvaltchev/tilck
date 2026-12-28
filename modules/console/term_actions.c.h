@@ -250,6 +250,14 @@ static void ts_use_main_screen(struct vterm *const t)
     t->end_scroll_region = &t->main_scroll_region_end;
 }
 
+static void ts_use_alt_screen(struct vterm *const t)
+{
+    t->using_alt_buffer = true;
+    t->tabs_buf = t->alt_tabs_buf;
+    t->start_scroll_region = &t->alt_scroll_region_start;
+    t->end_scroll_region = &t->alt_scroll_region_end;
+}
+
 /*
  * Back to the initial state, for all that the terminal has: after init_vterm(),
  * whatever a sequence can change has to be set here too. The state that is not
@@ -258,6 +266,7 @@ static void ts_use_main_screen(struct vterm *const t)
 static void term_action_reset(struct vterm *const t)
 {
     ts_use_main_screen(t);
+    ts_reset_alt_screen(t);
 
     t->main_scroll_region_start = t->alt_scroll_region_start = 0;
     t->main_scroll_region_end = t->alt_scroll_region_end = t->rows - 1;
@@ -265,12 +274,8 @@ static void term_action_reset(struct vterm *const t)
     t->r = t->c = 0;
     bzero(t->saved_cursors, sizeof(t->saved_cursors));
 
-    /* This clears the map of the tabs too, but only the main screen's one */
     for (u16 i = 0; i < t->rows; i++)
         ts_clear_row(t, i, DEFAULT_COLOR16);
-
-    if (t->alt_tabs_buf)
-        memset(t->alt_tabs_buf, 0, ts_get_tabs_buf_size(t));
 
     term_int_enable_cursor(t, true);
 }
@@ -443,58 +448,81 @@ term_action_restart_output(struct vterm *const t)
     }
 }
 
-static void
-term_use_alt_buffer(struct vterm *const t, bool use_alt_buffer)
+/* The other functions draw what they change. Here, it is up to the caller */
+static void ts_buf_clear_screen(struct vterm *const t)
 {
-    if (t->using_alt_buffer == use_alt_buffer)
-        return;
+    for (u16 row = 0; row < t->rows; row++)
+        ts_buf_clear_row(t, row, t->blank_color);
+}
 
-    if (use_alt_buffer) {
+/*
+ * Puts in the buffer the screen that is not in use, and keeps the other one as
+ * it is. The history of the main screen stays where it is: the alternate one
+ * uses just the rows on the screen. The buffer is a ring, so these rows may not
+ * be contiguous in memory.
+ */
+static void ts_buf_swap_screens(struct vterm *const t)
+{
+    for (u16 row = 0; row < t->rows; row++) {
 
-        if (!t->screen_buf_copy) {
+        u16 *const cells = get_buf_row(t, row);
+        u16 *const other_cells = &t->other_screen[row * t->cols];
 
-            if (term_allocate_alt_buffers(t) < 0)
-                return; /* just do nothing: the main buffer will be used */
+        for (u16 col = 0; col < t->cols; col++) {
+            const u16 entry = cells[col];
+            cells[col] = other_cells[col];
+            other_cells[col] = entry;
         }
+    }
 
-        t->start_scroll_region = &t->alt_scroll_region_start;
-        t->end_scroll_region = &t->alt_scroll_region_end;
-        t->tabs_buf = t->alt_tabs_buf;
-        memset(t->tabs_buf, 0, ts_get_tabs_buf_size(t));
-        t->saved_cur_row = t->r;
-        t->saved_cur_col = t->c;
+    if (t->using_alt_buffer)
+        ts_use_main_screen(t);
+    else
+        ts_use_alt_screen(t);
+}
 
-        /*
-         * Save the visible screen one row at a time. The main buffer is a ring:
-         * get_buf_row() maps each row through calc_buf_row()'s modulo, so the
-         * rows are contiguous in memory only while the screen does not straddle
-         * the end of the ring. A single linear memcpy() of rows * cols cells
-         * from get_buf_row(t, 0) would read past the end of the buffer whenever
-         * the current scroll places the screen across the wrap point.
-         */
-        for (u16 row = 0; row < t->rows; row++) {
-            memcpy(&t->screen_buf_copy[row * t->cols],
-                   get_buf_row(t, row),
-                   t->cols * 2);
-        }
+/*
+ * The modes 47, 1047 and 1049, as in the documentation of xterm:
+ *
+ *      47: just switches between the two screens
+ *    1047: as 47, but it clears the alternate screen before leaving it
+ *    1049: saves the cursor, as ESC 7, and clears the alternate screen after
+ *          entering it. Leaving it, restores the cursor as ESC 8
+ *
+ * Without the memory for the alternate screen, the main one stays in use, and
+ * keeps its text. On the main screen, there is nothing to leave.
+ */
+static void
+term_set_alt_screen(struct vterm *const t, u32 modes, bool enabled)
+{
+    if (enabled) {
+
+        if (modes & term_mode_alt_1049)
+            term_action_save_cursor(t);
+
+        if (!t->other_screen && term_allocate_alt_buffers(t) < 0)
+            return;
+
+        if (!t->using_alt_buffer)
+            ts_buf_swap_screens(t);
+
+        if (modes & term_mode_alt_1049)
+            ts_buf_clear_screen(t);
 
     } else {
 
-        ASSERT(t->screen_buf_copy != NULL);
+        if (!t->using_alt_buffer)
+            return;
 
-        /* Restore the saved screen row by row (see the save path above). */
-        for (u16 row = 0; row < t->rows; row++) {
-            memcpy(get_buf_row(t, row),
-                   &t->screen_buf_copy[row * t->cols],
-                   t->cols * 2);
-        }
+        if (modes & term_mode_alt_1047)
+            ts_buf_clear_screen(t);
 
-        t->r = t->saved_cur_row;
-        t->c = t->saved_cur_col;
-        ts_use_main_screen(t);
+        ts_buf_swap_screens(t);
+
+        if (modes & term_mode_alt_1049)
+            term_action_restore_cursor(t);
     }
 
-    t->using_alt_buffer = use_alt_buffer;
     t->vi->disable_cursor();
     term_redraw(t);
     term_int_enable_cursor(t, t->cursor_enabled);
@@ -503,8 +531,8 @@ term_use_alt_buffer(struct vterm *const t, bool use_alt_buffer)
 static void
 term_action_set_modes(struct vterm *const t, u32 modes, bool enabled)
 {
-    if (modes & term_mode_alt_screen)
-        term_use_alt_buffer(t, enabled);
+    if (modes & TERM_MODES_ALT_SCREEN)
+        term_set_alt_screen(t, modes, enabled);
 
     if (modes & term_mode_cursor)
         term_int_enable_cursor(t, enabled);

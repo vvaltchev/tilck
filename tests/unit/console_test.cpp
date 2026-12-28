@@ -5058,3 +5058,189 @@ TEST_F(console_test_counts, esc_7_and_8_save_and_restore_the_cursor)
         console_write("\033[?1049l");
     }
 }
+
+/*
+ * The alternate screen, by the private modes 47, 1047 and 1049 of xterm: see
+ * "XTerm Control Sequences", in DECSET and DECRST.
+ */
+class console_test_alt_screen : public console_test_counts {
+public:
+
+    static constexpr const char *all_modes[] = { "47", "1047", "1049" };
+
+    void set_mode(const string &mode, bool on) {
+        write_csi("?" + mode, on ? 'h' : 'l');
+    }
+
+    /* `text` at the beginning of the row, and the cursor after it */
+    void write_at(int row, const string &text) {
+        set_cursor_to(row, 0);
+        console_write(text.c_str());
+    }
+
+    /* All that the user can see going back, from the oldest row */
+    vector<string> history() {
+
+        vector<string> res;
+        t->tintf->scroll_up(t->tstate, 100000);
+
+        for (int i = 0; i < 1000; i++) {
+
+            const vector<string> before = screen();
+
+            res.push_back(before[0]);
+            t->tintf->scroll_down(t->tstate, 1);
+
+            if (screen() == before)
+                break;
+        }
+
+        return res;
+    }
+};
+
+constexpr const char *console_test_alt_screen::all_modes[];
+
+TEST_F(console_test_alt_screen, there_are_two_screens)
+{
+    const vector<string> main = { "", "main", "", "", "" };
+    const vector<string> alt = { "", "", "", "alt", "" };
+    const vector<string> empty(TEST_TERM_ROWS);
+
+    for (const string mode : all_modes) {
+
+        console_write("\033c");
+        write_at(1, "main");
+        set_mode(mode, true);
+        ASSERT_NO_FATAL_FAILURE(check_screen(empty, mode + ": first time"));
+
+        write_at(3, "alt");
+        set_mode(mode, false);
+        ASSERT_NO_FATAL_FAILURE(check_screen(main, mode + ": back"));
+
+        /* The mode 47 clears nothing, and the others do it, but not when... */
+        set_mode("47", true);
+        ASSERT_NO_FATAL_FAILURE(
+            check_screen(mode == "1047" ? empty : alt, mode + ": as it was")
+        );
+        set_mode("47", false);
+
+        /* ...we are on the main screen already */
+        set_mode(mode, false);
+        ASSERT_NO_FATAL_FAILURE(check_screen(main, mode + ": twice off"));
+
+        set_mode(mode, true);
+        write_at(3, "alt");
+        set_mode("47", true);
+        ASSERT_NO_FATAL_FAILURE(check_screen(alt, mode + ": twice on"));
+
+        set_mode("1049", true);
+        ASSERT_NO_FATAL_FAILURE(check_screen(empty, mode + ": 1049 clears"));
+
+        /* A reset is for both of them */
+        write_at(3, "alt");
+        console_write("\033c");
+        ASSERT_NO_FATAL_FAILURE(check_screen(empty, mode + ": reset"));
+        set_mode("47", true);
+        ASSERT_NO_FATAL_FAILURE(check_screen(empty, mode + ": reset, alt"));
+    }
+}
+
+TEST_F(console_test_alt_screen, the_cursor_is_saved_only_by_1049)
+{
+    const u8 blue = make_color(DEFAULT_FG_COLOR, COLOR_BLUE);
+    const u8 red = make_color(DEFAULT_FG_COLOR, COLOR_RED);
+
+    for (const string mode : all_modes) {
+
+        const bool saved = mode == "1049";
+
+        console_write("\033c\033[3;5H\033[44m");
+        set_mode(mode, true);
+        ASSERT_EQ(cursor_row, 2) << mode;
+        ASSERT_EQ(cursor_col, 4) << mode;
+
+        /* The mode 1049 clears with the background of the program */
+        check_color_at(4, 4, saved ? blue : DEFAULT_COLOR16);
+
+        console_write("\033[2;2H\033[41m\0337");
+        set_mode(mode, false);
+        ASSERT_EQ(cursor_row, saved ? 2 : 1) << mode;
+        ASSERT_EQ(cursor_col, saved ? 4 : 1) << mode;
+
+        console_write("x");
+        ASSERT_NO_FATAL_FAILURE(
+            check_color_at(saved ? 2 : 1, saved ? 4 : 1, saved ? blue : red)
+        ) << mode;
+
+        /* Nothing to leave: the cursor stays */
+        console_write("\033[4;4H");
+        set_mode(mode, false);
+        ASSERT_EQ(cursor_row, 3) << mode;
+    }
+
+    /* Also with a wrap pending */
+    console_write("\033c");
+    console_write(string(TEST_TERM_COLS, 'x').c_str());
+    set_mode("1049", true);
+    console_write("\033[4;4H");
+    set_mode("1049", false);
+    console_write("y");
+    ASSERT_EQ(cursor_row, 1);
+    ASSERT_EQ(cursor_col, 1);
+}
+
+/* What scrolls there is lost: the history is the one of the main screen */
+TEST_F(console_test_alt_screen, the_history_is_of_the_main_screen)
+{
+    for (const string mode : all_modes) {
+        for (int lines : {0, 7, 300}) {
+
+            vector<string> before;
+
+            console_write("\033c");
+
+            for (int i = 0; i < lines; i++)
+                console_write(("main " + to_string(i) + "\r\n").c_str());
+
+            before = history();
+            set_mode(mode, true);
+
+            for (int i = 0; i < 300; i++)
+                console_write(("\r\nalt " + to_string(i)).c_str());
+
+            ASSERT_NO_FATAL_FAILURE(
+                check_screen({"alt 295", "alt 296", "alt 297", "alt 298",
+                              "alt 299"}, mode)
+            );
+
+            /* Nothing to go back to */
+            t->tintf->scroll_up(t->tstate, 100);
+            ASSERT_EQ(screen()[0], "alt 295") << mode;
+            ASSERT_TRUE(cursor_enabled) << mode;
+            t->tintf->scroll_down(t->tstate, 100);
+
+            set_mode(mode, false);
+            ASSERT_EQ(history(), before) << mode << ", lines: " << lines;
+        }
+    }
+}
+
+/* The user was looking at the history when a program changed the screen */
+TEST_F(console_test_alt_screen, the_view_goes_to_the_alternate_screen)
+{
+    for (int i = 0; i < 20; i++)
+        console_write(("main " + to_string(i) + "\r\n").c_str());
+
+    t->tintf->scroll_up(t->tstate, 3);
+    ASSERT_EQ(screen()[0], "main 13");
+
+    set_mode("1049", true);
+    write_at(0, "alt");
+    ASSERT_NO_FATAL_FAILURE(check_screen({"alt", "", "", "", ""}, "alt"));
+
+    set_mode("1049", false);
+    ASSERT_NO_FATAL_FAILURE(
+        check_screen({"main 16", "main 17", "main 18", "main 19", ""}, "main")
+    );
+}

@@ -43,7 +43,9 @@ struct vterm {
     const struct video_interface *saved_vi;
 
     u16 *buffer;               /* the whole screen buffer */
-    u16 *screen_buf_copy;      /* when != NULL, contains one screenshot */
+    u16 *other_screen;         /* the text of the screen that is not in use, the
+                                  main or the alternate one. NULL until the
+                                  first use of the alternate one */
     u32 scroll;                /* != max_scroll only while scrolling */
     u32 max_scroll;            /* buffer rows used - rows. Its value is 0 until
                                   the screen scrolls for the first time */
@@ -51,9 +53,6 @@ struct vterm {
                                   that one have been erased (CSI 3 J) */
     u32 total_buffer_rows;     /* >= term rows */
     u32 extra_buffer_rows;     /* => total_buffer_rows - rows. Always >= 0 */
-
-    u16 saved_cur_row;         /* keeps primary buffer's cursor's row */
-    u16 saved_cur_col;         /* keeps primary buffer's cursor's col */
 
     /* The cursors saved by the programs: main screen, alternate screen */
     struct saved_cursor saved_cursors[2];

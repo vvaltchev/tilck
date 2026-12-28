@@ -482,6 +482,7 @@ tty_csi_pvt_ext_handler(u32 *params,
                         struct term_action *a,
                         struct twfilter_ctx *ctx)
 {
+    const bool on = c == 'h';
     u32 modes = 0;
 
     if (c != 'h' && c != 'l') {
@@ -505,8 +506,16 @@ tty_csi_pvt_ext_handler(u32 *params,
                 modes |= term_mode_cursor;
                 break;
 
+            case 47:
+                modes |= term_mode_alt_47;
+                break;
+
+            case 1047:
+                modes |= term_mode_alt_1047;
+                break;
+
             case 1049:
-                modes |= term_mode_alt_screen;
+                modes |= term_mode_alt_1049;
                 break;
 
             default:
@@ -515,8 +524,16 @@ tty_csi_pvt_ext_handler(u32 *params,
         }
     }
 
+    /* The part of the cursor that is here: see term_set_alt_screen() */
+    if (modes & term_mode_alt_1049) {
+        if (on)
+            tty_save_style(ctx);
+        else if (vterm_is_on_alt_screen(ctx->t->tstate))
+            tty_restore_style(ctx, color, false);
+    }
+
     if (modes)
-        term_make_action_set_modes(a, modes, c == 'h');
+        term_make_action_set_modes(a, modes, on);
 }
 
 static void
