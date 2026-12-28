@@ -5,8 +5,10 @@
  * is each byte that goes out on the line.
  */
 
+#include <algorithm>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -178,6 +180,117 @@ TEST_F(serial_tty_test, erase_of_a_word_and_of_the_line)
         expected += cell;
 
     EXPECT_EQ(echo_of(kill), expected);
+}
+
+/*
+ * A row of the terminal on the other side of the line, 80 columns wide. After a
+ * character in the last one, the cursor stays there until the next character. A
+ * backspace never goes to the row above.
+ */
+struct remote_row {
+
+    static constexpr int cols = 80;
+    string text = string(cols, ' ');
+    int col = 0;
+    bool wrap_pending = false;
+
+    void receive(const string &bytes) {
+
+        for (char c : bytes) {
+
+            if (c == '\r') {
+                col = 0;
+            } else if (c == '\b') {
+                col = max(col - 1, 0);
+            } else if (c == '\t') {
+                col = min(col / 8 * 8 + 8, cols - 1);
+            } else {
+
+                if (wrap_pending)
+                    *this = remote_row();
+
+                text[col] = c;
+
+                if (col == cols - 1) {
+                    wrap_pending = true;
+                    continue;
+                }
+
+                col++;
+            }
+
+            wrap_pending = false;
+        }
+    }
+};
+
+/* What the user sees is always the line, also after the erase of some tabs */
+TEST_F(serial_tty_test, erase_of_tabs)
+{
+    const string erase = "\x7f";
+    const string prompts[] = { "", "> ", "name:\t", "1234567", "12345678" };
+    const string lines[] = {
+        "\t", "a\t", "\t\t", "\ta\t", "abcdefg\t", "abcdefgh\t", "a\tb\tc\td",
+        "\t \t \t", "abc\t\x01\t", string(8, '\t'), "\t\t\t\t\t\t\t\t\t\t\t\t",
+        string(60, 'x') + "\t\t\t", string(69, 'x') + "\t\t",
+    };
+
+    for (const string &prompt : prompts) {
+        for (const string &line : lines) {
+
+            vector<remote_row> rows;
+            remote_row row;
+
+            row.receive(sent_by_write("\r" + prompt));
+
+            for (char c : line) {
+                rows.push_back(row);
+                row.receive(echo_of(string(1, c)));
+            }
+
+            for (; !rows.empty(); rows.pop_back()) {
+                row.receive(echo_of(erase));
+                ASSERT_EQ(row.text, rows.back().text) << prompt << line;
+                ASSERT_EQ(row.col, rows.back().col) << prompt << line;
+            }
+        }
+    }
+}
+
+/* After what moves the cursor in other ways, a tab counts as one cell */
+TEST_F(serial_tty_test, erase_of_a_tab_in_an_unknown_column)
+{
+    const string erase = "\x7f";
+    const string texts[] = { "\033[1mname\033[m", "\xc3\xa9" };
+
+    for (const string &text : texts) {
+
+        sent_by_write("\r" + text);
+        EXPECT_EQ(echo_of("\t" + erase), "\t\b");
+
+        /* It's known again from the beginning of a row on */
+        sent_by_write("\n");
+        EXPECT_EQ(echo_of("\t" + erase), "\t" + string(8, '\b'));
+        sent_by_raw_write("abc");
+        EXPECT_EQ(echo_of("\t" + erase), "\t" + string(5, '\b'));
+    }
+}
+
+/* No tab ends at the cursor: it was in another row, or it had no cells */
+TEST_F(serial_tty_test, erase_of_a_tab_that_is_not_there)
+{
+    const string erase = "\x7f";
+
+    echo_of("ab\t");
+    EXPECT_EQ(sent_by_write("\n"), "\r\n");
+    EXPECT_EQ(echo_of(erase), "");
+    EXPECT_EQ(sent_by_write("12345678"), "12345678");
+    echo_of("\x15" "\t");
+    sent_by_write("\r12345678");
+    EXPECT_EQ(echo_of(erase), "");
+
+    sent_by_write("\r" + string(80, 'x'));
+    EXPECT_EQ(echo_of("\t" + erase), "\t");
 }
 
 /* The parts of a UTF-8 character, for example, are not control characters */

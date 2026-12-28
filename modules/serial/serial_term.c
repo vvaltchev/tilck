@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/string_util.h>
 
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/term_aux.h>
@@ -18,14 +19,38 @@
 
 STATIC_ASSERT(STERM_UNIT_MAX <= TERM_UNIT_MAX_LEN);
 
-/* The bytes to send for the erase of a character's echo, at most */
-#define STERM_ERASE_MAX            (3 * TERM_ECHO_MAX_CELLS)
+/*
+ * The terminal on the other side of the line. We cannot know its size: this is
+ * the one that the programs get from us as well.
+ */
+#define STERM_ROWS                                       25
+#define STERM_COLS                                       80
+#define STERM_TABSIZE                                     8
+
+/* When we don't know where the cursor is: see sterm_send() */
+#define STERM_NO_COL                                 0xffff
+
+/*
+ * The bytes to send for the erase of a character's echo, at most: three for a
+ * cell, and one for each column of a tab.
+ */
+#define STERM_ERASE_MAX     MAX(3 * TERM_ECHO_MAX_CELLS, STERM_TABSIZE)
 
 struct sterm {
 
     bool initialized;
     u16 serial_port_fwd;
     struct kmutex write_lock;  /* held by a write for all its units */
+
+    /*
+     * The column of the cursor, and the width of the tab that ends at each tab
+     * stop of its row, or 0. They are for the erase of a tab. A tab takes all
+     * that is left before its stop, so there is just one for each of them. On
+     * the last column there are no cells for a tab: those are just counted.
+     */
+    u16 col;
+    u16 empty_tabs;
+    u8 tabs[STERM_COLS / STERM_TABSIZE];
 };
 
 static struct sterm first_instance;
@@ -46,11 +71,89 @@ static void
 sterm_get_params(term *_t, struct term_params *out)
 {
     *out = (struct term_params) {
-        .rows = 25,
-        .cols = 80,
+        .rows = STERM_ROWS,
+        .cols = STERM_COLS,
         .type = term_type_serial,
         .vi = NULL,
     };
+}
+
+/* Where a tab goes, from the columns before the stop number `n`, from 0 */
+static u16 sterm_get_tab_end(u32 n)
+{
+    return (u16)MIN((n + 1) * STERM_TABSIZE, STERM_COLS - 1u);
+}
+
+static void sterm_forget_tabs(struct sterm *t)
+{
+    t->empty_tabs = 0;
+    bzero(t->tabs, sizeof(t->tabs));
+}
+
+static void sterm_track_tab(struct sterm *t)
+{
+    const u32 stop = t->col / STERM_TABSIZE;
+
+    if (t->col >= STERM_COLS - 1) {
+        t->empty_tabs++;
+        return;
+    }
+
+    t->tabs[stop] = (u8)(sterm_get_tab_end(stop) - t->col);
+    t->col = sterm_get_tab_end(stop);
+    t->empty_tabs = 0; /* the ones that come after this one count */
+}
+
+/*
+ * Sends a byte, and keeps track of what it does to the cursor. That's possible
+ * for text. After an escape sequence, or a byte that might be just a part of a
+ * character, the column is not known, until the beginning of a row.
+ */
+static void sterm_send(struct sterm *t, u8 c)
+{
+    serial_write(t->serial_port_fwd, (char)c);
+
+    if (c == '\r') {
+        t->col = 0;
+        sterm_forget_tabs(t);
+        return;
+    }
+
+    if (c == '\033' || c > 0x7f)
+        t->col = STERM_NO_COL;
+
+    if (t->col == STERM_NO_COL)
+        return;
+
+    switch (c) {
+
+        case '\n':
+            sterm_forget_tabs(t); /* the same column, but in another row */
+            break;
+
+        case '\b':
+            /* After a character in the last column, the cursor is on it */
+            t->col = (u16)MIN(t->col, STERM_COLS - 1);
+            t->col -= t->col > 0;
+            break;
+
+        case '\t':
+            sterm_track_tab(t);
+            break;
+
+        default:
+
+            if (c < ' ' || c == 0x7f)
+                break; /* it does not draw anything */
+
+            if (t->col == STERM_COLS) {
+                t->col = 0;
+                sterm_forget_tabs(t);
+            }
+
+            t->col++;
+            break;
+    }
 }
 
 static void
@@ -61,9 +164,9 @@ sterm_draw(term *_t, const char *buf, size_t len, u8 *color, bool last)
     for (u32 i = 0; i < len; i++) {
 
         if (buf[i] == '\n')
-            serial_write(t->serial_port_fwd, '\r');
+            sterm_send(t, '\r');
 
-        serial_write(t->serial_port_fwd, buf[i]);
+        sterm_send(t, (u8)buf[i]);
     }
 }
 
@@ -81,8 +184,36 @@ sterm_write(term *_t, struct io_cursor *c, u8 color)
 }
 
 /*
- * There is nothing like an erase on a serial line: go back, write a space over
- * the character, and go back again. A tab counts as one cell.
+ * Goes back over the tab that ends at the cursor: its cells are blank. When the
+ * column is not known, it goes back by one, as almost any tab has one cell. If
+ * no tab ends there, something else was written since then: it does nothing.
+ */
+static void sterm_erase_tab(struct sterm *t)
+{
+    const u32 stop = t->col ? (t->col - 1u) / STERM_TABSIZE : 0;
+    u32 cells = 0;
+
+    if (t->col == STERM_NO_COL) {
+
+        cells = 1;
+
+    } else if (t->col >= STERM_COLS - 1 && t->empty_tabs) {
+
+        t->empty_tabs--;
+
+    } else if (t->col == sterm_get_tab_end(stop)) {
+
+        cells = t->tabs[stop];
+        t->tabs[stop] = 0;
+    }
+
+    for (u32 i = 0; i < cells; i++)
+        sterm_send(t, '\b');
+}
+
+/*
+ * There is nothing like an erase on a serial line. For a cell: go back, write a
+ * space over what is there, and go back again.
  */
 static void
 sterm_draw_erased_echo(term *_t, const u8 *echoed, size_t count, bool last)
@@ -91,12 +222,15 @@ sterm_draw_erased_echo(term *_t, const u8 *echoed, size_t count, bool last)
 
     for (size_t i = 0; i < count; i++) {
 
-        const u32 cells = echoed[i] == TERM_ECHO_TAB ? 1 : echoed[i];
+        if (echoed[i] == TERM_ECHO_TAB) {
+            sterm_erase_tab(t);
+            continue;
+        }
 
-        for (u32 j = 0; j < cells; j++) {
-            serial_write(t->serial_port_fwd, '\b');
-            serial_write(t->serial_port_fwd, ' ');
-            serial_write(t->serial_port_fwd, '\b');
+        for (u32 j = 0; j < echoed[i]; j++) {
+            sterm_send(t, '\b');
+            sterm_send(t, ' ');
+            sterm_send(t, '\b');
         }
     }
 }

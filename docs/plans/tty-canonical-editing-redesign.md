@@ -38,9 +38,14 @@ call for each one.
   the number of those tabs, at the last cell of the row, where no tab can end:
   their erase moves nothing. The cells that become empty take the color of the
   one at the cursor, where nothing has been typed: the row looks as before.
-- The serial terminal sends backspace, space, backspace for each cell. A line that
-  is longer than a row of the terminal on the other side is erased there only up
-  to the beginning of its last row: a backspace does not go to the row above.
+- The serial terminal sends backspace, space, backspace for each cell. For a tab,
+  it sends the backspaces that it takes to go back to where the tab began: it
+  keeps track of the column, from the bytes that it sends, and of the width of
+  the tab that ends at each stop of the row, ten numbers for 80 columns. After an
+  escape sequence or a byte over 127, it does not know the column until the next
+  CR: then a tab counts as one cell. A line that is longer than a row of the
+  terminal on the other side is erased there only up to the beginning of its last
+  row: a backspace does not go to the row above.
 
 **The flags** (termios(3)). The line changes in the same way in all of the cases:
 the flags tell what is shown, when there was something to erase.
