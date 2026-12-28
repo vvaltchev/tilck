@@ -36,7 +36,7 @@ static u16 cursor_row;
 static u16 cursor_col;
 static u32 *under_cursor_buf;
 static volatile bool cursor_visible = true;
-static struct task *blink_thread_ti;
+static bool had_output;      /* some output since the last blink */
 static const u32 blink_half_period = (KRN_TIMER_HZ * 45)/100;
 static u32 cursor_color;
 
@@ -85,13 +85,14 @@ static void fb_restore_under_cursor_buf(void)
     fb_copy_to_screen(ix, iy, font_w, font_h, under_cursor_buf);
 }
 
-static void fb_reset_blink_timer(void)
+/*
+ * While there is output, the cursor does not blink: see fb_blink_thread(). This
+ * is called for each character, so it must not cost more than this.
+ */
+static void fb_note_output(void)
 {
-    if (!blink_thread_ti)
-        return;
-
     cursor_visible = true;
-    task_update_wakeup_timer_if_any(blink_thread_ti, blink_half_period);
+    had_output = true;
 }
 
 /* video_interface */
@@ -105,7 +106,7 @@ static void fb_set_char_at_failsafe(u16 row, u16 col, u16 entry)
     if (row == cursor_row && col == cursor_col)
         fb_save_under_cursor_buf();
 
-    fb_reset_blink_timer();
+    fb_note_output();
 }
 
 static void fb_set_char_at_optimized(u16 row, u16 col, u16 entry)
@@ -117,7 +118,7 @@ static void fb_set_char_at_optimized(u16 row, u16 col, u16 entry)
     if (row == cursor_row && col == cursor_col)
         fb_save_under_cursor_buf();
 
-    fb_reset_blink_timer();
+    fb_note_output();
 }
 
 static void fb_clear_row(u16 row_num, u8 color)
@@ -158,7 +159,7 @@ static void fb_move_cursor(u16 row, u16 col, int cursor_vga_color)
                                cursor_color);
         }
 
-        fb_reset_blink_timer();
+        fb_note_output();
     }
 }
 
@@ -193,7 +194,7 @@ static void fb_set_row_failsafe(u16 row, u16 *data, bool fpu_allowed)
     for (u16 i = 0; i < fb_term_cols; i++)
         fb_set_char_at_failsafe(row, i, data[i]);
 
-    fb_reset_blink_timer();
+    fb_note_output();
 }
 
 static void fb_set_row_optimized(u16 row, u16 *data, bool fpu_allowed)
@@ -206,7 +207,7 @@ static void fb_set_row_optimized(u16 row, u16 *data, bool fpu_allowed)
     if (row == cursor_row)
         fb_save_under_cursor_buf();
 
-    fb_reset_blink_timer();
+    fb_note_output();
 }
 
 void fb_draw_banner(void);
@@ -256,12 +257,17 @@ static void fb_blink_thread(void *unused)
          * a write or a switch to another terminal could run in the middle of
          * fb_move_cursor() and move the cursor: then we'd draw it again where
          * it was before, and nobody would ever clear the one drawn meanwhile.
+         *
+         * All the output is drawn in units too, so nothing can set `had_output`
+         * in the middle of this one, except fb_move_cursor() just below: but
+         * drawing the cursor here is not output.
          */
         term_unit_begin();
         {
             if (cursor_enabled) {
-                cursor_visible = !cursor_visible;
+                cursor_visible = had_output || !cursor_visible;
                 fb_move_cursor(cursor_row, cursor_col, -1);
+                had_output = false;
             }
         }
         term_unit_end();
@@ -577,19 +583,8 @@ bool fb_is_using_opt_funcs(void)
 
 static void fb_create_cursor_blinking_thread(void)
 {
-    int tid = kthread_create(fb_blink_thread, 0, NULL);
-
-    if (tid < 0) {
+    if (kthread_create(fb_blink_thread, 0, NULL) < 0)
         printk("WARNING: unable to create the fb_blink_thread\n");
-        return;
-    }
-
-    disable_preemption();
-    {
-        blink_thread_ti = get_task(tid);
-        ASSERT(blink_thread_ti != NULL);
-    }
-    enable_preemption();
 }
 
 bool is_console_on_framebuffer(void)

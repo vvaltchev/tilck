@@ -520,7 +520,6 @@ int kthread_join(int tid, bool ignore_signals);
 int kthread_join_all(const int *tids, size_t n, bool ignore_signals);
 
 void task_set_wakeup_timer(struct task *task, u64 ticks);
-void task_update_wakeup_timer_if_any(struct task *ti, u64 new_ticks);
 void task_cancel_wakeup_timer(struct task *ti);
 
 typedef void (*kthread_func_ptr)(void *arg);

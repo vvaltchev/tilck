@@ -84,7 +84,6 @@ void ktimer_init(struct ktimer *t,
                  enum ktimer_mode mode);
 
 void ktimer_arm(struct ktimer *t, u64 ticks_from_now);
-bool ktimer_arm_if_armed(struct ktimer *t, u64 new_ticks);
 bool ktimer_cancel(struct ktimer *t);
 bool ktimer_is_armed(struct ktimer *t);
 

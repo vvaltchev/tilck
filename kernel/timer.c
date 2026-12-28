@@ -150,41 +150,6 @@ void ktimer_arm(struct ktimer *t, u64 ticks)
     enable_interrupts(&var);
 }
 
-bool ktimer_arm_if_armed(struct ktimer *t, u64 new_ticks)
-{
-    ulong var;
-    bool rearmed = false;
-    ASSERT(new_ticks > 0);
-
-    disable_interrupts(&var);
-    {
-        if (t->wakeup_at_tick > 0) {
-
-            bintree_remove(&timer_tree_root,
-                           t,
-                           ktimer_cmp,
-                           struct ktimer,
-                           tree_node);
-            bintree_node_init(&t->tree_node);
-
-            t->wakeup_at_tick = __ticks + new_ticks;
-
-            bintree_insert(&timer_tree_root,
-                           t,
-                           ktimer_cmp,
-                           struct ktimer,
-                           tree_node);
-
-            earliest_timer = bintree_get_first_obj(timer_tree_root,
-                                                   struct ktimer,
-                                                   tree_node);
-            rearmed = true;
-        }
-    }
-    enable_interrupts(&var);
-    return rearmed;
-}
-
 bool ktimer_cancel(struct ktimer *t)
 {
     ulong var;
@@ -246,11 +211,6 @@ void task_set_wakeup_timer(struct task *ti, u64 ticks)
     ASSERT(in_panic() || !ktimer_is_armed(&ti->primary_timer));
     ASSERT(in_panic() || !ti->timer_ready);
     ktimer_arm(&ti->primary_timer, ticks);
-}
-
-void task_update_wakeup_timer_if_any(struct task *ti, u64 new_ticks)
-{
-    ktimer_arm_if_armed(&ti->primary_timer, new_ticks);
 }
 
 /*
