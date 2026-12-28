@@ -245,6 +245,19 @@ ts_buf_shift_rows_up(struct vterm *t, u16 begin, u16 end, u32 n)
         ts_buf_clear_row(t, (u16)row, DEFAULT_COLOR16);
 }
 
+/* The opposite: the last `n` rows go away and the first `n` become empty */
+static void
+ts_buf_shift_rows_down(struct vterm *t, u16 begin, u16 end, u32 n)
+{
+    n = MIN(n, (u32)(end - begin));
+
+    for (u32 row = end; row > begin + n; row--)
+        buf_copy_row(t, row - 1, row - 1 - n);
+
+    for (u32 row = begin; row < begin + n; row++)
+        ts_buf_clear_row(t, (u16)row, DEFAULT_COLOR16);
+}
+
 static void term_internal_non_buf_scroll_up(struct vterm *t, u16 n)
 {
     const u16 sR = *t->start_scroll_region;
@@ -265,14 +278,7 @@ static void term_internal_non_buf_scroll_down(struct vterm *t, u16 n)
     if (!t->buffer || !n)
         return;
 
-    n = (u16)MIN(n, t->rows);
-
-    for (u32 row = eR - n; row > sR; row--)
-        buf_copy_row(t, row - 1 + n, row - 1);
-
-    for (u16 row = sR; row < n; row++)
-        ts_buf_clear_row(t, row, DEFAULT_COLOR16);
-
+    ts_buf_shift_rows_down(t, sR, eR, n);
     term_redraw_scroll_region(t);
 }
 

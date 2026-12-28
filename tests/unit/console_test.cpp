@@ -3103,3 +3103,9 @@ TEST_F(console_test_counts, su_S_scrolls_the_region_up)
     check_rows_op_everywhere('S');
     check_tab_moves('S', 3, 2);
 }
+
+TEST_F(console_test_counts, sd_T_scrolls_the_region_down)
+{
+    check_rows_op_everywhere('T');
+    check_tab_moves('T', 2, 3);
+}
