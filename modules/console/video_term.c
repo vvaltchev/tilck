@@ -85,6 +85,11 @@ static ALWAYS_INLINE u8 get_curr_cell_fg_color(struct vterm *t)
     return vgaentry_get_fg(get_curr_cell(t));
 }
 
+static void ts_draw_cursor(struct vterm *t)
+{
+    t->vi->move_cursor(t->r, ts_get_cursor_col(t), get_curr_cell_fg_color(t));
+}
+
 static void term_int_enable_cursor(struct vterm *t, bool val)
 {
     if (val == 0) {
@@ -96,7 +101,7 @@ static void term_int_enable_cursor(struct vterm *t, bool val)
 
         ASSERT(val == 1);
         t->vi->enable_cursor();
-        t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+        ts_draw_cursor(t);
         t->cursor_enabled = true;
     }
 }
@@ -228,7 +233,7 @@ static void term_int_scroll_up(struct vterm *t, u32 lines)
         } else {
 
             t->vi->enable_cursor();
-            t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+            ts_draw_cursor(t);
         }
     }
 }
@@ -240,7 +245,7 @@ static void term_int_scroll_down(struct vterm *t, u32 lines)
     if (t->cursor_enabled) {
         if (ts_is_at_bottom(t)) {
             t->vi->enable_cursor();
-            t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+            ts_draw_cursor(t);
         }
     }
 }
@@ -308,7 +313,7 @@ static void term_int_move_cur(struct vterm *t, int row, int col)
     t->c = (u16) CLAMP(col, 0, t->cols - 1);
 
     if (t->cursor_enabled)
-        t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+        ts_draw_cursor(t);
 }
 
 static void term_internal_incr_row(struct vterm *t)

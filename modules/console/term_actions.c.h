@@ -133,7 +133,7 @@ term_draw_text(struct vterm *const t,
 
     if (last && t->cursor_enabled) {
         t->vi->enable_cursor();
-        t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+        ts_draw_cursor(t);
     }
 }
 
@@ -183,7 +183,7 @@ term_action_raw_write(struct vterm *const t,
     }
 
     if (t->cursor_enabled)
-        vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+        ts_draw_cursor(t);
 }
 
 static void
@@ -196,7 +196,7 @@ term_action_move_cur_rel(struct vterm *const t, s16 dr, s16 dc)
     t->c = (u16) CLAMP((int)ts_get_cursor_col(t) + dc, 0, t->cols - 1);
 
     if (t->cursor_enabled)
-        t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));
+        ts_draw_cursor(t);
 }
 
 DEFINE_TERM_ACTION_2(move_cur_rel, s16, s16)

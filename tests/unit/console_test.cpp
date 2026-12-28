@@ -215,16 +215,10 @@ static void test_vi_clear_row(u16 row, u8 color)
 static void test_vi_move_cursor(u16 row, u16 col, int color)
 {
     ASSERT_LT(row, TEST_TERM_ROWS);
+    ASSERT_LT(col, TEST_TERM_COLS);
 
-    /*
-     * col == cols is the legitimate "deferred wrap" position: after a character
-     * fills the last column the term parks the cursor one past it until the
-     * next character wraps. Model it as the last column rather than
-     * rejecting it.
-     */
-    ASSERT_LE(col, TEST_TERM_COLS);
     cursor_row = row;
-    cursor_col = (u16)MIN((int)col, TEST_TERM_COLS - 1);
+    cursor_col = col;
     cursor_color = color;
 }
 

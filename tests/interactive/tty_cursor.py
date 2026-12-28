@@ -43,5 +43,13 @@ wait_for_screen("two, three, four and five, at the top",
                            ["two", "three", "four", "five", ""]))
 send_string_to_vm(r"{ctrl-c}")
 wait_for_shell_prompt()
+
+# After a full row the cursor is still on the last column, over the last of the
+# 80 zeros
+send_string_to_vm(r"clear; printf '%080d' 0; cat{ret}")
+wait_for_screen("79 zeros and the cursor",
+                lambda t: screen_rows(t)[0] == "0" * 79)
+send_string_to_vm(r"{ctrl-c}")
+wait_for_shell_prompt()
 send_string_to_vm(r"{ctrl-l}")
 wait_for_shell_prompt()
