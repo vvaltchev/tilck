@@ -234,6 +234,17 @@ static void ts_clear_row(struct vterm *t, u16 row, u8 color)
     t->vi->clear_row(row, color);
 }
 
+/* As above, for the columns of the cursor's row from `begin` to `end`-1 */
+static void ts_clear_cells(struct vterm *t, u16 begin, u16 end, u8 color)
+{
+    const u16 entry = make_vgaentry(' ', color);
+
+    for (u16 col = begin; col < end; col++) {
+        buf_set_entry(t, t->r, col, entry);
+        t->vi->set_char_at(t->r, col, entry);
+    }
+}
+
 static void term_int_scroll_up(struct vterm *t, u32 lines)
 {
     ts_scroll_up(t, lines);

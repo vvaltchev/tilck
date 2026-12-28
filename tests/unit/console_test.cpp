@@ -824,12 +824,18 @@ TEST_F(console_test, csi_ed_1_J_clears_to_start_of_display)
     fill_screen_pattern();
     console_write("\033[2;5H");  /* cursor at (1, 4) */
     console_write("\033[1J");    /* erase from start of display to cursor */
-    /* row 0 cleared; row 1 cols 0..3 cleared
-     * (cursor col excluded); rest intact */
+    ASSERT_EQ(cursor_row, 1);
+    ASSERT_EQ(cursor_col, 4);
+    console_write("\033[1;1H");  /* to see the cell where the cursor was */
+
+    /*
+     * Row 0 and the columns 0..4 of the row 1, "up to and including the active
+     * presentation position" (ECMA-48, 8.3.39). The rest does not change.
+     */
     check_screen_vs_expected(R"(
       +--------------------+
-      |                    |
-      |    $ZABCDEFGHIJKLMN|
+      |$                   |
+      |     ZABCDEFGHIJKLMN|
       |OPQRSTUVWXYZABCDEFGH|
       |IJKLMNOPQRSTUVWXYZAB|
       |CDEFGHIJKLMNOPQRSTU |
@@ -873,11 +879,14 @@ TEST_F(console_test, csi_el_1_K_clears_sol_to_cursor)
 {
     fill_screen_pattern();
     console_write("\033[2;5H");
-    console_write("\033[1K");  /* clear row 1 cols 0..3 (cursor col excluded) */
+    console_write("\033[1K");  /* clear row 1 cols 0..4: ECMA-48, 8.3.41 */
+    ASSERT_EQ(cursor_row, 1);
+    ASSERT_EQ(cursor_col, 4);
+    console_write("\033[1;1H");
     check_screen_vs_expected(R"(
       +--------------------+
-      |ABCDEFGHIJKLMNOPQRST|
-      |    $ZABCDEFGHIJKLMN|
+      |$BCDEFGHIJKLMNOPQRST|
+      |     ZABCDEFGHIJKLMN|
       |OPQRSTUVWXYZABCDEFGH|
       |IJKLMNOPQRSTUVWXYZAB|
       |CDEFGHIJKLMNOPQRSTU |

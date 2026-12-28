@@ -272,17 +272,14 @@ DEFINE_TERM_ACTION_0(reset)
 static void
 term_action_erase_in_display(struct vterm *const t, int mode)
 {
-    const u16 entry = make_vgaentry(' ', DEFAULT_COLOR16);
+    const u16 cur_col = ts_get_cursor_col(t);
 
     switch (mode) {
 
         case 0:
             /* Clear the screen from the cursor position up to the end */
             {
-                for (u16 col = ts_get_cursor_col(t); col < t->cols; col++) {
-                    buf_set_entry(t, t->r, col, entry);
-                    t->vi->set_char_at(t->r, col, entry);
-                }
+                ts_clear_cells(t, cur_col, t->cols, DEFAULT_COLOR16);
 
                 for (u16 i = t->r + 1; i < t->rows; i++)
                     ts_clear_row(t, i, DEFAULT_COLOR16);
@@ -290,15 +287,12 @@ term_action_erase_in_display(struct vterm *const t, int mode)
             break;
 
         case 1:
-            /* Clear the screen from the beginning up to cursor's position */
+            /* Clear the screen from the beginning up to the cursor, included */
             {
                 for (u16 i = 0; i < t->r; i++)
                     ts_clear_row(t, i, DEFAULT_COLOR16);
 
-                for (u16 col = 0; col < t->c; col++) {
-                    buf_set_entry(t, t->r, col, entry);
-                    t->vi->set_char_at(t->r, col, entry);
-                }
+                ts_clear_cells(t, 0, cur_col + 1, DEFAULT_COLOR16);
             }
             break;
 
@@ -332,30 +326,20 @@ DEFINE_TERM_ACTION_1(erase_in_display, int)
 static void
 term_action_erase_in_line(struct vterm *const t, int mode)
 {
-    const u16 entry = make_vgaentry(' ', DEFAULT_COLOR16);
+    const u16 cur_col = ts_get_cursor_col(t);
 
     switch (mode) {
 
         case 0:
-            {
-                for (u16 col = ts_get_cursor_col(t); col < t->cols; col++) {
-                    buf_set_entry(t, t->r, col, entry);
-                    t->vi->set_char_at(t->r, col, entry);
-                }
-            }
+            ts_clear_cells(t, cur_col, t->cols, DEFAULT_COLOR16);
             break;
 
         case 1:
-            {
-                for (u16 col = 0; col < t->c; col++) {
-                    buf_set_entry(t, t->r, col, entry);
-                    t->vi->set_char_at(t->r, col, entry);
-                }
-            }
+            ts_clear_cells(t, 0, cur_col + 1, DEFAULT_COLOR16);
             break;
 
         case 2:
-            ts_clear_row(t, t->r, vgaentry_get_color(entry));
+            ts_clear_row(t, t->r, DEFAULT_COLOR16);
             break;
 
         default:
