@@ -78,12 +78,14 @@ struct term_interface {
 
     /*
      * Writes the text that the cursor describes, through the filter, in
-     * `color` until an escape sequence changes it. The caller's memory is
+     * `*color` until an escape sequence changes it. That's read when the write
+     * begins to draw, after the ones that it had to wait for: one of them can
+     * have changed the color of the tty. The caller's memory is
      * copied a unit at a time: it may be a user cursor, unless the caller has
      * the preemption disabled. Returns the bytes drawn: fewer than the cursor
      * had only when a copy from it stopped short.
      */
-    size_t (*write)(term *t, struct io_cursor *c, u8 color);
+    size_t (*write)(term *t, struct io_cursor *c, const u8 *color);
 
     /*
      * Writes plain text in `color`, bypassing the filter: no escape sequence
@@ -191,7 +193,7 @@ static ALWAYS_INLINE void term_write(const char *buf, size_t len, u8 color)
     struct io_cursor c;
 
     io_cursor_kernel(&c, (void *)buf, len);
-    __curr_term_intf->write(__curr_term, &c, color);
+    __curr_term_intf->write(__curr_term, &c, &color);
 }
 
 static ALWAYS_INLINE void term_write_raw(const char *buf, size_t len, u8 color)

@@ -8,9 +8,12 @@
 /*
  * A write on a terminal. A caller that can sleep holds the terminal's write
  * mutex for the whole write, and draws it unit by unit: two such writes never
- * interleave, while printk(), the echo and the scrolling, which do not take
- * the mutex, land between two units. A caller that cannot sleep draws its
- * write as one unit.
+ * interleave, while printk() and the scrolling, which do not take the mutex,
+ * land between two units. A caller that cannot sleep draws its write as one
+ * unit.
+ *
+ * The color is read when the write has got its turn: the one before it can have
+ * left another color on the terminal.
  *
  * The text comes from the cursor, a unit at a time, into a chunk on the stack,
  * copied with the preemption enabled: the cursor may describe user memory.
@@ -25,11 +28,12 @@ term_write_in_units(term *t,
                     size_t unit_max,
                     term_draw_func draw,
                     struct io_cursor *c,
-                    u8 color)
+                    const u8 *color_ref)
 {
     char chunk[TERM_UNIT_MAX_LEN];
     size_t have = 0, tot = 0;
     size_t n;
+    u8 color;
 
     ASSERT(unit_max <= sizeof(chunk));
 
@@ -37,6 +41,7 @@ term_write_in_units(term *t,
 
         /* Such a caller always writes kernel memory, which never faults */
         ASSERT(!c->user);
+        color = *color_ref;
 
         term_unit_begin();
         {
@@ -51,6 +56,8 @@ term_write_in_units(term *t,
 
     kmutex_lock(write_lock);
     {
+        color = *color_ref;
+
         while (true) {
 
             bool last;

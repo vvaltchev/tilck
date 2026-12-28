@@ -117,7 +117,7 @@ static void tty_draw_echo(struct tty *t, u8 c, enum tty_echo_type type)
     else
         io_cursor_kernel(&cur, &c, 1);
 
-    t->tintf->write(t->tstate, &cur, t->curr_color);
+    t->tintf->write(t->tstate, &cur, &t->curr_color);
 }
 
 static void tty_keypress_echo(struct tty *t, u8 c)

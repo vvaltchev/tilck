@@ -177,7 +177,7 @@ sterm_draw(term *_t, const char *buf, size_t len, u8 *color, bool last)
 }
 
 static size_t
-sterm_write(term *_t, struct io_cursor *c, u8 color)
+sterm_write(term *_t, struct io_cursor *c, const u8 *color)
 {
     struct sterm *const t = _t;
 

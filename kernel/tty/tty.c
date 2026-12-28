@@ -334,7 +334,7 @@ struct tty *get_serial_tty(int n)
  * sequence in it changes the tty's color.
  */
 static size_t
-tty_write_text(struct tty *t, struct io_cursor *c, u8 color)
+tty_write_text(struct tty *t, struct io_cursor *c, const u8 *color)
 {
     return t->tintf->write(t->tstate, c, color);
 }
@@ -350,7 +350,7 @@ tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
     }
 
     io_cursor_limit(c, MAX_TERM_WRITE_LEN);
-    return (ssize_t) tty_write_text(t, c, t->curr_color);
+    return (ssize_t) tty_write_text(t, c, &t->curr_color);
 }
 
 void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color)
@@ -364,7 +364,7 @@ void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color)
     ASSERT(size <= MAX_TERM_WRITE_LEN);
 
     io_cursor_kernel(&c, (void *)buf, size);
-    tty_write_text(t, &c, color);
+    tty_write_text(t, &c, &color);
 }
 
 /* printk()'s text: drawn on the tty's terminal, without the tty's parser */

@@ -285,7 +285,7 @@ public:
     size_t console_write(const char *buf, size_t n) {
         struct io_cursor c;
         io_cursor_kernel(&c, (void *)buf, n);
-        return t->tintf->write(t->tstate, &c, t->curr_color);
+        return t->tintf->write(t->tstate, &c, &t->curr_color);
     }
 
     size_t console_write(const char *buf) {
@@ -2238,7 +2238,7 @@ TEST_F(console_test, secondary_term_alloc_init_dispose)
     {
         struct io_cursor c;
         io_cursor_kernel(&c, (void *)"hi\r\nthere\r\n", 11);
-        ASSERT_EQ(t->tintf->write(t2, &c, DEFAULT_COLOR16), 11u);
+        ASSERT_EQ(t->tintf->write(t2, &c, &t->curr_color), 11u);
     }
 
     t->tintf->dispose(t2);
@@ -3550,7 +3550,7 @@ TEST_F(console_test_units, a_write_ends_where_a_copy_stops)
     io_cursor_user(&c, text, 8);
     units = printk_end_drawing_calls;
     force_enable_preemption();
-    drawn = t->tintf->write(t->tstate, &c, t->curr_color);
+    drawn = t->tintf->write(t->tstate, &c, &t->curr_color);
     disable_preemption();
     units = printk_end_drawing_calls - units;
     set_user_copy_fault(0, 0, -1);
@@ -5512,4 +5512,52 @@ TEST_F(console_test_counts, the_graphic_characters)
         console_write("\rAB12\xc3");
         EXPECT_EQ(screen()[0], "AB12?");
     }
+}
+
+/*
+ * Two writes at the same time: the second one finds the terminal's write mutex
+ * taken, and waits there until the first one, `first`, has been drawn.
+ */
+class write_mutex_taken : public KernelSingleton {
+public:
+
+    function<void()> first;
+
+    void kmutex_lock(struct kmutex *m) override {
+
+        if (first)
+            exchange(first, nullptr)();
+
+        KernelSingleton::kmutex_lock(m);
+    }
+};
+
+/* The colors that a write leaves are for the text that comes after it */
+TEST_F(console_test_units, the_color_is_read_when_the_write_begins_to_draw)
+{
+    const u8 red = make_color(COLOR_RED, DEFAULT_BG_COLOR);
+    write_mutex_taken mutex;
+    struct io_cursor c;
+
+    const auto write_A_in_red = [&]() { console_write("\033[31mA"); };
+
+    /* A program's write */
+    mutex.first = write_A_in_red;
+    io_cursor_kernel(&c, (void *)"b", 1);
+    force_enable_preemption();
+    EXPECT_EQ(tty_write_int(t, nullptr, &c), 1);
+    disable_preemption();
+
+    ASSERT_EQ(test_video_framebuffer[0][0], make_vgaentry('A', red));
+    ASSERT_EQ(test_video_framebuffer[0][1], make_vgaentry('b', red));
+
+    /* The echo of a character */
+    console_write("\033c");
+    mutex.first = write_A_in_red;
+    force_enable_preemption();
+    feed_key('b');
+    disable_preemption();
+
+    ASSERT_EQ(test_video_framebuffer[0][0], make_vgaentry('A', red));
+    ASSERT_EQ(test_video_framebuffer[0][1], make_vgaentry('b', red));
 }

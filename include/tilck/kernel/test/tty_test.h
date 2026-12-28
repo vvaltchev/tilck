@@ -14,6 +14,9 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf);
 ssize_t
 tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 
+ssize_t
+tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
+
 bool tty_read_ready_int(struct tty *t);
 
 STATIC void

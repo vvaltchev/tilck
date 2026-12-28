@@ -91,7 +91,7 @@ vterm_draw_text(term *t, const char *buf, size_t len, u8 *color, bool last)
 }
 
 static size_t
-vterm_write(term *_t, struct io_cursor *c, u8 color)
+vterm_write(term *_t, struct io_cursor *c, const u8 *color)
 {
     struct vterm *const t = _t;
 

@@ -71,7 +71,7 @@ term_write_in_units(term *t,
                     size_t unit_max,
                     term_draw_func draw,
                     struct io_cursor *c,
-                    u8 color);
+                    const u8 *color_ref);
 
 /* Erases, in one unit, the echo of `count` characters: see erase_echo() */
 typedef void

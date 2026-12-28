@@ -29,10 +29,11 @@ static void
 dbg_write_raw_int(const char *buf, int len)
 {
     struct tty *t = get_curr_tty();
+    const u8 color = DEFAULT_COLOR16;
     struct io_cursor c;
 
     io_cursor_kernel(&c, (void *)buf, (size_t)len);
-    t->tintf->write(t->tstate, &c, DEFAULT_COLOR16);
+    t->tintf->write(t->tstate, &c, &color);
 }
 
 /*
