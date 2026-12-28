@@ -528,8 +528,8 @@ tty_csi_ICH_handler(u32 *params,
                     struct term_action *a,
                     struct twfilter_ctx *ctx)
 {
-    const u16 n = (u16)MIN(params[0], (u32)UINT16_MAX);
-    term_make_action_ins_blank_chars(a, UNSAFE_MAX(1u, n));
+    const u16 n = (u16)MAX(1u, params[0]);
+    term_make_action_ins_blank_chars(a, n);
 }
 
 static void
@@ -540,8 +540,8 @@ tty_csi_P_handler(u32 *params,
                   struct term_action *a,
                   struct twfilter_ctx *ctx)
 {
-    const u16 n = (u16)MIN(params[0], (u32)UINT16_MAX);
-    term_make_action_simple_del_chars(a, UNSAFE_MAX(1u, n));
+    const u16 n = (u16)MAX(1u, params[0]);
+    term_make_action_simple_del_chars(a, n);
 }
 
 static void
@@ -576,8 +576,8 @@ tty_csi_X_handler(u32 *params,
                   struct term_action *a,
                   struct twfilter_ctx *ctx)
 {
-    const u16 n = (u16)MIN(params[0], (u32)UINT16_MAX);
-    term_make_action_simple_erase_chars(a, UNSAFE_MAX(1u, n));
+    const u16 n = (u16)MAX(1u, params[0]);
+    term_make_action_simple_erase_chars(a, n);
 }
 
 
@@ -624,13 +624,33 @@ static csi_seq_handler csi_handlers[256] =
     ['`'] = tty_csi_hpa_handler,       /* HPA: Move to col N (abs), same row */
 };
 
+/*
+ * Reads the number at `*ref`, if any, and moves `*ref` to what comes after: a
+ * separator or the end of the parameters.
+ *
+ * All the numbers in the sequences pass from here, and a program can write any
+ * number. So, here is where a too big one becomes TERM_ACTION_ARG_MAX. After
+ * this, each action has to care only about how many rows, or cells, there are.
+ */
+static u32 tty_read_csi_param(const char **ref)
+{
+    const char *p = *ref;
+    u32 val = 0;
+
+    for (; IN_RANGE_INC(*p, '0', '9'); p++)
+        val = MIN(val * 10 + (u32)(*p - '0'), TERM_ACTION_ARG_MAX);
+
+    *ref = p;
+    return val;
+}
+
 static enum term_fret
 tty_filter_end_csi_seq(u8 c,
                        u8 *color,
                        struct term_action *a,
                        struct twfilter_ctx *ctx)
 {
-    const char *endptr;
+    const char *p = ctx->param_bytes;
     u32 params[NPAR] = {0};
     bool csi_pvt_ext = false;
     int pc = 0;
@@ -640,21 +660,23 @@ tty_filter_end_csi_seq(u8 c,
 
     if (ctx->pbc) {
 
-        endptr = ctx->param_bytes - 1;
-
-        if (ctx->param_bytes[0] == '?') {
+        if (*p == '?') {
             csi_pvt_ext = true;
-            endptr++;
+            p++;
         }
 
-        do {
+        while (true) {
 
-            const u32 val = (u32) tilck_strtol(endptr + 1, &endptr, 10, NULL);
+            const u32 val = tty_read_csi_param(&p);
 
             if (pc < NPAR)
                 params[pc++] = val;
 
-        } while (*endptr);
+            if (!*p)
+                break;
+
+            p++; /* skip the separator */
+        }
     }
 
     if (LIKELY(!csi_pvt_ext)) {

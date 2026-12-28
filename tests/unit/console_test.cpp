@@ -2945,7 +2945,12 @@ public:
 /* A count comes from a program, so it can be anything */
 static const char *const all_counts[] =
 {
-    "", "0", "1", "2", "3", "4", "5", "6", "19", "20", "21", "4095",
+    "", "0", "1", "2", "3", "4", "5", "6", "19", "20", "21",
+
+    /* Around the greatest number of 12, 16, 24, 31, 32 and 64 bits */
+    "4095", "4096", "4097", "4098", "32768", "65535", "65536", "65537",
+    "16777216", "16777217", "2147483647", "2147483648", "4294967295",
+    "4294967296", "4294967297", "18446744073709551617",
 };
 
 class console_test_counts : public console_test {
@@ -3131,4 +3136,141 @@ TEST_F(console_test_counts, params_that_have_no_place_are_ignored)
     console_write("X");
     check_color_at(0, 0, make_color(COLOR_RED, DEFAULT_BG_COLOR));
     check_screen({"X", "", "", "", ""}, "after all of the sequences");
+}
+
+TEST_F(console_test_counts, ops_on_the_cells_of_a_row)
+{
+    const string text = "ABCDEFGHIJKLMNOPQRST";
+    const int cols = TEST_TERM_COLS;
+
+    const auto check = [&](char op, const char *count, int row, int col) {
+
+        const string what =
+            string("CSI ") + count + op + ", cursor at row " + to_string(row) +
+            ", col " + to_string(col);
+
+        const int n = min(count_of(count), cols - col);
+        vector<string> expected(TEST_TERM_ROWS);
+        string s = text;
+
+        if (op == 'P')
+            s.erase(col, n);
+        else if (op == '@')
+            s.insert(col, n, ' ').resize(cols);
+        else
+            s.replace(col, n, n, ' ');
+
+        expected[row] = s.substr(0, s.find_last_not_of(' ') + 1);
+
+        /* After the last character, the cursor is past the last column */
+        console_write("\033[2J");
+        set_cursor_to(row, 0);
+        console_write(text.c_str());
+
+        if (col < cols)
+            set_cursor_to(row, col);
+
+        write_csi(count, op);
+        check_screen(expected, what);
+    };
+
+    for (char op : {'P', '@', 'X'}) {
+        for (int row : {0, TEST_TERM_ROWS - 1}) {
+            for (int col : {0, 7, cols - 1, cols}) {
+                for (const char *count : all_counts)
+                    ASSERT_NO_FATAL_FAILURE(check(op, count, row, col));
+            }
+        }
+    }
+}
+
+TEST_F(console_test_counts, erase_with_an_unknown_mode_does_nothing)
+{
+    for (int row : {0, TEST_TERM_ROWS - 1}) {
+        for (const char *mode : all_counts) {
+
+            if (atof(mode) <= 3)
+                continue; /* it's a known one */
+
+            for (char op : {'J', 'K'}) {
+                draw_rows();
+                set_cursor_to(row, 1);
+                write_csi(mode, op);
+                ASSERT_NO_FATAL_FAILURE(
+                    check_screen(rows, string("CSI ") + mode + op)
+                );
+            }
+        }
+    }
+}
+
+TEST_F(console_test_counts, cursor_moves_stop_at_the_edges)
+{
+    const int last_row = TEST_TERM_ROWS - 1;
+    const int last_col = TEST_TERM_COLS - 1;
+
+    const auto check = [&](int row, int col, const char *count) {
+
+        const int n = count_of(count);
+        const struct {
+            char op;
+            int row;
+            int col;
+        } moves[] = {
+            { 'A', max(row - n, 0),        col                    },
+            { 'B', min(row + n, last_row), col                    },
+            { 'e', min(row + n, last_row), col                    },
+            { 'C', row,                    min(col + n, last_col) },
+            { 'a', row,                    min(col + n, last_col) },
+            { 'D', row,                    max(col - n, 0)        },
+            { 'E', min(row + n, last_row), 0                      },
+            { 'F', max(row - n, 0),        0                      },
+            { 'G', row,                    min(n - 1, last_col)   },
+            { '`', row,                    min(n - 1, last_col)   },
+            { 'd', min(n - 1, last_row),   col                    },
+            { 'H', min(n - 1, last_row),   0                      },
+        };
+
+        for (const auto &m : moves) {
+            set_cursor_to(row, col);
+            write_csi(count, m.op);
+            ASSERT_EQ(cursor_row, m.row) << "CSI " << count << m.op;
+            ASSERT_EQ(cursor_col, m.col) << "CSI " << count << m.op;
+        }
+    };
+
+    for (int row : {0, 2, last_row}) {
+        for (int col : {0, 7, last_col}) {
+            for (const char *count : all_counts)
+                ASSERT_NO_FATAL_FAILURE(check(row, col, count));
+        }
+    }
+}
+
+TEST_F(console_test_counts, a_scroll_region_ends_on_the_screen)
+{
+    const int rows_count = TEST_TERM_ROWS;
+
+    for (const char *first : all_counts) {
+        for (const char *last : all_counts) {
+
+            /* With no number, or 0, it goes from the first row to the last */
+            int top = count_of(first) - 1;
+            int end = atof(last) ? min(count_of(last), rows_count) : rows_count;
+
+            /* One with less than two rows leaves there the one before it */
+            if (end - top < 2) {
+                top = 0;
+                end = rows_count;
+            }
+
+            draw_rows();
+            write_csi(string(first) + ";" + last, 'r');
+            write_csi("1", 'S');
+            ASSERT_NO_FATAL_FAILURE(
+                check_screen(rows_after('S', top, end, 0, 1),
+                             string("region ") + first + ";" + last)
+            );
+        }
+    }
 }

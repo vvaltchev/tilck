@@ -56,6 +56,14 @@ enum term_del_type {
 
 /* --- interface exposed to the term filter func --- */
 
+/*
+ * The greatest number that every action can carry, for a count, a row, a column
+ * or a mode: more than any screen has. The numbers that a program sends have to
+ * be limited to it before making an action, or they would lose their high bits.
+ */
+#define TERM_ACTION_ARG_BITS                             12
+#define TERM_ACTION_ARG_MAX    U32_BITMASK(TERM_ACTION_ARG_BITS)
+
 struct term_action {
 
     union {
@@ -67,8 +75,8 @@ struct term_action {
 
         struct {
             u32 type2 :  8;
-            u32 arg1  : 12;
-            u32 arg2  : 12;
+            u32 arg1  : TERM_ACTION_ARG_BITS;
+            u32 arg2  : TERM_ACTION_ARG_BITS;
         };
 
         struct {
