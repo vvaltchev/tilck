@@ -94,13 +94,7 @@ class GccCompiler < Package
 
   # An install of a cross compiler says what it targets.
   def annotate_install(info)
-    return InstallInfo.new(
-      info.pkgname, info.compiler, info.on_host, info.arch,
-      info.ver, info.path, info.pkg, info.broken,
-      @target_arch, @libc,
-      default_install: info.default_install, manual: info.manual,
-      coords: info.coords, record: info.record
-    )
+    return info.with(target_arch: @target_arch, libc: @libc)
   end
 
   # Every version this host can install: what the registry asks to

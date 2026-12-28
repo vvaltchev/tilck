@@ -390,8 +390,7 @@ module Planner
       versions, ambiguous = deps_of_install(registry, world, pkg, inst,
                                             scope)
       if inst.broken
-        said = InstallRecord.against(inst.path)
-        next versions.select { |n, _| said.key?(n) }
+        next versions.select { |n, _| inst.against.key?(n) }
       end
       if !ambiguous.empty?
         return Refusal.new(message:
@@ -782,12 +781,11 @@ module Planner
   # the dependencies with two installs and no record.
   def deps_of_install(registry, world, pkg, inst, scope)
 
-    recorded = InstallRecord.against(inst.path)
     ambiguous = []
     sc = pkg.scope_at(inst, scope)
 
     versions = pkg.at(sc).dep_list_for(inst.ver).to_h { |d|
-      next [d.name, recorded[d.name]] if recorded.key?(d.name)
+      next [d.name, inst.against[d.name]] if inst.against.key?(d.name)
       next [d.name, d.ver] if d.ver
       dep = registry.get(d.name)
       # One that is not whole was as much there when this was built.

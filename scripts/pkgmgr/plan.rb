@@ -90,7 +90,7 @@ Plan = Data.define(:actions, :scope, :bound, :notes) do
           sc = arch ? b.scope.with(arch: arch) : b.scope
           made = pkg.at(sc).future_install(
             b.ver, default_install: b.origin == :default,
-            manual: b.mark == :manual
+            manual: b.mark == :manual, against: b.against
           )
           installs.reject! { |i|
             i.pkgname == made.pkgname && i.ver == made.ver &&

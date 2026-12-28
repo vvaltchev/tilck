@@ -815,12 +815,7 @@ module TestHelper
 
     def annotate_install(i)
       return i if @fake_target_arch.nil?
-      return InstallInfo.new(
-        i.pkgname, i.compiler, i.on_host, i.arch, i.ver, i.path,
-        i.pkg, i.broken, @fake_target_arch, @fake_libc,
-        default_install: i.default_install, manual: i.manual,
-        coords: i.coords, record: i.record
-      )
+      return i.with(target_arch: @fake_target_arch, libc: @fake_libc)
     end
 
     # Match the pattern of real packages: noarch → nil, target → the

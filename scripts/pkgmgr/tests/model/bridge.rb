@@ -134,6 +134,7 @@ module Bridge
       record: record,
       origin: inst.default_install ? :default : :pinned,
       mark: inst.manual ? :manual : :auto,
+      against: inst.against,
     )
   end
 

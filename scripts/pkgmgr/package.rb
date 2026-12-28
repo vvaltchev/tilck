@@ -145,11 +145,19 @@ module InstallRecord
     return kv
   end
 
+  # The facts of it that a reading of the tree carries (InstallInfo):
+  # how the version was chosen, why it is here, and what it was built
+  # against. In one reading of the file.
+  #
   # An install from before any record reads as a manual default
   # install: nothing pinned can predate the file, and an install
   # whose reason nobody wrote down is nobody's to remove.
-  def default_install?(dir) = Record.one(read(dir), "origin") != "pinned"
-  def manual?(dir) = Record.one(read(dir), "mark") != "auto"
+  def facts(dir)
+    kv = read(dir)
+    return { default_install: Record.one(kv, "origin") != "pinned",
+             manual: Record.one(kv, "mark") != "auto",
+             against: against_in(kv) }
+  end
 
   # The host's compiler as it was when the install was made -- the
   # last word of its host (Host#to_s), "gcc-16.2.1" -- or nil where
@@ -157,8 +165,9 @@ module InstallRecord
   def host_cc(dir) = Record.one(read(dir), "host")&.split&.last
 
   # {name => Version}; empty for an install from before the record.
-  def against(dir)
-    kv = read(dir)
+  def against(dir) = against_in(read(dir))
+
+  def against_in(kv)
     return {} if kv.nil?
     return kv["against"].to_h { |l| n, v = l.split; [n, Ver(v)] }
   end
@@ -226,7 +235,7 @@ class InstallInfo
 
   attr_reader :pkgname, :compiler, :on_host, :arch, :ver, :path
   attr_reader :pkg, :broken, :target_arch, :libc, :default_install
-  attr_reader :coords, :manual, :record
+  attr_reader :coords, :manual, :record, :against
 
   def initialize(
     pkgname,  # package name (string)
@@ -242,6 +251,8 @@ class InstallInfo
     default_install: false, # installed as the default version?
     coords: nil,            # Coords: where this installation lives
     manual: true,           # asked for by name, not pulled in as a dep?
+    against: {},            # the version of each package that it was
+                            # built against, as recorded: {name => ver}
     record: nil             # what it was built from (World#judged), or
                             # nil when nobody has asked yet
   )
@@ -258,6 +269,7 @@ class InstallInfo
     @default_install = default_install
     @manual = manual
     @record = record
+    @against = against
     @coords = coords           # the three coordinates of the install
     assert { arch.nil? or arch.is_a? Architecture }
 
@@ -273,11 +285,13 @@ class InstallInfo
   def compiler? = !@target_arch.nil?
 
   # The same installation, with something else said of it.
-  def with(manual: @manual, record: @record, broken: @broken)
+  def with(manual: @manual, record: @record, broken: @broken,
+           target_arch: @target_arch, libc: @libc)
     return InstallInfo.new(@pkgname, @compiler, @on_host, @arch, @ver,
-                           @path, @pkg, broken, @target_arch, @libc,
+                           @path, @pkg, broken, target_arch, libc,
                            default_install: @default_install,
-                           coords: @coords, manual: manual, record: record)
+                           coords: @coords, manual: manual,
+                           against: @against, record: record)
   end
 
   # Re-marked: what a Mark does to a world.
@@ -307,7 +321,8 @@ class InstallInfo
 
   def identity
     return [@pkgname, @ver, @coords, @path, @broken, @default_install,
-            @manual, @on_host, @arch, @compiler, @target_arch, @libc]
+            @manual, @on_host, @arch, @compiler, @target_arch, @libc,
+            @against]
   end
 
   public
@@ -1748,7 +1763,7 @@ class Package
   # a :stack install, the cross compiler's version for a target one
   # -- so that a world a plan was applied to equals the scan of the
   # tree the executor left, which is what the executor is judged by.
-  def future_install(ver, default_install:, manual:)
+  def future_install(ver, default_install:, manual:, against: {})
     # mutation: equivalent -- no package's coordinates vary by version
     c = coords(ver)
     cc = if !on_host then (arch_list.nil? ? nil : c.stack_ver)
@@ -1761,7 +1776,7 @@ class Package
     return annotate_install(InstallInfo.new(
       name, cc, on_host, a, ver, install_dir(ver), self, false,
       default_install: default_install, manual: manual, coords: c,
-      record: :ok
+      against: against, record: :ok
     ))
   end
 
@@ -2440,8 +2455,7 @@ class Package
           dir / d,                          # install path
           self,                             # package object
           !whole?(dir / d, ver),            # broken?
-          default_install: InstallRecord.default_install?(dir / d),
-          manual: InstallRecord.manual?(dir / d),
+          **InstallRecord.facts(dir / d),
           coords: c                         # which stack it lives in
         )
       end
@@ -2494,8 +2508,7 @@ class Package
               dir / d,                          # install path
               self,                             # package object
               !whole?(dir / d, ver),            # broken?
-              default_install: InstallRecord.default_install?(dir / d),
-              manual: InstallRecord.manual?(dir / d),
+              **InstallRecord.facts(dir / d),
               coords: coords                    # this arch+board+stack
             )
           end # for ver_dir
@@ -2522,8 +2535,7 @@ class Package
           dir / d,                          # install path
           self,                             # package object
           !whole?(dir / d, ver),            # broken?
-          default_install: InstallRecord.default_install?(dir / d),
-          manual: InstallRecord.manual?(dir / d),
+          **InstallRecord.facts(dir / d),
           coords: coords                    # noarch/any/any
         )
       end

@@ -73,9 +73,10 @@ class TestBuiltAgainst < Minitest::Test
 
   def test_the_record_wins_over_what_is_installed
     with_fake_tc do
-      inst = install_of(@user)
-      InstallRecord.remark_against(inst.path, { "host_gmp" => v("1.0.0") })
+      dir = install_of(@user).path
+      InstallRecord.remark_against(dir, { "host_gmp" => v("1.0.0") })
       fake_install(@gmp, v("2.0.0"))   # the only gmp present is not it
+      inst = bound(@user).find_install(@user.default_ver)
 
       versions, ambiguous = pkgmgr.deps_of_install(@user, inst)
       assert_equal({ "host_gmp" => v("1.0.0") }, versions)

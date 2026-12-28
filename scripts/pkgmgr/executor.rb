@@ -160,7 +160,7 @@ module Executor
                               default_install: inst.default_install,
                               manual: inst.manual, host: nil,
                               stack: stack && Coords.stack_name(stack),
-                              against: InstallRecord.against(inst.path))
+                              against: inst.against)
         end
         BuildInputs.rewrite_in_place(inst.path)
         sourced += 1 if add_missing_sources(pkg, inst.path, inst.ver, seen)
@@ -197,11 +197,9 @@ module Executor
         ours = pkg && (pkg.target? || pkg.host_tier == :stack)
         name = pkg ? pkg.name : dir.parent.basename.to_s
         InstallRecord.write(dir, name: name, ver: ver, coords: coords,
-                            default_install:
-                              InstallRecord.default_install?(dir),
-                            manual: InstallRecord.manual?(dir), host: nil,
+                            host: nil,
                             stack: ours && coords.stack_id ? coords.stack : nil,
-                            against: InstallRecord.against(dir))
+                            **InstallRecord.facts(dir))
         BuildInputs.rewrite_in_place(dir)
         sourced += 1 if pkg && add_missing_sources(pkg, dir, ver, seen)
       }
@@ -249,8 +247,7 @@ module Executor
       for inst in pkgmgr.world.of(pkg.name) do
         next if inst.broken
         bound = pkg.at(scope, world: pkgmgr.world)
-        pairs = bound.stacks_defined(inst.ver,
-                                     InstallRecord.against(inst.path),
+        pairs = bound.stacks_defined(inst.ver, inst.against,
                                      compiler_at: inst.coords)
         for c, m in pairs do
           next if !c.root.directory? || StackManifest.read(c)

@@ -902,6 +902,26 @@ class TestPlanner < Minitest::Test
     end
   end
 
+  # What an install was built against comes with the world, and no plan reads
+  # it from the tree: here there is none any more.
+  def test_a_plan_reads_nothing_from_the_tree
+    with_fake_tc do
+      d = two_versions("host_d", **HOST)
+      u = FakePackage.new("host_u", **HOST, dep_list: [Dep("host_d", true)])
+      pkgmgr.register(u)
+      fake_install(d, Ver("1.0.0"))
+      fake_install(d, Ver("2.0.0"))
+      dir = fake_install(u, record: :changed)
+      InstallRecord.remark_against(dir, { "host_d" => Ver("1.0.0") })
+      pkgmgr.installs_changed!
+      w = judged
+      assert_equal({ "host_d" => Ver("1.0.0") }, w.of("host_u").first.against)
+      Dir.children(TC).each { |f| FileUtils.rm_rf(TC / f) }
+      b = Planner.plan_rebuild(pkgmgr, w, [scope]).builds.first
+      assert_equal({ "host_d" => Ver("1.0.0") }, b.against)
+    end
+  end
+
   def test_rebuild_refuses_an_install_whose_deps_cannot_be_known
     with_fake_tc do
       d = two_versions("host_d", **HOST)

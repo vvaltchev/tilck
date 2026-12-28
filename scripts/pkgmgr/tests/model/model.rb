@@ -59,7 +59,9 @@ module Model
   # .install says: how the version was chosen (:default installed as the
   # default version, :pinned asked for by name), and why it is here
   # (:manual asked for by name, :auto pulled in as a dependency -- what
-  # --autoremove may take).
+  # --autoremove may take). And `against` is the version of each package
+  # that it was built against, {name => ver}: empty for one from before
+  # that was written down.
   #
   # SPEC: an install is whole when all of it is there and nothing can
   # refuse it any more. A run that is killed leaves one that is not: it is
@@ -67,8 +69,19 @@ module Model
   # is installed for nothing that asks. No build uses it, `-s` of it
   # builds it, and the check says that it has to be rebuilt. The
   # implementation took any with the expected files in it for whole.
-  Key = Data.define(:name, :ver, :coords, :record, :origin, :mark) do
-    def to_s = "#{name}@#{ver} #{coords} #{record}/#{origin}/#{mark}"
+  Key = Data.define(:name, :ver, :coords, :record, :origin, :mark,
+                    :against) do
+    def initialize(name:, ver:, coords:, record:, origin:, mark:,
+                   against: {})
+      super
+    end
+
+    def to_s
+      with = against.map { |n, v| " #{n}:#{v}" }.sort.join
+      return "#{name}@#{ver} #{coords} #{record}/#{origin}/#{mark}" \
+             "#{" against#{with}" if !with.empty?}"
+    end
+
     def same_install?(o) = name == o.name && ver == o.ver && coords == o.coords
     def whole? = record != :broken
   end
@@ -140,6 +153,14 @@ module Model
         out << [cc.name, nil] if out.none? { |d, _| d == cc.name }
       end
       return out
+    end
+
+    # ...and what a build of it writes down the version of: what its own
+    # list names. Which cross compiler built a target package is said by
+    # where it is.
+    def recorded_deps(name, scope)
+      s = self[name]
+      return s.meta ? members_of(scope) : s.deps.map(&:first)
     end
 
     # SPEC: a Tilck stack's members at a scope are what is declared
@@ -647,7 +668,8 @@ module Model
              elsif asked.include?(name) then inherited_mark(world, name)
              else :auto
              end
-      world = with_built(registry, world, name, ver, origin, scope, mark)
+      world = with_built(registry, world, name, ver, origin, scope, mark,
+                         bound)
     end
 
     return Outcome.new(0, world, "installed")
@@ -658,7 +680,7 @@ module Model
   # was pinned stays so, and one that the user had asked for is not made
   # somebody's dependency because it is built for one. A build that was
   # killed must not be how --autoremove comes to take a package.
-  def with_built(registry, world, name, ver, origin, scope, mark)
+  def with_built(registry, world, name, ver, origin, scope, mark, bound)
     at = install_coords(registry[name], scope)
     here = keys_of(world, name).select { |k|
       k.ver == ver && at.include?(k.coords)
@@ -668,7 +690,8 @@ module Model
       mark = :manual if here.any? { |k| k.mark == :manual }
     end
     return with_installed(registry, world, name, ver, origin, scope,
-                          mark: mark)
+                          mark: mark,
+                          against: recorded(registry, name, scope, bound))
   end
 
   # -f: the world but for the exact installations that the requested roots
@@ -692,23 +715,27 @@ module Model
   end
 
   def with_installed(registry, world, name, ver, origin, scope,
-                     mark: :manual)
+                     mark: :manual, against: {})
     s = registry[name]
     out = world.dup
     for c in install_coords(s, scope) do
       out = out.reject { |k| k.name == name && k.ver == ver && k.coords == c }
       out << Key.new(name: name, ver: ver, coords: c, record: :ok,
-                     origin: origin, mark: mark)
+                     origin: origin, mark: mark, against: against)
     end
     return out.to_set
+  end
+
+  # What a build of `name` writes down of the versions `bound` for it.
+  def recorded(registry, name, scope, bound)
+    return registry.recorded_deps(name, scope).to_h { |d| [d, bound[d]] }
   end
 
   # The same key, marked. Every install of the name at the version and
   # coordinates, since a key stands for one of them.
   def remarked(world, keys, mark)
     fresh = keys.map { |k|
-      Key.new(name: k.name, ver: k.ver, coords: k.coords, record: k.record,
-              origin: k.origin, mark: mark)
+      k.with(mark: mark)
     }
     return (world - keys + fresh).to_set
   end
@@ -854,22 +881,27 @@ module Model
     return Outcome.new(0, remarked(world, picked, mark), "marked")
   end
 
+  # The version of one dependency that an install was built against, as a
+  # list of those that it can have been: the one that it says; else the
+  # pin, the one version present, or the default. Every version present
+  # when there are two, since the one meant is not knowable.
+  def versions_meant(registry, world, key, dep, pin, scope)
+    said = key.against[dep] || pin
+    return [said] if said
+    present = keys_of(world, dep).map(&:ver).uniq
+    return present if present.length > 1
+    return [present.first || default_of(registry, dep, scope)]
+  end
+
   # What one install needs: each dependency at the version it was built
-  # against -- the pin, else the one version present, else the default;
-  # every version present when there are two, since the one meant is
-  # not knowable -- at the coordinates it is found at from the
-  # install's own context. deps_of includes the cross compiler a target
-  # is built by.
+  # against, at the coordinates it is found at from the install's own
+  # context. deps_of includes the cross compiler a target is built by.
   def needed_by(registry, world, key, scope)
     sc = scope_at(registry, key, scope)
     return [] if registry[key.name].nil?
     registry.deps_of(key.name, sc).flat_map { |d, pin|
       next [] if registry[d].nil?
-      present = keys_of(world, d).map(&:ver).uniq
-      vers = if pin then [pin]
-             elsif present.length > 1 then present
-             else [present.first || default_of(registry, d, sc)]
-             end
+      vers = versions_meant(registry, world, key, d, pin, sc)
       at = install_coords(registry[d], sc)
       world.select { |x| x.name == d && vers.include?(x.ver) &&
                          at.include?(x.coords) }
@@ -1053,21 +1085,21 @@ module Model
     return Scope.new(**scope.to_h.merge(arch: a, board: key.coords.env))
   end
 
-  # What a stale install was built against, as far as anyone can know
-  # without its record: the dependency's pin, else the one version of
-  # it present, else its default. Two present and no pin is unknowable,
-  # and nil says so.
+  # What a stale install was built against, as [name, ver] pairs. Where
+  # it does not say so, and two versions of a dependency are there that
+  # nothing pins, that is unknowable, and nil says so.
   #
-  # SPEC: of one that is not whole nothing is guessed, and nothing of it
+  # SPEC: of one that is not whole nothing is guessed that it does not say,
+  # and nothing of it
   # refuses a run: it is not there to be used as it was, and is built as a
   # new one would be in its place.
   def built_against(registry, world, key, scope)
-    return [] if !key.whole?
-    registry.deps_of(key.name, scope).map { |d, pin|
-      next [d, pin] if pin
-      here = keys_of(world, d).map(&:ver).uniq
-      return nil if here.length > 1
-      [d, here.first || default_of(registry, d, scope)]
+    deps = registry.deps_of(key.name, scope)
+    deps = deps.select { |d, _| key.against.key?(d) } if !key.whole?
+    return deps.map { |d, pin|
+      meant = versions_meant(registry, world, key, d, pin, scope)
+      return nil if meant.length > 1
+      [d, meant.first]
     }
   end
 
@@ -1111,17 +1143,19 @@ module Model
 
     found.zip(against).each do |(k, sc), deps|
       begin
-        entries, sc = plan(registry, world - [k],
-                           [[k.name, k.ver], *deps], sc, asked: false)
+        entries, sc, bound = plan(registry, world - [k],
+                                  [[k.name, k.ver], *deps], sc,
+                                  asked: false)
       rescue Conflict => e
         return Outcome.new(1, world, "Version conflict: #{e.message}")
       end
       for name, ver, origin in entries do
         next if name == k.name
-        world = with_built(registry, world, name, ver, origin, sc, :auto)
+        world = with_built(registry, world, name, ver, origin, sc, :auto,
+                           bound)
       end
-      fresh = Key.new(name: k.name, ver: k.ver, coords: k.coords,
-                      record: :ok, origin: k.origin, mark: k.mark)
+      fresh = k.with(record: :ok,
+                     against: recorded(registry, k.name, sc, bound))
       world = (world - [k] + [fresh]).to_set
     end
 
@@ -1196,11 +1230,7 @@ module Model
       sc = scope_at(registry, k, scope)
       registry.deps_of(k.name, sc).filter_map { |d, pin|
         next nil if registry[d].nil?
-        present = keys_of(world, d).map(&:ver).uniq
-        vers = if pin then [pin]
-               elsif present.length > 1 then present
-               else [present.first || default_of(registry, d, sc)]
-               end
+        vers = versions_meant(registry, world, k, d, pin, sc)
         at = install_coords(registry[d], sc)
         found = world.any? { |x| x.name == d && vers.include?(x.ver) &&
                                  at.include?(x.coords) }
@@ -1455,9 +1485,11 @@ module Model
 
   # --- worlds ---------------------------------------------------------------
 
-  def key(name, ver, coords, record: :ok, origin: :default, mark: :manual)
+  def key(name, ver, coords, record: :ok, origin: :default, mark: :manual,
+          against: {})
     Key.new(name: name, ver: Ver(ver), coords: coords, record: record,
-            origin: origin, mark: mark)
+            origin: origin, mark: mark,
+            against: against.transform_values { |v| Ver(v) })
   end
 
   def world(*keys) = keys.to_set

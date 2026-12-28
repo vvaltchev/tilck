@@ -200,19 +200,19 @@ class TestInstallRecord < Minitest::Test
       dir = Pathname(d)
       File.write(dir / InstallRecord::LEGACY_ORIGIN, "pinned auto\n")
       File.write(dir / InstallRecord::LEGACY_DEPS, "host_gmp 6.1.0\nx 2.0.0\n")
-      refute InstallRecord.default_install?(dir)
-      refute InstallRecord.manual?(dir)
+      refute InstallRecord.facts(dir)[:default_install]
+      refute InstallRecord.facts(dir)[:manual]
       assert_equal({ "host_gmp" => Ver("6.1.0"), "x" => Ver("2.0.0") },
                    InstallRecord.against(dir))
       refute InstallRecord.current?(dir)
 
       File.write(dir / InstallRecord::LEGACY_ORIGIN, "pinned\n")
-      assert InstallRecord.manual?(dir), "one word: manual"
+      assert InstallRecord.facts(dir)[:manual], "one word: manual"
 
       FileUtils.rm_f(dir / InstallRecord::LEGACY_ORIGIN)
       FileUtils.rm_f(dir / InstallRecord::LEGACY_DEPS)
-      assert InstallRecord.default_install?(dir)
-      assert InstallRecord.manual?(dir)
+      assert InstallRecord.facts(dir)[:default_install]
+      assert InstallRecord.facts(dir)[:manual]
       assert_equal({}, InstallRecord.against(dir))
     end
   end
@@ -228,15 +228,15 @@ class TestInstallRecord < Minitest::Test
                           default_install: true, manual: true, host: nil,
                           stack: nil, against: { "a" => Ver("1") })
       refute (dir / InstallRecord::LEGACY_ORIGIN).exist?, "write retires it"
-      assert InstallRecord.default_install?(dir)
+      assert InstallRecord.facts(dir)[:default_install]
 
       File.write(dir / InstallRecord::LEGACY_ORIGIN, "pinned auto\n")
-      assert InstallRecord.default_install?(dir), ".install wins"
+      assert InstallRecord.facts(dir)[:default_install], ".install wins"
 
       InstallRecord.remark(dir, false, false)
       refute (dir / InstallRecord::LEGACY_ORIGIN).exist?
-      refute InstallRecord.default_install?(dir)
-      refute InstallRecord.manual?(dir)
+      refute InstallRecord.facts(dir)[:default_install]
+      refute InstallRecord.facts(dir)[:manual]
       kv = Record.read(dir / InstallRecord::FILE)
       assert_equal ["t"], kv["name"], "a re-mark keeps the rest"
       assert_equal ["a 1"], kv["against"]

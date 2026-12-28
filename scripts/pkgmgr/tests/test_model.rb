@@ -652,13 +652,14 @@ class TestModel < Minitest::Test
             Model::Shape.make("b", :target, arch_list: %w[i386]))
 
     o = go(r, Model.world, "-s a", inv)
-    assert_equal Model.world(k("a", "1.0.0", tgt(I386)),
+    b = { "b" => "1.0.0" }
+    assert_equal Model.world(k("a", "1.0.0", tgt(I386), against: b),
                              k("b", "1.0.0", tgt(I386), mark: :auto)),
                  o.world
 
     again = go(r, o.world, "-s b", inv)
     assert_equal "already installed", again.out
-    assert_equal Model.world(k("a", "1.0.0", tgt(I386)),
+    assert_equal Model.world(k("a", "1.0.0", tgt(I386), against: b),
                              k("b", "1.0.0", tgt(I386))), again.world
 
     dry = go(r, o.world, "-s b -d", inv)
@@ -675,7 +676,8 @@ class TestModel < Minitest::Test
     w = Model.world(k("host_x", "2.0.0", distro, origin: :pinned,
                                                  mark: :auto))
     o = go(r, w, "-s host_a host_x", inv)
-    assert_equal Model.world(k("host_a", "1.0.0", distro),
+    assert_equal Model.world(k("host_a", "1.0.0", distro,
+                               against: { "host_x" => "2.0.0" }),
                              k("host_x", "2.0.0", distro,
                                origin: :pinned)), o.world
   end
@@ -687,7 +689,7 @@ class TestModel < Minitest::Test
                               deps: [["host_x", "2.0.0"]]),
             Model::Shape.make("host_x", :distro,
                               versions: %w[1.0.0 2.0.0]))
-    a = k("host_a", "1.0.0", distro)
+    a = k("host_a", "1.0.0", distro, against: { "host_x" => "2.0.0" })
     old = k("host_x", "1.0.0", distro, record: :changed)
     w = Model.world(a, old, k("host_x", "2.0.0", distro, origin: :pinned,
                               record: :changed, mark: :auto))
@@ -722,7 +724,8 @@ class TestModel < Minitest::Test
                     k("multi", "1.0.0", tgt(I386), mark: :auto))
 
     o = go(r, w, "", inv)
-    assert_equal Model.world(k("tilck-i386-pc", "1", tgt(I386)),
+    assert_equal Model.world(k("tilck-i386-pc", "1", tgt(I386),
+                               against: { "dflt" => "1.0.0" }),
                              k("dflt", "1.0.0", tgt(I386), mark: :auto),
                              k("multi", "1.0.0", tgt(I386), mark: :auto),
                              k("multi", "2.0.0", tgt(I386), mark: :auto)),
@@ -891,7 +894,8 @@ class TestModel < Minitest::Test
             Model::Shape.make("host_b", :distro, deps: [["host_c", nil]]),
             Model::Shape.make("host_c", :distro))
     b = k("host_b", "1.0.0", distro)
-    whole = Model.world(k("host_a", "1.0.0", distro), b,
+    a = k("host_a", "1.0.0", distro, against: { "host_b" => "1.0.0" })
+    whole = Model.world(a, b,
                         k("host_c", "1.0.0", distro, mark: :auto))
 
     assert_equal whole, go(r, Model.world(b), "-s host_a", inv).world
@@ -918,8 +922,10 @@ class TestModel < Minitest::Test
                               deps: [["host_gcc", nil]]),
             Model::Shape.make("host_gcc", :stack_cc,
                               versions: %w[14.4.0 16.2.0]))
-    both = Model.world(k("host_q", "1.0.0", stack(A), origin: :pinned),
-                       k("host_q", "2.0.0", stack(A), origin: :pinned))
+    both = %w[1.0.0 2.0.0].map { |v|
+      k("host_q", v, stack(A), origin: :pinned,
+                              against: { "host_gcc" => "14.4.0" })
+    }.to_set
 
     o = go(r, Model.world, "-s host_q:1.0.0 host_q:2.0.0", inv)
     assert_equal 0, o.rc, o.out
@@ -947,7 +953,8 @@ class TestModel < Minitest::Test
                               versions: %w[1.0.0 2.0.0]))
 
     o = go(r, Model.world, "-s host_a", inv)
-    assert_equal Model.world(k("host_a", "1.0.0", distro),
+    assert_equal Model.world(k("host_a", "1.0.0", distro,
+                               against: { "host_shared" => "2.0.0" }),
                              k("host_shared", "2.0.0", distro,
                                origin: :pinned, mark: :auto)),
                  o.world
@@ -1119,7 +1126,7 @@ class TestModelRebuild < Minitest::Test
                               deps: [["t", nil]]))
     part = Model.key("t", "1.0.0", tgt, record: :broken, origin: :pinned)
     whole = Model.key("t", "1.0.0", tgt, origin: :pinned)
-    top = Model.key("top", "1.0.0", tgt)
+    top = Model.key("top", "1.0.0", tgt, against: { "t" => "1.0.0" })
     go = ->(world, *argv) { Model.step(r, world, Model.parse(argv), ctx) }
 
     assert_equal "NEEDS_REBUILD t", go.(Set[part], "--check-for-updates").out
@@ -1180,7 +1187,8 @@ class TestModelRebuild < Minitest::Test
     for record in %i[changed broken] do
       for origin in %i[default pinned] do
         one, two = %w[1.0.0 2.0.0].map { |v|
-          Model.key("t", v, tgt, record: record, origin: origin)
+          Model.key("t", v, tgt, record: record, origin: origin,
+                                 against: { "dep" => "1.0.0" })
         }
         ok = ->(k) { k.with(record: :ok) }
         w = Set[one, two, dep]
