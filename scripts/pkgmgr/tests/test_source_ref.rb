@@ -357,6 +357,30 @@ class TestSubsources < Minitest::Test
     end
   end
 
+  # The versions that this tree knows of a package: its default, what it
+  # offers, and what another one pins it at, in any version of that one.
+  def test_the_registry_knows_which_versions_the_tree_builds
+    x = FakePackage.new("host_x", on_host: true, host_tier: :distro)
+    y = FakePackage.new("host_y", on_host: true, host_tier: :distro,
+                        versions: %w[1.0.0 2.0.0])
+    y.define_singleton_method(:dep_list_for) { |v = nil|
+      case v&.to_s
+      when nil     then [Dep("host_x", true)]
+      when "2.0.0" then [Dep("host_x", true, ver: Ver("3.0.0")),
+                         Dep("host_gone", true, ver: Ver("1.0.0"))]
+      else              [Dep("host_x", true, ver: Ver("0.5.0"))]
+      end
+    }
+    [x, y].each { |p| pkgmgr.register(p) }
+    with_fake_tc do
+      vers = pkgmgr.known_versions.transform_values { |v| v.map(&:to_s).sort }
+      assert_equal({ "host_x" => %w[0.5.0 1.0.0 3.0.0],
+                     "host_y" => %w[1.0.0 2.0.0] }, vers)
+      assert_equal vers["host_x"].map { |v| "host_x-#{v}.tgz" }.sort,
+                   pkgmgr.source_files.keys.grep(/host_x/).sort
+    end
+  end
+
   def test_an_archive_replaces_the_empty_placeholder_a_tree_keeps_for_it
     with_fake_tc do |tc|
       Dir.mktmpdir do |staging|

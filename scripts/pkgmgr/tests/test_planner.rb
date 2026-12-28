@@ -658,11 +658,12 @@ class TestPlanner < Minitest::Test
     end
   end
 
-  # An install that is behind is not judged: its version's pin has to go when
-  # the default moves, so it reads as changed for good and cannot be built.
-  # So it is wherever the install is, and a stale new one is built again,
-  # which it was not as long as the old one was there.
-  def test_an_install_that_is_behind_is_not_stale
+  # At a version that this tree does not know, an install is not judged: the
+  # version's pin goes when the default moves, so it would read as changed
+  # for good, and could not be built. So it is wherever the install is,
+  # whoever asked for it, and whether it is whole. The new one is built
+  # again, which it was not as long as the old one was there.
+  def test_an_install_at_a_version_that_is_not_known_is_not_stale
     with_fake_tc do
       s = moved_on("host_s", on_host: true, host_tier: :stack,
                    arch_list: ALL_HOST_ARCHS.values)
@@ -676,6 +677,28 @@ class TestPlanner < Minitest::Test
       assert_equal [new], stale.call.map(&:path)
       p = Planner.plan_rebuild(pkgmgr, judged, [scope])
       assert_equal [new], p.replaces.map { |r| r.install.path }
+
+      Whole.unsay(fake_install(s, v1, at: other))
+      fake_install(s, Ver("0.9.0"), record: :changed, origin: :pinned)
+      assert_equal [new], stale.call.map(&:path)
+
+      # One that the package still offers is known, and judged.
+      s.define_singleton_method(:installable_versions) { [Ver("2.0.0"), v1] }
+      assert_equal 3, stale.call.length
+    end
+  end
+
+  # ...and nobody has to put back what only that one was built against.
+  def test_what_an_install_that_is_not_judged_needs_is_not_missing
+    with_fake_tc do
+      dep = FakePackage.new("dep")
+      t = moved_on("t", dep_list: [Dep("dep", false)])
+      pkgmgr.register(dep)
+      fake_install(t, Ver("1.0.0"), origin: :pinned)
+      assert_equal [0, []], Planner.check_updates(pkgmgr, judged, [scope])
+      fake_install(t)
+      assert_equal [2, ["NEEDS_INSTALL dep"]],
+                   Planner.check_updates(pkgmgr, judged, [scope])
     end
   end
 

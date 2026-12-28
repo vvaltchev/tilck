@@ -112,7 +112,7 @@ module Bridge
   # downstream -- rebuild, report stale, refuse to build against it --
   # is the same one.
   RECORDS = { ok: :ok, changed: :changed, old_format: :changed,
-              broken: :broken }.freeze
+              broken: :broken, unknown: :unknown }.freeze
 
   def key_of(pkg, inst)
 
@@ -144,7 +144,7 @@ module Bridge
   def keys_of_world(world)
     return world.installs.map { |i|
       raise ArgumentError, "#{i.pkgname}: an unjudged world" if i.record.nil?
-      key_with(i, RECORDS.fetch(i.record))
+      key_with(i, i.broken ? :broken : RECORDS.fetch(i.record))
     }.to_set
   end
 
@@ -210,10 +210,8 @@ module Bridge
 
   def snapshot
     held = world(fresh: false)
-    pkgmgr.installs_changed!
-    pkgmgr.refresh
+    fresh = world
     judged = pkgmgr.world.judged(pkgmgr, env)
-    fresh = keys_of_world(judged)
     stale = if held == fresh then []
             else ["the install lists disagree with the disk:\n" \
                   "  held, not on disk: #{(held - fresh).map(&:to_s).sort}\n" \

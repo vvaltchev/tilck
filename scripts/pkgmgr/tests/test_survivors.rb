@@ -388,7 +388,7 @@ class TestSurvivors < Minitest::Test
   # One stale install of a package makes the package stale.
   def test_one_stale_install_is_enough
     with_fake_tc do
-      p = FakePackage.new("t")
+      p = FakePackage.new("t", versions: [V1, V2])
       pkgmgr.register(p)
       fake_install(p, V1, record: :ok)
       fake_install(p, V2, origin: :pinned, record: :changed)

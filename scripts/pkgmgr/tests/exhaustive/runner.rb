@@ -232,7 +232,8 @@ module Exhaustive
 
   # A world built in memory is the world built on disk: for two
   # two-install worlds per shape, one of them with an install that is not
-  # whole, fake_install each candidate, scan the tree, and hold the scan
+  # whole, and one more where a version can be gone, fake_install each
+  # candidate, scan the tree, and hold the scan
   # to the value -- every field of every install, path included, and the
   # record once judged.
   def world_self_test
@@ -240,10 +241,11 @@ module Exhaustive
     problems = []
     h = harness
 
-    picked = SHAPES.keys.product([true, false]).filter_map { |shape, whole|
+    kinds = [[], [:broken], [:unknown]]
+    picked = SHAPES.keys.product(kinds).filter_map { |shape, kind|
       c = each_case([shape]).find { |x|
         x.world.length == 2 &&
-          x.world.none? { |i| i.record == :broken } == whole
+          x.world.map(&:record).uniq & %i[broken unknown] == kind
       }
       [shape, c] if c
     }
@@ -259,7 +261,9 @@ module Exhaustive
           built = world_of(c.world, by_name, scope)
           c.world.each { |cand|
             h.fake_install(by_name.fetch(cand.name), cand.ver,
-                           at: cand.coords, record: cand.record,
+                           at: cand.coords,
+                           record: cand.record == :unknown ? :changed
+                                                           : cand.record,
                            origin: cand.origin, mark: cand.mark)
           }
           read = World.scan(pkgmgr.all_packages)

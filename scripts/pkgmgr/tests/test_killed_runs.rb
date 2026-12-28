@@ -357,6 +357,41 @@ class TestKilledRuns < Minitest::Test
     end
   end
 
+  # A rebuild was killed, and the package has moved on to another version
+  # since. The check does not speak of what is left, which nothing here can
+  # build. The old install is there still: asking for it by its version
+  # brings it back, though the build that follows cannot have its source; and
+  # removing it takes all of it.
+  def test_what_a_killed_rebuild_left_of_a_version_that_is_gone
+    with_the_stack do |pkg|
+      run_one(pkg, "old", :accepted)
+      was = under(the_tree, place(pkg))
+      left = trees_during { run_one(pkg, "new", :accepted) }.select { |t|
+        place_of(pkg, t, was).kept == :old && !place_of(pkg, t, was).whole?
+      }
+      pkg.define_singleton_method(:default_ver) { Ver("2.0.0") }
+      assert_operator left.length, :>, 10
+      for tree in left do
+        put_the_tree(tree)
+        assert_empty check
+        pkg.now.merge!(text: "new", stop: :failed)
+        plan = Planner.plan_install(pkgmgr, world, [["host_x", V1]], scope)
+        quietly { refute Executor.run(pkgmgr, plan) }
+        assert bound(pkg).installed?(V1)
+        assert_equal was, under(the_tree, place(pkg))
+        assert_nothing_is_kept(the_tree, "asked for by its version")
+
+        # Between the two renames there is nothing at its place to remove.
+        next if place_of(pkg, tree, was).here.nil?
+        put_the_tree(tree)
+        plan = Planner.plan_uninstall(pkgmgr, world, "host_x", scope, ver: V1)
+        quietly { assert Executor.run(pkgmgr, plan) }
+        assert_nil under(the_tree, place(pkg))
+        assert_nil under(the_tree, "staging/replaced/#{place(pkg)}")
+      end
+    end
+  end
+
   # --- one build of two installs ---------------------------------------------
 
   # gnuefi's shape: one build makes an install for each of two archs, right

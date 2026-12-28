@@ -405,10 +405,7 @@ class PackageManager
     # stale column and the note below needs it for the count, and
     # reading every .build_inputs twice to answer the same question
     # is the kind of thing -l gets slow by.
-    judged = world.judged(self, scope)
-    states = installs.to_h { |i|
-      [i, i.pkg ? judged.installs.find { |j| j == i }&.record : nil]
-    }
+    states = verdicts(scope: scope)
 
     dump = ->(sections) {
       for msg, l in sections do
@@ -569,7 +566,14 @@ class PackageManager
            "#{Term.makeRed('broken')} incomplete   " \
            "#{Term.makeBlue('found')} no package claims it\n" \
            "        #{Term.makeMagenta('unusable')} a dependency it needs " \
-           "is gone"
+           "is gone   " \
+           "#{Term.makeBlue('unknown')} a version not built from here"
+  end
+
+  # What the record of each install that a package claims says, as
+  # {install => verdict}: World#judged.
+  def verdicts(scope: env_scope)
+    return world.judged(self, scope).claimed.to_h { |i| [i, i.record] }
   end
 
   # How many packages have been built into one stack. Package
@@ -622,6 +626,15 @@ class PackageManager
     installed = list.filter { |e| !e.path.nil? && !e.broken }
     broken = list.filter { |e| !e.path.nil? && e.broken }
 
+    # At a version that this tree does not build, and so not judged: the
+    # word of the line where there is nothing else, and otherwise the
+    # colour of the version, as the word is about the others then.
+    states ||= verdicts
+    unknown, judged = installed.partition { |e| states[e] == :unknown }
+    say_ver = ->(v) {
+      unknown.any? { |e| e.ver == v } ? Term.makeBlue(v.to_s) : v.to_s
+    }
+
     archs = installed.map{ |e| atos.call(e.arch) }.uniq
     # Sorted: the versions of a package are a sequence, and reading
     # them in the order the filesystem happened to list them --
@@ -648,7 +661,7 @@ class PackageManager
           add_braces.call(
             installed.filter {
               |e| atos.call(e.arch) == a
-            }.map(&:ver).uniq.sort.map(&:to_s).join(", ")
+            }.map(&:ver).uniq.sort.map(&say_ver).join(", ")
           )
         ].join(": ")
       }.join(", ")
@@ -657,10 +670,10 @@ class PackageManager
 
       s = vers.map {
         |v|
-        next v.to_s if !named_arch
+        next say_ver.(v) if !named_arch
 
         [
-          v,
+          say_ver.(v),
           add_braces.call(
             installed.filter {
               |e| e.ver == v
@@ -685,12 +698,9 @@ class PackageManager
         # comes back :not_installed, and gets drawn as healthy -- the
         # listing would then disagree with --check-for-updates about
         # the very same install.
-        stale = installed.any? { |e|
-          next false if e.pkg.nil?
-          st = states ? states[e] : e.pkg.at(env_scope, world: world)
-                                        .build_inputs_state_of(e)
-          [:changed, :old_format].include?(st)
-        } || !broken.empty?
+        stale = judged.any? { |e|
+          [:changed, :old_format].include?(states[e])
+        } || broken.any? { |e| states[e] != :unknown }
         n = installed.length
         auto = installed.none?(&:manual)
 
@@ -701,6 +711,8 @@ class PackageManager
           Package.unusable_str(n, digits: digits)
         elsif stale
           Package.stale_str(n, digits: digits)
+        elsif judged.empty?
+          Package.unknown_str(n, digits: digits)
         else
           Package.installed_str(n, digits: digits, auto: auto)
         end
@@ -862,22 +874,27 @@ class PackageManager
     end
   end
 
-  # Every version a package can be asked for, from the registry
-  # alone: its default, the ones it offers (installable_versions),
-  # and the ones another package pins it at for any of that
-  # package's own versions. What the tree can build without being
-  # told a version it has never heard of.
-  def known_versions(pkg, scope: env_scope)
-    vers = [pkg.at(scope).default_ver] + pkg.installable_versions
-    for other in @packages.values do
-      bound = other.at(scope)
-      for v in [nil] + other.installable_versions do
+  # Every version each package can be asked for, from the registry
+  # alone, as {name => [version]}: its default, the ones it offers
+  # (installable_versions), and the ones another package pins it at for
+  # any of that package's own versions. What the tree can build without
+  # being told a version it has never heard of.
+  #
+  # An install of any other version is not judged (World#judged): what
+  # it was built from is not in this source tree, if it ever was.
+  def known_versions(scope: env_scope)
+    known = @packages.values.to_h { |p|
+      [p.name, [p.at(scope).default_ver] + p.installable_versions]
+    }
+    for pkg in @packages.values do
+      bound = pkg.at(scope)
+      for v in [nil] + pkg.installable_versions do
         for d in bound.dep_list_for(v) do
-          vers << d.ver if d.name == pkg.name && d.ver
+          known[d.name]&.push(d.ver) if d.ver
         end
       end
     end
-    return vers.compact.uniq
+    return known.transform_values { |vers| vers.compact.uniq }
   end
 
   # Every file the registry can put in the cache on this host, by
@@ -891,9 +908,10 @@ class PackageManager
   # a host it does not exist for.
   def source_files(scope: env_scope)
     files = Hash.new { |h, k| h[k] = [] }
+    known = known_versions(scope: scope)
     for pkg in @packages.values do
       next if pkg.source.nil? || !pkg.at(scope).host_supported?
-      for v in known_versions(pkg, scope: scope) do
+      for v in known[pkg.name] do
         for src, sv in pkg.at(scope).sources_at(v) do
           for f in src.cache_files(sv) do
             files[f] << [pkg.name, sv, src]

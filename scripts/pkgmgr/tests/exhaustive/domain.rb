@@ -152,6 +152,12 @@ module Exhaustive
                                     target_arch: I386,
                                     versions: ["1.0.0", "2.0.0"],
                                     gone: ["0.9.0"])] },
+    # A package that has moved on from a version, as most do at some time,
+    # and what it needs: the old install beside the new one, alone, and
+    # with nothing behind it.
+    "gone"         => -> { [Pkg.new("a", arch_list: [I386], gone: ["0.9.0"],
+                                    dep_list: [Dep("b", false)]),
+                            Pkg.new("b", arch_list: [I386])] },
     "chain"        => -> { [Pkg.new("a", dep_list: [Dep("b", false)]),
                             Pkg.new("b", dep_list: [Dep("c", false)]),
                             Pkg.new("c")] },
@@ -212,12 +218,12 @@ module Exhaustive
   # single-package shapes already ask, and made one shape (diamond)
   # cost more than the other fourteen together.
   NARROW = %w[stack_pin stack_cc_dep cross_cc cross_cc_two chain diamond
-              conflict default meta world].freeze
+              conflict default meta world gone].freeze
 
   # ...but for the records of a chain: a rebuild is of an install whose
   # record says that it is stale, and what it needs may be missing behind
-  # one that is there.
-  STALE_TOO = %w[chain].freeze
+  # one that is there. Or it may be there beside one that nobody judges.
+  STALE_TOO = %w[chain gone].freeze
 
   def candidates(pkgs, narrow: false, stale: !narrow)
     out = []
@@ -232,6 +238,7 @@ module Exhaustive
         origins = by_name ? [:default, :pinned] : [:default]
         coords = narrow ? coords_for(p).first(1) : coords_for(p)
         records = stale ? [:ok, :changed] : [:ok]
+        records = [:unknown] if gone.include?(v)
         marks = [:manual, :auto]
         for c in coords do
           for r in records do
@@ -311,14 +318,17 @@ module Exhaustive
 
   # One candidate as the installation it stands for, in memory: read
   # the way the scan reads one fake_install made (the self-test holds
-  # the two to equality), its record as the candidate says.
+  # the two to equality), its record as the candidate says. Of a version
+  # that is gone nothing is known, whole or not (World#judged).
   def install_of(cand, pkg, scope)
     sc = scope_of_coords(pkg, cand.coords, scope)
+    gone = pkg.is_a?(Pkg) && pkg.gone.include?(cand.ver)
     return with_the_cross_compiler_of(cand.coords) {
       pkg.at(sc).future_install(
         cand.ver, default_install: cand.origin == :default,
         manual: cand.mark == :manual
-      ).with_broken(cand.record == :broken).with_record(cand.record)
+      ).with_broken(cand.record == :broken)
+       .with_record(gone ? :unknown : cand.record)
     }
   end
 

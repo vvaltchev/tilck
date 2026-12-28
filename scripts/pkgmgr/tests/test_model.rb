@@ -1164,6 +1164,63 @@ class TestModelRebuild < Minitest::Test
                  go.(Set[old, part.("2.0.0")], "--upgrade").world
   end
 
+  # Whether an install wants a rebuild is a question about a version that the
+  # tree still builds, or already does. Of the others, older or newer,
+  # whole or not, nothing is said, and nothing is done to them. Seen from
+  # the checkout that had the older one as its default, it is the other way
+  # round.
+  def test_an_install_at_a_version_that_the_tree_does_not_know
+    go = ->(r, world, *argv) { Model.step(r, world, Model.parse(argv), ctx) }
+    tree = ->(default) {
+      reg(Model::Shape.make("t", :target, arch_list: %w[i386],
+                            default_ver: default, deps: [["dep", nil]]),
+          Model::Shape.make("dep", :target, arch_list: %w[i386]))
+    }
+    dep = Model.key("dep", "1.0.0", tgt)
+    for record in %i[changed broken] do
+      for origin in %i[default pinned] do
+        one, two = %w[1.0.0 2.0.0].map { |v|
+          Model.key("t", v, tgt, record: record, origin: origin)
+        }
+        ok = ->(k) { k.with(record: :ok) }
+        w = Set[one, two, dep]
+        for r, all in { tree.("1.0.0") => Set[ok.(one), two, dep],
+                        tree.("2.0.0") => Set[one, ok.(two), dep] } do
+          assert_equal "NEEDS_REBUILD t", go.(r, w, "--check-for-updates").out
+          assert_equal all, go.(r, w, "--rebuild").world
+          assert_equal "", go.(r, all, "--check-for-updates").out
+        end
+      end
+    end
+
+    # What only such an install was built against does not have to be there;
+    # what the other one needs does.
+    old, new = %w[1.0.0 2.0.0].map { |v| Model.key("t", v, tgt) }
+    r = tree.("2.0.0")
+    assert_equal "", go.(r, Set[old.with(origin: :pinned)],
+                         "--check-for-updates").out
+    assert_equal "NEEDS_INSTALL dep", go.(r, Set[old, new],
+                                          "--check-for-updates").out
+  end
+
+  # A version that the package offers, or at which another one pins it, is
+  # known beside the default, and each is judged by itself.
+  def test_every_version_that_the_tree_knows_is_judged
+    r = reg(Model::Shape.make("host_q", :distro, versions: %w[3.0.0 1.0.0],
+                              deps: [["host_x", "0.5.0"]]),
+            Model::Shape.make("host_x", :distro))
+    distro = Coords.new(HOST_OS_ARCH, HOST_DISTRO, nil)
+    w = { "host_q" => %w[3.0.0 1.0.0 2.0.0], "host_x" => %w[1.0.0 0.5.0 2.0.0] }
+        .flat_map { |n, vs|
+      vs.map { |v|
+        Model.key(n, v, distro, record: :changed, origin: :pinned)
+      }
+    }.to_set
+    after = Model.step(r, w, Model.parse(%w[--rebuild]), ctx).world
+    left = after.select { |k| k.record == :changed }.map { |k| [k.name, k.ver] }
+    assert_equal [["host_q", Ver("2.0.0")], ["host_x", Ver("2.0.0")]], left.sort
+  end
+
   # Of what an install that is not whole was built against, two versions
   # there and no word of which: a whole one is not touched before somebody
   # says, and this one is built against the default.

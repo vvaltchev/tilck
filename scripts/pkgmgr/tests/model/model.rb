@@ -53,8 +53,9 @@ module Model
   # --- types --------------------------------------------------------------
 
   # One installation, entire. `record` is what it was built from (:ok the
-  # sources we have, :changed something else -- judge says which), or
-  # :broken for one that is not whole; `origin` and `mark` are what
+  # sources we have, :changed something else -- judge says which, :unknown
+  # that nobody here can say), or :broken for one that is not whole;
+  # `origin` and `mark` are what
   # .install says: how the version was chosen (:default installed as the
   # default version, :pinned asked for by name), and why it is here
   # (:manual asked for by name, :auto pulled in as a dependency -- what
@@ -924,8 +925,8 @@ module Model
   # as long as nobody removes it. The implementation asked for an upgrade as
   # long as it was there, and had nothing to do when it got one.
   #
-  # One that is not whole is --rebuild's first, and is not the default
-  # version being there.
+  # One that is not whole is not installed: neither is it behind, nor is it
+  # the default version being there.
   def upgradable(registry, world, scope)
     return registry.shapes.select { |s|
       next false if !supported?(s, scope, registry)
@@ -1009,18 +1010,34 @@ module Model
     end
   end
 
+  # SPEC: THE VERSIONS THAT A TREE KNOWS, of one package: its default, the
+  # ones that it offers, and the ones at which another package pins it. For
+  # those the repository has the recipe, the patches and the pins, and for
+  # no other. It keeps nothing of a version that it has moved on from, nor
+  # can it have anything of one that is still to come: an older checkout
+  # finds those in the same toolchain.
+  def known_versions(registry, name, scope)
+    pinned = registry.shapes.flat_map { |s| registry.deps_of(s.name, scope) }
+                     .filter_map { |d, pin| pin if d == name }
+    return [default_of(registry, name, scope)] + registry[name].versions +
+           pinned
+  end
+
+  # SPEC: whether an install wants a rebuild, or something that it was built
+  # against, is asked of the versions that the tree knows, each by itself.
+  # Today's recipe says nothing about an install of another one, and could
+  # not build it again if it did: such an install is not judged, whole or
+  # not. It stays what it is, and can be used, until somebody removes it.
+  def known?(registry, key, scope)
+    return known_versions(registry, key.name, scope).include?(key.ver)
+  end
+
   # Those that are not whole, and those that were built from something
   # else.
-  #
-  # SPEC: but not one that is behind, before the upgrade or after it. The
-  # repository has let go of its version, its pin first of all: it would
-  # read as built from something else for ever, and no rebuild could change
-  # that. One that is not whole is said all the same, as no upgrade mends
-  # it.
   def stale(registry, world, scope, stack)
     return world.select { |k|
       of_target?(registry, k, scope) && of_stack?(registry, k, stack) &&
-        (!k.whole? || k.record != :ok && !behind?(registry, k))
+        known?(registry, k, scope) && (!k.whole? || k.record != :ok)
     }
   end
 
@@ -1169,12 +1186,13 @@ module Model
   # no install at the version and coordinates it would be found at is
   # missing, and --check-for-updates says so: an installed package
   # nothing can build with is not a tree that is up to date. Asked of
-  # the installs of the target, and of the stack that -H names, as the
-  # rest of the report is.
+  # the installs of the target, and of the stack that -H names, and at the
+  # versions that the tree knows, as the rest of the report is.
   def missing_dependencies(registry, world, scope, stack)
     return world.flat_map { |k|
       next [] if !of_target?(registry, k, scope)
       next [] if !of_stack?(registry, k, stack)
+      next [] if !known?(registry, k, scope)
       sc = scope_at(registry, k, scope)
       registry.deps_of(k.name, sc).filter_map { |d, pin|
         next nil if registry[d].nil?

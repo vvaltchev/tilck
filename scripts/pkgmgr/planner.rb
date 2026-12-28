@@ -313,20 +313,15 @@ module Planner
   # install] pairs, dependencies first: a stale glibc is rebuilt before
   # the gcc that links it. `stack`: of_stack?.
   #
-  # An install that is behind (Package#behind?) is not among them, before
-  # the upgrade or after it. The repository let go of its version when it
-  # moved the default, and the pin of its source leaves other/pkg_hashes
-  # with that, if nothing else reads it: the record disagrees for ever then,
-  # and a rebuild would not get the source. It stays as it is. One that is
-  # not whole is said all the same, as no upgrade mends it.
+  # One at a version that this tree does not know is not among them, whole
+  # or not: it is not judged, and nothing here could build it again.
   def stale_installs(registry, world, scope, stack: nil)
 
     pairs = registry.all_packages.flat_map { |p|
-      b = p.at(scope, world: world)
       world.of(p.name).select { |i|
         raise ArgumentError, "#{p.name}: an unjudged world" if i.record.nil?
         next false if !of_target?(i, scope) || !of_stack?(i, stack)
-        i.broken || i.record != :ok && !b.behind?(i)
+        !%i[ok unknown].include?(i.record)
       }.map { |i| [p, i] }
     }
 
@@ -478,13 +473,16 @@ module Planner
 
   # The packages some installed package was built against and that
   # are not there: the names install_graph finds missing, for the
-  # installs of the scope's target. `stack`: of_stack?.
+  # installs of the scope's target. `stack`: of_stack?. In a judged world,
+  # as nobody is asked to put back what only an install at a version that
+  # this tree does not know was built against.
   def missing_dependencies(registry, world, scope, stack: nil)
     _, _, missing = install_graph(registry, world, scope)
     return missing.flat_map { |i, gone|
       # mutation: equivalent -- an empty list maps to an empty list
       next [] if gone.empty?
       next [] if !of_target?(i, scope) || !of_stack?(i, stack)
+      next [] if i.record == :unknown
       gone.map(&:first)
     }.uniq
   end

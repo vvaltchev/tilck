@@ -284,7 +284,8 @@ class InstallInfo
   def with_mark(manual) = with(manual: manual)
 
   # With what its record says about it: :ok, :changed, :old_format or
-  # :broken (Package#build_inputs_state_of).
+  # :broken (Package#build_inputs_state_of), or that nobody here can say:
+  # :unknown (World#judged).
   def with_record(state) = with(record: state)
 
   # Whole, or not.
@@ -489,6 +490,11 @@ class Package
 
   def self.stale_str(n, digits: 0) =
     status_str("stale", :makeYellow, n, digits: digits)
+
+  # There, and at no version that this source tree builds: whether it is
+  # current is not a question that can be asked here (World#judged).
+  def self.unknown_str(n, digits: 0) =
+    status_str("unknown", :makeBlue, n, digits: digits)
 
   # Complete, current -- and waiting for something that is gone.
   def self.unusable_str(n, digits: 0) =
@@ -1372,6 +1378,9 @@ class Package
   #   :old_format     recorded by an older digest scheme, so the two
   #                   numbers cannot be compared at all
   #   :broken         the install is not whole, whatever its record says
+  #
+  # By today's recipe, so it is a question about a version that this tree
+  # builds: World#judged asks it of no other (:unknown).
   #
   # :old_format is not :changed. The install may be perfect; what
   # moved is how a recipe is fingerprinted, and the remedy is not the

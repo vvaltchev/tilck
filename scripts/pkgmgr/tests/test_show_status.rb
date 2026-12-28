@@ -165,6 +165,53 @@ class TestShowStatus < Minitest::Test
     end
   end
 
+  # An install at a version that this tree does not build is shown as that:
+  # it is not said to be stale, nor to be fine, by a recipe that says nothing
+  # about it. Beside others the word is about them, and its version has the
+  # colour of the word. The notes under the table do not count it.
+  def test_an_install_at_a_version_that_is_not_known
+    with_fake_tc do
+      pkg = FakePackage.new("foo")
+      pkgmgr.register(pkg)
+      old = Ver("0.9.0")
+      dir = fake_install(pkg, old, record: :changed)
+      line = ->(by = nil) {
+        capture_stdout {
+          pkgmgr.show_status("foo", by, pkg.get_install_list)
+        }
+      }
+      plain = ->(s) { s.gsub(/\e\[[0-9;]*m/, "") }
+      blue = Term.makeBlue("0.9.0")
+      assert_match(/\[ unknown +\]/, plain.(line.()))
+      Record.write(dir / BuildInputs::FILE,
+                   [["format", 1], ["recipe", "sha256:something"]])
+      pkgmgr.refresh
+      all = capture_stdout { pkgmgr.show_status_all("ver") }
+      assert_match(/^foo +\[ unknown +\] \[ 0.9.0: \{i386\} \]$/, plain.(all))
+      refute_match(/older recipe format/, all)
+      assert_includes plain.(all.split("Legend:").last),
+                      "unknown a version not built from here"
+
+      fake_install(pkg)
+      for by in %w[arch ver] do
+        assert_match(/\[ installed +\]/, plain.(line.(by)))
+        assert_includes line.(by), blue
+        refute_includes line.(by), Term.makeBlue("1.0.0")
+      end
+      fake_install(pkg, record: :changed)
+      assert_match(/\[ stale +\]/, plain.(line.()))
+
+      # One that is not whole is what it is, alone; and the line of one that
+      # is does not ask for anything because of it.
+      Whole.unsay(dir)
+      fake_install(pkg)
+      assert_match(/\[ installed +\]/, plain.(line.()))
+      FileUtils.rm_r(bound(pkg).install_dir(Ver("1.0.0")))
+      pkgmgr.refresh
+      assert_match(/\[ broken +\]/, plain.(line.()))
+    end
+  end
+
   def test_show_status_noarch_package
     with_fake_tc do |tc|
       dir = noarch_pkgs / "noarch_foo" / "1.0.0"

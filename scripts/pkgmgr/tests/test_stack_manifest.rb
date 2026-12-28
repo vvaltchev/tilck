@@ -139,6 +139,8 @@ class TestStackManifestOnDisk < Minitest::Test
 
   # A fake compiler that defines a host stack, the way host_gcc does.
   class FakeStackCompiler < TestHelper::FakePackage
+    def default_ver = scope.stack
+
     def stacks_defined(ver, against, compiler_at: nil)
       stack = pkgmgr.stack_coords(ver, host: scope.host)
       m = StackManifest.new(kind: :host, compiler_name: name,

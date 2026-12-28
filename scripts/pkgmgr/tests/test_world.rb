@@ -160,6 +160,37 @@ class TestWorld < Minitest::Test
     end
   end
 
+  # At a version that the tree does not know there is nothing to judge by,
+  # whatever the record says and whether the install is whole. A version is
+  # known as well when the package offers it, or another one pins it.
+  def test_a_version_that_the_tree_does_not_know_is_not_judged
+    with_fake_tc do
+      reset_pkgmgr!
+      host = { on_host: true, host_tier: :distro,
+               arch_list: ALL_HOST_ARCHS.values }
+      p = FakePackage.new("host_p", **host, versions: %w[1.0.0 2.0.0])
+      x = FakePackage.new("host_x", **host)
+      top = FakePackage.new("host_top", **host, dep_list: [
+        Dep("host_x", true, ver: Ver("3.0.0"))
+      ])
+      [p, x, top].each { |k| pkgmgr.register(k) }
+      older, newer = Ver("0.9.0"), Ver("4.0.0")
+      verdicts = ->(pkg) {
+        World.scan([p, x, top]).judged(pkgmgr, scope).of(pkg.name)
+             .to_h { |i| [i.ver.to_s, [i.record, i.broken]] }
+      }
+      for pkg, known in { p => %w[1.0.0 2.0.0], x => %w[1.0.0 3.0.0] } do
+        known.each { |v| fake_install(pkg, Ver(v), record: :changed) }
+        fake_install(pkg, older)
+        Whole.unsay(fake_install(pkg, newer, record: :changed))
+        want = known.to_h { |v| [v, [:changed, false]] }
+        assert_equal want.merge("0.9.0" => [:unknown, false],
+                                "4.0.0" => [:unknown, true]),
+                     verdicts.(pkg)
+      end
+    end
+  end
+
   # A world built from the installs a scan found answers exactly as
   # the scan does: the planner can be handed one with no tree behind it.
   def test_a_world_built_in_memory_answers_as_the_scanned_one

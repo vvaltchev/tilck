@@ -67,22 +67,25 @@ module Laws
 
     if req
       Laws.checked += 1
-      expected = Model.step(before.registry, before.world, req, before.inv)
+      word = ->(keys) { one_word(keys, before.registry) }
+      expected = word.(Model.step(before.registry, before.world, req,
+                                  before.inv).world)
+      found = word.(after.world)
 
-      if after.world != expected.world
-        out << Violation.new(:L1_model, argv, worlds(before.world, after.world,
-                                                   expected.world))
+      if found != expected
+        out << Violation.new(:L1_model, argv,
+                             worlds(before.world, found, expected))
       end
 
-      planned = planned(argv, before)
-      if planned && planned != expected.world
+      planned = planned(argv, before)&.then(&word)
+      if planned && planned != expected
         out << Violation.new(:L1_planner, argv,
-                             worlds(before.world, planned, expected.world,
+                             worlds(before.world, planned, expected,
                                     subject: "planner"))
       end
-      if planned && after.world != planned
+      if planned && found != planned
         out << Violation.new(:L1_executor, argv,
-                             worlds(before.world, after.world, planned,
+                             worlds(before.world, found, planned,
                                     oracle: "planner"))
       end
     end
@@ -139,6 +142,17 @@ module Laws
   # A command line that writes nothing: a question, or -d with a mode
   # that would.
   def only_asks?(argv) = argv.any? { |a| a == "-d" || QUESTIONS.include?(a) }
+
+  # The same keys, with one word for the record of a whole install at a
+  # version that the tree does not know. The planner's world has it as
+  # :unknown, and the model and the disk have what the record says, which
+  # nobody is to act upon.
+  def one_word(keys, registry)
+    return keys.map { |k|
+      next k if !k.whole? || registry[k.name].nil?
+      Model.known?(registry, k, Bridge.env) ? k : k.with(record: :unknown)
+    }.to_set
+  end
 
   # What two readings of the tree (Bridge.tree) do not agree on.
   def touched(before, after)

@@ -811,11 +811,9 @@ It is the package that needs the upgrade, and not each of its installs:
 version is not there, whole, and not after that, whoever installed it. An
 upgrade that fails or is stopped has changed nothing, and the check says the
 same as before it. The old install can go on being used, and stays until you
-remove it (`-u <pkg>:<ver>`). From the bump on, neither the check nor
-`--rebuild` compares it with the sources: the repository has moved on from its
-version, its pin included, so its record would never agree again and a rebuild
-could not get its source. (For a cross compiler, which offers several versions
-at once, all of this is about an install of one that it no longer offers.)
+remove it (`-u <pkg>:<ver>`). (For a cross compiler, which offers several
+versions at once, all of this is about an install of one that it no longer
+offers.)
 
 It looks at the installs of one target, or of those that `-a` and `-b` name
 (see [Which installs a question is
@@ -963,13 +961,26 @@ nobody wrote it down), and a `.build_inputs` of the older spelling is
 rewritten with its digests as they are.
 
 `--check-for-updates` compares each record against the sources present
-now, and reports three distinguishable states:
+now, and tells four states apart:
 
 | state | meaning | remedy |
 |-------|---------|--------|
 | `ok` | built from the sources we have | — |
 | `changed` | built from something else | `--rebuild` (or `-s <pkg>:<ver> -f`) |
 | `broken` | not whole: see below | `--rebuild` (or `-s <pkg>`) |
+| `unknown` | at a version that this source tree does not build | none is needed |
+
+**Only a version that this source tree builds is judged**, and each of them by
+itself: the default one, those that the package offers (the GCCs, the QEMUs),
+and those at which another package pins it (`PackageManager#known_versions`; the
+same versions have their pins in `other/pkg_hashes`). The tree keeps no recipe,
+no patches and no pins of a version that it has moved on from, and has none of
+one that a newer checkout has installed. So nobody could say whether such an
+install is up to date, nor build it again: the check, `--rebuild` and CMake
+ignore it, whole or not, and what only it was built against does not have to be
+there. It can go on being used until you remove it, and `-l` shows it as
+`unknown`. In an older checkout it is the other way round: there the older
+version is the one that is judged.
 
 **An install is whole, or it is not installed.** It is whole when it has its
 expected files and its `.build_inputs`. That is the last file a build writes, all
