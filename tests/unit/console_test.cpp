@@ -3555,3 +3555,31 @@ TEST_F(console_test_full_row, the_moves_begin_from_the_last_column)
     ASSERT_EQ(screen()[row], full_row);
     ASSERT_EQ(screen()[row + 1].substr(0, 1), "Z");
 }
+
+/*
+ * The same for the line feeds: they move the cursor to the next row, in the
+ * same column. On the last row the text moves instead, and the cursor stays.
+ */
+TEST_F(console_test_full_row, a_line_feed_keeps_the_last_column)
+{
+    const int last = TEST_TERM_COLS - 1;
+
+    t->c_term.c_oflag &= ~(tcflag_t)(OPOST | ONLCR);
+
+    for (int row : {2, TEST_TERM_ROWS - 1}) {
+        for (const char *seq : {"\n", "\v", "\f", "\033D"}) {
+
+            const string what = PrintToString(string(seq));
+            const int next_row = min(row + 1, TEST_TERM_ROWS - 1);
+
+            draw_full_row(row);
+            console_write(seq);
+            EXPECT_EQ(reported_position(), report_of(next_row, last)) << what;
+
+            console_write("Z");
+            const u16 cell = test_video_framebuffer[next_row][last];
+            EXPECT_EQ((char)vgaentry_get_char(cell), 'Z') << what;
+            EXPECT_EQ(screen()[next_row - 1], full_row) << what;
+        }
+    }
+}

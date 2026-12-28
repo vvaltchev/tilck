@@ -467,6 +467,7 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
     switch (c) {
 
         case '\n':
+            t->c = ts_get_cursor_col(t); /* no wrap is pending after it */
             term_internal_incr_row(t);
             break;
 
