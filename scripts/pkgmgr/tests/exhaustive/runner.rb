@@ -249,25 +249,28 @@ module Exhaustive
     problems = []
     h = harness
 
+    # Looked for among the worlds, not among the cases: a shape without one
+    # of a kind is looked through to its end, and every mutant waits for it.
     kinds = [[], [:broken], [:unknown]]
     picked = SHAPES.keys.product(kinds).filter_map { |shape, kind|
-      c = each_case([shape]).find { |x|
-        x.world.length == 2 &&
-          x.world.map(&:record).uniq & %i[broken unknown] == kind
+      w = tables_for(shape).worlds.find { |x|
+        x.length == 2 &&
+          x.map(&:record).uniq & %i[broken unknown] == kind
       }
-      [shape, c] if c
+      [shape, w] if w
     }
+    ctx = CONTEXTS.first
 
-    for shape, c in picked do
+    for shape, cands in picked do
       h.reset_pkgmgr!
       by_name = register(shape)
 
       # A tree of its own per shape, under the case's context.
       on_disk do
-        h.with_context(ARCH: c.ctx.arch, BOARD: c.ctx.board) do
-          scope = scope_for(c.ctx)
-          built = world_of(c.world, by_name, scope)
-          c.world.each { |cand|
+        h.with_context(ARCH: ctx.arch, BOARD: ctx.board) do
+          scope = scope_for(ctx)
+          built = world_of(cands, by_name, scope)
+          cands.each { |cand|
             h.fake_install(by_name.fetch(cand.name), cand.ver,
                            at: cand.coords,
                            record: cand.record == :unknown ? :changed
