@@ -575,8 +575,12 @@ static void term_internal_erase_cell(struct vterm *t, u8 color)
          * At the left margin, step back onto the previous row's last column: a
          * line that wrapped is erased seamlessly across the wrap. The line
          * discipline erases only as many cells as it echoed, so this never goes
-         * past where the input began, into an earlier and unrelated line. When
-         * the lines don't wrap, the ones that it echoed are all in this row.
+         * past where the input began, into an earlier and unrelated line.
+         *
+         * Without the autowrap, nothing of the line is in the row above, and
+         * the erase ends here. It's not exact for a line longer than the row:
+         * the characters after the last column have no cells of their own, and
+         * so their erase takes away what is before the line, as the prompt.
          */
         if (!t->r || !t->autowrap)
             return;
