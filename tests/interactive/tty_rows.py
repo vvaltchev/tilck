@@ -25,6 +25,10 @@ cases = [
     (three_rows, "99L", ["alpha", "bravo", "", "", "echo", "foxtrot"]),
     (three_rows, "99S", ["alpha", "", "", "", "echo", "foxtrot"]),
     (three_rows, "99T", ["alpha", "", "", "", "echo", "foxtrot"]),
+
+    # From the first of the three rows, ESC M moves them down
+    (three_rows, r"2H\033M",
+     ["alpha", "", "bravo", "charlie", "echo", "foxtrot"]),
 ]
 
 for region, seq, expected in cases:
@@ -39,6 +43,19 @@ for region, seq, expected in cases:
                     lambda t, exp=expected: screen_rows(t)[:6] == exp)
     send_string_to_vm(r"{ctrl-c}")
     wait_for_shell_prompt()
+
+# Without the history there is nothing to scroll back to: the prompt stays
+send_string_to_vm(r"for i in `seq 60`; do echo $i; done; printf '\033[3J'{ret}")
+wait_for_shell_prompt()
+send_string_to_vm(r"{shift-pgup}{shift-pgup}")
+time.sleep(0.5)
+wait_for_shell_prompt()
+
+# After a reset, there is nothing left of a scroll region, a hidden cursor and
+# the reverse video: the shell writes its prompt on an empty screen
+send_string_to_vm(r"printf 'text\033[2;4r\033[?25l\033[7m\033c'{ret}")
+wait_for_screen("just the prompt",
+                lambda t: "".join(screen_rows(t)) == "root@tilck:/#")
 
 # More parameters than the ones that a sequence can have
 send_string_to_vm(r"{ctrl-l}printf '\033[" + ";" * 50 + r"mok\n'{ret}")
