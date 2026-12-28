@@ -50,6 +50,7 @@ void tty_reset_filter_ctx(struct tty *t)
 
     ctx = &cd->filter_ctx;
     ctx->pbc = ctx->interm = 0;
+    ctx->sub_params = 0;
     ctx->unknown = false;
     ctx->t = t;
     ctx->cd = cd;
@@ -154,6 +155,38 @@ set_color:
     *color = t->curr_color;
 }
 
+/*
+ * SGR 38 and 48: a foreground and a background color, that is in the parameters
+ * after that one. The first of them says what the color is: with 5, it's one of
+ * 256, and with 2, it's made of three numbers. Among all of these, we have only
+ * the first 16 of the 256: the other ones change nothing.
+ *
+ * Returns the number of all these parameters, params[0] included. When we don't
+ * know what the first one means, that's all the ones that there are.
+ */
+static int
+tty_csi_m_handler_color(u32 *params,
+                        int pc,
+                        u8 *color,
+                        struct twfilter_ctx *ctx)
+{
+    const u32 base = params[0] == 38 ? 30 : 40;
+    const u32 kind = pc > 1 ? params[1] : 0;
+
+    if (kind == 2)
+        return 5;
+
+    if (kind != 5)
+        return pc;
+
+    if (pc > 2 && params[2] < 8)
+        tty_csi_m_handler_param(base + params[2], color, ctx);
+    else if (pc > 2 && params[2] < 16)
+        tty_csi_m_handler_param(base + 60 + params[2] - 8, color, ctx);
+
+    return 3;
+}
+
 static void
 tty_csi_m_handler(u32 *params,
                   int pc,
@@ -162,6 +195,8 @@ tty_csi_m_handler(u32 *params,
                   struct term_action *a,
                   struct twfilter_ctx *ctx)
 {
+    int n;
+
     if (!pc) {
         /*
          * Omitting all params, for example: "ESC[m", is equivalent to
@@ -170,8 +205,19 @@ tty_csi_m_handler(u32 *params,
         params[pc++] = 0;
     }
 
-    for (int i = 0; i < pc; i++) {
-        tty_csi_m_handler_param(params[i], color, ctx);
+    for (int i = 0; i < pc; i += n) {
+
+        const bool is_color = params[i] == 38 || params[i] == 48;
+
+        /* The parameter, and the ones that are a part of it: after a `:` */
+        for (n = 1; i + n < pc && (ctx->sub_params & (1 << (i + n))); n++) { }
+
+        if (is_color && n > 1)
+            tty_csi_m_handler_color(params + i, n, color, ctx);
+        else if (is_color)
+            n = tty_csi_m_handler_color(params + i, pc - i, color, ctx);
+        else if (n == 1)
+            tty_csi_m_handler_param(params[i], color, ctx);
     }
 }
 
@@ -661,8 +707,17 @@ tty_filter_end_csi_seq(u8 c,
             if (!*p)
                 break;
 
+            if (*p == ':' && pc < NPAR)
+                ctx->sub_params |= (u16)(1 << pc);
+
             p++; /* skip the separator */
         }
+    }
+
+    if (ctx->sub_params && (csi_pvt_ext || c != 'm')) {
+        /* Only SGR has parameters that are made of more than one number */
+        tty_reset_filter_ctx(ctx->t);
+        return TERM_FILTER_WRITE_BLANK;
     }
 
     if (LIKELY(!csi_pvt_ext)) {

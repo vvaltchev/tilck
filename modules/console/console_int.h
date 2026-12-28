@@ -21,11 +21,14 @@ struct twfilter_ctx {
     char param_bytes[64];    /* zero-terminated */
     char tmpbuf[16];
 
+    u16 sub_params;          /* bit N: the param N is a part of the previous */
     u8 pbc;                  /* param bytes count */
     u8 interm;               /* the intermediate byte, if any */
     bool unknown;            /* the console does not know this sequence */
     u8 palette_bytes_left;   /* of ESC ] P nrrggbb */
 };
+
+STATIC_ASSERT(NPAR <= 8 * sizeof(((struct twfilter_ctx *)0)->sub_params));
 
 struct console_data {
 

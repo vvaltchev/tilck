@@ -1205,6 +1205,78 @@ TEST_F(console_test, sgr_unknown_param_is_noop)
     check_color_at(0, 0, DEFAULT_COLOR16);
 }
 
+/*
+ * SGR 38 and 48 set a color that is in the parameters after them: a number, or
+ * three. Whatever that is, those are not attributes. ECMA-48 has `:` between a
+ * parameter and what belongs to it (5.4.2), and most programs write `;`.
+ */
+TEST_F(console_test, sgr_colors_with_parameters)
+{
+    const struct {
+        const char *params;
+        u8 fg;
+        u8 bg;
+    } cases[] = {
+
+        /* The first 16 of the 256 colors are the ones that we have */
+        { "38;5;0",             COLOR_BLACK,          COLOR_BLUE         },
+        { "38;5;2",             COLOR_GREEN,          COLOR_BLUE         },
+        { "38;5;7",             COLOR_WHITE,          COLOR_BLUE         },
+        { "38;5;8",             COLOR_BRIGHT_BLACK,   COLOR_BLUE         },
+        { "38;5;9",             COLOR_BRIGHT_RED,     COLOR_BLUE         },
+        { "38;5;15",            COLOR_BRIGHT_WHITE,   COLOR_BLUE         },
+        { "48;5;0",             COLOR_RED,            COLOR_BLACK        },
+        { "48;5;2",             COLOR_RED,            COLOR_GREEN        },
+        { "48;5;11",            COLOR_RED,            COLOR_BRIGHT_YELLOW },
+        { "38;5;3;48;5;6",      COLOR_YELLOW,         COLOR_CYAN         },
+        { "38:5:2",             COLOR_GREEN,          COLOR_BLUE         },
+        { "48:5:15",            COLOR_RED,            COLOR_BRIGHT_WHITE },
+
+        /* The other ones change nothing */
+        { "38;5;16",            COLOR_RED,            COLOR_BLUE         },
+        { "48;5;255",           COLOR_RED,            COLOR_BLUE         },
+        { "38;5;4294967296",    COLOR_RED,            COLOR_BLUE         },
+        { "38;2;1;7;42",        COLOR_RED,            COLOR_BLUE         },
+        { "48;2;0;0;0",         COLOR_RED,            COLOR_BLUE         },
+        { "38:2:1:7:42",        COLOR_RED,            COLOR_BLUE         },
+        { "48:2::1:7:42",       COLOR_RED,            COLOR_BLUE         },
+        { "38;2;1;7;42;48;2;0;0;0", COLOR_RED,        COLOR_BLUE         },
+
+        /* The parameters that come after them are the ones of others */
+        { "38;5;2;1",           COLOR_BRIGHT_GREEN,   COLOR_BLUE         },
+        { "38;5;100;32",        COLOR_GREEN,          COLOR_BLUE         },
+        { "38;2;1;7;42;32",     COLOR_GREEN,          COLOR_BLUE         },
+        { "38:5:2;1",           COLOR_BRIGHT_GREEN,   COLOR_BLUE         },
+        { "38:2::0:0:0;7",      COLOR_BLUE,           COLOR_RED          },
+        { "32;38;5;100;45",     COLOR_GREEN,          COLOR_MAGENTA      },
+
+        /* Not complete, or of a kind that we don't know */
+        { "38",                 COLOR_RED,            COLOR_BLUE         },
+        { "38;5",               COLOR_RED,            COLOR_BLUE         },
+        { "38;2;1",             COLOR_RED,            COLOR_BLUE         },
+        { "38:5;7",             COLOR_BLUE,           COLOR_RED          },
+        { "38;3;1;7;42",        COLOR_RED,            COLOR_BLUE         },
+        { "48:4:1:7:42:0",      COLOR_RED,            COLOR_BLUE         },
+        { "32;48;1;7",          COLOR_GREEN,          COLOR_BLUE         },
+
+        /* The kind of an underline, that we don't have */
+        { "4:3",                COLOR_RED,            COLOR_BLUE         },
+        { "4:7;32",             COLOR_GREEN,          COLOR_BLUE         },
+        { "4:0",                COLOR_RED,            COLOR_BLUE         },
+    };
+
+    for (const auto &c : cases) {
+        console_write("\033c\033[31;44m");
+        console_write((string("\033[") + c.params + "mX").c_str());
+        EXPECT_EQ(vgaentry_get_color(test_video_framebuffer[0][0]),
+                  make_color(c.fg, c.bg)) << "params: " << c.params;
+    }
+
+    /* Out of SGR, a parameter with another one inside has no meaning */
+    console_write("\033c\033[3:3HX");
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'X');
+}
+
 /* =============================================================== */
 /* Cluster 7: ESC non-CSI sequences                                */
 /* =============================================================== */
