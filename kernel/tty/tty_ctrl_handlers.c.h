@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
-#include <tilck/common/printk.h>
-
 #include <tilck/kernel/signal.h>
 #include <tilck/kernel/process.h>
 #include "tty_int.h"
@@ -65,19 +63,20 @@ static bool tty_ctrl_quit(struct tty *t)
     return tty_ctrl_send_signal(t, VQUIT, SIGQUIT);
 }
 
-static bool tty_ctrl_reprint(struct tty *t)
+/* Do the flags enable the characters that are not in POSIX: see IEXTEN */
+static bool tty_has_extended_chars(struct tty *t)
 {
-    if (t->c_term.c_lflag & (ICANON | IEXTEN)) {
+    const tcflag_t flags = ICANON | IEXTEN;
+    return (t->c_term.c_lflag & flags) == flags;
+}
 
-        tty_keypress_echo(t, t->c_term.c_cc[VREPRINT]);
-
-        if (!t->serial_port_fwd)
-            printk("REPRINT not supported yet\n");
-
-        return true;
-    }
-
-    return false;
+/*
+ * What REPRINT and LNEXT do: nothing. They are not passed as input, as with a
+ * terminal that supports them, when the flags enable them.
+ */
+static bool tty_ctrl_ignored(struct tty *t)
+{
+    return tty_has_extended_chars(t);
 }
 
 static bool tty_ctrl_discard(struct tty *t)
@@ -92,19 +91,6 @@ static bool tty_ctrl_discard(struct tty *t)
      * Since it is not supported under Linux, it won't be supported under
      * Tilck either.
      */
-
-    return false;
-}
-
-static bool tty_ctrl_lnext(struct tty *t)
-{
-    if (t->c_term.c_lflag & IEXTEN) {
-
-        if (!t->serial_port_fwd)
-            printk("LNEXT not supported yet\n");
-
-        return true;
-    }
 
     return false;
 }
@@ -126,9 +112,9 @@ static const struct {
     { VSUSP,    tty_ctrl_susp    },
     { VSTART,   tty_ctrl_start   },
     { VSTOP,    tty_ctrl_stop    },
-    { VREPRINT, tty_ctrl_reprint },
+    { VREPRINT, tty_ctrl_ignored },
+    { VLNEXT,   tty_ctrl_ignored },
     { VDISCARD, tty_ctrl_discard },
-    { VLNEXT,   tty_ctrl_lnext   },
 };
 
 static bool tty_handle_special_controls(struct tty *t, u8 c)

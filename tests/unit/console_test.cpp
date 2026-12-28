@@ -2715,6 +2715,36 @@ TEST_F(console_test_editing, erase_after_a_change_of_echoctl)
     check(">", 2, "");
 }
 
+/*
+ * REPRINT (Ctrl+R) and LNEXT (Ctrl+V) do nothing here. As termios(3) says, they
+ * are recognized with both ICANON and IEXTEN, and then not passed as input.
+ */
+TEST_F(console_test_editing, reprint_and_lnext_are_ignored)
+{
+    const string chars = "\x12\x16";
+
+    type("ab" + chars + "c");
+    check("abc", 3, "abc");
+    tty_inbuf_reset(t);
+
+    /* Ordinary characters */
+    console_write("\r");
+    set_lflags(IEXTEN, false);
+    type("ab" + chars);
+    check("ab^R^V", 6, "ab" + chars);
+    tty_inbuf_reset(t);
+
+    /* What a program that edits its line has: ash, for example, or vi */
+    set_lflags(ICANON | ECHO, false);
+
+    for (bool iexten : {false, true}) {
+        set_lflags(IEXTEN, iexten);
+        type(chars);
+        EXPECT_EQ(input(), chars) << "IEXTEN: " << iexten;
+        tty_inbuf_reset(t);
+    }
+}
+
 /* =============================================================== */
 /* Raw writes: what printk() draws, without the tty's parser       */
 /* =============================================================== */
