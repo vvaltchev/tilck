@@ -656,11 +656,58 @@ second copy for busybox. A patch makes every busybox install stale, the
 ones of the images too. The owner upgrades BusyBox to releases that its
 upstream calls stable only: 1.37.0 and 1.38.0 are not, so it stays at 1.36.1.
 
+### Decided and fixed after it: which installs are asked, and what a removal breaks
+
+The owner's decisions are in `scripts/pkgmgr/CLAUDE.md`, with their reasons.
+
+- **`NEEDS_UPGRADE` is of a package, and ends when its default version is
+  installed** (`8b6edbf90`). Since `6741d5268` the check went on saying it
+  after an upgrade that went well, for as long as the old version stayed:
+  CMake refused to configure and `--upgrade` had nothing left to build. A
+  second defect was in the same place: a stale install of the new version
+  was neither reported nor rebuilt while the old one was there.
+- **Only a version that this tree builds is judged** (`5a91e0ff5`,
+  `182c1294b`): the default one, those that a package offers, and those at
+  which another pins it (`PackageManager#known_versions`). An install of
+  another version, or in the stack of a compiler that the tree no longer
+  builds, is `unknown`: the check, `--rebuild` and CMake say nothing of it,
+  and it stays until somebody removes it. There is no code to build it with
+  any more, so nothing true could be said about it.
+- **`-u` asks before it removes what other installs were built against**
+  (`36304568c`): it lists them and offers to build them again without it
+  first, to remove them too, or to do nothing. Without a terminal it removes
+  nothing. With `-f` it removes, and warns with the list. A Tilck stack is
+  never in the list: it is a list of packages and was built against nothing.
+  `-u` and the marks take any version that is installed (`3c34c1111`), so
+  that an old one can be removed by name.
+- **What was built against a version that is gone for good is built again**
+  (`6bdd4e762`): `NEEDS_REBUILD`, and `--rebuild` builds it against what a
+  new install would get. A dependency that can be installed again is
+  `NEEDS_INSTALL`, as before. Both are read from the tree each time.
+- **`-f` is refused where it means nothing** (`244d2142b`): `--rebuild -f`
+  was accepted and did what `--rebuild` does.
+- **The cache is no longer read at every run that writes** (`2249961af`):
+  the step that gives old records their sources computed the digest of
+  every cached file first, 4.65 GB, and then found that every record had
+  them. 11.06 seconds before, 0.02 after.
+- `PackageManager#force_remove`, which only its tests called after `-s -f`
+  began to replace, is gone (`e39a60339`).
+
+The exhaustive lane has 6.67 million cases now, from 3.33 before this round:
+the suite with the lane takes 196 seconds here.
+
 ### Open
 
-- `--upgrade` leaves the check at `NEEDS_UPGRADE`, exit code 2, for as long
-  as the old default version stays installed. The model says what the code
-  does: it needs a decision.
+- Flags that a mode accepts and ignores: `-c` and `--contrib` nearly
+  everywhere, and `-a`, `-b` in `--autoremove`, `--clean` and `-C`, where
+  they look as if they narrowed the command and do not. The modes that only
+  answer (`-l`, `-L`, `--print-layout`, `--deps`, `--list-installable`)
+  ignore `-d` and `--with-host-packages` too. Refusing them, as `-f` is
+  now, is the owner's to decide.
+- Several methods of `PackageManager` have no caller but their tests
+  (`uninstall`, `resolve_install_plan`, `get_stale_packages` and ten more).
+- `--rebuild`, and so the "build again" answer of `-u`, does not check the
+  host's programs before it starts, as `-s` does.
 - If one package manager composes the sysroot of a stack while the rebuild
   of another in that stack then fails, the old install can be left without
   its links until the next composition.
@@ -674,8 +721,6 @@ upstream calls stable only: 1.37.0 and 1.38.0 are not, so it stays at 1.36.1.
   heard. A Ctrl-C in the few instructions before the handlers of the undo
   are in place leaves the old install under staging, as a kill does, and is
   repaired the same way.
-- Every run that writes spends 10 to 14 seconds in `write_missing_records`
-  before it starts.
 - `-C` asks about updating the config file, and rebuilds, when its menu was
   left without saving.
 - The next upgrade of BusyBox has to move `HOST_VER_MCONF` with it: mconf's
