@@ -996,6 +996,97 @@ class TestARefusedInstall < Minitest::Test
     end
   end
 
+  # Three removals, in two stacks, and a build after them: the block runs the
+  # plan and says what ended it. It is wrong if an install is there in part;
+  # if a sysroot has a link to what is gone, or lacks one that it should have;
+  # if anything is under staging, or locked; or if the plan went on after the
+  # removal that the stop came in. Returns what is wrong, and how many of the
+  # three are gone.
+  def removals_ended_by
+    reset_pkgmgr!
+    with_two_stacks do |lib, _|
+      pkgmgr.register(Lib.new("host_third"))
+      plan = uninstalling("ALL")
+      assert_equal 3, plan.removes.length
+      plan = plan.with(actions: plan.actions + installing("host_third").actions)
+      dirs = plan.removes.map { |r| r.install.path }
+      was = contents
+      built = false
+      stop = Executor.stub(:build, ->(*) { built = true }) { yield plan }
+      gone = dirs.reject(&:exist?)
+      wrong = []
+
+      went = gone.map { |d| d.parent.to_s.sub(TC.to_s, "$TC") }
+      in_part = Laws.touched(was, contents).lines.map(&:strip).select { |l|
+        l.include?("/pkgs/") && went.none? { |d| l.include?(d) }
+      }
+      wrong << "in part: #{in_part}" if !in_part.empty?
+      wrong << "an empty parent" if gone.any? { |d| d.parent.exist? }
+      wrong << "not in order" if gone != dirs.first(gone.length)
+      wrong << "left over: #{left_over}" if !left_over.empty?
+      said = capture_output { Executor.recompose_all }
+      wrong << "a sysroot is not right: #{said}" if !said.empty?
+      wrong << "it was built: #{built}" if built != stop.nil?
+      return [wrong, gone.length]
+    end
+  end
+
+  # A STOP IN A REMOVAL WAITS for the removal, and for the sysroots after it.
+  # The removals that are left are not begun, and neither is the build.
+  def test_a_stop_after_any_step_of_the_removals
+    wrong = []
+    gone = []
+    for of, name in [[File, :rename], [Executor, :discard],
+                     [Executor, :remove_empty_parents], [Executor, :take_out],
+                     [Executor, :remove], [Executor, :recompose],
+                     [Sysroot, :write]] do
+      for n in 0.. do
+        stop = found = nil
+        came = with_ctrl_c_after(of, name, n) {
+          found = removals_ended_by { |plan| stop = ended_by(plan) }
+        }
+        break if !came
+        at = "after #{of}.#{name} #{n}"
+        wrong << "#{at}: no stop was heard" if !stop
+        wrong.concat(found.first.map { |w| "#{at}: #{w}" })
+        gone << found.last
+      end
+      assert_operator n, :>, 0, "#{of}.#{name} is never called"
+    end
+    assert wrong.empty?, wrong.join("\n")
+    assert_equal [1, 2, 3], gone.uniq.sort
+  end
+
+  # ...and in the middle of what it deletes: out of the way, or in its place,
+  # where a rename is refused.
+  def test_a_stop_while_an_install_is_deleted
+    really = File.method(:rename)
+    refused = ->(from, to) {
+      raise Errno::EXDEV if from.to_s.include?("/pkgs/")
+      really.call(from, to)
+    }
+    halfway = ->(path) {
+      next if !File.exist?(path)
+      file = Dir.glob("#{path}/**/*.so").first
+      if @running && file
+        File.unlink(file)
+        ctrl_c
+      end
+      FileUtils.rm_r(path)
+    }
+    for rename in [really, refused] do
+      stop = nil
+      wrong, gone = removals_ended_by { |plan|
+        File.stub(:rename, rename) {
+          Executor.stub(:remove_tree, halfway) { stop = ended_by(plan) }
+        }
+      }
+      assert stop
+      assert wrong.empty?, wrong.join("\n")
+      assert_equal 1, gone
+    end
+  end
+
   # Nothing is built against a sysroot that is not what is installed.
   def test_nothing_is_built_when_the_sysroot_cannot_be_composed
     with_a_stack do |lib|

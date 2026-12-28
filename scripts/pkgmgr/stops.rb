@@ -54,7 +54,8 @@ module Stops
   end
 
   # The block, in the middle of which no stop comes: one that does is heard
-  # right after it.
+  # right after it. The block gets what knows if one has come (came?), for a
+  # list of things of which each is to be whole, and not the list.
   def self.later(&block) = Later.new.run(&block)
 
   # The block; and if a stop ends it, `last_word` on its way out, for what is
@@ -91,16 +92,21 @@ module Stops
       @before = {}
     end
 
-    # One that was ignored before still is, as for whoever runs us with
-    # nohup.
     def run
       ENDS.each { |s| note(s) }
-      return yield
+      return yield(self)
     ensure
       @before.each_key { |s| put_back(s) }
-      sig = @noted.find { |s| @before[s] != "IGNORE" }
-      hand_over(sig) if sig
+      hand_over(first) if came?
     end
+
+    def came? = !first.nil?
+
+    private
+
+    # One that was ignored before still is, as for whoever runs us with
+    # nohup.
+    def first = @noted.find { |s| @before[s] != "IGNORE" }
   end
 
   private_constant :Later

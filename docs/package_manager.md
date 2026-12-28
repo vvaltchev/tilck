@@ -1170,6 +1170,14 @@ of the program to its last check, in the modes that only answer too
 The staging directory stays as it is, as after a build that failed, for its logs,
 until the next build of the same package and version removes it.
 
+**A stop leaves nothing half done; only a `SIGKILL` ends the run at once.** In a
+removal it waits until the install is gone and the sysroots are composed without
+it, and the removals that are left are not begun. That can take a few seconds:
+the largest install, a GCC of 2 GB, is deleted in less than a tenth of one, and
+the sysroots of six stacks are looked at in 2.3 seconds, with half a second for
+each that changes. It is longer when another package manager is installing into
+one of the stacks: its sysroot is waited for.
+
 **What a build started ends before the package manager does**, whoever got the
 signal: a Ctrl-C in a terminal, a `kill` of the package manager alone, a terminal
 that is closed. The `make`, and all that is under it, is asked to end, and killed

@@ -77,6 +77,22 @@ class TestStops < Minitest::Test
     assert_raises(Interrupt) { Stops.later { comes("HUP"); comes("INT") } }
   end
 
+  # Who has a list of things to do can ask between two of them.
+  def test_whether_one_has_come
+    Signal.trap("HUP", "IGNORE")
+    seen = []
+    assert_raises(Interrupt) {
+      Stops.later { |stop|
+        seen << stop.came?
+        comes("HUP")
+        seen << stop.came?
+        Stops.later { comes("INT") }
+        seen << stop.came?
+      }
+    }
+    assert_equal [false, false, true], seen
+  end
+
   # Only a stop has a last word, and it goes on as it came.
   def test_the_last_word
     said = []

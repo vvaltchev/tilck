@@ -41,7 +41,6 @@ module Executor
   # Run every action, up to the first that fails. Returns whether all went
   # through; what did not has been said.
   def run(registry, plan)
-    removed = false
 
     # A tree from before the records catches up BEFORE the actions: a
     # re-mark rewrites an install's record from what it holds, and a
@@ -53,27 +52,36 @@ module Executor
       compose_missing_sysroots
     }
 
-    for a in plan.actions do
-      # The sysroot is a view over what is installed, so a removal
-      # invalidates it exactly as an install does -- every stack,
-      # since a stale symlink is the failure mode hardest to
-      # notice. Recomposed once the removals are done, before
-      # anything is built against it.
-      if ok && removed && !a.is_a?(Remove)
-        ok = recompose_after_removals
-        removed = false
-      end
+    for removals, actions in plan.actions.chunk { |a| a.is_a?(Remove) } do
       break if !ok
-
-      removed = true if a.is_a?(Remove)
-      ok = act(registry, a)
+      ok = if removals then remove_all(registry, actions)
+           else actions.all? { |a| act(registry, a) }
+           end
     end
 
-    # Whatever the end: what is gone is in no sysroot either.
-    ok = recompose_after_removals && ok if removed
     return attempt("write the manifests of the stacks") {
       write_missing_manifests(registry)
     } && ok
+  end
+
+  #
+  # REMOVALS, AND THE SYSROOTS WITHOUT WHAT IS GONE. A sysroot is a view over
+  # what is installed, so a removal invalidates it exactly as an install does
+  # -- every stack, since a stale symlink is the failure mode hardest to
+  # notice. They are composed once, when the removals are done and before
+  # anything is built against them, and whatever the end was: what is gone is
+  # in no sysroot either.
+  #
+  # A stop waits for all of that, so it leaves nothing half done: it is heard
+  # after the removal that it comes in and after the sysroots, which take most
+  # of the time, and that is a few seconds. The removals that are left are not
+  # begun.
+  #
+  def remove_all(registry, removals)
+    return Stops.later { |stop|
+      ok = removals.all? { |a| !stop.came? && act(registry, a) }
+      recompose_after_removals && ok
+    }
   end
 
   def act(registry, a)
