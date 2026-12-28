@@ -360,3 +360,76 @@ are few and known: the mode bits are enforced on root, and a terminal in
 graphics mode goes back to text when its process ends. Whether an existing
 conformance test suite can be run against Tilck, as a tool outside the
 tree, is a question for the owner: its license decides how.
+
+## The size of the terminal on the other side of a serial line
+
+**Added:** 2026-12-28, from the third review of the line editing, after the
+erase of the echo became an operation of the terminal.
+
+**What is missing.** The serial terminal says 25 rows and 80 columns to the
+programs, and counts its own column from the bytes that it sends, with that
+width. It cannot know how wide the terminal on the other side is: a window
+of 120 or 200 columns is common. Where the two differ, the erase of a typed
+line is not exact:
+
+- a tab typed in columns 72 to 79: a wider terminal has a tab stop at
+  column 80, and we take 79 for the last column, so the erase goes back one
+  cell less than the tab went forward;
+- from the 160th cell of a typed line on: our column starts again from 0
+  after 80 and theirs does not, so the column that the erase names
+  (`ESC [ 80 G`) is the wrong one, and 80 cells are blanked;
+- on a terminal of exactly 80 columns, with `ECHOCTL` off, after the erase
+  of a backspace typed past the last cell, the next character goes over
+  that cell;
+- on exactly 80 columns, a line longer than a row is erased only in its
+  last row, as a backspace does not go up.
+
+What is exact today: a line with tabs within the first 80 cells, on 80
+columns or more, and plain text up to the 159th cell on a wider terminal.
+The programs have the same problem in their own way: a full-screen one
+draws for 80x25 whatever the window is.
+
+**Why it was put off.** The owner's decision: the limits are written down
+(in `modules/serial/serial_term.c` and in
+`tty-canonical-editing-redesign.md`), and asking the other side is a feature
+of its own.
+
+**What to consider.** A terminal can be asked: the cursor is sent far to the
+bottom right and its position is requested (`ESC [ 6 n`), or the size is
+requested directly where the terminal answers that. The reply comes in as
+input, mixed with what the user types, so somebody has to take it out of
+the stream: that is the hard part, with when to ask (at the first open, and
+again when the user resizes the window, which nothing tells us). What the
+size is then used for: the serial terminal's own column, `TIOCGWINSZ` for
+the programs, and `SIGWINCH`.
+
+## The keyboard's echo cannot wait for a program's write
+
+**Added:** 2026-12-28, from the same review.
+
+**What is missing.** A write to a terminal is drawn one unit at a time, at
+most 80 bytes or up to a newline, and the write holds the terminal's write
+lock from its first unit to its last. The echo of a typed key is a short
+write of its own, and on a serial tty it waits for that lock: it is drawn
+after the program's write. The keyboard's bottom half
+(`modules/kb8042/generic_x86/kb.c`) calls the key handlers with the
+preemption disabled, so on a video tty the echo cannot wait: it takes no
+lock and is drawn at once, between two units of the program's write.
+
+So a key typed while a program writes more than a unit without a newline is
+echoed in the middle of that text, and if a unit ends inside an escape
+sequence, inside the sequence: the echo's bytes go through the same parser,
+and the sequence is broken. It is rare, since it takes a key in the instant
+of a long write, and it was so before the terminal was reworked.
+
+**Why it was put off.** The owner's decision: the descriptions that said
+otherwise are corrected, and the keyboard's handler is a design question of
+its own.
+
+**What to consider.** Why the handlers run with the preemption disabled
+(what they protect: the list of handlers, the state of the keys), and
+whether the part that reaches the tty can run with it enabled, as the
+serial port's bottom half does. An echo that waits for a program's write
+also waits behind a program that writes for long: that is what a serial tty
+does today. The alternative is a parser state per writer, which is more
+state for a rare case.
