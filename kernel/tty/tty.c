@@ -267,7 +267,6 @@ struct tty *create_tty_nodev(void)
         return NULL;
 
     tty_input_init(t);
-    tty_update_default_state_tables(t);
     return t;
 }
 
@@ -292,7 +291,6 @@ static int internal_init_tty(u16 major, u16 minor, u16 serial_port_fwd)
     }
 
     tty_input_init(t);
-    tty_update_default_state_tables(t);
     ttys[minor] = t;
     return 0;
 }
@@ -439,11 +437,6 @@ REGISTER_MODULE(&tty_module);
 /* No console funcs */
 
 #if !MOD_console && !defined(KERNEL_TEST)
-
-void tty_update_default_state_tables(struct tty *t)
-{
-    /* do nothing */
-}
 
 void tty_reset_filter_ctx(struct tty *t)
 {

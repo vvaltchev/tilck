@@ -276,7 +276,6 @@ public:
         t = allocate_and_init_tty(1, false, 0);
         ASSERT_NE(t, nullptr);
         tty_input_init(t);
-        tty_update_default_state_tables(t);
     }
 
     void TearDown() override {
@@ -547,19 +546,46 @@ TEST_F(console_test, ctrl_so_si_switch_charset)
     ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][2]), 'q');
 }
 
-TEST_F(console_test, ctrl_del_ignored)
+/*
+ * The control characters that have no function on a terminal do nothing. In the
+ * output of a program they are not keys, no matter what the termios say.
+ */
+TEST_F(console_test, ctrl_chars_without_a_function_are_ignored)
 {
-    /* DEL erases when it's typed, not when a program writes it */
-    console_write("abc\x7f");
-    check_screen_vs_expected(R"(
-      +--------------------+
-      |abc$                |
-      |                    |
-      |                    |
-      |                    |
-      |                    |
-      +--------------------+
-   )");
+    const string with_function = "\b\t\n\v\f\r\016\017\033";
+    string text = "a";
+
+    for (int c = 0; c < 32; c++) {
+        if (with_function.find((char)c) == string::npos)
+            text += (char)c;
+    }
+
+    ASSERT_EQ(text.size(), 1u + 32 - with_function.size());
+    text += "\x7f" "b";
+
+    /* As they are by default, all disabled, all the same one */
+    for (int cc : {-1, 0, 1, 0x7f}) {
+
+        if (cc >= 0)
+            memset(t->c_term.c_cc, cc, sizeof(t->c_term.c_cc));
+
+        console_write("\033[2J\033[1;1H");
+        console_write(text.c_str(), text.size());
+        console_write("\016");
+        console_write(text.substr(1, text.size() - 2).c_str(),
+                      text.size() - 2);
+        console_write("\017");
+
+        check_screen_vs_expected(R"(
+          +--------------------+
+          |ab$                 |
+          |                    |
+          |                    |
+          |                    |
+          |                    |
+          +--------------------+
+       )");
+    }
 }
 
 /* =============================================================== */
@@ -2522,10 +2548,9 @@ TEST_F(console_test, termios_reset_restores_the_control_chars)
 
     t->fg_pgid = 12345; /* no such group: nobody gets the signal of Ctrl+C */
 
-    /* What TCSETS does for a program that changes INTR and ERASE */
+    /* A program changes INTR and ERASE */
     t->c_term.c_cc[VINTR] = 'x';
     t->c_term.c_cc[VERASE] = '#';
-    tty_update_default_state_tables(t);
 
     /* What the kernel does when a signal kills that program */
     tty_reset_termios(t);
@@ -2655,6 +2680,17 @@ TEST_F(console_test_editing, erase_after_a_change_of_echoctl)
     check("> a", 3, "a");
     type(erase);
     check(">", 2, "");
+
+    /* A control character that is echoed as it is does not draw anything */
+    type("a\x01" "b");
+    check("> ab", 4, "a\x01" "b");
+    set_lflags(ECHOCTL, true);
+    type(erase);
+    check("> a", 3, "a\x01");
+    type(erase);
+    check("> a", 3, "a");
+    type(erase);
+    check(">", 2, "");
 }
 
 /*
@@ -2668,9 +2704,7 @@ TEST_F(console_test_editing, the_erase_key_is_only_for_the_input)
 
         const string what = "key " + to_string((int)key);
 
-        /* What TCSETS does */
         t->c_term.c_cc[VERASE] = (u8)key;
-        tty_update_default_state_tables(t);
 
         /* A program goes back by two cells, and writes over them */
         console_write("\033[2J\033[1;1H12%\t456\b\bX");

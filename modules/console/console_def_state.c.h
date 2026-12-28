@@ -48,12 +48,6 @@ tty_def_state_keep(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 }
 
 static enum term_fret
-tty_def_state_ignore(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
-{
-    return TERM_FILTER_WRITE_BLANK;
-}
-
-static enum term_fret
 tty_def_state_shift_out(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
     struct twfilter_ctx *const ctx = ctx_arg;
@@ -95,26 +89,31 @@ tty_def_state_raw_lf(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     return TERM_FILTER_WRITE_C;
 }
 
-void tty_update_default_state_tables(struct tty *t)
+/*
+ * What the control characters do when they are written on the terminal. The
+ * other ones have no function, as DEL, and they are ignored. This does not
+ * depend on the special characters of the termios: those are for the input.
+ */
+static const term_filter ctrl_chars_funcs[32] =
 {
-    struct console_data *cd = t->console_data;
+    ['\b']   = tty_def_state_backspace,
+    ['\t']   = tty_def_state_keep,
+    ['\n']   = tty_def_state_lf,
+    ['\v']   = tty_def_state_raw_lf,       /* vertical tab */
+    ['\f']   = tty_def_state_raw_lf,       /* form-feed */
+    ['\r']   = tty_def_state_keep,
+    ['\016'] = tty_def_state_shift_out,
+    ['\017'] = tty_def_state_shift_in,
+    ['\033'] = tty_def_state_esc,
+};
 
-    if (!cd)
-        return; /* serial tty */
+static enum term_fret
+tty_handle_ctrl_char(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
+{
+    if (*c == 0x7f || !ctrl_chars_funcs[*c])
+        return TERM_FILTER_WRITE_BLANK;
 
-    bzero(cd->def_state_funcs, 256 * sizeof(term_filter));
-
-    cd->def_state_funcs['\n']   = tty_def_state_lf;
-    cd->def_state_funcs['\r']   = tty_def_state_keep;
-    cd->def_state_funcs['\t']   = tty_def_state_keep;
-    cd->def_state_funcs['\a']   = tty_def_state_ignore;   /* bell */
-    cd->def_state_funcs['\f']   = tty_def_state_raw_lf;   /* form-feed */
-    cd->def_state_funcs['\v']   = tty_def_state_raw_lf;   /* vertical tab */
-    cd->def_state_funcs['\b']   = tty_def_state_backspace;
-    cd->def_state_funcs['\033'] = tty_def_state_esc;
-    cd->def_state_funcs['\016'] = tty_def_state_shift_out;
-    cd->def_state_funcs['\017'] = tty_def_state_shift_in;
-    cd->def_state_funcs[0x7f]   = tty_def_state_ignore;
+    return ctrl_chars_funcs[*c](c, color, a, ctx_arg);
 }
 
 static enum term_fret
@@ -147,8 +146,8 @@ tty_state_default(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
         return TERM_FILTER_WRITE_C;
     }
 
-    if (cd->def_state_funcs[*c])
-        return cd->def_state_funcs[*c](c, color, a, ctx_arg);
+    if (*c < ' ' || *c == 0x7f)
+        return tty_handle_ctrl_char(c, color, a, ctx_arg);
 
     /* unknown character */
     *c = '?';

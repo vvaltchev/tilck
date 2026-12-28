@@ -19,26 +19,12 @@
 
 void *alloc_console_data(void)
 {
-    struct console_data *cd;
-
-    if (!(cd = kzalloc_obj(struct console_data)))
-        return NULL;
-
-    if (!(cd->def_state_funcs = kzalloc_array_obj(term_filter, 256))) {
-        kfree_obj(cd, struct console_data);
-        return NULL;
-    }
-
-    return cd;
+    return kzalloc_obj(struct console_data);
 }
 
 void free_console_data(void *data)
 {
-    if (data) {
-        struct console_data *cd = data;
-        kfree_array_obj(cd->def_state_funcs, term_filter, 256);
-        kfree_obj(data, struct console_data);
-    }
+    kfree_obj(data, struct console_data);
 }
 
 void reset_console_data(struct tty *t)

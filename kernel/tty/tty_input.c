@@ -134,7 +134,11 @@ static u8 tty_get_drawn_echo(u8 c, enum tty_echo_type type)
     if (type == tty_echo_caret)
         return 2;
 
-    return c == '\t' ? TERM_ECHO_TAB : 1;
+    if (c == '\t')
+        return TERM_ECHO_TAB;
+
+    /* A control character that is echoed as it is does not draw anything */
+    return c < ' ' || c == 0x7f ? 0 : 1;
 }
 
 /* Does `c` end a line, with ICANON? EOL2 does it only with IEXTEN */
