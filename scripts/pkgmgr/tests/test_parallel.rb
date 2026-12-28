@@ -60,15 +60,29 @@ class TestParallelPackageManagers < Minitest::Test
   # inherit it, and TCROOT_PARENT alone yields to it -- the first run
   # of this test inside the suite installed its fakes into the real
   # tree. The worker refuses a tree outside `parent` as well.
-  def worker(parent, name, file, pin, delay, marker = nil)
+  # It builds when there is a file "go" in `parent` (let_them_go).
+  def worker(parent, name, file, pin, marker = nil)
     log = File.join(parent, "#{name}-#{rand(1 << 30)}.log")
     env = { "TCROOT_PARENT" => parent,
             "TCROOT" => File.join(parent, TC.basename.to_s),
             "ARCH" => "i386" }
     pid = Process.spawn(env, RbConfig.ruby, WORKER, name, @server.url,
-                        file, pin.to_s, delay.to_s, *marker,
+                        file, pin.to_s, File.join(parent, "go"), *marker,
                         out: log, err: [:child, :out])
     return [pid, log]
+  end
+
+  # Until `n` of the workers with these logs wait for another one; and then
+  # who builds may go on.
+  def let_them_go(parent, logs, waiting:)
+    1000.times {
+      n = logs.count { |l|
+        File.exist?(l) && File.read(l).include?("Waiting for another")
+      }
+      break if n >= waiting
+      sleep 0.01
+    }
+    FileUtils.touch(File.join(parent, "go"))
   end
 
   def test_several_package_managers_on_one_tree
@@ -85,11 +99,11 @@ class TestParallelPackageManagers < Minitest::Test
       tc = Pathname(parent) / TC.basename
       FileUtils.mkdir_p(tc / "cache")
 
-      jobs = (1..4).map { worker(parent, "host_same", "same-1.0.tar.gz",
-                                 same_pin, 1.5) }
-      jobs += own.map { |name, file, pin|
-        worker(parent, name, file, pin, 0.2)
+      jobs = (1..4).map {
+        worker(parent, "host_same", "same-1.0.tar.gz", same_pin)
       }
+      jobs += own.map { |name, file, pin| worker(parent, name, file, pin) }
+      let_them_go(parent, jobs.first(4).map(&:last), waiting: 3)
 
       results = jobs.map { |pid, log|
         Process.wait(pid)
@@ -154,9 +168,10 @@ class TestParallelPackageManagers < Minitest::Test
     Dir.mktmpdir("pkgmgr-parallel-") do |parent|
       FileUtils.mkdir_p(Pathname(parent) / TC.basename / "cache")
       jobs = (1..2).map {
-        worker(parent, "host_same", "same-1.0.tar.gz", pin, 1.0,
+        worker(parent, "host_same", "same-1.0.tar.gz", pin,
                File.join(parent, "refused"))
       }
+      let_them_go(parent, jobs.map(&:last), waiting: 1)
       results = jobs.map { |pid, log|
         Process.wait(pid)
         [$?.exitstatus, pid, File.read(log)]
@@ -204,10 +219,23 @@ class TestParallelPackageManagers < Minitest::Test
     with_fake_tc do |tc|
       dir = (tc / "cache" / Lock::DIR).to_s
       order = []
-      t = Thread.new {
-        Lock.held(dir, "x") { order << :a_in; sleep 0.3; order << :a_out }
+      in_it = Queue.new
+      # Until the other one says that it waits: $stdout is its text.
+      somebody_waits = -> {
+        1000.times {
+          break if $stdout.is_a?(StringIO) && $stdout.string["Waiting"]
+          sleep 0.01
+        }
       }
-      sleep 0.1
+      t = Thread.new {
+        Lock.held(dir, "x") {
+          order << :a_in
+          in_it << 1
+          somebody_waits.call
+          order << :a_out
+        }
+      }
+      in_it.pop
       out = capture_output {
         Lock.held(dir, "x", what: "x") { order << :b_in }
       }
@@ -218,23 +246,31 @@ class TestParallelPackageManagers < Minitest::Test
       # Two readers at once: the second is in while the first still
       # holds, and is not told it waited.
       both = []
+      out_of_it = Queue.new
       r1 = Thread.new {
-        Lock.held(dir, "y", shared: true) { both << 1; sleep 0.6 }
+        Lock.held(dir, "y", shared: true) {
+          both << 1
+          in_it << 1
+          out_of_it.pop(timeout: 10)
+        }
       }
-      sleep 0.1
-      t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      in_it.pop
       Lock.held(dir, "y", shared: true) { |waited|
         both << [2, waited, r1.alive?]
       }
-      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0,
-                      :<, 0.4
+      out_of_it << 1
       r1.join
       assert_equal [1, [2, false, true]], both
 
       # ...and a writer is told, and waits for every reader; the
       # message names the lock when nothing better was given.
-      r2 = Thread.new { Lock.held(dir, "z", shared: true) { sleep 0.3 } }
-      sleep 0.1
+      r2 = Thread.new {
+        Lock.held(dir, "z", shared: true) {
+          in_it << 1
+          somebody_waits.call
+        }
+      }
+      in_it.pop
       seen = nil
       out = capture_output { Lock.held(dir, "z") { |waited| seen = waited } }
       r2.join
