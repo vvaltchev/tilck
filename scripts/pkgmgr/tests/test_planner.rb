@@ -140,6 +140,51 @@ class TestPlanner < Minitest::Test
     end
   end
 
+  # One version is asked for, the default one if none is named, and the
+  # others stay, there for a reason of their own. A forced GCC once took all
+  # six away. Where the one that is asked for is not there, it is installed.
+  def test_force_is_about_the_one_version_that_is_asked_for
+    with_fake_tc do
+      t = two_versions("t")                  # 2.0.0 is the default
+      v1, v2 = Ver("1.0.0"), Ver("2.0.0")
+      replaced = ->(ver) {
+        p = plan([["t", ver]], force: true)
+        left = p.apply(pkgmgr, world_now).of("t").map(&:ver)
+        assert_equal [v1, v2], left.sort
+        assert_equal [ver || v2], p.builds.map(&:ver)
+        p.replaces.map { |r| r.install.ver }
+      }
+      fake_install(t, v1)
+      assert_empty replaced.(nil)
+      assert_equal [v1], plan([["t", v1]], force: true)
+                           .replaces.map { |r| r.install.ver }
+      fake_install(t, v2)
+      assert_equal [v2], replaced.(nil)
+      assert_equal [v2], replaced.(v2)
+      assert_equal [v1], replaced.(v1)
+    end
+  end
+
+  # The real package whose build writes two installs: i386's is about both,
+  # x86_64's about its own.
+  def test_what_a_forced_gnuefi_is_about
+    with_fake_tc do
+      gnuefi = REAL_PACKAGES.find { |p| p.name == "gnuefi" }
+      pkgmgr.register(gnuefi)
+      x64 = scope.with(arch: ALL_ARCHS["x86_64"])
+      both = [scope, x64].map { |sc|
+        fake_install(gnuefi, at: gnuefi.at(sc).coords)
+      }
+      about = ->(sc) {
+        ver = gnuefi.at(sc).default_ver
+        Planner.at_the_place_of(pkgmgr, world_now, "gnuefi", ver, sc)
+               .map(&:path)
+      }
+      assert_equal both.sort, about.(scope).sort
+      assert_equal both.last(1), about.(x64)
+    end
+  end
+
   # One build writes an install for each of two archs, and replaces both, or
   # the one that there is.
   def test_force_is_one_build_for_the_installs_of_two_archs

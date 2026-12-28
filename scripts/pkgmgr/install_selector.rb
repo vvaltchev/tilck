@@ -4,7 +4,7 @@
 #
 # An installation is identified by three things: a package name, a
 # version, and its coordinates. Every operation that acts on one --
-# uninstall, force-remove, "is it installed" -- has to say all three,
+# uninstall, a forced rebuild, "is it installed" -- has to say all three,
 # and for years the code said them as a tuple of loose arguments
 # (ver, compiler, arch, plus "ALL" strings in any of them) matched
 # field by field against InstallInfo. Each field alone is a partial

@@ -189,56 +189,6 @@ class PackageManager
             compared).uniq.sort
   end
 
-  # Remove exactly what a forced reinstall would recreate.
-  #
-  # -f meant "uninstall, then install" when this was written, so the two
-  # halves had to agree about what they cover. It replaces now, and nobody
-  # but the tests calls this. Almost every package writes one tree
-  # per call and the current coordinates are the whole answer --
-  # widening it would delete the riscv64 build of zlib because the
-  # user asked to rebuild the i386 one.
-  #
-  # gnuefi is the exception it has to handle: one call builds i386 AND
-  # x86_64, so removing only the current arch left the other in place
-  # and the reinstall died on the directory it expected to create:
-  #
-  #   File exists - .../tilck-x86_64/.../gnuefi/3.0.17/3.0.17
-  #
-  # (It read as "all versions, current arch" because "ALL" was passed
-  # in the `ver` slot of uninstall's positional list, never the arch.)
-  def force_remove(name, ver = nil, scope: env_scope)
-
-    pkg = @packages.values.find { |p| p.name == name }
-
-    # An orphan has no package object to ask where it would be
-    # rebuilt, so every copy of it goes -- which is what the selector
-    # does for an orphan with no version named.
-    return uninstall(name, false, false, scope: scope) if pkg.nil?
-
-    # Ask where the install about to run will write, and remove exactly
-    # that. Not the arch: an arch covers every board built for it, so a
-    # rebuild of the licheerv-nano zlib took the qemu-virt one with it
-    # and put nothing back. Nothing reported it either -- a package
-    # that is simply gone is "not installed", not "stale" -- and it
-    # surfaced two steps later as a riscv64 build that could not find
-    # zlib.h.
-    # THE version being rebuilt, not every version of the package.
-    # Several versions coexist on purpose -- six gcc majors sit side
-    # by side in one directory -- and `-s host_gcc:16.2.0 -f` removed
-    # all six before building one, so a loop over the majors destroyed
-    # each previous build and left whichever was interrupted with
-    # none.
-    v = ver || pkg.default_ver
-
-    wanted = Planner.coords_of_install_for(pkg, v, scope)
-
-    # Exactly those coordinates, and nothing about the compiler or the
-    # arch: the coordinates ARE the compiler and the arch. A version
-    # that is not there is not an error -- the selector says so and
-    # names nothing, and -f on it is simply an install.
-    return uninstall(name, false, false, v, coords: wanted, scope: scope)
-  end
-
   # An install list never holds a candidate (those have no path), so
   # only the package and the version are asked.
   def get_installed_compilers
@@ -1426,12 +1376,6 @@ class PackageManager
   # nil                 => default/auto/configured from ENV (like install())
   # '*'                 => all architectures
   # other               => specific architecture (e.g. i386)
-  # `coords`, when given, restricts the selection to installations at
-  # exactly those coordinates. The other filters cannot express a board:
-  # `arch` matches every board of that arch at once, which is right for
-  # `-u <pkg> -a riscv64` and wrong for a forced rebuild, where it
-  # deleted the qemu-virt zlib on the way to reinstalling the
-  # licheerv-nano one.
   #
   # Packages this may NEVER remove, whatever it is asked.
   #
@@ -1476,11 +1420,9 @@ class PackageManager
   # WHICH installations `-u` means, as one value (Planner.selector).
   # Returns nil, having said why, when a named version is not there.
   def uninstall_selector(pkg, name, install_list, ver: nil, compiler: nil,
-                         arch: nil, board: nil, coords: nil,
-                         scope: env_scope)
+                         arch: nil, board: nil, scope: env_scope)
     sel = Planner.selector(self, pkg, name, install_list, scope, ver: ver,
-                           compiler: compiler, arch: arch, board: board,
-                           coords: coords)
+                           compiler: compiler, arch: arch, board: board)
     if sel.is_a?(Refusal)
       warning sel.message
       return nil
@@ -1496,11 +1438,11 @@ class PackageManager
 
   # Uninstall: what Planner.plan_uninstall says, printed, then run
   # (Executor) unless `dry`. See the planner for what ver, compiler,
-  # arch and coords mean. Returns how many were taken -- or, in a dry
+  # arch and board mean. Returns how many were taken -- or, in a dry
   # run, how many would be: a caller that reports "removed nothing"
   # when it selected fifty is worse than one that says nothing at all.
   def uninstall(pkg_or_name, dry, force, ver = nil, compiler = nil,
-                arch = nil, board: nil, coords: nil, except: [],
+                arch = nil, board: nil, except: [],
                 host_packages: false, scope: env_scope)
 
     if pkg_or_name.blank?
@@ -1510,8 +1452,8 @@ class PackageManager
     name = pkg_or_name.is_a?(Package) ? pkg_or_name.name : pkg_or_name
     plan = Planner.plan_uninstall(self, world, name, scope, ver: ver,
                                   compiler: compiler, arch: arch,
-                                  board: board, coords: coords,
-                                  force: force, except: except,
+                                  board: board, force: force,
+                                  except: except,
                                   host_packages: host_packages)
 
     plan.notes.each { |n| warning n }

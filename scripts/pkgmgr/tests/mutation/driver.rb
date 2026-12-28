@@ -80,19 +80,18 @@ module Mutation
     ],
     "package_manager.rb" => %w[
       env_scope stack_coords uninstall
-      uninstall_selector uninstall_where force_remove
+      uninstall_selector uninstall_where
       resolve_install_plan install resolved_versions_for
       host_world_names compute_host_world_names host_world_roots
       get_stale_packages get_stale_installs get_upgradable_packages
-      check_inputs built_against deps_of_install with_resolved_versions replace
+      check_inputs built_against deps_of_install replace
       needs_of_install coords_of_install_for
       install_graph held_by held_in_stack refresh
       installs_changed!
       build_dep_graph clean get_installed_compilers
       compose_stack_sysroot sysroot_fragments_of sysroot_left_behind?
     ],
-    "main.rb" => %w[select_host_stack requested_arch request_of
-                    run_outcome run_act],
+    "main.rb" => %w[select_host_stack request_of run_outcome run_act],
   }.freeze
 
   Mutant = Struct.new(:site, :file) do

@@ -1418,7 +1418,7 @@ class Package
     # It disagrees -- but a record written by an older scheme holds a
     # number this one cannot produce, so the disagreement says
     # nothing about the sources.
-    # The record is there: comparable was not nil. So format_of has a
+    # The record is there, as it was read above. So format_of has a
     # number to give.
     if BuildInputs.format_of(inst.path) <= BuildInputs::LAST_INCOMPARABLE
       return :old_format

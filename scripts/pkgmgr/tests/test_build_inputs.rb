@@ -44,12 +44,8 @@ class TestBuildInputsRecord < Minitest::Test
                         argv: "meson setup build --prefix=/x")
       text = File.read(dir / BuildInputs::FILE)
       assert_includes text, "argv"
-      refute_includes BuildInputs.comparable(dir), "argv"
+      refute_includes BuildInputs.comparable_lines(text), "argv"
     end
-  end
-
-  def test_comparable_is_nil_without_a_record
-    Dir.mktmpdir { |d| assert_nil BuildInputs.comparable(Pathname.new(d)) }
   end
 end
 
@@ -109,7 +105,7 @@ class TestBuildIdentity < Minitest::Test
         pkgmgr.refresh
 
         digests = pkg.get_install_list.map { |i|
-          BuildInputs.comparable(i.path)
+          BuildInputs.comparable_lines(File.read(i.path / BuildInputs::FILE))
         }
         assert_equal 2, digests.length
         refute_equal digests[0], digests[1],
@@ -161,14 +157,14 @@ class TestBuildIdentity < Minitest::Test
         pkgmgr.refresh
 
         rv = pkg.get_install_list.first
-        before = BuildInputs.comparable(rv.path)
+        before = File.read(rv.path / BuildInputs::FILE)
 
         with_context(ARCH: ALL_ARCHS["i386"], BOARD: nil) do
           pkgmgr.install("archy")
         end
         pkgmgr.refresh
 
-        assert_equal before, BuildInputs.comparable(rv.path),
+        assert_equal before, File.read(rv.path / BuildInputs::FILE),
                      "the riscv64 record was rewritten by an i386 install"
       end
     end

@@ -5,10 +5,10 @@
 # More than half the bugs this package manager has had are one bug:
 # an operation that acts on a specific installation, performed without
 # saying which one it means. find_install comparing versions instead
-# of Coords; force_remove taking every board of an arch, then every
-# version of a package; the staleness check reading a stack package's
-# flags at whichever stack happened to be current; -f removing a tree
-# nobody was rebuilding. Each was invisible because the wrong answer
+# of Coords; -f taking every board of an arch, then every version of a
+# package, to build one of them again; the staleness check reading a
+# stack package's flags at whichever stack happened to be current. Each
+# was invisible because the wrong answer
 # is a plausible one -- the code returns AN install, just not the one
 # asked for.
 #
@@ -312,14 +312,28 @@ class TestCoordinateMatrix < Minitest::Test
       end
     end
 
-    # -f removes exactly the tree the install is about to recreate.
-    define_method("test_#{axis}_force_remove_leaves_the_other_alone") do
+    # -f builds again what the user is looking at, and nothing else. The
+    # other one was taken away once, for a board and for a version, and
+    # nothing said so: a package that is gone is not a stale one.
+    define_method("test_#{axis}_force_leaves_the_other_alone") do
       with_axis(axis) do |p|
-        p.scope_a.call { pkgmgr.force_remove(p.pkg.name, p.ver_a) }
-        pkgmgr.refresh
+        File.write(p.a.path / "of_the_old_one", "")
+        before = fingerprint(p.b.path)
 
-        refute p.a.path.directory?, "#{axis}: -f removed nothing"
-        assert p.b.path.directory?, "#{axis}: -f took the other one too"
+        plan = p.scope_a.call {
+          asked = [[p.pkg.name, p.ver_a]]
+          Planner.plan_install(pkgmgr, pkgmgr.world, asked, scope, force: true)
+        }
+        assert_equal [p.a.path], plan.replaces.map { |r| r.install.path },
+                     "#{axis}: -f is not about its own"
+        assert_equal 1, plan.actions.length
+
+        capture_output { assert Executor.run(pkgmgr, plan) }
+        assert p.scope_a.call { bound(p.pkg).installed?(p.ver_a) }
+        refute (p.a.path / "of_the_old_one").exist?,
+               "#{axis}: -f built nothing"
+        assert_equal before, fingerprint(p.b.path),
+                     "#{axis}: -f touched the other one"
       end
     end
 
@@ -365,7 +379,7 @@ class TestCoordinateMatrix < Minitest::Test
         before = fingerprint(p.b.path)
 
         p.scope_a.call {
-          pkgmgr.force_remove(p.pkg.name, p.ver_a)
+          pkgmgr.uninstall(p.pkg.name, false, false, p.ver_a)
           pkgmgr.install(p.pkg.name, p.ver_a)
         }
         pkgmgr.refresh
@@ -381,7 +395,9 @@ class TestCoordinateMatrix < Minitest::Test
     # and builds nothing, which is a no-op that looks like a success.
     define_method("test_#{axis}_the_other_does_not_count_as_installed") do
       with_axis(axis) do |p|
-        p.scope_a.call { pkgmgr.force_remove(p.pkg.name, p.ver_a) }
+        p.scope_a.call {
+          pkgmgr.uninstall(p.pkg.name, false, false, p.ver_a)
+        }
         pkgmgr.refresh
 
         plan = p.scope_a.call {

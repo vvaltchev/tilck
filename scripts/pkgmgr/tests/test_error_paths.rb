@@ -35,24 +35,6 @@ class TestErrorPaths < Minitest::Test
     end
   end
 
-  # force_remove has no package object to ask when the name belongs to
-  # an orphan -- an install on disk that no registered package claims,
-  # left by a rename. It falls back to every version at the current
-  # coordinates, which is the only thing it can mean.
-  def test_force_removing_an_orphan
-    with_fake_tc do
-      with_stubbed_externals do
-        dir = target_pkgs(ARCH, FAKE_GCC_VER.to_s) / "ghost" / "1.0.0"
-        FileUtils.mkdir_p(dir)
-        pkgmgr.refresh()
-
-        assert dir.directory?, "the fixture did not create the orphan"
-        pkgmgr.force_remove("ghost")
-        refute dir.directory?, "an orphan cannot be force-removed"
-      end
-    end
-  end
-
   # get_stale_packages skips what this context cannot build. Without
   # the skip it would ask a package about installs it can never have,
   # and report a rebuild nobody can perform.

@@ -14,10 +14,9 @@
 # It knows no package. Where an install goes, which versions a package
 # offers, what it depends on: those are the package's answers, asked
 # of it bound to the scope in hand (Package#at). The one rule of its
-# own is the -f rule: what a forced install removes is exactly what
-# the install would recreate, decided from the same scope and the
-# same world as the plan -- which is what makes the removal and the
-# plan unable to disagree about which installation this is.
+# own is the -f rule: what a forced install replaces is exactly what
+# it would write, decided from the same scope and the same world as
+# the rest of the plan (at_the_place_of).
 #
 
 require 'set'
@@ -218,8 +217,10 @@ module Planner
 
   # What is where an install of `name` at `ver` would go, whole or not:
   # exactly those coordinates, and nothing about the compiler or the arch
-  # on their own -- the coordinates ARE the compiler and the arch. One per
-  # arch the install writes (gnuefi writes three).
+  # on their own -- the coordinates ARE the compiler and the arch. An arch
+  # is not enough: a forced zlib for one board once took the other board's
+  # away. And it is that one version: with -f, one GCC once took all six.
+  # One per arch the install writes (gnuefi's for i386 writes two).
   def at_the_place_of(registry, world, name, ver, scope)
     at = coords_of_install_for(registry.get(name), ver, scope)
     return world.of(name).select { |i|
@@ -614,14 +615,11 @@ module Planner
   #             a name = that arch at its board.
   #   board     nil = the arch's scoped board; "ALL" = every board of
   #             the arch; a name = that board.
-  #   coords    an explicit list of coordinates, which beats all of the
-  #             above (a forced install knows exactly what it will
-  #             rewrite).
   #
   # Returns the selector, or a Refusal saying why when a named version
   # is not there.
   def selector(registry, pkg, name, install_list, scope, ver: nil,
-               compiler: nil, arch: nil, board: nil, coords: nil)
+               compiler: nil, arch: nil, board: nil)
 
     all_pkgs = name.eql?("ALL")
     # The compiler as a Version where it is one; "syscc" as the word.
@@ -631,11 +629,7 @@ module Planner
          end
     ver = nil if ver.blank?
 
-    where = if coords
-      coords.map { |c| CoordsFilter.exact(c) }
-    else
-      uninstall_where(registry, pkg, all_pkgs, cc, arch, board, scope)
-    end
+    where = uninstall_where(registry, pkg, all_pkgs, cc, arch, board, scope)
 
     at_where = install_list.select { |e|
       (all_pkgs || e.pkgname == name) &&
@@ -669,7 +663,7 @@ module Planner
   # removes, and the big host packages are asked for by name, or by
   # the flag that names them all.
   def select(registry, world, name, scope, ver: nil, compiler: nil,
-             arch: nil, board: nil, coords: nil, force: false, except: [],
+             arch: nil, board: nil, force: false, except: [],
              host_packages: false)
 
     raise ArgumentError, "Invalid package name: '#{name}'" if name.blank?
@@ -687,8 +681,7 @@ module Planner
       end
 
     sel = selector(registry, pkg, name, install_list, scope, ver: ver,
-                   compiler: compiler, arch: arch, board: board,
-                   coords: coords)
+                   compiler: compiler, arch: arch, board: board)
     return [[], notes << sel.message] if sel.is_a?(Refusal)
 
     picked = install_list.select { |e|
@@ -722,12 +715,12 @@ module Planner
   end
 
   def plan_uninstall(registry, world, name, scope, ver: nil, compiler: nil,
-                     arch: nil, board: nil, coords: nil, force: false,
-                     except: [], host_packages: false)
+                     arch: nil, board: nil, force: false, except: [],
+                     host_packages: false)
 
     picked, notes = select(registry, world, name, scope, ver: ver,
                            compiler: compiler, arch: arch, board: board,
-                           coords: coords, force: force, except: except,
+                           force: force, except: except,
                            host_packages: host_packages)
 
     # Nothing matched, and the caller named something specific: say

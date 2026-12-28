@@ -3,8 +3,8 @@
 # THE ARGUMENT LAYER OF -u, AS A TABLE.
 #
 # Every -u bug lived in the code that turned (name, version, compiler,
-# arch) into a set of installations: force_remove passing nil where it
-# meant "any", the "syscc" proxy for "host package", the arch that
+# arch) into a set of installations: a forced rebuild passing nil where
+# it meant "any", the "syscc" proxy for "host package", the arch that
 # matched both boards. That code is now one function,
 # PackageManager#uninstall_selector, and this is its table: each row a
 # package of one kind, the arguments as the CLI hands them over, and
@@ -205,16 +205,6 @@ class TestInstallSelector < Minitest::Test
       list = installs(nil, V1, tgt(I386), tgt(RV))
       assert_equal [tgt(I386), tgt(RV)], matched(sel(nil, list), list)
       assert_equal [tgt(RV)], matched(sel(nil, list, arch: "riscv64"), list)
-    end
-  end
-
-  def test_explicit_coordinates_beat_everything
-    with_fake_tc do
-      pkg = FakePackage.new("zlib")
-      pkgmgr.register(pkg)
-      list = installs(pkg, V1, tgt(I386), tgt(RV))
-      s = sel(pkg, list, arch: "ALL", compiler: "ALL", coords: [tgt(RV)])
-      assert_equal [tgt(RV)], matched(s, list)
     end
   end
 

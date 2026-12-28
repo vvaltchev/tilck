@@ -332,15 +332,6 @@ module BuildInputs
                .join("\n")
   end
 
-  # Read back the comparable lines only, on the keys the record is
-  # judged on.
-  def comparable(dir)
-    path = dir / FILE
-    return nil if !File.file?(path)
-    text = File.read(path)
-    return comparable_lines(text, keys: judged_keys(text))
-  end
-
   def write(dir, recipe:, files:, argv: nil, sources: {}, syslibs: {})
     Record.write(dir / FILE, pairs(recipe: recipe, files: files, argv: argv,
                                    sources: sources, syslibs: syslibs))

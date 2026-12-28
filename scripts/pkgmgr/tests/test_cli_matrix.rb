@@ -15,7 +15,7 @@
 #   -C ...        2
 #   -u ...        0
 #
-# The bugs were in the argument-computing layer: force_remove passing
+# The bugs were in the argument-computing layer: a forced rebuild passing
 # nil where it meant "any compiler", uninstall defaulting the compiler
 # through a "syscc" test that stopped being true, -f running outside
 # the stack scope. Every one of them is invisible from below and
