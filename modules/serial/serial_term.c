@@ -32,9 +32,9 @@ STATIC_ASSERT(STERM_UNIT_MAX <= TERM_UNIT_MAX_LEN);
 
 /*
  * The bytes to send for the erase of a character's echo, at most: three for a
- * cell, and one for each column of a tab.
+ * cell, but eight for the last one of a row, and one for each column of a tab.
  */
-#define STERM_ERASE_MAX     MAX(3 * TERM_ECHO_MAX_CELLS, STERM_TABSIZE)
+#define STERM_ERASE_MAX  MAX(3 * (TERM_ECHO_MAX_CELLS - 1) + 8, STERM_TABSIZE)
 
 struct sterm {
 
@@ -157,6 +157,15 @@ static void sterm_send(struct sterm *t, u8 c)
     }
 }
 
+/* A sequence of the terminal itself, that knows where the cursor is after it */
+static void sterm_send_own_seq(struct sterm *t, const char *seq, u16 col)
+{
+    for (const char *p = seq; *p; p++)
+        serial_write(t->serial_port_fwd, *p);
+
+    t->col = col;
+}
+
 static void
 sterm_send_text(struct sterm *t, const char *buf, size_t len, bool onlcr)
 {
@@ -218,9 +227,28 @@ static void sterm_erase_tab(struct sterm *t)
 }
 
 /*
- * There is nothing like an erase on a serial line. For a cell: go back, write a
- * space over what is there, and go back again.
+ * Erases the cell before the cursor. There is nothing like that on a serial
+ * line: go back, write a space over what is there, and go back again.
+ *
+ * It's not like that after the last column. There, the cursor of a terminal
+ * with 80 columns is still on the cell to erase, until the next character: a
+ * backspace goes one cell too far, and a space goes on the next row. But the
+ * terminal can also be wider than what we say to the programs, and then there
+ * is nothing special after 80 columns. So, go to that cell by its number, and
+ * erase up to the end of the row. It's right on both, and it leaves the cursor
+ * where the next character has to go. They are `hpa` and `el` of `linux`, the
+ * terminal type that the programs get from us.
  */
+static void sterm_erase_cell(struct sterm *t)
+{
+    STATIC_ASSERT(STERM_COLS == 80);
+
+    if (t->col == STERM_COLS)
+        sterm_send_own_seq(t, "\033[80G\033[K", STERM_COLS - 1);
+    else
+        sterm_send_text(t, "\b \b", 3, false);
+}
+
 static void
 sterm_draw_erased_echo(term *_t, const u8 *echoed, size_t count, bool last)
 {
@@ -233,11 +261,8 @@ sterm_draw_erased_echo(term *_t, const u8 *echoed, size_t count, bool last)
             continue;
         }
 
-        for (u32 j = 0; j < echoed[i]; j++) {
-            sterm_send(t, '\b');
-            sterm_send(t, ' ');
-            sterm_send(t, '\b');
-        }
+        for (u32 j = 0; j < echoed[i]; j++)
+            sterm_erase_cell(t);
     }
 }
 

@@ -6,6 +6,7 @@
  */
 
 #include <algorithm>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -224,44 +225,103 @@ TEST_F(serial_tty_test, erase_of_a_word_and_of_the_line)
     EXPECT_EQ(echo_of(kill), expected);
 }
 
+/* What the remote terminal does after a character in the last column */
+enum class remote_wrap {
+
+    pending,                /* the cursor stays there, up to the next one */
+    pending_until_a_tab,    /* the same, but a tab ends that: then, no wrap */
+    after_the_last_column,  /* the cursor goes on: a backspace is back there */
+};
+
+static const remote_wrap all_remote_wraps[] = {
+    remote_wrap::pending,
+    remote_wrap::pending_until_a_tab,
+    remote_wrap::after_the_last_column,
+};
+
 /*
- * A row of the terminal on the other side of the line, 80 columns wide. After a
- * character in the last one, the cursor stays there until the next character. A
- * backspace never goes to the row above.
+ * A row of the terminal on the other side of the line. It knows the text and
+ * the sequences that we send, and nothing else. When the row is full, what most
+ * of them do depends on the terminal: then, it must get only the other one.
+ * A backspace never goes to the row above.
  */
 struct remote_row {
 
-    static constexpr int cols = 80;
-    string text = string(cols, ' ');
+    int cols;
+    remote_wrap wrap = remote_wrap::pending;
+    string text;
     int col = 0;
-    bool wrap_pending = false;
+    bool full = false;
+    int rows_above = 0;
+
+    explicit remote_row(int n = 80) : cols(n), text((size_t)n, ' ') { }
+
+    void next_row() {
+        text = string((size_t)cols, ' ');
+        full = false;
+        rows_above++;
+    }
+
+    void receive_char(char c) {
+
+        if (c == '\r') {
+
+            col = 0;
+            full = false;
+
+        } else if (c == '\b') {
+
+            if (!full || wrap != remote_wrap::after_the_last_column)
+                col = max(col - 1, 0);
+
+            full = false;
+
+        } else if (c == '\t') {
+
+            col = min(col / 8 * 8 + 8, cols - 1);
+
+            if (wrap == remote_wrap::pending_until_a_tab)
+                full = false;
+
+        } else {
+
+            ASSERT_TRUE(isprint(c)) << "byte: " << (int)(u8)c;
+
+            if (full) {
+                next_row();
+                col = 0;
+            }
+
+            text[col] = c;
+            full = col == cols - 1;
+            col += !full;
+        }
+    }
 
     void receive(const string &bytes) {
 
-        for (char c : bytes) {
+        for (size_t i = 0; i < bytes.size(); i++) {
 
-            if (c == '\r') {
-                col = 0;
-            } else if (c == '\b') {
-                col = max(col - 1, 0);
-            } else if (c == '\t') {
-                col = min(col / 8 * 8 + 8, cols - 1);
-            } else {
-
-                if (wrap_pending)
-                    *this = remote_row();
-
-                text[col] = c;
-
-                if (col == cols - 1) {
-                    wrap_pending = true;
-                    continue;
-                }
-
-                col++;
+            if (bytes[i] != '\033') {
+                receive_char(bytes[i]);
+                continue;
             }
 
-            wrap_pending = false;
+            const size_t end = bytes.find_first_not_of("[0123456789", i + 1);
+            ASSERT_NE(end, string::npos);
+            const string seq = bytes.substr(i + 1, end - i);
+
+            if (seq == "[80G") {                /* HPA: to that column */
+                col = 79;
+                full = false;
+            } else if (seq == "[K") {           /* EL: erase in line */
+                ASSERT_FALSE(full);
+                fill(text.begin() + col, text.end(), ' ');
+            } else {
+                FAIL() << "sequence: " << seq;
+            }
+
+            i = end;
         }
     }
 };
@@ -333,6 +393,160 @@ TEST_F(serial_tty_test, erase_of_a_tab_that_is_not_there)
 
     sent_by_write("\r" + string(80, 'x'));
     EXPECT_EQ(echo_of("\t" + erase), "\t");
+}
+
+/*
+ * After a character in the last column, the cell to erase is the one where the
+ * cursor is. The next character has to go there.
+ */
+TEST_F(serial_tty_test, erase_after_a_full_row)
+{
+    const string erase = "\x7f";
+    const string kill = "\x15";
+    const string prompt(40, 'P');
+    const char *const ends[] = {
+        "a", "ab", "\t", "\t\t", "a\t", "\ta", "\x01",
+    };
+
+    for (const remote_wrap wrap : all_remote_wraps) {
+        for (const char *end : ends) {
+            for (int fill = 77; fill <= 80; fill++) {
+                for (bool one_by_one : {true, false}) {
+
+                    const string line = string((size_t)fill - 40, 'x') + end;
+                    const string what =
+                        "fill: " + to_string(fill) + ", then: '" + end + "'";
+
+                    remote_row row, expected;
+                    row.wrap = wrap;
+
+                    row.receive(sent_by_write("\r" + prompt));
+                    expected = row;
+                    row.receive(echo_of(line));
+
+                    /*
+                     * The line has gone on the next row: there is no way to
+                     * come back. A character after a full row and a tab does
+                     * that too, or not: it depends on the terminal.
+                     */
+                    const bool tab_and_text = fill == 80 && end == ends[5];
+
+                    if (row.rows_above || tab_and_text) {
+                        echo_of(kill);
+                        continue;
+                    }
+
+                    row.receive(
+                        echo_of(one_by_one ? string(line.size(), 0x7f) : kill)
+                    );
+
+                    ASSERT_EQ(row.text, expected.text) << what;
+                    ASSERT_EQ(row.col, expected.col) << what;
+                    ASSERT_EQ(row.rows_above, 0) << what;
+                    ASSERT_EQ(t->input_ringbuf.elems, 0u) << what;
+                }
+            }
+        }
+    }
+
+    /* The bytes: just the last cell changes. The next character goes there */
+    sent_by_write("\r" + string(79, 'P'));
+    EXPECT_EQ(echo_of("x" + erase), "x" "\033[80G\033[K");
+    EXPECT_EQ(echo_of("y" + erase), "y" "\033[80G\033[K");
+    EXPECT_EQ(echo_of(erase), "");
+}
+
+/*
+ * Any line that stays in the row of its prompt: each ERASE takes the row back
+ * to what it was before that character. WERASE and KILL do it for many of them.
+ */
+TEST_F(serial_tty_test, the_erase_undoes_the_typing)
+{
+    struct step {
+        remote_row row;
+        bool full;                  /* is the row full, for the line? */
+    };
+
+    static const char keys[] = "abcdefgh    \t\t\t\x01\x02";
+    static const char edit_keys[] = "\x7f\x7f\x7f\x17\x15";
+    mt19937 rng(1);
+
+    const auto pick = [&](const char *s) { return s[rng() % strlen(s)]; };
+
+    for (int n = 0; n < 3000; n++) {
+
+        const string prompt(rng() % 80, 'P');
+        vector<step> steps(1);
+        string typed;
+
+        steps[0].row.wrap = all_remote_wraps[rng() % 3];
+        steps[0].row.receive(sent_by_write("\r" + prompt));
+        steps[0].full = false;
+
+        remote_row row = steps[0].row;
+
+        for (int i = 0; i < 120; i++) {
+
+            const bool last = i == 119;
+            const bool edit = last || rng() % 6 == 0;
+            const char key = last ? '\x15' : pick(edit ? edit_keys : keys);
+            const bool two_cells = key < ' ' && key != '\t';
+
+            if (!edit) {
+
+                step s = { row, steps.back().full };
+
+                /* What does not go in this row anymore */
+                if (key != '\t' && (s.full || (two_cells && row.col == 79)))
+                    continue;
+
+                typed += key;
+                row.receive(echo_of(string(1, key)));
+                s.row = row;
+                s.full = s.full || row.full;
+                steps.push_back(s);
+                continue;
+            }
+
+            typed += key;
+            row.receive(echo_of(string(1, key)));
+            steps.resize(1 + (size_t)t->input_ringbuf.elems);
+            ASSERT_EQ(row.text, steps.back().row.text) << prompt << typed;
+            ASSERT_EQ(row.col, steps.back().row.col) << prompt << typed;
+            ASSERT_EQ(row.rows_above, 0) << prompt << typed;
+        }
+
+        ASSERT_EQ(t->input_ringbuf.elems, 0u);
+    }
+}
+
+/*
+ * We say 80 columns to the programs, but the other side can have more of them,
+ * as any window has. Then, after 80 the row is not full, and the text goes on.
+ */
+TEST_F(serial_tty_test, erase_on_a_wider_terminal)
+{
+    for (int prompt_len : { 0, 40, 79, 80, 81 }) {
+        for (int len = 1; len <= 45; len++) {
+            for (bool one_by_one : { true, false }) {
+
+                const string prompt((size_t)prompt_len, 'P');
+                const string line = string((size_t)len - 1, 'x') + "\x01";
+                remote_row row(132), expected(132);
+
+                row.receive(sent_by_write("\r" + prompt));
+                expected = row;
+                row.receive(echo_of(line));
+                row.receive(
+                    echo_of(one_by_one ? string(line.size(), 0x7f) : "\x15")
+                );
+
+                ASSERT_EQ(row.text, expected.text) << prompt_len << ", " << len;
+                ASSERT_EQ(row.col, expected.col) << prompt_len << ", " << len;
+                ASSERT_EQ(row.rows_above, 0);
+            }
+        }
+    }
 }
 
 /* The parts of a UTF-8 character, for example, are not control characters */

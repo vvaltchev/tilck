@@ -53,7 +53,10 @@ The video terminal:
 
 The serial terminal:
 
-- It sends backspace, space, backspace for each cell.
+- It sends backspace, space, backspace for each cell. After the column
+  80, the cursor of the other side is still there, or after it when that terminal
+  is wider: to erase that cell, it sends its number and an erase of the rest of
+  the row, which is right for both.
 - For a tab, it sends the backspaces that it takes to go back to where the tab
   began: it keeps track of the column, from the bytes that it sends, and of the
   width of the tab that ends at each stop of the row, ten numbers for 80
