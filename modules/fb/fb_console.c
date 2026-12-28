@@ -340,19 +340,6 @@ static u32 fb_banner_right_side(char *buf, size_t buf_sz)
     struct datetime d;
     int rc;
 
-    if (batt_charge_pm == -1) {
-
-        /*
-         * Read the current battery charge per mille ONLY IF the value has never
-         * been read. The purpose of this is to avoid forcing battery's
-         * controller to do too many charge reads.
-         *
-         * The actual value is updated peridically by fb_update_banner().
-         */
-
-        fb_banner_update_battery_pm();
-    }
-
     timestamp_to_datetime(get_timestamp(), &d);
 
     if (batt_charge_pm >= 0) {
@@ -453,14 +440,30 @@ void fb_draw_banner(void)
                        vga_rgb_colors[COLOR_BLACK]);
 }
 
+/*
+ * The banner has the number of the terminal on the screen, so no switch to
+ * another one must come while we draw it: that's in a draw unit. But the charge
+ * of the battery comes from ACPI, which can sleep, so nobody can read it in a
+ * unit: only this function does that, before.
+ */
+static void fb_refresh_banner(void)
+{
+    if (!banner_refresh_disabled)
+        fb_banner_update_battery_pm();
+
+    term_unit_begin();
+    {
+        if (!banner_refresh_disabled)
+            fb_draw_banner();
+    }
+    term_unit_end();
+}
+
 static void fb_update_banner(void *unused)
 {
     while (true) {
 
-        if (!banner_refresh_disabled) {
-            fb_banner_update_battery_pm();
-            fb_draw_banner();
-        }
+        fb_refresh_banner();
 
         kernel_sleep(30 * KRN_TIMER_HZ);
     }
@@ -468,9 +471,7 @@ static void fb_update_banner(void *unused)
 
 static u32 fb_console_on_acpi_full_init_func(void *ctx)
 {
-    if (!banner_refresh_disabled)
-        fb_draw_banner();
-
+    fb_refresh_banner();
     return 0;
 }
 
