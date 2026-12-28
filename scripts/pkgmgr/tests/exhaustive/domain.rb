@@ -434,7 +434,8 @@ module Exhaustive
       }
       # One that it has moved on from, which is what a clean-up is about.
       for v in versions_of(p).last do
-        lines << "-u #{n}:#{v}" << "-u #{n}:#{v} -f" << "-u #{n}:#{v} -d"
+        lines << "-u #{n}:#{v}" << "-u #{n}:#{v} -f" \
+              << "-u #{n}:#{v.series}" << "--mark-auto #{n}:#{v}"
       end
       # Every version at once, by ALL and by name: once per version.
       lines << "-s #{n}:ALL" << "-C #{n}:ALL"

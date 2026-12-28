@@ -1141,24 +1141,36 @@ module Planner
   # used to pass as the version "6", build the right compiler out of
   # its series and the whole GTK stack beneath it, and then ask for
   # qemu-6.tar.xz. The version, nil for the default, or a Refusal.
-  def resolve_version(registry, name, ver)
+  #
+  # `world` is for a request about what is installed, as -u and the marks
+  # are: there a version that is installed is one too, offered or not. An
+  # old one could not be removed by its name.
+  def resolve_version(registry, name, ver, world: nil)
     return nil if ver.nil?
-    choices = registry.get(name).installable_versions
-    return ver if choices.empty? || choices.include?(ver)
+    offered = registry.get(name).installable_versions
+    here = world ? world.of(name).map(&:ver).uniq.sort : []
+    choices = offered | here
+    return ver if offered.empty? || choices.include?(ver)
     hits = choices.select { |v| v.to_s.start_with?("#{ver}.") }
     return hits.first if hits.length == 1
-    return Refusal.new(message: "#{name}:#{ver} is not a version #{name} " \
-                                "can install\nAvailable: " \
-                                "#{choices.join(', ')}")
+
+    why = "#{name}:#{ver} is not a version #{name} can install"
+    if world
+      why += ", nor one that is installed\nInstalled: " +
+             (here.empty? ? "none" : here.join(", "))
+    end
+    return Refusal.new(message: "#{why}\nAvailable: #{offered.join(", ")}")
   end
 
   # [name, ver] as typed to [registered name, version], with the note
-  # a short name earns; or a Refusal.
-  def resolve_target(registry, name, ver)
+  # a short name earns; or a Refusal. `world`: resolve_version.
+  def resolve_target(registry, name, ver, world: nil)
     full = resolve_name(registry, name)
     return full if full.is_a?(Refusal)
     full, note = full
-    v = ver == :all ? :all : resolve_version(registry, full, ver)
+    v = if ver == :all then :all
+        else resolve_version(registry, full, ver, world: world)
+        end
     return v if v.is_a?(Refusal)
     return [full, v, note]
   end
@@ -1440,7 +1452,7 @@ module Planner
       elsif world.orphans.any? { |o| o.pkgname == name }
         n, v = name, ver
       else
-        t = resolve_target(registry, name, ver)
+        t = resolve_target(registry, name, ver, world: world)
         return Outcome.refused(world, t.message) if t.is_a?(Refusal)
         n, v, note = t
         acts << Act.make(nil, notes: [note]) if note
@@ -1488,25 +1500,25 @@ module Planner
   # --mark-manual / --mark-auto: the same selection as -u, re-marked.
   def step_mark(registry, world, req, scope, manual)
     acts = []
+    after = world
     for name, ver in req.targets do
       if name == :all
         n, v = "ALL", ver
       else
-        t = resolve_target(registry, name, ver)
-        return Outcome.refused(world, t.message, acts: acts) \
-          if t.is_a?(Refusal)
+        t = resolve_target(registry, name, ver, world: world)
+        return Outcome.refused(world, t.message) if t.is_a?(Refusal)
         n, v, note = t
         acts << Act.make(nil, notes: [note]) if note
       end
-      plan = plan_mark(registry, world, n, manual, scope,
+      plan = plan_mark(registry, after, n, manual, scope,
                        ver: v == :all ? "ALL" : v,
                        compiler: cc_word(req), arch: arch_word(req),
                        board: board_word(req), force: req.force,
                        host_packages: req.host_packages)
       acts << Act.make(plan)
-      world = plan.apply(registry, world) if !req.dry
+      after = plan.apply(registry, after)
     end
-    return Outcome.ok(world, acts: acts)
+    return Outcome.ok(req.dry ? world : after, acts: acts)
   end
 
   def step_autoremove(registry, world, req, scope)

@@ -844,12 +844,17 @@ built against them in turn, and asks:
   * **r**, remove: all of the list goes too, the dependents first;
   * **n**, nothing, and exit code 1, as when there is no terminal to ask at.
 
-What is named in one command line, or by `ALL`, goes together, and nobody asks
-about it. `-d` shows the list and the choices. `-f` removes it in any case, with
-a warning that has the same list, and `--check-for-updates` says then what they
-need (see [Build identity](#build-identity)). A Tilck stack is never in the
-list: it is only a list of packages itself, so there is nothing to build again,
-and the next run without a mode installs what is missing from it.
+`-u <pkg>:<ver>` takes any version that is installed, whether the package still
+offers it or not, and so do the marks; one that is neither installed nor offered
+is refused, with a list of both. All the names of a line are looked at before
+anything is done, so a line with a wrong one removes nothing. What is named in
+one command line, or by `ALL`, goes together, and nobody asks about it.
+
+`-d` shows the list and the choices. `-f` removes it in any case, with a warning
+that has the same list, and `--check-for-updates` says then what they need (see
+[Build identity](#build-identity)). A Tilck stack is never in the list: it is
+only a list of packages itself, so there is nothing to build again, and the next
+run without a mode installs what is missing from it.
 
 ## Manual and automatic installs
 

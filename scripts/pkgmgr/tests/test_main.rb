@@ -1485,6 +1485,42 @@ class TestMainResolvesVersions < Minitest::Test
     end
   end
 
+  # -u and the marks are about what is installed: a version that the package
+  # has moved on from is one to name there, and nowhere else.
+  def test_an_installed_version_can_be_removed_by_name
+    with_fake_tc do
+      with_stubbed_externals do
+        c = choosy
+        pkgmgr.register(c)
+        rc, out = run_cli("-u", "choosy:5.0.0", "-q")
+        assert_equal 1, rc
+        assert_match(/^ERROR: Installed: none$/, out)
+
+        %w[5.0.0 6.1.0].each { |v| fake_install(c, Ver(v)) }
+        assert_equal 1, run_cli("-s", "choosy:5.0.0", "-d", "-q").first
+        assert_equal 0, run_cli("--mark-auto", "choosy:5", "-q").first
+        assert_equal [Ver("5.0.0")],
+                     pkgmgr.world.of("choosy").reject(&:manual).map(&:ver)
+
+        # Every name is looked at before the first is marked.
+        rc, = run_cli("--mark-auto", "choosy:6.1.0", "nosuch", "-q")
+        assert_equal 1, rc
+        assert_equal 1, pkgmgr.world.of("choosy").count(&:manual)
+
+        # A series that is of two, one here and one on offer, is neither.
+        for v in %w[6 9.9.9] do
+          rc, out = run_cli("-u", "choosy:#{v}", "-q")
+          assert_equal 1, rc
+          assert_match(/choosy:#{v} is not a version .*, nor one/, out)
+          assert_match(/Installed: 5.0.0, 6.1.0\n.*Available: 6.2.0, 7.2.0/,
+                       out)
+        end
+        assert_equal 0, run_cli("-u", "choosy:5.0.0", "-q").first
+        assert_equal [Ver("6.1.0")], pkgmgr.world.of("choosy").map(&:ver)
+      end
+    end
+  end
+
   def test_a_version_nobody_offers_is_refused_with_the_list
     with_fake_tc do
       with_stubbed_externals do

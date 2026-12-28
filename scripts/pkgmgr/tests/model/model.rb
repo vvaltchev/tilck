@@ -575,12 +575,18 @@ module Model
   # the door. A package declaring nothing takes the version as
   # written. `host_qemu:6` is 6.2.0; `host_qemu:9.9.9` is refused
   # before a compiler is built for it.
-  def resolve_versions(registry, targets)
+  #
+  # SPEC: -u and the marks are about what is installed (`world`), so for them
+  # a version that is installed is one too, whether the package still offers
+  # it or not. The implementation refused -u of a compiler that it had moved
+  # on from, and only ALL reached it, together with those of today.
+  def resolve_versions(registry, targets, world: [])
     out = targets.map { |n, v|
       s = registry[n]
       next [n, v] if v.nil? || v == :all || s.nil? || s.versions.empty?
-      next [n, v] if s.versions.include?(v)
-      hits = s.versions.select { |x| x.to_s.start_with?("#{v}.") }
+      valid = s.versions | keys_of(world, n).map(&:ver)
+      next [n, v] if valid.include?(v)
+      hits = valid.select { |x| x.to_s.start_with?("#{v}.") }
       return [nil, "#{n}:#{v} is not a version #{n} can install"] \
         if hits.length != 1
       [n, hits.first]
@@ -861,7 +867,7 @@ module Model
       return [nil, "Package not found: #{name}"] \
         if keys_of(world, name).empty?
     end
-    return resolve_versions(registry, targets)
+    return resolve_versions(registry, targets, world: world)
   end
 
   # SPEC: the targets of a line one after the other, each in the world that
