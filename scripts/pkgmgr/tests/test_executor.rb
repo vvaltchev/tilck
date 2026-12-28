@@ -66,17 +66,24 @@ class TestExecutor < Minitest::Test
     end
   end
 
-  def test_a_forced_build_removes_and_leaves_what_the_plan_says
+  # A forced build is one, whatever is there, and of a package asked for now.
+  def test_a_forced_build_replaces_and_leaves_what_the_plan_says
     with_fake_tc do
       t = FakePackage.new("t")
       pkgmgr.register(t)
-      fake_install(t, mark: :auto)
-      before = world_now
-      plan = Planner.plan_install(pkgmgr, before, [["t", nil]], scope,
-                                  force: true)
-      assert_equal [Remove, Build], plan.actions.map(&:class)
-      assert run_plan(plan)
-      assert_same_world(plan.apply(pkgmgr, before), tree, "forced build")
+      for record in %i[ok broken] do
+        dir = fake_install(t, mark: :auto, origin: :pinned, record: record)
+        File.write(dir / "old", "")
+        before = world_now
+        plan = Planner.plan_install(pkgmgr, before, [["t", nil]], scope,
+                                    force: true)
+        assert_equal [Replace], plan.actions.map(&:class)
+        assert run_plan(plan)
+        assert_same_world(plan.apply(pkgmgr, before), tree, "forced build")
+        refute (dir / "old").exist?
+        i = tree.installs.first
+        assert_equal [true, true], [i.default_install, i.manual]
+      end
     end
   end
 
@@ -687,17 +694,17 @@ class TestARefusedInstall < Minitest::Test
     end
   end
 
-  # A forced install takes the old one away first, and says so: refused,
-  # there is none.
-  def test_a_forced_install_that_is_refused_leaves_none
+  # Forced, a build is one more that has an old install to put back. It once
+  # took it away first, and left none.
+  def test_a_forced_install_that_is_refused_leaves_the_old_one
     with_a_stack do |lib|
-      was = contents
       install(lib)
+      lib.now[:text] = "second"
       lib.define_singleton_method(:post_sysroot_check) { |v = nil| false }
       plan = installing("host_lib", force: true)
-      assert_equal [Remove, Build], plan.actions.map(&:class)
-      capture_output { refute build(plan) }
-      assert_empty Laws.touched(was, contents)
+      assert_equal [Replace], plan.actions.map(&:class)
+      assert_changes_nothing("host_lib", plan)
+      assert_equal "first", File.read(in_sysroot(lib))
     end
   end
 
@@ -1072,17 +1079,23 @@ class TestARefusedInstall < Minitest::Test
     end
   end
 
+  # A plan that removes `lib`, then the others, and then builds `lib`: what no
+  # command line comes to, and any plan can.
+  def removing_and_installing(lib, *others)
+    gone = [lib, *others].flat_map { |p| uninstalling(p.name).actions }
+    rest = World.of(tree.installs.reject { |i| i.pkgname == lib.name })
+    plan = Planner.plan_install(pkgmgr, rest, [[lib.name, nil]], scope)
+    assert_equal [Build], plan.actions.map(&:class)
+    return plan.with(actions: gone + plan.actions)
+  end
+
   # A run that fails at one of its removals ends there, and what was removed
   # before it is in the sysroot no more.
   def test_a_removal_that_fails_after_another
     with_a_stack do |lib|
       install(lib)
       gone, stays = [lib, pkgmgr.get("host_other")]
-      plan = installing(gone.name, force: true)
-      assert_equal [Remove, Build], plan.actions.map(&:class)
-      plan = plan.with(actions: plan.actions.insert(
-        1, *uninstalling(stays.name).actions
-      ))
+      plan = removing_and_installing(gone, stays)
       really = Executor.method(:take_out)
       fails = ->(path) {
         raise Errno::EACCES, "no" if path.to_s.include?("/other/")
@@ -1207,8 +1220,7 @@ class TestARefusedInstall < Minitest::Test
   def test_nothing_is_built_when_the_sysroot_cannot_be_composed
     with_a_stack do |lib|
       install(lib)
-      plan = installing("host_lib", force: true)
-      assert_equal [Remove, Build], plan.actions.map(&:class)
+      plan = removing_and_installing(lib)
       no = ->(*) { raise Sysroot::ConflictError, "a is in both" }
       out = capture_output {
         Executor.stub(:recompose_all, no) { refute build(plan) }

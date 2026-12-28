@@ -904,8 +904,8 @@ module Main
       '-f', '--force',
       'Force. Meaning depends on the MODE. In uninstall mode, this includes',
       'the cross-compilers, when the package name is ALL. In install mode',
-      '(-s), this forces an uninstall+install cycle for each requested',
-      'package even if already installed. [FLAG]'
+      '(-s), each requested package is built again where it is installed',
+      'already: the old one stays if that fails. [FLAG]'
     ) { @opts[:force] = true }
 
     p.on(
@@ -1090,13 +1090,12 @@ module Main
 
   # --- what a plan looks like on the terminal -------------------------------
 
-  def show_removals(plan, dry)
-    info "Force mode (-f): #{dry ? 'would remove' : 'removing'} requested " \
-         "packages"
-    for r in plan.removes do
+  def show_forced(plan, dry)
+    info "Force mode (-f): #{dry ? 'would build' : 'building'} again what " \
+         "is installed of the requested packages"
+    for r in plan.replaces do
       i = r.install
-      info "  #{dry ? 'Would force-remove' : 'Force-removing'}: " \
-           "#{i.pkgname}:#{i.ver}"
+      info "  #{dry ? 'Would replace' : 'Replacing'}: #{i.pkgname}:#{i.ver}"
     end
   end
 
@@ -1368,7 +1367,7 @@ module Main
         info "Building into the #{Coords.stack_name(plan.scope.stack)} stack"
       end
 
-      show_removals(plan, dry) if req.force
+      show_forced(plan, dry) if req.force
       show_marks(plan, dry)
 
       if plan.builds.empty?

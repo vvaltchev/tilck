@@ -103,27 +103,17 @@ module Planner
     return pkg.dep_list_for(ver).to_h { |d| [d.name, bound.fetch(d.name)] }
   end
 
-  # --- what -f removes ------------------------------------------------------
-
-  # The installations a forced install of `name` at `ver` recreates:
-  # exactly those coordinates, and nothing about the compiler or the
-  # arch on their own -- the coordinates ARE the compiler and the
-  # arch. One per arch the install writes (gnuefi writes three), whole or
-  # not.
-  def forced(registry, world, name, ver, scope)
-    v = ver || registry.get(name).at(scope).default_ver
-    return at_the_place_of(registry, world, name, v, scope)
-  end
-
   # --- the install plan ------------------------------------------------------
 
-  # What `-s requested` does, in order: the forced removals, the
-  # re-marks, then every requested package that is not installed at its
-  # bound version, and everything that these need and that is not,
-  # dependencies first. So each build finds its whole closure there.
+  # What `-s requested` does, in order: the re-marks, then every
+  # requested package that is not installed at its bound version, and
+  # everything that these need and that is not, dependencies first. So
+  # each build finds its whole closure there.
   #
   #   requested   [[name, ver-or-nil], ...]
-  #   force       remove what the request would recreate, first
+  #   force       build what is requested where it is installed too: as
+  #               one that is asked for now, and in place of the one that
+  #               is there (Replace), which is not removed for it
   #   claimed     names the request speaks for: asked for by name, or
   #               the default set. Manual when built, and re-marked
   #               manual when already here as somebody's dependency
@@ -158,18 +148,13 @@ module Planner
 
     actions = []
 
-    if force
-      for name, ver in requested do
-        for inst in forced(registry, world, name, ver, scope) do
-          actions << Remove.new(install: inst)
-        end
-      end
-    end
-
-    # The world the builds start from: what -f is about to take away
-    # is not there.
-    gone = actions.map(&:install).to_set
-    world = World.of(world.installs.reject { |i| gone.include?(i) })
+    # The world in which it is decided what to build: what -f builds again
+    # is not there. At the version that the request means, which a pin
+    # beside it may have moved.
+    old = !force ? [] : requested.flat_map { |name, _|
+      at_the_place_of(registry, world, name, bound[name], scope)
+    }
+    world = World.of(world.installs.reject { |i| old.include?(i) })
 
     # A package asked for by name is the user's from now on, even when
     # it was already here as somebody's dependency, at the version the
@@ -218,17 +203,23 @@ module Planner
         mark = :manual if here.any?(&:manual)
       end
 
-      actions << Build.new(
+      build = Build.new(
         name: name, ver: ver, scope: scope, origin: origin, mark: mark,
         bound: bound, against: against_of(pkg.at(scope), ver, bound)
       )
+      # One build for all that it writes, the installs of two archs too.
+      there = old.find { |i| i.pkgname == name }
+      actions << (there ? Replace.new(install: there, build: build) : build)
     end
 
     return Plan.new(actions: actions, scope: scope, bound: bound,
                     notes: notes)
   end
 
-  # What is where an install of `name` at `ver` would go, whole or not.
+  # What is where an install of `name` at `ver` would go, whole or not:
+  # exactly those coordinates, and nothing about the compiler or the arch
+  # on their own -- the coordinates ARE the compiler and the arch. One per
+  # arch the install writes (gnuefi writes three).
   def at_the_place_of(registry, world, name, ver, scope)
     at = coords_of_install_for(registry.get(name), ver, scope)
     return world.of(name).select { |i|
@@ -1129,7 +1120,7 @@ module Planner
 
       # Arch AND board support for each requested package, here,
       # before -f has removed anything: the board used to be checked
-      # inside the install, after the forced removal, and `-s ub -f`
+      # inside the install, after -f had removed the old one, and `-s ub -f`
       # on the wrong board deleted the install and then refused to
       # rebuild it.
       skipped = false

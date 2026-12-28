@@ -1175,8 +1175,14 @@ gone, is composed by the next run that writes. Nor does a killed run end what it
 had started: that runs on, and the next build waits for it (see "One package
 manager at a time").
 
-`-s <pkg> -f` is not a rebuild: it uninstalls and then installs. When that
-install fails, there is none.
+`-s <pkg> -f` and `--rebuild` do the same with what they build: each new install
+takes the place of the old one when it is accepted, and not before. They differ
+in what that is. `--rebuild` is about every install that is stale or broken, each
+at its version and against what it was built against. `-s -f` is about the
+packages named, stale or not, built as if they were asked for for the first time.
+A file that has moved from one package to another is the one thing that this does
+not go through, as the old install of the first still has it: remove both, and
+install them.
 
 **A stop (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`) ends the run in one way,
 wherever it comes**: what the run had started is ended, what it had set aside is

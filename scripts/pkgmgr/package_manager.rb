@@ -189,10 +189,11 @@ class PackageManager
             compared).uniq.sort
   end
 
-  # Remove exactly what a forced reinstall is about to recreate.
+  # Remove exactly what a forced reinstall would recreate.
   #
-  # -f means "uninstall, then install", so the two halves have to
-  # agree about what they cover. Almost every package writes one tree
+  # -f meant "uninstall, then install" when this was written, so the two
+  # halves had to agree about what they cover. It replaces now, and nobody
+  # but the tests calls this. Almost every package writes one tree
   # per call and the current coordinates are the whole answer --
   # widening it would delete the riscv64 build of zlib because the
   # user asked to rebuild the i386 one.

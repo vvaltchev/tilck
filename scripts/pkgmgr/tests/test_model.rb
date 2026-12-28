@@ -587,6 +587,22 @@ class TestModel < Minitest::Test
                                origin: :pinned)), o.world
   end
 
+  # ...and forced, it is what is at the pin that is built again. The
+  # implementation removed the default version too, and did not build it.
+  def test_a_forced_dependency_is_the_pinned_version
+    r = reg(Model::Shape.make("host_a", :distro,
+                              deps: [["host_x", "2.0.0"]]),
+            Model::Shape.make("host_x", :distro,
+                              versions: %w[1.0.0 2.0.0]))
+    a = k("host_a", "1.0.0", distro)
+    old = k("host_x", "1.0.0", distro, record: :changed)
+    w = Model.world(a, old, k("host_x", "2.0.0", distro, origin: :pinned,
+                              record: :changed, mark: :auto))
+    o = go(r, w, "-s host_a host_x -f", inv)
+    assert_equal Model.world(a, old, k("host_x", "2.0.0", distro,
+                                       origin: :pinned)), o.world
+  end
+
   # --upgrade: the new version is the user's exactly as much as the
   # old one was.
   def test_upgrade_keeps_the_mark

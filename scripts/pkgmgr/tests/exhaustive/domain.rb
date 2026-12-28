@@ -397,8 +397,8 @@ module Exhaustive
       end
     end
 
-    # Two asked for at once. With -f both are removed before either is
-    # built, and one may need the other through a third that is there.
+    # Two asked for at once. With -f both are built again, neither as if it
+    # were there, and one may need the other through a third that is there.
     pkgs.reject(&:metapackage?).map(&:name).combination(2) { |x, y|
       lines << "-s #{x} #{y}" << "-s #{x} #{y} -f"
     }

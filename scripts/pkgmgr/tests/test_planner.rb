@@ -110,25 +110,53 @@ class TestPlanner < Minitest::Test
     end
   end
 
-  # --- -f: what goes is what comes back ------------------------------------
+  # --- -f: what is replaced is what comes back -----------------------------
 
-  def test_force_removes_exactly_what_the_request_recreates
+  def test_force_replaces_exactly_what_the_request_recreates
     with_fake_tc do
       a, b, c = chain
-      [a, b, c].each { |p| fake_install(p) }
+      dir = [a, b, c].map { |p| fake_install(p) }.first
       p = plan([["a", nil]], force: true)
-      assert_equal ["a"], p.removes.map { |r| r.install.pkgname }
-      assert_equal ["a"], p.builds.map(&:name), "the dependencies stay"
-      assert_equal p.actions.first, p.removes.first, "removal comes first"
+      assert_equal [Replace], p.actions.map(&:class), "the dependencies stay"
+      r = p.replaces.first
+      assert_equal ["a", dir, "a"],
+                   [r.install.pkgname, r.install.path, r.build.name]
     end
   end
 
+  # What is built is in the order in which it is built, replaced or not.
   def test_force_on_what_is_not_installed_is_an_install
     with_fake_tc do
-      chain
+      _, b, = chain
       p = plan([["a", nil]], force: true)
-      assert_empty p.removes
+      assert_equal [Build] * 3, p.actions.map(&:class)
       assert_equal %w[c b a], p.builds.map(&:name)
+
+      fake_install(b)
+      p = plan([["a", nil], ["b", nil]], force: true)
+      assert_equal [Build, Replace, Build], p.actions.map(&:class)
+      assert_equal %w[c b a], p.builds.map(&:name)
+      assert_empty p.removes
+    end
+  end
+
+  # One build writes an install for each of two archs, and replaces both, or
+  # the one that there is.
+  def test_force_is_one_build_for_the_installs_of_two_archs
+    archs = [ALL_ARCHS["i386"], ALL_ARCHS["x86_64"]]
+    for there in [archs, archs.first(1), archs.last(1)] do
+      reset_pkgmgr!
+      with_fake_tc do
+        t = FakePackage.new("t", arch_list: archs)
+        t.define_singleton_method(:install_archs) { |v = nil| archs }
+        pkgmgr.register(t)
+        there.each { |a|
+          fake_install(t, at: t.at(scope.with(arch: a)).coords)
+        }
+        p = plan([["t", nil]], force: true)
+        assert_equal [Replace], p.actions.map(&:class)
+        assert_equal 2, p.apply(pkgmgr, world_now).installs.length
+      end
     end
   end
 

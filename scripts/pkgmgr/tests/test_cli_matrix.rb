@@ -391,10 +391,10 @@ class TestCliMatrix < Minitest::Test
     end
   end
 
-  # -f is a removal followed by an install, and both halves have to
-  # mean the same installation. When they did not, the run announced
-  # a removal and then said "already installed" -- twice, for two
-  # different reasons.
+  # -f builds again what is installed. While it was a removal followed by
+  # an install, both halves had to mean the same installation; when they
+  # did not, the run announced a removal and then said "already
+  # installed" -- twice, for two different reasons.
   def test_s_force_actually_reinstalls
     with_fake_tc do
       with_stubbed_externals do

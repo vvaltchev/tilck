@@ -779,7 +779,7 @@ class TestMainDryRunInstall < Minitest::Test
         result, out = run_cli("-s", "foo", "-f", "-d")
         assert_equal 0, result
         # Dry-run force message, no actual uninstall.
-        assert_match(/Would force-remove: foo/, out)
+        assert_match(/Would replace: foo:1\.0\.0/, out)
         # Package still installed (nothing was removed).
         assert bound(pkgmgr.get("foo")).installed?(Ver("1.0.0"))
       end
@@ -1669,7 +1669,9 @@ class TestMainSaysWhatFails < Minitest::Test
 
     define_method("test_an_install_stopped_by_#{what}") do
       with_stops(how: how) do
-        assert_says([said, "Could not install: stops"], "-s", "stops", "-f")
+        assert_says([said, "Could not rebuild: stops"], "-s", "stops", "-f")
+        assert_equal ["1.0.0"], pkgmgr.world.of("stops").map { |i| i.ver.to_s }
+        run_cli("-u", "stops")
         assert_says([said, "Could not install: stops"], "-s", "stops")
       end
     end

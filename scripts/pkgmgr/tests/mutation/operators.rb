@@ -53,6 +53,8 @@
 #       after a kill
 #   O24 what a killed build had set aside,  settle(r, a) -> nil
 #       not looked for
+#   O25 a build in the place of an install  Replace.new(install: i,
+#       that does not know of it              build: b) -> b
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -343,6 +345,13 @@ module Mutation
       # once deleted by the next.
       if %i[settle forget_the_kept].include?(name) && !args.empty?
         add(out, file, tree, unit.range, "O24", "nil")
+      end
+
+      # O25: built as where there is none, an install that is there is
+      # skipped, or removed for it first.
+      if name == :new && recv && tree.text(recv) == "Replace" &&
+         (as = tree.text(args.last)[/\bbuild: (.*)\z/m, 1])
+        add(out, file, tree, unit.range, "O25", as)
       end
 
     when :assign

@@ -449,8 +449,8 @@ module Model
   # only its direct dependencies'. So what is missing behind an installed
   # package is planned too, and before the build that needs it. The
   # implementation stopped at anything installed: with b installed and c
-  # not, or both a and c removed by -f, it built a, which needs b, which
-  # needs c, first of all and with no c.
+  # not, or both a and c forced, it built a, which needs b, which needs c,
+  # first of all and with no c.
   #
   # `asked`: the versions in the roots are the user's words.
   def plan(registry, world, roots, scope, asked: true)
@@ -597,11 +597,14 @@ module Model
       end
     end
 
-    # SPEC: a version conflict is found before -f removes anything.
+    # SPEC: a version conflict is found before anything is touched.
     begin
-      entries, scope, bound = plan(registry,
-                                   force_removed(registry, world, req, scope),
-                                   roots, scope)
+      bound, = bind_versions(registry, roots, scope)
+      scope = scope.with(stack: bound["host_gcc"] || scope.stack)
+      if req.force
+        rest = but_the_forced(registry, world, names, bound, scope)
+      end
+      entries, scope, bound = plan(registry, rest || world, roots, scope)
     rescue Conflict => e
       return Outcome.new(1, world, "Version conflict: #{e.message}")
     end
@@ -629,7 +632,9 @@ module Model
       world = remarked(world, here, :manual) if !here.empty?
     end
 
-    world = force_removed(registry, world, req, scope) if req.force
+    if req.force
+      world = but_the_forced(registry, world, names, bound, scope)
+    end
 
     if entries.empty?
       return Outcome.new(0, world, "already installed")
@@ -665,25 +670,24 @@ module Model
                           mark: mark)
   end
 
-  # -f: the exact installations the requested roots would recreate,
-  # removed. Nothing else -- not the other versions, not the other
-  # boards, not the other stacks.
-  def force_removed(registry, world, req, scope)
-
-    return world if !req.force
-
-    out = world.dup
-
-    for name, ver in req.targets do
-      s = registry[name]
-      v = ver || s.default_ver
-      for c in install_coords(s, scope) do
-        out = out.reject { |k| k.name == name && k.ver == v && k.coords == c }
-             .to_set
-      end
-    end
-
-    return out
+  # -f: the world but for the exact installations that the requested roots
+  # are built in the place of. Nothing else -- not the other versions, not
+  # the other boards, not the other stacks. The version is the one that the
+  # request means, which a pin beside it may have moved. The implementation
+  # took the default one all the same: -s host_a host_x -f, where host_a
+  # pins host_x to 2.0.0, removed the 1.0.0, and built none.
+  #
+  # SPEC: that is the world in which it is decided what is built, and as
+  # what: each of them, whole or not, as one that is asked for now. On disk
+  # none of them is removed first. Each is there, or can be, until the new
+  # one is accepted (ends), as one that --rebuild builds again: the two
+  # differ in what they build, and in nothing else. The implementation
+  # removed them all, and then built: when a build failed there was none.
+  def but_the_forced(registry, world, names, bound, scope)
+    return world.reject { |k|
+      names.include?(k.name) && k.ver == bound[k.name] &&
+        install_coords(registry[k.name], scope).include?(k.coords)
+    }.to_set
   end
 
   def with_installed(registry, world, name, ver, origin, scope,

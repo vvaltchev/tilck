@@ -29,7 +29,7 @@ Build = Data.define(:name, :ver, :scope, :origin, :mark, :bound, :against) do
   def to_s = "build #{name} #{ver} (#{origin}, #{mark})"
 end
 
-# One installation removed: what -f takes away before rebuilding.
+# One installation removed.
 Remove = Data.define(:install) do
   def to_s = "remove #{install.pkgname} #{install.ver} at #{install.coords}"
 end
@@ -52,7 +52,16 @@ end
 # the request bound, and what the planning had to say (a pin that
 # displaced a default, for instance).
 Plan = Data.define(:actions, :scope, :bound, :notes) do
-  def builds  = actions.grep(Build) + actions.grep(Replace).map(&:build)
+  # In the order in which they run.
+  def builds
+    return actions.filter_map { |a|
+      case a
+      when Build   then a
+      when Replace then a.build
+      end
+    }
+  end
+
   def replaces = actions.grep(Replace)
   def removes = actions.grep(Remove)
   def marks   = actions.grep(Mark)

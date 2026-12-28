@@ -2096,8 +2096,8 @@ class Package
     # that looks complete and was not detected as one, which should
     # not happen (installed? should have caught it). Refuse rather
     # than silently overwrite a valid install. The user can clear the
-    # ambiguity with `-f` (which pre-uninstalls through the main CLI
-    # flow) or `-u <pkg>`.
+    # ambiguity with `-f` (the executor sets aside whatever is there) or
+    # `-u <pkg>`.
     if final_ver_dir.exist?
       error "#{name}: final install dir #{final_ver_dir} already " \
             "exists and looks complete, but the package was not " \
