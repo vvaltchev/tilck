@@ -54,6 +54,11 @@ static int batt_charge_pm = -1;
 
 static struct video_interface framebuffer_vi;
 
+/*
+ * Copies the pixels of the cursor's cell, as they are without the cursor. They
+ * go back there when the cursor blinks, moves or gets disabled: so, whatever
+ * draws in that cell must save them again, or it will show the old ones.
+ */
 static void fb_save_under_cursor_buf(void)
 {
     if (!under_cursor_buf)
@@ -197,6 +202,9 @@ static void fb_set_row_optimized(u16 row, u16 *data, bool fpu_allowed)
                           data,
                           fb_term_cols,
                           fpu_allowed);
+
+    if (row == cursor_row)
+        fb_save_under_cursor_buf();
 
     fb_reset_blink_timer();
 }
