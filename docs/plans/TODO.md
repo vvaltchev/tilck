@@ -285,3 +285,36 @@ and the study is a piece of design work of its own.
   i386, where a task and its process must fit in 1024.
 - **What the frame of a handler holds.** Whether the state of the FPU of the
   interrupted code has to be saved there too was not checked.
+
+## A draw unit is bounded in bytes, not in work
+
+**Added:** 2026-12-27, from the review of the console that followed the
+fixes of the escape sequences (`CSI M` and the others).
+
+**What is missing.** A terminal draws a write one unit at a time, with the
+preemption disabled for the whole unit, so that nothing else changes the
+terminal in the middle (`include/tilck/kernel/term_aux.h`,
+`kernel/tty/term_aux.c`). A unit is at most 80 bytes, or up to a newline:
+the comment there says "a line of the screen at most". That bounds the
+bytes, and not the work that they ask for:
+
+- `\v` and `\f` are line feeds that do not end a unit. 80 of them on the
+  last row are 80 redraws of the whole screen in one unit.
+- `ESC M` on the first row of the screen is 40 redraws per unit, `CSI S`
+  26, and entering and leaving the alternate screen 5, each with two copies
+  of the whole screen.
+
+So a program can keep the preemption disabled for as long as tens of full
+redraws take, by writing 80 bytes. Nothing is corrupted by it: it is a
+question of latency, which matters for the real-time direction of the
+project (`realtime-roadmap.md`).
+
+**Why it was put off.** The owner's decision: first the console's behaviour
+is made right, then this is looked at. It was found by reading and has not
+been measured: the first step is to measure one redraw on the framebuffer
+and in text mode, on real hardware, and so the worst unit.
+
+**What to consider.** A unit could end after the first action that redraws
+more than a row, or carry a budget of work instead of a count of bytes. The
+software scroll of the whole screen at each line feed is the largest cost,
+and a framebuffer scroll that moves the pixels would shrink all of it.
