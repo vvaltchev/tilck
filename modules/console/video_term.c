@@ -421,7 +421,7 @@ static void term_int_move_cur(struct vterm *t, int row, int col)
         ts_draw_cursor(t);
 }
 
-static void term_internal_incr_row(struct vterm *t, u8 color)
+static void term_internal_incr_row(struct vterm *t)
 {
     const u16 sR = *t->start_scroll_region;
     const u16 eR = *t->end_scroll_region + 1;
@@ -430,8 +430,6 @@ static void term_internal_incr_row(struct vterm *t, u8 color)
         ++t->r;
         return;
     }
-
-    t->blank_color = color;
 
     /* The rows that go out of the alternate screen are not history */
     if (sR || eR < t->rows || t->using_alt_buffer) {
@@ -627,7 +625,7 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
 
         case '\n':
             ts_end_pending_wrap(t);
-            term_internal_incr_row(t, color);
+            term_internal_incr_row(t);
             break;
 
         case '\r':
@@ -644,7 +642,7 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
 
                 if (t->autowrap) {
                     t->c = 0;
-                    term_internal_incr_row(t, color);
+                    term_internal_incr_row(t);
                 } else {
                     t->c--;
                 }
@@ -686,7 +684,7 @@ debug_term_dump_font_table(term *_t)
     static const u8 hex_digits[] = "0123456789abcdef";
     const u8 color = DEFAULT_COLOR16;
 
-    term_internal_incr_row(t, color);
+    term_internal_incr_row(t);
     t->c = 0;
 
     for (u32 i = 0; i < 6; i++)
@@ -697,8 +695,8 @@ debug_term_dump_font_table(term *_t)
         term_internal_write_printable_char(t, ' ', color);
     }
 
-    term_internal_incr_row(t, color);
-    term_internal_incr_row(t, color);
+    term_internal_incr_row(t);
+    term_internal_incr_row(t);
     t->c = 0;
 
     for (u8 i = 0; i < 16; i++) {
@@ -717,11 +715,11 @@ debug_term_dump_font_table(term *_t)
             term_internal_write_printable_char(t, ' ', color);
         }
 
-        term_internal_incr_row(t, color);
+        term_internal_incr_row(t);
         t->c = 0;
     }
 
-    term_internal_incr_row(t, color);
+    term_internal_incr_row(t);
     t->c = 0;
 }
 
@@ -930,6 +928,7 @@ init_vterm(term *_t,
         ts_clear_row(t, i, DEFAULT_COLOR16);
 
     t->autowrap = true;
+    t->blank_color = DEFAULT_COLOR16;
     t->cursor_enabled = true;
     t->vi->enable_cursor();
     term_int_move_cur(t, 0, 0);

@@ -4763,8 +4763,9 @@ TEST_F(console_test_full_row, csi_s_saves_the_pending_wrap_too)
 
 /*
  * terminfo(5), back_color_erase: "screen erased with background color". All the
- * cells that a sequence makes empty have the color of a space written there at
- * that moment, and the other ones keep their own.
+ * cells that a sequence makes empty have the colors that the program has set by
+ * then, and the other ones keep their own. Bold and reverse video do not count:
+ * they are for the characters that are written.
  */
 TEST_F(console_test_counts, the_empty_cells_have_the_current_background)
 {
@@ -4840,16 +4841,38 @@ TEST_F(console_test_counts, the_empty_cells_have_the_current_background)
         { "RI in a region", 1, 7, "2;4", "\033M", [](int r, int c) {
             return r == 1;
         }},
+        { "1049", 2, 7, "", "\033[?1049h", [](int r, int c) { return true; } },
     };
+
+    const u8 yellow_on_blue = make_color(COLOR_YELLOW, COLOR_BLUE);
+    const u8 red_on_blue = make_color(COLOR_RED, COLOR_BLUE);
+    const u8 on_blue = make_color(DEFAULT_FG_COLOR, COLOR_BLUE);
+    const u8 both_bright =
+        make_color(COLOR_BRIGHT_MAGENTA, COLOR_BRIGHT_YELLOW);
 
     const struct {
         const char *seq;
         u8 color;
     } colors[] = {
-        { "\033[33;44m",   make_color(COLOR_YELLOW, COLOR_BLUE)           },
-        { "\033[41m",      make_color(DEFAULT_FG_COLOR, COLOR_RED)        },
-        { "\033[7m",       make_color(DEFAULT_BG_COLOR, DEFAULT_FG_COLOR) },
-        { "\033[44m\033[m", DEFAULT_COLOR16                               },
+        { "\033[33;44m",                       yellow_on_blue            },
+        { "\033[44m",                          on_blue                   },
+        { "\033[44m\033[m",                    DEFAULT_COLOR16           },
+        { "\033[33;44m\033[39;49m",            DEFAULT_COLOR16           },
+        { "\033[38;5;1;48;5;4m",               red_on_blue               },
+        { "\033[95;103m",                      both_bright               },
+
+        /* Bold, reverse, and both: they are of the characters */
+        { "\033[1m",                           DEFAULT_COLOR16           },
+        { "\033[7m",                           DEFAULT_COLOR16           },
+        { "\033[1;7m",                         DEFAULT_COLOR16           },
+        { "\033[1;33;44m",                     yellow_on_blue            },
+        { "\033[33;44;7m",                     yellow_on_blue            },
+        { "\033[7m\033[33;1;44m",              yellow_on_blue            },
+        { "\033[7;44m\033[27m",                on_blue                   },
+
+        /* The color that comes back with the cursor */
+        { "\033[7;44m\0337\033[0;41m\0338",    on_blue                   },
+        { "\033[7m\0337\033[44m\0338",         DEFAULT_COLOR16           },
     };
 
     for (const char *screen : {"\033[?1049l", "\033[?1049h"}) {
@@ -4893,16 +4916,45 @@ TEST_F(console_test_counts, the_empty_cells_have_the_current_background)
 /* The row that a full one scrolls in, in one write with the change of color */
 TEST_F(console_test_counts, a_wrapped_line_brings_in_a_row_with_its_color)
 {
-    set_cursor_to(TEST_TERM_ROWS - 1, 0);
-    console_write((string(TEST_TERM_COLS, 'x') + "\033[44my").c_str());
+    const int row = TEST_TERM_ROWS - 1;
+    const u8 on_blue = make_color(DEFAULT_FG_COLOR, COLOR_BLUE);
 
-    for (int col = 0; col < TEST_TERM_COLS; col++) {
-        ASSERT_NO_FATAL_FAILURE(
-            check_color_at(TEST_TERM_ROWS - 1,
-                           col,
-                           make_color(DEFAULT_FG_COLOR, COLOR_BLUE))
-        );
+    const struct {
+        const char *attrs;
+        u8 y_color;             /* of the character that goes on that row */
+    } cases[] = {
+        { "",          on_blue                                    },
+        { "\033[1m",   make_color(COLOR_BRIGHT_WHITE, COLOR_BLUE) },
+        { "\033[7m",   make_color(COLOR_BLUE, DEFAULT_FG_COLOR)   },
+        { "\033[1;7m", make_color(COLOR_BLUE, COLOR_BRIGHT_WHITE) },
+    };
+
+    for (const auto &c : cases) {
+
+        console_write("\033c");
+        set_cursor_to(row, 0);
+        console_write((string(TEST_TERM_COLS, 'x') + "\033[44m" +
+                       c.attrs + "y").c_str());
+
+        check_color_at(row, 0, c.y_color);
+
+        for (int col = 1; col < TEST_TERM_COLS; col++)
+            ASSERT_NO_FATAL_FAILURE(check_color_at(row, col, on_blue));
     }
+}
+
+/* printk() has its own color, also for the rows that its text brings in */
+TEST_F(console_test_counts, raw_write_ignores_the_background_of_the_program)
+{
+    const int row = TEST_TERM_ROWS - 1;
+
+    set_cursor_to(row, 0);
+    console_write("\033[44m");
+    console_write_raw("message\n");
+    check_color_at(row, 0, DEFAULT_COLOR16);
+
+    console_write("\n");
+    check_color_at(row, 0, make_color(DEFAULT_FG_COLOR, COLOR_BLUE));
 }
 
 /*

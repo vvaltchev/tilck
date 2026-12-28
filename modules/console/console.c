@@ -79,7 +79,11 @@ tty_csi_ABCD_handler(u32 *params,
     );
 }
 
-/* The color of the next character: the one that the program set, with attrs */
+/*
+ * The color of the next character is the one that the program set, with the
+ * attributes. The cells that become empty get it without them: bold and reverse
+ * video are for the characters that are written.
+ */
 static void tty_update_color(struct twfilter_ctx *ctx, u8 *color)
 {
     const struct console_style *const style = &ctx->cd->style;
@@ -97,6 +101,7 @@ static void tty_update_color(struct twfilter_ctx *ctx, u8 *color)
         t->curr_color = make_color(fg, bg);
 
     *color = t->curr_color;
+    vterm_set_blank_color(t->tstate, style->user_color);
 }
 
 /*

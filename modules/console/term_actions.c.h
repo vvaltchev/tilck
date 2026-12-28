@@ -121,10 +121,8 @@ term_draw_text(struct vterm *const t,
         if (LIKELY(r == TERM_FILTER_WRITE_C))
             term_internal_write_char2(t, c, *color);
 
-        if (UNLIKELY(a.type1 != a_none)) {
-            t->blank_color = *color;
+        if (UNLIKELY(a.type1 != a_none))
             term_execute_action(t, &a);
-        }
     }
 
     if (last && t->cursor_enabled) {
@@ -161,6 +159,7 @@ term_action_raw_write(struct vterm *const t,
     const bool at_bottom = ts_is_at_bottom(t);
     const bool insert_mode = t->insert_mode;
     const bool autowrap = t->autowrap;
+    const u8 blank_color = t->blank_color;
 
     if (!at_bottom) {
         t->scroll = t->max_scroll;      /* address the live screen */
@@ -169,6 +168,7 @@ term_action_raw_write(struct vterm *const t,
 
     t->insert_mode = false;
     t->autowrap = true;
+    t->blank_color = color;
 
     for (u32 i = 0; i < len; i++) {
 
@@ -180,6 +180,7 @@ term_action_raw_write(struct vterm *const t,
 
     t->insert_mode = insert_mode;
     t->autowrap = autowrap;
+    t->blank_color = blank_color;
 
     if (!at_bottom) {
         t->vi = vi;
@@ -304,6 +305,7 @@ static void term_action_reset(struct vterm *const t)
 
     t->insert_mode = false;
     t->autowrap = true;
+    t->blank_color = DEFAULT_COLOR16;
     term_int_enable_cursor(t, true);
 }
 

@@ -36,9 +36,9 @@ struct vterm {
     u16 c;                     /* current col */
 
     /*
-     * The color of a space, if it was written now: the cells that become empty
-     * take that one. It's set only where some can: before an action, and when
-     * the text goes on the next row.
+     * The color of the cells that become empty: the foreground and the
+     * background that the program has set, without bold and reverse video. Only
+     * the filter knows it, and it says here when it changes.
      */
     u8 blank_color;
 

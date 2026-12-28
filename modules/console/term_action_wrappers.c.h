@@ -226,6 +226,16 @@ bool vterm_is_on_alt_screen(struct vterm *t)
     return t->using_alt_buffer;
 }
 
+/*
+ * Not an action, as it can come together with one, while a byte makes just one,
+ * and as a new line, that needs this color too, has no action at all. It's
+ * called by the filter, so always in a draw unit.
+ */
+void vterm_set_blank_color(struct vterm *t, u8 color)
+{
+    t->blank_color = color;
+}
+
 static void
 vterm_set_filter(term *_t, term_filter func, void *ctx)
 {

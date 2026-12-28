@@ -122,6 +122,9 @@ u16 vterm_get_curr_row(struct vterm *t);
 u16 vterm_get_curr_col(struct vterm *t);
 bool vterm_is_on_alt_screen(struct vterm *t);
 
+/* The color of the cells that become empty from now on: see struct vterm */
+void vterm_set_blank_color(struct vterm *t, u8 color);
+
 static ALWAYS_INLINE void
 term_make_action_direct_write(struct term_action *a,
                               const char *buf,
