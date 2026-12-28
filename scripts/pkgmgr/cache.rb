@@ -5,6 +5,7 @@ require_relative 'progress'
 require_relative 'source_pins'
 require_relative 'cache_hashes'
 require_relative 'lock'
+require_relative 'stops'
 
 require 'fileutils'
 require 'tmpdir'
@@ -144,6 +145,13 @@ module Cache
               error "Redirect with empty/nil location"
 
             when Net::HTTPRequestedRangeNotSatisfiable  # 416
+              # There is nothing after what we have: a stop came between
+              # the last byte and the rename. The pin says if it is right.
+              if resp["content-range"] == "bytes */#{partial_size}"
+                info "All of it is there already"
+                return true
+              end
+
               # Range not satisfiable — partial file is corrupt or
               # larger than the remote. Delete and start fresh.
               warning "Range not satisfiable, restarting download"
@@ -178,11 +186,13 @@ module Cache
       partial_path = File.join(partial_dir, File.basename(final_path))
       partial_size = File.exist?(partial_path) ? File.size(partial_path) : 0
 
-      success = do_download_uri(
-        URI.parse(url), partial_path, 0,
-        partial_path: partial_path,
-        partial_size: partial_size
-      )
+      success = Stops.with_last_word(-> { say_what_is_kept(partial_path) }) {
+        do_download_uri(
+          URI.parse(url), partial_path, 0,
+          partial_path: partial_path,
+          partial_size: partial_size
+        )
+      }
 
       if success
         mv(partial_path, final_path)
@@ -194,6 +204,16 @@ module Cache
       error "Download error: #{e.message}"
       # Partial file is preserved: the next attempt resumes it.
       return false
+    end
+
+    # For who has stopped a download: nothing of it is lost. On a terminal
+    # there is a progress bar in the line.
+    def say_what_is_kept(partial_path)
+      puts "" if STDOUT.tty?
+      kept = File.size?(partial_path)
+      info "Download interrupted: #{File.basename(partial_path)}. " +
+           (kept ? "The next run resumes it after the #{kept} bytes that " \
+                   "are kept" : "Nothing of it had come yet")
     end
 
     # Thin wrappers around the git command. Tests replace these to
@@ -667,7 +687,7 @@ module Cache
     return false
 
   ensure
-    rm_rf(tmp) if tmp
+    Stops.later { rm_rf(tmp) } if tmp
   end # extract_verified()
 
   # A cloned source, packed: the clone is what `pin` names or it is
@@ -766,7 +786,9 @@ module Cache
     # `tmp` is assigned once there is something to clone, so it is
     # still nil when a check above fires -- and rm_rf(nil) then raises
     # a TypeError that REPLACES the check, hiding what went wrong.
-    rm_rf(tmp) if tmp
+    # All of it goes, whoever is in a hurry: a clone has nothing to
+    # resume, and it can be large.
+    Stops.later { rm_rf(tmp) } if tmp
   end # clone_and_pack()
 
 end # module Cache

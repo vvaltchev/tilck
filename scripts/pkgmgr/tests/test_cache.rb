@@ -7,6 +7,7 @@
 
 require_relative 'test_helper'
 require_relative 'test_http_server'
+require_relative 'stops/ctrl_c'
 
 class TestCacheDownloadFile < Minitest::Test
   include TestHelper
@@ -606,6 +607,7 @@ end
 
 class TestCacheExtractFile < Minitest::Test
   include TestHelper
+  include CtrlC
 
   # Create a real .tar.gz containing a single directory with a file,
   # and answer the pin that names it.
@@ -632,6 +634,34 @@ class TestCacheExtractFile < Minitest::Test
         ok = Cache.extract_file("pkg-1.0.tgz", "1.0.0", pin: pin)
         assert ok
         assert (dest / "1.0.0" / "hello.txt").file?
+      end
+    end
+  end
+
+  # What is extracted is there whole or not at all, and nothing is left where
+  # it was unpacked: after a stop, and after a second one.
+  def test_a_stop_leaves_no_part_of_what_is_extracted
+    for of, name, twice in [[Program, :run, false], [Program, :run, true],
+                            [FileUtils, :mv, false], [FileUtils, :mv, true]] do
+      with_fake_tc do |tc|
+        pin = make_test_tarball(tc, "pkg-1.0.tgz", "pkg-1.0")
+        dest = noarch_pkgs / "mypkg"
+        FileUtils.mkdir_p(dest)
+        extract = -> {
+          FileUtils.cd(dest) {
+            Cache.extract_file("pkg-1.0.tgz", "1.0.0", pin: pin)
+          }
+        }
+        stop = nil
+        run = -> { stop, = until_stopped(&extract) }
+        assert with_ctrl_c_after(of, name, 0) {
+          next run.call if !twice
+          with_ctrl_c_at_every(FileUtils, :rm_rf, &run)
+        }
+        assert stop
+        there = name == :mv ? ["1.0.0/hello.txt"] : []
+        assert_equal there, Dir.glob("*/*", base: dest), name
+        assert_empty Dir.glob("#{tc}/cache/tmp*"), "#{name} #{twice}"
       end
     end
   end

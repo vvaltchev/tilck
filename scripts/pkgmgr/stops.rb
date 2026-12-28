@@ -57,6 +57,15 @@ module Stops
   # right after it.
   def self.later(&block) = Later.new.run(&block)
 
+  # The block; and if a stop ends it, `last_word` on its way out, for what is
+  # good to know then. The stop goes on as it came.
+  def self.with_last_word(last_word)
+    return yield
+  rescue Stop, SignalException
+    last_word.call
+    raise
+  end
+
   private
 
   # From here on `sig` is written down in @noted. What handled it is kept.

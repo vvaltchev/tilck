@@ -4,6 +4,7 @@
 # Range request support to verify all resume scenarios.
 #
 
+require 'net/http'
 require_relative 'test_helper'
 require_relative 'test_http_server'
 
@@ -223,6 +224,116 @@ class TestResumeDownload < Minitest::Test
       # Complete file
       assert_equal BODY, File.read(tc / "cache" / "file.tar.gz")
       refute (tc / "cache" / "partial" / "file.tar.gz").exist?
+    end
+  end
+
+  # --- Stopped in the middle, then resumed by the next run ---
+
+  # A progress bar that a Ctrl-C comes after, once `n` bytes have come: they
+  # have been written by then.
+  class StoppedAfter
+    def initialize(n) = @n = n
+    def update(total) = total >= @n ? raise(Interrupt) : nil
+    def finish = nil
+  end
+
+  # The file from a server that sends its first 1000 bytes, and all that is
+  # asked for from the second time on. Returns what was asked for.
+  def serve_a_part_first
+    asked = []
+    @server.route("/file.tar.gz") { |req|
+      asked << req[:headers]["range"]
+      from = asked.last.to_s[/\Abytes=(\d+)-\z/, 1].to_i
+      if asked.length == 1
+        next { raw_handler: ->(client) {
+          client.print "HTTP/1.1 200 OK\r\nConnection: close\r\n"
+          client.print "Content-Length: #{BODY.bytesize}\r\n\r\n"
+          client.print BODY[0, 1000]
+        } }
+      end
+      if from >= BODY.bytesize
+        next { status: 416, body: "",
+               headers: { "Content-Range" => "bytes */#{BODY.bytesize}" } }
+      end
+      { status: 206, body: BODY[from..],
+        headers: { "Content-Range" =>
+                     "bytes #{from}-#{BODY.bytesize - 1}/#{BODY.bytesize}" } }
+    }
+    @server.start
+    return asked
+  end
+
+  def fetch
+    return Cache.download_file(@server.url, "file.tar.gz", pin: pin_of(BODY))
+  end
+
+  # What is kept is what had come, said in one line, which is no failure;
+  # and the next run asks for the rest.
+  def test_a_stop_keeps_what_had_come_and_the_next_run_asks_for_the_rest
+    asked = serve_a_part_first
+    with_fake_tc do |tc|
+      partial = tc / "cache" / "partial" / "file.tar.gz"
+      out = capture_output {
+        ProgressReporter.stub(:new, StoppedAfter.new(1000)) {
+          assert_raises(Interrupt) { fetch }
+        }
+      }
+      assert_equal BODY[0, 1000], File.read(partial)
+      assert_equal ["INFO: Download interrupted: file.tar.gz. The next run " \
+                    "resumes it after the 1000 bytes that are kept\n"],
+                   out.lines.grep(/interrupted/i)
+      refute_match(/ERROR|failed/i, out)
+
+      capture_output { assert fetch }
+      assert_equal [nil, "bytes=1000-"], asked
+      assert_equal BODY, File.read(tc / "cache" / "file.tar.gz")
+      refute partial.exist?
+    end
+  end
+
+  # Before the first byte there is nothing to keep, and that is said.
+  def test_a_stop_before_the_first_byte
+    @server.start
+    with_fake_tc do
+      out = capture_output {
+        Net::HTTP.stub(:start, ->(*, **) { raise Interrupt }) {
+          assert_raises(Interrupt) { fetch }
+        }
+      }
+      assert_match(/interrupted: file\.tar\.gz\. Nothing of it had come yet$/,
+                   out)
+    end
+  end
+
+  # A stop can come after the last byte too, before the file has its name. The
+  # next run is told that there is nothing more, and has it all.
+  def test_a_partial_file_that_is_whole_is_not_asked_for_again
+    asked = serve_a_part_first
+    asked << "one before"
+    with_fake_tc do |tc|
+      partial = tc / "cache" / "partial" / "file.tar.gz"
+      FileUtils.mkdir_p(partial.dirname)
+      File.write(partial, BODY)
+      out = capture_output { assert fetch }
+      assert_equal ["one before", "bytes=#{BODY.bytesize}-"], asked
+      refute_match(/restarting/, out)
+      assert_equal BODY, File.read(tc / "cache" / "file.tar.gz")
+      refute partial.exist?
+    end
+  end
+
+  # As long as the right one, and another: the pin says so.
+  def test_a_partial_file_as_long_as_the_right_one_is_held_to_the_pin
+    asked = serve_a_part_first
+    asked << "one before"
+    with_fake_tc do |tc|
+      partial = tc / "cache" / "partial" / "file.tar.gz"
+      FileUtils.mkdir_p(partial.dirname)
+      File.write(partial, "x" * BODY.bytesize)
+      capture_output { refute fetch }
+      refute (tc / "cache" / "file.tar.gz").exist?
+      refute partial.exist?
+      assert (tc / "cache" / "rejected" / "file.tar.gz").exist?
     end
   end
 

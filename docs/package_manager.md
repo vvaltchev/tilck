@@ -1324,13 +1324,17 @@ HTTP downloads are resumable. If a download is interrupted or cut off, the
 partial file is preserved in `cache/partial/` and the next attempt (a retry, or
 the next run) resumes from where it left off using the HTTP `Range` header. If
 the server doesn't support resume (returns 200 instead of 206), the partial
-file is deleted and the download restarts. If the range is invalid (416), the
-partial is also deleted.
+file is deleted and the download restarts. If there is nothing after what is
+there already (416, with that length), the file is whole, and is checked like any
+other. If the range is invalid (any other 416), the partial is also deleted.
+
+A stop (Ctrl-C) in a download is no failure of it. One line names the file and
+says how much of it is kept for the next run, and the run ends as for any stop.
 
 ## Retried downloads and mirrors
 
 A failed HTTP download is attempted again, like a clone: three times, two and
-then eight seconds apart. An interrupt (Ctrl-C) is never retried.
+then eight seconds apart. Nothing is asked again after a stop (Ctrl-C).
 
 A source can also name mirrors: other places that publish the same release
 files (`mirrors:` on its `SourceRef`). Each attempt asks the upstream URL first
@@ -1352,7 +1356,8 @@ can be slow rather than broken — `git.musl-libc.org` answers a 5 KB request in
 anywhere between half a second and forty — and one failed attempt is not an
 answer about the repository. Each retry starts by removing the destination
 directory, since an attempt that died half-way leaves it behind and git
-refuses to clone into a non-empty one.
+refuses to clone into a non-empty one. A stop in a clone, or in the packing of
+one, leaves nothing of it in the cache, and the next run clones again.
 
 The one exception is the `--branch <sha>` shot taken for a package pinned to a
 commit (tcc): git rejects the same SHA every time, so that one gets a single

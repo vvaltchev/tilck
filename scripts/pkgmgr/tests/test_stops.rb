@@ -77,6 +77,26 @@ class TestStops < Minitest::Test
     assert_raises(Interrupt) { Stops.later { comes("HUP"); comes("INT") } }
   end
 
+  # Only a stop has a last word, and it goes on as it came.
+  def test_the_last_word
+    said = []
+    word = -> { said << :word }
+    assert_equal 7, Stops.with_last_word(word) { 7 }
+    assert_raises(ArgumentError) {
+      Stops.with_last_word(word) { raise ArgumentError }
+    }
+    assert_raises(SystemExit) { Stops.with_last_word(word) { exit 1 } }
+    assert_empty said
+
+    for stop in [Stops::Stop.new, Interrupt.new, SignalException.new("HUP")] do
+      e = assert_raises(stop.class) {
+        Stops.with_last_word(word) { raise stop }
+      }
+      assert_same stop, e
+    end
+    assert_equal [:word] * 3, said
+  end
+
   # A stop is an exit to whoever sees it, and a class of its own.
   def test_a_stop_is_an_exit
     e = assert_raises(Stops::Stop) { raise Stops::Stop }

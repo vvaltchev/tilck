@@ -9,6 +9,7 @@
 #
 
 require_relative 'test_helper'
+require_relative 'stops/ctrl_c'
 
 # Mock git behavior. Each test configures a MockGit instance and
 # installs it on Cache::Impl for the duration of the test.
@@ -416,6 +417,7 @@ end
 class TestDownloadGitRepo < Minitest::Test
   include TestHelper
   include MockGitHelper
+  include CtrlC
 
   # A pack in the cache as the packer leaves one: the tree under
   # `dir`, saying its commit, no .git.
@@ -512,6 +514,58 @@ class TestDownloadGitRepo < Minitest::Test
         names = `tar tzf #{pack}`.lines.map(&:strip)
         assert_includes names, "v1.0/README"
         refute names.any? { |n| n.include?("/.git/") }
+      end
+    end
+  end
+
+  # A stop leaves nothing of a clone, wherever it comes, nor a pack that is
+  # not whole, and the next run clones again: there is nothing to resume.
+  def test_a_stop_leaves_nothing_of_a_clone
+    for of, name in [[Cache::Impl, :git_clone], [Cache::Impl, :head_of],
+                     [Cache::Pack, :create], [FileUtils, :mv],
+                     [Cache::Hashes, :record]] do
+      stopping_a_clone(name) do |fetch, left|
+        stop = out = nil
+        assert with_ctrl_c_after(of, name, 0) {
+          stop, out = until_stopped(&fetch)
+        }, "#{name} is never called"
+        assert stop, name
+        refute_match(/ERROR/, out)
+        whole = %i[mv record].include?(name) ? ["repo-1.0.tgz"] : []
+        assert_equal whole, left.call, name
+      end
+    end
+  end
+
+  # ...and a second one: the first comes when the history of the clone is to
+  # be deleted, and the next when the clone is.
+  def test_a_second_stop_leaves_nothing_of_a_clone
+    stopping_a_clone("twice") do |fetch, left|
+      stop = nil
+      with_ctrl_c_at_every(FileUtils, :rm_rf) {
+        stop, = until_stopped(&fetch)
+      }
+      assert stop
+      assert_equal [], left.call
+    end
+  end
+
+  # The fetch of a clone, and what is in the cache of it; and after what the
+  # block does with them the same fetch goes through.
+  def stopping_a_clone(name)
+    with_fake_tc do |tc|
+      with_mock_git do |mock|
+        fetch = -> {
+          Cache.download_git_repo("https://fake/repo", "repo-1.0.tgz",
+                                  "v1.0", "v1.0", pin: mock.pin)
+        }
+        left = -> {
+          Dir.children(tc / "cache") - [Lock::DIR, Cache::Hashes::FILE]
+        }
+        yield fetch, left
+        capture_output { assert fetch.call, name }
+        assert_equal ["repo-1.0.tgz"], left.call
+        refute_nil Cache::Hashes.of("repo-1.0.tgz")
       end
     end
   end

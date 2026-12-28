@@ -14,6 +14,7 @@
 require 'find'
 require_relative 'test_helper'
 require_relative 'model/bridge'
+require_relative 'stops/ctrl_c'
 
 class TestExecutor < Minitest::Test
 
@@ -321,6 +322,7 @@ end
 class TestARefusedInstall < Minitest::Test
 
   include TestHelper
+  include CtrlC
 
   I386 = ALL_ARCHS["i386"]
   X64  = ALL_ARCHS["x86_64"]
@@ -651,26 +653,8 @@ class TestARefusedInstall < Minitest::Test
     end
   end
 
-  # A run that a Ctrl-C may end: with what it ended, or nil if it went to its
-  # end. Ruby's own handler is there to begin with, whatever the suite was
-  # started with: a shell ignores INT for a command with a &.
-  def ended_by(plan)
-    before = Signal.trap("INT", "DEFAULT")
-    stop = nil
-    capture_output {
-      begin
-        @running = true
-        build(plan)
-      rescue Interrupt, SystemExit => e
-        stop = e
-      ensure
-        @running = false
-      end
-    }
-    return stop
-  ensure
-    Signal.trap("INT", before)
-  end
+  # What a run ended with, that a Ctrl-C may end.
+  def ended_by(plan) = until_stopped { build(plan) }.first
 
   # What no run leaves behind, however it ended.
   def left_over
@@ -679,32 +663,6 @@ class TestARefusedInstall < Minitest::Test
     }
     aside = Dir.glob("#{TC_STAGING}/{replaced,removed,sysroot}")
     return (held + aside).map { |f| File.basename(f) }
-  end
-
-  # A Ctrl-C at this very point: what handles it is called, as Ruby would,
-  # and no signal is sent.
-  def ctrl_c
-    handler = Signal.trap("INT", "DEFAULT")
-    Signal.trap("INT", handler)
-    raise Interrupt if !handler.respond_to?(:call)
-    handler.call(Signal.list["INT"])
-  end
-
-  # The block, with a Ctrl-C right after the call number `n` of of.name while
-  # `from` says so. Returns whether that many came.
-  def with_ctrl_c_after(of, name, n, from: -> { @running })
-    really = of.method(name)
-    came = false
-    calls = 0
-    of.stub(name, ->(*args, **kw, &blk) {
-      answer = really.call(*args, **kw, &blk)
-      if !came && from.call && (calls += 1) > n
-        came = true
-        ctrl_c
-      end
-      answer
-    }) { yield }
-    return came
   end
 
   # A program of a check is ended first, and then the old install is back,
