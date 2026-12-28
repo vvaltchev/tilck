@@ -22,6 +22,13 @@ struct vterm {
     u16 r;                     /* current row */
     u16 c;                     /* current col */
 
+    /*
+     * The color of a space, if it was written now: the cells that become empty
+     * take that one. It's set only where some can: before an action, and when
+     * the text goes on the next row.
+     */
+    u8 blank_color;
+
     const struct video_interface *vi;
     const struct video_interface *saved_vi;
 

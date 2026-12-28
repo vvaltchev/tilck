@@ -4759,3 +4759,147 @@ TEST_F(console_test_full_row, csi_s_saves_the_pending_wrap_too)
         ASSERT_EQ((char)vgaentry_get_char(cell), 'Z');
     }
 }
+
+/*
+ * terminfo(5), back_color_erase: "screen erased with background color". All the
+ * cells that a sequence makes empty have the color of a space written there at
+ * that moment, and the other ones keep their own.
+ */
+TEST_F(console_test_counts, the_empty_cells_have_the_current_background)
+{
+    const int last_row = TEST_TERM_ROWS - 1;
+    const int last_col = TEST_TERM_COLS - 1;
+
+    const struct {
+        const char *what;
+        int row;                 /* the cursor's position */
+        int col;
+        const char *region;
+        const char *seq;
+        function<bool(int, int)> is_empty;
+    } cases[] = {
+        { "EL 0", 2, 7, "", "\033[K",  [](int r, int c) {
+            return r == 2 && c >= 7;
+        }},
+        { "EL 1", 2, 7, "", "\033[1K", [](int r, int c) {
+            return r == 2 && c <= 7;
+        }},
+        { "EL 2", 2, 7, "", "\033[2K", [](int r, int c) {
+            return r == 2;
+        }},
+        { "ED 0", 2, 7, "", "\033[J",  [](int r, int c) {
+            return r > 2 || (r == 2 && c >= 7);
+        }},
+        { "ED 1", 2, 7, "", "\033[1J", [](int r, int c) {
+            return r < 2 || (r == 2 && c <= 7);
+        }},
+        { "ED 2", 2, 7, "", "\033[2J", [](int r, int c) { return true; } },
+        { "ED 3", 2, 7, "", "\033[3J", [](int r, int c) { return true; } },
+        { "ECH",  2, 7, "", "\033[3X", [](int r, int c) {
+            return r == 2 && IN_RANGE(c, 7, 10);
+        }},
+        { "ICH",  2, 7, "", "\033[3@", [](int r, int c) {
+            return r == 2 && IN_RANGE(c, 7, 10);
+        }},
+        { "DCH",  2, 7, "", "\033[3P", [=](int r, int c) {
+            return r == 2 && c > last_col - 3;
+        }},
+        { "IL",   2, 7, "", "\033[2L", [](int r, int c) {
+            return r == 2 || r == 3;
+        }},
+        { "DL",   2, 7, "", "\033[2M", [=](int r, int c) {
+            return r > last_row - 2;
+        }},
+        { "SU",   2, 7, "", "\033[2S", [=](int r, int c) {
+            return r > last_row - 2;
+        }},
+        { "SD",   2, 7, "", "\033[2T", [](int r, int c) { return r < 2; } },
+        { "SU in a region", 0, 0, "2;4", "\033[S", [](int r, int c) {
+            return r == 3;
+        }},
+        { "SD in a region", 0, 0, "2;4", "\033[T", [](int r, int c) {
+            return r == 1;
+        }},
+        { "LF",   last_row, 7, "",  "\n", [=](int r, int c) {
+            return r == last_row;
+        }},
+        { "IND",  last_row, 7, "",  "\033D", [=](int r, int c) {
+            return r == last_row;
+        }},
+        { "NEL",  last_row, 7, "",  "\033E", [=](int r, int c) {
+            return r == last_row;
+        }},
+        { "VT",   last_row, 7, "",  "\v", [=](int r, int c) {
+            return r == last_row;
+        }},
+        { "RI",   0, 7, "", "\033M", [](int r, int c) { return r == 0; } },
+        { "LF in a region", 3, 7, "2;4", "\n", [](int r, int c) {
+            return r == 3;
+        }},
+        { "RI in a region", 1, 7, "2;4", "\033M", [](int r, int c) {
+            return r == 1;
+        }},
+    };
+
+    const struct {
+        const char *seq;
+        u8 color;
+    } colors[] = {
+        { "\033[33;44m",   make_color(COLOR_YELLOW, COLOR_BLUE)           },
+        { "\033[41m",      make_color(DEFAULT_FG_COLOR, COLOR_RED)        },
+        { "\033[7m",       make_color(DEFAULT_BG_COLOR, DEFAULT_FG_COLOR) },
+        { "\033[44m\033[m", DEFAULT_COLOR16                               },
+    };
+
+    for (const char *screen : {"\033[?1049l", "\033[?1049h"}) {
+        for (const auto &color : colors) {
+            for (const auto &c : cases) {
+
+                console_write("\033c");
+                console_write(screen);
+
+                for (int row = 0; row < TEST_TERM_ROWS; row++) {
+                    set_cursor_to(row, 0);
+                    console_write(string(TEST_TERM_COLS, 'x').c_str());
+                }
+
+                write_csi(c.region, 'r');
+                set_cursor_to(c.row, c.col);
+                console_write(color.seq);
+                console_write(c.seq);
+
+                /* Also in the terminal's buffer, for what it draws again */
+                t->tintf->pause_output(t->tstate);
+                t->tintf->restart_output(t->tstate);
+
+                for (int row = 0; row < TEST_TERM_ROWS; row++) {
+                    for (int col = 0; col < TEST_TERM_COLS; col++) {
+
+                        const u16 expected =
+                            c.is_empty(row, col)
+                                ? make_vgaentry(' ', color.color)
+                                : make_vgaentry('x', DEFAULT_COLOR16);
+
+                        ASSERT_EQ(test_video_framebuffer[row][col], expected)
+                            << c.what << ", at row " << row << ", col " << col;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* The row that a full one scrolls in, in one write with the change of color */
+TEST_F(console_test_counts, a_wrapped_line_brings_in_a_row_with_its_color)
+{
+    set_cursor_to(TEST_TERM_ROWS - 1, 0);
+    console_write((string(TEST_TERM_COLS, 'x') + "\033[44my").c_str());
+
+    for (int col = 0; col < TEST_TERM_COLS; col++) {
+        ASSERT_NO_FATAL_FAILURE(
+            check_color_at(TEST_TERM_ROWS - 1,
+                           col,
+                           make_color(DEFAULT_FG_COLOR, COLOR_BLUE))
+        );
+    }
+}

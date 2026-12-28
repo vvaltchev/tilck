@@ -121,7 +121,10 @@ term_draw_text(struct vterm *const t,
         if (LIKELY(r == TERM_FILTER_WRITE_C))
             term_internal_write_char2(t, c, *color);
 
-        term_execute_action(t, &a);
+        if (UNLIKELY(a.type1 != a_none)) {
+            t->blank_color = *color;
+            term_execute_action(t, &a);
+        }
     }
 
     if (last && t->cursor_enabled) {
@@ -279,10 +282,10 @@ term_action_erase_in_display(struct vterm *const t, int mode)
         case 0:
             /* Clear the screen from the cursor position up to the end */
             {
-                ts_clear_cells(t, cur_col, t->cols, DEFAULT_COLOR16);
+                ts_clear_cells(t, cur_col, t->cols, t->blank_color);
 
                 for (u16 i = t->r + 1; i < t->rows; i++)
-                    ts_clear_row(t, i, DEFAULT_COLOR16);
+                    ts_clear_row(t, i, t->blank_color);
             }
             break;
 
@@ -290,9 +293,9 @@ term_action_erase_in_display(struct vterm *const t, int mode)
             /* Clear the screen from the beginning up to the cursor, included */
             {
                 for (u16 i = 0; i < t->r; i++)
-                    ts_clear_row(t, i, DEFAULT_COLOR16);
+                    ts_clear_row(t, i, t->blank_color);
 
-                ts_clear_cells(t, 0, cur_col + 1, DEFAULT_COLOR16);
+                ts_clear_cells(t, 0, cur_col + 1, t->blank_color);
             }
             break;
 
@@ -300,7 +303,7 @@ term_action_erase_in_display(struct vterm *const t, int mode)
             /* Clear the whole screen */
             {
                 for (u16 i = 0; i < t->rows; i++)
-                    ts_clear_row(t, i, DEFAULT_COLOR16);
+                    ts_clear_row(t, i, t->blank_color);
             }
             break;
 
@@ -308,7 +311,7 @@ term_action_erase_in_display(struct vterm *const t, int mode)
             /* Clear the whole screen and erase the history too */
             {
                 for (u16 i = 0; i < t->rows; i++)
-                    ts_clear_row(t, i, DEFAULT_COLOR16);
+                    ts_clear_row(t, i, t->blank_color);
 
                 t->history_start = t->max_scroll;
             }
@@ -331,15 +334,15 @@ term_action_erase_in_line(struct vterm *const t, int mode)
     switch (mode) {
 
         case 0:
-            ts_clear_cells(t, cur_col, t->cols, DEFAULT_COLOR16);
+            ts_clear_cells(t, cur_col, t->cols, t->blank_color);
             break;
 
         case 1:
-            ts_clear_cells(t, 0, cur_col + 1, DEFAULT_COLOR16);
+            ts_clear_cells(t, 0, cur_col + 1, t->blank_color);
             break;
 
         case 2:
-            ts_clear_row(t, t->r, DEFAULT_COLOR16);
+            ts_clear_row(t, t->r, t->blank_color);
             break;
 
         default:
@@ -385,7 +388,7 @@ term_action_ins_blank_chars(struct vterm *const t, u16 n)
     memmove(&buf_row[t->c + n], &buf_row[t->c], 2 * (t->cols - t->c - n));
 
     for (u16 c = t->c; c < t->c + n; c++)
-        buf_row[c] = make_vgaentry(' ', vgaentry_get_color(buf_row[c]));
+        buf_row[c] = make_vgaentry(' ', t->blank_color);
 
     for (u16 c = t->c; c < t->cols; c++)
         t->vi->set_char_at(row, c, buf_row[c]);
@@ -407,7 +410,7 @@ term_action_del_chars_in_line(struct vterm *const t, u16 n)
     memmove(&buf_row[t->c], &buf_row[t->c + maxN], 2 * cN);
 
     for (u16 c = t->c + cN; c < t->cols; c++)
-        buf_row[c] = make_vgaentry(' ', vgaentry_get_color(buf_row[c]));
+        buf_row[c] = make_vgaentry(' ', t->blank_color);
 
     for (u16 c = t->c; c < t->cols; c++)
         t->vi->set_char_at(row, c, buf_row[c]);
@@ -418,16 +421,9 @@ DEFINE_TERM_ACTION_1(del_chars_in_line, u16)
 static void
 term_action_erase_chars_in_line(struct vterm *const t, u16 n)
 {
-    const u16 row = t->r;
-    u16 *const buf_row = get_buf_row(t, row);
-
     ts_end_pending_wrap(t);
-
-    for (u16 c = t->c; c < MIN(t->cols, t->c + n); c++)
-        buf_row[c] = make_vgaentry(' ', vgaentry_get_color(buf_row[c]));
-
-    for (u16 c = t->c; c < t->cols; c++)
-        t->vi->set_char_at(row, c, buf_row[c]);
+    n = (u16)MIN(n, t->cols - t->c);
+    ts_clear_cells(t, t->c, t->c + n, t->blank_color);
 }
 
 DEFINE_TERM_ACTION_1(erase_chars_in_line, u16)

@@ -289,7 +289,7 @@ ts_buf_shift_rows_up(struct vterm *t, u16 begin, u16 end, u32 n)
         buf_copy_row(t, row, row + n);
 
     for (u32 row = end - n; row < end; row++)
-        ts_buf_clear_row(t, (u16)row, DEFAULT_COLOR16);
+        ts_buf_clear_row(t, (u16)row, t->blank_color);
 }
 
 /* The opposite: the last `n` rows go away and the first `n` become empty */
@@ -302,7 +302,7 @@ ts_buf_shift_rows_down(struct vterm *t, u16 begin, u16 end, u32 n)
         buf_copy_row(t, row - 1, row - 1 - n);
 
     for (u32 row = begin; row < begin + n; row++)
-        ts_buf_clear_row(t, (u16)row, DEFAULT_COLOR16);
+        ts_buf_clear_row(t, (u16)row, t->blank_color);
 }
 
 static void term_internal_non_buf_scroll_up(struct vterm *t, u16 n)
@@ -341,7 +341,7 @@ static void term_int_move_cur(struct vterm *t, int row, int col)
         ts_draw_cursor(t);
 }
 
-static void term_internal_incr_row(struct vterm *t)
+static void term_internal_incr_row(struct vterm *t, u8 color)
 {
     const u16 sR = *t->start_scroll_region;
     const u16 eR = *t->end_scroll_region + 1;
@@ -350,6 +350,8 @@ static void term_internal_incr_row(struct vterm *t)
         ++t->r;
         return;
     }
+
+    t->blank_color = color;
 
     if (sR || eR < t->rows) {
 
@@ -376,7 +378,7 @@ static void term_internal_incr_row(struct vterm *t)
     if (t->vi->scroll_one_line_up) {
         t->scroll++;
         t->vi->scroll_one_line_up();
-        ts_clear_row(t, t->rows - 1, DEFAULT_COLOR16);
+        ts_clear_row(t, t->rows - 1, t->blank_color);
     } else {
 
         /*
@@ -387,7 +389,7 @@ static void term_internal_incr_row(struct vterm *t)
          * briefly flash that stale content on the bottom row.
          */
         t->scroll = t->max_scroll;
-        ts_buf_clear_row(t, t->rows - 1, DEFAULT_COLOR16);
+        ts_buf_clear_row(t, t->rows - 1, t->blank_color);
         term_redraw(t);
     }
 }
@@ -524,7 +526,7 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
 
         case '\n':
             ts_end_pending_wrap(t);
-            term_internal_incr_row(t);
+            term_internal_incr_row(t, color);
             break;
 
         case '\r':
@@ -539,7 +541,7 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
 
             if (t->c == t->cols) {
                 t->c = 0;
-                term_internal_incr_row(t);
+                term_internal_incr_row(t, color);
             }
 
             term_internal_write_printable_char(t, (u8)c, color);
@@ -579,7 +581,7 @@ debug_term_dump_font_table(term *_t)
     static const u8 hex_digits[] = "0123456789abcdef";
     const u8 color = DEFAULT_COLOR16;
 
-    term_internal_incr_row(t);
+    term_internal_incr_row(t, color);
     t->c = 0;
 
     for (u32 i = 0; i < 6; i++)
@@ -590,8 +592,8 @@ debug_term_dump_font_table(term *_t)
         term_internal_write_printable_char(t, ' ', color);
     }
 
-    term_internal_incr_row(t);
-    term_internal_incr_row(t);
+    term_internal_incr_row(t, color);
+    term_internal_incr_row(t, color);
     t->c = 0;
 
     for (u8 i = 0; i < 16; i++) {
@@ -610,11 +612,11 @@ debug_term_dump_font_table(term *_t)
             term_internal_write_printable_char(t, ' ', color);
         }
 
-        term_internal_incr_row(t);
+        term_internal_incr_row(t, color);
         t->c = 0;
     }
 
-    term_internal_incr_row(t);
+    term_internal_incr_row(t, color);
     t->c = 0;
 }
 
