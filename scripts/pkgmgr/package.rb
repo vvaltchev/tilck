@@ -2024,52 +2024,34 @@ class Package
     staging = staging_dir(ver)
     return false if !fresh_source(ver)
 
-    # --- Build in staging (signal-safe) ---
+    # --- Build in staging ---
     #
-    # A signal ends the run by an exit like any other, on whose way
-    # out the executor puts back what the build has set aside. The
-    # staging directory stays as it is, as after a build that failed.
+    # Where a build fails or is stopped, the staging directory stays as it
+    # is, and the executor puts back what the build has set aside.
 
-    stop = -> {
-      $stderr.puts "\n*** Interrupted ***"
-      exit 1
-    }
+    ok = chdir_install_dir(TC_STAGING, ver) do
+      # Pathname.pwd, not a shortcut: the base class must not need
+      # a mixin its subclasses happen to include for its own flow
+      # to run. The first package to drop the mixins found out.
+      d = Pathname.pwd
 
-    signals = %w[INT TERM HUP QUIT]
-    old_handlers = signals.map { |sig|
-      [sig, Signal.trap(sig) { stop.call }]
-    }
+      return false if !apply_patches(ver)
 
-    begin
-      ok = chdir_install_dir(TC_STAGING, ver) do
-        # Pathname.pwd, not a shortcut: the base class must not need
-        # a mixin its subclasses happen to include for its own flow
-        # to run. The first package to drop the mixins found out.
-        d = Pathname.pwd
-
-        return false if !apply_patches(ver)
-
-        if !on_host && (a = default_arch) && !a.nil?
-          # Target package: need cross-compiler in PATH. Pass the
-          # arch name: the scope this package is bound to.
-          pkgmgr.with_cc(a.name) do |_arch_dir|
-            ok = install_impl_internal(d)
-          end
-        else
+      if !on_host && (a = default_arch) && !a.nil?
+        # Target package: need cross-compiler in PATH. Pass the
+        # arch name: the scope this package is bound to.
+        pkgmgr.with_cc(a.name) do |_arch_dir|
           ok = install_impl_internal(d)
         end
-
-        ok = check_install_dir(d, ver, true) if ok
-        ok
+      else
+        ok = install_impl_internal(d)
       end
 
-      return false if !ok
-    ensure
-      # Restore original signal handlers
-      old_handlers.each { |sig, handler|
-        Signal.trap(sig, handler || "DEFAULT")
-      }
+      ok = check_install_dir(d, ver, true) if ok
+      ok
     end
+
+    return false if !ok
 
     # --- Atomic move to final location ---
 

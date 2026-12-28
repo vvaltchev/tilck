@@ -582,27 +582,25 @@ class TestCacheDownloadMirrorsAndRetries < Minitest::Test
     end
   end
 
-  # An interrupt is the user's answer, not the network's: nothing is
-  # asked after it, neither a mirror nor another attempt.
-  def test_an_interrupted_download_is_not_asked_again
+  # A stop is the user's answer, not the network's: nothing is asked after
+  # it, neither a mirror nor another attempt, and it is no failure.
+  def test_a_stopped_download_is_not_asked_again
     calls = []
-    saved = Cache::Impl.method(:download_url)
-    Cache::Impl.define_singleton_method(:download_url) { |url, path|
-      calls << url
-      nil
-    }
+    stopped = ->(uri, *, **) { calls << uri.to_s; raise Stops::Stop }
 
     with_fake_tc do |tc|
-      capture_output {
-        refute Cache.download_file(@server.url, "pkg-1.0.tar.gz",
-                                   mirrors: [@mirror.url],
-                                   pin: pin_of(@body))
+      out = capture_output {
+        Cache::Impl.stub(:do_download_uri, stopped) {
+          assert_raises(Stops::Stop) {
+            Cache.download_file(@server.url, "pkg-1.0.tar.gz",
+                                mirrors: [@mirror.url], pin: pin_of(@body))
+          }
+        }
       }
       assert_equal [@server.url("/pkg-1.0.tar.gz")], calls
       assert_empty @waits
+      refute_match(/ERROR|failed/, out)
     end
-  ensure
-    Cache::Impl.define_singleton_method(:download_url, saved)
   end
 end
 

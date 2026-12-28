@@ -444,23 +444,21 @@ class TestABuildStartsFromItsSources < Minitest::Test
     end
   end
 
-  # A signal is an exit like any other, and what it finds under staging
-  # stays there. The handler is called, and no signal is sent.
-  def test_a_signal_ends_the_build_and_leaves_its_tree
-    for sig in %w[INT TERM HUP QUIT] do
-      with_the_package do |pkg|
-        pkg.define_singleton_method(:install_impl_internal) { |dir|
-          FileUtils.mkdir_p(dir / "build")
-          Signal.trap(sig, "DEFAULT").call
-        }
-        _, err = capture_io {
-          e = assert_raises(SystemExit) { pkgmgr.install("prog") }
-          assert_equal 1, e.status
-        }
-        assert_match(/Interrupted/, err)
-        assert_equal %w[build main.c sub], Dir.children(left).sort
-        assert_empty installed(pkg)
-      end
+  # A stop goes through the build as it came, and says nothing here. What it
+  # finds under staging stays there.
+  def test_a_stop_ends_the_build_and_leaves_its_tree
+    with_the_package do |pkg|
+      pkg.define_singleton_method(:install_impl_internal) { |dir|
+        FileUtils.mkdir_p(dir / "build")
+        raise Stops::Stop
+      }
+      out, err = capture_io {
+        assert_raises(Stops::Stop) { pkgmgr.install("prog") }
+      }
+      assert_empty err
+      refute_match(/ERROR/, out)
+      assert_equal %w[build main.c sub], Dir.children(left).sort
+      assert_empty installed(pkg)
     end
   end
 end

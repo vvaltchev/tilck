@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# What is done whole, whatever signal comes meanwhile (stops.rb).
+# A stop, from where it comes to the end of the run (stops.rb): what is done
+# whole meanwhile, and what is seen of it from outside.
 #
 # No signal is sent here: the handler that is there is called, as Ruby does
-# when one comes.
+# when one comes. The processes of these tests are the package manager and
+# Ruby; they end by themselves, and nothing here is Linux's.
 #
 require_relative 'test_helper'
 require_relative '../stops'
@@ -75,6 +77,13 @@ class TestStops < Minitest::Test
     assert_raises(Interrupt) { Stops.later { comes("HUP"); comes("INT") } }
   end
 
+  # A stop is an exit to whoever sees it, and a class of its own.
+  def test_a_stop_is_an_exit
+    e = assert_raises(Stops::Stop) { raise Stops::Stop }
+    assert_kind_of SystemExit, e
+    assert_equal 1, e.status
+  end
+
   # Whole is what is outermost.
   def test_one_inside_of_another
     done = []
@@ -85,5 +94,114 @@ class TestStops < Minitest::Test
       }
     }
     assert_equal %i[inner outer], done
+  end
+end
+
+# How a stop ends a run, for whoever sees it from outside: with one line and
+# with 1, whatever the run was doing.
+class TestAStopEndsTheRun < Minitest::Test
+
+  MAIN  = File.join(__dir__, "..", "main.rb")
+  STOPS = File.join(__dir__, "..", "stops.rb")
+  AT    = File.join(__dir__, "stops", "at.rb")
+  LINE  = "\n*** Interrupted ***\n"
+
+  def setup
+    @dir = Dir.mktmpdir("stops-")
+    FileUtils.mkdir_p(File.join(@dir, TC.basename, "cache"))
+  end
+
+  def teardown
+    FileUtils.rm_rf(@dir)
+  end
+
+  # A process, begun: what it is given, and the files that get what it says.
+  def begun(*argv, **env)
+    n = Dir.children(@dir).length
+    out, err = %w[out err].map { |f| File.join(@dir, "#{n}.#{f}") }
+    pid = Process.spawn(env.transform_keys(&:to_s), *argv,
+                        in: File::NULL, out: out, err: err)
+    return [pid, out, err]
+  end
+
+  # ...and at its end: its exit status, nil if a signal killed it, and that.
+  def ended(process)
+    pid, out, err = process
+    _, status = Process.wait2(pid)
+    return [status.exitstatus, File.read(out), File.read(err)]
+  end
+
+  # The package manager itself, on a toolchain of its own with nothing in it,
+  # stopped at `at`.
+  def package_manager(at, *argv)
+    return begun(RbConfig.ruby, "-r", AT, MAIN, "-q", *argv,
+                 STOP_AT: at, ARCH: "i386", TCROOT_PARENT: @dir,
+                 TCROOT: File.join(@dir, TC.basename))
+  end
+
+  # All of them at once: each is a third of a second of loading.
+  def test_wherever_it_comes_it_is_one_line_and_1
+    all = [
+      ["load zstd.rb", "-l"],
+      ["call parse_options", "-l"],
+      ["call print_vars", "--print-layout"],
+      ["call show_status_all", "-l"],
+      ["call judged", "--check-for-updates"],
+      ["call show_plan", "-s", "lua", "-d"],
+      ["call write_missing_records", "-s", "lua"],
+      ["call download", "-s", "lua"],
+    ].map { |at, *argv| [at, package_manager(at, *argv)] }
+
+    for at, process in all do
+      rc, out, err = ended(process)
+      assert_equal [1, LINE], [rc, err], "#{at}\n#{out}"
+      refute_match(/ERROR|Could not/, out, at)
+    end
+  end
+
+  # A program that has only what main.rb has of this, for what no command
+  # line gets to.
+  def program(text, *before)
+    return ended(begun(*before, RbConfig.ruby, "-r", STOPS, "-e",
+                       <<~RUBY + text))
+      Stops.end_the_run
+      def comes(sig)
+        handler = Signal.trap(sig, "DEFAULT")
+        Signal.trap(sig, handler)
+        handler.respond_to?(:call) ? handler.call(0) : puts(handler)
+      end
+    RUBY
+  end
+
+  def test_each_of_the_signals
+    for sig in Stops::ENDS do
+      assert_equal [1, "", LINE], program("comes(#{sig.inspect})"), sig
+    end
+  end
+
+  # What is done on the way out comes before the line, another stop there
+  # changes nothing, and no rescue of a failure is for it.
+  def test_the_line_is_the_last_thing
+    text = "begin; comes('INT'); rescue => e; puts 'a failure'\n" \
+           "ensure; begin; puts 'closed'; comes('TERM'); " \
+           "ensure; $stderr.puts 'all of it'; end; end"
+    assert_equal [1, "closed\n", "all of it\n#{LINE}"], program(text)
+  end
+
+  # Another end is as it was.
+  def test_what_is_no_stop
+    assert_equal [0, "x\n", ""], program("puts 'x'")
+    assert_equal [3, "", ""], program("exit 3")
+    rc, _, err = program("raise 'a bug'")
+    assert_equal 1, rc
+    assert_match(/a bug \(RuntimeError\)/, err)
+    refute_match(/Interrupted/, err)
+  end
+
+  # Begun by a shell with INT and HUP ignored, as with a & and with nohup.
+  def test_what_was_ignored_before_us_stays_so
+    rc, out, err = program("%w[INT HUP TERM].each { |s| comes(s) }",
+                           "sh", "-c", 'trap "" INT HUP; exec "$@"', "sh")
+    assert_equal [1, "IGNORE\nIGNORE\n", LINE], [rc, out, err]
   end
 end

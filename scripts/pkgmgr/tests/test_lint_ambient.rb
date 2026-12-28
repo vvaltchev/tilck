@@ -3,7 +3,7 @@
 # The package manager reads its inputs through their owners, and
 # nowhere else. See tests/lint/ambient.rb for what is checked and why.
 #
-# Six lists live here, on purpose, where a reviewer sees them:
+# Seven lists live here, on purpose, where a reviewer sees them:
 #
 #   ALLOW   the R1 readers that are supposed to exist, each with the
 #           reason. An entry must still name a real method, or the
@@ -19,6 +19,8 @@
 #   R7_ALLOW  the same for R7, the programs started and the signals sent
 #           outside of Program, each as the source spells it: the reason
 #           is about that one, and not about the next in the same method.
+#
+#   R8_ALLOW  the same for R8, who may see a stop on its way.
 #
 #   R2_PINNED  the partial-key comparisons the tree still has. This
 #           list SHRINKS: the identity migration behind InstallSelector
@@ -225,6 +227,14 @@ class TestLintAmbient < Minitest::Test
        "the libraries that an ELF file finds"],
   }.freeze
 
+  # Who may handle a signal, or rescue a stop. A new entry passes it on, as it
+  # was: test_a_stop_is_passed_on.
+  R8_ALLOW = {
+    "stops.rb" => "the owner",
+    "lock.rb#held" =>
+      "whose the lock is after a stop: it is not let go, and the stop goes on",
+  }.freeze
+
   R2_PINNED = [].freeze
 
   # Not identity: the listing GROUPS what it shows by the compiler that
@@ -376,11 +386,47 @@ class TestLintAmbient < Minitest::Test
     assert_match(/^    cmd = "\#\{env\}/, body)
   end
 
+  # --- R8 ---------------------------------------------------------------
+
+  def test_r8_a_stop_goes_to_the_end_of_the_run
+    left = AmbientLint.apply_allowlist(of(:R8), R8_ALLOW)
+
+    assert_empty left,
+                 "these handle a signal, or rescue a stop. It is an exit, " \
+                 "and ends the run by itself (Stops.end_the_run): what is " \
+                 "to be done on its way out is done in an ensure, and what " \
+                 "is to be done whole in Stops.later:\n#{report(left)}"
+  end
+
+  def test_the_r8_allowlist_shrinks
+    seen = of(:R8).flat_map { |v| [v.file, v.where] }
+    assert_empty R8_ALLOW.keys - seen, "these see no stop any more"
+  end
+
+  # The one rescue that there is ends by raising what it got.
+  def test_a_stop_is_passed_on
+    body = (PKGMGR / "lock.rb").read[/^  def held.*?^  end/m]
+    assert_equal ["rescue SystemExit, SignalException",
+                  "interrupted = true", "raise", "ensure"],
+                 body[/rescue.*?ensure/m].lines.map(&:strip)
+  end
+
+  # Before anything else is loaded, but for what checks Ruby's version: its
+  # text is all that an older one can read.
+  def test_a_stop_is_heard_from_the_start
+    code = (PKGMGR / "main.rb").readlines.map(&:strip)
+                               .reject { |l| l.empty? || l.start_with?("#") }
+    assert_equal ["require_relative 'version_check'",
+                  "require_relative 'stops'",
+                  "Stops.end_the_run if __FILE__ == $0"], code.first(3)
+  end
+
   # --- the lists ----------------------------------------------------------
 
   def test_the_allowlist_names_things_that_exist
     for key, reason in [*ALLOW, *R2_ALLOW, *R4_ALLOW, *R5_ALLOW,
-                        *R6_ALLOW, *R7_ALLOW.transform_values(&:last)] do
+                        *R6_ALLOW, *R7_ALLOW.transform_values(&:last),
+                        *R8_ALLOW] do
       file, meth = key.split("#", 2)
       path = PKGMGR / file
 
@@ -443,6 +489,17 @@ class TestLintAmbient < Minitest::Test
           ::Process.kill(:TERM, pid)
           Kernel.fork { PTY.spawn("d") }
         end
+        def l
+          trap("INT") { }
+          Signal.trap("TERM", @x.trap)
+          yield
+        rescue Interrupt
+        rescue IOError, SignalException => e
+        rescue Stops::Stop, ::SystemExit
+        rescue Exception
+        rescue SystemCallError, InterruptedByNobody
+        rescue => e
+        end
       end
     RUBY
 
@@ -450,7 +507,7 @@ class TestLintAmbient < Minitest::Test
     rules = found.map(&:rule).sort
 
     assert_equal [*[:R1] * 2, :R2, *[:R4] * 3, *[:R5] * 4, *[:R6] * 7,
-                  *[:R7] * 10],
+                  *[:R7] * 10, *[:R8] * 7],
                  rules, found.map(&:to_s).join("\n")
     assert_equal ["planted.rb#a", "planted.rb#a", "planted.rb#b",
                   "planted.rb#<top>", "planted.rb#c", "planted.rb#c",
@@ -458,7 +515,7 @@ class TestLintAmbient < Minitest::Test
                   "planted.rb#e", *%w[f g h].flat_map { |m|
                     ["planted.rb##{m}"] * 2
                   }.insert(4, "planted.rb#k"), *["planted.rb#i"] * 4,
-                  *["planted.rb#j"] * 6],
+                  *["planted.rb#j"] * 6, *["planted.rb#l"] * 7],
                  found.map(&:where)
   end
 

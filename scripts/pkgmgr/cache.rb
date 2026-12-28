@@ -165,11 +165,11 @@ module Cache
 
     # Top-level download entry. Manages partial file lifecycle.
     #
-    # On interrupt or error the partial file is preserved for resume.
+    # When it fails or is stopped the partial file is preserved for resume.
     # On success the partial file is moved to the final location.
     #
     # True when the file came, false when this attempt failed and
-    # another may not, nil on an interrupt: nothing more is asked.
+    # another may not.
     def download_url(url, final_path)
 
       partial_dir = File.join(File.dirname(final_path), "partial")
@@ -189,12 +189,6 @@ module Cache
       end
 
       return success
-
-    rescue SignalException, Interrupt
-      puts "" if STDOUT.tty?
-      puts "*** Got signal or user interrupt. Stop. ***"
-      # Partial file is preserved for resume on next run.
-      return nil
 
     rescue => e
       error "Download error: #{e.message}"
@@ -271,15 +265,11 @@ module Cache
     # hosts do go: ftp.denx.de stopped answering in November 2026,
     # and busybox.net comes and goes. A transfer cut short leaves
     # its partial file, which the next request resumes, from
-    # whichever URL. An interrupt ends it: nothing more is asked.
+    # whichever URL.
     def download_any(urls, final_path)
 
       with_net_retries("Downloading #{File.basename(final_path)}") do
-        urls.any? { |url|
-          ok = download_url(url, final_path)
-          return nil if ok.nil?
-          ok
-        }
+        urls.any? { |url| download_url(url, final_path) }
       end
     end
 
@@ -568,7 +558,7 @@ module Cache
     success = Impl.download_any(urls, local_path)
 
     if !success
-      error "Download failed" if success == false
+      error "Download failed"
       # Partial file stays in cache/partial/ for resume.
       # Don't delete it — that's the whole point.
       return false

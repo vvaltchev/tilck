@@ -1160,11 +1160,15 @@ it (see "One package manager at a time").
 `-s <pkg> -f` is not a rebuild: it uninstalls and then installs. When that
 install fails, there is none.
 
-On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` during the build step, the package
-manager ends what the build had started, prints a message and exits with 1,
-putting back what the build had set aside. The staging directory stays as it is,
-as after a build that failed, for its logs, until the next build of the same
-package and version removes it.
+**A stop (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`) ends the run in one way,
+wherever it comes**: what the run had started is ended, what it had set aside is
+put back, the locks are let go, and then one line, `*** Interrupted ***`, is
+printed and the exit status is 1. It is an exit and not a failure: nothing is
+said to have failed, and nothing after it is begun. That is so from the loading
+of the program to its last check, in the modes that only answer too
+(`scripts/pkgmgr/stops.rb`); a signal that is ignored, as by `nohup`, stays so.
+The staging directory stays as it is, as after a build that failed, for its logs,
+until the next build of the same package and version removes it.
 
 **What a build started ends before the package manager does**, whoever got the
 signal: a Ctrl-C in a terminal, a `kill` of the package manager alone, a terminal
@@ -1463,7 +1467,9 @@ reads a value of the machine, the command of the host's compiler first
 (R4): a recipe names one by a token. And only `Program`
 (`scripts/pkgmgr/program.rb`) starts what a build runs, or sends a
 signal (R7): the few that are started elsewhere run when nothing is
-built, or answer a question and are gone. The
+built, or answer a question and are gone. And only `Stops`
+(`scripts/pkgmgr/stops.rb`) handles a signal, or rescues what ends the
+run (R8). The
 allowlist lives in the test, each entry with a reason, and an entry
 that no longer names a real method fails the test.
 

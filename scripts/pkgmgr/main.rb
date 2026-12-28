@@ -5,6 +5,9 @@
 # arch.rb, loaded by early_logic.rb.
 require_relative 'version_check'
 
+require_relative 'stops'
+Stops.end_the_run if __FILE__ == $0
+
 # When COVERAGE_DIR is set (by the test runner), collect line coverage
 # for this process and write it to a JSON file on exit. This allows
 # merging coverage from subprocess installs with the main test run.

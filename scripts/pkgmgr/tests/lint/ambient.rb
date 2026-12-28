@@ -47,6 +47,11 @@
 #       there; one that is started elsewhere has none of it, and nobody
 #       would notice before it matters.
 #
+#   R8  a signal handled, or a rescue of what ends us, anywhere but in
+#       Stops. A stop goes from where it comes to the end of the run, and
+#       says itself there: who catches it on the way makes a failure of it,
+#       or a second message.
+#
 # There was a third rule, R3, on writes to the scope variables outside
 # the methods that opened and closed them. A scope is a value now
 # (scope.rb): nothing holds one, so nothing can leave one open.
@@ -81,6 +86,9 @@ module AmbientLint
     "Kernel" => STARTS, "Open3" => [], "PTY" => [], "IO" => %i[popen],
     "Process" => %i[spawn exec fork daemon detach kill],
   }.freeze
+
+  # What a stop is raised as, and what it is one of.
+  STOPS        = /\b(SignalException|Interrupt|SystemExit|Exception|Stop)\b/
 
   # `arch` and `compiler` are each a part of a coordinate, and an
   # InstallInfo still carries them. `target_arch` is not one: it is
@@ -177,6 +185,11 @@ module AmbientLint
       found.call(:R5) if call_name(node) == :getenv
       found.call(:R6) if READS_INPUT.include?(call_name(node))
       found.call(:R7) if STARTS.include?(call_name(node))
+      found.call(:R8) if call_name(node) == :trap
+
+    when :rescue
+      what = node.children[0]
+      found.call(:R8) if what && tree.text(what).match?(STOPS)
 
     when :assoc_new
       key = node.children[0]
@@ -206,6 +219,7 @@ module AmbientLint
       if (names = STARTERS[tree.text(recv).delete_prefix("::")])
         found.call(:R7) if names.empty? || names.include?(call_name(node))
       end
+      found.call(:R8) if call_name(node) == :trap
 
     end
   end
