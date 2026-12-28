@@ -317,6 +317,19 @@ void terminate_process(int exit_code, int term_sig)
     /* Wake-up all the tasks waiting on this specific task to exit */
     wake_up_tasks_waiting_on(ti, task_died);
 
+    /*
+     * A terminal in graphics mode shows no text, not even the echo, and nobody
+     * can switch to another one with ALT + Fn. So, it's in that mode as long as
+     * the process that wanted that is alive: no matter how that ends, or how it
+     * was drawing on the screen.
+     *
+     * NOTE: that's a special Tilck-only behavior. On Linux, the terminal stays
+     * in graphics mode, and who sits in front of the machine needs the Magic
+     * SysRq keys or a remote connection to use it again.
+     */
+    if (pi->graphics_tty)
+        tty_restore_kd_text_mode(pi->graphics_tty);
+
     if (term_sig) {
 
         /*

@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
+#include <sys/mman.h>
 #include <linux/kd.h>
 #include <linux/fb.h>
 
@@ -1075,6 +1076,142 @@ int cmd_tty_gfxmode(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(!by_hidden && !in_gfx && in_text);
     DEVSHELL_CMD_ASSERT(!reset_in_gfx && reset_in_text);
     return 0;
+}
+
+/* What a program does after putting the terminal in graphics mode */
+enum tty_gfx_end {
+    GFX_END_EXIT,        /* draws and exits */
+    GFX_END_KILLED,      /* draws and gets killed */
+    GFX_END_NO_TTY,      /* as the first, but it has no controlling terminal */
+    GFX_END_EXEC,        /* draws and becomes another program, which exits */
+    GFX_END_HELPER,      /* draws, runs a child that exits, and then exits */
+    GFX_END_CHILD_DRAWS, /* exits, while a child of it still draws */
+};
+
+static void tty_gfxdeath_run(int tty, enum tty_gfx_end end)
+{
+    int pid, fds[2];
+    char c;
+
+    if (end == GFX_END_NO_TTY && setsid() < 0)
+        exit(1);
+
+    if (pipe(fds) < 0 || ioctl(tty, KDSETMODE, KD_GRAPHICS) < 0)
+        exit(1);
+
+    tty_fb_draw();
+
+    switch (end) {
+
+        case GFX_END_KILLED:
+            raise(SIGKILL);
+            break;
+
+        case GFX_END_EXEC:
+            close(1); /* not to write its help on the terminal */
+            execl(get_devshell_path(), "devshell", "-h", NULL);
+            exit(1);
+
+        case GFX_END_HELPER:
+
+            if (!(pid = fork()))
+                exit(0);
+
+            if (pid < 0 || waitpid(pid, NULL, 0) != pid)
+                exit(1);
+
+            /* The mode is not of that child: nothing has changed */
+            exit(tty_fb_is_redrawn());
+
+        case GFX_END_CHILD_DRAWS:
+
+            if ((pid = fork()) < 0)
+                exit(1);
+
+            if (!pid) {
+                close(fds[1]);
+                read(fds[0], &c, 1);  /* until the end of our parent */
+                exit(0);
+            }
+
+            break;
+
+        default:
+            break;
+    }
+
+    exit(0);
+}
+
+/*
+ * When a process that has put a terminal in graphics mode terminates, in any
+ * way, the kernel puts that terminal back in text mode, and the console draws
+ * the screen again, over what the process left there. Otherwise, the terminal
+ * would have no output, and nobody could switch to another one. It does not
+ * matter how the process draws, nor who else has the framebuffer mapped. Only
+ * on Tilck: on Linux, the terminal stays in graphics mode.
+ */
+int cmd_tty_gfxdeath(int argc, char **argv)
+{
+    static const struct {
+        enum tty_gfx_end end;
+        const char *what;
+    } cases[] = {
+        { GFX_END_EXIT,        "exits"                      },
+        { GFX_END_KILLED,      "gets killed"                },
+        { GFX_END_NO_TTY,      "exits, with no terminal"    },
+        { GFX_END_EXEC,        "exits, after an execve()"   },
+        { GFX_END_HELPER,      "exits, after a child"       },
+        { GFX_END_CHILD_DRAWS, "exits, and a child remains" },
+    };
+
+    const size_t page_size = getpagesize();
+    bool redrawn, ok, failed = false;
+    int tty, pid, rc, wstatus;
+    void *map;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    if (!tty_fb_open()) {
+        printf("No console on a framebuffer: skipping the test\n");
+        return 0;
+    }
+
+    tty = open("/dev/tty0", O_RDWR | O_NOCTTY);  /* the one on the screen */
+    DEVSHELL_CMD_ASSERT(tty >= 0);
+    map = mmap(NULL, page_size, PROT_READ, MAP_SHARED, tty_fb_fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        fflush(stdout);
+
+        if (!(pid = fork()))
+            tty_gfxdeath_run(tty, cases[i].end);
+
+        DEVSHELL_CMD_ASSERT(pid > 0);
+        rc = waitpid(pid, &wstatus, 0);
+        redrawn = tty_fb_is_redrawn();
+        ioctl(tty, KDSETMODE, KD_TEXT);
+        DEVSHELL_CMD_ASSERT(rc == pid);
+
+        ok = cases[i].end == GFX_END_KILLED
+            ? WIFSIGNALED(wstatus)
+            : WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0;
+
+        printf("    it %s: ok: %d, redrawn: %d, expected: 1, 1\n",
+               cases[i].what, ok, redrawn);
+
+        failed = failed || !ok || !redrawn;
+    }
+
+    munmap(map, page_size);
+    close(tty);
+    close(tty_fb_fd);
+    return failed;
 }
 
 /*

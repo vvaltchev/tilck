@@ -28,13 +28,6 @@
 extern ulong fb_vaddr;
 extern u32 fb_size;
 
-/*
- * The mappings of the framebuffer in the whole system. Like the list of the
- * mappings of a ramfs file, it is changed and walked only with preemption
- * disabled: here, in fork() and where a mapping is removed.
- */
-static struct list mappings_list = STATIC_LIST_INIT(mappings_list);
-
 /* The bytes of the framebuffer from `pos` that a transfer can move */
 static size_t fb_avail(offt pos, struct io_cursor *c)
 {
@@ -133,11 +126,10 @@ static int fb_ioctl(fs_handle h, ulong request, void *argp)
 static int
 fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 {
-    int rc;
     ASSERT(IS_PAGE_ALIGNED(um->len));
 
     if (flags & VFS_MM_DONT_MMAP)
-        goto register_mapping; /* a part of a mapping, at any offset */
+        return 0; /* a part of a mapping, at any offset: it's mapped already */
 
     if (um->off != 0)
         return -EINVAL; /* not supported, at least for the moment */
@@ -145,62 +137,17 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     if (um->len > pow2_round_up_at(fb_size, PAGE_SIZE))
         return -EINVAL; /* past its end, the memory is not the framebuffer's */
 
-    if ((rc = fb_user_mmap(pdir, um->vaddrp, um->len)) < 0)
-        return rc;
-
-register_mapping:
-    if (!(flags & VFS_MM_DONT_REGISTER)) {
-        disable_preemption();
-        {
-            list_add_tail(&mappings_list, &um->inode_node);
-        }
-        enable_preemption();
-    }
-
-    return 0;
-}
-
-/* Is `um` the only mapping of the framebuffer in the whole system? */
-static bool fbdev_is_last_mapping(struct user_mapping *um)
-{
-    struct user_mapping *pos;
-
-    ASSERT(!is_preemption_enabled());
-
-    list_for_each_ro(pos, &mappings_list, inode_node) {
-        if (pos != um)
-            return false;
-    }
-
-    return true;
+    return fb_user_mmap(pdir, um->vaddrp, um->len);
 }
 
 static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
 {
     struct fs_handle_base *hb = um->h;
-    struct tty *const tty = hb->pi->graphics_tty;
 
     ASSERT(IS_PAGE_ALIGNED(len));
     ASSERT(hb->pi->pdir == get_curr_proc()->pdir);
 
     unmap_pages_permissive(hb->pi->pdir, vaddr, len >> PAGE_SHIFT, false);
-
-    /*
-     * [BE_NICE] In case we're in a dying task() [we've been called indirectly
-     * by terminate_process()] and no other process in the system has any pages
-     * of the framebuffer mapped, then make sure that the TTY that the process
-     * has put in KD_GRAPHICS mode, if any, is restored back in KD_TEXT mode, in
-     * order to give back to the user the control.
-     *
-     * NOTE: that's a special Tilck-only behavior: on Linux, TTY won't be
-     * restored in KD_TEXT mode and, therefore, the system won't be usable by
-     * a user physically near the machine. Not even switching to a Xorg instance
-     * with ALT+F1, ALT+F2, etc. works. It's required to use Magic SysRq
-     * shortcuts to reboot the machine or connect to it remotely to do that.
-     */
-    if (tty && is_task_dying(get_curr_task()) && fbdev_is_last_mapping(um))
-        tty_restore_kd_text_mode(tty);
-
     return 0;
 }
 

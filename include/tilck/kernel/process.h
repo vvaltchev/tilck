@@ -59,10 +59,9 @@ struct process {
 
     /*
      * The terminal that this process has put in graphics mode, or NULL. When
-     * the last mapping of the framebuffer goes away with its process, that
-     * terminal is put back in text mode: see fbdev_munmap(). As above, it's not
-     * always proc_tty, and it's only the last one. The children do inherit it,
-     * as they inherit the mappings: the last process to die can be any of them.
+     * the process terminates, in any way, that terminal is put back in text
+     * mode: see terminate_process(). As above, it's not always proc_tty, it's
+     * only the last one, and the children do not inherit it.
      */
     void *graphics_tty;
 
