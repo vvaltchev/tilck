@@ -5688,3 +5688,100 @@ TEST_F(console_test_no_memory, for_the_alternate_screen)
       +--------------------+
    )");
 }
+
+/* All the sizes that init_vterm() accepts, with the default history */
+TEST_F(console_test_big_screen, any_geometry)
+{
+    const auto letter = [](int line) {
+        return string(1, (char)('a' + line % 26));
+    };
+
+    const auto check = [&]() {
+
+        const int lines = rows + 30;
+        int oldest;
+
+        ASSERT_EQ(t->tparams.rows, rows);
+        ASSERT_EQ(t->tparams.cols, cols);
+
+        for (int i = 0; i < lines; i++)
+            console_write((i ? "\r\n" + letter(i) : letter(i)).c_str());
+
+        for (int i = 0; i < rows; i++)
+            ASSERT_EQ(row_text(i), letter(lines - rows + i)) << "row: " << i;
+
+        /* In the history, all the rows are different ones, up to the oldest */
+        t->tintf->scroll_up(t->tstate, 100000);
+        oldest = row_text(0)[0] - 'a';
+
+        for (int i = 0; i < rows; i++)
+            ASSERT_EQ(row_text(i), letter(oldest + i)) << "old row: " << i;
+
+        /* Each operation on the cells, at the two ends of the screen */
+        for (const char *pos : {"\033[H", "\033[4095;4095H"}) {
+            for (const char *op : {"\t", "x\t", "x\ty\t", "xy", "\b", "\033M",
+                                   "\033D", "\033[@", "\033[P", "\033[X",
+                                   "\033[J", "\033[1J", "\033[K", "\033[1K",
+                                   "\033[L", "\033[M", "\033[S", "\033[T",
+                                   "\033H\033[g\033[3g\t", "\033[4hx\033[4l",
+                                   "\033[?7lxyz\033[?7h", "\033[1;2r",
+                                   "\033[?1049hx\t\033[?1049l"})
+            {
+                console_write(pos);
+                console_write(op);
+                erase_echo({1, TERM_ECHO_TAB, 2});
+                ASSERT_LT(cursor_row, rows);
+                ASSERT_LT(cursor_col, cols);
+            }
+        }
+
+        ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    };
+
+    const struct {
+        int rows;
+        int cols;
+    } sizes[] = {
+        {1, 1}, {1, 2}, {2, 1}, {2, 2}, {1, 80}, {25, 1}, {1000, 1},
+
+        /* Around the greatest number of rows for 32 KB and 80 columns */
+        {203, 80}, {204, 80}, {205, 80}, {206, 80}, {410, 80}, {1000, 80},
+
+        {330, 100}, {520, 128}, {1100, 129}, {1, 4095}, {4095, 1}, {1200, 1000},
+    };
+
+    for (const auto &s : sizes) {
+
+        TearDown();
+        rows = s.rows;
+        cols = s.cols;
+        SetUp();
+        check();
+
+        if (HasFatalFailure())
+            FAIL() << "with a screen of " << rows << "x" << cols;
+    }
+}
+
+/* No rows or no columns, or more than what the actions can carry */
+TEST_F(console_test_big_screen, a_geometry_that_is_refused)
+{
+    const struct {
+        int rows;
+        int cols;
+    } sizes[] = { {0, 80}, {25, 0}, {0, 0}, {4096, 80}, {25, 4096} };
+
+    for (const auto &s : sizes) {
+
+        term *const t2 = t->tintf->alloc();
+
+        ASSERT_EQ(t->tintf->video_term_init(t2,
+                                            &big_screen_vi,
+                                            (u16)s.rows,
+                                            (u16)s.cols,
+                                            -1),
+                  -EINVAL) << s.rows << "x" << s.cols;
+
+        t->tintf->free(t2);
+    }
+}

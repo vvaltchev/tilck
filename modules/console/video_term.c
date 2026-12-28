@@ -786,7 +786,8 @@ vterm_get_params(term *_t, struct term_params *out)
 /*
  * Calculate an optimal number of extra buffer rows to use for a term of size
  * `rows` x `cols`, in order to minimize the memory waste (happening when the
- * buffer size is not a power of 2).
+ * buffer size is not a power of 2). A screen that is too big for the usual size
+ * gets the first one that can contain it.
  */
 static u32 term_calc_extra_buf_rows(u16 rows, u16 cols)
 {
@@ -804,7 +805,20 @@ static u32 term_calc_extra_buf_rows(u16 rows, u16 cols)
     if (kopt_big_scroll_buf)
         buf_size *= 4;
 
+    while ((buf_size / 2) / cols < rows)
+        buf_size *= 2;
+
     return (buf_size / 2) / cols - rows;
+}
+
+/*
+ * Any size will do, with at least one row and one column, as long as the
+ * actions can carry the number of each row and column.
+ */
+static bool term_is_size_supported(u16 rows, u16 cols)
+{
+    return IN_RANGE_INC(rows, 1, TERM_ACTION_ARG_MAX) &&
+           IN_RANGE_INC(cols, 1, TERM_ACTION_ARG_MAX);
 }
 
 static int
@@ -819,6 +833,9 @@ init_vterm(term *_t,
 #ifndef KERNEL_TEST
     ASSERT(t != &first_instance || !are_interrupts_enabled());
 #endif
+
+    if (intf && !term_is_size_supported(rows, cols))
+        return -EINVAL;
 
     /*
      * Start from a fully-zeroed term so init_vterm() is self-contained: every
