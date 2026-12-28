@@ -1574,23 +1574,80 @@ TEST_F(console_test, sm_byte_9b_is_not_csi)
    )");
 }
 
-TEST_F(console_test, sm_unknown_esc_seq_consumed)
+/*
+ * An escape sequence that the console does not know, or that means nothing for
+ * it, is ignored as a whole, and the text after it is text.
+ */
+class console_test_ignored_seq : public console_test {
+public:
+
+    /* What a program writes: in one write, and then one byte at a time */
+    void write_in_two_ways(const string &s, function<void()> check) {
+
+        for (bool split : {false, true}) {
+
+            console_write("\033c");
+
+            for (size_t i = 0; i < s.size(); i += split ? 1 : s.size())
+                console_write(s.data() + i, split ? 1 : s.size());
+
+            check();
+        }
+    }
+
+    void check_ignored(const string &seq) {
+
+        write_in_two_ways("a" + seq + "text", [&]() {
+
+            const string expected = "atext";
+
+            for (int row = 0; row < TEST_TERM_ROWS; row++) {
+                for (int col = 0; col < TEST_TERM_COLS; col++) {
+
+                    const char c =
+                        row == 0 && col < (int)expected.size()
+                            ? expected[col]
+                            : ' ';
+
+                    ASSERT_EQ(test_video_framebuffer[row][col],
+                              make_vgaentry(c, DEFAULT_COLOR16))
+                        << "sequence: '" << seq << "', at row " << row
+                        << ", col " << col;
+                }
+            }
+
+            ASSERT_EQ(cursor_row, 0) << "sequence: '" << seq << "'";
+            ASSERT_EQ(cursor_col, 5) << "sequence: '" << seq << "'";
+            ASSERT_TRUE(cursor_enabled) << "sequence: '" << seq << "'";
+            ASSERT_EQ(t->input_ringbuf.elems, 0u)
+                << "reply for '" << seq << "'";
+        });
+    }
+};
+
+/*
+ * ECMA-35, 13.2: an escape sequence is ESC, any number of intermediate bytes
+ * from 0x20 to 0x2f, and one final byte from 0x30 to 0x7e.
+ */
+TEST_F(console_test_ignored_seq, esc_and_one_final_byte)
 {
-    /*
-     * ESC X: X (0x58) is inside [0x40, 0x5F], so tty_state_esc2_unknown
-     * terminates immediately after X. The next 'A' renders normally.
-     */
-    console_write("\033X");
-    console_write("A");
-    check_screen_vs_expected(R"(
-      +--------------------+
-      |A$                  |
-      |                    |
-      |                    |
-      |                    |
-      |                    |
-      +--------------------+
-   )");
+    const string known = "[]PX^_cDEM";
+
+    for (char c = 0x30; c <= 0x7e; c++) {
+        if (known.find(c) == string::npos)
+            check_ignored(string("\033") + c);
+    }
+}
+
+TEST_F(console_test_ignored_seq, esc_with_intermediate_bytes)
+{
+    const string seqs[] = {
+        "#8", "*0", "+0", " F", "%@", "%G", "(A", ")A", "(%5", "$(C", "(((B",
+        "#[", "#]", " P", "!c", "%D", string(100, ' ') + "M",
+    };
+
+    for (const string &s : seqs)
+        check_ignored("\033" + s);
 }
 
 TEST_F(console_test, sm_param_bytes_overflow_recovers)
@@ -1653,10 +1710,10 @@ TEST_F(console_test, sm_esc_interrupts_esc1)
 TEST_F(console_test, sm_esc_interrupts_unknown_esc)
 {
     /*
-     * ESC <non-terminator>: enter esc2_unknown with a byte outside
-     * [0x40, 0x5F], then another ESC starts a fresh sequence via pre_filter.
+     * ESC and an intermediate byte, with no final one: then another ESC starts
+     * a fresh sequence.
      */
-    console_write("\033~");           /* ESC ~: 0x7E, not terminator */
+    console_write("\033#");
     console_write("\033[1;1HX");     /* new ESC aborts unknown, CUP+X */
     check_screen_vs_expected(R"(
       +--------------------+

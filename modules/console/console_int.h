@@ -19,12 +19,12 @@ struct twfilter_ctx {
     struct console_data *cd;
 
     char param_bytes[64];    /* zero-terminated */
-    char interm_bytes[64];   /* zero-terminated */
     char tmpbuf[16];
 
     bool non_default_state;
-    u8 pbc; /* param bytes count */
-    u8 ibc; /* intermediate bytes count */
+    u8 pbc;                  /* param bytes count */
+    u8 interm;               /* the intermediate byte, if any */
+    bool unknown;            /* the console does not know this sequence */
 };
 
 struct console_data {
@@ -41,10 +41,7 @@ static int tty_pre_filter(struct twfilter_ctx *ctx, u8 *c);
 static void tty_set_state(struct twfilter_ctx *ctx, term_filter new_state);
 static enum term_fret tty_state_default(u8*, u8*, struct term_action*, void*);
 static enum term_fret tty_state_esc1(u8*, u8*, struct term_action*, void*);
-static enum term_fret tty_state_esc2_par0(u8*, u8*, struct term_action*, void*);
-static enum term_fret tty_state_esc2_par1(u8*, u8*, struct term_action*, void*);
 static enum term_fret tty_state_esc2_csi(u8*, u8*, struct term_action*, void*);
-static enum term_fret tty_state_esc2_unknown(u8*,u8*,struct term_action*,void*);
 
 
 extern const u8 fg_csi_to_vga[256];

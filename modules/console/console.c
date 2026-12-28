@@ -49,7 +49,8 @@ void tty_reset_filter_ctx(struct tty *t)
         return; /* serial tty */
 
     ctx = &cd->filter_ctx;
-    ctx->pbc = ctx->ibc = 0;
+    ctx->pbc = ctx->interm = 0;
+    ctx->unknown = false;
     ctx->t = t;
     ctx->cd = cd;
     tty_set_state(ctx, &tty_state_default);
@@ -634,7 +635,6 @@ tty_filter_end_csi_seq(u8 c,
     int pc = 0;
 
     ctx->param_bytes[ctx->pbc] = 0;
-    ctx->interm_bytes[ctx->ibc] = 0;
 
     if (ctx->pbc) {
 
@@ -672,6 +672,15 @@ tty_filter_end_csi_seq(u8 c,
     return TERM_FILTER_WRITE_BLANK;
 }
 
+static void tty_add_interm_byte(struct twfilter_ctx *ctx, u8 c)
+{
+    /* There can be any number of them, but we know no sequence with two */
+    if (ctx->interm)
+        ctx->unknown = true;
+
+    ctx->interm = c;
+}
+
 static enum term_fret
 tty_state_esc2_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
@@ -703,15 +712,7 @@ tty_state_esc2_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     if (0x20 <= *c && *c <= 0x2F) {
 
         /* This is an "intermediate" byte */
-
-        if (ctx->ibc >= ARRAY_SIZE(ctx->interm_bytes) - 1) {
-
-            /* As above, the param bytes exceed our limits */
-            tty_reset_filter_ctx(ctx->t);
-            return TERM_FILTER_WRITE_BLANK;
-        }
-
-        ctx->interm_bytes[ctx->ibc++] = (char) *c;
+        tty_add_interm_byte(ctx, *c);
         return TERM_FILTER_WRITE_BLANK;
     }
 
@@ -726,103 +727,11 @@ tty_state_esc2_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     return TERM_FILTER_WRITE_BLANK;
 }
 
-static enum term_fret
-tty_state_esc2_unknown(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
+/* ESC ( F and ESC ) F: use for G0, or for G1, the charset with the name F */
+static void
+tty_select_charset(struct console_data *cd, int c_set, u8 name)
 {
-    struct twfilter_ctx *ctx = ctx_arg;
-    int rc;
-
-    if ((rc = tty_pre_filter(ctx, c)) >= 0)
-        return (enum term_fret)rc;
-
-    if (0x40 <= *c && *c <= 0x5f) {
-        /* End of any possible (unknown) escape sequence */
-        tty_set_state(ctx, &tty_state_default);
-    }
-
-    return TERM_FILTER_WRITE_BLANK;
-}
-
-static enum term_fret
-tty_state_esc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
-{
-    struct twfilter_ctx *ctx = ctx_arg;
-    int rc;
-
-    if ((rc = tty_pre_filter(ctx, c)) >= 0)
-        return (enum term_fret)rc;
-
-    switch (*c) {
-
-        case '[':
-            tty_reset_filter_ctx(ctx->t);
-            tty_set_state(ctx, &tty_state_esc2_csi);
-            break;
-
-        case 'c':
-            {
-                struct tty *t = ctx->t;
-                term_make_action_reset(a);
-                tty_inbuf_reset(t);
-                t->curr_color = DEFAULT_COLOR16;
-                *color = t->curr_color; /* for the rest of this write */
-                reset_console_data(t);
-                tty_reset_termios(t);
-                tty_reset_filter_ctx(t);
-            }
-            break;
-
-        case '(':
-            tty_set_state(ctx, &tty_state_esc2_par0);
-            break;
-
-        case ')':
-            tty_set_state(ctx, &tty_state_esc2_par1);
-            break;
-
-        case 'D': /* IND: index (cursor down, no CR) */
-            tty_set_state(ctx, &tty_state_default);
-            /*
-             * IND must bypass termios OPOST|ONLCR processing -- it is a
-             * pure cursor-down with the column preserved. Going through
-             * tty_def_state_lf would either inject an extra CR (with
-             * OPOST|ONLCR) or write the literal byte 'D' (without).
-             */
-            *c = '\n';
-            return TERM_FILTER_WRITE_C;
-
-        case 'E': /* NEL: next line (as IND, and then CR) */
-            tty_set_state(ctx, &tty_state_default);
-            term_make_action_direct_write(a, "\n\r", 2, *color);
-            break;
-
-        case 'M': /* reverse linefeed */
-            tty_set_state(ctx, &tty_state_default);
-            return tty_def_state_ri(c, color, a, ctx_arg);
-
-        default:
-            tty_set_state(ctx, &tty_state_esc2_unknown);
-            /*
-             * We need to handle now this case because the sequence might be
-             * 1-char long, like "^[_". Therefore, if the current character is
-             * in the [0x40, 0x5f] range, we have to go back to the default
-             * state. Otherwise, this is the identifier of a more complex
-             * sequence which will end with the first character in the range
-             * [0x40, 0x5f].
-             */
-
-            return tty_state_esc2_unknown(c, color, a, ctx);
-    }
-
-    return TERM_FILTER_WRITE_BLANK;
-}
-
-static enum term_fret
-tty_change_translation_table(struct twfilter_ctx *ctx, u8 *c, int c_set)
-{
-    struct console_data *const cd = ctx->cd;
-
-    switch (*c) {
+    switch (name) {
 
         case 'B':
             cd->c_sets_tables[c_set] = tty_default_trans_table;
@@ -838,33 +747,102 @@ tty_change_translation_table(struct twfilter_ctx *ctx, u8 *c, int c_set)
             /* do nothing */
             break;
     }
+}
 
-    tty_set_state(ctx, &tty_state_default);
+/*
+ * The end of an escape sequence: `c` is its final byte. If the console does not
+ * know it, or if it's about something that the console does not have, there is
+ * nothing to do. For example: ESC = and ESC > are the modes of the keypad.
+ */
+static enum term_fret
+tty_filter_end_esc_seq(u8 *c,
+                       u8 *color,
+                       struct term_action *a,
+                       struct twfilter_ctx *ctx)
+{
+    struct tty *const t = ctx->t;
+    const u8 interm = ctx->interm;
+    const bool unknown = ctx->unknown;
+
+    tty_reset_filter_ctx(t);
+
+    if (unknown)
+        return TERM_FILTER_WRITE_BLANK;
+
+    if (interm) {
+
+        if (interm == '(')
+            tty_select_charset(ctx->cd, 0, *c);
+        else if (interm == ')')
+            tty_select_charset(ctx->cd, 1, *c);
+
+        return TERM_FILTER_WRITE_BLANK;
+    }
+
+    switch (*c) {
+
+        case '[':
+            tty_set_state(ctx, &tty_state_esc2_csi);
+            break;
+
+        case 'c':
+            term_make_action_reset(a);
+            tty_inbuf_reset(t);
+            t->curr_color = DEFAULT_COLOR16;
+            *color = t->curr_color; /* for the rest of this write */
+            reset_console_data(t);
+            tty_reset_termios(t);
+            break;
+
+        case 'D': /* IND: index (cursor down, no CR) */
+            /*
+             * IND must bypass termios OPOST|ONLCR processing -- it is a
+             * pure cursor-down with the column preserved. Going through
+             * tty_def_state_lf would either inject an extra CR (with
+             * OPOST|ONLCR) or write the literal byte 'D' (without).
+             */
+            *c = '\n';
+            return TERM_FILTER_WRITE_C;
+
+        case 'E': /* NEL: next line (as IND, and then CR) */
+            term_make_action_direct_write(a, "\n\r", 2, *color);
+            break;
+
+        case 'M': /* reverse linefeed */
+            return tty_def_state_ri(c, color, a, ctx);
+
+        default:
+            /* do nothing */
+            break;
+    }
+
     return TERM_FILTER_WRITE_BLANK;
 }
 
+/*
+ * An escape sequence, as in ECMA-35 (13.2): after ESC, any number of
+ * intermediate bytes from 0x20 to 0x2f and one final byte from 0x30 to 0x7e.
+ */
 static enum term_fret
-tty_state_esc2_par0(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
+tty_state_esc1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 {
-    struct twfilter_ctx *const ctx = ctx_arg;
+    struct twfilter_ctx *ctx = ctx_arg;
     int rc;
 
     if ((rc = tty_pre_filter(ctx, c)) >= 0)
         return (enum term_fret)rc;
 
-    return tty_change_translation_table(ctx_arg, c, 0);
-}
+    if (IN_RANGE_INC(*c, 0x20, 0x2f)) {
+        tty_add_interm_byte(ctx, *c);
+        return TERM_FILTER_WRITE_BLANK;
+    }
 
-static enum term_fret
-tty_state_esc2_par1(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
-{
-    struct twfilter_ctx *const ctx = ctx_arg;
-    int rc;
+    if (IN_RANGE_INC(*c, 0x30, 0x7e))
+        return tty_filter_end_esc_seq(c, color, a, ctx);
 
-    if ((rc = tty_pre_filter(ctx, c)) >= 0)
-        return (enum term_fret)rc;
-
-    return tty_change_translation_table(ctx_arg, c, 1);
+    /* It cannot be in a sequence: so, that is over, and this comes after it */
+    tty_reset_filter_ctx(ctx->t);
+    return tty_state_default(c, color, a, ctx);
 }
 
 static void tty_set_state(struct twfilter_ctx *ctx, term_filter new_state)
