@@ -2587,8 +2587,47 @@ fresh anonymous memory) returned bytes that a program had written.
     <li>Today a descriptor <em>is</em> its handle: <code>dup()</code> and <code>fork()</code> copy it, so the copies do not share the offset and the flags, which POSIX requires them to share (<span class="id">D-1</span>).</li>
     <li>Proposed: the descriptor table holds a pointer and the close-on-exec bit; the handle is reference-counted and shared.</li>
     <li><code>dup()</code> and <code>fork()</code> can no longer fail and get cheaper; a filesystem's <code>release</code> runs once per open file.</li>
-    <li>Cost: every user of <code>hb-&gt;pi</code> and every <code>on_dup</code> hook changes (<span class="id">Q2</span>).</li>
+    <li>Cost: five uses of <code>hb-&gt;pi</code>, three <code>on_dup</code> hooks and thirty lookups of a handle by its descriptor change.</li>
+    <li><b>The design is decided</b> (2026-12-27, below). Not implemented yet. The plan and its record: <code>docs/plans/shared-open-file.md</code>.</li>
 </ul>
+</div>
+
+<div class="note">
+<p><b>Decided on 2026-12-27.</b> A shell loop redirected to a file kept only
+its last command's output: each child wrote at offset 0 of its own copy of
+the handle (<span class="id">D-1</span>). The owner took the design one
+decision at a time:</p>
+<ol>
+    <li><b>The handle itself is the shared object</b>
+        (<span class="id">Q2</span>). No new object between the descriptor
+        and the handle: that would add an allocation to every
+        <code>open()</code> and leave <code>dup()</code> and
+        <code>fork()</code> able to fail. Linux has the two objects because
+        its drivers are many and unknown, and most of its files need no
+        private part; here the filesystems are few and their handles fit in
+        one block, so the private part is inline.</li>
+    <li><b>A mapping holds a reference to its handle</b>, so it survives the
+        <code>close()</code> of its descriptor, as POSIX requires. Today
+        <code>close()</code> removes the mappings. This does not wait for
+        <a href="#p10">P10</a>.</li>
+    <li><b>One mutex per handle protects all of its mutable state</b>, the
+        position included. <code>read</code>, <code>write</code>,
+        <code>lseek</code> and <code>getdents</code> take it, on a file that
+        has a position, always and not only when the handle is shared. A call
+        that does not take it (<code>pread</code>, <code>pwrite</code>,
+        <code>fstat</code>, <code>ioctl</code>, <code>mmap</code>) does not
+        write to the handle. An atomic position was considered and dropped:
+        what has to be whole is the sequence &ldquo;read the position, do the
+        I/O, store it&rdquo;, and a lockless <code>lseek</code> beside locked
+        reads and writes gives results that no order of the calls
+        explains.</li>
+    <li><b>A system call holds a reference while it uses a handle</b>
+        (get and put), now and not with the threads. The owner: threads for
+        user programs, with pthreads, come soon, and &ldquo;threads share
+        aggressively the file descriptions&rdquo;. Every point above is
+        designed for two threads of one process, on one CPU with
+        preemption.</li>
+</ol>
 </div>
 
 <details class="sec">
@@ -2627,27 +2666,36 @@ fs_handle (ref-counted, shared):
     <li>The offset and status flags are shared, as POSIX requires
         (<span class="id">D-1</span>).</li>
     <li>A syscall retains the handle for its duration, which closes the
-        thread-safety TODO in <code>get_fs_handle()</code>.</li>
-    <li>Mappings stop depending on the descriptor: <code>fork()</code> no
-        longer has to re-point them at a copied handle. Making them survive
-        <code>close()</code> is done once, properly, when their backing object
-        becomes the inode (<a href="#p10">P10</a>).</li>
+        thread-safety TODO in <code>get_fs_handle()</code>: one thread can
+        then close a descriptor while another is blocked in a call on it,
+        and the file is released when that call returns.</li>
+    <li>Mappings stop depending on the descriptor: each holds a reference
+        to its handle. <code>close()</code> no longer removes them, and
+        <code>fork()</code> no longer has to re-point them at a copied
+        handle. Their backing object can still become the inode later
+        (<a href="#p10">P10</a>).</li>
     <li><code>on_dup_cb</code> and the per-descriptor counting in pipes and
         devfs go away; a filesystem's <code>release</code> runs once, when the
         last reference drops. That is also the granularity a stateful network
         filesystem needs.</li>
     <li><code>hb-&gt;pi</code> goes away: a shared handle has no single owning
         process. The few users that read it take the current process.</li>
-    <li><code>pos_lock</code> is taken only by calls that use the implicit
+    <li>The handle's lock is taken only by calls that use the implicit
         position on a seekable file, so two processes sharing a handle after
         <code>fork()</code> cannot interleave an update of it.
         <code>pread</code>/<code>pwrite</code>, pipes and ttys do not touch
-        it.</li>
+        it. It protects everything that such a call changes in the handle:
+        FAT's cursor of the last cluster read, the position of a directory,
+        the buffer of a sysfs file.</li>
+    <li>The status flags (<code>O_NONBLOCK</code>, <code>O_APPEND</code>)
+        are shared too: <code>fcntl(F_SETFL)</code> through one descriptor
+        shows through every duplicate, in other processes as well, as on
+        Linux.</li>
 </ul>
 <p>
-The tty's per-handle read buffer becomes shared between a parent and its
-children. That matches a real terminal and is, if anything, more correct, but
-it is the one behavioural change worth a deliberate test.
+An earlier version of this section said that the tty's per-handle read
+buffer becomes shared. There is none any more: what a tty keeps per handle
+is a pointer to the tty.
 </p>
 
 </details>
@@ -4309,8 +4357,16 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided: Q8, Q13, Q15, Q16 and Q19 (implemented), Q17 (accepted, first step implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
+<summary>Decided: Q2 (not implemented yet), Q8, Q13, Q15, Q16 and Q19 (implemented), Q17 (accepted, first step implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
 <dl class="q">
+<dt><span class="id">Q2</span> Is changing <code>fs_handle</code> into a shared, ref-counted object acceptable, with <code>fd_flags</code> and <code>pi</code> moving out of it?</dt>
+<dd>Yes (decided on 2026-12-27): the handle itself is the shared object, and
+no new one is added between it and the descriptor. With it: a mapping holds a
+reference to its handle, one mutex per handle protects all of its mutable
+state, and a system call holds a reference while it uses a handle. The
+reasons are in <a href="#p2">P2</a>; the plan is in
+<code>docs/plans/shared-open-file.md</code>.</dd>
+
 <dt><span class="id">Q8</span> Cap the bytes given to a filesystem per call?</dt>
 <dd>Yes: 64&nbsp;KB per call, returning a short count, as the 12&nbsp;KB limit
 did. It bounds how long an inode lock is held and how many pages the upfront
@@ -4446,11 +4502,6 @@ what was lost.</dd>
 <dt><span class="id">Q1</span> One locking model for all filesystems, or keep the per-mount lock as an option for in-memory ones?</dt>
 <dd>Recommended: one model (P4). The measured cost on ramfs should confirm it
 before the old one is deleted.</dd>
-
-<dt><span class="id">Q2</span> Is changing <code>fs_handle</code> into a shared, ref-counted object acceptable, with <code>fd_flags</code> and <code>pi</code> moving out of it?</dt>
-<dd>It touches every <code>hb-&gt;pi</code> and every <code>on_dup</code> hook.
-The alternative, a new object between the descriptor and the handle, keeps the
-handle as is and adds an allocation per open.</dd>
 
 <dt><span class="id">Q3</span> Demand paging for file mappings, or eager population only?</dt>
 <dd>Eager keeps I/O out of the fault handler and the system deterministic;

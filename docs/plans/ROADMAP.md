@@ -72,8 +72,10 @@ Decisions that every area below is designed under.
   designed now for a process's descriptors, mappings and signals has to
   hold when two of its threads use them at the same time, on one CPU, with
   preemption.
-- Details: no plan file yet. The shared open-file object (P2 of
-  `storage-stack-review.html`) is the first design made with it in mind.
+- Details: no plan file yet. The shared open-file object
+  (`shared-open-file.md`) is the first design made with it in mind: a
+  system call holds a reference to the handle it uses, which is what lets
+  one thread close a descriptor while another is blocked on it.
 
 ### Storage and filesystems
 
@@ -96,6 +98,8 @@ Decisions that every area below is designed under.
   `fat-and-block-devices.md` is the study of the FAT code and the first
   shape of that interface.
   `io-cursor-plan.md` is P1's plan and the log of that work;
+  `shared-open-file.md` is P2's: the design, decided on 2026-12-27, and
+  what its tests have to show;
   `session-handoff.md` says where it stands.
 
 ### Memory management

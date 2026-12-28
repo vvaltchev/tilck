@@ -1,0 +1,206 @@
+# The shared open-file object: one handle behind every duplicate of a descriptor
+
+Status on 2026-12-27: the design is decided, in four points, by the owner.
+Nothing is implemented. This file is the working plan and will be the log of
+the work; the reasoning and the wider context are in
+`storage-stack-review.html` (proposal P2, defect D-1, question Q2).
+
+How the work is done: as for `io-cursor-plan.md`. Opus agents write the code
+and the tests, one small self-contained commit at a time; the architect
+session reviews every commit and keeps this file and the review up to date.
+The owner said on 2026-12-27 that the development starts after `exp-work`
+is pushed with the console fixes and the CI containers are rebuilt.
+
+## Goal
+
+Two descriptors that come from one `open()`, by `dup()` or by `fork()`,
+share one open file: its position, its status flags, and its end. Today
+each has a copy.
+
+How it was found this time: a shell loop redirected to a file kept only its
+last command's output.
+
+```sh
+for i in 1 2 3; do /bin/busybox echo line$i; done > x; cat x   # line3
+```
+
+Each child wrote at offset 0 of its own copy of the handle. `cmd > f 2>&1`
+has the same cause.
+
+Rules of the design, from the owner:
+
+- A difference from Linux that a program can see needs a design reason.
+  There is none here: the copies exist because nothing could keep a handle
+  alive under two descriptors.
+- Fail upfront or not at all. `dup()` and `fork()` allocate a handle per
+  descriptor today, and can fail halfway.
+- Threads for user programs, with pthreads, come soon: "threads share
+  aggressively the file descriptions, so keep that in mind while designing
+  all the changes here". Everything below is designed for two threads of
+  one process using one descriptor at the same time, on one CPU with
+  preemption.
+
+## Today
+
+- `struct process` has `fs_handle handles[KRN_MAX_HANDLES]`: an array of
+  pointers, in the process itself.
+- A handle is one heap block of `MAX_FS_HANDLE_SIZE` (128 bytes on 32 bits,
+  256 on 64), allocated by `open()`, `pipe()` and the like. Each
+  filesystem's handle fits in it and begins with `FS_HANDLE_BASE_FIELDS`:
+  `pi`, `fs`, `fops`, `fl_flags`, `fd_flags`, `spec_flags`, `lf`, and the
+  position.
+- `vfs_dup()` allocates a block, copies the whole handle into it, retains
+  the inode, and calls the filesystem's `on_dup_cb`. `fork()` does that for
+  every open descriptor, sets `pi` in each copy, and walks the mappings to
+  point them at the copies. If an allocation or a hook fails, it closes the
+  copies made so far and returns `-ENOMEM`.
+- `vfs_close()` runs once per descriptor: it removes the mappings made
+  through the handle, calls `on_close`, releases the inode, frees the
+  block, releases the file lock object and the filesystem.
+- `get_fs_handle(fd)` returns a pointer with nothing held, with a TODO that
+  says it stops being safe with threads.
+
+## The four decisions
+
+### 1. The handle itself is the shared object
+
+```
+struct process { ...; struct { fs_handle h; u8 fd_flags; } fds[KRN_MAX_HANDLES]; }
+fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ...
+```
+
+- The table stays one array in the process. A slot holds a pointer and the
+  close-on-exec bit, which is the only state of a descriptor.
+- `dup()` and `fork()` take a reference: no allocation, no copy, no hook,
+  nothing that can fail.
+- The alternative was a new object between the descriptor and the handle,
+  holding only the position and the flags. It adds an allocation to every
+  `open()`, keeps the copies, the hooks and the failures of `dup()` and
+  `fork()`, and shares only what was moved into it.
+- Why Linux has two objects (`struct file` and its private data): most of
+  its files need no private part, its drivers are many, of unknown sizes
+  and loaded as modules, and a uniform object serves its lockless lookup.
+  None of that holds here. The handle is the two in one block: a filesystem
+  that needs more than fits puts a pointer in its own part.
+
+### 2. A mapping holds a reference to its handle
+
+- POSIX: `mmap()` adds a reference to the file that a `close()` of the
+  descriptor does not remove. A program that opens, maps and closes keeps
+  its mapping, and a shared writable one goes on reaching the file.
+- Today `close()` removes the mappings, with no error.
+- So: `mmap()` takes a reference, `munmap()` and the end of the address
+  space drop it. `remove_all_mappings_of_handle()` goes, and so does the
+  loop of `fork()` that re-points the mappings.
+- The review left this to P10 (the inode as the backing object of a
+  mapping). It does not need to wait, and does not get in P10's way.
+
+### 3. One mutex per handle protects all of its mutable state
+
+- A read or a write through the implicit position is three steps: read the
+  position, do the I/O, store the new one. With two tasks on one handle the
+  three have to be whole, or both write at the same offset.
+- The lock is taken in the VFS, which is the one place that uses the
+  implicit position since P1 (`vfs_read()` and `vfs_write()` pass
+  `&hb->h_fpos`): by `read`, `write`, `lseek` and `getdents`, on a file
+  that has a position. Pipes and ttys have none and never take it.
+  `pread` and `pwrite` do not take it.
+- Always taken, not only when the handle is shared. Taking it only then is
+  what Linux does to save an uncontended lock; the count can change during
+  the call (a `fork()`, a new thread), and making that safe is hard
+  reasoning for two cheap operations.
+- It protects everything in the handle that a call changes, not the
+  position alone: FAT's cursor of the last cluster read, the position of a
+  directory, the buffer of a sysfs file. The rule: a call that takes the
+  lock may write to the handle; one that does not (`pread`, `pwrite`,
+  `fstat`, `ioctl`, `mmap`) writes nothing in it. Every field of every
+  handle is checked against that.
+- An atomic position, with a lockless `lseek`, was considered and dropped.
+  It does not make the three steps whole, and a lockless seek beside locked
+  reads and writes gives results that no order of the calls explains: a
+  seek that is lost, or a position that is "where the seek went, plus what
+  was written somewhere else".
+- Order: the handle's lock first, then whatever the filesystem takes.
+  Nothing takes it while holding a lock of a filesystem.
+
+### 4. A system call holds a reference while it uses a handle
+
+- `get_fs_handle(fd)` returns the handle with a reference taken under the
+  process's `fslock`; the call ends with a put. A `close()` from another
+  thread only empties the slot: a `read()` that is blocked goes on with the
+  file it began with, and the file is released when it returns.
+- Done now, with P2, and not with the threads: P2 brings the count and
+  touches the table and its lookups, and the rule is one from the start
+  (whoever uses a handle holds a reference). The owner had wanted get and
+  put for a long time, as the prerequisite for threads.
+- 30 lookups: 23 in `kernel/fs/fs_syscalls.c`, 3 in `poll.c`, 3 in
+  `select.c`, 1 in `process_mm.c`.
+- A put that is missed on an error path is a leak. Each system call is a
+  thin function around one that takes the handle, with one exit; and a
+  debug check says that no system call returns holding one.
+
+## What follows from them
+
+- The filesystem's close runs once per open file, when the last reference
+  goes: in `close()`, in a `dup2()` over an open descriptor, in `execve()`
+  for the close-on-exec ones, at the end of a process, at a `munmap()`, or
+  at the put of a system call. All of them in the context of a task, with
+  the preemption enabled: a release can sleep.
+- `on_dup_cb` goes, in devfs, kernelfs and sysfs. The pipe's count of its
+  open ends per descriptor goes: an end is closed when its handle is
+  released. With it goes the constraint that the pipe's hook cannot take
+  the pipe's mutex, because `fork()` calls it with the preemption disabled.
+  The sysfs hook flushed one copy's buffer before the other diverged: there
+  is one buffer now.
+- The test device whose `dup()` fails, and the tests of a `fork()` and a
+  `dup()` that fail halfway, go: they cannot fail.
+- `hb->pi` goes: a shared handle has no one process. Its three readers (the
+  mapping code and the framebuffer's driver) mean the current process.
+- `fcntl(F_SETFL)` through one descriptor shows through its duplicates, in
+  other processes too, as on Linux: a program that sets `O_NONBLOCK` on its
+  standard input sets it for the shell that started it.
+- Two processes that share a directory's handle read one stream.
+
+## Details that the implementation settles
+
+- A slot of the table is a struct of the pointer and the flags, not two
+  arrays side by side.
+- `dup2()` over an open descriptor replaces the slot under `fslock` and
+  releases the old handle after the lock is given back.
+- The names: the filesystem's `on_close` becomes the release of an open
+  file.
+- Whether the largest handle still fits in its block with the mutex (20
+  bytes on 32 bits, 32 on 64): the static assertions say.
+
+## Acceptance
+
+Each is a test that fails today:
+
+- the shell loop above keeps its three lines; `cmd > f 2>&1` keeps both
+  streams;
+- after `fork()`, a write of the child moves the parent's position, and the
+  other way round; the same after `dup()`;
+- a mapping works after the `close()` of its descriptor, and a shared
+  writable one still reaches the file;
+- the reader of a pipe gets the end of file when the last descriptor of the
+  write end is closed, and not before, across `fork()` and `dup()`; the
+  writer gets `EPIPE` by the same rule;
+- `fcntl(F_SETFL)` through one duplicate is read through the other;
+- two tasks that write through one handle at the same time lose nothing.
+
+Measured before and after: `fork()` of a process with many open
+descriptors, and `read()` and `write()` on a file of ramfs, for the cost of
+the lock.
+
+## The order of the work
+
+To be written before the first commit, as a sequence of commits that each
+build and pass the tests. The constraint that shapes it: the count, the get
+and put, and the table's slot can come before anything is shared, with
+`dup()` and `fork()` still copying; sharing is then one commit that the
+tests above judge, and the hooks and `hb->pi` go after it.
+
+## Log
+
+- 2026-12-27: the four decisions, in a design discussion one point at a
+  time. Recorded here, in the review (P2, Q2) and in the roadmap.
