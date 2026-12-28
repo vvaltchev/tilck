@@ -53,7 +53,7 @@ tty_def_state_shift_out(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     struct twfilter_ctx *const ctx = ctx_arg;
 
     /* shift out: use alternate charset G1 */
-    ctx->cd->c_set = 1;
+    ctx->cd->style.c_set = 1;
 
     return TERM_FILTER_WRITE_BLANK;
 }
@@ -64,7 +64,7 @@ tty_def_state_shift_in(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     struct twfilter_ctx *const ctx = ctx_arg;
 
     /* shift in: return to the default charset G0 */
-    ctx->cd->c_set = 0;
+    ctx->cd->style.c_set = 0;
 
     return TERM_FILTER_WRITE_BLANK;
 }
@@ -135,7 +135,7 @@ tty_state_default(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
     struct twfilter_ctx *const ctx = ctx_arg;
     struct console_data *cd = ctx->cd;
 
-    s16 tv = cd->c_sets_tables[cd->c_set][*c];
+    s16 tv = cd->style.c_sets_tables[cd->style.c_set][*c];
 
     if (tv >= 0) {
         *c = (u8) tv;

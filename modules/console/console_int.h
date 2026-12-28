@@ -30,13 +30,20 @@ struct twfilter_ctx {
 
 STATIC_ASSERT(NPAR <= 8 * sizeof(((struct twfilter_ctx *)0)->sub_params));
 
-struct console_data {
+/* How the next characters look like. ESC 7 and ESC 8 save and restore it */
+struct console_style {
 
     u32 attrs;
 
     u8 user_color;       /* color before attrs */
     u8 c_set;            /* 0 = G0, 1 = G1     */
     const s16 *c_sets_tables[2];
+};
+
+struct console_data {
+
+    struct console_style style;
+    struct console_style saved_styles[2];  /* main screen, alternate screen */
     struct twfilter_ctx filter_ctx;
 };
 

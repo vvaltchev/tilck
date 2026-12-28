@@ -109,6 +109,7 @@ STATIC_ASSERT(sizeof(struct term_action) == (2 * sizeof(ulong)));
 
 u16 vterm_get_curr_row(struct vterm *t);
 u16 vterm_get_curr_col(struct vterm *t);
+bool vterm_is_on_alt_screen(struct vterm *t);
 
 static ALWAYS_INLINE void
 term_make_action_direct_write(struct term_action *a,

@@ -220,6 +220,11 @@ u16 vterm_get_curr_col(struct vterm *t)
     return ts_get_cursor_col(t);
 }
 
+bool vterm_is_on_alt_screen(struct vterm *t)
+{
+    return t->using_alt_buffer;
+}
+
 static void
 vterm_set_filter(term *_t, term_filter func, void *ctx)
 {

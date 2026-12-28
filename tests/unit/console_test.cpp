@@ -1734,7 +1734,7 @@ public:
  */
 TEST_F(console_test_ignored_seq, esc_and_one_final_byte)
 {
-    const string known = "[]PX^_cDEM";
+    const string known = "[]PX^_cDEM78";
 
     for (char c = 0x30; c <= 0x7e; c++) {
         if (known.find(c) == string::npos)
@@ -4969,5 +4969,92 @@ TEST_F(console_test_counts, a_mark_lives_as_long_as_its_tab)
         erase_echo({TERM_ECHO_TAB});
         EXPECT_EQ(cursor_col, c.col_after) << "text: '" << c.text << "'";
         ASSERT_TRUE(kmalloc_with_guards.are_guard_zones_intact());
+    }
+}
+
+/*
+ * DECSC and DECRC, `sc` and `rc` in terminfo: they are about the cursor and how
+ * the next character looks like, that is position, pending wrap, attributes,
+ * colors and charsets.
+ */
+TEST_F(console_test_counts, esc_7_and_8_save_and_restore_the_cursor)
+{
+    const string full_row(TEST_TERM_COLS, 'x');
+    const u8 blue = make_color(DEFAULT_FG_COLOR, COLOR_BLUE);
+    const u8 yellow = make_color(COLOR_BRIGHT_YELLOW, COLOR_BLUE);
+    const u8 dark_yellow = make_color(COLOR_YELLOW, COLOR_BLUE);
+    const u8 reversed = make_color(COLOR_BLUE, DEFAULT_FG_COLOR);
+    const u8 line = 0xc4;       /* 'q' in the DEC special graphics */
+
+    const struct {
+        const char *what;
+        string text;            /* the last character is the one to look at */
+        int row;
+        int col;
+        u8 c;
+        u8 color;
+    } cases[] = {
+
+        { "position",       "\033[3;5H\0337\033[H" "ab\0338x",
+           2, 4, 'x', DEFAULT_COLOR16 },
+        { "twice",          "\033[3;5H\0337\033[H\0338\033[H\0338x",
+           2, 4, 'x', DEFAULT_COLOR16 },
+        { "pending wrap",   full_row + "\0337\033[4;4H\0338x",
+           1, 0, 'x', DEFAULT_COLOR16 },
+        { "last column",    "\033[1;20H\0337\033[4;4H\0338x",
+           0, TEST_TERM_COLS - 1, 'x', DEFAULT_COLOR16 },
+        { "colors",         "\033[44m\0337\033[31;42m\0338x",
+           0, 0, 'x', blue },
+        { "bold",           "\033[1;33;44m\0337\033[m\0338x",
+           0, 0, 'x', yellow },
+        { "not only shown", "\033[1;33;44m\0337\033[m\0338\033[22mx",
+           0, 0, 'x', dark_yellow },
+        { "reverse",        "\033[7;44m\0337\033[m\0338x",
+           0, 0, 'x', reversed },
+        { "not reversed",   "\033[44m\0337\033[7m\0338x",
+           0, 0, 'x', blue },
+        { "G0",             "\033(0\0337\033(B\0338q",
+           0, 0, line, DEFAULT_COLOR16 },
+        { "G1 in use",      "\016\0337\017\0338q",
+           0, 0, line, DEFAULT_COLOR16 },
+        { "G0 in use",      "\0337\016\0338q",
+           0, 0, 'q', DEFAULT_COLOR16 },
+        { "G1",             "\033)B\0337\033)0\0338\016q",
+           0, 0, 'q', DEFAULT_COLOR16 },
+
+        /* Nothing saved: the top left, and all the rest as at the beginning */
+        { "never saved",    "\033[3;5H\033[1;44m\016\0338q",
+           0, 0, 'q', DEFAULT_COLOR16 },
+        { "before a reset", "\033[3;5H\033[44m\016\0337\033c\033[2;2H\0338q",
+           0, 0, 'q', DEFAULT_COLOR16 },
+
+        /* CSI s and CSI u: the same position, and nothing else */
+        { "CSI s, CSI u",   "\033[3;5H\033[44m\033[s\033[H\033[m\033[ux",
+           2, 4, 'x', DEFAULT_COLOR16 },
+        { "ESC 7, CSI u",   "\033[3;5H\033[44m\0337\033[H\033[m\033[ux",
+           2, 4, 'x', DEFAULT_COLOR16 },
+        { "CSI s, ESC 8",   "\033[44m\0337\033[m\033[3;5H\033[s\033[H\0338x",
+           2, 4, 'x', blue },
+
+        /* Each screen has its own */
+        { "main screen",    "\033[3;5H\033[44m\0337\033[?1049h\033[H\033[42m"
+                            "\0337\033[?1049l\033[H\0338x",
+           2, 4, 'x', blue },
+        { "CSI s there",    "\033[3;5H\033[s\033[?1049h\033[H\033[s"
+                            "\033[?1049l\033[H\033[ux",
+           2, 4, 'x', DEFAULT_COLOR16 },
+        { "never there",    "\033[3;5H\033[44m\0337\033[?1049h\0338x",
+           0, 0, 'x', DEFAULT_COLOR16 },
+    };
+
+    for (const auto &c : cases) {
+
+        const u16 expected = make_vgaentry(c.c, c.color);
+
+        console_write("\033c");
+        console_write(c.text.c_str());
+        EXPECT_EQ(test_video_framebuffer[c.row][c.col], expected) << c.what;
+        EXPECT_EQ(cursor_row, c.row) << c.what;
+        console_write("\033[?1049l");
     }
 }

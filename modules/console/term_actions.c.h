@@ -214,13 +214,16 @@ DEFINE_TERM_ACTION_0(reverse_line_feed)
 
 /*
  * Save the cursor for a program, and go back to it. A pending wrap is a part of
- * the cursor. There is one saved cursor, at the top left if nobody saved it.
+ * the cursor. Each screen has its own saved cursor: at the top left, if nobody
+ * saved it.
  */
 static void
 term_action_save_cursor(struct vterm *const t)
 {
-    t->prog_saved_r = t->r;
-    t->prog_saved_c = t->c;
+    struct saved_cursor *const saved = &t->saved_cursors[t->using_alt_buffer];
+
+    saved->r = t->r;
+    saved->c = t->c;
 }
 
 DEFINE_TERM_ACTION_0(save_cursor)
@@ -228,8 +231,10 @@ DEFINE_TERM_ACTION_0(save_cursor)
 static void
 term_action_restore_cursor(struct vterm *const t)
 {
-    t->r = t->prog_saved_r;
-    t->c = t->prog_saved_c;
+    struct saved_cursor *const saved = &t->saved_cursors[t->using_alt_buffer];
+
+    t->r = saved->r;
+    t->c = saved->c;
 
     if (t->cursor_enabled)
         ts_draw_cursor(t);
@@ -257,8 +262,8 @@ static void term_action_reset(struct vterm *const t)
     t->main_scroll_region_start = t->alt_scroll_region_start = 0;
     t->main_scroll_region_end = t->alt_scroll_region_end = t->rows - 1;
     t->scroll = t->max_scroll = t->history_start = 0;
-    t->r = t->prog_saved_r = 0;
-    t->c = t->prog_saved_c = 0;
+    t->r = t->c = 0;
+    bzero(t->saved_cursors, sizeof(t->saved_cursors));
 
     /* This clears the map of the tabs too, but only the main screen's one */
     for (u16 i = 0; i < t->rows; i++)

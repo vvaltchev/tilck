@@ -11,6 +11,12 @@
 #define TAB_MAX_WIDTH                                  0xfe
 #define TAB_INSIDE                                     0xff
 
+/* The position of a cursor: as it was, so also with a wrap pending */
+struct saved_cursor {
+    u16 r;
+    u16 c;
+};
+
 struct vterm {
 
     bool initialized;
@@ -49,8 +55,8 @@ struct vterm {
     u16 saved_cur_row;         /* keeps primary buffer's cursor's row */
     u16 saved_cur_col;         /* keeps primary buffer's cursor's col */
 
-    u16 prog_saved_r;          /* the cursor saved by a program: as it was, */
-    u16 prog_saved_c;          /* so also with a wrap pending */
+    /* The cursors saved by the programs: main screen, alternate screen */
+    struct saved_cursor saved_cursors[2];
 
     u16 main_scroll_region_start;
     u16 main_scroll_region_end;

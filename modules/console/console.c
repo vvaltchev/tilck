@@ -31,11 +31,15 @@ void reset_console_data(struct tty *t)
 {
     struct console_data *const cd = t->console_data;
 
-    cd->attrs = 0;
-    cd->user_color = t->curr_color;
-    cd->c_set = 0;
-    cd->c_sets_tables[0] = tty_default_trans_table;
-    cd->c_sets_tables[1] = tty_gfx_trans_table;
+    cd->style.attrs = 0;
+    cd->style.user_color = t->curr_color;
+    cd->style.c_set = 0;
+    cd->style.c_sets_tables[0] = tty_default_trans_table;
+    cd->style.c_sets_tables[1] = tty_gfx_trans_table;
+
+    for (int i = 0; i < ARRAY_SIZE(cd->saved_styles); i++)
+        cd->saved_styles[i] = cd->style;
+
     cd->filter_ctx.t = t;
     cd->filter_ctx.cd = cd;
 }
@@ -75,14 +79,51 @@ tty_csi_ABCD_handler(u32 *params,
     );
 }
 
+/* The color of the next character: the one that the program set, with attrs */
+static void tty_update_color(struct twfilter_ctx *ctx, u8 *color)
+{
+    const struct console_style *const style = &ctx->cd->style;
+    struct tty *const t = ctx->t;
+
+    u8 fg = get_color_fg(style->user_color);
+    u8 bg = get_color_bg(style->user_color);
+
+    if ((style->attrs & TTY_ATTR_BOLD) && fg <= 7)
+        fg += 8;
+
+    if (style->attrs & TTY_ATTR_REVERSE)
+        t->curr_color = make_color(bg, fg);
+    else
+        t->curr_color = make_color(fg, bg);
+
+    *color = t->curr_color;
+}
+
+/*
+ * ESC 7 and ESC 8 save and restore the cursor: its position, that is of the
+ * terminal, and the style of the characters, that is here. CSI s and CSI u are
+ * just about the position, and it's the same one. Each screen has its own.
+ */
+static void tty_save_style(struct twfilter_ctx *ctx)
+{
+    const bool alt_screen = vterm_is_on_alt_screen(ctx->t->tstate);
+    ctx->cd->saved_styles[alt_screen] = ctx->cd->style;
+}
+
+static void
+tty_restore_style(struct twfilter_ctx *ctx, u8 *color, bool alt_screen)
+{
+    ctx->cd->style = ctx->cd->saved_styles[alt_screen];
+    tty_update_color(ctx, color);
+}
+
 static void
 tty_csi_m_handler_param(u32 p, u8 *color, struct twfilter_ctx *ctx)
 {
-    struct tty *const t = ctx->t;
-    struct console_data *const cd = ctx->cd;
+    struct console_style *const style = &ctx->cd->style;
 
-    u8 fg = get_color_fg(cd->user_color);
-    u8 bg = get_color_bg(cd->user_color);
+    u8 fg = get_color_fg(style->user_color);
+    u8 bg = get_color_bg(style->user_color);
 
     switch(p) {
 
@@ -90,7 +131,7 @@ tty_csi_m_handler_param(u32 p, u8 *color, struct twfilter_ctx *ctx)
             /* Reset all attributes */
             fg = DEFAULT_FG_COLOR;
             bg = DEFAULT_BG_COLOR;
-            cd->attrs = 0;
+            style->attrs = 0;
             goto set_color;
 
         case 39:
@@ -104,21 +145,21 @@ tty_csi_m_handler_param(u32 p, u8 *color, struct twfilter_ctx *ctx)
             goto set_color;
 
         case 1:
-            cd->attrs |= TTY_ATTR_BOLD;
+            style->attrs |= TTY_ATTR_BOLD;
             goto set_color;
 
         case 7:
-            cd->attrs |= TTY_ATTR_REVERSE;
+            style->attrs |= TTY_ATTR_REVERSE;
             goto set_color;
 
         case 22:
             /* Reset intensity: clear bold (and faint, when supported) */
-            cd->attrs &= (u8) ~TTY_ATTR_BOLD;
+            style->attrs &= (u8) ~TTY_ATTR_BOLD;
             goto set_color;
 
         case 27:
             /* Reset reverse video */
-            cd->attrs &= (u8) ~TTY_ATTR_REVERSE;
+            style->attrs &= (u8) ~TTY_ATTR_REVERSE;
             goto set_color;
 
         default:
@@ -142,17 +183,8 @@ tty_csi_m_handler_param(u32 p, u8 *color, struct twfilter_ctx *ctx)
     return;
 
 set_color:
-    cd->user_color = make_color(fg, bg);
-
-    if ((cd->attrs & TTY_ATTR_BOLD) && fg <= 7)
-        fg += 8;
-
-    if (cd->attrs & TTY_ATTR_REVERSE)
-        t->curr_color = make_color(bg, fg);
-    else
-        t->curr_color = make_color(fg, bg);
-
-    *color = t->curr_color;
+    style->user_color = make_color(fg, bg);
+    tty_update_color(ctx, color);
 }
 
 /*
@@ -815,11 +847,11 @@ tty_select_charset(struct console_data *cd, int c_set, u8 name)
     switch (name) {
 
         case 'B':
-            cd->c_sets_tables[c_set] = tty_default_trans_table;
+            cd->style.c_sets_tables[c_set] = tty_default_trans_table;
             break;
 
         case '0':
-            cd->c_sets_tables[c_set] = tty_gfx_trans_table;
+            cd->style.c_sets_tables[c_set] = tty_gfx_trans_table;
             break;
 
         case 'U':
@@ -875,6 +907,16 @@ tty_filter_end_esc_seq(u8 *c,
         case '^': /* PM: privacy message */
         case '_': /* APC: application program command */
             tty_set_state(ctx, &tty_state_string);
+            break;
+
+        case '7': /* DECSC: save the cursor */
+            tty_save_style(ctx);
+            term_make_action_save_cursor(a);
+            break;
+
+        case '8': /* DECRC: restore the cursor */
+            tty_restore_style(ctx, color, vterm_is_on_alt_screen(t->tstate));
+            term_make_action_restore_cursor(a);
             break;
 
         case 'c':
