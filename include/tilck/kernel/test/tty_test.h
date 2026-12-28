@@ -15,7 +15,6 @@ ssize_t
 tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 
 bool tty_read_ready_int(struct tty *t);
-void tty_update_ctrl_handlers(struct tty *t);
 void tty_update_default_state_tables(struct tty *t);
 
 extern term *__curr_term;

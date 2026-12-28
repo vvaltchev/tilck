@@ -24,6 +24,15 @@
 static void tty_inbuf_write_elem(struct tty *t, u8 c, bool block);
 static void tty_keypress_echo(struct tty *t, u8 c);
 
+/*
+ * Is the typed byte `c` the special character `ctrl_type`: VINTR, VERASE, ...?
+ * A program disables one of them by setting it to 0: then, no byte is that one.
+ */
+static inline bool tty_is_special_char(struct tty *t, u8 c, int ctrl_type)
+{
+    return c && c == t->c_term.c_cc[ctrl_type];
+}
+
 #include "tty_ctrl_handlers.c.h"
 
 /*
@@ -402,7 +411,7 @@ void tty_send_keyevent(struct tty *t, struct key_event ke, bool block)
     }
 
     /* Ctrl+C, Ctrl+D, Ctrl+Z etc.*/
-    if (tty_handle_special_controls(t, c, block))
+    if (tty_handle_special_controls(t, c))
         return;
 
     if (t->c_term.c_lflag & ICANON) {
@@ -748,26 +757,9 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
     return (ssize_t)io_copy_to(c, buf, count);
 }
 
-void tty_update_ctrl_handlers(struct tty *t)
-{
-    bzero(t->ctrl_handlers, 256 * sizeof(tty_ctrl_sig_func));
-    tty_set_ctrl_handler(t, VSTOP, tty_ctrl_stop);
-    tty_set_ctrl_handler(t, VSTART, tty_ctrl_start);
-    tty_set_ctrl_handler(t, VINTR, tty_ctrl_intr);
-    tty_set_ctrl_handler(t, VSUSP, tty_ctrl_susp);
-    tty_set_ctrl_handler(t, VQUIT, tty_ctrl_quit);
-    tty_set_ctrl_handler(t, VEOF, tty_ctrl_eof);
-    tty_set_ctrl_handler(t, VEOL, tty_ctrl_eol);
-    tty_set_ctrl_handler(t, VEOL2, tty_ctrl_eol2);
-    tty_set_ctrl_handler(t, VREPRINT, tty_ctrl_reprint);
-    tty_set_ctrl_handler(t, VDISCARD, tty_ctrl_discard);
-    tty_set_ctrl_handler(t, VLNEXT, tty_ctrl_lnext);
-}
-
 void tty_input_init(struct tty *t)
 {
     kcond_init(&t->output_cond);
     kcond_init(&t->input_cond);
     ringbuf_init(&t->input_ringbuf, TTY_INPUT_BS, 1, t->input_buf);
-    tty_update_ctrl_handlers(t);
 }

@@ -13,7 +13,6 @@
 #include <linux/kd.h>     // system header
 
 struct tty;
-typedef bool (*tty_ctrl_sig_func)(struct tty *, bool);
 
 void tty_reset_filter_ctx(struct tty *t);
 void tty_inbuf_reset(struct tty *t);
@@ -41,6 +40,5 @@ struct tty {
 
     char *input_buf;
     u32 kd_gfx_mode;
-    tty_ctrl_sig_func *ctrl_handlers;
     struct termios c_term;
 };

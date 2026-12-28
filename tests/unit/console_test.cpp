@@ -2517,7 +2517,6 @@ TEST_F(console_test, termios_reset_restores_the_control_chars)
     /* What TCSETS does for a program that changes INTR and ERASE */
     t->c_term.c_cc[VINTR] = 'x';
     t->c_term.c_cc[VERASE] = '#';
-    tty_update_ctrl_handlers(t);
     tty_update_default_state_tables(t);
 
     /* What the kernel does when a signal kills that program */

@@ -202,7 +202,6 @@ tty_full_destroy(struct tty *t)
         free_console_data(t->console_data);
     }
 
-    kfree_array_obj(t->ctrl_handlers, tty_ctrl_sig_func, 256);
     kfree_obj(t->input_buf, TTY_INPUT_BS);
     kfree_obj(t, struct tty);
 }
@@ -219,11 +218,6 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf)
         return NULL;
 
     if (!(t->input_buf = kzmalloc(TTY_INPUT_BS))) {
-        tty_full_destroy(t);
-        return NULL;
-    }
-
-    if (!(t->ctrl_handlers = kzalloc_array_obj(tty_ctrl_sig_func, 256))) {
         tty_full_destroy(t);
         return NULL;
     }

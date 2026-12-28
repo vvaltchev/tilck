@@ -95,8 +95,7 @@ void tty_reset_termios(struct tty *t)
         t->c_term = default_termios;
         t->mediumraw_mode = false;
 
-        /* As in tty_ioctl_tcsets(): all depend on the control characters */
-        tty_update_ctrl_handlers(t);
+        /* As in tty_ioctl_tcsets(): both depend on the control characters */
         tty_update_default_state_tables(t);
         tty_inbuf_recount_delims(t);
     }
@@ -124,16 +123,15 @@ static int tty_ioctl_tcsets(struct tty *t, void *argp)
         return -EFAULT;
 
     /*
-     * The termios and what depends on its control characters, two tables and
-     * the count of the lines that can be read, change together: who uses them,
-     * a worker thread that handles a key or a task that reads or writes, never
+     * The termios and what depends on its control characters, a table and the
+     * count of the lines that can be read, change together: who uses them, a
+     * worker thread that handles a key or a task that reads or writes, never
      * sees some of them old and some of them new. No interrupt handler does
      * that: they leave the keys to the worker threads.
      */
     disable_preemption();
     {
         t->c_term = new_term;
-        tty_update_ctrl_handlers(t);
         tty_update_default_state_tables(t);
         tty_inbuf_recount_delims(t);
     }
