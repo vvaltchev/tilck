@@ -193,7 +193,7 @@ term_action_move_cur_rel(struct vterm *const t, s16 dr, s16 dc)
         return;
 
     t->r = (u16) CLAMP((int)t->r + dr, 0, t->rows - 1);
-    t->c = (u16) CLAMP((int)t->c + dc, 0, t->cols - 1);
+    t->c = (u16) CLAMP((int)ts_get_cursor_col(t) + dc, 0, t->cols - 1);
 
     if (t->cursor_enabled)
         t->vi->move_cursor(t->r, t->c, get_curr_cell_fg_color(t));

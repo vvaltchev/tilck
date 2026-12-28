@@ -3488,3 +3488,70 @@ TEST_F(console_test_full_row, the_cursor_reports_the_last_column)
         ASSERT_EQ(reported_position(), report_of(row, 7));
     }
 }
+
+/*
+ * Where each sequence that moves the cursor goes, from the end of a full row:
+ * it's a move from the last column. After that, the wrap is not pending now:
+ * the next character stays in that cell. A tab is the exception: there is no
+ * place for it to go to, so it does not move the cursor and the wrap remains.
+ */
+TEST_F(console_test_full_row, the_moves_begin_from_the_last_column)
+{
+    const int last = TEST_TERM_COLS - 1;
+    const int row = 2;
+    const struct {
+        const char *seq;
+        int row;
+        int col;
+    } moves[] = {
+
+        /* To the left: the ones that a program uses to go back by some cells */
+        { "\b",         row,     last - 1 },
+        { "\b\b\b",     row,     last - 3 },
+        { "\033[D",     row,     last - 1 },
+        { "\033[0D",    row,     last - 1 },
+        { "\033[5D",    row,     last - 5 },
+        { "\033[99D",   row,     0        },
+
+        /* To the right: the cursor is on the margin */
+        { "\033[C",     row,     last     },
+        { "\033[a",     row,     last     },
+
+        /* To another row, on the same column */
+        { "\033[A",     row - 1, last     },
+        { "\033[B",     row + 1, last     },
+        { "\033[e",     row + 1, last     },
+        { "\033[5d",    4,       last     },
+        { "\033M",      row - 1, last     },
+
+        /* To a column that does not depend on where the cursor is */
+        { "\r",         row,     0        },
+        { "\n",         row + 1, 0        },
+        { "\r\n",       row + 1, 0        },
+        { "\033[E",     row + 1, 0        },
+        { "\033[F",     row - 1, 0        },
+        { "\033[7G",    row,     6        },
+        { "\033[7`",    row,     6        },
+        { "\033[2;3H",  1,       2        },
+        { "\033[s\033[1;1H\033[u", row, last },
+    };
+
+    for (const auto &m : moves) {
+
+        const string what = PrintToString(string(m.seq));
+
+        draw_full_row(row);
+        console_write(m.seq);
+        EXPECT_EQ(reported_position(), report_of(m.row, m.col)) << what;
+        EXPECT_EQ(cursor_row, m.row) << what;
+        EXPECT_EQ(cursor_col, m.col) << what;
+
+        console_write("Z");
+        EXPECT_EQ(screen()[m.row].substr(m.col, 1), "Z") << what;
+    }
+
+    draw_full_row(row);
+    console_write("\tZ");
+    ASSERT_EQ(screen()[row], full_row);
+    ASSERT_EQ(screen()[row + 1].substr(0, 1), "Z");
+}
