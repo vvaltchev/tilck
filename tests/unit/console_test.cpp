@@ -2153,6 +2153,50 @@ TEST_F(console_test_read, lines_and_eof)
     EXPECT_EQ(read_tty(&h1), "x\n");
 }
 
+/*
+ * A special character set to 0 is disabled: then a NUL, which can come from a
+ * serial line, is a byte as any other. EOL and EOL2 are so by default.
+ */
+TEST_F(console_test_read, a_special_char_set_to_0_is_disabled)
+{
+    static const int all_chars[] = {
+        VINTR, VQUIT, VSUSP, VERASE, VWERASE, VKILL, VEOF, VEOL, VEOL2,
+        VSTART, VSTOP, VREPRINT, VDISCARD, VLNEXT,
+    };
+
+    const string line("ab\0cd\n", 6);
+
+    for (int cc : all_chars) {
+
+        t->c_term.c_cc[cc] = 0;
+        type(line);
+        EXPECT_EQ(t->end_line_delim_count, 1) << "c_cc[" << cc << "] = 0";
+        EXPECT_EQ(read_tty(&h1), line) << "c_cc[" << cc << "] = 0";
+        EXPECT_EQ(read_tty(&h1), nothing);
+
+        tty_reset_termios(t);
+        t->c_term.c_lflag &= ~(tcflag_t)ECHO;
+    }
+}
+
+/* termios(3): EOL2 ends a line only with IEXTEN */
+TEST_F(console_test_read, eol_and_eol2)
+{
+    t->c_term.c_cc[VEOL] = 'x';
+    t->c_term.c_cc[VEOL2] = 'y';
+
+    type("axbyc\n");
+    EXPECT_EQ(read_tty(&h1), "ax");
+    EXPECT_EQ(read_tty(&h1), "by");
+    EXPECT_EQ(read_tty(&h1), "c\n");
+
+    t->c_term.c_lflag &= ~(tcflag_t)IEXTEN;
+    type("axbyc\n");
+    EXPECT_EQ(read_tty(&h1), "ax");
+    EXPECT_EQ(read_tty(&h1), "byc\n");
+    EXPECT_EQ(read_tty(&h1), nothing);
+}
+
 /* There is always a place for the end of a line: what comes before is cut */
 TEST_F(console_test_read, line_longer_than_the_buffer)
 {

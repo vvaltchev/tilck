@@ -42,13 +42,11 @@ static inline bool tty_is_special_char(struct tty *t, u8 c, int ctrl_type)
  */
 static bool tty_char_echoed_as_caret(struct tty *t, u8 c)
 {
-    const struct termios *const ct = &t->c_term;
-
-    return (c < ' ' || c == 0x7f)   &&
-           (ct->c_lflag & ECHOCTL)  &&
-           c != '\t' && c != '\n'   &&
-           c != ct->c_cc[VSTART]    &&
-           c != ct->c_cc[VSTOP];
+    return (c < ' ' || c == 0x7f)               &&
+           (t->c_term.c_lflag & ECHOCTL)        &&
+           c != '\t' && c != '\n'               &&
+           !tty_is_special_char(t, c, VSTART)   &&
+           !tty_is_special_char(t, c, VSTOP);
 }
 
 /*
@@ -97,13 +95,13 @@ static void tty_keypress_echo(struct tty *t, u8 c)
 
     if (c_term->c_lflag & ICANON) {
 
-        if (c == c_term->c_cc[VEOF]) {
+        if (tty_is_special_char(t, c, VEOF)) {
             /* In canonical mode, EOF is never echoed */
             return;
         }
 
         if (c_term->c_lflag & ECHOK) {
-            if (c == c_term->c_cc[VKILL]) {
+            if (tty_is_special_char(t, c, VKILL)) {
                 tty_echo(t, &c, 1);
                 return;
             }
@@ -120,8 +118,9 @@ static void tty_keypress_echo(struct tty *t, u8 c)
              *        word.
              */
 
-
-            if (c == c_term->c_cc[VWERASE] || c == c_term->c_cc[VERASE]) {
+            if (tty_is_special_char(t, c, VWERASE) ||
+                tty_is_special_char(t, c, VERASE))
+            {
                 tty_echo(t, &c, 1);
                 return;
             }
@@ -150,12 +149,15 @@ static void tty_keypress_echo(struct tty *t, u8 c)
     tty_echo(t, &c, 1);
 }
 
+/* Does `c` end a line, with ICANON? EOL2 does it only with IEXTEN */
 static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
 {
-    return c == '\n'                 ||
-           c == t->c_term.c_cc[VEOF] ||
-           c == t->c_term.c_cc[VEOL] ||
-           c == t->c_term.c_cc[VEOL2];
+    const bool iexten = !!(t->c_term.c_lflag & IEXTEN);
+
+    return c == '\n'                       ||
+           tty_is_special_char(t, c, VEOF) ||
+           tty_is_special_char(t, c, VEOL) ||
+           (iexten && tty_is_special_char(t, c, VEOL2));
 }
 
 /*
@@ -379,7 +381,7 @@ out:
 static void
 tty_keypress_handle_canon_mode(struct tty *t, u32 key, u8 c, bool block)
 {
-    if (c == t->c_term.c_cc[VERASE]) {
+    if (tty_is_special_char(t, c, VERASE)) {
 
         tty_inbuf_drop_last_written_elem(t);
 
@@ -559,7 +561,7 @@ static size_t tty_inbuf_take_line(struct tty *t, char *buf, size_t len)
     while (!end_of_line) {
 
         u8 c = ringbuf_peek_elem1(rb, 0);
-        const bool eof = c == t->c_term.c_cc[VEOF];
+        const bool eof = tty_is_special_char(t, c, VEOF);
 
         if (n == len && !eof)
             break;

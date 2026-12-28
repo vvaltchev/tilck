@@ -125,6 +125,17 @@ TEST_F(serial_tty_test, echo_of_the_control_chars)
     EXPECT_EQ(echo_of("\x01\x1f\x7f\t"), "\x01\x1f\x7f\t");
 }
 
+/* START and STOP are the exceptions of ECHOCTL, but not when they are 0 */
+TEST_F(serial_tty_test, echo_of_start_and_stop)
+{
+    t->c_term.c_iflag &= ~(tcflag_t)IXON;
+    EXPECT_EQ(echo_of("\x11\x13"), "\x11\x13");
+
+    t->c_term.c_cc[VSTART] = 0;
+    t->c_term.c_cc[VSTOP] = 0;
+    EXPECT_EQ(echo_of(string("\x11\x13\0", 3)), "^Q^S^@");
+}
+
 /* The parts of a UTF-8 character, for example, are not control characters */
 TEST_F(serial_tty_test, echo_of_the_bytes_over_127)
 {
