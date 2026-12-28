@@ -3115,3 +3115,20 @@ TEST_F(console_test_counts, il_L_inserts_rows_at_the_cursor)
     check_rows_op_everywhere('L');
     check_tab_moves('L', 2, 3);
 }
+
+TEST_F(console_test_counts, params_that_have_no_place_are_ignored)
+{
+    /* As many as a sequence can have, and then too many for it to be one */
+    for (size_t n = 1; n <= 80; n++) {
+        write_csi(string(n, ';'), 'm');
+        write_csi(string(n, '1'), 'm');
+        write_csi(string(n, ' '), 'm');
+    }
+
+    /* The first 16 are the ones that count */
+    console_write("\033[0m\033[2J\033[1;1H");
+    write_csi(string(15, ';') + "31;32", 'm');
+    console_write("X");
+    check_color_at(0, 0, make_color(COLOR_RED, DEFAULT_BG_COLOR));
+    check_screen({"X", "", "", "", ""}, "after all of the sequences");
+}

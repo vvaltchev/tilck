@@ -7,7 +7,7 @@
 
 #include <termios.h>              // system header
 
-#define NPAR 16                   /* maximum number of CSI parameters */
+#define NPAR 16                   /* CSI parameters: the others are ignored */
 #define TTY_ATTR_BOLD             (1 << 0)
 #define TTY_ATTR_REVERSE          (1 << 1)
 
@@ -18,8 +18,8 @@ struct twfilter_ctx {
     struct tty *t;
     struct console_data *cd;
 
-    char param_bytes[64];
-    char interm_bytes[64];
+    char param_bytes[64];    /* zero-terminated */
+    char interm_bytes[64];   /* zero-terminated */
     char tmpbuf[16];
 
     bool non_default_state;

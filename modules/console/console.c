@@ -648,7 +648,12 @@ tty_filter_end_csi_seq(u8 c,
         }
 
         do {
-            params[pc++] = (u32) tilck_strtol(endptr + 1, &endptr, 10, NULL);
+
+            const u32 val = (u32) tilck_strtol(endptr + 1, &endptr, 10, NULL);
+
+            if (pc < NPAR)
+                params[pc++] = val;
+
         } while (*endptr);
     }
 
@@ -680,7 +685,7 @@ tty_state_esc2_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 
         /* This is a parameter byte */
 
-        if (ctx->pbc >= ARRAY_SIZE(ctx->param_bytes)) {
+        if (ctx->pbc >= ARRAY_SIZE(ctx->param_bytes) - 1) {
 
             /*
              * The param bytes exceed our limits, something gone wrong: just
@@ -699,7 +704,7 @@ tty_state_esc2_csi(u8 *c, u8 *color, struct term_action *a, void *ctx_arg)
 
         /* This is an "intermediate" byte */
 
-        if (ctx->ibc >= ARRAY_SIZE(ctx->interm_bytes)) {
+        if (ctx->ibc >= ARRAY_SIZE(ctx->interm_bytes) - 1) {
 
             /* As above, the param bytes exceed our limits */
             tty_reset_filter_ctx(ctx->t);
