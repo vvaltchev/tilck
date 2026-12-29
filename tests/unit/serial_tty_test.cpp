@@ -126,8 +126,9 @@ TEST_F(serial_tty_test, opost_and_onlcr)
 
     for (const auto &c : cases) {
 
-        t->c_term.c_oflag = c.oflag;
-        tty_on_termios_change(t);
+        struct termios tio = t->c_term;
+        tio.c_oflag = c.oflag;
+        tty_set_termios(t, &tio);
 
         EXPECT_EQ(sent_by_write("a\nb"), "a" + c.newline + "b");
         EXPECT_EQ(echo_of("c\n"), "c" + c.newline);

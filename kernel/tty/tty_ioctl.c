@@ -49,35 +49,41 @@ const struct termios default_termios =
 };
 
 /*
- * To be called after a change of the termios, in the same section with the
- * preemption disabled. What depends on them changes with them: what the readers
- * can take, because of ICANON and of the control characters that end a line,
- * and what the terminal does for a newline.
+ * This is the only function that changes the termios. What depends on them
+ * changes with them, in one section with the preemption disabled: what the
+ * readers can take, and what the terminal does for a newline.
  *
  * So, who uses them, a worker thread that handles a key or a task that reads or
  * writes, never sees some of them old and some of them new. No interrupt
  * handler does that: they leave the keys to the worker threads.
  */
 STATIC void
-tty_on_termios_change(struct tty *t)
+tty_set_termios(struct tty *t, const struct termios *new_term)
 {
     const tcflag_t flags = OPOST | ONLCR;
 
-    ASSERT(!is_preemption_enabled());
-    tty_inbuf_on_termios_change(t);
-    t->tintf->set_onlcr(t->tstate, (t->c_term.c_oflag & flags) == flags);
+    disable_preemption();
+    {
+        t->c_term = *new_term;
+        tty_inbuf_on_termios_change(t);
+        t->tintf->set_onlcr(t->tstate, (new_term->c_oflag & flags) == flags);
+    }
+    enable_preemption();
 }
 
 void tty_set_raw_mode(struct tty *t)
 {
+    struct termios raw = default_termios;
+
+    raw.c_iflag = 0;
+    raw.c_oflag = 0;
+    raw.c_cflag = CREAD | B38400 | CS8;
+    raw.c_lflag = 0;
+
     disable_preemption();
     {
-        tty_reset_termios(t);
-        t->c_term.c_iflag = 0;
-        t->c_term.c_oflag = 0;
-        t->c_term.c_cflag = CREAD | B38400 | CS8;
-        t->c_term.c_lflag = 0;
-        tty_on_termios_change(t);
+        t->mediumraw_mode = false;
+        tty_set_termios(t, &raw);
     }
     enable_preemption();
 }
@@ -114,9 +120,8 @@ void tty_reset_termios(struct tty *t)
 {
     disable_preemption();
     {
-        t->c_term = default_termios;
         t->mediumraw_mode = false;
-        tty_on_termios_change(t);
+        tty_set_termios(t, &default_termios);
     }
     enable_preemption();
 }
@@ -141,12 +146,7 @@ static int tty_ioctl_tcsets(struct tty *t, void *argp)
     if (copy_from_user(&new_term, argp, sizeof(struct termios)))
         return -EFAULT;
 
-    disable_preemption();
-    {
-        t->c_term = new_term;
-        tty_on_termios_change(t);
-    }
-    enable_preemption();
+    tty_set_termios(t, &new_term);
     return 0;
 }
 

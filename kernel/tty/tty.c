@@ -127,7 +127,7 @@ static void init_tty_struct(struct tty *t, u16 minor, u16 serial_port_fwd)
     t->kd_gfx_mode = KD_TEXT;
     t->curr_color = make_color(DEFAULT_FG_COLOR, DEFAULT_BG_COLOR);
     tty_input_init(t);
-    tty_reset_termios(t); /* it needs the input: see tty_on_termios_change() */
+    tty_reset_termios(t); /* it needs the input: see tty_set_termios() */
 
     if (MOD_console_actual && !serial_port_fwd)
         reset_console_data(t);

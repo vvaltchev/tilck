@@ -287,6 +287,25 @@ public:
         __curr_term_intf = nullptr;
     }
 
+    /* Changes of the termios, as tcsetattr() does them */
+    void set_lflags(tcflag_t flags, bool enabled) {
+
+        struct termios tio = t->c_term;
+
+        if (enabled)
+            tio.c_lflag |= flags;
+        else
+            tio.c_lflag &= ~flags;
+
+        tty_set_termios(t, &tio);
+    }
+
+    void set_cc(int which, u8 c) {
+        struct termios tio = t->c_term;
+        tio.c_cc[which] = c;
+        tty_set_termios(t, &tio);
+    }
+
     size_t console_write(const char *buf, size_t n) {
         struct io_cursor c;
         io_cursor_kernel(&c, (void *)buf, n);
@@ -2416,12 +2435,12 @@ TEST_F(console_test_read, signal_chars_discard_the_rest_of_a_line)
         EXPECT_EQ(read_tty(&h1), "x\n");
 
         /* The same without ICANON */
-        t->c_term.c_lflag &= ~(tcflag_t)ICANON;
+        set_lflags(ICANON, false);
         type("abc");
         EXPECT_EQ(read_tty(&h1, 1), "a");
         type(ctrl_char);
         EXPECT_EQ(read_tty(&h1, 1), nothing);
-        t->c_term.c_lflag |= ICANON | NOFLSH;
+        set_lflags(ICANON | NOFLSH, true);
 
         type("abcdef\n");
         EXPECT_EQ(read_tty(&h1, 2), "ab");
@@ -2451,15 +2470,14 @@ TEST_F(console_test_read, unread_input_is_of_the_terminal)
  */
 TEST_F(console_test_read, a_reset_of_the_terminal_does_not_touch_the_tty)
 {
-    struct termios saved;
+    struct termios saved = t->c_term;
 
-    t->c_term.c_iflag &= ~(tcflag_t)ICRNL;
-    t->c_term.c_oflag &= ~(tcflag_t)ONLCR;
-    t->c_term.c_lflag &= ~(tcflag_t)(ECHOE | ISIG);
-    t->c_term.c_cc[VEOL] = 'x';
-    t->c_term.c_cc[VERASE] = 'y';
-    tty_on_termios_change(t);
-    saved = t->c_term;
+    saved.c_iflag &= ~(tcflag_t)ICRNL;
+    saved.c_oflag &= ~(tcflag_t)ONLCR;
+    saved.c_lflag &= ~(tcflag_t)(ECHOE | ISIG);
+    saved.c_cc[VEOL] = 'x';
+    saved.c_cc[VERASE] = 'y';
+    tty_set_termios(t, &saved);
 
     type("one\ntwoxthrey");
     console_write("\033[31mtext\033c");
@@ -2646,16 +2664,7 @@ TEST_F(console_test_read, line_longer_than_the_buffer)
  */
 TEST_F(console_test_read, a_switch_of_icanon)
 {
-    const auto canon = [&](bool on) {
-
-        if (on)
-            t->c_term.c_lflag |= ICANON;
-        else
-            t->c_term.c_lflag &= ~(tcflag_t)ICANON;
-
-        tty_on_termios_change(t);
-    };
-
+    const auto canon = [&](bool on) { set_lflags(ICANON, on); };
     const string kill(1, (char)t->c_term.c_cc[VKILL]);
 
     /* Typed without it, read with it */
@@ -2696,8 +2705,7 @@ TEST_F(console_test_read, a_switch_of_icanon)
 TEST_F(console_test_read, another_eol_and_the_line_that_is_being_typed)
 {
     type("axb");
-    t->c_term.c_cc[VEOL] = 'x';
-    tty_on_termios_change(t);
+    set_cc(VEOL, 'x');
     EXPECT_FALSE(tty_read_ready_int(t));
     EXPECT_EQ(read_tty(&h1), nothing);
 
@@ -2808,8 +2816,7 @@ TEST_F(console_test_read, any_sequence_of_operations)
         };
 
         tty_inbuf_reset(t);
-        t->c_term.c_cc[VEOL] = (u8)m.eol;
-        tty_on_termios_change(t);
+        set_cc(VEOL, (u8)m.eol);
 
         for (int j = 0; j < 1000; j++) {
 
@@ -2868,8 +2875,7 @@ TEST_F(console_test_read, any_sequence_of_operations)
 
             } else if (what < 82) {
 
-                t->c_term.c_lflag ^= ECHO;
-                tty_on_termios_change(t);
+                set_lflags(ECHO, !(t->c_term.c_lflag & ECHO));
 
             } else {
 
@@ -2981,7 +2987,7 @@ TEST_F(console_test_source, no_call_without_a_refusal)
     EXPECT_EQ(port, "");
 
     read_tty(&h1);
-    tty_on_termios_change(t);
+    set_lflags(ECHO, false);
     tty_inbuf_reset(t);
     EXPECT_EQ(calls, 0);
 }
@@ -3043,8 +3049,7 @@ TEST_F(console_test_source, what_ends_a_refusal)
         /* Without ICANON, what is typed can be read, also without its end */
         tty_reset_termios(t);
         tty_inbuf_reset(t);
-        t->c_term.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
-        tty_on_termios_change(t);
+        set_lflags(ICANON | ECHO, false);
 
         calls = 0;
         port = string(max_taken() + 1, 'a');
@@ -3066,8 +3071,7 @@ TEST_F(console_test_source, what_ends_a_refusal)
      * again. It's refused again, as there is still something to read.
      */
     refuse_one("new termios");
-    t->c_term.c_lflag |= ICANON;
-    tty_on_termios_change(t);
+    set_lflags(ICANON, true);
     EXPECT_EQ(calls, 1);
     run_job();
     EXPECT_EQ(port, "a");
@@ -3118,12 +3122,7 @@ TEST_F(console_test_source, no_byte_is_lost_nor_forgotten)
             return queued;
         };
 
-        if (raw)
-            t->c_term.c_lflag &= ~(tcflag_t)ICANON;
-        else
-            t->c_term.c_lflag |= ICANON;
-
-        tty_on_termios_change(t);
+        set_lflags(ICANON, !raw);
 
         for (int j = 0; j < 300; j++) {
 
@@ -3466,13 +3465,6 @@ public:
     void type(const string &s) {
         for (char c : s)
             feed_key((u8)c);
-    }
-
-    void set_lflags(tcflag_t flags, bool enabled) {
-        if (enabled)
-            t->c_term.c_lflag |= flags;
-        else
-            t->c_term.c_lflag &= ~flags;
     }
 
     /* The input that nobody has read yet */
@@ -7437,10 +7429,8 @@ TEST_F(console_test_editing, erase_does_not_reach_what_comes_before_the_line)
 {
     console_write("> ");
     set_lflags(ICANON, false);
-    tty_on_termios_change(t);
     type("ab");
     set_lflags(ICANON, true);
-    tty_on_termios_change(t);
     check("> ab", 4, "ab");
     type(erase + werase + kill);
     check("> ab", 4, "ab");
@@ -7461,9 +7451,7 @@ TEST_F(console_test_editing, another_eol_in_the_middle_of_the_line)
     type("ab\x01x\t\x01" "c");
     check("ab^Ax   ^Ac", 11, "ab\x01x\t\x01" "c");
 
-    t->c_term.c_cc[VEOL] = 'x';
-    tty_on_termios_change(t);
-
+    set_cc(VEOL, 'x');
     type(erase + erase + erase);
     check("ab^Ax", 5, "ab\x01x");
     type(erase + erase);
@@ -7631,8 +7619,8 @@ TEST_F(console_test_typed_line, anything_at_all)
 
             } else if (what < 95) {
 
-                t->c_term.c_lflag ^= lflags[rnd((int)ARRAY_SIZE(lflags))];
-                tty_on_termios_change(t);
+                const tcflag_t f = lflags[rnd((int)ARRAY_SIZE(lflags))];
+                set_lflags(f, !(t->c_term.c_lflag & f));
 
             } else if (what < 97) {
 

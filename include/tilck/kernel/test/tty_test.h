@@ -26,7 +26,7 @@ tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 bool tty_read_ready_int(struct tty *t);
 
 STATIC void
-tty_on_termios_change(struct tty *t);
+tty_set_termios(struct tty *t, const struct termios *new_term);
 
 #ifdef UNIT_TEST_ENVIRONMENT
     /* A static of tty.c, set by init_tty(), that the unit tests don't call */
