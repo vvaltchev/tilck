@@ -44,39 +44,6 @@ TEST(ringbuf, basicTest)
     ringbuf_destory(&rb);
 }
 
-TEST(ringbuf, basicTest_1)
-{
-    u8 buffer[3] = {0};
-    u8 values[] = {1,2,3,4};
-    u8 val;
-    struct ringbuf rb;
-    bool success;
-
-    ringbuf_init(&rb, ARRAY_SIZE(buffer), sizeof(buffer[0]), buffer);
-    ASSERT_TRUE(ringbuf_is_empty(&rb));
-
-    for (int i = 0; i < 3; i++) {
-        success = ringbuf_write_elem1(&rb, values[i]);
-        ASSERT_TRUE(success);
-    }
-
-    success = ringbuf_write_elem1(&rb, values[3]);
-    ASSERT_FALSE(success);
-    ASSERT_TRUE(ringbuf_is_full(&rb));
-
-    for (int i = 0; i < 3; i++) {
-        success = ringbuf_read_elem1(&rb, &val);
-        ASSERT_TRUE(success);
-        ASSERT_EQ(val, values[i]);
-    }
-
-    success = ringbuf_read_elem1(&rb, &val);
-    ASSERT_FALSE(success);
-    ASSERT_TRUE(ringbuf_is_empty(&rb));
-
-    ringbuf_destory(&rb);
-}
-
 TEST(ringbuf, rotation)
 {
     int buffer[3] = {0};
@@ -112,50 +79,6 @@ TEST(ringbuf, rotation)
     /* Now read the whole buffer */
     for (int i = 0; i < 3; i++) {
         success = ringbuf_read_elem(&rb, &val);
-        ASSERT_TRUE(success);
-        ASSERT_EQ(val, values[2+i]);
-    }
-
-    ASSERT_TRUE(ringbuf_is_empty(&rb));
-    ringbuf_destory(&rb);
-}
-
-
-TEST(ringbuf, rotation_1)
-{
-    u8 buffer[3] = {0};
-    u8 values[] = {1,2,3,4,5,6,7,8,9};
-    u8 val;
-    struct ringbuf rb;
-    bool success;
-
-    ringbuf_init(&rb, ARRAY_SIZE(buffer), sizeof(buffer[0]), buffer);
-    ASSERT_TRUE(ringbuf_is_empty(&rb));
-
-    /* Fill the buffer */
-    for (int i = 0; i < 3; i++) {
-        success = ringbuf_write_elem1(&rb, values[i]);
-        ASSERT_TRUE(success);
-    }
-
-    /* Now read 2 elems */
-    for (int i = 0; i < 2; i++) {
-        success = ringbuf_read_elem1(&rb, &val);
-        ASSERT_TRUE(success);
-        ASSERT_EQ(val, values[i]);
-    }
-
-    /* Now write 2 new elems */
-    for (int i = 0; i < 2; i++) {
-        success = ringbuf_write_elem1(&rb, values[3+i]);
-        ASSERT_TRUE(success);
-    }
-
-    ASSERT_TRUE(ringbuf_is_full(&rb));
-
-    /* Now read the whole buffer */
-    for (int i = 0; i < 3; i++) {
-        success = ringbuf_read_elem1(&rb, &val);
         ASSERT_TRUE(success);
         ASSERT_EQ(val, values[2+i]);
     }
@@ -238,29 +161,32 @@ TEST(ringbuf, elem_at)
     }
 }
 
-TEST(ringbuf, read_write_bytes)
+/* Reads up to `n` bytes from a ring of bytes, one at a time */
+static string read_bytes(struct ringbuf *rb, size_t n)
+{
+    string res;
+    char c;
+
+    while (res.size() < n && ringbuf_read_elem(rb, &c))
+        res += c;
+
+    return res;
+}
+
+TEST(ringbuf, write_bytes)
 {
     struct ringbuf rb;
     char buffer[9] = "--------";
-    char rbuf[9] = {0};
     u32 rc;
 
     ringbuf_init(&rb, 8, 1, buffer);
     ASSERT_TRUE(ringbuf_is_empty(&rb));
 
-    rc = ringbuf_read_bytes(&rb, (u8 *)rbuf, 8);
-    ASSERT_EQ(rc, 0U);
-
     rc = ringbuf_write_bytes(&rb, (u8 *)"12345", 5);
     ASSERT_EQ(rc, 5U);
 
     ASSERT_STREQ(buffer, "12345---");
-
-    rc = ringbuf_read_bytes(&rb, (u8 *)rbuf, 3);
-    ASSERT_EQ(rc, 3U);
-    rbuf[rc] = 0;
-
-    ASSERT_STREQ(rbuf, "123");
+    ASSERT_EQ(read_bytes(&rb, 3), "123");
 
     rc = ringbuf_write_bytes(&rb, (u8 *)"6789abcdef", 10);
     ASSERT_EQ(rc, 6U);
@@ -269,24 +195,13 @@ TEST(ringbuf, read_write_bytes)
     ASSERT_EQ(rc, 0U);
 
     ASSERT_STREQ(buffer, "9ab45678");
-
-    rc = ringbuf_read_bytes(&rb, (u8 *)rbuf, 4);
-    ASSERT_EQ(rc, 4U);
-    rbuf[rc] = 0;
-
-    ASSERT_STREQ(rbuf, "4567");
+    ASSERT_EQ(read_bytes(&rb, 4), "4567");
 
     rc = ringbuf_write_bytes(&rb, (u8 *)"qwerty", 6);
     ASSERT_EQ(rc, 4U);
 
     ASSERT_STREQ(buffer, "9abqwer8");
-
-    rc = ringbuf_read_bytes(&rb, (u8 *)rbuf, 8);
-    ASSERT_EQ(rc, 8U);
-    rbuf[rc] = 0;
-
-    ASSERT_STREQ(rbuf, "89abqwer");
-
+    ASSERT_EQ(read_bytes(&rb, 8), "89abqwer");
     ASSERT_TRUE(ringbuf_is_empty(&rb));
     ringbuf_destory(&rb);
 }
@@ -345,27 +260,22 @@ TEST(ringbuf, spans)
     ASSERT_EQ(len, 4u);
     EXPECT_EQ(memcmp(span, "ijkl", 4), 0);
 
-    /* The spans and the byte functions see the same ring */
-    {
-        char rbuf[8] = {0};
-        EXPECT_EQ(ringbuf_read_bytes(&rb, (u8 *)rbuf, 8), 4u);
-        EXPECT_STREQ(rbuf, "ijkl");
-        EXPECT_TRUE(ringbuf_is_empty(&rb));
-    }
+    /* The spans and the functions for one element see the same ring */
+    EXPECT_EQ(read_bytes(&rb, 8), "ijkl");
+    EXPECT_TRUE(ringbuf_is_empty(&rb));
 }
 
 TEST(ringbuf, room_filled_before_commit)
 {
     u8 buffer[8];
     struct ringbuf rb;
-    char rbuf[9] = {0};
     u8 *span;
 
     ringbuf_init(&rb, ARRAY_SIZE(buffer), 1, buffer);
 
     /* "ef" in the ring, at 4 and 5: the room is 6..7, then 0..3 */
     ringbuf_write_bytes(&rb, (u8 *)"abcdef", 6);
-    ringbuf_read_bytes(&rb, (u8 *)rbuf, 4);
+    read_bytes(&rb, 4);
 
     /* Offset 0 is the first run, as ringbuf_write_span() gives it */
     ASSERT_EQ(ringbuf_write_span_at(&rb, 0, &span), 2u);
@@ -397,8 +307,7 @@ TEST(ringbuf, room_filled_before_commit)
     EXPECT_TRUE(ringbuf_is_full(&rb));
     EXPECT_EQ(ringbuf_write_span_at(&rb, 0, &span), 0u);
 
-    EXPECT_EQ(ringbuf_read_bytes(&rb, (u8 *)rbuf, 8), 8u);
-    EXPECT_STREQ(rbuf, "efghijkl");
+    EXPECT_EQ(read_bytes(&rb, 8), "efghijkl");
     EXPECT_TRUE(ringbuf_is_empty(&rb));
 }
 
@@ -406,14 +315,13 @@ TEST(ringbuf, write_commit_across_the_end)
 {
     u8 buffer[8];
     struct ringbuf rb;
-    char rbuf[9] = {0};
     u8 *span;
 
     ringbuf_init(&rb, ARRAY_SIZE(buffer), 1, buffer);
 
     /* Empty, with the positions at 6: the room is 6..7, then 0..5 */
     ringbuf_write_bytes(&rb, (u8 *)"xxxxxx", 6);
-    ringbuf_read_bytes(&rb, (u8 *)rbuf, 6);
+    read_bytes(&rb, 6);
 
     ringbuf_write_span_at(&rb, 0, &span);
     memcpy(span, "ab", 2);
@@ -425,8 +333,5 @@ TEST(ringbuf, write_commit_across_the_end)
     EXPECT_EQ(ringbuf_get_elems(&rb), 3u);
     ASSERT_EQ(ringbuf_write_span(&rb, &span), 5u);
     EXPECT_EQ(span, buffer + 1);
-
-    memset(rbuf, 0, sizeof(rbuf));
-    EXPECT_EQ(ringbuf_read_bytes(&rb, (u8 *)rbuf, 8), 3u);
-    EXPECT_STREQ(rbuf, "abc");
+    EXPECT_EQ(read_bytes(&rb, 8), "abc");
 }

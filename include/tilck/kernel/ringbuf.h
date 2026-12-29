@@ -39,7 +39,6 @@ bool ringbuf_write_elem(struct ringbuf *rb, void *elem_ptr);
 bool ringbuf_read_elem(struct ringbuf *rb, void *elem_ptr /* out */);
 bool ringbuf_unwrite_elem(struct ringbuf *rb, void *elem_ptr /* out */);
 size_t ringbuf_write_bytes(struct ringbuf *rb, u8 *buf, size_t len);
-size_t ringbuf_read_bytes(struct ringbuf *rb, u8 *buf, size_t len);
 
 /*
  * The bytes of a ring of bytes, in place: the next contiguous run of bytes to
@@ -59,18 +58,6 @@ size_t ringbuf_write_span(struct ringbuf *rb, u8 **span);
 size_t ringbuf_write_span_at(struct ringbuf *rb, size_t off, u8 **span);
 void ringbuf_write_commit(struct ringbuf *rb, size_t n);
 
-
-inline bool ringbuf_write_elem1(struct ringbuf *rb, u8 val)
-{
-    if (ringbuf_is_full(rb))
-        return false;
-
-    rb->buf[rb->write_pos] = val;
-    rb->write_pos = (rb->write_pos + 1) % rb->max_elems;
-    rb->elems++;
-    return true;
-}
-
 /*
  * The element that is `n` places after the next one to read, where it is in the
  * ring: the caller can look at it without reading it, or change it.
@@ -79,15 +66,4 @@ inline void *ringbuf_elem_at(struct ringbuf *rb, u32 n)
 {
     ASSERT(n < rb->elems);
     return rb->buf + ((rb->read_pos + n) % rb->max_elems) * rb->elem_size;
-}
-
-inline bool ringbuf_read_elem1(struct ringbuf *rb, u8 *elem_ptr)
-{
-    if (ringbuf_is_empty(rb))
-        return false;
-
-    *elem_ptr = rb->buf[rb->read_pos];
-    rb->read_pos = (rb->read_pos + 1) % rb->max_elems;
-    rb->elems--;
-    return true;
 }
