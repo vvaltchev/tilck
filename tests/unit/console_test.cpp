@@ -3440,12 +3440,12 @@ TEST_F(console_test_editing, erase_of_what_was_not_echoed)
 
     check("abc>", 5, "");
 
-    /* Or in the raw mode of a shell, before a program that reads a line */
+    /* Not in the raw mode of a shell: that's not a part of the line at all */
     set_lflags(ECHO | ICANON, false);
     type("12\t");
     set_lflags(ECHO | ICANON, true);
     type(erase + erase + erase);
-    check("abc>", 5, "");
+    check("abc>", 5, "12\t");
 }
 
 /* The flags of now don't say how the echo was when a byte was typed */
@@ -7254,123 +7254,137 @@ TEST_F(console_test_editing, a_long_line_and_its_echo_go_away_together)
     }
 }
 
-/* What others do right after a draw unit, before who has drawn it goes on */
-class after_the_next_unit : public KernelSingleton {
-public:
+/*
+ * A key is one step, for any caller. While its echo is drawn, the byte is not
+ * in the input yet, and nobody else can run up to when it is there.
+ */
+TEST_F(console_test_editing, a_key_is_one_step)
+{
+    for (bool can_sleep : { false, true }) {
+        for (bool canon : { false, true }) {
 
-    function<void()> func;
+            after_each_unit echo;
+            int echoes = 0;
 
-    void printk_end_drawing() override {
+            reset_tty();
+            set_lflags(ICANON, canon);
+            type("a");
 
-        KernelSingleton::printk_end_drawing();
+            const int outer_count = can_sleep ? 0 : get_preempt_disable_count();
 
-        if (func)
-            exchange(func, nullptr)();
+            echo.func = [&]() {
+                /* One is the draw unit, and one is the key */
+                EXPECT_EQ(get_preempt_disable_count(), outer_count + 2);
+                EXPECT_EQ(input(), "a");
+                echoes++;
+            };
+
+            if (can_sleep)
+                force_enable_preemption();
+
+            type("b");
+
+            if (can_sleep)
+                disable_preemption();
+
+            echo.func = nullptr;
+            EXPECT_EQ(echoes, 1);
+            EXPECT_EQ(input(), "ab");
+        }
     }
-};
+}
 
 /*
- * When the echo of a typed byte has just been drawn, the byte is in the ring
- * already, and what undoes the echo is not there yet. In between, others can
- * take the byte, and can put something else in its place. What undoes the echo
- * is for that byte only.
+ * With ECHOCTL off, what the user types goes to the terminal as it is, also an
+ * escape sequence. The terminal replies to a query from inside the echo of its
+ * last byte, which is not in the input yet.
  */
-TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
+TEST_F(console_test_editing, a_query_that_is_typed)
 {
-    const u32 slots = TTY_INPUT_BS;
+    const string query = "\033[6n";
     const string reply = "\033[1;1R";
-    const char *const query = "\033[H\033[6n";
-    after_the_next_unit echo;
+    string line = "\033[6" + reply + "n";
 
-    const auto read_all = [&]() {
+    set_lflags(ECHOCTL, false);
+    type(query);
+    check("", 0, line);
 
-        const int saved_count = get_preempt_disable_count();
-        char buf[64];
-        struct io_cursor c;
-
-        force_enable_preemption();         /* a task's context */
-
-        while (t->input_ringbuf.elems > 0) {
-            io_cursor_kernel(&c, buf, sizeof(buf));
-            ASSERT_GT(tty_read_int(t, nullptr, &c), 0);
-        }
-
-        while (get_preempt_disable_count() < saved_count)
-            disable_preemption();
-    };
-
-    const struct {
-        const char *what;
-        function<void()> others;    /* what happens after the echo of 'b' */
-        string input;               /* what there is in the ring after it */
-    } cases[] = {
-
-        { "nothing", [] { }, "b" },
-
-        { "a reply after it", [&] { console_write(query); }, "b" + reply },
-
-        { "a flush", [&] { tty_inbuf_reset(t); }, "" },
-
-        { "a flush, and a reply in the same slot", [&] {
-            tty_inbuf_reset(t);
-            console_write(query);
-        }, reply },
-
-        { "a reset of the terminal, and a reply after it", [&] {
-            console_write("\033c\033[6n");
-        }, "b" + reply },
-
-        { "a reset of the tty, and a reply in the same slot", [&] {
-            reset_tty();
-            console_write("\033[6n");
-            set_lflags(ICANON, false);
-        }, reply },
-
-        { "a reader", [&] { read_all(); }, "" },
-
-        { "a reader, and a reply in the next slot", [&] {
-            read_all();
-            console_write(query);
-        }, reply },
-
-        { "a reader, and so many replies that one is in the same slot", [&] {
-
-            const u32 slot = t->input_ringbuf.write_pos - 1;
-
-            do {
-                read_all();
-                console_write(query);
-            } while ((slot + slots - t->input_ringbuf.read_pos) % slots >=
-                     reply.size());
-
-        }, reply },
-    };
-
-    for (const auto &c : cases) {
-
-        const struct ringbuf *const rb = &t->input_ringbuf;
-
-        reset_tty();
-        set_lflags(ICANON, false);          /* a reader gets any byte */
-        echo.func = c.others;
-        feed_key('b');
-
-        ASSERT_FALSE(echo.func) << c.what;
-        ASSERT_EQ(input(), c.input) << c.what;
-
-        for (u32 i = 0; i < rb->elems; i++) {
-            const u32 slot = (rb->read_pos + i) % slots;
-            ASSERT_EQ(!!t->input_echo[slot], rb->buf[slot] == 'b') << c.what;
-        }
-
-        /* And it's the right one */
-        if (c.input == "b") {
-            ASSERT_EQ(text_at(0), "b");
-            set_lflags(ICANON, true);
-            type(erase);
-            check("", 0, "");
-        }
+    /* The reply is a part of the line, as any byte that nobody has typed */
+    for (; !line.empty(); line.pop_back()) {
+        ASSERT_EQ(input(), line);
+        type(erase);
     }
+
+    check("", 0, "");
+
+    /* There is room for the reply only: the last byte does not fit anymore */
+    line = string(TTY_INPUT_BS - 3 - reply.size(), 'x');
+    type(line);
+    console_write("\033[H\033[J");
+    type(query);
+    line += "\033[6" + reply;
+    ASSERT_EQ(line.size(), (size_t)TTY_INPUT_BS);
+    check("", 0, line);
+
+    /* There is no room for a reply, not even for a part of it */
+    type(erase + erase + query);
+    line.resize(line.size() - 2);
+    check("", 0, line + "\033[");
+    type(kill);
+    ASSERT_EQ(input(), "");
+}
+
+/* Only the line can be erased: not what was typed when there was no line */
+TEST_F(console_test_editing, erase_does_not_reach_what_comes_before_the_line)
+{
+    console_write("> ");
+    set_lflags(ICANON, false);
+    tty_on_termios_change(t);
+    type("ab");
+    set_lflags(ICANON, true);
+    tty_on_termios_change(t);
+    check("> ab", 4, "ab");
+    type(erase + werase + kill);
+    check("> ab", 4, "ab");
+
+    type("cd\te");
+    type(erase + erase);
+    check("> abcd", 6, "abcd");
+    type(kill + erase);
+    check("> ab", 4, "ab");
+}
+
+/*
+ * A character of the line becomes the end of one. What comes after it is still
+ * the line that is being typed, and what undoes each echo is still its own.
+ */
+TEST_F(console_test_editing, a_new_line_end_in_the_middle_of_the_line)
+{
+    type("ab\x01x\t\x01" "c");
+    check("ab^Ax   ^Ac", 11, "ab\x01x\t\x01" "c");
+
+    t->c_term.c_cc[VEOL] = 'x';
+    tty_on_termios_change(t);
+    EXPECT_TRUE(tty_read_ready_int(t));
+
+    type(erase);
+    check("ab^Ax   ^A", 10, "ab\x01x\t\x01");
+    type(erase);
+    check("ab^Ax", 8, "ab\x01x\t");
+    type(erase);
+    check("ab^Ax", 5, "ab\x01x");
+
+    /* That line has its end now */
+    type(erase + werase + kill);
+    check("ab^Ax", 5, "ab\x01x");
+
+    /* And it's not an end anymore: but the line does not get longer */
+    t->c_term.c_cc[VEOL] = 0;
+    tty_on_termios_change(t);
+    EXPECT_FALSE(tty_read_ready_int(t));
+    type("d");
+    type(erase + erase);
+    check("ab^Ax", 5, "ab\x01x");
 }
 
 /*

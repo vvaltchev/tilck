@@ -21,7 +21,6 @@
 
 #include "tty_int.h"
 
-static void tty_inbuf_write_elem(struct tty *t, u8 c);
 static void tty_keypress_echo(struct tty *t, u8 c);
 static void tty_edit_line(struct tty *t, int ctrl_type);
 
@@ -35,9 +34,6 @@ static inline bool tty_is_special_char(struct tty *t, u8 c, int ctrl_type)
 }
 
 #include "tty_ctrl_handlers.c.h"
-
-/* No byte is waiting for what undoes its echo: see tty_inbuf_push() */
-#define TTY_NO_SLOT                              0xffffffff
 
 /* How the echo of a typed byte is drawn */
 enum tty_echo_type {
@@ -146,12 +142,29 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
  * also the rest of a line that was read in part: the handles have nothing. So,
  * it is for the next read, of any process, and a flush discards all of it.
  *
- * With ICANON, `end_line_delim_count` is the number of line delimiters there:
- * the lines that can be read.
+ *      the next byte to read                     the next free place
+ *         |                                           |
+ *         v                                           v
+ *         +--------------------------+----------------+
+ *         |     for the readers      |    the line    |
+ *         +--------------------------+----------------+
+ *                                     <-- line_len -->
  *
- * Any number of tasks can read, while a worker thread writes what is typed. No
- * interrupt handler does that. So, the two fields always change together in a
- * section with the preemption disabled, which is short and never sleeps.
+ * With ICANON, the last `line_len` bytes are the line that is being typed. It
+ * has no end yet, so no reader takes it. Only who types touches it: a byte goes
+ * at its end, or ERASE, WERASE and KILL take back the last ones. For each of
+ * its bytes, `line_undo` has what undoes the echo. It's 0 when there is nothing
+ * to undo: for a reply of the terminal, that is not echoed, and for what is
+ * typed with ECHO off. When the line gets its end, it's for the readers, and
+ * the next one is empty. Without ICANON, there is no line.
+ *
+ * With ICANON, `end_line_delim_count` is the number of line delimiters before
+ * the line: the lines that can be read.
+ *
+ * Any number of tasks can read, while a worker thread handles what is typed. No
+ * interrupt handler does that. So, all of this changes in sections with the
+ * preemption disabled, that never sleep. A key is one of them, from the look at
+ * the termios to the store of its byte: see tty_send_keyevent().
  *
  * Whatever can give something to read, a byte that is written or a change of
  * the termios, wakes up all the tasks that wait for it, in the same section:
@@ -219,24 +232,48 @@ void tty_inbuf_reset(struct tty *t)
     {
         ringbuf_reset(&t->input_ringbuf);
         t->end_line_delim_count = 0;
+        t->line_len = 0;
         tty_resume_source(t);
     }
     enable_preemption();
 }
 
+/*
+ * After a change of the termios, other characters can be line delimiters. The
+ * line that is being typed is what comes after the last of them, so it can be
+ * shorter now, and its first bytes are for the readers. It's never longer: what
+ * came before the line was already for them.
+ */
 static void tty_inbuf_recount_delims(struct tty *t)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
+    u32 after_last = 0;
 
     ASSERT(!is_preemption_enabled());
     t->end_line_delim_count = 0;
 
-    if (!(t->c_term.c_lflag & ICANON))
+    if (!(t->c_term.c_lflag & ICANON)) {
+        t->line_len = 0;
         return;
+    }
 
     for (u32 i = 0; i < ringbuf_get_elems(rb); i++) {
-        if (tty_is_line_delim_char(t, ringbuf_peek_elem1(rb, i)))
+
+        after_last++;
+
+        if (tty_is_line_delim_char(t, ringbuf_peek_elem1(rb, i))) {
             t->end_line_delim_count++;
+            after_last = 0;
+        }
+    }
+
+    if (after_last < t->line_len) {
+
+        memmove(t->line_undo,
+                t->line_undo + t->line_len - after_last,
+                after_last * sizeof(t->line_undo[0]));
+
+        t->line_len = after_last;
     }
 }
 
@@ -254,110 +291,54 @@ void tty_inbuf_on_termios_change(struct tty *t)
 }
 
 /*
- * Each byte of the input is in the ring together with what it takes to undo
- * its echo, for who will erase it: `input_echo` has that value for each slot.
- * It's 0 when there is nothing to undo: for a reply of the terminal, that is
- * not echoed, and for what is typed with ECHO off.
- *
- * The value of a typed byte comes later than the byte, when its echo has been
- * drawn. Until then, the byte has 0, and `echo_slot` is the slot that waits for
- * the value. The echo is drawn at once, but something can still happen in the
- * meantime. With ECHOCTL off, it can be the end of a query for the terminal,
- * which replies. And who types on a serial tty has the preemption enabled.
- *
- * Before the value comes, a reader can take the byte, and a flush can empty the
- * ring: that's fine, as nobody looks at the value of a free slot. Then, another
- * byte can go in the same slot, as the reply to a query, that has no echo. For
- * that, a push sets the value of its slot, and nobody waits for one there
- * anymore.
- *
- * So, the value of a byte that is in the ring is the one of its own echo, or 0,
- * no matter when things happen. The worker thread that gets the typed bytes
- * does one at a time, and never takes a byte back before having drawn its echo.
- * If there were two of them, one of the values would be lost: its byte would
- * have 0.
- *
- * This is the only function that writes a byte in the ring. An erase takes back
- * the last ones: see tty_take_back(). The readers take the bytes from the other
- * end, and don't look at the echo.
+ * Is there room for one more byte? There is always, if it ends a line: it can
+ * go in the place of the character before it. As on Linux, a line that is too
+ * long is cut: without its end, no reader could ever take it, and make room.
  */
-static bool tty_inbuf_push(struct tty *t, u8 c)
+static bool tty_inbuf_has_room(struct tty *t, bool line_end)
 {
-    struct ringbuf *const rb = &t->input_ringbuf;
-    const u32 slot = rb->write_pos;
-
-    ASSERT(!is_preemption_enabled());
-
-    if (!ringbuf_write_elem1(rb, c))
-        return false;
-
-    t->input_echo[slot] = 0;
-
-    if (t->echo_slot == slot)
-        t->echo_slot = TTY_NO_SLOT;
-
-    return true;
-}
-
-/* The last byte in the ring has just been typed: its echo comes next */
-static u32 tty_inbuf_wait_for_echo(struct tty *t)
-{
-    const struct ringbuf *const rb = &t->input_ringbuf;
-
-    ASSERT(!is_preemption_enabled());
-    ASSERT(rb->elems > 0);
-
-    t->echo_slot = (rb->write_pos + rb->max_elems - 1) % rb->max_elems;
-    return t->echo_slot;
-}
-
-/* Here is the echo of the byte that was in `slot`, if it still counts */
-static void tty_inbuf_set_echo(struct tty *t, u32 slot, u16 echo)
-{
-    disable_preemption();
-    {
-        if (t->echo_slot == slot) {
-            t->input_echo[slot] = echo;
-            t->echo_slot = TTY_NO_SLOT;
-        }
-    }
-    enable_preemption();
+    return line_end || !ringbuf_is_full(&t->input_ringbuf);
 }
 
 /*
- * Writes `c`, and returns false if there is no room for it.
- *
- * There is always room for the end of a line, in the place of the character
- * before it: as on Linux, a line that is too long is cut. Without its end, no
- * reader could ever take it, and make room.
+ * Adds a byte to the input, together with what undoes its echo. This is the
+ * only function that does it. Returns false if there is no room.
  */
-static bool tty_inbuf_try_write(struct tty *t, u8 c)
+static bool tty_inbuf_add(struct tty *t, u8 c, u16 undo)
 {
+    struct ringbuf *const rb = &t->input_ringbuf;
     const bool canon = !!(t->c_term.c_lflag & ICANON);
-    const bool delim = canon && tty_is_line_delim_char(t, c);
-    bool ok;
+    const bool line_end = canon && tty_is_line_delim_char(t, c);
     u8 last;
 
     ASSERT(!is_preemption_enabled());
-    ok = tty_inbuf_push(t, c);
 
-    if (!ok && delim) {
+    if (!tty_inbuf_has_room(t, line_end))
+        return false;
 
-        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(&t->input_ringbuf, &last));
+    if (ringbuf_is_full(rb)) {
 
-        if (tty_is_line_delim_char(t, last))
+        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, &last));
+
+        if (t->line_len)
+            t->line_len--;
+        else if (tty_is_line_delim_char(t, last))
             t->end_line_delim_count--;
-
-        ok = tty_inbuf_push(t, c);
     }
 
-    if (ok && delim)
-        t->end_line_delim_count++;
+    DEBUG_CHECKED_SUCCESS(ringbuf_write_elem1(rb, c));
 
-    if (ok && (delim || !canon))
+    if (line_end) {
+        t->end_line_delim_count++;
+        t->line_len = 0;
+    } else if (canon) {
+        t->line_undo[t->line_len++] = undo;
+    }
+
+    if (line_end || !canon)
         kcond_signal_all(&t->input_cond);
 
-    return ok;
+    return true;
 }
 
 /* Which characters an erase takes back */
@@ -373,7 +354,7 @@ static bool tty_is_char_of_type(u8 c, enum tty_char_type type)
     return type == tty_any_char || blank == (type == tty_blank);
 }
 
-/* How many characters can be taken back in one section, at most */
+/* How many characters tty_take_back() can take back, at most */
 #define TTY_TAKE_BACK_MAX                                64
 
 /*
@@ -381,53 +362,51 @@ static bool tty_is_char_of_type(u8 c, enum tty_char_type type)
  * they are of that type, and undoes their echo, if `undo` is true. Returns how
  * many they are: 0 when there are no more.
  *
- * The line and what the screen shows of it change together, in one section. So,
- * that's for `max` characters at most, and for no more than the ones that the
- * terminal undoes in one draw unit.
- *
- * That line begins after the character that ends the one before it, if any, as
- * what has its end can't be edited.
+ * The line and what the screen shows of it change together. So, that's for
+ * `max` characters at most, and for no more than the ones that the terminal
+ * undoes in one draw unit.
  */
 static size_t
 tty_take_back(struct tty *t, enum tty_char_type type, size_t max, bool undo)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
+    const u32 elems = (u32)ringbuf_get_elems(rb);
     u16 echoes[TTY_TAKE_BACK_MAX];
-    size_t n = 0;
+    u32 n = 0;
+    u8 c;
 
+    ASSERT(!is_preemption_enabled());
     ASSERT(max <= TTY_TAKE_BACK_MAX);
 
-    disable_preemption();
-    {
-        while (n < max && n < ringbuf_get_elems(rb)) {
+    while (n < max && n < t->line_len) {
 
-            const u32 pos = (u32)(ringbuf_get_elems(rb) - 1 - n);
-            const u8 c = ringbuf_peek_elem1(rb, pos);
+        if (!tty_is_char_of_type(ringbuf_peek_elem1(rb, elems - 1 - n), type))
+            break;
 
-            if (tty_is_line_delim_char(t, c) || !tty_is_char_of_type(c, type))
-                break;
-
-            echoes[n++] = t->input_echo[(rb->read_pos + pos) % rb->max_elems];
-        }
-
-        if (n && undo)
-            n = t->tintf->undo_echo(t->tstate, echoes, n);
-
-        for (size_t i = 0; i < n; i++) {
-            u8 c;
-            DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, &c));
-        }
+        echoes[n] = t->line_undo[t->line_len - 1 - n];
+        n++;
     }
-    enable_preemption();
+
+    if (n && undo)
+        n = (u32)t->tintf->undo_echo(t->tstate, echoes, n);
+
+    for (u32 i = 0; i < n; i++)
+        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, &c));
+
+    t->line_len -= n;
     return n;
 }
 
 /*
  * Takes back all of them. Returns false if there was none.
  *
- * For a long line, that's many sections in a row. Between two of them, who has
- * to run does, as between two units of a write: see term_write_in_units(). But
- * the keyboard has the preemption disabled in any case.
+ * On a serial line, undoing the echo of a long line takes up to a quarter of a
+ * second. That's too much for one section: so, the one of the key ends after
+ * each draw unit, and another one begins. In between, everything is right: what
+ * is left of the line is what is left of it on the screen. Who has to run does
+ * that there, as between two units of a write: see term_write_in_units(). The
+ * keyboard's bottom half has the preemption disabled by itself, for the whole
+ * key: for it, nothing ends here.
  */
 static bool
 tty_take_back_all(struct tty *t, enum tty_char_type type, bool undo)
@@ -438,8 +417,15 @@ tty_take_back_all(struct tty *t, enum tty_char_type type, bool undo)
 
         found = true;
 
-        if (is_preemption_enabled() && need_reschedule())
-            schedule();
+        if (undo) {
+
+            enable_preemption();
+
+            if (is_preemption_enabled() && need_reschedule())
+                schedule();
+
+            disable_preemption();
+        }
     }
 
     return found;
@@ -499,25 +485,29 @@ static void tty_edit_line(struct tty *t, int ctrl_type)
         tty_keypress_echo(t, '\n');
 }
 
-/* A byte that does not fit is dropped, and has no echo */
-static void tty_inbuf_write_elem(struct tty *t, u8 c)
+/*
+ * A typed byte becomes input. Its echo is drawn first, and then the byte is
+ * stored with what undoes that. A byte that does not fit is dropped, and has no
+ * echo.
+ *
+ * On a video terminal, the echo goes through the parser of the escape sequences
+ * as any other text. So, with ECHOCTL off, it can be the last byte of a query
+ * that the user has typed by hand. Then the reply comes from inside the echo,
+ * and it's in the input before that byte. If it takes the last free place, the
+ * byte is dropped, and there is no echo to undo: it has drawn nothing.
+ */
+static void tty_type(struct tty *t, u8 c)
 {
-    enum tty_echo_type echo;
-    u32 slot = TTY_NO_SLOT;
-    bool ok;
+    const bool canon = !!(t->c_term.c_lflag & ICANON);
+    u16 undo;
 
-    disable_preemption();
-    {
-        echo = tty_get_echo_type(t, c);
-        ok = tty_inbuf_try_write(t, c);
+    ASSERT(!is_preemption_enabled());
 
-        if (ok)
-            slot = tty_inbuf_wait_for_echo(t);
-    }
-    enable_preemption();
+    if (!tty_inbuf_has_room(t, canon && tty_is_line_delim_char(t, c)))
+        return;
 
-    if (ok)
-        tty_inbuf_set_echo(t, slot, tty_draw_echo(t, c, echo));
+    undo = tty_draw_echo(t, c, tty_get_echo_type(t, c));
+    tty_inbuf_add(t, c, undo);
 }
 
 static int
@@ -535,7 +525,7 @@ tty_handle_non_printable_key(struct kb_dev *kb, struct tty *t, u32 key)
     }
 
     while (*p) {
-        tty_inbuf_write_elem(t, (u8) *p++);
+        tty_type(t, (u8) *p++);
     }
 
     return kb_handler_ok_and_continue;
@@ -543,45 +533,24 @@ tty_handle_non_printable_key(struct kb_dev *kb, struct tty *t, u32 key)
 
 /*
  * The terminal's reply to a query from a program (the cursor position, the
- * device attributes): it goes in the input ring as if typed, but without the
- * special controls and without echo. It comes from the escape parser, while
- * drawing, so it never blocks: when the ring has no room for the whole reply,
- * the reply is dropped.
+ * device attributes): it goes in the input as if typed, but without the special
+ * controls and without echo. It comes from the escape parser, while drawing, so
+ * it never waits: when there is no room for the whole reply, it's dropped.
  */
 void tty_send_reply(struct tty *t, const char *buf, size_t len)
 {
-    struct ringbuf *const rb = &t->input_ringbuf;
-    const bool canon = !!(t->c_term.c_lflag & ICANON);
-    bool delim = false;
-
     disable_preemption();
     {
-        if (ringbuf_get_elems(rb) + len > rb->max_elems)
-            goto out;
-
-        for (size_t i = 0; i < len; i++) {
-
-            const u8 c = (u8)buf[i];
-            DEBUG_CHECKED_SUCCESS(tty_inbuf_push(t, c));
-
-            if (canon && tty_is_line_delim_char(t, c)) {
-                t->end_line_delim_count++;
-                delim = true;
-            }
+        if (ringbuf_get_elems(&t->input_ringbuf) + len <= TTY_INPUT_BS) {
+            for (size_t i = 0; i < len; i++)
+                DEBUG_CHECKED_SUCCESS(tty_inbuf_add(t, (u8)buf[i], 0));
         }
-
-        /* As for a typed byte: see tty_inbuf_try_write() */
-        if (delim || !canon)
-            kcond_signal_all(&t->input_cond);
     }
-out:
     enable_preemption();
 }
 
-void tty_send_keyevent(struct tty *t, struct key_event ke)
+static void tty_handle_typed_byte(struct tty *t, u8 c)
 {
-    u8 c = (u8)ke.print_char;
-
     if (c == '\r') {
 
         if (t->c_term.c_iflag & IGNCR)
@@ -600,7 +569,21 @@ void tty_send_keyevent(struct tty *t, struct key_event ke)
     if (tty_handle_special_controls(t, c))
         return;
 
-    tty_inbuf_write_elem(t, c);
+    tty_type(t, c);
+}
+
+/*
+ * A key is one step, for any driver: from here to the end, no other task
+ * changes the termios, takes the input or writes on the terminal. Only the
+ * erase of a long line takes more than one: see tty_take_back_all().
+ */
+void tty_send_keyevent(struct tty *t, struct key_event ke)
+{
+    disable_preemption();
+    {
+        tty_handle_typed_byte(t, (u8)ke.print_char);
+    }
+    enable_preemption();
 }
 
 static int
@@ -615,7 +598,7 @@ tty_keypress_handler_int(struct tty *t,
         return tty_handle_non_printable_key(kb, t, ke.key);
 
     if (kb_is_alt_pressed(kb))
-        tty_inbuf_write_elem(t, '\e');
+        tty_type(t, '\e');
 
     if (kb_is_ctrl_pressed(kb)) {
         if (isalpha(c) || c == '\\' || c == '[') {
@@ -654,6 +637,8 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
     struct tty *const t = get_curr_tty();
     const u32 key = ke.key;
 
+    ASSERT(!is_preemption_enabled()); /* a key is one step */
+
     if (t->mediumraw_mode) {
 
         const u8 mr = kb->translate_to_mediumraw(ke);
@@ -667,7 +652,7 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
             return kb_handler_ok_and_stop;
         }
 
-        tty_inbuf_write_elem(t, mr);
+        tty_type(t, mr);
         return kb_handler_ok_and_stop;
     }
 
@@ -917,5 +902,4 @@ void tty_input_init(struct tty *t)
 {
     kcond_init(&t->input_cond);
     ringbuf_init(&t->input_ringbuf, TTY_INPUT_BS, 1, t->input_buf);
-    t->echo_slot = TTY_NO_SLOT;
 }

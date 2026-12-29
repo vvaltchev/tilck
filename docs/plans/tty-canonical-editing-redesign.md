@@ -15,18 +15,20 @@ what went wrong before that. Two parts of it are not true anymore:
 
 **The line discipline owns the line** (`kernel/tty/tty_input.c`).
 
-- The line that is being typed is what comes after the last end of a line in the
-  input ring. Nothing before that can be edited.
+- The line that is being typed is the last bytes of the input ring: `line_len`
+  is how many they are. No reader takes them. When its end is typed, the line is
+  for the readers, and the next one is empty. Nothing before it can be edited:
+  not the lines that have an end, and not what was typed before ICANON came on.
 - ERASE takes its last character back. WERASE takes back the last word: the
   blanks at the end, spaces and tabs, and then what is there up to the previous
   blank. KILL takes back the whole line. They are editing commands, handled
   with the other special characters: they never go in the ring, so no program
   reads them.
-- Beside each byte of the ring there is what it takes to undo its echo: 16 bits,
-  that come from the terminal, and that only the terminal understands. It's 0
-  for what was never echoed: the reply to a query, or what was typed with ECHO
-  off. The flags of the termios can change in the middle of a line: that does
-  not matter.
+- For each byte of the line, `line_undo` has what it takes to undo its echo: 16
+  bits, that come from the terminal, and that only the terminal understands.
+  It's 0 for what was never echoed: the reply to a query, or what was typed with
+  ECHO off. The flags of the termios can change in the middle of a line: that
+  does not matter.
 - What a program writes changes nothing of all this. ESC c resets the terminal:
   the screen, the cursor, the colors, the character sets, the tab stops, the
   scroll region and the modes. The termios, the input and the mode of the
@@ -69,12 +71,18 @@ dropped, while the end of the line, an erase and a signal go through. The
 keyboard does not ask, and neither do the replies of the terminal: they cannot
 wait.
 
-**The value comes later than the byte.** The byte goes in the ring first, and
-then its echo is drawn. In between, others can take the byte, empty the ring,
-and put something else in the same slot, as the reply to a query. It's right in
-any case: a push sets the value of its slot to 0, and from then on nobody waits
-for the value of that slot. That holds with one source of typed bytes for each
-tty, as today. See the comment of `tty_inbuf_push()`.
+**A key is one step**, for any driver: a section with the preemption disabled,
+from the look at the termios on. The echo is drawn first, and then the byte goes
+in the ring together with what undoes that. So nobody ever sees one of them
+without the other, and the termios don't change in the middle of a key. Only the
+erase of a long line takes more than one section. That's because of its drawing:
+on a real serial line, up to a quarter of a second. Between two of them, a
+serial tty gives way to a thread with a higher priority.
+
+One thing can happen inside the echo. With ECHOCTL off, a typed byte can be the
+last one of a query for the terminal, and then the reply comes from there: it's
+in the input before that byte. If it takes the last free place, the byte is
+dropped. See `tty_type()`.
 
 **No echo waits for a program's write**, and no erase of it. Each is a draw unit
 that takes no lock, on both terminals. During a write, it's drawn between two

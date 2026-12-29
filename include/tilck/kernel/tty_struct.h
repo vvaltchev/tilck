@@ -30,8 +30,12 @@ struct tty {
     int fg_pgid;
 
     struct ringbuf input_ringbuf;
+    char *input_buf;             /* the buffer of input_ringbuf */
     struct kcond input_cond;     /* signal when we can read from input_rb */
     int end_line_delim_count;
+    u32 line_len;                /* the last bytes there are the line that is
+                                    being typed: how many they are */
+    u16 *line_undo;              /* for each of them, what undoes its echo */
 
     /* The driver that can hold its bytes back, if any: see tty_wants_input() */
     void (*resume_source)(void *ctx);
@@ -41,10 +45,6 @@ struct tty {
     bool mediumraw_mode;
     u8 curr_color;
     u16 serial_port_fwd;
-
-    char *input_buf;             /* the buffer of input_ringbuf */
-    u16 *input_echo;             /* for each byte there, what undoes its echo */
-    u32 echo_slot;               /* the one that is being echoed, if any */
     u32 kd_gfx_mode;
     struct termios c_term;
 };

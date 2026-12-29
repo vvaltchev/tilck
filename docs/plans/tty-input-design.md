@@ -741,3 +741,15 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   never fails for a signal. In `write_keys`, on both architectures, no byte of
   the text comes after the echo of Ctrl+C or of Ctrl+Z, and `fg` writes the
   rest.
+- 2026-12-28, step 5. The line is the last `line_len` bytes of the ring, with
+  `line_undo[]` for them only; the echo is drawn first, and a key is one section
+  for any driver. Problems 1 and 3. The random test against the model passes
+  as it was. A hole in the order of the steps: the values are only for the
+  line, so an erase cannot reach what was typed before ICANON came on already
+  from here on. That's one half of problem 6; the other half, reading it at
+  once, is still for step 6. Until step 6 there are also the count of the line
+  ends and its recount. When a new line end is in the middle of the line, the
+  recount makes the line shorter, and moves its values: that goes away with it.
+  The erase of a long line ends the section of the key after each draw unit, on
+  a serial tty: a KILL of 1023 characters on a real line would be a quarter of a
+  second with the preemption disabled.

@@ -218,7 +218,7 @@ tty_full_destroy(struct tty *t)
         free_console_data(t->console_data);
     }
 
-    kfree_array_obj(t->input_echo, u16, TTY_INPUT_BS);
+    kfree_array_obj(t->line_undo, u16, TTY_INPUT_BS);
     kfree2(t->input_buf, TTY_INPUT_BS);
     kfree_obj(t, struct tty);
 }
@@ -234,11 +234,11 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf)
     if (!(t = kzalloc_obj(struct tty)))
         return NULL;
 
-    /* For each typed byte: the byte itself, and what undoes its echo */
+    /* A line can be as long as the whole buffer: see tty_input.c */
     t->input_buf = kzmalloc(TTY_INPUT_BS);
-    t->input_echo = kzalloc_array_obj(u16, TTY_INPUT_BS);
+    t->line_undo = kzalloc_array_obj(u16, TTY_INPUT_BS);
 
-    if (!t->input_buf || !t->input_echo) {
+    if (!t->input_buf || !t->line_undo) {
         tty_full_destroy(t);
         return NULL;
     }
