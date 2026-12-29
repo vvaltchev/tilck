@@ -1,7 +1,7 @@
 # The input side of the tty: the redesign
 
 Status on 2026-12-28: the design is decided by the owner, in seven points.
-Steps 0 to 4 of eight are implemented and on `exp-work`, with ESC c; the
+Steps 0 to 5 of eight are implemented and on `exp-work`, with ESC c; the
 Log at the end has each one. This file is the working plan and the log of
 the work. The same content, written to be read, with diagrams and with today's
 code next to the new one: `tty-input-redesign.html`.
@@ -537,8 +537,8 @@ time. So each property is tested where it is real.
 Each step builds, passes the tests and the style check, and comes with its
 part of `tty-canonical-editing-redesign.md`.
 
-Done on 2026-12-28: steps 0, 1, 2, 3 and 4, and ESC c (decision 6), which
-is not one of the steps. Next: step 5. The Log has what each one found.
+Done on 2026-12-28: steps 0 to 5, ESC c (decision 6) and the write that a
+signal ends, which are not among the steps. Next: steps 6 and 7. The Log has what each one found.
 
 0. **The tests that judge the rewrite**: the serial runner with the scenarios
    that pass today, the system test of the blocked reader with a bound that
@@ -753,3 +753,8 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   The erase of a long line ends the section of the key after each draw unit, on
   a serial tty: a KILL of 1023 characters on a real line would be a quarter of a
   second with the preemption disabled.
+- 2026-12-28, the review of step 5, by the architect: accepted, one commit.
+  CI was green before it on both branches: all eleven workflows on master at
+  `a356ea707` (the kernel ones a second time on the images that Actions
+  rebuilt), and the three kernel ones on exp-work at `75dd27dea`, with step 4
+  and the write that a signal ends.

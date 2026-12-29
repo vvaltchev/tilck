@@ -253,8 +253,8 @@ What the code that takes typed bytes does today, the problems that come from
 it, and one design that removes them together.
 </p>
 <p class="meta">
-Draft 7 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
-(<a href="#decisions">chapter 13</a>); the first four commits and ESC&nbsp;c
+Draft 8 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
+(<a href="#decisions">chapter 13</a>); the first five commits and ESC&nbsp;c
 are on <code>exp-work</code> (<a href="#way">chapter 12</a>)
 &middot; &ldquo;today&rdquo; is <code>exp-work</code> as pushed
 (<code>6f7e1317d</code>) &middot; the prototype is on the local branch
@@ -1413,8 +1413,10 @@ time. So each property is tested where it is real.</p>
     <td>2</td>
     <td>the write lock and the &ldquo;can the caller sleep&rdquo; branches of
         the echo</td></tr>
-<tr><td>5</td><td><b>The line is the end of the ring, and each byte comes with
-    what undoes its echo.</b></td>
+<tr><td>5 <span class="pill ok">done</span></td><td><b>The line is the end of
+    the ring, and each byte comes with what undoes its echo.</b> One thing
+    came with it a commit early: an erase no longer reaches what was typed
+    before ICANON came on.</td>
     <td>1, 3</td>
     <td>the late store and its slot, <code>input_echo[]</code> by slot, six
         functions, the unit test of the late store</td></tr>
