@@ -26,7 +26,7 @@ static int ok_modes_cnt;
 static void
 append_ok_mode(video_mode_t mode, struct generic_video_mode_info *gi)
 {
-    if (ok_modes_cnt == ok_modes_cnt - 1)
+    if (ok_modes_cnt == ARRAY_SIZE(ok_modes))
         return;
 
     ok_modes[ok_modes_cnt].mode = mode;
