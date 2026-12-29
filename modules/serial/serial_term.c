@@ -299,9 +299,8 @@ sterm_get_echo_move(struct sterm *t, u8 c, u16 old_col)
 }
 
 static u16
-sterm_draw_echo(term *_t, const char *buf, size_t len, u8 *color)
+sterm_draw_echo(struct sterm *t, const char *buf, size_t len)
 {
-    struct sterm *const t = _t;
     const u16 old_col = t->col;
     union sterm_echo e = { .val = 0 };
 
@@ -320,13 +319,14 @@ static u16
 sterm_echo(term *_t, const char *buf, size_t len, const u8 *color)
 {
     struct sterm *const t = _t;
+    u16 res;
 
-    return term_echo_in_unit(t,
-                             &t->write_lock,
-                             &sterm_draw_echo,
-                             buf,
-                             len,
-                             color);
+    term_unit_begin();
+    {
+        res = sterm_draw_echo(t, buf, len);
+    }
+    term_unit_end();
+    return res;
 }
 
 /* Moves to the left, over cells that are blank: what a tab has moved */

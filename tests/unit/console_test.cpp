@@ -6103,21 +6103,26 @@ TEST_F(console_test_units, the_color_is_read_when_the_write_begins_to_draw)
 
     ASSERT_EQ(test_video_framebuffer[0][0], make_vgaentry('A', red));
     ASSERT_EQ(test_video_framebuffer[0][1], make_vgaentry('b', red));
+}
 
-    /*
-     * The echo of a character, from a caller that can sleep. In the kernel,
-     * that's the bottom half of a serial port, whose terminal has no colors.
-     * The keyboard's one cannot sleep: on a video tty, the echo never waits
-     * for the end of a write. See term_echo_in_unit().
-     */
-    console_write("\033c");
-    mutex.first = write_A_in_red;
+/*
+ * Who types does not wait for a program: the echo does not even look at the
+ * mutex, also when the caller could sleep. On a serial tty it's the same: see
+ * serial_tty_test.cpp.
+ */
+TEST_F(console_test_units, an_echo_does_not_wait_for_a_write)
+{
+    write_mutex_taken mutex;
+
+    mutex.first = []() { ADD_FAILURE() << "the echo waits"; };
     force_enable_preemption();
-    feed_key('b');
+    feed_key('a');
     disable_preemption();
+    feed_key('b');
+    mutex.first = nullptr;
 
-    ASSERT_EQ(test_video_framebuffer[0][0], make_vgaentry('A', red));
-    ASSERT_EQ(test_video_framebuffer[0][1], make_vgaentry('b', red));
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'a');
+    ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][1]), 'b');
 }
 
 /* =============================================================== */
@@ -7042,48 +7047,66 @@ TEST_F(console_test_editing, erase_of_a_backspace)
     }
 }
 
+/* What others do right after a draw unit, before who has drawn it goes on */
+class after_the_next_unit : public KernelSingleton {
+public:
+
+    function<void()> func;
+
+    void printk_end_drawing() override {
+
+        KernelSingleton::printk_end_drawing();
+
+        if (func)
+            exchange(func, nullptr)();
+    }
+};
+
 /*
- * When the echo of a typed byte waits for its turn to draw, the byte is in the
- * ring already. In the meantime, others can take it from there, and can put
- * something else in its place. What undoes the echo is for that byte only.
- *
- * In the kernel, that happens only on a serial tty: here, on a video tty, the
- * echo of the keyboard never waits, as it's drawn with the preemption disabled
- * (see term_echo_in_unit()). The test enables it, to have the same wait here:
- * it's the same code for both, and only a video terminal sends the replies.
+ * When the echo of a typed byte has just been drawn, the byte is in the ring
+ * already, and what undoes the echo is not there yet. In between, others can
+ * take the byte, and can put something else in its place. What undoes the echo
+ * is for that byte only.
  */
 TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
 {
     const u32 slots = TTY_INPUT_BS;
     const string reply = "\033[1;1R";
-    write_mutex_taken mutex;
+    const char *const query = "\033[H\033[6n";
+    after_the_next_unit echo;
 
     const auto read_all = [&]() {
 
+        const int saved_count = get_preempt_disable_count();
         char buf[64];
         struct io_cursor c;
+
+        force_enable_preemption();         /* a task's context */
 
         while (t->input_ringbuf.elems > 0) {
             io_cursor_kernel(&c, buf, sizeof(buf));
             ASSERT_GT(tty_read_int(t, nullptr, &c), 0);
         }
+
+        while (get_preempt_disable_count() < saved_count)
+            disable_preemption();
     };
 
     const struct {
         const char *what;
-        function<void()> others;    /* what happens during the echo of 'b' */
+        function<void()> others;    /* what happens after the echo of 'b' */
         string input;               /* what there is in the ring after it */
     } cases[] = {
 
         { "nothing", [] { }, "b" },
 
-        { "a reply after it", [&] { console_write("\033[6n"); }, "b" + reply },
+        { "a reply after it", [&] { console_write(query); }, "b" + reply },
 
         { "a flush", [&] { tty_inbuf_reset(t); }, "" },
 
         { "a flush, and a reply in the same slot", [&] {
             tty_inbuf_reset(t);
-            console_write("\033[6n");
+            console_write(query);
         }, reply },
 
         { "a reset of the terminal, and a reply after it", [&] {
@@ -7100,7 +7123,7 @@ TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
 
         { "a reader, and a reply in the next slot", [&] {
             read_all();
-            console_write("\033[6n");
+            console_write(query);
         }, reply },
 
         { "a reader, and so many replies that one is in the same slot", [&] {
@@ -7109,7 +7132,7 @@ TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
 
             do {
                 read_all();
-                console_write("\033[1;1H\033[6n");
+                console_write(query);
             } while ((slot + slots - t->input_ringbuf.read_pos) % slots >=
                      reply.size());
 
@@ -7122,12 +7145,10 @@ TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
 
         reset_tty();
         set_lflags(ICANON, false);          /* a reader gets any byte */
-        mutex.first = c.others;
-        force_enable_preemption();
+        echo.func = c.others;
         feed_key('b');
-        disable_preemption();
 
-        ASSERT_FALSE(mutex.first) << c.what;
+        ASSERT_FALSE(echo.func) << c.what;
         ASSERT_EQ(input(), c.input) << c.what;
 
         for (u32 i = 0; i < rb->elems; i++) {

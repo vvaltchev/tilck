@@ -682,3 +682,11 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   serial tty waited for the end of a write, and only printk() could be in the
   middle of a character. From step 4 on, each key typed during a write could
   break one on the terminal of the other side.
+- 2026-12-28, step 4, the echo. It takes no lock on a serial tty either, and
+  `term_echo_in_unit()` is gone. Problem 2. The serial test `write_keys` types
+  during writes of 52 KB. At most, an echo comes 160 bytes after its key on
+  i386, 220 on riscv64, and 1300 on i386 without KVM. Before, each of them came
+  between two writes. Not changed, and not in the design: a signal does not end
+  a write that is in progress. Ctrl+C is handled at once, but a program that
+  writes 64 KB in one go on a real serial line still ends when the write does,
+  up to 5.7 seconds later.

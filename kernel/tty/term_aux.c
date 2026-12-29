@@ -102,7 +102,7 @@ static ALWAYS_INLINE size_t term_char_len(const char *buf, size_t len)
 }
 
 /*
- * Who draws between two units of a write, as the echo of the keyboard and
+ * Who draws between two units of a write, as the echo of what is typed and
  * printk() do, must not land inside an escape sequence, nor inside a character:
  * it would break it. So, when the unit would end there, it ends before that,
  * which begins the next unit. No state is needed: this is one pass over the
@@ -139,9 +139,9 @@ size_t term_unit_len(const char *buf, size_t len, size_t unit_max)
 /*
  * A write on a terminal. A caller that can sleep holds the terminal's write
  * mutex for the whole write, and draws it unit by unit: two such writes never
- * interleave, while printk(), the scrolling and the echo of the keyboard, which
- * do not take the mutex, land between two units. A caller that cannot sleep
- * draws its write as one unit.
+ * interleave, while printk(), the scrolling and the echo of what is typed,
+ * which do not take the mutex, land between two units. So, who types never
+ * waits for a program. A caller that cannot sleep draws its write as one unit.
  *
  * The color is read when the write has got its turn: the one before it can have
  * left another color on the terminal.
@@ -226,52 +226,9 @@ term_write_in_units(term *t,
 }
 
 /*
- * The echo of a typed byte: it's so short that it's always one unit, and its
- * text is in the kernel's memory. When it's drawn depends on who types:
- *
- *    - The bottom half of a serial port can sleep. So, the echo of a serial tty
- *      waits for the write mutex, and it's never inside a program's write.
- *
- *    - The one of the keyboard, kb_irq_bottom_half(), calls the handlers of the
- *      keys with the preemption disabled. So, on a video tty, the echo takes no
- *      mutex and never waits: during a program's write, it's drawn between two
- *      of its units. When the first of them has ended with no newline, the
- *      echo goes in the middle of a line, but not inside an escape sequence:
- *      see term_unit_len().
- */
-u16
-term_echo_in_unit(term *t,
-                  struct kmutex *write_lock,
-                  term_echo_func echo,
-                  const char *buf,
-                  size_t len,
-                  const u8 *color_ref)
-{
-    const bool can_sleep = !in_panic() && is_preemption_enabled();
-    u16 res;
-    u8 color;
-
-    if (can_sleep)
-        kmutex_lock(write_lock);
-
-    color = *color_ref;
-
-    term_unit_begin();
-    {
-        res = echo(t, buf, len, &color);
-    }
-    term_unit_end();
-
-    if (can_sleep)
-        kmutex_unlock(write_lock);
-
-    return res;
-}
-
-/*
- * The opposite, for `count` typed bytes, with the same rules. A caller that can
- * sleep draws it in units of `unit_max` of them at most, and the keyboard, that
- * cannot, as one unit.
+ * Undoes the echo of `count` typed bytes. A caller that can sleep waits for the
+ * end of a program's write, and draws in units of `unit_max` of them at most.
+ * The keyboard cannot sleep, and draws at once, in one unit.
  */
 void
 term_undo_echo_in_units(term *t,

@@ -107,22 +107,18 @@ vterm_write(term *_t, struct io_cursor *c, const u8 *color)
 }
 
 static u16
-vterm_draw_echo(term *t, const char *buf, size_t len, u8 *color)
+vterm_echo(term *t, const char *buf, size_t len, const u8 *color_ref)
 {
-    return term_draw_echo(t, buf, (u32)len, color);
-}
+    u16 res;
+    u8 color;
 
-static u16
-vterm_echo(term *_t, const char *buf, size_t len, const u8 *color)
-{
-    struct vterm *const t = _t;
-
-    return term_echo_in_unit(t,
-                             &t->write_lock,
-                             &vterm_draw_echo,
-                             buf,
-                             len,
-                             color);
+    term_unit_begin();
+    {
+        color = *color_ref;
+        res = term_draw_echo(t, buf, (u32)len, &color);
+    }
+    term_unit_end();
+    return res;
 }
 
 static void

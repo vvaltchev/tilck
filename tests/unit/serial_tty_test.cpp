@@ -15,6 +15,7 @@
 
 #include "fake_funcs_utils.h"
 #include "kernel_init_funcs.h"
+#include "mocking.h"
 
 extern "C" {
     #include <tilck/kernel/term.h>
@@ -154,6 +155,28 @@ TEST_F(serial_tty_test, echo_of_typed_text)
 
     t->c_term.c_lflag &= ~(tcflag_t)ECHO;
     EXPECT_EQ(echo_of("ab c\r"), "");
+}
+
+/* A program that writes has the terminal's write mutex until it has done */
+class write_in_progress : public KernelSingleton {
+public:
+
+    void kmutex_lock(struct kmutex *m) override {
+        ADD_FAILURE() << "it waits for the write";
+    }
+};
+
+/*
+ * Who types does not wait for a program. The bottom half of the serial ports
+ * runs with the preemption enabled: it could wait, and all the ports with it.
+ */
+TEST_F(serial_tty_test, an_echo_does_not_wait_for_a_write)
+{
+    write_in_progress write;
+
+    force_enable_preemption();
+    EXPECT_EQ(echo_of("ab\x01"), "ab^A");
+    disable_preemption();
 }
 
 /* termios(3), ECHOCTL: "^X", but for TAB and NL. DEL is "^?" everywhere */

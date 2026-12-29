@@ -73,17 +73,12 @@ any case: a push sets the value of its slot to 0, and from then on nobody waits
 for the value of that slot. That holds with one source of typed bytes for each
 tty, as today. See the comment of `tty_inbuf_push()`.
 
-**When the echo is drawn** depends on who types (`term_echo_in_unit()`):
-
-- On a serial tty, the bottom half of the port runs with the preemption enabled.
-  The echo waits for the terminal's write lock, that is for the end of a
-  program's write. This is the only place where something can happen between the
-  byte and its value.
-- On a video tty, the bottom half of the keyboard calls the handlers of the keys
-  with the preemption disabled (`modules/kb8042/generic_x86/kb.c`). The echo
-  takes no lock and is drawn at once, between two units of a program's write, as
-  it was before this design. So, during a write of more than one unit (80 bytes)
-  with no newline, a typed key can be echoed in the middle of that text.
+**No echo waits for a program's write.** It's one draw unit, that takes no lock,
+on both terminals. During a write, it's drawn between two units of it: they have
+80 bytes at most on the screen, and 64 on a serial line. So a key is handled
+when it comes, Ctrl+C too, and one thread is enough for the four serial ports.
+On the other hand, during a write of more than one unit with no newline, a typed
+key can be echoed in the middle of that text, on both.
 
 **A unit never ends inside an escape sequence**, so an echo does not break one.
 Neither does what printk() writes, on a serial line. When a unit would end

@@ -261,10 +261,9 @@ void tty_inbuf_on_termios_change(struct tty *t)
  *
  * The value of a typed byte comes later than the byte, when its echo has been
  * drawn. Until then, the byte has 0, and `echo_slot` is the slot that waits for
- * the value. On a serial tty, others can run in the meantime, as the echo waits
- * for the end of a program's write. On a video tty they can't, as the keyboard
- * types with the preemption disabled: see term_echo_in_unit(). The rule is the
- * same for both.
+ * the value. The echo is drawn at once, but something can still happen in the
+ * meantime. With ECHOCTL off, it can be the end of a query for the terminal,
+ * which replies. And who types on a serial tty has the preemption enabled.
  *
  * Before the value comes, a reader can take the byte, and a flush can empty the
  * ring: that's fine, as nobody looks at the value of a free slot. Then, another

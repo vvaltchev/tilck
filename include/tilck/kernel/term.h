@@ -94,7 +94,8 @@ struct term_interface {
     /*
      * Draws the echo of a typed byte, as write() does with a program's text,
      * and returns what it takes to undo it. `buf` has one or two bytes, as a
-     * control character can be echoed as ^X.
+     * control character can be echoed as ^X. It's one draw unit, and it never
+     * waits: during a program's write, it's between two units of that.
      *
      * The value is just for this terminal, and nobody else can look into it.
      * How many cells a tab takes, if a character went on the next row, where a
@@ -113,8 +114,8 @@ struct term_interface {
      * The cells don't get back a text that was under the echo. A value that
      * does not fit with where the cursor is now does nothing.
      *
-     * As echo(), it waits for the end of a program's write only when the caller
-     * can sleep, and the keyboard cannot: see term_echo_in_unit().
+     * It waits for the end of a program's write when the caller can sleep, and
+     * the keyboard cannot: see term_undo_echo_in_units().
      */
     void (*undo_echo)(term *t, const u16 *echoes, size_t count);
 
