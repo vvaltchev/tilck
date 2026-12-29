@@ -5,6 +5,7 @@
 #include <tilck/common/string_util.h>
 
 #include <tilck/kernel/process.h>
+#include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/user.h>
@@ -358,6 +359,10 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
      * of a close-on-exec pipe, to know that execve() is done, has to find it.
      */
     ti->pi->did_call_execve = true;
+
+    if (pinfo.mi)
+        free_mappings_info(pinfo.mi);   /* the ones of the old program */
+
     close_cloexec_handles(ti->pi);
 
     disable_preemption();

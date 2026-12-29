@@ -248,11 +248,16 @@ void terminate_process(int exit_code, int term_sig)
     ti->dying = true;
 
     /*
-     * Close all the handles, keeping the preemption enabled while doing so.
+     * Close all the handles and remove the mappings of files, keeping the
+     * preemption enabled while doing so. The mappings that a vforked process
+     * has are its parent's.
      */
     enable_preemption();
     {
         close_all_handles(pi);
+
+        if (!vforked)
+            remove_all_file_mappings(pi);
     }
     disable_preemption();
 

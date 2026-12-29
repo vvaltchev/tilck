@@ -312,9 +312,9 @@ do_mmap(struct fs_handle_base *handle, size_t len, int prot, size_t pgoffset)
                 process_remove_user_mapping(um);
             }
             enable_preemption();
+            free_user_mapping(um);
             return rc;
         }
-
 
     } else {
 
@@ -396,13 +396,15 @@ long sys_mmap(void *addr, size_t len, int prot,
 /*
  * Un-maps [vaddr, vaddr + len), which must be inside the mapping `um`. It can
  * fail (-ENOMEM) only when the range is strictly inside `um`, as `um` has to
- * be split in two; in that case, nothing has changed.
+ * be split in two; in that case, nothing has changed. If the range is all of
+ * `um`, that is moved to the list `removed`: see munmap_int().
  */
 static int
 munmap_mapping_part(struct process *pi,
                     struct user_mapping *um,
                     ulong vaddr,
-                    size_t len)
+                    size_t len,
+                    struct list *removed)
 {
     size_t actual_len = len;
     int rc;
@@ -481,9 +483,10 @@ munmap_mapping_part(struct process *pi,
         }
     }
 
-    /* Remove the whole chunk only now: `um` must not be used afterwards */
-    if (whole_chunk)
+    if (whole_chunk) {
         process_remove_user_mapping(um);
+        list_add_tail(removed, &um->pi_node);
+    }
 
     per_heap_kfree(pi->mi->mmap_heap,
                    vaddrp,
@@ -494,7 +497,13 @@ munmap_mapping_part(struct process *pi,
     return 0;
 }
 
-static int munmap_int(struct process *pi, void *vaddrp, size_t len)
+/*
+ * The mappings that go away are moved to the list `removed`. The caller has to
+ * free them after it has enabled the preemption, no matter what this returns:
+ * each one might have the last reference to its file.
+ */
+static int
+munmap_int(struct process *pi, void *vaddrp, size_t len, struct list *removed)
 {
     struct user_mapping *um, *temp;
     bool found = false;
@@ -521,7 +530,7 @@ static int munmap_int(struct process *pi, void *vaddrp, size_t len)
         if (start >= end)
             continue;
 
-        if ((rc = munmap_mapping_part(pi, um, start, end - start)))
+        if ((rc = munmap_mapping_part(pi, um, start, end - start, removed)))
             return rc;
 
         found = true;
@@ -547,6 +556,7 @@ int sys_munmap(void *vaddrp, size_t len)
     ulong vaddr = (ulong) vaddrp;
     struct task *curr = get_curr_task();
     struct process *pi = curr->pi;
+    struct list removed;
 
     if (!len || !pi->mi->mmap_heap)
         return -EINVAL;
@@ -565,11 +575,13 @@ int sys_munmap(void *vaddrp, size_t len)
     if (len > USER_MMAP_BEGIN + pi->mi->mmap_heap_size - vaddr)
         return -EINVAL;
 
+    list_init(&removed);
     disable_preemption();
     {
-        rc = munmap_int(pi, vaddrp, len);
+        rc = munmap_int(pi, vaddrp, len, &removed);
     }
     enable_preemption();
+    free_user_mappings(&removed);
     return rc;
 }
 

@@ -632,8 +632,8 @@ vforked_child_transfer_dispose_mi(struct process *pi)
      * the parent. This makes process_free_mappings_info() a no-op for us.
      *
      * The mappings that we created stay in that address space, so from now on
-     * they are of our parent. None of them uses a handle of ours, as those end
-     * with the handle: see vfs_close().
+     * they are of our parent. The ones of files have their own reference to the
+     * open file, so they don't need our descriptors.
      */
 
     list_for_each_ro(um, &pi->mi->mappings, pi_node) {
@@ -965,6 +965,7 @@ int setup_process(struct elf_program_info *pinfo,
     u32 argv_elems = 0;
     u32 env_elems = 0;
     struct process *pi = NULL;
+    struct mappings_info *old_mi = NULL;
 
     ASSERT(!is_preemption_enabled());
 
@@ -1004,18 +1005,17 @@ int setup_process(struct elf_program_info *pinfo,
         if (pi->vforked) {
 
             /*
-             * In case of vforked processes, we cannot remove any mappings but
-             * the ones that use a handle of ours, and we need some special
-             * management for the mappings info object (pi->mi).
+             * In case of vforked processes, we cannot remove any mappings and
+             * we need some special management for the mappings info object
+             * (pi->mi).
              */
-            remove_all_file_mappings(pi);
             vforked_child_transfer_dispose_mi(pi);
 
         } else {
 
-            remove_all_file_mappings(pi);
-            remove_all_user_mappings(pi);
-            process_free_mappings_info(pi);
+            /* The files must not reach this address space anymore */
+            unmap_all_file_mappings(pi);
+            old_mi = pi->mi;
 
             ASSERT(old_pdir == pi->pdir);
             pdir_destroy(pi->pdir);
@@ -1034,8 +1034,13 @@ int setup_process(struct elf_program_info *pinfo,
         arch_specific_new_proc_setup(pi, NULL);
     }
 
-    /* Commit the base mappings built during the ELF load to the process */
+    /*
+     * Commit the base mappings built during the ELF load to the process. The
+     * ones of the old program, if they were its own, are for the caller to free
+     * with the preemption enabled: that might close some files.
+     */
     pi->mi = pinfo->mi;
+    pinfo->mi = old_mi;
 
     /* Now that pi is known, point the base mappings back at it */
     {

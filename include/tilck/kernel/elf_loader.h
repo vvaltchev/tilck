@@ -22,7 +22,8 @@ struct elf_program_info {
 
     /* The program's base-region mappings (PT_LOAD segments, stack, heap),
      * built on the heap during the load and committed to pi->mi by
-     * setup_process(). */
+     * setup_process(). That leaves here the ones of the old program, which the
+     * caller has to free, or NULL. */
     struct mappings_info *mi;
 };
 

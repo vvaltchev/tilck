@@ -8,7 +8,6 @@
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
-#include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/fs/flock.h>
 #include <tilck/kernel/test/fork.h>
 
@@ -21,7 +20,6 @@ STATIC int fork_dup_all_handles(struct process *pi)
         int rc;
         fs_handle dup_h = NULL;
         fs_handle h = pi->handles[i];
-        struct user_mapping *um;
 
         if (!h)
             continue;
@@ -48,19 +46,6 @@ STATIC int fork_dup_all_handles(struct process *pi)
          * them. There is no `fslock` to hold, as nobody else knows of it yet.
          */
         pi->handles[i] = dup_h;
-
-        /*
-         * The mappings of a file use a handle of their own process. The ones
-         * that a vforked process has are its parent's: they stay with the
-         * parent's handles, as they outlive the ones created here.
-         */
-        if (pi->vforked || !pi->mi)
-            continue;
-
-        list_for_each_ro(um, &pi->mi->mappings, pi_node) {
-            if (um->h == h)
-                um->h = dup_h;
-        }
     }
 
     return 0;

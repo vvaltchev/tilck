@@ -22,7 +22,7 @@ struct user_mapping {
     struct list_node inode_node;
     struct process *pi;
 
-    fs_handle h;
+    fs_handle h;            /* with a reference to it. NULL if it has no file */
     size_t len;
     size_t off;
 
@@ -56,12 +56,13 @@ new_user_mapping(struct list *mappings,
 struct user_mapping *
 process_add_user_mapping(fs_handle h, void *v, size_t ln, size_t off, int prot);
 void process_remove_user_mapping(struct user_mapping *um);
-void full_remove_user_mapping(struct process *pi, struct user_mapping *um);
-void remove_all_mappings_of_handle(struct process *pi, fs_handle h);
+void free_user_mapping(struct user_mapping *um);
+void free_user_mappings(struct list *mappings);
 void remove_all_user_mappings(struct process *pi);
 struct user_mapping *process_get_user_mapping(void *vaddr);
 int user_prepare_range(void *vaddr, size_t len, bool write);
 void remove_all_file_mappings(struct process *pi);
+void unmap_all_file_mappings(struct process *pi);
 struct mappings_info *
 duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi);
 struct mappings_info *alloc_mappings_info(void);

@@ -11,6 +11,7 @@
 #include <link.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -468,6 +469,210 @@ int cmd_execve4(int argc, char **argv)
     unlink(EX4_NOT_A_PROG);
     unlink(EX4_SCRIPT1);
     unlink(EX4_SCRIPT2);
+    return 0;
+}
+
+static const char ex5_path[] = EX_DIR "/elf";
+
+/* Runs the program of the test, which has to be busy or not */
+static void
+execve5_check(const char *when, bool exp_busy)
+{
+    char *argv[] = { "devshell", "-c", "execve2", "run", NULL };
+    const int exp_res = exp_busy ? -ETXTBSY : 0;
+    const int pid = execve1_run(ex5_path, argv, 0);
+    const int res = pid < 0 ? pid : 0;
+
+    printf("    %-44s: %d, expected: %d\n", when, res, exp_res);
+
+    if (pid > 0)
+        execve1_wait(pid, 0);
+
+    DEVSHELL_CMD_ASSERT(res == exp_res);
+}
+
+/* Three pages of the program of the test, with no descriptor */
+static char *
+execve5_map(int open_flags, int prot)
+{
+    char *map;
+    int fd;
+
+    fd = open(ex5_path, open_flags);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    map = mmap(NULL, 3 * getpagesize(), prot, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    close(fd);
+    return map;
+}
+
+/* Un-maps some of the pages of execve5_map() */
+static void
+execve5_unmap(char *map, int first, int count)
+{
+    const size_t pg = getpagesize();
+    int rc;
+
+    rc = munmap(map + first * pg, count * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+static void
+execve5_munmap(void)
+{
+    char *map;
+
+    printf("munmap()\n");
+    map = execve5_map(O_RDONLY, PROT_READ);
+    execve5_check("a mapping made to read", false);
+    execve5_unmap(map, 0, 3);
+
+    map = execve5_map(O_RDWR, PROT_READ);
+    execve5_check("a read-only one, of a file open to write", true);
+    execve5_unmap(map, 0, 3);
+    execve5_check("no mapping", false);
+
+    map = execve5_map(O_RDWR, PROT_READ | PROT_WRITE);
+    execve5_check("a mapping made to write", true);
+    execve5_unmap(map, 1, 1);
+    execve5_check("the first and the last page of it", true);
+    execve5_unmap(map, 0, 1);
+    execve5_check("the last page of it", true);
+    execve5_unmap(map, 2, 1);
+    execve5_check("no mapping", false);
+}
+
+/*
+ * A child that has the mapping, its own or the one of its parent, until its end
+ * or until it runs another program.
+ */
+static void
+execve5_child(bool inherited, bool exec)
+{
+    char *argv[] = { "devshell", "-c", "execve1", "wait_byte", NULL };
+    int ready[2], go[2];
+    char *map = NULL;
+    int pid, rc;
+    char c;
+
+    printf("A child with %s mapping, then %s\n",
+           inherited ? "its parent's" : "its own",
+           exec ? "execve()" : "_exit()");
+
+    rc = pipe(ready);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = pipe(go);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (inherited)
+        map = execve5_map(O_RDWR, PROT_READ | PROT_WRITE);
+
+    fflush(stdout);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        close(ready[0]);
+        close(go[1]);
+        fcntl(ready[1], F_SETFD, FD_CLOEXEC);
+
+        if (!inherited)
+            execve5_map(O_RDWR, PROT_READ | PROT_WRITE);
+
+        rc = write(ready[1], "r", 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+        rc = read(go[0], &c, 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+
+        if (exec) {
+            dup2(go[0], 0);
+            execve(get_devshell_path(), argv, shell_env);
+        }
+
+        _exit(exec);
+    }
+
+    close(ready[1]);
+    close(go[0]);
+    rc = read(ready[0], &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    if (inherited)
+        execve5_unmap(map, 0, 3);
+
+    execve5_check("only the child has the mapping", true);
+
+    /* Wait for the end of the child, or of its execve() */
+    rc = write(go[1], "g", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    rc = read(ready[0], &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (exec) {
+        execve5_check("the child runs another program", false);
+        rc = write(go[1], "x", 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+    }
+
+    execve1_wait(pid, 0);
+    execve5_check("no child", false);
+    close(ready[0]);
+    close(go[1]);
+}
+
+static void
+execve5_vfork(bool exec)
+{
+    char *volatile map = NULL;
+    int pid;
+
+    printf("A vforked child that maps the file, then %s\n",
+           exec ? "execve()" : "_exit()");
+
+    fflush(stdout);
+
+    if (!(pid = vfork())) {
+
+        map = execve5_map(O_RDWR, PROT_READ | PROT_WRITE);
+
+        if (exec)
+            execl(get_devshell_path(), "devshell", "-h", NULL);
+
+        _exit(exec);
+    }
+
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    execve1_wait(pid, 0);
+    execve5_check("the parent has the mapping", true);
+    execve5_unmap(map, 0, 3);
+    execve5_check("no mapping", false);
+}
+
+/*
+ * A file that somebody can write cannot be run: ETXTBSY. A mapping made with a
+ * descriptor that could write keeps it so, with no descriptor anymore, until
+ * its last page is un-mapped, in the last process that has it.
+ */
+int cmd_execve5(int argc, char **argv)
+{
+    int rc;
+
+    rc = mkdir(EX_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    execve1_make_elf(ex5_path);
+
+    execve5_munmap();
+
+    for (int i = 0; i < 4; i++)
+        execve5_child(i & 1, i & 2);
+
+    execve5_vfork(false);
+    execve5_vfork(true);
+
+    execve1_check_not_busy(ex5_path);
+    rc = rmdir(EX_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
 

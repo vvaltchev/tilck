@@ -51,13 +51,12 @@ Rules of the design, from the owner:
   `fs`, `fops`, `fl_flags`, `spec_flags`, `lf`, and the position.
 - `vfs_dup()` allocates a block, copies the whole handle into it, retains
   the inode, and calls the filesystem's `on_dup_cb`. `fork()` does that for
-  every open descriptor, and walks the mappings to point them at the copies.
-  If an allocation or a hook fails, it closes the copies made so far and
-  returns `-ENOMEM`.
+  every open descriptor. If an allocation or a hook fails, it closes the copies
+  made so far and returns `-ENOMEM`.
 - `vfs_close()` gives back a reference, since step 4, and with the last one it
-  closes the file: it removes the mappings made through the handle, calls
-  `on_close`, releases the inode, frees the block, releases the file lock
-  object and the filesystem. Each descriptor still has a handle of its own.
+  closes the file: it calls `on_close`, releases the inode, frees the block,
+  releases the file lock object and the filesystem. Each descriptor still has a
+  handle of its own, and since step 6 each mapping has a reference to one.
 - `get_fs_handle(fd)` returned a pointer with nothing held, with a TODO that
   said it stops being safe with threads. Since step 4, it returns a reference.
 
@@ -91,10 +90,10 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
 - POSIX: `mmap()` adds a reference to the file that a `close()` of the
   descriptor does not remove. A program that opens, maps and closes keeps
   its mapping, and a shared writable one goes on reaching the file.
-- Today `close()` removes the mappings, with no error.
+- Before step 6, `close()` removed the mappings, with no error.
 - So: `mmap()` takes a reference, `munmap()` and the end of the address
-  space drop it. `remove_all_mappings_of_handle()` goes, and so does the
-  loop of `fork()` that re-points the mappings.
+  space drop it. `remove_all_mappings_of_handle()` went, and so did the
+  loop of `fork()` that re-pointed the mappings.
 - The review left this to P10 (the inode as the backing object of a
   mapping). It does not need to wait, and does not get in P10's way.
 
@@ -246,7 +245,7 @@ no change but for the fixes in 1 and 6:
    checked against the rule of decision 3. Done.
 6. **A mapping holds a reference** (D-83). `remove_all_mappings_of_handle()`
    goes, and `fork()` has no mappings to re-point: the child's ones hold the
-   same handle.
+   same handle. Done.
 
 The change:
 
@@ -385,3 +384,14 @@ What goes away after it:
   in a debug one, which counts them in the task too. A `read()` of 1 byte is 7%
   slower than before the work, with the two. `fork()` prepares a mutex for each
   copy of a handle now: that goes away with the copies, in step 7.
+- 2026-12-29, step 6: a mapping of a file has a reference to its handle, so it
+  works until it is un-mapped, whatever happens to the descriptor. The child of
+  a `fork()` has mappings of the same handles as its parent. What a vforked
+  child maps stays with its parent, which is what Linux does. A reference that
+  can be the last one is given back with the preemption enabled: `munmap()`
+  first moves the mappings that go away to a list of its own, `execve()` frees
+  the ones of the old program after the switch to the new one, and the end of a
+  process removes them one at a time. The critical section of an `execve()` is
+  shorter for that. `ETXTBSY` came with it: as on Linux, a file is busy for
+  `execve()` as long as somebody has a mapping of it made with a descriptor that
+  could write, also with no descriptor anymore.

@@ -1027,14 +1027,14 @@ static void fmmap22_child(void *exec)
     fd = open(fm_file, O_RDWR);
     DEVSHELL_CMD_ASSERT(fd > 0);
 
-    /*
-     * On Linux, the parent has the mapping now. On Tilck, a mapping ends when
-     * the descriptor it was made with is closed: here, it was the child's.
-     */
+    /* The descriptor was the child's, but the mapping is of the parent now */
     printf("The vforked process maps the file\n");
     fm_vfork_and_wait(fmmap22_map, &map, exec != NULL);
     fmmap22_check_byte(fd, 0, 'v');
-    rc = test_sig(fm_read_child, map, running_on_tilck() ? SIGSEGV : 0, 0, 0);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'v');
+    fm_write_byte(map + pg, 'u');
+    fmmap22_check_byte(fd, pg, 'u');
+    rc = munmap(map, 2 * pg);
     DEVSHELL_CMD_ASSERT(rc == 0);
 
     rc = ftruncate(fd, 0);
@@ -1121,5 +1121,123 @@ int cmd_fmmap23(int argc, char **argv)
 
     DEVSHELL_CMD_ASSERT(rc == 0);
     fm_remove(fd, fm_file);
+    return 0;
+}
+
+/* A mapping of the program of this process: on Tilck, that's a file on FAT */
+static void fmmap24_program(void)
+{
+    const size_t pg = getpagesize();
+    char *map;
+    int fd;
+
+    fd = open(get_devshell_path(), O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    map = mmap(NULL, 2 * pg, PROT_READ, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    close(fd);
+
+    DEVSHELL_CMD_ASSERT(!memcmp(map, "\177ELF", 4));
+    munmap(map, pg);
+    fm_read_byte(map + pg);
+    munmap(map + pg, pg);
+}
+
+/*
+ * A mapping goes on after the close() of the descriptor that it was made with:
+ * it reads and writes the file, for a child too, and it gives blocks to the
+ * holes and to what the file grows into. The same for each part of it, when
+ * there's a hole in the middle, and when the file has no name anymore.
+ */
+int cmd_fmmap24(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    int fd, rc;
+    char *map;
+
+    printf("The file of this program\n");
+    fmmap24_program();
+
+    printf("A file with holes\n");
+    fd = fm_create(fm_file, "A\0B\0", 4);
+    map = mmap(NULL, 5 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    close(fd);
+    rc = fcntl(fd, F_GETFD);
+    DEVSHELL_CMD_ASSERT(rc < 0 && errno == EBADF);
+
+    /* Another open file, to see what gets there */
+    fd = open(fm_file, O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'A' && !fm_read_byte(map + pg));
+    fm_check_shared_across_fork(map, fd);
+
+    printf("A page that the file did not have\n");
+    rc = test_sig(fm_read_child, map + 4 * pg, SIGBUS, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = ftruncate(fd, 5 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fm_write_byte(map + 4 * pg, 'e');
+    fmmap22_check_byte(fd, 4 * pg, 'e');
+
+    printf("munmap() of the page in the middle\n");
+    rc = munmap(map + 2 * pg, pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = test_sig(fm_read_child, map + 2 * pg, SIGSEGV, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fm_write_byte(map, 'f');
+    fmmap22_check_byte(fd, 0, 'f');
+
+    printf("unlink(), then write to a hole\n");
+    fm_remove(fd, fm_file);
+    fm_write_byte(map + 3 * pg, 'g');
+
+    /* This one could get the memory of the first, if that was gone */
+    fd = fm_create(fm_file, "xxxxx", 5);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'f');
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map + 3 * pg) == 'g');
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map + 4 * pg) == 'e');
+
+    printf("munmap() of each part\n");
+    rc = munmap(map, 2 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map + 3 * pg) == 'g');
+    rc = munmap(map + 3 * pg, 2 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = test_sig(fm_read_child, map + 3 * pg, SIGSEGV, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    fm_remove(fd, fm_file);
+    return 0;
+}
+
+/* The same for the framebuffer. Skipped if there isn't one */
+int cmd_fmmap25(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char *maps[2];
+    char saved;
+    int fd;
+
+    for (int i = 0; i < 2; i++) {
+
+        if ((fd = open("/dev/fb0", O_RDWR)) < 0) {
+            printf("No /dev/fb0: skipping the test\n");
+            return 0;
+        }
+
+        maps[i] = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        DEVSHELL_CMD_ASSERT(maps[i] != MAP_FAILED);
+        close(fd);
+    }
+
+    saved = fm_read_byte(maps[0]);
+    fm_write_byte(maps[0], ~saved);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(maps[1]) == (char)~saved);
+    munmap(maps[0], pg);
+
+    fm_write_byte(maps[1], saved);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(maps[1]) == saved);
+    munmap(maps[1], pg);
     return 0;
 }

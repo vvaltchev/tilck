@@ -14,7 +14,10 @@
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/kmalloc_debug.h>
 #include <tilck/kernel/errno.h>
+#include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/fs/flock.h>
+
+#include <fcntl.h>         // system header
 
 /* What the parent has: a new process that fails to be created leaves it */
 struct parent_state {
@@ -22,6 +25,7 @@ struct parent_state {
     struct mappings_info *mi;
     u32 mappings;
     u32 file_mappings;
+    int file_refs;
     int cwd_fs_refs;
     size_t used_mem;
 };
@@ -29,9 +33,17 @@ struct parent_state {
 /*
  * The mappings of a file, in the list that its inode would keep: two of the
  * parent, for the time of the test, and those of the child that a fork() is
- * creating, which leave the list if it fails.
+ * creating, which leave the list if it fails. Each one has a reference to the
+ * open file.
  */
 static struct list file_mappings = STATIC_LIST_INIT(file_mappings);
+static fs_handle mapped_file;
+
+static int get_mapped_file_refs(void)
+{
+    struct fs_handle_base *const hb = mapped_file;
+    return get_ref_count(hb);
+}
 
 static void get_parent_state(struct process *pi, struct parent_state *s)
 {
@@ -39,6 +51,7 @@ static void get_parent_state(struct process *pi, struct parent_state *s)
 
     *s = (struct parent_state) {
         .mi = pi->mi,
+        .file_refs = get_mapped_file_refs(),
         .cwd_fs_refs = get_ref_count(pi->cwd.fs),
         .used_mem = debug_kmalloc_get_used_mem(),
     };
@@ -65,6 +78,7 @@ check_parent_state(struct process *pi, const struct parent_state *expected)
     VERIFY(s.mi == expected->mi);
     VERIFY(s.mappings == expected->mappings);
     VERIFY(s.file_mappings == expected->file_mappings);
+    VERIFY(s.file_refs == expected->file_refs);
     VERIFY(s.cwd_fs_refs == expected->cwd_fs_refs);
     VERIFY(s.used_mem == expected->used_mem);
 }
@@ -94,6 +108,7 @@ static u32 new_process_fail_each_alloc(struct task *parent, pdir_t *pdir)
     struct parent_state state;
     struct task *ti;
     u32 count = 0;
+    int new_refs;
 
     get_parent_state(parent_pi, &state);
 
@@ -110,6 +125,10 @@ static u32 new_process_fail_each_alloc(struct task *parent, pdir_t *pdir)
 
     /* The failure is still armed, for the first allocation from now on */
     VERIFY(kmalloc(1) == NULL);
+
+    /* A vforked process has no mappings of its own */
+    new_refs = get_mapped_file_refs() - state.file_refs;
+    VERIFY(new_refs == (ti->pi->vforked ? 0 : (int)state.file_mappings));
 
     destroy_new_process(ti);
     check_parent_state(parent_pi, &state);
@@ -153,17 +172,25 @@ static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
 
     for (u32 i = 0; i < ARRAY_SIZE(um); i++) {
 
-        /* Nothing looks at what it maps, nor where: only at the two lists */
+        /*
+         * Nothing looks at what it maps, nor where: only at the two lists and
+         * at the count of the open file.
+         */
         um[i] = new_user_mapping(&pi->mi->mappings, USER_MAPPING_MMAP,
-                                 pi, NULL, NULL, PAGE_SIZE, 0, 0);
+                                 pi, mapped_file, NULL, PAGE_SIZE, 0, 0);
         VERIFY(um[i] != NULL);
         list_add_tail(&file_mappings, &um[i]->inode_node);
     }
 
+    VERIFY(get_mapped_file_refs() == 1 + ARRAY_SIZE(um));
     run_with_own_elf_lock(parent, fork, vfork);
 
-    for (u32 i = 0; i < ARRAY_SIZE(um); i++)
+    for (u32 i = 0; i < ARRAY_SIZE(um); i++) {
         process_remove_user_mapping(um[i]);
+        free_user_mapping(um[i]);
+    }
+
+    VERIFY(get_mapped_file_refs() == 1);
 }
 
 /*
@@ -186,6 +213,9 @@ void selftest_new_process_oom(void)
         return;
     }
 
+    /* Any file is fine */
+    VERIFY(vfs_open("/dev/null", &mapped_file, O_RDONLY, 0) == 0);
+
     disable_preemption();
     disable_interrupts(&var);
     {
@@ -193,6 +223,7 @@ void selftest_new_process_oom(void)
     }
     enable_interrupts(&var);
     enable_preemption();
+    vfs_close(mapped_file);
 
     printk("fork(): %u failures\n", fork);
     printk("vfork(): %u failures\n", vfork);

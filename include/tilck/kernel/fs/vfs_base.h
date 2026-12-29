@@ -90,8 +90,9 @@ struct mnt_fs {
  * following base struct [a rough attempt to emulate inheritance in C].
  *
  * The handle is an open file, and it's there as long as somebody has a
- * reference to it: the slot of a descriptor, or a system call that is using the
- * handle. See get_fs_handle() and vfs_close().
+ * reference to it: the slot of a descriptor, a mapping of the file, or a system
+ * call that is using the handle. See vfs_retain_handle(), get_fs_handle() and
+ * vfs_close().
  *
  * Any number of tasks can use one handle at the same time. Its fields, and the
  * ones that a file system adds, are of four kinds:
@@ -175,6 +176,14 @@ fs_handle get_fs_handle(int fd);
 void put_fs_handle(fs_handle h);
 void put_fs_handles(fs_handle *handles);
 void check_no_held_handles(void *syscall_func);
+
+/* Takes one more reference to an open file: vfs_close() gives it back */
+static ALWAYS_INLINE void
+vfs_retain_handle(fs_handle h)
+{
+    struct fs_handle_base *hb = (struct fs_handle_base *)h;
+    retain_obj(hb);
+}
 
 static ALWAYS_INLINE bool
 is_mmap_supported(fs_handle h)

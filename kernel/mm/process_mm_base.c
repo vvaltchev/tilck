@@ -9,6 +9,11 @@
 
 #include <sys/mman.h>      // system header
 
+/*
+ * Creates a mapping and adds it to the list `mappings`. If it's the one of a
+ * file, `h` is not NULL and the mapping takes a reference to it: so, it works
+ * until it's removed, no matter if the descriptor gets closed before that.
+ */
 struct user_mapping *
 new_user_mapping(struct list *mappings,
                  enum user_mapping_type type,
@@ -37,6 +42,9 @@ new_user_mapping(struct list *mappings,
     um->off = off;
     um->prot = prot;
 
+    if (h)
+        vfs_retain_handle(h);
+
     list_add_tail(mappings, &um->pi_node);
     return um;
 }
@@ -58,13 +66,40 @@ process_add_user_mapping(fs_handle h,
                             pi, h, vaddr, len, off, prot);
 }
 
+/*
+ * Takes a mapping away from its process and from its file. Nobody else can find
+ * it after that: the caller has to free it, with the preemption enabled.
+ */
 void process_remove_user_mapping(struct user_mapping *um)
 {
     ASSERT(!is_preemption_enabled());
 
     list_remove(&um->pi_node);
     list_remove(&um->inode_node);
+}
+
+/*
+ * Frees a mapping that is in no list, and gives back its reference to the open
+ * file. If that was the last one, the file is closed here, and that can sleep:
+ * vfs_close() checks that the preemption is enabled then.
+ */
+void free_user_mapping(struct user_mapping *um)
+{
+    if (um->h)
+        vfs_close(um->h);
+
     kfree_obj(um, struct user_mapping);
+}
+
+/* Frees all the mappings in a list of the caller, linked by their `pi_node` */
+void free_user_mappings(struct list *mappings)
+{
+    struct user_mapping *um, *tmp;
+
+    list_for_each(um, tmp, mappings, pi_node) {
+        list_remove(&um->pi_node);
+        free_user_mapping(um);
+    }
 }
 
 struct user_mapping *process_get_user_mapping(void *vaddrp)
@@ -168,9 +203,8 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
 /*
  * Forgets every mapping that has no file, the anonymous mmap()s and the base
  * regions (program segments, stack, heap), of an address space that is going
- * away as a whole. The mappings of files are gone already: they are removed
- * when their handle is closed (remove_all_mappings_of_handle) or all together
- * (remove_all_file_mappings).
+ * away as a whole. The mappings of files are gone already: see
+ * remove_all_file_mappings().
  *
  * Only the mappings go away here. Their pages are freed by pdir_destroy(), and
  * the addresses that the anonymous ones have in the mmap heap go away with the
@@ -186,62 +220,59 @@ void remove_all_user_mappings(struct process *pi)
     ASSERT(mi);
 
     list_for_each(um, tmp, &mi->mappings, pi_node) {
-        if (!um->h)
-            process_remove_user_mapping(um);
+
+        ASSERT(!um->h);
+        process_remove_user_mapping(um);
+        free_user_mapping(um);
     }
-
-    ASSERT(list_is_empty(&mi->mappings));
 }
 
-void remove_all_mappings_of_handle(struct process *pi, fs_handle h)
-{
-    struct user_mapping *pos, *temp;
-    struct mappings_info *mi = pi->mi;
-
-    if (!mi)
-        return;
-
-    disable_preemption();
-    {
-        list_for_each(pos, temp, &mi->mappings, pi_node) {
-            if (pos->h == h)
-                full_remove_user_mapping(pi, pos);
-        }
-    }
-    enable_preemption();
-}
-
-void full_remove_user_mapping(struct process *pi, struct user_mapping *um)
-{
-    struct mappings_info *mi = pi->mi;
-    size_t actual_len = um->len;
-
-    ASSERT(mi);
-    ASSERT(mi->mmap_heap);
-
-    if (um->h)
-        vfs_munmap(um, um->vaddrp, actual_len);
-
-    per_heap_kfree(mi->mmap_heap,
-                   um->vaddrp,
-                   &actual_len,
-                   KFREE_FL_ALLOW_SPLIT |
-                   KFREE_FL_MULTI_STEP  |
-                   KFREE_FL_NO_ACTUAL_FREE);
-
-    process_remove_user_mapping(um);
-}
-
+/*
+ * Removes the mappings of files of a process that is ending, one at a time: the
+ * preemption is disabled only while the pages of one are un-mapped. Nobody else
+ * changes the list, as the other tasks reach a mapping only from its file.
+ */
 void remove_all_file_mappings(struct process *pi)
 {
-    fs_handle *h;
+    struct user_mapping *um, *tmp;
 
-    for (u32 i = 0; i < KRN_MAX_HANDLES; i++) {
+    ASSERT(is_preemption_enabled());
 
-        if (!(h = pi->handles[i]))
+    list_for_each(um, tmp, &pi->mi->mappings, pi_node) {
+
+        if (!um->h)
             continue;
 
-        remove_all_mappings_of_handle(pi, h);
+        disable_preemption();
+        {
+            vfs_munmap(um, um->vaddrp, um->len);
+            process_remove_user_mapping(um);
+        }
+        enable_preemption();
+        free_user_mapping(um);
+    }
+}
+
+/*
+ * For a process that changes its address space in a single step, with the
+ * preemption disabled: un-maps the pages of all the files there, and takes the
+ * mappings away from the files. They are still in the list of the process, with
+ * their references: free_mappings_info() does the rest.
+ */
+void unmap_all_file_mappings(struct process *pi)
+{
+    struct user_mapping *um;
+
+    ASSERT(!is_preemption_enabled());
+
+    list_for_each_ro(um, &pi->mi->mappings, pi_node) {
+
+        if (!um->h)
+            continue;
+
+        vfs_munmap(um, um->vaddrp, um->len);
+        list_remove(&um->inode_node);
+        list_node_init(&um->inode_node);
     }
 }
 
@@ -259,21 +290,25 @@ struct mappings_info *alloc_mappings_info(void)
     return mi;
 }
 
+/*
+ * Frees all of it, with the mappings that are still there. After an execve(),
+ * those might have the last reference to their file: the preemption has to be
+ * enabled. After a fork() that fails it's not, but they never have the last
+ * one, as the mappings of the parent, which these are a copy of, have theirs.
+ */
 void free_mappings_info(struct mappings_info *mi)
 {
-    struct user_mapping *um, *tmp;
+    struct user_mapping *um;
 
     if (mi->mmap_heap) {
         kmalloc_destroy_heap(mi->mmap_heap);
         kfree2(mi->mmap_heap, kmalloc_get_heap_struct_size());
     }
 
-    list_for_each(um, tmp, &mi->mappings, pi_node) {
-        list_remove(&um->pi_node);
+    list_for_each_ro(um, &mi->mappings, pi_node)
         list_remove(&um->inode_node);
-        kfree_obj(um, struct user_mapping);
-    }
 
+    free_user_mappings(&mi->mappings);
     kfree_obj(mi, struct mappings_info);
 }
 
@@ -306,6 +341,10 @@ duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi)
 
         /* First just copy the mapping info */
         *um2 = *um;
+
+        /* The new mapping has its own reference to the same open file */
+        if (um2->h)
+            vfs_retain_handle(um2->h);
 
         /* Re-assign the process pointer */
         um2->pi = new_pi;

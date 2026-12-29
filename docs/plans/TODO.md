@@ -383,9 +383,9 @@ and not a decision. The ones found in December 2026 alone:
 - `dup()` and `fork()` give each descriptor its own file position, where
   POSIX has them share one (D-1): a shell loop redirected to a file kept
   only the last command's output.
-- `close()` removes the mappings made through the descriptor, where POSIX
+- `close()` removed the mappings made through the descriptor, where POSIX
   says that a mapping holds its own reference to the file and survives the
-  close. A program that opens, maps and closes loses its mapping.
+  close. A program that opened, mapped and closed lost its mapping.
 - A special character of the terminal set to 0 was not disabled: a typed
   NUL ended the line.
 - Ctrl+W and Ctrl+U in canonical mode reached the reader as bytes.

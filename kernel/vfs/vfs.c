@@ -35,18 +35,15 @@ static void vfs_release_handle(fs_handle h)
     struct mnt_fs *fs;
     struct locked_file *lf;
     const struct fs_ops *fsops;
-    struct process *pi = get_curr_proc();
     struct fs_handle_base *hb = h;
 
     DEBUG_ONLY(check_not_in_irq_handler());
     NO_TEST_ASSERT(is_preemption_enabled());
-    ASSERT(!kmutex_is_curr_task_holding_lock(&pi->fslock));
+    ASSERT(!kmutex_is_curr_task_holding_lock(&get_curr_proc()->fslock));
 
     fs = hb->fs;
     lf = hb->lf;
     fsops = fs->fsops;
-
-    remove_all_mappings_of_handle(pi, h);
 
     if (fsops->on_close)
         fsops->on_close(h);
