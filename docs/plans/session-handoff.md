@@ -22,7 +22,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   name for the unstable branch: the work goes on there, and is merged
   again when he says so. His condition for a merge: every CI workflow
   green on the head to merge, and the review's HTML up to date.
-- `docs/plans/storage-stack-review.html` (draft 41): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 42): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.

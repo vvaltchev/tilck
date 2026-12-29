@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 41 for discussion &middot; 2026-12-28 &middot; branch
+Draft 42 for discussion &middot; 2026-12-29 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -381,26 +381,29 @@ of 500&nbsp;Hz that they were meant to have:
         names, the times and the root directory are right;
         <code>pread()</code> works. The study, the fixes and what is open are
         in <code>fat-and-block-devices.md</code>.</li>
-    <li>One hundred and sixty-seven of the two hundred
+    <li>One hundred and eighty of the two hundred and nine
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
         measured. Three rounds by four agents in parallel fixed fifty-one
         on 2026-12-23 and twice twenty-three on 2026-12-24; in between, the
         stop of a task was redone as in the classic UNIX kernels (<span class="id">D-81</span>).
         Ten more are closed since, seven of them by the work on job
-        control.</li>
+        control, and thirteen of the local ones on 2026-12-29.</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty-one <a href="#defects">open defects</a>: seventeen local
-        ones that need no decision, eleven that wait for a proposal, three
-        that wait for you. Two are kernel panics
-        that a program can cause: removing a program that is running
-        (<span class="id">D-86</span>), and on i386 a raw <code>clone()</code> call
-        (<span class="id">D-174</span>).</li>
-    <li>Two decisions that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>), and how a ramfs directory numbers its positions
-        (<span class="id">D-155</span>).</li>
+    <li>Twenty-seven <a href="#defects">open defects</a>: ten local
+        ones that need no decision, eleven that wait for a proposal, six
+        that wait for you. One is a kernel panic
+        that a program can cause, removing a program that is running
+        (<span class="id">D-86</span>), and one stops a debug build only
+        (<span class="id">D-209</span>).</li>
+    <li>Five decisions that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>), how a ramfs directory numbers its positions
+        (<span class="id">D-155</span>), the UEFI regions of the devices
+        (<span class="id">D-188</span>), a boot without a ramdisk
+        (<span class="id">D-200</span>), and <code>pread()</code> on a file
+        that has no position (<span class="id">D-209</span>).</li>
     <li>Five entries of <code>docs/plans/TODO.md</code> that come from this
         work: an end-to-end test
         of ACPI events, put off when <span class="id">D-77</span> was fixed;
@@ -542,17 +545,17 @@ stopped after its first step (<a href="#p10">P10</a>).
 
 <h3>Defects</h3>
 <p>
-The review and the work that followed it turned up two hundred defects. One
-hundred and sixty-seven are fixed and two were not
-defects. The thirty-one that are open are listed in
+The review and the work that followed it turned up two hundred and nine
+defects. One hundred and eighty are fixed and two were not
+defects. The twenty-seven that are open are listed in
 <a href="#defects">section 8</a>: two wait for the shared open-file object
 (<span class="id">D-1</span>, <span class="id">D-83</span>), three for the inode as the backing object of
 a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
 fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
 four more for the inode, the locking model and the address-space map
-(<span class="id">D-149</span>, <span class="id">D-157</span>, <span class="id">D-163</span>, <span class="id">D-198</span>), three need a decision
-from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-155</span>), and seventeen
+(<span class="id">D-149</span>, <span class="id">D-157</span>, <span class="id">D-163</span>, <span class="id">D-198</span>), six need a decision
+from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-155</span>, <span class="id">D-188</span>, <span class="id">D-200</span>, <span class="id">D-209</span>), and ten
 are local and not fixed yet.
 </p>
 
@@ -1252,9 +1255,9 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Two hundred defects were found; one hundred and sixty-seven are fixed, and
-two turned out not to be defects. Of the thirty-one open ones, seventeen are
-local and need no decision, eleven wait for a proposal, and three wait for
+Two hundred and nine defects were found; one hundred and eighty are fixed, and
+two turned out not to be defects. Of the twenty-seven open ones, ten are
+local and need no decision, eleven wait for a proposal, and six wait for
 you.
 </p>
 <ul>
@@ -1294,6 +1297,16 @@ you.
         control (<span class="id">D-190</span> to <span class="id">D-193</span>, <span class="id">D-195</span> to <span class="id">D-197</span>), <span class="id">D-175</span>, <span class="id">D-184</span>,
         and <span class="id">D-87</span>, which the fix of <span class="id">D-153</span> had already
         closed. Three rows are new, all from the study of the FAT code: <span class="id">D-198</span> to <span class="id">D-200</span>.</li>
+    <li><b>On 2026-12-29,</b> one agent fixed thirteen of the fifteen local
+        ones that it was given, in fourteen commits. Three were worse than
+        their rows: two were kernel panics that any program could cause,
+        <span class="id">D-174</span> on i386 and <span class="id">D-178</span>
+        on riscv64, and with <span class="id">D-182</span> a descriptor open
+        only for reading could change the size of its file. The other two of
+        the fifteen need a decision of yours: <span class="id">D-188</span>
+        and <span class="id">D-200</span>, whose row was wrong. Nine rows are
+        new, met on the way: <span class="id">D-201</span> to
+        <span class="id">D-209</span>.</li>
     <li><b>Without a number here:</b> the defects that the work on job
         control, on the system calls and on the FAT code found and fixed as
         it went. Their lists are in <code>job-control.md</code> (&ldquo;Found
@@ -1305,24 +1318,27 @@ you.
         permission bits on purpose, <span class="id">Q13</span>) and <span class="id">D-107</span>
         (nothing in Tilck can set the wall clock, so the monotonic clock has
         nothing to follow).</li>
-    <li><b>Worth knowing:</b> two open defects are kernel panics that a
+    <li><b>Worth knowing:</b> one open defect is a kernel panic that a
         program can cause: removing a program that is running, which frees
-        its inode and its pages while they are in use (<span class="id">D-86</span>),
-        and, on i386, a raw <code>clone()</code> system call with
-        arguments that the C library never passes (<span class="id">D-174</span>).
+        its inode and its pages while they are in use (<span class="id">D-86</span>).
+        Another one stops a debug build only: a <code>pread()</code> with an
+        offset on a pipe (<span class="id">D-209</span>).
         <span class="id">D-33</span> is a kernel panic when memory runs out in the fault
-        of a mapped ramfs file (<a href="#p11">P11</a>). One defect
-        loses data: on i386 a write to a ramfs file at the offset of
-        4&nbsp;GB lands at its start (<span class="id">D-177</span>).</li>
+        of a mapped ramfs file (<a href="#p11">P11</a>).</li>
     <li><b>Waiting for you:</b> <span class="id">D-21</span> and <span class="id">D-48</span> (<span class="id">Q14</span>), which I recommend to decide with the inode and the locking
-        proposals; and <span class="id">D-155</span>, how a ramfs directory numbers its
-        positions (I recommend a 64-bit number per entry).</li>
+        proposals; <span class="id">D-155</span>, how a ramfs directory numbers its
+        positions (I recommend a 64-bit number per entry); and three with
+        their options in their rows: <span class="id">D-188</span> (I
+        recommend to leave it until the kernel needs more than the clock from
+        UEFI), <span class="id">D-200</span> (I recommend the warning for a
+        ramdisk that is missing, and the panic for a damaged one) and
+        <span class="id">D-209</span> (I recommend to do as Linux).</li>
 </ul>
 
 <details class="sec">
-<summary>The thirty-one open defects, and the list of fixed ones</summary>
+<summary>The twenty-seven open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The one hundred and sixty-seven that are fixed, and where</summary>
+<summary>The one hundred and eighty that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1823,6 +1839,55 @@ you.
             control as on Linux. What each one does now is in
             <code>job-control.md</code>.</li>
         </ul></li>
+    <li>Thirteen local ones, on 2026-12-29. Each has a test that failed
+        before, or its text says how it was checked:
+        <ul>
+        <li><span class="id">D-174</span> (<code>0a8926413</code>): on i386 the entry of <code>clone()</code> has the flag for the
+            functions that take the registers, and the child runs on the
+            stack that the caller gives, which riscv64 ignored too:
+            <code>posix_spawn()</code> works on both. It was a kernel panic
+            on i386.</li>
+        <li><span class="id">D-177</span> (<code>8de8afdcd</code>): ramfs cut the offset of a block to 32 bits in four places, not only
+            in the key of the tree. From 2&nbsp;GB on, a truncated file could
+            also get old data back.</li>
+        <li><span class="id">D-178</span> (<code>f04da635a</code>): a read or a write that would go past the greatest position is EINVAL
+            and moves nothing. On riscv64 it was also a kernel panic, when
+            the file was removed.</li>
+        <li><span class="id">D-179</span> (<code>4806b4d7b</code>): the offset of the old <code>lseek()</code> is a <code>long</code>.
+            Before, <code>whence</code> came from a register that is not part
+            of the call, so it could also succeed and go to a wrong position.
+            EOVERFLOW if the new position does not fit in the result.</li>
+        <li><span class="id">D-182</span> (<code>4af52a0d9</code>, <code>c32f2e0ba</code>): two commits: <code>rmdir()</code>,
+            <code>truncate()</code> and <code>chown()</code>; and
+            <code>chmod()</code> and <code>utimes()</code> in
+            <code>/dev</code>, which has modes and times now. Also,
+            <code>truncate()</code> of a ramfs directory succeeded and
+            damaged it, and <code>ftruncate()</code> worked on a descriptor
+            open only for reading.</li>
+        <li><span class="id">D-199</span> (<code>0ff8b8640</code>): <code>.</code> and <code>..</code> are the first two entries of
+            <code>/dev</code>.</li>
+        <li><span class="id">D-187</span> (<code>973b8dee3</code>): the check compares with the size of the list. Its callers never
+            filled it, so nothing came from that. Checked by hand.</li>
+        <li><span class="id">D-186</span> (<code>0082cdb23</code>): the ACPI NVS regions are writable in the linear mapping. The fault
+            would have come from the AML code of the machine that writes
+            there, not from the global lock, which ACPICA does not write as
+            built for Tilck.</li>
+        <li><span class="id">D-176</span> (<code>095d8ced3</code>): <code>FATPART_CLUSTER_SIZE</code> must be a power of two and at
+            least 8, checked before it is used. Checked by hand.</li>
+        <li><span class="id">D-194</span> (<code>aa2449cf2</code>): <code>tracing</code> goes back to the first terminal at its end. Of
+            the tests after it, only <code>tty</code> was affected.</li>
+        <li><span class="id">D-183</span> (<code>7d6af3317</code>): the whole list of <code>riscv,isa-extensions</code> is read, and
+            <code>riscv,isa</code> is needed only when there is no list. The
+            list was read as one string, so just its first entry counted.
+            Checked by hand, with device trees made for that.</li>
+        <li><span class="id">D-189</span> (<code>17f0285f7</code>): both failures are shown on the console of the firmware, in release
+            builds too, where the check of the address did not exist. Checked
+            by hand.</li>
+        <li><span class="id">D-185</span> (<code>cfa995346</code>): the command line is parsed right after the handlers of the CPU
+            exceptions are set, before anything else can panic. With it,
+            <code>-pk</code> is ignored until there is a terminal. Shown with
+            a throwaway panic.</li>
+        </ul></li>
     <li>Without a number, found and fixed on 2026-12-25 in what this review
         covers. The commit messages have the evidence:
         <ul>
@@ -1965,31 +2030,6 @@ did not confirm it myself.
     <td><code>ramfs_dir_seek()</code></td>
     <td><span class="pill muted">reported</span> as seen, and reproduced</td>
     <td>your decision</td></tr>
-<tr><td class="id">D-174</td>
-    <td>On i386 the raw <code>clone()</code> system call gets its arguments shifted by one: its entry in the table of the system calls lacks the flag for the functions that take the registers. <code>syscall(SYS_clone, 0x1000, SIGCHLD, 0, 0, 0)</code> from a user program stops the kernel; a plain <code>clone(SIGCHLD)</code> and <code>posix_spawn()</code> fail with ENOSYS.</td>
-    <td>the i386 table of the system calls</td>
-    <td><span class="pill muted">reported</span> as seen, in a run</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-176</td>
-    <td><code>FATPART_CLUSTER_SIZE=0</code> gives CMake's own &ldquo;divide by zero&rdquo; before a clear message. And with a ramdisk of 64&nbsp;MB or more, a multiple of 8 that is not a power of two (24) would pass both checks: <code>mformat</code> accepts it silently. What is left of <span class="id">D-131</span>.</td>
-    <td><code>CMakeLists.txt</code></td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-177</td>
-    <td>ramfs on i386 looks up the blocks of a file by a 32-bit key: a <code>pwrite()</code> at the offset of 4&nbsp;GB overwrites the start of the file. Linux does not.</td>
-    <td>ramfs</td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-178</td>
-    <td>A write on ramfs that crosses the greatest file position returns success; Linux gives EINVAL.</td>
-    <td>ramfs</td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-179</td>
-    <td>The old <code>lseek</code> system call (number 19) on i386 always fails with EINVAL when the kernel has 64-bit offsets, the default: by reading, its 64-bit parameter takes two registers. musl uses <code>_llseek</code> and does not meet it.</td>
-    <td>the i386 system calls</td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-180</td>
     <td>sysfs: after a second write on the same handle of a buffered property nothing is stored at close; by reading, the handle is added twice to a list, which then points at a freed handle. No property in the tree reaches it today.</td>
     <td><code>modules/sysfs/</code></td>
@@ -2000,61 +2040,119 @@ did not confirm it myself.
     <td><code>modules/sysfs/</code></td>
     <td><span class="pill muted">reported</span>, read only</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-182</td>
-    <td>More error codes on <code>/dev</code> and <code>/initrd</code>: <code>rmdir("/dev/null")</code> gives EPERM (Linux ENOTDIR); <code>chmod()</code> of <code>/dev</code> or <code>/dev/null</code> gives EPERM (Linux 0); <code>utimes()</code> of the same gives EROFS (Linux 0); <code>truncate()</code> of a directory of <code>/initrd</code>, or of <code>/dev</code>, gives EROFS (Linux EISDIR); <code>chown()</code> of a file of <code>/initrd</code> gives 0 for the ids 0, 0 and EPERM otherwise (Linux EROFS).</td>
-    <td>the VFS, devfs</td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-183</td>
-    <td>riscv64 stops at boot on a device tree whose CPU has only the property <code>riscv,isa-extensions</code>, also when that is enough to answer: the bindings have deprecated <code>riscv,isa</code>, the one that Tilck asks for.</td>
-    <td><code>kernel/arch/riscv/cpu_features.c</code></td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-185</td>
-    <td>On i386, a panic before the command line is read ignores <code>-sercon</code>: nothing goes to the serial port.</td>
-    <td>the early boot</td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-186</td>
-    <td>The ACPI NVS regions are mapped read-only in the linear mapping. The FACS table is in one of them, so ACPICA taking the global lock would fault.</td>
-    <td><code>linear_map_mem_region()</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-187</td>
-    <td><code>append_ok_mode()</code> in the bootloaders' common code compares the number of the video modes with itself minus one: the check on the size of the list never triggers.</td>
-    <td><code>boot/common/gfx.c</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-188</td>
-    <td>The UEFI bootloader reports as reserved the memory-mapped I/O regions that the firmware marks as needed at runtime, so they are not among the regions given to <code>SetVirtualAddressMap()</code>.</td>
+    <td>The UEFI bootloader reports as reserved the memory-mapped I/O regions
+        that the firmware marks as needed at runtime, so they are not among
+        the regions given to <code>SetVirtualAddressMap()</code>. Seen with
+        QEMU's 32-bit firmware: its flash, from 0xFFC00000 to 4&nbsp;GB. The
+        kernel calls only <code>GetTime()</code>, which works there without
+        that region. Three ways: leave it, until the kernel needs more than
+        the clock (I recommend that); report them, one line, but then the
+        kernel finds a region out of the linear mapping, turns the runtime
+        services off and reads the clock from the CMOS, on machines that work
+        today; or map those regions, not cached, out of the linear mapping,
+        and give their addresses to the firmware.</td>
     <td><code>boot/efi/multiboot.c</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-189</td>
-    <td>What is left of <span class="id">D-171</span>: on riscv64 two failures before the paging is on still show nothing: a kernel loaded at an address that is not a multiple of 2&nbsp;MB, and a CPU exception (the handler of that phase only stops the CPU).</td>
-    <td>the riscv64 entry code</td>
     <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-194</td>
-    <td>The interactive test <code>tracing</code> ends on the second terminal, so the tests after it run there. The ones that need the first terminal go back to it by themselves.</td>
-    <td><code>tests/interactive/tracing.py</code></td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
+    <td>your decision</td></tr>
 <tr><td class="id">D-198</td>
     <td>Looking up a name in a damaged directory of a FAT volume gives ENOENT, not EIO, when the name is not in the part that can be read: the function of a filesystem that looks a name up cannot return an error (<span class="id">F-B4</span>). <code>getdents()</code> does give EIO.</td>
     <td><code>fat_get_entry()</code>, <code>fs_ops</code></td>
     <td><span class="pill warn">read</span></td>
     <td>a lookup that can fail (<span class="id">P3</span>)</td></tr>
-<tr><td class="id">D-199</td>
-    <td>The root of devfs lists no <code>.</code> and no <code>..</code>; the other filesystems list both. The two names work in a path.</td>
-    <td><code>devfs_getdents()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-200</td>
-    <td>A ramdisk that cannot be mounted, for example one with a damaged header, is a kernel panic at boot, where one that is missing is a warning. The line before the panic says what is wrong with it.</td>
+    <td>A ramdisk that cannot be mounted, for example a damaged one, is a kernel
+        panic at boot, and so is one that is missing, though this row used to
+        say that it was a warning. It was, until <code>b1cb936da</code>
+        (2020). The warning is still in the code and cannot be reached, and
+        <code>run_init_or_selftest()</code> has a message for a boot with no
+        ramdisk and no selftest, so a selftest without a ramdisk was meant to
+        work. Three ways: keep the panics, with a right message, and remove
+        the warning; the warning again when the ramdisk is missing, and the
+        panic when it is damaged (I recommend that); or a warning for
+        both.</td>
     <td><code>kernel/main.c</code></td>
+    <td><span class="pill muted">reported</span> as seen: eight boots, on i386 and riscv64</td>
+    <td>your decision</td></tr>
+<tr><td class="id">D-201</td>
+    <td><code>utimes()</code> of a file of ramfs that its owner cannot write
+        gives EACCES. On Linux the owner of a file can always set its
+        times.</td>
+    <td><code>ramfs_futimens()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
+<tr><td class="id">D-202</td>
+    <td><code>chown(path, -1, -1)</code>, which changes nothing, gives EPERM.
+        Linux gives 0: -1 means &ldquo;leave it as it is&rdquo;. The same for
+        <code>fchown()</code>.</td>
+    <td><code>vfs_chown_impl()</code>, <code>sys_fchown()</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-203</td>
+    <td>On i386, in a build with <code>KERNEL_64BIT_OFFT=0</code>, not the
+        default, <code>truncate()</code> and <code>ftruncate()</code> cut the
+        length to 32 bits: 4&nbsp;GB + 10 truncates the file to 10 bytes. It
+        has to be an error.</td>
+    <td><code>sys_ia32_truncate64()</code>, <code>sys_ia32_ftruncate64()</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-204</td>
+    <td><code>chmod()</code> and <code>utimes()</code> of the files of sysfs
+        fail, as they did in <code>/dev</code>
+        (<span class="id">D-182</span>).</td>
+    <td><code>modules/sysfs/</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-205</td>
+    <td>On riscv64, a <code>riscv,isa</code> string of 128 characters or more,
+        like QEMU's, is kept without its end, so the line
+        &ldquo;CPU:&rdquo; of the boot log goes on with what is after it in
+        memory. When there is only the list of the extensions, that line is
+        empty.</td>
+    <td><code>kernel/arch/riscv/cpu_features.c</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-206</td>
+    <td>On riscv64, the search of an extension in <code>riscv,isa</code>
+        compares only as many characters as the entry of the string has: an
+        entry that is just the beginning of the searched name counts as that
+        one. No case is known.</td>
+    <td><code>isa_ext_string_match()</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-207</td>
+    <td>The bootloaders never offer a video mode of 24 bits per pixel. When
+        there is none of 32 bits, a second pass looks for them, but it gets
+        zero as the number of the modes of the machine, since
+        <code>28fbf2977</code>: most likely, what had to be cleared is the
+        list of the accepted ones. So the text mode is in that list
+        twice, too.</td>
+    <td><code>filter_video_modes()</code> in <code>boot/common/gfx.c</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-208</td>
+    <td>ACPI: <code>AcpiOsWritable()</code> compares a virtual address with
+        the physical ones of the memory regions, so it never finds one that
+        is read-only. And the FACS table can be in a reserved region, as with
+        SeaBIOS, which is read-only in the linear mapping: what is left of
+        <span class="id">D-186</span>.</td>
+    <td><code>modules/acpi/osl_mm.c</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>nothing</td></tr>
+<tr><td class="id">D-209</td>
+    <td><code>pread()</code> and <code>pwrite()</code> on a file with no
+        position. With an offset other than 0, on a pipe, on a terminal, on
+        <code>/dev/null</code> or on <code>/dev/zero</code>, an assertion
+        stops a debug build. On a stream of sysfs the offset is ignored. On
+        Linux, a pipe, a terminal or any other stream gives ESPIPE, also with
+        the offset 0, which works on Tilck today; <code>/dev/null</code> and
+        <code>/dev/zero</code> take any offset. To do the same is a few
+        lines: the VFS already knows which files have a position
+        (<span class="id">P2</span>), and the assertion in the two devices is
+        wrong.</td>
+    <td><code>vfs_pread_io()</code>, <code>vfs_pwrite_io()</code>, <code>modules/null/</code></td>
+    <td><span class="pill muted">reported</span> as seen, on a pipe and the two devices</td>
+    <td>your decision</td></tr>
 </table></div>
 <p>
 Three more things came up that are outside the storage stack: the image does
@@ -4419,9 +4517,9 @@ independent of each other.
         2026-12-23 and 24, in three rounds, for all but the twenty-four
         that the third round found (<span class="id">D-174</span> to <span class="id">D-197</span>)
         and <span class="id">D-155</span>, which waits for your decision.
-        Nine of the twenty-four are closed since, and two local ones are new
-        (<span class="id">D-199</span>, <span class="id">D-200</span>): seventeen
-        are left.</td>
+        Twenty-one of the twenty-four are closed since. Ten local ones are
+        left: <span class="id">D-180</span>, <span class="id">D-181</span> and
+        <span class="id">D-201</span> to <span class="id">D-208</span>.</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td>&mdash;</td></tr>
