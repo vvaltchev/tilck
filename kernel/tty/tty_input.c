@@ -155,11 +155,13 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
  * at its end, or ERASE, WERASE and KILL take back the last ones. For each of
  * its bytes, `line_undo` has what undoes the echo. It's 0 when there is nothing
  * to undo: for a reply of the terminal, that is not echoed, and for what is
- * typed with ECHO off. When the line gets its end, it's for the readers, and
- * the next one is empty. Without ICANON, there is no line.
+ * typed with ECHO off.
  *
- * With ICANON, `end_line_delim_count` is the number of line delimiters before
- * the line: the lines that can be read.
+ * All the bytes before the line are for the readers, and who types never
+ * touches them. The line becomes a part of them when its end is typed: that's
+ * just `line_len = 0`, and nothing moves. See tty_inbuf_commit(). Without
+ * ICANON, each byte does that as soon as it comes: so, the line is always
+ * empty.
  *
  * Any number of tasks can read, while a worker thread handles what is typed. No
  * interrupt handler does that. So, all of this changes in sections with the
@@ -172,6 +174,35 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
  * are a few, and so nobody has to pass a wake-up on. A reader looks and goes to
  * sleep in one section too: see tty_read_int().
  */
+
+/* How many bytes are there for the readers */
+static u32 tty_inbuf_ready(struct tty *t)
+{
+    ASSERT(!is_preemption_enabled());
+    return (u32)ringbuf_get_elems(&t->input_ringbuf) - t->line_len;
+}
+
+/* The line that is being typed is for the readers now, as it is */
+static void tty_inbuf_commit(struct tty *t)
+{
+    ASSERT(!is_preemption_enabled());
+    t->line_len = 0;
+    kcond_signal_all(&t->input_cond);
+}
+
+/*
+ * Is there room for `count` more bytes? If none of them ends a line, one place
+ * must be left after them, for that. So, a line that is being typed can always
+ * be ended, no matter how long it is: then a reader can take it, and make room.
+ * As on Linux, a line that is too long is cut.
+ */
+static bool tty_inbuf_has_room(struct tty *t, size_t count, bool line_end)
+{
+    const size_t room = TTY_INPUT_BS - ringbuf_get_elems(&t->input_ringbuf);
+
+    ASSERT(!is_preemption_enabled());
+    return room >= count + (line_end ? 0 : 1);
+}
 
 void tty_set_input_source(struct tty *t, void (*resume)(void *), void *ctx)
 {
@@ -191,11 +222,10 @@ void tty_set_input_source(struct tty *t, void (*resume)(void *), void *ctx)
  * end of the line, or a character that erases, or one that sends a signal: all
  * of them go through. Any other one that does not fit is dropped.
  *
- * With `false`, the driver has to wait until the tty calls it. The answer can
- * change when a reader takes something, when the input is flushed, and when the
- * termios change, as there might be nothing to read with the new ones. All of
- * them call tty_resume_source() in the section of the change, and the question
- * is one section too. So, no call is missed: a change comes either before the
+ * With `false`, the driver has to wait until the tty calls it. The answer
+ * depends on what the readers take, on a flush and on the termios. All of them
+ * call tty_resume_source() in the section of the change, and the question is
+ * one section too. So, no call is missed: a change comes either before the
  * question, which sees it, or after it, and then it finds the driver held.
  */
 bool tty_wants_input(struct tty *t)
@@ -206,7 +236,7 @@ bool tty_wants_input(struct tty *t)
 
     disable_preemption();
     {
-        wanted = !ringbuf_is_full(&t->input_ringbuf) || !tty_read_ready_int(t);
+        wanted = tty_inbuf_has_room(t, 1, false) || !tty_read_ready_int(t);
         ASSERT(!wanted || !t->source_held); /* otherwise, a call is missing */
 
         if (!wanted)
@@ -231,7 +261,6 @@ void tty_inbuf_reset(struct tty *t)
     disable_preemption();
     {
         ringbuf_reset(&t->input_ringbuf);
-        t->end_line_delim_count = 0;
         t->line_len = 0;
         tty_resume_source(t);
     }
@@ -239,104 +268,40 @@ void tty_inbuf_reset(struct tty *t)
 }
 
 /*
- * After a change of the termios, other characters can be line delimiters. The
- * line that is being typed is what comes after the last of them, so it can be
- * shorter now, and its first bytes are for the readers. It's never longer: what
- * came before the line was already for them.
- */
-static void tty_inbuf_recount_delims(struct tty *t)
-{
-    struct ringbuf *const rb = &t->input_ringbuf;
-    u32 after_last = 0;
-
-    ASSERT(!is_preemption_enabled());
-    t->end_line_delim_count = 0;
-
-    if (!(t->c_term.c_lflag & ICANON)) {
-        t->line_len = 0;
-        return;
-    }
-
-    for (u32 i = 0; i < ringbuf_get_elems(rb); i++) {
-
-        after_last++;
-
-        if (tty_is_line_delim_char(t, ringbuf_peek_elem1(rb, i))) {
-            t->end_line_delim_count++;
-            after_last = 0;
-        }
-    }
-
-    if (after_last < t->line_len) {
-
-        memmove(t->line_undo,
-                t->line_undo + t->line_len - after_last,
-                after_last * sizeof(t->line_undo[0]));
-
-        t->line_len = after_last;
-    }
-}
-
-/*
- * To be called after a change of the termios. The delimiters depend on them,
- * and a reader might have something to read now: without ICANON, for example,
- * also a line that has no end yet. Or nothing anymore: with ICANON, if no line
- * has an end. Then, who types has to go on, to end it.
+ * To be called after a change of the termios. Without ICANON there is no line:
+ * what was typed of it is for the readers. In any case, there might be
+ * something to read now, for example with another VMIN. When other characters
+ * end a line, that's for what is typed from here on: the line that is being
+ * typed does not change.
  */
 void tty_inbuf_on_termios_change(struct tty *t)
 {
-    tty_inbuf_recount_delims(t);
+    if (!(t->c_term.c_lflag & ICANON))
+        t->line_len = 0;
+
     kcond_signal_all(&t->input_cond);
     tty_resume_source(t);
 }
 
 /*
- * Is there room for one more byte? There is always, if it ends a line: it can
- * go in the place of the character before it. As on Linux, a line that is too
- * long is cut: without its end, no reader could ever take it, and make room.
- */
-static bool tty_inbuf_has_room(struct tty *t, bool line_end)
-{
-    return line_end || !ringbuf_is_full(&t->input_ringbuf);
-}
-
-/*
- * Adds a byte to the input, together with what undoes its echo. This is the
- * only function that does it. Returns false if there is no room.
+ * Adds a byte to the line that is being typed, together with what undoes its
+ * echo. If it ends the line, all of that is for the readers. Without ICANON,
+ * each byte is. This is the only function that adds a byte to the input.
+ * Returns false if there is no room.
  */
 static bool tty_inbuf_add(struct tty *t, u8 c, u16 undo)
 {
-    struct ringbuf *const rb = &t->input_ringbuf;
     const bool canon = !!(t->c_term.c_lflag & ICANON);
     const bool line_end = canon && tty_is_line_delim_char(t, c);
-    u8 last;
 
-    ASSERT(!is_preemption_enabled());
-
-    if (!tty_inbuf_has_room(t, line_end))
+    if (!tty_inbuf_has_room(t, 1, line_end))
         return false;
 
-    if (ringbuf_is_full(rb)) {
-
-        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, &last));
-
-        if (t->line_len)
-            t->line_len--;
-        else if (tty_is_line_delim_char(t, last))
-            t->end_line_delim_count--;
-    }
-
-    DEBUG_CHECKED_SUCCESS(ringbuf_write_elem1(rb, c));
-
-    if (line_end) {
-        t->end_line_delim_count++;
-        t->line_len = 0;
-    } else if (canon) {
-        t->line_undo[t->line_len++] = undo;
-    }
+    DEBUG_CHECKED_SUCCESS(ringbuf_write_elem1(&t->input_ringbuf, c));
+    t->line_undo[t->line_len++] = undo;
 
     if (line_end || !canon)
-        kcond_signal_all(&t->input_cond);
+        tty_inbuf_commit(t);
 
     return true;
 }
@@ -493,8 +458,8 @@ static void tty_edit_line(struct tty *t, int ctrl_type)
  * On a video terminal, the echo goes through the parser of the escape sequences
  * as any other text. So, with ECHOCTL off, it can be the last byte of a query
  * that the user has typed by hand. Then the reply comes from inside the echo,
- * and it's in the input before that byte. If it takes the last free place, the
- * byte is dropped, and there is no echo to undo: it has drawn nothing.
+ * and it's in the input before that byte. If it leaves no room for the byte,
+ * that is dropped, and there is no echo to undo: it has drawn nothing.
  */
 static void tty_type(struct tty *t, u8 c)
 {
@@ -503,7 +468,7 @@ static void tty_type(struct tty *t, u8 c)
 
     ASSERT(!is_preemption_enabled());
 
-    if (!tty_inbuf_has_room(t, canon && tty_is_line_delim_char(t, c)))
+    if (!tty_inbuf_has_room(t, 1, canon && tty_is_line_delim_char(t, c)))
         return;
 
     undo = tty_draw_echo(t, c, tty_get_echo_type(t, c));
@@ -541,7 +506,7 @@ void tty_send_reply(struct tty *t, const char *buf, size_t len)
 {
     disable_preemption();
     {
-        if (ringbuf_get_elems(&t->input_ringbuf) + len <= TTY_INPUT_BS) {
+        if (tty_inbuf_has_room(t, len, false)) {
             for (size_t i = 0; i < len; i++)
                 DEBUG_CHECKED_SUCCESS(tty_inbuf_add(t, (u8)buf[i], 0));
         }
@@ -697,18 +662,25 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
 /* Is there something for a read()? If not, a blocking one waits for it */
 bool tty_read_ready_int(struct tty *t)
 {
-    if (t->c_term.c_lflag & ICANON)
-        return t->end_line_delim_count > 0;
+    bool ready;
 
-    /* Raw mode handling */
-    return ringbuf_get_elems(&t->input_ringbuf) >= t->c_term.c_cc[VMIN];
+    disable_preemption(); /* poll() asks too, with the preemption enabled */
+    {
+        ready = t->c_term.c_lflag & ICANON
+            ? tty_inbuf_ready(t) > 0
+            : tty_inbuf_ready(t) >= t->c_term.c_cc[VMIN];
+    }
+    enable_preemption();
+    return ready;
 }
 
 /*
  * Takes the first line, or what is left of it, up to `len` bytes. There must be
- * one. An EOF ends the line, but it's not among the bytes, so with nothing else
- * in the line the result is 0. If it comes right after the last byte that has a
- * place in `buf`, it's taken too: it is not an empty line for the next read.
+ * something for the readers. What was typed without ICANON can have no end:
+ * then, all of it is taken. An EOF ends the line, but it's not among the bytes,
+ * so with nothing else in the line the result is 0. If it comes right after the
+ * last byte that has a place in `buf`, it's taken too: it is not an empty line
+ * for the next read.
  */
 static size_t tty_inbuf_take_line(struct tty *t, char *buf, size_t len)
 {
@@ -716,9 +688,9 @@ static size_t tty_inbuf_take_line(struct tty *t, char *buf, size_t len)
     bool end_of_line = false;
     size_t n = 0;
 
-    ASSERT(t->end_line_delim_count > 0);
+    ASSERT(tty_inbuf_ready(t) > 0);
 
-    while (!end_of_line) {
+    while (!end_of_line && tty_inbuf_ready(t) > 0) {
 
         u8 c = ringbuf_peek_elem1(rb, 0);
         const bool eof = tty_is_special_char(t, c, VEOF);
@@ -732,9 +704,6 @@ static size_t tty_inbuf_take_line(struct tty *t, char *buf, size_t len)
         if (!eof)
             buf[n++] = (char)c;
     }
-
-    if (end_of_line)
-        t->end_line_delim_count--;
 
     return n;
 }

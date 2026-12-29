@@ -32,7 +32,6 @@ struct tty {
     struct ringbuf input_ringbuf;
     char *input_buf;             /* the buffer of input_ringbuf */
     struct kcond input_cond;     /* signal when we can read from input_rb */
-    int end_line_delim_count;
     u32 line_len;                /* the last bytes there are the line that is
                                     being typed: how many they are */
     u16 *line_undo;              /* for each of them, what undoes its echo */

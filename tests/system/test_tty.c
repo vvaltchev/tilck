@@ -862,7 +862,7 @@ static bool tty_unread_make_rest(int fd)
  */
 int cmd_tty_unread(int argc, char **argv)
 {
-    struct termios tio, raw;
+    struct termios tio, raw, no_eol;
     int fd, fd2, pid, rc, wstatus;
     bool ok = true;
 
@@ -889,6 +889,22 @@ int cmd_tty_unread(int argc, char **argv)
     tcsetattr(fd, TCSANOW, &raw);
     tcsetattr(fd, TCSANOW, &tio);
     ok &= tty_unread_check("the rest", fd, 10, "0n");
+
+    printf("A line with no end, and a switch of ICANON\n");
+    no_eol = tio;
+    no_eol.c_cc[VEOL] = 0;
+    tcsetattr(fd, TCSANOW, &no_eol);
+    rc = write(fd, "\033[5n", 4);
+    ok &= tty_unread_check("before the switch", fd, 10, "") && rc == 4;
+    tcsetattr(fd, TCSANOW, &raw);
+    tcsetattr(fd, TCSANOW, &no_eol);
+    ok &= tty_unread_check("off and on again", fd, 10, "\033[0n");
+    tcsetattr(fd, TCSANOW, &raw);
+    ok &= tty_kbflush_make_input(fd);
+    tcsetattr(fd, TCSANOW, &no_eol);
+    ok &= tty_unread_check("typed without it", fd, 10, "\033[0n");
+    ok &= tty_unread_check("nothing else", fd, 10, "");
+    tcsetattr(fd, TCSANOW, &tio);
 
     printf("Two handles\n");
     ok &= tty_unread_make_rest(fd);

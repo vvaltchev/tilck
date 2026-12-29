@@ -2342,7 +2342,6 @@ TEST_F(console_test, signal_chars_and_pending_input)
 
         type_all();
         ASSERT_EQ(string(buf, n), "def\n");
-        ASSERT_EQ(t->end_line_delim_count, 1);
         tty_inbuf_reset(t);
 
         t->c_term.c_lflag |= NOFLSH;
@@ -2575,7 +2574,6 @@ TEST_F(console_test_read, a_special_char_set_to_0_is_disabled)
 
         t->c_term.c_cc[cc] = 0;
         type(line);
-        EXPECT_EQ(t->end_line_delim_count, 1) << "c_cc[" << cc << "] = 0";
         EXPECT_EQ(read_tty(&h1), line) << "c_cc[" << cc << "] = 0";
         EXPECT_EQ(read_tty(&h1), nothing);
 
@@ -2608,8 +2606,10 @@ TEST_F(console_test_read, line_longer_than_the_buffer)
     const size_t max = t->input_ringbuf.max_elems;
 
     type(string(max + 10, 'a'));
+    EXPECT_EQ(t->input_ringbuf.elems, max - 1);
     EXPECT_EQ(read_tty(&h1), nothing);
     type("\n");
+    EXPECT_EQ(t->input_ringbuf.elems, max);
     EXPECT_EQ(read_tty(&h1), string(max - 1, 'a') + "\n");
     EXPECT_EQ(read_tty(&h1), nothing);
     type("x\n");
@@ -2619,6 +2619,90 @@ TEST_F(console_test_read, line_longer_than_the_buffer)
     type("ab\n" + string(max, 'a') + "\n");
     EXPECT_EQ(read_tty(&h1), "ab\n");
     EXPECT_EQ(read_tty(&h1), string(max - 4, 'a') + "\n");
+    EXPECT_EQ(read_tty(&h1), nothing);
+
+    /* An erase makes room in it. An EOF is an end as any other */
+    type(string(max + 10, 'a') + "\x7f" "bc\x04");
+    EXPECT_EQ(read_tty(&h1), string(max - 2, 'a') + "b");
+    EXPECT_EQ(read_tty(&h1), nothing);
+
+    /* It's full of lines, and there is nobody that reads them */
+    type(string(max, '\n') + "\na");
+    EXPECT_EQ(t->input_ringbuf.elems, max);
+
+    /* A reply is there with all of its bytes, or not at all */
+    for (size_t room : { 4, 5 }) {
+        tty_inbuf_reset(t);
+        type(string(max - room, 'a'));
+        tty_send_reply(t, "\033[0n", 4);
+        EXPECT_EQ(t->input_ringbuf.elems, room == 4 ? max - 4 : max - 1);
+    }
+}
+
+/*
+ * A switch of ICANON. What was typed before it can be read at once in any case,
+ * and nobody can erase it anymore. The values are the ones of Linux, measured
+ * with a pseudo terminal.
+ */
+TEST_F(console_test_read, a_switch_of_icanon)
+{
+    const auto canon = [&](bool on) {
+
+        if (on)
+            t->c_term.c_lflag |= ICANON;
+        else
+            t->c_term.c_lflag &= ~(tcflag_t)ICANON;
+
+        tty_on_termios_change(t);
+    };
+
+    const string kill(1, (char)t->c_term.c_cc[VKILL]);
+
+    /* Typed without it, read with it */
+    canon(false);
+    type("abc");
+    canon(true);
+    EXPECT_TRUE(tty_read_ready_int(t));
+    type("\x7f" + kill);
+    EXPECT_EQ(read_tty(&h1, 2), "ab");
+    EXPECT_EQ(read_tty(&h1), "c");
+    EXPECT_EQ(read_tty(&h1), nothing);
+    type("def\n");
+    EXPECT_EQ(read_tty(&h1), "def\n");
+
+    /* A line with no end yet */
+    type("abc");
+    EXPECT_FALSE(tty_read_ready_int(t));
+    canon(false);
+    EXPECT_TRUE(tty_read_ready_int(t));
+    canon(true);
+    EXPECT_TRUE(tty_read_ready_int(t));
+    type("\x7f");
+    EXPECT_EQ(read_tty(&h1), "abc");
+    type("d\n");
+    EXPECT_EQ(read_tty(&h1), "d\n");
+
+    /* With nothing there, there is no line */
+    canon(false);
+    canon(true);
+    EXPECT_FALSE(tty_read_ready_int(t));
+    EXPECT_EQ(read_tty(&h1), nothing);
+}
+
+/*
+ * The line that is being typed is not looked at again when other characters end
+ * a line: that's for what is typed from there on. As on Linux.
+ */
+TEST_F(console_test_read, another_eol_and_the_line_that_is_being_typed)
+{
+    type("axb");
+    t->c_term.c_cc[VEOL] = 'x';
+    tty_on_termios_change(t);
+    EXPECT_FALSE(tty_read_ready_int(t));
+    EXPECT_EQ(read_tty(&h1), nothing);
+
+    type("\x7f\x7f\x7f" "cx");
+    EXPECT_EQ(read_tty(&h1), "cx");
     EXPECT_EQ(read_tty(&h1), nothing);
 }
 
@@ -2650,19 +2734,9 @@ struct input_model {
 
     void add(char c) {
 
-        if (size() == max) {
-
-            if (!is_end(c))
-                return;
-
-            /* There is always a place for an end: the one of the last byte */
-            if (line.empty()) {
-                lines.back().back() = c;
-                return;
-            }
-
-            line.pop_back();
-        }
+        /* The last place is only for an end */
+        if (size() + !is_end(c) >= max)
+            return;
 
         line += c;
 
@@ -2673,7 +2747,7 @@ struct input_model {
     }
 
     void reply(const string &s) {
-        if (size() + s.size() <= max)
+        if (size() + s.size() < max)
             for (char c : s)
                 add(c);
     }
@@ -2841,10 +2915,18 @@ public:
         port.erase(0, n);
     }
 
-    /* Many lines, more than what the terminal can keep, by `extra` bytes */
+    /*
+     * How much the terminal takes from the driver. There is one place more, but
+     * it's for the end of a line, and nobody knows what the next byte is.
+     */
+    size_t max_taken() {
+        return t->input_ringbuf.max_elems - 1;
+    }
+
+    /* Many lines, more than what the terminal takes, by `extra` bytes */
     string lines_that_do_not_fit(size_t extra) {
 
-        const size_t len = t->input_ringbuf.max_elems + extra;
+        const size_t len = max_taken() + extra;
         string s;
 
         for (int i = 0; s.size() < len; i++)
@@ -2954,13 +3036,9 @@ TEST_F(console_test_source, what_ends_a_refusal)
         { "another mode of the keyboard", [&] {
             tty_set_medium_raw_mode(t, false);
         } },
-        { "new termios: no line there has an end anymore", [&] {
-            t->c_term.c_lflag |= ICANON;
-            tty_on_termios_change(t);
-        } },
     };
 
-    for (const auto &c : cases) {
+    const auto refuse_one = [&](const char *what) {
 
         /* Without ICANON, what is typed can be read, also without its end */
         tty_reset_termios(t);
@@ -2969,16 +3047,34 @@ TEST_F(console_test_source, what_ends_a_refusal)
         tty_on_termios_change(t);
 
         calls = 0;
-        port = string(t->input_ringbuf.max_elems + 1, 'a');
+        port = string(max_taken() + 1, 'a');
         run_job();
-        ASSERT_EQ(port, "a") << c.what;
-        ASSERT_EQ(calls, 0) << c.what;
+        ASSERT_EQ(port, "a") << what;
+        ASSERT_EQ(calls, 0) << what;
+    };
 
+    for (const auto &c : cases) {
+        refuse_one(c.what);
         c.func();
         EXPECT_EQ(calls, 1) << c.what;
         run_job();
         EXPECT_EQ(port, "") << c.what;
     }
+
+    /*
+     * The termios are a part of the question, so new ones make the driver ask
+     * again. It's refused again, as there is still something to read.
+     */
+    refuse_one("new termios");
+    t->c_term.c_lflag |= ICANON;
+    tty_on_termios_change(t);
+    EXPECT_EQ(calls, 1);
+    run_job();
+    EXPECT_EQ(port, "a");
+    EXPECT_EQ(read_tty(&h1), string(max_taken(), 'a'));
+    EXPECT_EQ(calls, 2);
+    run_job();
+    EXPECT_EQ(port, "");
 }
 
 /*
@@ -3635,7 +3731,7 @@ TEST_F(console_test_editing, kill_erases_the_line)
     EXPECT_EQ(text_at(1), "three");
     type(werase + werase + kill);
     EXPECT_EQ(input(), "one\n");
-    EXPECT_EQ(t->end_line_delim_count, 1);
+    EXPECT_TRUE(tty_read_ready_int(t));
 }
 
 /* A line, or a word, that takes most of the screen */
@@ -7318,20 +7414,22 @@ TEST_F(console_test_editing, a_query_that_is_typed)
     check("", 0, "");
 
     /* There is room for the reply only: the last byte does not fit anymore */
-    line = string(TTY_INPUT_BS - 3 - reply.size(), 'x');
+    line = string(TTY_INPUT_BS - 1 - 3 - reply.size(), 'x');
     type(line);
     console_write("\033[H\033[J");
     type(query);
     line += "\033[6" + reply;
-    ASSERT_EQ(line.size(), (size_t)TTY_INPUT_BS);
+    ASSERT_EQ(line.size(), (size_t)TTY_INPUT_BS - 1);
     check("", 0, line);
-
-    /* There is no room for a reply, not even for a part of it */
-    type(erase + erase + query);
-    line.resize(line.size() - 2);
-    check("", 0, line + "\033[");
     type(kill);
     ASSERT_EQ(input(), "");
+
+    /* There is room for a part of the reply: it's all dropped */
+    line = string(TTY_INPUT_BS - 1 - query.size(), 'x');
+    type(line);
+    console_write("\033[H\033[J");
+    type(query);
+    check("", 0, line + query);
 }
 
 /* Only the line can be erased: not what was typed when there was no line */
@@ -7355,36 +7453,23 @@ TEST_F(console_test_editing, erase_does_not_reach_what_comes_before_the_line)
 }
 
 /*
- * A character of the line becomes the end of one. What comes after it is still
- * the line that is being typed, and what undoes each echo is still its own.
+ * When a character of the line becomes one that ends a line, nothing happens to
+ * the line: an erase still reaches all of it.
  */
-TEST_F(console_test_editing, a_new_line_end_in_the_middle_of_the_line)
+TEST_F(console_test_editing, another_eol_in_the_middle_of_the_line)
 {
     type("ab\x01x\t\x01" "c");
     check("ab^Ax   ^Ac", 11, "ab\x01x\t\x01" "c");
 
     t->c_term.c_cc[VEOL] = 'x';
     tty_on_termios_change(t);
-    EXPECT_TRUE(tty_read_ready_int(t));
 
-    type(erase);
-    check("ab^Ax   ^A", 10, "ab\x01x\t\x01");
-    type(erase);
-    check("ab^Ax", 8, "ab\x01x\t");
-    type(erase);
+    type(erase + erase + erase);
     check("ab^Ax", 5, "ab\x01x");
-
-    /* That line has its end now */
-    type(erase + werase + kill);
-    check("ab^Ax", 5, "ab\x01x");
-
-    /* And it's not an end anymore: but the line does not get longer */
-    t->c_term.c_cc[VEOL] = 0;
-    tty_on_termios_change(t);
-    EXPECT_FALSE(tty_read_ready_int(t));
-    type("d");
     type(erase + erase);
-    check("ab^Ax", 5, "ab\x01x");
+    check("ab", 2, "ab");
+    type(kill);
+    check("", 0, "");
 }
 
 /*

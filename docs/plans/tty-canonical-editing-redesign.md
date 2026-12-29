@@ -16,9 +16,13 @@ what went wrong before that. Two parts of it are not true anymore:
 **The line discipline owns the line** (`kernel/tty/tty_input.c`).
 
 - The line that is being typed is the last bytes of the input ring: `line_len`
-  is how many they are. No reader takes them. When its end is typed, the line is
-  for the readers, and the next one is empty. Nothing before it can be edited:
-  not the lines that have an end, and not what was typed before ICANON came on.
+  is how many they are. No reader takes them. All the bytes before them are for
+  the readers, and nobody can edit those. When the end of the line is typed,
+  `line_len` is 0: the line is for the readers, and the next one is empty.
+- Without ICANON there is no line: each byte is for the readers as soon as it's
+  typed. When ICANON goes off, what was typed of the line is too. So, a switch
+  never hides something from the readers, and an erase never reaches what was
+  typed before it.
 - ERASE takes its last character back. WERASE takes back the last word: the
   blanks at the end, spaces and tabs, and then what is there up to the previous
   blank. KILL takes back the whole line. They are editing commands, handled
@@ -59,10 +63,14 @@ section too: the end of a line, any byte without ICANON, a change of the
 termios. SIGCONT wakes a reader up as well, as it can be in the background after
 a stop. See `tty_read_int()`.
 
+**A line can always be ended.** The last free place of the ring is only for a
+byte that ends a line. So the longest line has 1023 characters and its end, and
+the program gets just what has an echo. See `tty_inbuf_has_room()`.
+
 **Nobody sleeps for room.** A byte that does not fit is dropped, and has no
 echo. But a serial port can hold its bytes back: they stay in the UART until its
 driver reads them. So, the driver asks before it takes each one, with
-`tty_wants_input()`. The answer is no when the buffer is full and there is
+`tty_wants_input()`. The answer is no when there is no room and there is
 something to read, as a reader can make room. Then the job of the driver is
 over, and the tty calls the driver when a reader takes something, when the input
 is flushed, or when the termios change. If the buffer is full of a line with no
@@ -81,7 +89,7 @@ serial tty gives way to a thread with a higher priority.
 
 One thing can happen inside the echo. With ECHOCTL off, a typed byte can be the
 last one of a query for the terminal, and then the reply comes from there: it's
-in the input before that byte. If it takes the last free place, the byte is
+in the input before that byte. If it leaves no room for the byte, that is
 dropped. See `tty_type()`.
 
 **No echo waits for a program's write**, and no erase of it. Each is a draw unit

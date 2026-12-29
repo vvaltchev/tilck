@@ -758,3 +758,40 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   `a356ea707` (the kernel ones a second time on the images that Actions
   rebuilt), and the three kernel ones on exp-work at `75dd27dea`, with step 4
   and the write that a signal ends.
+- 2026-12-28, step 6. What can be read is `elems - line_len`: the count of the
+  line ends, its recount and the line end that takes the place of a character
+  are gone. The last free place is for the end of a line. Problems 4, 5, 7, and
+  with step 5 all of 6. The model of the random test changes in two places, for
+  a full buffer: `add()` and `reply()`. Its changes of ICANON come with step 7,
+  when the end of a line is recorded. A change of the termios can't end a
+  refusal of `tty_wants_input()` anymore: nothing that can be read goes back to
+  the line. The tty still calls the driver there, which asks and is refused
+  again, so that nobody has to know that.
+- 2026-12-28, before step 7: the measure on Linux 7.3, on a pseudo terminal. ^D
+  is the VEOF character, "off" and "on" are changes of ICANON, and each string
+  is what one read() of 64 bytes gets.
+
+  | typed, and then | Linux |
+  |---|---|
+  | with ICANON: `abc^D`, off | `abc\0` |
+  | with ICANON: `^D`, off | `\0` |
+  | with ICANON: `abc^Ddef\n`, off | `abc\0def\n` |
+  | without: `abc`, on | `abc`, at once |
+  | without: `abc`, on, `def\n` | `abc`, `def\n` |
+  | without: `ab\ncd`, on | `ab\ncd` |
+  | without: `a^Db`, on | `a^Db`: it's data |
+  | with ICANON: `abc`, off, on, ERASE, `d\n` | `abc`, `d\n` |
+  | with ICANON: `one\ntwo\n`, off, on | `one\ntwo\n`: one line |
+  | with ICANON: `one\n`, off, `xy`, on | `one\nxy`: one line |
+  | with ICANON: `abc^Ddef\n`, off, on | `abc\0def\n`: one line |
+  | with ICANON: `abc^D`, off, on | `abc` |
+  | VEOL is x: `axb\n`, VEOL is 0 | `ax`, `b\n` |
+  | `axb\n`, VEOL is x | `axb\n` |
+  | `ax`, VEOL is x | nothing yet, then `ax\n` after Enter |
+  | `abc^D`, VEOF is y | `abc` |
+  | VEOF is y: `aby`, VEOF is ^D | `ab` |
+
+  Three rows are not what the section "The end of a line: recorded when typed"
+  says: the ones with "one line". Linux forgets where the lines end when ICANON
+  comes on, and all that is pending is one line. Here, the lines would stay the
+  ones that were typed. Step 7 waits for a decision on that.
