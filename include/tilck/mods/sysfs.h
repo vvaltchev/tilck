@@ -35,6 +35,10 @@ enum sysfs_buf_type {
      * stored once on close() (via store()). Suitable for big blobs of
      * MUTABLE data. Example: kernel coverage files.
      *
+     * load() and store(), and the hooks around them, run with the lock on
+     * the buffers of the whole sysfs instance held. So, they must not call
+     * sync() nor use any file. They can sleep.
+     *
      * `get_buf_sz` MUST be non-NULL and MUST return a positive value
      * (the buffer size in bytes).
      */

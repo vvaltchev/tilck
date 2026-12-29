@@ -299,3 +299,11 @@ What goes away after it:
   the one of the new program. An assertion went with the field, on the mappings
   that a vforked child leaves to its parent: none of them can have a handle of
   the child. Step 6 makes that fine, as the mapping keeps its handle alive.
+- 2026-12-29, before step 4: two more places that used a handle in a way that
+  the count does not allow, both in sysfs. An `open()` that fails halfway closed
+  the handle, with `fslock` held, and it lost a reference to the file system.
+  And `sync()` used the handles of other processes with nothing that kept them
+  there: it also lost what they had to store. The buffers and the list that it
+  walks have a mutex of their own now, one for the whole sysfs. The hook of
+  `dup()` cannot take it, as `fork()` calls that with the preemption disabled:
+  so it does not store what the old handle has in its buffer anymore.

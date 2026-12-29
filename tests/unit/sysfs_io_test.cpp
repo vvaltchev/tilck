@@ -9,6 +9,7 @@
 
 extern "C" {
     #include <tilck/common/page_size.h>
+    #include <tilck/kernel/sched.h>
     #include <tilck/mods/sysfs.h>
     #include <tilck/mods/sysfs_utils.h>
 }
@@ -63,6 +64,41 @@ data_load(struct sysobj *obj, void *data, void *buf, offt sz, offt off)
 {
     memset(buf, '#', static_cast<size_t>(sz));
     return sysobj_ptype_databuf.load(obj, data, buf, sz, off);
+}
+
+static int store_calls;
+
+static offt
+failing_load(struct sysobj *obj, void *data, void *buf, offt sz, offt off)
+{
+    return -EIO;
+}
+
+static offt
+failing_store(struct sysobj *obj, void *data, void *buf, offt sz)
+{
+    store_calls++;
+    return -EIO;
+}
+
+/* Callbacks that need the preemption to be as it was when the test began */
+static int preempt_count;
+static int preemptable_calls;
+
+static offt
+preemptable_load(struct sysobj *obj, void *data, void *buf, offt sz, offt off)
+{
+    EXPECT_EQ(get_preempt_disable_count(), preempt_count);
+    preemptable_calls++;
+    return data_load(obj, data, buf, sz, off);
+}
+
+static offt
+preemptable_store(struct sysobj *obj, void *data, void *buf, offt sz)
+{
+    EXPECT_EQ(get_preempt_disable_count(), preempt_count);
+    preemptable_calls++;
+    return sysobj_ptype_databuf.store(obj, data, buf, sz);
 }
 
 /*
@@ -415,6 +451,133 @@ TEST_F(sysfs_io, buffered_writes_on_one_handle)
 
     ASSERT_EQ(string(data, sizeof(data)), "abcdef..........");
     fs->fsops->syncfs(fs);
+}
+
+/* sync() stores what an open handle has written, and the next writes too */
+TEST_F(sysfs_io, buffered_write_and_sync)
+{
+    char buf[] = "abcd";
+    fs_handle h = nullptr;
+    struct mnt_fs *fs;
+
+    ASSERT_EQ(vfs_open("/t/data", &h, O_WRONLY, 0), 0);
+    fs = static_cast<struct fs_handle_base *>(h)->fs;
+
+    EXPECT_EQ(vfs_write(h, buf, 2), 2);
+    fs->fsops->syncfs(fs);
+    EXPECT_EQ(string(data, sizeof(data)), "ab..............");
+
+    EXPECT_EQ(vfs_write(h, buf + 2, 2), 2);
+    fs->fsops->syncfs(fs);
+    EXPECT_EQ(string(data, sizeof(data)), "abcd............");
+
+    vfs_close(h);
+    EXPECT_EQ(string(data, sizeof(data)), "abcd............");
+}
+
+/*
+ * A duplicate of a handle has a buffer of its own. What the old one has to
+ * store stays there, and it's still sync() that finds it, or its close.
+ */
+TEST_F(sysfs_io, buffered_dup_with_something_to_store)
+{
+    char buf[] = "abcd";
+    char all[sizeof(data)];
+    fs_handle h = nullptr, h2 = nullptr;
+    struct mnt_fs *fs;
+
+    ASSERT_EQ(vfs_open("/t/data", &h, O_RDWR, 0), 0);
+    fs = static_cast<struct fs_handle_base *>(h)->fs;
+    EXPECT_EQ(vfs_write(h, buf, 2), 2);
+
+    ASSERT_EQ(vfs_dup(h, &h2), 0);
+    EXPECT_EQ(vfs_pread(h2, all, sizeof(all), 0), (ssize_t)sizeof(all));
+    EXPECT_EQ(string(all, sizeof(all)), "................");
+    vfs_close(h2);
+    EXPECT_EQ(string(data, sizeof(data)), "................");
+
+    fs->fsops->syncfs(fs);
+    EXPECT_EQ(string(data, sizeof(data)), "ab..............");
+
+    EXPECT_EQ(vfs_write(h, buf + 2, 2), 2);
+    vfs_close(h);
+    EXPECT_EQ(string(data, sizeof(data)), "abcd............");
+}
+
+/* The callbacks of a file with a buffer can sleep, whoever calls them */
+TEST_F(sysfs_io, buffered_callbacks_can_sleep)
+{
+    char buf[] = "abcd";
+    fs_handle h = nullptr;
+    struct mnt_fs *fs;
+
+    data_type.load = &preemptable_load;
+    data_type.store = &preemptable_store;
+    preempt_count = get_preempt_disable_count();
+    preemptable_calls = 0;
+
+    ASSERT_EQ(vfs_open("/t/data", &h, O_RDWR, 0), 0);
+    fs = static_cast<struct fs_handle_base *>(h)->fs;
+
+    EXPECT_EQ(vfs_write(h, buf, 1), 1);
+    fs->fsops->syncfs(fs);
+    EXPECT_EQ(vfs_write(h, buf, 1), 1);
+    EXPECT_EQ(static_cast<struct fs_handle_base *>(h)->fops->sync(h), 0);
+    EXPECT_EQ(vfs_write(h, buf, 1), 1);
+    vfs_close(h);
+
+    EXPECT_EQ(preemptable_calls, 4);     /* load() once, store() three times */
+}
+
+/* A store() that fails is not tried again, by sync() nor by the close */
+TEST_F(sysfs_io, buffered_store_that_fails)
+{
+    char buf[] = "ab";
+    fs_handle h = nullptr;
+    struct mnt_fs *fs;
+
+    data_type.store = &failing_store;
+
+    for (int i = 0; i < 2; i++) {
+
+        store_calls = 0;
+        ASSERT_EQ(vfs_open("/t/data", &h, O_WRONLY, 0), 0);
+        fs = static_cast<struct fs_handle_base *>(h)->fs;
+        EXPECT_EQ(vfs_write(h, buf, 2), 2);
+
+        if (i)
+            fs->fsops->syncfs(fs);
+
+        vfs_close(h);
+        fs->fsops->syncfs(fs);
+        EXPECT_EQ(store_calls, 1);
+    }
+}
+
+/* An open() that fails, as load() does, leaves everything as it was */
+TEST_F(sysfs_io, buffered_open_that_fails)
+{
+    fs_handle h = nullptr;
+    struct mnt_fs *fs;
+    int fs_refs, inode_refs;
+    vfs_inode_ptr_t inode;
+
+    ASSERT_EQ(vfs_open("/t/data", &h, O_RDONLY, 0), 0);
+    fs = static_cast<struct fs_handle_base *>(h)->fs;
+    inode = fs->fsops->get_inode(h);
+    fs_refs = get_ref_count(fs);
+    inode_refs = fs->fsops->retain_inode(fs, inode);
+
+    data_type.load = &failing_load;
+
+    for (int i = 0; i < 3; i++) {
+        fs_handle h2 = nullptr;
+        EXPECT_EQ(vfs_open("/t/data", &h2, O_RDONLY, 0), -EIO);
+        EXPECT_EQ(get_ref_count(fs), fs_refs);
+    }
+
+    EXPECT_EQ(fs->fsops->release_inode(fs, inode), inode_refs - 1);
+    vfs_close(h);
 }
 
 /* As in any file: there are zeroes between the end of the data and a write */

@@ -81,6 +81,14 @@ sysfs_call_store(struct sysobj *obj,
     return rc;
 }
 
+/* The lock of the buffers: who loads, reads, changes or frees one holds it */
+static struct kmutex *
+sysfs_buf_lock(struct sysfs_handle *h)
+{
+    struct sysfs_data *d = h->fs->device_data;
+    return &d->buf_lock;
+}
+
 static int
 sysfs_load_data(struct sysfs_handle *h)
 {
@@ -91,6 +99,7 @@ sysfs_load_data(struct sysfs_handle *h)
     void *data;
     offt rc;
 
+    ASSERT(kmutex_is_curr_task_holding_lock(sysfs_buf_lock(h)));
     ASSERT(!h->file.data);
     ASSERT(!h->file.data_len);
     ASSERT(h->file.data_max_len > 0);
@@ -108,12 +117,8 @@ sysfs_load_data(struct sysfs_handle *h)
         return (int)rc;
     }
 
-    disable_preemption();
-    {
-        h->file.data = data;
-        h->file.data_len = rc;
-    }
-    enable_preemption();
+    h->file.data = data;
+    h->file.data_len = rc;
     return 0;
 }
 
@@ -129,49 +134,34 @@ sysfs_flush_data(struct sysfs_handle *sh)
     offt data_len = sh->file.data_len;
     void *data = sh->file.data;
 
+    ASSERT(kmutex_is_curr_task_holding_lock(sysfs_buf_lock(sh)));
     ASSERT(prop->type);
     ASSERT(sh->file.data_max_len > 0);
     ASSERT(sh->file.data != NULL);
 
-    disable_preemption();
-    {
-        if (list_is_node_in_list(&sh->file.dirty_node)) {
+    if (list_is_node_in_list(&sh->file.dirty_node)) {
 
-            /* We have to flush our buffer with a store() operation */
-
-            if (sysfs_call_store(obj, prop, prop_data, data, data_len) >= 0) {
-
-                list_remove(&sh->file.dirty_node);
-                list_node_init(&sh->file.dirty_node);
-
-            } else {
-
-                /* We ignore a failure in this case */
-            }
-        }
+        /*
+         * We have to flush our buffer with a store() operation. We ignore
+         * a failure in this case: the handle is not dirty anymore, as it
+         * might be the last time that somebody looks at it.
+         */
+        list_remove(&sh->file.dirty_node);
+        list_node_init(&sh->file.dirty_node);
+        sysfs_call_store(obj, prop, prop_data, data, data_len);
     }
-    enable_preemption();
 }
 
 static void
 sysfs_free_data(struct sysfs_handle *sh)
 {
     /* Reset the data* fields the way sysfs_load_data() expects them */
+    ASSERT(kmutex_is_curr_task_holding_lock(sysfs_buf_lock(sh)));
     ASSERT(!list_is_node_in_list(&sh->file.dirty_node));
 
-    if (sh->file.data) {
-        kfree2(sh->file.data, (size_t)sh->file.data_max_len);
-    }
-
+    kfree2(sh->file.data, (size_t)sh->file.data_max_len);
     sh->file.data = NULL;
     sh->file.data_len = 0;
-}
-
-static void
-sysfs_flush_and_free_data(struct sysfs_handle *sh)
-{
-    sysfs_flush_data(sh);
-    sysfs_free_data(sh);
 }
 
 static int
@@ -182,8 +172,12 @@ sysfs_fsync(fs_handle h)
 
     if (prop->type && prop->type->buf_type == SYSFS_BUF_BUFFERED) {
 
-        if (sh->file.data)
-            sysfs_flush_data(sh);
+        kmutex_lock(sysfs_buf_lock(sh));
+        {
+            if (sh->file.data)
+                sysfs_flush_data(sh);
+        }
+        kmutex_unlock(sysfs_buf_lock(sh));
     }
 
     return 0;
@@ -274,6 +268,27 @@ sysfs_read_oneshot(struct sysfs_handle *sh,
     return (offt)n;
 }
 
+static offt
+sysfs_read_buffered(struct sysfs_handle *sh, struct io_cursor *c, offt *pos)
+{
+    offt rc, rem;
+
+    if (!sh->file.data) {
+        if (sysfs_load_data(sh))
+            return 0;   /* no memory for the per-handle buffer */
+    }
+
+    rem = sh->file.data_len - *pos;
+
+    if (rem <= 0)
+        return 0;   /* at or past the end of the data, after a seek */
+
+    rc = MIN(rem, (offt)c->left);
+    rc = (offt)io_copy_to(c, sh->file.data + *pos, (size_t)rc);
+    *pos += rc;
+    return rc;
+}
+
 static ssize_t
 sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
@@ -284,7 +299,7 @@ sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
     void *pd = i->file.prop_data;
     char buf[SYSFS_LOAD_STORE_MAX];
     const offt sz = (offt)MIN(c->left, sizeof(buf));
-    offt rc = 0, rem;
+    offt rc = 0;
     size_t n;
 
     if (!prop->type || !prop->type->load)
@@ -304,19 +319,11 @@ sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
 
         case SYSFS_BUF_BUFFERED:
 
-            if (!sh->file.data) {
-                if (sysfs_load_data(sh))
-                    return 0;   /* no memory for the per-handle buffer */
+            kmutex_lock(sysfs_buf_lock(sh));
+            {
+                rc = sysfs_read_buffered(sh, c, pos);
             }
-
-            rem = sh->file.data_len - *pos;
-
-            if (rem <= 0)
-                break;   /* at or past the end of the data, after a seek */
-
-            rc = MIN(rem, (offt)c->left);
-            rc = (offt)io_copy_to(c, sh->file.data + *pos, (size_t)rc);
-            *pos += rc;
+            kmutex_unlock(sysfs_buf_lock(sh));
             break;
 
         case SYSFS_BUF_STREAM:
@@ -344,6 +351,46 @@ sysfs_file_read(fs_handle h, struct io_cursor *c, offt *pos)
     return (ssize_t)rc;
 }
 
+static offt
+sysfs_write_buffered(struct sysfs_handle *sh, struct io_cursor *c, offt *pos)
+{
+    struct sysfs_data *d = sh->fs->device_data;
+    offt rc, rem, gap;
+
+    if (!sh->file.data) {
+        if (sysfs_load_data(sh))
+            return -ENOSPC;   /* no memory for the per-handle buffer */
+    }
+
+    rem = sh->file.data_max_len - *pos;
+
+    if (rem <= 0)
+        return -EFBIG;   /* at the end of the buffer, or past it */
+
+    rc = MIN(rem, (offt)c->left);
+    rc = (offt)io_copy_from(c, sh->file.data + *pos, (size_t)rc);
+
+    if (!rc)
+        return 0;   /* nothing arrived: nothing changed */
+
+    /* After a seek, the write can leave a gap past the data: zeroes */
+    gap = *pos - sh->file.data_len;
+
+    if (gap > 0)
+        bzero(sh->file.data + sh->file.data_len, (size_t)gap);
+
+    *pos += rc;
+
+    if (*pos > sh->file.data_len)
+        sh->file.data_len = *pos;
+
+    /* It's there already, if this is not the first write */
+    if (!list_is_node_in_list(&sh->file.dirty_node))
+        list_add_tail(&d->dirty_handles, &sh->file.dirty_node);
+
+    return rc;
+}
+
 static ssize_t
 sysfs_file_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
@@ -352,9 +399,8 @@ sysfs_file_write(fs_handle h, struct io_cursor *c, offt *pos)
     struct sysobj_prop *prop = i->file.prop;
     struct sysobj *obj = i->file.obj;
     void *pd = i->file.prop_data;
-    struct sysfs_data *d = sh->fs->device_data;
     char buf[SYSFS_LOAD_STORE_MAX];
-    offt rc, rem, gap;
+    offt rc;
     size_t n;
 
     if (!prop->type || !prop->type->store)
@@ -390,40 +436,11 @@ sysfs_file_write(fs_handle h, struct io_cursor *c, offt *pos)
 
         case SYSFS_BUF_BUFFERED:
 
-            if (!sh->file.data) {
-                if (sysfs_load_data(sh))
-                    return -ENOSPC;   /* no memory for the per-handle buffer */
-            }
-
-            rem = sh->file.data_max_len - *pos;
-
-            if (rem <= 0)
-                return -EFBIG;   /* at the end of the buffer, or past it */
-
-            rc = MIN(rem, (offt)c->left);
-            rc = (offt)io_copy_from(c, sh->file.data + *pos, (size_t)rc);
-
-            if (!rc)
-                break;   /* nothing arrived: nothing changed */
-
-            /* After a seek, the write can leave a gap past the data: zeroes */
-            gap = *pos - sh->file.data_len;
-
-            if (gap > 0)
-                bzero(sh->file.data + sh->file.data_len, (size_t)gap);
-
-            *pos += rc;
-
-            disable_preemption();
+            kmutex_lock(sysfs_buf_lock(sh));
             {
-                if (*pos > sh->file.data_len)
-                    sh->file.data_len = *pos;
-
-                /* It's there already, if this is not the first write */
-                if (!list_is_node_in_list(&sh->file.dirty_node))
-                    list_add_tail(&d->dirty_handles, &sh->file.dirty_node);
+                rc = sysfs_write_buffered(sh, c, pos);
             }
-            enable_preemption();
+            kmutex_unlock(sysfs_buf_lock(sh));
             break;
 
         default:
@@ -487,10 +504,16 @@ sysfs_on_close(fs_handle h)
 
     prop = sh->inode->file.prop;
 
-    if (prop->type && prop->type->buf_type == SYSFS_BUF_BUFFERED &&
-        sh->file.data)
-    {
-        sysfs_flush_and_free_data(sh);
+    if (prop->type && prop->type->buf_type == SYSFS_BUF_BUFFERED) {
+
+        kmutex_lock(sysfs_buf_lock(sh));
+        {
+            if (sh->file.data) {
+                sysfs_flush_data(sh);
+                sysfs_free_data(sh);
+            }
+        }
+        kmutex_unlock(sysfs_buf_lock(sh));
     }
 }
 
@@ -507,22 +530,15 @@ sysfs_on_dup(fs_handle new_h)
 
     if (h2->inode->file.prop->type->buf_type == SYSFS_BUF_BUFFERED) {
 
-        if (h2->file.data) {
-
-            /*
-             * Flush the data in the buffers using the old handle in order to
-             * guarantee up-to-date data in case userland code decides to write
-             * on the file using the new handle.
-             */
-            sysfs_flush_data(h2);
-
-            /*
-             * Reset the data field in the new handle: it will be reloaded on
-             * demand in case of read/write.
-             */
-            h2->file.data = NULL;
-            sysfs_free_data(h2);       /* performs just reset */
-        }
+        /*
+         * The buffer and the place in the list are of the old handle, which
+         * stores what it has when it's closed. The new one loads its own on
+         * demand. We cannot store() anything here: that needs the lock of the
+         * buffers, and fork() calls us with the preemption disabled.
+         */
+        h2->file.data = NULL;
+        h2->file.data_len = 0;
+        list_node_init(&h2->file.dirty_node);
     }
 
     return 0;
@@ -608,7 +624,7 @@ sysfs_open_file(struct mnt_fs *fs, struct sysfs_inode *pos, fs_handle *out)
     struct sysobj_prop *prop = pos->file.prop;
     const offt size = sysfs_get_file_size(pos);
     enum sysfs_buf_type bt = SYSFS_BUF_ONESHOT;
-    offt rc;
+    int rc;
 
     if (prop->type)
         bt = prop->type->buf_type;
@@ -626,15 +642,22 @@ sysfs_open_file(struct mnt_fs *fs, struct sysfs_inode *pos, fs_handle *out)
     h->spec_flags = VFS_SPFL_NO_LF;
     h->inode = pos;
     list_node_init(&h->file.dirty_node);
-    retain_obj(pos);
 
     if (bt == SYSFS_BUF_BUFFERED) {
-        if ((rc = sysfs_load_data(h))) {
-            vfs_close(h);
-            return (int)rc;
+
+        kmutex_lock(sysfs_buf_lock(h));
+        {
+            rc = sysfs_load_data(h);
+        }
+        kmutex_unlock(sysfs_buf_lock(h));
+
+        if (rc) {
+            vfs_free_handle(h); /* not vfs_close(): it's not open yet */
+            return rc;
         }
     }
 
+    retain_obj(pos);
     *out = h;
     return 0;
 }

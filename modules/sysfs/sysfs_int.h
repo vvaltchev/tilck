@@ -5,6 +5,7 @@
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/bintree.h>
 #include <tilck/kernel/rwlock.h>
+#include <tilck/kernel/sync.h>
 
 #include <tilck/mods/sysfs.h>
 #include <tilck/mods/sysfs_utils.h>
@@ -72,6 +73,22 @@ struct sysfs_data {
     struct rwlock_wp rwlock;
     tilck_ino_t next_inode;
     time_t wrt_time;
+
+    /*
+     * Protects the buffers of the open SYSFS_BUF_BUFFERED files, that are in
+     * their handles, and the list of the ones with something to store. sync()
+     * gets there from the list, with no descriptor. The files of the other
+     * kinds never take it.
+     *
+     * It comes after `rwlock`, which open() holds while it loads a buffer, and
+     * nothing here is locked after it. The functions that register an object
+     * take no lock: that happens at boot, and no object is ever removed.
+     *
+     * The property's load() and store() run with it held, and so does the copy
+     * from and to the caller. That cannot get back here: a fault during a copy
+     * never enters a file system. See io_cursor_prepare().
+     */
+    struct kmutex buf_lock;
     struct list dirty_handles;
 };
 

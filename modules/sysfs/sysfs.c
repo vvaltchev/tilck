@@ -154,29 +154,23 @@ sysfs_syncfs(struct mnt_fs *fs)
     struct sysfs_handle *h;
     struct sysfs_data *d = fs->device_data;
 
-    while (true) {
+    /*
+     * The handles are of any process, and stay there as long as we have the
+     * lock: the close of a file needs it too. We keep it until the end, so it
+     * does end, also when somebody goes on writing.
+     */
+    kmutex_lock(&d->buf_lock);
+    {
+        while (!list_is_empty(&d->dirty_handles)) {
 
-        h = NULL;
+            h = list_first_obj(&d->dirty_handles,
+                               struct sysfs_handle,
+                               file.dirty_node);
 
-        disable_preemption();
-        {
-            if (!list_is_empty(&d->dirty_handles)) {
-
-                h = list_first_obj(&d->dirty_handles,
-                                   struct sysfs_handle,
-                                   file.dirty_node);
-
-                list_remove(&h->file.dirty_node);
-                list_node_init(&h->file.dirty_node);
-            }
+            sysfs_flush_data(h);     /* takes it off the list, too */
         }
-        enable_preemption();
-
-        if (!h)
-            break;
-
-        sysfs_fsync(h);
     }
+    kmutex_unlock(&d->buf_lock);
 }
 
 static const struct fs_ops static_fsops_sysfs =
@@ -660,10 +654,12 @@ create_sysfs(void)
     d->next_inode = 1;
     d->wrt_time = (time_t)get_timestamp();
     rwlock_wp_init(&d->rwlock, false);
+    kmutex_init(&d->buf_lock, 0);
     list_init(&d->dirty_handles);
     d->root = sysfs_create_inode_dir(d, NULL);
 
     if (!d->root) {
+        kmutex_destroy(&d->buf_lock);
         rwlock_wp_destroy(&d->rwlock);
         kfree_obj(d, struct sysfs_data);
         destory_fs_obj(fs);
