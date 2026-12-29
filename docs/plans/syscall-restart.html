@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tilck: restarting a system call after a signal (SA_RESTART)</title>
+<style>
+:root {
+    --bg: #fbfaf7;
+    --fg: #1d1f21;
+    --muted: #5f6368;
+    --rule: #dcd8cf;
+    --panel: #f2efe8;
+    --code-bg: #efece4;
+    --accent: #a5491f;
+    --link: #1f5fa5;
+    --ok: #2e6b3a;
+    --warn: #9a6a00;
+    --bad: #a12b2b;
+    --add-bg: #dff1e2;
+    --del-bg: #fae3e1;
+    --hl: #ffe27a;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #17181a;
+        --fg: #e3e1dc;
+        --muted: #9a9ca0;
+        --rule: #34363a;
+        --panel: #202225;
+        --code-bg: #23262a;
+        --accent: #e08a5b;
+        --link: #7fb2ea;
+        --ok: #7fc48d;
+        --warn: #d9b35a;
+        --bad: #e58080;
+        --add-bg: #1c3523;
+        --del-bg: #43201f;
+        --hl: #6f5a00;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.6 var(--sans);
+}
+main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem 6rem; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; letter-spacing: -.01em; }
+h2 {
+    font-size: 1.45rem; margin: 3.5rem 0 1rem; padding-top: 1rem;
+    border-top: 2px solid var(--rule);
+}
+h3 { font-size: 1.12rem; margin: 2.2rem 0 .6rem; }
+p, ul, ol, table, pre, .note { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.4rem; }
+li { margin-bottom: .3rem; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre {
+    font-family: var(--mono); font-size: .86em;
+    font-variant-ligatures: none;
+}
+code { background: var(--code-bg); padding: .08em .32em; border-radius: 3px; }
+.lede { font-size: 1.08rem; color: var(--muted); margin-bottom: 1.5rem; }
+.meta { color: var(--muted); font-size: .9rem; margin-bottom: 2rem; }
+.id {
+    font-family: var(--mono); font-size: .82em; font-weight: 600;
+    color: var(--accent); white-space: nowrap;
+}
+.note {
+    background: var(--panel); border-left: 3px solid var(--accent);
+    padding: .8rem 1rem; border-radius: 0 5px 5px 0;
+}
+.note > :last-child { margin-bottom: 0; }
+.tbl { overflow-x: auto; margin-bottom: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 0; }
+th, td {
+    text-align: left; vertical-align: top; padding: .5rem .65rem;
+    border-bottom: 1px solid var(--rule);
+}
+th {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); border-bottom: 2px solid var(--rule); white-space: nowrap;
+}
+td.diff { color: var(--bad); font-weight: 600; }
+td.was { background: var(--del-bg); }
+td.now { background: var(--add-bg); }
+tr.grp td {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); font-weight: 600; padding-top: 1rem;
+}
+.pill {
+    display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .03em;
+    padding: .05rem .45rem; border-radius: 999px; border: 1px solid currentColor;
+    white-space: nowrap;
+}
+.pill.warn { color: var(--warn); }
+.pill.ok { color: var(--ok); }
+.pill.muted { color: var(--muted); }
+details.more {
+    border-left: 3px solid var(--rule); padding: 0 0 0 1rem;
+    margin: 0 0 1rem;
+}
+details.more > summary {
+    cursor: pointer; color: var(--link); font-size: .9rem; padding: .15rem 0;
+}
+details.more[open] > summary { margin-bottom: .7rem; }
+details.more > :last-child { margin-bottom: 0; }
+.short {
+    background: var(--panel); border-radius: 6px; padding: .8rem 1rem;
+    margin: 0 0 1rem;
+}
+.short > :last-child { margin-bottom: 0; }
+.short ul { margin: .35rem 0 .6rem; }
+.cap { color: var(--muted); font-size: .88rem; }
+svg.dia {
+    display: block; width: 100%; height: auto; margin: 0 0 .5rem;
+    font-family: var(--sans);
+}
+svg.dia text { fill: var(--fg); font-size: 12.5px; }
+svg.dia text.m { fill: var(--muted); }
+svg.dia text.b { font-weight: 700; }
+svg.dia .mono { font-family: var(--mono); font-size: 11.5px; }
+svg.dia text.lab {
+    fill: var(--muted); font-size: 11px; font-weight: 700;
+    letter-spacing: .06em;
+}
+svg.dia text.badt { fill: var(--bad); }
+svg.dia text.okt { fill: var(--ok); }
+svg.dia .bx { fill: var(--panel); stroke: var(--rule); }
+svg.dia .sec { fill: var(--add-bg); stroke: var(--ok); }
+svg.dia .win { fill: var(--del-bg); stroke: var(--bad); stroke-dasharray: 5 3; }
+svg.dia .emp { fill: none; stroke: var(--rule); stroke-dasharray: 2 3; }
+svg.dia .arb { fill: none; stroke: var(--bad); stroke-width: 1.6; }
+svg.dia .aro { fill: none; stroke: var(--ok); stroke-width: 1.6; }
+svg.dia .dash { stroke-dasharray: 4 3; }
+.hdb { fill: var(--bad); }
+.hdo { fill: var(--ok); }
+svg.dia .dotb { fill: var(--bad); }
+svg.dia .doto { fill: var(--ok); }
+.gd {
+    border: 1px solid var(--rule); border-radius: 6px; margin-bottom: 1.5rem;
+    margin-top: 1.2rem;
+    background: var(--bg);
+    width: min(92vw, 94rem);
+    margin-left: calc((100% - min(92vw, 94rem)) / 2);
+}
+.gd-head {
+    background: var(--panel); padding: .4rem .8rem; font-size: .8rem;
+    color: var(--muted); display: flex; gap: .4rem 1rem; flex-wrap: wrap;
+    justify-content: space-between; border-radius: 6px 6px 0 0;
+}
+.gd-cols {
+    display: grid; grid-template-columns: 1fr 1fr; font-size: .72rem;
+    text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    border-top: 1px solid var(--rule); font-weight: 600;
+}
+.gd-cols > div { padding: .25rem .8rem; }
+.gd-cols > div + div { border-left: 1px solid var(--rule); }
+.gd-cols code { text-transform: none; letter-spacing: 0; }
+.gd-step { border-top: 1px solid var(--rule); }
+.gd-note {
+    display: flex; gap: .6rem; padding: .55rem .8rem; font-size: .9rem;
+    line-height: 1.45; background: var(--panel);
+}
+.gd-note .n {
+    flex: none; width: 1.45rem; height: 1.45rem; border-radius: 50%;
+    background: var(--accent); color: var(--bg); font-weight: 700;
+    font-size: .78rem; display: flex; align-items: center;
+    justify-content: center;
+}
+.gd-panes { display: grid; grid-template-columns: 1fr 1fr; }
+.pane { min-width: 0; background: var(--code-bg); }
+.pane + .pane { border-left: 1px solid var(--rule); }
+.pane pre {
+    margin: 0; border-radius: 0; padding: .45rem 0; font-size: .76rem;
+    line-height: 1.5; overflow-x: auto; background: none;
+}
+.pane pre .l {
+    display: block; position: relative; padding: 0 .7rem 0 1.5rem;
+    min-width: max-content;
+}
+.pane pre .l.add { background: var(--add-bg); }
+.pane pre .l.del { background: var(--del-bg); }
+.pane pre .l.add::before, .pane pre .l.del::before {
+    position: absolute; left: .5rem; font-weight: 700;
+}
+.pane pre .l.add::before { content: "+"; color: var(--ok); }
+.pane pre .l.del::before { content: "\2212"; color: var(--bad); }
+.pane pre .l.gap { color: var(--muted); font-style: italic; }
+.gd mark, mark.demo {
+    background: var(--hl); color: inherit; border-radius: 2px;
+    padding: 0 .12em; cursor: help; border-bottom: 1px dotted currentColor;
+}
+.gd mark:hover, .gd mark:focus { outline: 2px solid var(--accent); }
+#tip {
+    position: fixed; z-index: 20; max-width: 26rem; background: var(--fg);
+    color: var(--bg); padding: .45rem .65rem; border-radius: 5px;
+    font: .82rem/1.4 var(--sans); box-shadow: 0 3px 12px rgba(0, 0, 0, .3);
+    pointer-events: none;
+}
+#tip[hidden] { display: none; }
+.gd-legend { font-size: .9rem; color: var(--muted); }
+.gd-legend .lg { padding: 0 .35em; border-radius: 2px; white-space: nowrap; }
+.gd-legend .lg.add { background: var(--add-bg); color: var(--fg); }
+.gd-legend .lg.del { background: var(--del-bg); color: var(--fg); }
+.gd-legend mark.demo { color: var(--fg); cursor: default; }
+@media (max-width: 1000px) {
+    .gd { width: auto; margin-left: 0; }
+    .gd-cols { display: none; }
+    .gd-panes { grid-template-columns: 1fr; }
+    .pane + .pane { border-left: 0; border-top: 1px dashed var(--rule); }
+    .pane.old::before, .pane.new::before {
+        display: block; padding: .25rem .8rem 0; font: 600 .7rem var(--sans);
+        text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    }
+    .pane.old::before { content: "Today"; }
+    .pane.new::before { content: "Proposed"; }
+    .pane.new.done::before { content: "Now"; }
+}
+nav.toc {
+    background: var(--panel); padding: 1rem 1.25rem; border-radius: 6px;
+    columns: 2; column-gap: 2rem; font-size: .93rem;
+}
+nav.toc ol { margin: 0; padding-left: 1.3rem; }
+nav.toc li { break-inside: avoid; }
+@media (max-width: 640px) { nav.toc { columns: 1; } }
+dl.q dt { font-weight: 600; margin-top: 1.2rem; }
+dl.q dd { margin: .25rem 0 0 0; }
+dl.q dd p { margin-bottom: .4rem; }
+</style>
+</head>
+<body>
+
+<!-- The arrow heads that the diagrams share -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdb"/></marker>
+<marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdo"/></marker>
+</defs>
+</svg>
+
+<main>
+
+<h1>Restarting a system call after a signal: SA_RESTART</h1>
+<p class="lede">
+What Tilck does today when a signal interrupts a blocked system call, what it
+would take to restart the call as Linux does, on i386 and on riscv64, and
+whether it is worth it.
+</p>
+<p class="meta">
+Draft 1 &middot; 2026-12-28 &middot; a proposal for discussion: nothing of it
+is implemented &middot; &ldquo;today&rdquo; is <code>exp-work</code> at
+<code>75dd27dea</code> &middot; written by the architect session after
+reading <code>kernel/signal.c</code> and the system call entry of both
+architectures.
+</p>
+
+<div class="note">
+<p><b>How to read this.</b> Every chapter opens with its short version. What
+is below a blue &ldquo;Details&rdquo; line is for when you want more. In the
+code comparisons, today's code is on the left and the proposed code is on the
+right: <span class="gd-legend"><span class="lg del">removed</span>,
+<span class="lg add">added</span>, and a
+<mark class="demo">highlight</mark></span> has a note that appears when the
+pointer is on it. The proposed code is a sketch, to show the shape: no line
+of it is final.</p>
+<p>What stands behind a statement is marked:
+<span class="pill ok">read</span> in the code of the tree or of musl,
+<span class="pill ok">measured</span> today on Linux,
+<span class="pill muted">from the manual</span> for what Linux documents and
+nobody measured here yet,
+<span class="pill warn">my opinion</span> where it is one.</p>
+</div>
+
+<nav class="toc">
+<ol>
+    <li><a href="#short">The short version, and my opinion</a></li>
+    <li><a href="#today">What happens today</a></li>
+    <li><a href="#linux">What Linux has, and what Tilck does not need of it</a></li>
+    <li><a href="#design">The design: one value, one decision, one step back</a></li>
+    <li><a href="#i386">i386</a></li>
+    <li><a href="#riscv">riscv64</a></li>
+    <li><a href="#nested">More than one signal, walked through</a></li>
+    <li><a href="#calls">Which calls restart</a></li>
+    <li><a href="#correct">Why it is correct: six rules</a></li>
+    <li><a href="#tests">The tests</a></li>
+    <li><a href="#cost">What it costs</a></li>
+    <li><a href="#way">The way there</a></li>
+    <li><a href="#questions">Questions for you</a></li>
+</ol>
+</nav>
+
+<!-- ===================================================================== -->
+<h2 id="short">1. The short version, and my opinion</h2>
+
+<div class="short">
+<p><b>Today:</b> a blocked system call that a handled signal interrupts
+fails with EINTR, always. <code>sigaction()</code> accepts SA_RESTART and
+ignores it.</p>
+<p><b>Proposed:</b> three small things.</p>
+<ul>
+    <li>A call that was interrupted <i>before it did anything</i> says so
+        with one internal value, that no program ever sees.</li>
+    <li>The kernel does not write the result of a system call into the
+        saved registers until it knows how the call ends. So, until then,
+        those registers still <i>are</i> the call: its number and its
+        arguments.</li>
+    <li>At the one place where the kernel goes back to the program, that
+        value becomes one of two things: EINTR, or &ldquo;go back one
+        instruction&rdquo;. In the second case the program runs the same
+        call again, after the handler.</li>
+</ul>
+<p><b>Size:</b> about a hundred lines of kernel code, one comparison more on
+the way out of a system call, no new field anywhere, and no state: once the
+decision is taken the kernel remembers nothing about it.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th></th><th>Today</th><th>Proposed</th></tr>
+<tr><td>A handler installed with <code>signal()</code> (musl sets
+    SA_RESTART there <span class="pill ok">read</span>), and the program is
+    in <code>read()</code> on the terminal</td>
+    <td>the read fails with EINTR</td>
+    <td>the handler runs, and the read goes on as if nothing had
+        happened</td></tr>
+<tr><td>The same handler without SA_RESTART</td>
+    <td>EINTR</td><td>EINTR</td></tr>
+<tr><td>A signal that wakes a call and then is gone (a pending SIGTSTP with
+    a handler, cancelled by SIGCONT)</td>
+    <td>EINTR, for a signal that the program never sees</td>
+    <td>the call goes on</td></tr>
+<tr><td><code>poll()</code>, <code>select()</code>, <code>nanosleep()</code>,
+    <code>pause()</code>, <code>sigsuspend()</code></td>
+    <td>EINTR</td><td>EINTR, as on Linux
+    <span class="pill muted">from the manual</span></td></tr>
+<tr><td>A <code>write()</code> on a terminal that a signal finds before its
+    first unit</td>
+    <td>draws one unit and returns it (today's deliberate difference)</td>
+    <td>as Linux: starts over with SA_RESTART, EINTR without</td></tr>
+</table></div>
+
+<p><b>My opinion</b> <span class="pill warn">my opinion</span>: do it. Three
+reasons.</p>
+<ul>
+    <li><b>It is the larger half of running Linux programs unchanged.</b>
+        Every program that installs a handler with <code>signal()</code>
+        asks for SA_RESTART without knowing it, and is written for a system
+        where <code>read()</code> and <code>waitpid()</code> do not fail
+        because a child ended. musl's stdio drops its buffer and marks the
+        stream as failed on any error of a write, EINTR included
+        <span class="pill ok">read</span>. We met this twice today: the rule
+        for the terminal's write had to be bent around it.</li>
+    <li><b>Tilck's own design makes it much smaller than on Linux.</b> Linux
+        needs four internal values and a special system call. Tilck needs
+        one value and nothing else, because here a stop does not interrupt a
+        system call at all, and the calls that wait for a signal already
+        deal by themselves with the signals that run no handler
+        (<a href="#linux">chapter 3</a>).</li>
+    <li><b>The hard part you were afraid of is not there.</b> What makes
+        this fragile elsewhere is state: a second copy of a register, a flag
+        that says &ldquo;restart pending&rdquo;, a block of saved arguments.
+        This design has none. The decision is taken once, in one function,
+        and its whole effect is the value of the saved program counter.
+        A second or a third signal finds nothing to know about
+        (<a href="#nested">chapter 7</a>).</li>
+</ul>
+<p>What I would not do: copy the whole of Linux's behaviour. No restart of a
+sleep with the time that is left, no restart of <code>poll()</code>. They
+are not restarted on Linux either when a handler runs.</p>
+
+<!-- ===================================================================== -->
+<h2 id="today">2. What happens today</h2>
+
+<div class="short">
+<p>A call that can wait checks for a signal before it sleeps and after it
+wakes up, and fails with EINTR. On the way out of every system call,
+<code>process_signals()</code> picks the signal and, if it has a handler,
+saves the registers in a frame on the program's stack and points the
+program counter at the handler. The handler's return goes through
+<code>rt_sigreturn()</code>, which puts those registers back: with EINTR in
+the one that holds the result.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 920 150" role="img"
+     aria-label="Today: the program calls read, the call sleeps, a signal comes, the call returns EINTR, the handler runs, sigreturn restores the registers, and the program finds EINTR as the result of read.">
+<text x="0" y="12" class="lab">TODAY: A SIGNAL WITH A HANDLER, DURING read()</text>
+<text x="0" y="46" class="m">program</text>
+<rect class="bx" x="90" y="28" width="90" height="28" rx="3"/>
+<text x="135" y="46" text-anchor="middle" class="mono">read()</text>
+<rect class="bx" x="520" y="28" width="120" height="28" rx="3"/>
+<text x="580" y="46" text-anchor="middle">the handler</text>
+<rect class="win" x="770" y="28" width="140" height="28" rx="3"/>
+<text x="840" y="46" text-anchor="middle" class="badt">read() = EINTR</text>
+<text x="0" y="104" class="m">kernel</text>
+<rect class="bx" x="190" y="86" width="150" height="28" rx="3"/>
+<text x="265" y="104" text-anchor="middle">sleeps for input</text>
+<rect class="bx" x="350" y="86" width="160" height="28" rx="3"/>
+<text x="430" y="104" text-anchor="middle">result = EINTR, frame</text>
+<rect class="bx" x="650" y="86" width="110" height="28" rx="3"/>
+<text x="705" y="104" text-anchor="middle" class="mono">sigreturn</text>
+<circle class="dotb" cx="345" cy="72" r="5"/>
+<text x="345" y="64" text-anchor="middle" class="badt">signal</text>
+<path class="arb" d="M180 56 L190 86"/>
+<path class="arb" d="M510 86 L520 56"/>
+<path class="arb" d="M640 56 L650 86"/>
+<path class="arb" d="M760 86 L770 56" marker-end="url(#ahb)"/>
+<text x="0" y="142" class="m">The saved registers already hold EINTR when the frame is made, so that is what sigreturn gives back.</text>
+</svg>
+
+<p>The flag is taken and dropped in one place
+<span class="pill ok">read</span>:</p>
+<pre>    if (act.sa_flags &amp; SA_RESTART) {
+        /* For the moment, silently signore this important flag too. */
+    }</pre>
+
+<details class="more">
+<summary>Details: where the lack of it shows in the tree today</summary>
+<ul>
+    <li><code>tty_read_int()</code> has a comment that says it: &ldquo;On
+        Linux its system call starts over, and the signal comes first; here
+        it fails&rdquo;.</li>
+    <li>The debug panel reads its input in a loop that tries again on
+        EINTR.</li>
+    <li>The write on a terminal (commit <code>93705f97a</code>, today):
+        Linux gives EINTR or starts over when a signal comes before the
+        first byte. We could not, so the rule became &ldquo;the first unit
+        is always drawn&rdquo;, and one unit of text can come out after a
+        <code>^C</code>.</li>
+    <li>A wake-up for a signal that is then cancelled: a sleep that a signal
+        can end has a loop of its own for that case
+        (<code>kernel_sleep_int()</code>), and the other calls return EINTR
+        for a signal that never reaches the program.</li>
+</ul>
+</details>
+
+<details class="more">
+<summary>Details: what is already right, and makes this easy</summary>
+<ul>
+    <li><b>One way out.</b> Every system call ends in
+        <code>process_signals(curr, sig_in_syscall, r)</code>, with the
+        preemption disabled. There is no second path back to user
+        mode.</li>
+    <li><b>Nothing runs before the body.</b> An older hook that delivered
+        signals before the body of a call was removed, for two defects that
+        both came from a body running with registers that the signal code
+        had changed. The comment above <code>process_signals()</code> has
+        the story. This proposal keeps that rule and adds its mirror: the
+        registers are not changed <i>after</i> the body either, until the
+        decision.</li>
+    <li><b>A handler runs with every signal blocked</b>, until
+        <code>rt_sigreturn()</code> or until the handler itself changes the
+        mask. So two handlers nest only if a program asks for it.</li>
+    <li><b>A stop is not an interruption.</b> A task with a stop pending
+        goes on in the kernel and stops on its way out, as in the classic
+        UNIX kernels. So a stop and its SIGCONT never make a call fail, and
+        never need a restart.</li>
+    <li><b>The flag has a place to live.</b> SA_NOCLDSTOP is already kept as
+        a set of signals in the process (<code>sa_nocldstop</code>).
+        SA_RESTART is one more set.</li>
+</ul>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="linux">3. What Linux has, and what Tilck does not need of it</h2>
+
+<div class="short">
+<p>Linux has four internal results for an interrupted call, and one special
+system call. Tilck needs one result. The other three exist on Linux for
+cases that Tilck's design does not have.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>What an interrupted call asks for, on Linux</th>
+    <th>Who uses it there</th><th>In Tilck</th></tr>
+<tr><td>Restart, unless a handler without SA_RESTART runs</td>
+    <td><code>read()</code>, <code>write()</code>, <code>wait4()</code>,
+        <code>open()</code> of a FIFO, &hellip;</td>
+    <td><b>the one value of this proposal</b></td></tr>
+<tr><td>Restart always, whatever the handler says</td>
+    <td>a few calls that must not fail for a signal</td>
+    <td>not needed: no call of Tilck is in that position</td></tr>
+<tr><td>Restart only if <i>no</i> handler runs</td>
+    <td><code>pause()</code>, <code>sigsuspend()</code>,
+        <code>poll()</code>, <code>select()</code></td>
+    <td>not needed: these calls take the signals that run no handler inside
+        their own loop (<code>take_ignored_and_stop_signals()</code>), and
+        go on waiting <span class="pill ok">read</span></td></tr>
+<tr><td>Restart through a special system call, with arguments that the
+    kernel saved (the time that is left)</td>
+    <td><code>nanosleep()</code> and the like, when a <i>stop</i> interrupts
+        them</td>
+    <td>not needed: a stop does not interrupt a call here</td></tr>
+</table></div>
+<p class="cap">The Linux column is from its manual pages (signal(7)) and from
+how its console and tty code is known to behave
+<span class="pill muted">from the manual</span>. The first commit of the
+plan measures each row that matters, in the sandbox, before anything is
+built.</p>
+
+<p>This is the main reason for my opinion. The complexity that you were
+afraid of is real on Linux, and most of it is in rows two to four. Tilck
+gets the first row alone.</p>
+
+<!-- ===================================================================== -->
+<h2 id="design">4. The design: one value, one decision, one step back</h2>
+
+<div class="short">
+<ul>
+    <li><b>The value.</b> A call that a signal interrupts before it has done
+        anything returns an internal value in place of EINTR. I call it
+        <code>EINTR_NOTHING_DONE</code> here: the name says the condition
+        for returning it. A call that has done a part of its work returns
+        what it did, as today.</li>
+    <li><b>The registers.</b> Today the body's result is written into the
+        saved registers at once. Proposed: it stays in a local variable
+        until the decision. On i386 the register of the result is also the
+        one of the call's number; on riscv64 it is also the one of the first
+        argument. Not writing it means that nothing has to be saved to be
+        put back.</li>
+    <li><b>The decision.</b> One function ends every system call. It picks
+        the signal to deliver, as today, and then: if the result is the
+        internal value, either it turns it into EINTR (a handler without
+        SA_RESTART is about to run), or it steps the saved program counter
+        back to the instruction that made the call. Then it delivers the
+        signal, as today.</li>
+</ul>
+</div>
+
+<svg class="dia" viewBox="0 0 920 178" role="img"
+     aria-label="Proposed: the call returns the internal value, the kernel steps the saved program counter back and makes the handler's frame, the handler runs, sigreturn restores the registers, and the program executes the same call instruction again.">
+<text x="0" y="12" class="lab">PROPOSED: THE SAME SIGNAL, HANDLER WITH SA_RESTART</text>
+<text x="0" y="46" class="m">program</text>
+<rect class="bx" x="90" y="28" width="90" height="28" rx="3"/>
+<text x="135" y="46" text-anchor="middle" class="mono">read()</text>
+<rect class="bx" x="520" y="28" width="120" height="28" rx="3"/>
+<text x="580" y="46" text-anchor="middle">the handler</text>
+<rect class="sec" x="770" y="28" width="140" height="28" rx="3"/>
+<text x="840" y="46" text-anchor="middle" class="okt mono">read() again</text>
+<text x="0" y="104" class="m">kernel</text>
+<rect class="bx" x="190" y="86" width="150" height="28" rx="3"/>
+<text x="265" y="104" text-anchor="middle">sleeps for input</text>
+<rect class="sec" x="350" y="86" width="160" height="28" rx="3"/>
+<text x="430" y="104" text-anchor="middle">one step back, frame</text>
+<rect class="bx" x="650" y="86" width="110" height="28" rx="3"/>
+<text x="705" y="104" text-anchor="middle" class="mono">sigreturn</text>
+<circle class="doto" cx="345" cy="72" r="5"/>
+<text x="345" y="64" text-anchor="middle" class="okt">signal</text>
+<path class="aro" d="M180 56 L190 86"/>
+<path class="aro" d="M510 86 L520 56"/>
+<path class="aro" d="M640 56 L650 86"/>
+<path class="aro" d="M760 86 L770 56" marker-end="url(#aho)"/>
+<text x="0" y="142" class="m">The frame holds the registers of the call itself, with the program counter on the instruction that makes it.</text>
+<text x="0" y="160" class="m">sigreturn does what it always does. It does not know that a call is about to run again, and nothing in the kernel does.</text>
+</svg>
+
+<div class="gd">
+<div class="gd-head"><span><b>The end of a system call</b></span>
+<span><code>kernel/arch/i386/arch_syscalls.c (riscv64 is the same with a0 and a7)</code></span></div>
+<div class="gd-cols"><div>Today</div>
+<div>Proposed (a sketch)</div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>The result waits.</b> Today the body's result goes into the saved register at once. Proposed: it is a local value until the end.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">static void do_syscall(regs_t *r)</span><span class="l">{</span><span class="l">    struct task *curr = get_curr_task();</span><span class="l">    const u32 sn = r-&gt;eax;</span><span class="l">    const syscall_type fptr = syscalls[sn].fptr;</span><span class="l"> </span><span class="l">    enable_preemption();</span><span class="l">    {</span><span class="l">        trace_sys_enter(sn, ...);</span><span class="l del">        <mark tabindex="0" data-tip="On i386 eax is the number of the call when the program enters, and the result when it leaves. This line destroys the number. On riscv64 the same line destroys the first argument, in a0.">r-&gt;eax = (u32) fptr(...)</mark>;</span><span class="l">        trace_sys_exit(sn, r-&gt;eax, ...);</span><span class="l">    }</span><span class="l">    disable_preemption();</span><span class="l del">    process_signals(curr, sig_in_syscall, r);</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">static void do_syscall(regs_t *r)</span><span class="l">{</span><span class="l">    struct task *curr = get_curr_task();</span><span class="l">    const u32 sn = r-&gt;eax;</span><span class="l">    const syscall_type fptr = syscalls[sn].fptr;</span><span class="l add">    long ret;</span><span class="l"> </span><span class="l">    enable_preemption();</span><span class="l">    {</span><span class="l">        trace_sys_enter(sn, ...);</span><span class="l add">        <mark tabindex="0" data-tip="The saved registers are not touched. Until end_syscall() they are exactly what the program put in them to make the call.">ret = fptr(...)</mark>;</span><span class="l">        trace_sys_exit(sn, ret, ...);</span><span class="l">    }</span><span class="l">    disable_preemption();</span><span class="l add">    <mark tabindex="0" data-tip="The one function that writes the result of a system call, for every call and both architectures. It is generic code: the architecture gives it two small operations, to write the result and to step back.">end_syscall(curr, r, ret)</mark>;</span><span class="l">}</span></pre></div></div></div>
+</div>
+
+<div class="gd">
+<div class="gd-head"><span><b>The decision</b></span>
+<span><code>kernel/signal.c</code></span></div>
+<div class="gd-cols"><div>Today: process_signals(), for a system call</div>
+<div>Proposed (a sketch)</div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">2</span><div><b>One place decides.</b> The signal is picked as today. Then the internal value becomes a step back or EINTR, before the handler's frame is made.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">    sig = get_first_pending_sig(ti);</span><span class="l"> </span><span class="l">    if (UNLIKELY(sig &gt; 0))</span><span class="l">        sig = take_ignored_and_stop_signals(ti);</span><span class="l">    ...</span><span class="l">    if (sig &lt; 0)</span><span class="l">        return false;</span><span class="l"> </span><span class="l">    if (get_sig_action(ti, sig) == sig_action_handler) {</span><span class="l">        ...</span><span class="l">        setup_sig_handler(regs, ...);</span></pre></div><div class="pane new"><pre><span class="l">    sig = get_first_pending_sig(ti);</span><span class="l"> </span><span class="l">    if (UNLIKELY(sig &gt; 0))</span><span class="l">        sig = take_ignored_and_stop_signals(ti);</span><span class="l">    ...</span><span class="l add">    if (UNLIKELY(<mark tabindex="0" data-tip="One comparison on the way out of every system call. It is false unless a signal has just interrupted a call that can wait.">ret == -EINTR_NOTHING_DONE</mark>)) {</span><span class="l add"> </span><span class="l add">        if (<mark tabindex="0" data-tip="A handler is about to run, and it was installed without SA_RESTART. That is the only case in which the program sees EINTR.">runs_handler(ti, sig) &amp;&amp; !restarts(ti, sig)</mark>)</span><span class="l add">            ret = -EINTR;</span><span class="l add">        else</span><span class="l add">            <mark tabindex="0" data-tip="No signal at all (it was cancelled), or a handler with SA_RESTART. A signal that kills never comes back here.">step_back = true</mark>;</span><span class="l add">    }</span><span class="l add"> </span><span class="l add">    if (step_back)</span><span class="l add">        <mark tabindex="0" data-tip="i386: the saved eip goes back by the two bytes of int 0x80. riscv64: sepc goes back by the four bytes of ecall. The other registers are the call already.">arch_step_back_to_syscall(regs)</mark>;</span><span class="l add">    else</span><span class="l add">        <mark tabindex="0" data-tip="What do_syscall_int() does today, moved here. After this line, or the one above, the saved registers are final.">arch_set_syscall_result(regs, ret)</mark>;</span><span class="l add"> </span><span class="l">    if (sig &lt; 0)</span><span class="l">        return false;</span><span class="l"> </span><span class="l">    if (get_sig_action(ti, sig) == sig_action_handler) {</span><span class="l">        ...</span><span class="l">        setup_sig_handler(regs, ...);</span></pre></div></div></div>
+</div>
+
+<p>The frame of the handler is made <i>after</i> the decision. So what
+<code>rt_sigreturn()</code> puts back later is either a finished call, with
+its result, or a call that has not been made yet, with the program counter
+on its instruction.</p>
+
+<details class="more">
+<summary>Details: the internal value cannot reach a program</summary>
+<p>Every system call ends in that function, and that function either writes
+another value or steps back. The four calls that write the registers
+themselves (<code>fork()</code>, <code>vfork()</code>,
+<code>rt_sigreturn()</code> and the one for an unknown number) never wait
+for anything, so they never return it: an assertion in their path says so.
+One more assertion sits on the way back to user mode, in the debug builds:
+the register of the result is not the internal value.</p>
+</details>
+
+<details class="more">
+<summary>Details: the alternatives I looked at</summary>
+<ul>
+    <li><b>Write the result at once, and keep a copy of what it
+        destroys</b> (the number on i386, the first argument on riscv64).
+        This is how Linux does it. It costs a store on every system call and
+        a second place where the truth can be: the copy can be stale. Not
+        writing is less code and has no copy.</li>
+    <li><b>Call the body again inside the kernel</b>, without going back to
+        the program. It cannot work: the handler has to run in between, in
+        user mode, on the program's stack.</li>
+    <li><b>A flag in the task</b> (&ldquo;this call can restart&rdquo;) next
+        to a plain EINTR. Two results for one fact: the flag can outlive its
+        call. The single value cannot.</li>
+    <li><b>Leave it to the C library.</b> musl does not try again, and it
+        should not: only the kernel knows whether the call did
+        anything.</li>
+</ul>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="i386">5. i386</h2>
+
+<div class="short">
+<p><b>With <code>int 0x80</code></b>, which is what musl uses on Tilck: the
+saved <code>eip</code> goes back by two bytes. Nothing else.</p>
+<p><b>With <code>sysenter</code></b>, which only Tilck's own tests use: the
+saved <code>eip</code> is not after the program's instruction, it is a small
+piece of code of the kernel in the page that every process has. A step back
+there needs four instructions more in that page. It is a decision for you
+(<a href="#questions">chapter 13</a>).</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>Register</th><th>When the program enters</th>
+    <th>Today, after the body</th><th>Proposed, at the decision</th></tr>
+<tr><td><code>eax</code></td><td>the number of the call</td>
+    <td>the result: the number is gone</td><td>still the number</td></tr>
+<tr><td><code>ebx</code> &hellip; <code>ebp</code></td><td>the arguments</td>
+    <td>the arguments</td><td>the arguments</td></tr>
+<tr><td><code>eip</code></td><td>after <code>int 0x80</code></td>
+    <td>the same</td><td>the same; minus 2 for a step back</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: why two bytes is always right</summary>
+<p>A program gets into <code>handle_syscall()</code> through one gate only,
+the vector 0x80 of the interrupt table, and the instruction that goes
+through it is <code>int 0x80</code>: the bytes CD 80. After it,
+<code>eip</code> points to the next instruction. Two bytes back is that
+instruction again, whatever came before it.</p>
+</details>
+
+<details class="more">
+<summary>Details: sysenter</summary>
+<p><code>sysenter</code> saves nothing. Tilck's convention, as Linux's: the
+program pushes the address to return to, then <code>ecx</code>,
+<code>edx</code> and <code>ebp</code>, copies <code>esp</code> into
+<code>ebp</code> and executes <code>sysenter</code>. The kernel makes the
+saved registers look like the ones of <code>int 0x80</code>, with one
+difference: the saved <code>eip</code> is
+<code>sysexit_user_code</code>, three <code>pop</code> and a
+<code>ret</code> in the kernel's page of user code
+(<code>kernel/arch/i386/vdso.S</code>) <span class="pill ok">read</span>.</p>
+<p>So &ldquo;two bytes back&rdquo; means nothing there. A step back for
+<code>sysenter</code> is: point the saved <code>eip</code> at a second
+piece of code in the same page, which makes the call again.</p>
+<pre>.sysenter_again:            # proposed, next to .sysexit_user_code
+mov ecx, [esp + 8]          # the program's ecx and edx: sysexit uses
+mov edx, [esp + 4]          # these two registers to come back here
+mov ebp, esp                # where the program's stack is, as it did
+sysenter</pre>
+<p>The stack is still as the program left it, <code>eax</code> is still the
+number, and the call lands in <code>sysexit_user_code</code> as the first
+one would have. The one place where the kernel writes a saved register
+before the decision is here too: for a call with six arguments, it reads the
+sixth from the program's stack into the saved <code>ebp</code>. The four
+instructions set <code>ebp</code> again, so that does not matter.</p>
+<p>The other choice: a call made with <code>sysenter</code> is never
+restarted, and gets EINTR. It is less code by those four instructions and a
+branch, and it makes the result depend on how the program entered the
+kernel. musl does not use <code>sysenter</code> on Tilck: without a vDSO it
+has no way to know that it can.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="riscv">6. riscv64</h2>
+
+<div class="short">
+<p>The simplest case. The number of the call is in <code>a7</code>, which
+the kernel never writes. The result goes in <code>a0</code>, which is also
+the first argument: not writing it until the decision keeps the argument.
+<code>ecall</code> is always four bytes, and
+<code>handle_syscall()</code> adds 4 to the saved program counter when the
+program enters. A step back subtracts them.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>Register</th><th>When the program enters</th>
+    <th>Today, after the body</th><th>Proposed, at the decision</th></tr>
+<tr><td><code>a7</code></td><td>the number of the call</td>
+    <td>the number</td><td>the number</td></tr>
+<tr><td><code>a0</code></td><td>the first argument</td>
+    <td>the result: the argument is gone</td><td>still the argument</td></tr>
+<tr><td><code>a1</code> &hellip; <code>a5</code></td>
+    <td>the other arguments</td><td>the same</td><td>the same</td></tr>
+<tr><td><code>sepc</code></td><td><code>ecall</code>, then + 4</td>
+    <td>after <code>ecall</code></td>
+    <td>the same; minus 4 for a step back</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: the architectures to come</summary>
+<p>x86_64 enters with <code>syscall</code>, two bytes, and aarch64 with
+<code>svc</code>, four bytes, with the number in a register that the result
+does not use. Both fit the same two operations of the architecture: write
+the result, step back. Neither needs a saved copy of anything, for the same
+reason: the result is not written early.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="nested">7. More than one signal, walked through</h2>
+
+<div class="short">
+<p>This is where you expected the complexity. There is none to manage,
+because of one property: <b>after the decision, the kernel keeps nothing
+about it.</b> Its whole effect is in the saved registers, and those go into
+the handler's frame as any others. A second signal, a third, a handler
+inside a handler: each one saves and puts back registers, and none of them
+has to know what those registers mean.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>Case</th><th>What happens</th><th>What the program sees</th></tr>
+<tr><td><b>A.</b> One signal, handler with SA_RESTART</td>
+    <td>step back, frame, handler, <code>sigreturn</code>, the call
+        again</td>
+    <td>the call ends as if no signal had come</td></tr>
+<tr><td><b>B.</b> Two signals pending, the first handler with SA_RESTART,
+    the second without</td>
+    <td>the first one decides: step back. Its frame is made. On the way out
+        of its <code>sigreturn</code> the second handler gets a frame with
+        the same registers, runs, and returns. Then the call runs
+        again</td>
+    <td>both handlers ran; the call ends normally. The decision was taken
+        once, by the first signal delivered
+        <span class="pill muted">Linux: the same, to be measured</span></td></tr>
+<tr><td><b>C.</b> The same, in the other order</td>
+    <td>the first one decides: EINTR is written. Both handlers run</td>
+    <td>EINTR</td></tr>
+<tr><td><b>D.</b> A handler makes a call that waits, and a second signal
+    interrupts <i>that</i> call</td>
+    <td>only if the handler has unblocked the signal: Tilck blocks all of
+        them while a handler runs. Then the inner call gets its own
+        decision, and its own frame on top of the first</td>
+    <td>each call ends by its own signal's flag</td></tr>
+<tr><td><b>E.</b> The handler leaves with <code>longjmp()</code></td>
+    <td>the frame with the stepped-back registers is never put back</td>
+    <td>the call is abandoned, as on Linux</td></tr>
+<tr><td><b>F.</b> The signal is gone when the call ends (cancelled by
+    SIGCONT)</td>
+    <td>no signal to deliver: step back</td>
+    <td>nothing; today, EINTR</td></tr>
+<tr><td><b>G.</b> The signal kills</td>
+    <td>the process ends in the same function</td>
+    <td>nothing</td></tr>
+<tr><td><b>H.</b> A stop is pending too</td>
+    <td>the task stops first, in the same function, as today; after
+        SIGCONT the decision is taken with the signals that are there
+        then</td>
+    <td>as A, B, C or F</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: case B, step by step</summary>
+<ol>
+    <li>The program is in <code>read()</code>. SIGUSR1 (handler with
+        SA_RESTART) and SIGUSR2 (handler without) become pending. The read
+        wakes up and returns the internal value.</li>
+    <li>The end of the call picks SIGUSR1. Its handler restarts: the saved
+        program counter steps back. The frame for SIGUSR1 is made with those
+        registers, and all the signals are blocked.</li>
+    <li>The handler of SIGUSR1 runs and returns into
+        <code>rt_sigreturn()</code>, which puts the registers back and the
+        old mask. <code>rt_sigreturn()</code> is one of the four calls that
+        write the registers themselves: there is no result to decide
+        about.</li>
+    <li>On the way out of <code>rt_sigreturn()</code>, SIGUSR2 is pending
+        and no longer blocked. Its frame is made with the same registers.
+        Nothing is decided: no call has just returned the internal
+        value.</li>
+    <li>The handler of SIGUSR2 runs and returns. The program is back on the
+        instruction of the call, and makes it.</li>
+</ol>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="calls">8. Which calls restart</h2>
+
+<div class="short">
+<p>The rule for a call is one sentence: <b>it may return the internal value
+only if it has done nothing that a program can see.</b> No byte read or
+written, no child taken, nothing consumed. Then running it again is the
+same as running it for the first time.</p>
+<p>These are all the places that return EINTR today
+<span class="pill ok">read</span>.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>Call</th><th>Where</th><th>Proposed</th><th>Linux</th></tr>
+<tr><td><code>read()</code> on a terminal</td>
+    <td><code>tty_read_int()</code>, three places</td>
+    <td>restarts: nothing is taken from the input before the wait ends</td>
+    <td>restarts</td></tr>
+<tr><td><code>write()</code> on a terminal, before its first unit</td>
+    <td><code>term_write_in_units()</code></td>
+    <td>restarts; with some units drawn, the count, as today. Today's
+        &ldquo;the first unit is always drawn&rdquo; goes away</td>
+    <td>restarts <span class="pill ok">measured</span></td></tr>
+<tr><td><code>read()</code> and <code>write()</code> on a pipe</td>
+    <td><code>kernel/pipe.c</code>, two places</td>
+    <td>restarts when nothing was moved; otherwise the count</td>
+    <td>restarts</td></tr>
+<tr><td><code>waitpid()</code>, <code>wait4()</code></td>
+    <td><code>kernel/waitpid.c</code></td>
+    <td>restarts: a child is taken only when the call succeeds</td>
+    <td>restarts</td></tr>
+<tr><td>the wait for a task to end</td>
+    <td><code>kernel/process.c</code></td>
+    <td>to classify with its callers</td><td></td></tr>
+<tr><td><code>read()</code> of the tracer's events, <code>write()</code> on
+    the sound card</td>
+    <td><code>modules/tracing</code>, <code>modules/sb16</code></td>
+    <td>restart when nothing was moved</td>
+    <td>as any device</td></tr>
+<tr><td><code>nanosleep()</code></td><td><code>kernel/syscalls.c</code></td>
+    <td>EINTR, with the time that is left, as today</td>
+    <td>EINTR when a handler runs</td></tr>
+<tr><td><code>poll()</code>, <code>ppoll()</code>, <code>select()</code>,
+    <code>pselect6()</code></td>
+    <td><code>kernel/poll.c</code>, <code>select.c</code>,
+        <code>pwait.c</code></td>
+    <td>EINTR, as today</td><td>EINTR, with any flag</td></tr>
+<tr><td><code>pause()</code>, <code>sigsuspend()</code></td>
+    <td><code>kernel/signal.c</code></td>
+    <td>EINTR, as today: waiting for a handler is their job</td>
+    <td>EINTR, with any flag</td></tr>
+</table></div>
+<p class="cap">The Linux column is from signal(7)
+<span class="pill muted">from the manual</span>, but for the terminal's
+write, measured today on a pseudo terminal.</p>
+
+<details class="more">
+<summary>Details: what a restarted call checks again</summary>
+<p>Everything, because it is a new call: its arguments are copied again from
+the program's memory, the descriptor is looked up again, a terminal checks
+the foreground again. A handler that closes the descriptor makes the second
+call fail with EBADF. That is what Linux does too, and it is the natural
+meaning of &ldquo;the program makes the call again&rdquo;.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="correct">9. Why it is correct: six rules</h2>
+
+<div class="short">
+<p>Each rule is checked in one place, or by one kind of test. Together they
+are the whole argument.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>#</th><th>The rule</th><th>What holds it</th></tr>
+<tr><td>R1</td><td>The internal value never reaches a program.</td>
+    <td>One function writes the result of every system call, and it never
+        writes that value. An assertion on the way to user mode.</td></tr>
+<tr><td>R2</td><td>From the entry of a system call to its decision, the
+    saved registers are the ones the program made the call with.</td>
+    <td>The body no longer writes them. The four calls that do never return
+        the value (an assertion). The sixth argument of
+        <code>sysenter</code> is the one known write, and chapter 5 says
+        why it is harmless.</td></tr>
+<tr><td>R3</td><td>A call returns the value only if it has done nothing that
+    a program can see.</td>
+    <td>A review of each place of chapter 8, one commit each, and a test for
+        each that counts what was moved.</td></tr>
+<tr><td>R4</td><td>There is one decision for each call, taken with the first
+    signal that is delivered after it.</td>
+    <td>It is taken in the function that ends the call, which runs once.
+        <code>rt_sigreturn()</code> has no result to decide about.</td></tr>
+<tr><td>R5</td><td>After the decision the kernel keeps nothing about
+    it.</td>
+    <td>There is no field for it. Its effect is the saved program
+        counter.</td></tr>
+<tr><td>R6</td><td>A step back lands on the instruction that made the
+    call.</td>
+    <td>Two bytes for <code>int 0x80</code>, four for <code>ecall</code>,
+        a fixed address for <code>sysenter</code>: one line for each, in
+        the architecture's code, with a test that counts the calls.</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: what could still go wrong, and how it would show</summary>
+<ul>
+    <li><b>A call that returns the value after it did something</b> (R3
+        broken): the work is done twice. For a read, bytes are lost; for a
+        write, they come out twice. The tests of chapter 10 count bytes for
+        this reason.</li>
+    <li><b>A call that should restart and returns EINTR</b>: today's
+        behaviour. No harm, and a test that fails.</li>
+    <li><b>Code that reads the saved result register before the
+        decision</b>: the tracer does, in <code>trace_sys_exit()</code>. It
+        gets the local value in its place. A search for every reader of
+        that register in the two system call files is a part of the first
+        commit.</li>
+    <li><b>A program that is inside a restarted call for ever</b>, because a
+        timer fires its handler more often than the call can finish. That is
+        the same on Linux, and it is why the calls with a timeout are not
+        restarted.</li>
+</ul>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="tests">10. The tests</h2>
+
+<div class="short">
+<ul>
+    <li><b>One program, two systems.</b> A probe that runs the same matrix
+        on Linux, in the sandbox, and on Tilck, in a VM: each call of
+        chapter 8, with a handler with SA_RESTART, a handler without, an
+        ignored signal, a signal that kills, and a stop with its SIGCONT.
+        It prints what the call returned, how many times each handler ran,
+        and how many bytes moved. The two outputs have to be equal, but for
+        the differences that this document lists.</li>
+    <li><b>The cases of chapter 7</b>, A to H, each as a system test.</li>
+    <li><b>Both ways into the kernel on i386</b>: the same tests with
+        <code>int 0x80</code> and with <code>sysenter</code>.</li>
+    <li><b>Planted mistakes</b>, as for the tty work: a step back of the
+        wrong size, a decision taken after the frame is made, a call that
+        returns the value after it moved a byte. Each has to make a test
+        fail.</li>
+    <li><b>The suites that exist.</b> The job-control tests and the
+        interactive ones run BusyBox's shell, which installs handlers: they
+        are the regression test for everything that does not change.</li>
+</ul>
+</div>
+
+<!-- ===================================================================== -->
+<h2 id="cost">11. What it costs</h2>
+
+<div class="tbl"><table>
+<tr><th>What</th><th>How much</th></tr>
+<tr><td>Kernel code</td>
+    <td>about 100 lines: the set of signals with the flag, the decision, two
+        operations for each architecture, and one line in each place of
+        chapter 8 <span class="pill muted">an estimate</span></td></tr>
+<tr><td>The way out of every system call</td>
+    <td>one comparison that is never true, and the result written a few
+        instructions later than today. No new store, no new field in the
+        registers or in the task</td></tr>
+<tr><td>Boot</td><td>nothing</td></tr>
+<tr><td>Memory</td><td>one set of signals for each process: 8 bytes</td></tr>
+<tr><td>What goes away</td>
+    <td>the rule &ldquo;the first unit of a terminal's write is always
+        drawn&rdquo;; the loop on EINTR in the debug panel; the EINTR for a
+        signal that was cancelled</td></tr>
+<tr><td>Risk</td>
+    <td>a mistake in R3 moves data twice. It is bounded by doing the calls
+        one at a time, each with its test, the two terminal calls
+        last</td></tr>
+</table></div>
+
+<!-- ===================================================================== -->
+<h2 id="way">12. The way there</h2>
+
+<div class="tbl"><table>
+<tr><th>#</th><th>Commit</th><th>What a program sees</th></tr>
+<tr><td>0</td><td><b>The probe and the measurements on Linux.</b> Every
+    statement of this document that is marked &ldquo;from the manual&rdquo;
+    becomes measured, or the document changes. The same probe on Tilck
+    records today's answers.</td><td>nothing</td></tr>
+<tr><td>1</td><td><b>One function ends every system call and writes its
+    result.</b> The body's result is a local value until then.</td>
+    <td>nothing: the same values, written a little later</td></tr>
+<tr><td>2</td><td><b><code>sigaction()</code> keeps SA_RESTART</b>, one set
+    of signals in the process; <code>execve()</code> clears it with the
+    handlers.</td><td>nothing</td></tr>
+<tr><td>3</td><td><b>The decision and the step back</b>, on both
+    architectures, with the first two calls: <code>waitpid()</code> and the
+    terminal's <code>read()</code>.</td>
+    <td>these two restart</td></tr>
+<tr><td>4</td><td><b>The pipe</b>, then the two devices, one commit
+    each.</td><td>they restart</td></tr>
+<tr><td>5</td><td><b>The terminal's write</b> goes back to what Linux does
+    before its first unit.</td>
+    <td>today's deliberate difference goes away</td></tr>
+<tr><td>6</td><td><b><code>sysenter</code></b>, if you want it.</td>
+    <td>the same result with both entries</td></tr>
+<tr><td>7</td><td><b>What existed only for the lack of it</b>: the loop of
+    the debug panel, the comments that explain the missing restart.</td>
+    <td>nothing</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: who does it, and when</summary>
+<p>It touches <code>kernel/signal.c</code>, the two system call files and
+one line in several subsystems. The first three commits do not meet the tty
+work that is going on; commits 3 and 5 touch <code>tty_read_int()</code> and
+the terminal's write for a line each. So it can start now with another
+agent, with the two tty commits placed after the tty steps that are in
+progress, or it can wait for the tty work to end. I would write commits 1
+and 3 myself: they are the part where a mistake costs the most, and they are
+small.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="questions">13. Questions for you</h2>
+
+<dl class="q">
+<dt>1. Do it?
+    <span class="pill warn">my opinion: yes</span></dt>
+<dd><p>For the reasons of chapter 1. If the answer is no, the terminal's
+write keeps its deliberate difference, and this document stays as the record
+of why.</p></dd>
+
+<dt>2. <code>sysenter</code>: restart with four instructions more in the
+    user page, or EINTR?
+    <span class="pill warn">my opinion: restart</span></dt>
+<dd><p>Only our tests use <code>sysenter</code>. But a result that depends on
+how the program entered the kernel is the kind of difference that costs an
+afternoon two years from now. Four instructions are cheaper.</p></dd>
+
+<dt>3. The terminal's write: back to what Linux does?
+    <span class="pill warn">my opinion: yes</span></dt>
+<dd><p>Today's rule exists only because there was no restart. With it, a
+write that a signal finds before its first unit starts over or fails with
+EINTR, as measured on Linux, and nothing comes out after a
+<code>^C</code>.</p></dd>
+
+<dt>4. The calls that are not restarted on Linux: the same here?
+    <span class="pill warn">my opinion: yes</span></dt>
+<dd><p><code>poll()</code>, <code>select()</code>, <code>nanosleep()</code>,
+<code>pause()</code>, <code>sigsuspend()</code> give EINTR with any flag.
+Programs are written for that.</p></dd>
+
+<dt>5. The name of the internal value</dt>
+<dd><p><code>EINTR_NOTHING_DONE</code> in this document. It has to be a name
+of our own, and one that tells the author of a system call when he may
+return it.</p></dd>
+
+<dt>6. When: now, next to the tty work, or after it?
+    <span class="pill warn">my opinion: commits 0 to 2 now, the rest after
+    the tty steps</span></dt>
+<dd><p>The first three change nothing that a program sees and meet nobody's
+work. The decision itself is better made on a tty code that has stopped
+moving.</p></dd>
+</dl>
+
+<details class="more">
+<summary>Details: what I am not sure of</summary>
+<ul>
+    <li>The Linux column of chapters 3, 7 and 8 is from the manual, but for
+        the terminal's write. Commit 0 is there to replace it with
+        measurements.</li>
+    <li>The 100 lines are an estimate from reading, not from a
+        prototype.</li>
+    <li>I did not read every system call for a second reader of the result
+        register between the body and the end of the call. I found the
+        tracer; the first commit has to search.</li>
+    <li>The wait in <code>kernel/process.c</code> that returns EINTR: I did
+        not follow its callers.</li>
+    <li>x86_64 is not looked at beyond the size of its instruction: the
+        port prints nothing yet.</li>
+</ul>
+</details>
+
+</main>
+<div id="tip" hidden></div>
+<script>
+/* The note of a highlighted piece of code, shown on hover, focus or tap */
+(function () {
+    var tip = document.getElementById('tip');
+
+    function show(el) {
+        tip.textContent = el.getAttribute('data-tip');
+        tip.hidden = false;
+
+        var r = el.getBoundingClientRect();
+        var t = tip.getBoundingClientRect();
+        var x = Math.min(r.left, window.innerWidth - t.width - 8);
+        var y = r.top - t.height - 8;
+
+        tip.style.left = Math.max(8, x) + 'px';
+        tip.style.top = (y < 8 ? r.bottom + 8 : y) + 'px';
+    }
+
+    function hide() { tip.hidden = true; }
+
+    function target(e) {
+        return e.target.closest ? e.target.closest('[data-tip]') : null;
+    }
+
+    ['mouseover', 'focusin', 'click'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            var el = target(e);
+            if (el) show(el); else if (name === 'click') hide();
+        });
+    });
+
+    ['mouseout', 'focusout'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            if (target(e)) hide();
+        });
+    });
+
+    window.addEventListener('scroll', hide, true);
+})();
+</script>
+</body>
+</html>

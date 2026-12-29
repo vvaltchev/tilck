@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tilck: SIGSTOP as early as possible</title>
+<style>
+:root {
+    --bg: #fbfaf7;
+    --fg: #1d1f21;
+    --muted: #5f6368;
+    --rule: #dcd8cf;
+    --panel: #f2efe8;
+    --code-bg: #efece4;
+    --accent: #a5491f;
+    --link: #1f5fa5;
+    --ok: #2e6b3a;
+    --warn: #9a6a00;
+    --bad: #a12b2b;
+    --add-bg: #dff1e2;
+    --del-bg: #fae3e1;
+    --hl: #ffe27a;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #17181a;
+        --fg: #e3e1dc;
+        --muted: #9a9ca0;
+        --rule: #34363a;
+        --panel: #202225;
+        --code-bg: #23262a;
+        --accent: #e08a5b;
+        --link: #7fb2ea;
+        --ok: #7fc48d;
+        --warn: #d9b35a;
+        --bad: #e58080;
+        --add-bg: #1c3523;
+        --del-bg: #43201f;
+        --hl: #6f5a00;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.6 var(--sans);
+}
+main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem 6rem; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; letter-spacing: -.01em; }
+h2 {
+    font-size: 1.45rem; margin: 3.5rem 0 1rem; padding-top: 1rem;
+    border-top: 2px solid var(--rule);
+}
+h3 { font-size: 1.12rem; margin: 2.2rem 0 .6rem; }
+p, ul, ol, table, pre, .note { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.4rem; }
+li { margin-bottom: .3rem; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre {
+    font-family: var(--mono); font-size: .86em;
+    font-variant-ligatures: none;
+}
+code { background: var(--code-bg); padding: .08em .32em; border-radius: 3px; }
+.lede { font-size: 1.08rem; color: var(--muted); margin-bottom: 1.5rem; }
+.meta { color: var(--muted); font-size: .9rem; margin-bottom: 2rem; }
+.id {
+    font-family: var(--mono); font-size: .82em; font-weight: 600;
+    color: var(--accent); white-space: nowrap;
+}
+.note {
+    background: var(--panel); border-left: 3px solid var(--accent);
+    padding: .8rem 1rem; border-radius: 0 5px 5px 0;
+}
+.note > :last-child { margin-bottom: 0; }
+.tbl { overflow-x: auto; margin-bottom: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 0; }
+th, td {
+    text-align: left; vertical-align: top; padding: .5rem .65rem;
+    border-bottom: 1px solid var(--rule);
+}
+th {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); border-bottom: 2px solid var(--rule); white-space: nowrap;
+}
+td.diff { color: var(--bad); font-weight: 600; }
+td.was { background: var(--del-bg); }
+td.now { background: var(--add-bg); }
+tr.grp td {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); font-weight: 600; padding-top: 1rem;
+}
+.pill {
+    display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .03em;
+    padding: .05rem .45rem; border-radius: 999px; border: 1px solid currentColor;
+    white-space: nowrap;
+}
+.pill.warn { color: var(--warn); }
+.pill.ok { color: var(--ok); }
+.pill.muted { color: var(--muted); }
+details.more {
+    border-left: 3px solid var(--rule); padding: 0 0 0 1rem;
+    margin: 0 0 1rem;
+}
+details.more > summary {
+    cursor: pointer; color: var(--link); font-size: .9rem; padding: .15rem 0;
+}
+details.more[open] > summary { margin-bottom: .7rem; }
+details.more > :last-child { margin-bottom: 0; }
+.short {
+    background: var(--panel); border-radius: 6px; padding: .8rem 1rem;
+    margin: 0 0 1rem;
+}
+.short > :last-child { margin-bottom: 0; }
+.short ul { margin: .35rem 0 .6rem; }
+.cap { color: var(--muted); font-size: .88rem; }
+svg.dia {
+    display: block; width: 100%; height: auto; margin: 0 0 .5rem;
+    font-family: var(--sans);
+}
+svg.dia text { fill: var(--fg); font-size: 12.5px; }
+svg.dia text.m { fill: var(--muted); }
+svg.dia text.b { font-weight: 700; }
+svg.dia .mono { font-family: var(--mono); font-size: 11.5px; }
+svg.dia text.lab {
+    fill: var(--muted); font-size: 11px; font-weight: 700;
+    letter-spacing: .06em;
+}
+svg.dia text.badt { fill: var(--bad); }
+svg.dia text.okt { fill: var(--ok); }
+svg.dia .bx { fill: var(--panel); stroke: var(--rule); }
+svg.dia .sec { fill: var(--add-bg); stroke: var(--ok); }
+svg.dia .win { fill: var(--del-bg); stroke: var(--bad); stroke-dasharray: 5 3; }
+svg.dia .emp { fill: none; stroke: var(--rule); stroke-dasharray: 2 3; }
+svg.dia .arb { fill: none; stroke: var(--bad); stroke-width: 1.6; }
+svg.dia .aro { fill: none; stroke: var(--ok); stroke-width: 1.6; }
+svg.dia .dash { stroke-dasharray: 4 3; }
+.hdb { fill: var(--bad); }
+.hdo { fill: var(--ok); }
+svg.dia .dotb { fill: var(--bad); }
+svg.dia .doto { fill: var(--ok); }
+.gd {
+    border: 1px solid var(--rule); border-radius: 6px; margin-bottom: 1.5rem;
+    margin-top: 1.2rem;
+    background: var(--bg);
+    width: min(92vw, 94rem);
+    margin-left: calc((100% - min(92vw, 94rem)) / 2);
+}
+.gd-head {
+    background: var(--panel); padding: .4rem .8rem; font-size: .8rem;
+    color: var(--muted); display: flex; gap: .4rem 1rem; flex-wrap: wrap;
+    justify-content: space-between; border-radius: 6px 6px 0 0;
+}
+.gd-cols {
+    display: grid; grid-template-columns: 1fr 1fr; font-size: .72rem;
+    text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    border-top: 1px solid var(--rule); font-weight: 600;
+}
+.gd-cols > div { padding: .25rem .8rem; }
+.gd-cols > div + div { border-left: 1px solid var(--rule); }
+.gd-cols code { text-transform: none; letter-spacing: 0; }
+.gd-step { border-top: 1px solid var(--rule); }
+.gd-note {
+    display: flex; gap: .6rem; padding: .55rem .8rem; font-size: .9rem;
+    line-height: 1.45; background: var(--panel);
+}
+.gd-note .n {
+    flex: none; width: 1.45rem; height: 1.45rem; border-radius: 50%;
+    background: var(--accent); color: var(--bg); font-weight: 700;
+    font-size: .78rem; display: flex; align-items: center;
+    justify-content: center;
+}
+.gd-panes { display: grid; grid-template-columns: 1fr 1fr; }
+.pane { min-width: 0; background: var(--code-bg); }
+.pane + .pane { border-left: 1px solid var(--rule); }
+.pane pre {
+    margin: 0; border-radius: 0; padding: .45rem 0; font-size: .76rem;
+    line-height: 1.5; overflow-x: auto; background: none;
+}
+.pane pre .l {
+    display: block; position: relative; padding: 0 .7rem 0 1.5rem;
+    min-width: max-content;
+}
+.pane pre .l.add { background: var(--add-bg); }
+.pane pre .l.del { background: var(--del-bg); }
+.pane pre .l.add::before, .pane pre .l.del::before {
+    position: absolute; left: .5rem; font-weight: 700;
+}
+.pane pre .l.add::before { content: "+"; color: var(--ok); }
+.pane pre .l.del::before { content: "\2212"; color: var(--bad); }
+.pane pre .l.gap { color: var(--muted); font-style: italic; }
+.gd mark, mark.demo {
+    background: var(--hl); color: inherit; border-radius: 2px;
+    padding: 0 .12em; cursor: help; border-bottom: 1px dotted currentColor;
+}
+.gd mark:hover, .gd mark:focus { outline: 2px solid var(--accent); }
+#tip {
+    position: fixed; z-index: 20; max-width: 26rem; background: var(--fg);
+    color: var(--bg); padding: .45rem .65rem; border-radius: 5px;
+    font: .82rem/1.4 var(--sans); box-shadow: 0 3px 12px rgba(0, 0, 0, .3);
+    pointer-events: none;
+}
+#tip[hidden] { display: none; }
+.gd-legend { font-size: .9rem; color: var(--muted); }
+.gd-legend .lg { padding: 0 .35em; border-radius: 2px; white-space: nowrap; }
+.gd-legend .lg.add { background: var(--add-bg); color: var(--fg); }
+.gd-legend .lg.del { background: var(--del-bg); color: var(--fg); }
+.gd-legend mark.demo { color: var(--fg); cursor: default; }
+@media (max-width: 1000px) {
+    .gd { width: auto; margin-left: 0; }
+    .gd-cols { display: none; }
+    .gd-panes { grid-template-columns: 1fr; }
+    .pane + .pane { border-left: 0; border-top: 1px dashed var(--rule); }
+    .pane.old::before, .pane.new::before {
+        display: block; padding: .25rem .8rem 0; font: 600 .7rem var(--sans);
+        text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    }
+    .pane.old::before { content: "Today"; }
+    .pane.new::before { content: "Proposed"; }
+    .pane.new.done::before { content: "Now"; }
+}
+nav.toc {
+    background: var(--panel); padding: 1rem 1.25rem; border-radius: 6px;
+    columns: 2; column-gap: 2rem; font-size: .93rem;
+}
+nav.toc ol { margin: 0; padding-left: 1.3rem; }
+nav.toc li { break-inside: avoid; }
+@media (max-width: 640px) { nav.toc { columns: 1; } }
+dl.q dt { font-weight: 600; margin-top: 1.2rem; }
+dl.q dd { margin: .25rem 0 0 0; }
+dl.q dd p { margin-bottom: .4rem; }
+</style>
+</head>
+<body>
+
+<!-- The arrow heads that the diagrams share -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdb"/></marker>
+<marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdo"/></marker>
+</defs>
+</svg>
+
+<main>
+
+<h1>SIGSTOP as early as possible</h1>
+<p class="lede">
+A stopped process should be off the CPU when <code>kill()</code> returns, not
+when it happens to finish its system call. What stands in the way, and a
+design that needs one count and three rules.
+</p>
+<p class="meta">
+Draft 1 &middot; 2026-12-29 &middot; a proposal for discussion: nothing of it
+is implemented &middot; &ldquo;today&rdquo; is <code>exp-work</code> at
+<code>9fbec747b</code> &middot; written by the architect session after
+reading the scheduler, the locks, and every place where a task can wait.
+</p>
+
+<div class="note">
+<p><b>How to read this.</b> Every chapter opens with its short version. What
+is below a blue &ldquo;Details&rdquo; line is for when you want more. In the
+code comparisons, today's code is on the left and the proposed code is on the
+right: <span class="gd-legend"><span class="lg del">removed</span>,
+<span class="lg add">added</span>, and a
+<mark class="demo">highlight</mark></span> has a note that appears when the
+pointer is on it. The proposed code is a sketch: no line of it is final.</p>
+<p>What stands behind a statement is marked:
+<span class="pill ok">read</span> in the code of the tree,
+<span class="pill muted">an estimate</span>,
+<span class="pill warn">my opinion</span>. Nothing here was measured yet: that
+is step 0 of the plan.</p>
+</div>
+
+<nav class="toc">
+<ol>
+    <li><a href="#short">The short version, and my opinion</a></li>
+    <li><a href="#today">What a stop waits for today</a></li>
+    <li><a href="#first">Why the first design broke</a></li>
+    <li><a href="#design">The design: one count, three rules</a></li>
+    <li><a href="#audit">What others can wait for: the whole list</a></li>
+    <li><a href="#turns">Turns: the hard part</a></li>
+    <li><a href="#cases">The cases, walked through</a></li>
+    <li><a href="#correct">Why it is correct, and what can go wrong</a></li>
+    <li><a href="#late">How late a stop can still be</a></li>
+    <li><a href="#others">The alternatives</a></li>
+    <li><a href="#cost">What it costs, and what goes away</a></li>
+    <li><a href="#way">The way there, and the tests</a></li>
+    <li><a href="#questions">Questions for you</a></li>
+</ol>
+</nav>
+
+<!-- ===================================================================== -->
+<h2 id="short">1. The short version, and my opinion</h2>
+
+<div class="short">
+<p><b>Today</b> a stop acts at once only on a task that is in user mode. In
+the kernel the task goes on until the end of its system call, whatever it is
+doing there.</p>
+<p><b>Your first design</b> was simpler: the scheduler ignores a stopped
+task, no matter what. It was right about nearly everything. It broke in two
+cases only: a stopped task that owned a lock, and a wake-up given to a
+stopped task.</p>
+<p><b>Proposed:</b> that design again, with those two cases closed.</p>
+<ul>
+    <li>Each task has a count of the things that it holds and that others
+        wait for.</li>
+    <li>With the count at 0, a stop acts at once, also in the middle of a
+        system call.</li>
+    <li>With the count above 0, the task goes on until it gives back the last
+        of those things, and stops right there.</li>
+    <li>Nobody gives anything to a stopped task.</li>
+</ul>
+</div>
+
+<p>What you would get, in one sentence: <b>when <code>kill()</code> returns,
+the target does not run anymore, unless it holds a lock at that
+moment.</b> With one CPU the target is never running while somebody else sends
+the signal, so there is nothing to wait for.</p>
+
+<svg class="dia" viewBox="0 0 920 330" role="img"
+     aria-label="Stopping four processes. Today, a process that is in a system call goes on to its end, one that waits for a lock takes it and finishes the call, and one that sleeps runs again for a while when it is woken up. Proposed: only the one that owns a lock runs, and only until it releases it.">
+<text x="0" y="12" class="lab">TODAY: SIGSTOP TO FOUR PROCESSES THAT ARE IN THE KERNEL</text>
+<path class="arb dash" d="M330 22 V146"/>
+<text x="336" y="30" class="badt">kill() returns</text>
+<text x="0" y="52" class="m">in a long call, no lock</text>
+<rect class="bx" x="170" y="38" width="160" height="20" rx="3"/>
+<rect class="win" x="330" y="38" width="260" height="20" rx="3"/>
+<text x="460" y="52" text-anchor="middle" class="badt">the rest of the call</text>
+<text x="0" y="80" class="m">owns a lock</text>
+<rect class="bx" x="170" y="66" width="160" height="20" rx="3"/>
+<rect class="win" x="330" y="66" width="330" height="20" rx="3"/>
+<text x="495" y="80" text-anchor="middle" class="badt">the section, then the rest of the call</text>
+<text x="0" y="108" class="m">sleeps, for data</text>
+<rect class="emp" x="170" y="94" width="560" height="20" rx="3"/>
+<rect class="win" x="730" y="94" width="60" height="20" rx="3"/>
+<text x="800" y="108" class="badt">woken up, runs a bit</text>
+<text x="0" y="136" class="m">in user mode</text>
+<rect class="bx" x="170" y="122" width="160" height="20" rx="3"/>
+<text x="340" y="136" class="okt">stopped</text>
+
+<text x="0" y="186" class="lab">PROPOSED</text>
+<path class="aro dash" d="M330 196 V320"/>
+<text x="336" y="204" class="okt">kill() returns</text>
+<text x="0" y="226" class="m">in a long call, no lock</text>
+<rect class="bx" x="170" y="212" width="160" height="20" rx="3"/>
+<text x="340" y="226" class="okt">stopped, in the middle of the call</text>
+<text x="0" y="254" class="m">owns a lock</text>
+<rect class="bx" x="170" y="240" width="160" height="20" rx="3"/>
+<rect class="sec" x="330" y="240" width="60" height="20" rx="3"/>
+<text x="398" y="254" class="okt">to the end of the section, then stopped</text>
+<text x="0" y="282" class="m">sleeps, for data</text>
+<rect class="emp" x="170" y="268" width="160" height="20" rx="3"/>
+<text x="340" y="282" class="okt">stopped: whatever comes for it does not make it run</text>
+<text x="0" y="310" class="m">in user mode</text>
+<rect class="bx" x="170" y="296" width="160" height="20" rx="3"/>
+<text x="340" y="310" class="okt">stopped, as today</text>
+</svg>
+<p class="cap">Each bar is the time in which the process can use the CPU. The
+lengths are not to scale.</p>
+
+<p><b>My opinion</b> <span class="pill warn">my opinion</span>: do it.</p>
+<ul>
+    <li><b>&ldquo;Stopped&rdquo; gets one meaning.</b> Today it means
+        &ldquo;will stop, after some more work&rdquo;, and
+        <code>waitpid()</code> says that a process is stopped while it can
+        still write to a file.</li>
+    <li><b>It is the same direction as short windows with the preemption
+        off.</b> The question is the same one: not &ldquo;is this task in the
+        kernel?&rdquo; but &ldquo;what does it hold, that somebody else
+        needs?&rdquo; Everything else can be interrupted at any
+        instruction.</li>
+    <li><b>Special cases go away:</b> the code in the pipe and in the terminal
+        that stops a task in the middle of a wait.</li>
+</ul>
+<p>What speaks against it is in <a href="#correct">chapter 8</a>, and it is
+real: today a mistake makes a stop late. After this, a mistake can make a
+stopped process block another one. The list of the places where that can
+happen is short, and I went through all of it
+(<a href="#audit">chapter 5</a>).</p>
+
+<!-- ===================================================================== -->
+<h2 id="today">2. What a stop waits for today</h2>
+
+<div class="short">
+<p>The sender looks at one thing: is the target in the kernel? If it is, the
+target gets a flag, <code>stop_pending</code>, and goes on. It looks at the
+flag on its way back to user mode, and in the waits of the pipe and of the
+terminal's read.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>The target is</th><th>Today it stops</th><th>What it can still do</th>
+    <th>Proposed</th></tr>
+<tr><td>in user mode</td><td>at once</td><td>nothing</td><td>at once</td></tr>
+<tr><td>in a system call, with no lock</td><td>at the end of the call</td>
+    <td>the rest of the call: an <code>execve()</code>, or a
+        <code>write()</code> on the framebuffer, which takes no lock and has
+        no limit of size</td>
+    <td>at once</td></tr>
+<tr><td>in a system call, with a lock</td><td>at the end of the call</td>
+    <td>the same</td><td>when it releases the last lock</td></tr>
+<tr><td>waiting for a lock</td><td>at the end of the call</td>
+    <td>takes the lock, works, and finishes the call</td>
+    <td>takes the lock, works, releases it, stops</td></tr>
+<tr><td>asleep in a pipe or in a terminal's read</td>
+    <td>when it is woken up, inside the wait</td>
+    <td>gives its turn to another one, by code of its own</td>
+    <td>at once: it is not woken up</td></tr>
+<tr><td>asleep in <code>poll()</code>, <code>waitpid()</code>,
+    <code>nanosleep()</code></td>
+    <td>after the end of its sleep, at the end of the call</td>
+    <td>the end of the call</td><td>at once</td></tr>
+</table></div>
+
+<p>With N processes, today's delay adds up. Each one that was in the kernel
+has to get the CPU again, among all the others, only to finish a call and
+stop.</p>
+
+<details class="more">
+<summary>Details: why it is like this, and that you saw this option
+before</summary>
+<p>This is Q19 of the storage review, decided on 2026-12-24: &ldquo;Where the
+classic UNIX kernels put it&rdquo;. Four options were on the table, and the
+third one was this proposal: &ldquo;A count of the locks held per task, with
+the stop put off until it is zero: new state, and work in every lock
+primitive.&rdquo; I recommended the classic one, because it has no new
+mechanism, and the question then was only how to stop breaking the locks.
+How soon a stop acts was not a requirement. Now it is, and that changes the
+answer.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="first">3. Why the first design broke</h2>
+
+<div class="short">
+<p>Before 2026-12-24 a stopped task was ignored by the scheduler, wherever it
+was. Two things went wrong, and only two <span class="pill ok">read, in the
+message of <code>1ca835f2b</code></span>:</p>
+<ul>
+    <li><b>Locks.</b> A task stopped with a lock kept it until SIGCONT. A
+        <code>kill -STOP</code> of a process that was printing blocked the
+        terminal for everybody.</li>
+    <li><b>Turns.</b> A byte written in a pipe wakes up one reader. When that
+        one was stopped, it had taken the only wake-up: another reader went on
+        sleeping, with the byte there.</li>
+</ul>
+</div>
+
+<p>Both have the same shape: <b>somebody else waits for something that only
+the stopped task can give back.</b> Take that away, and a stopped task is no
+different from one that was preempted and gets no CPU for a long time. The
+kernel is correct for that one already: it can be preempted at any
+instruction outside a section with the preemption off. That is the whole
+idea of this document.</p>
+
+<!-- ===================================================================== -->
+<h2 id="design">4. The design: one count, three rules</h2>
+
+<div class="short">
+<p>A new field in the task, <code>holds</code>: how many things it has that
+others wait for. Three rules:</p>
+<ul>
+    <li><b>A. A stop acts at once if <code>holds</code> is 0.</b> A task that
+        could run leaves the scheduler. One that sleeps goes on sleeping, and
+        the end of its sleep makes it STOPPED and not RUNNABLE.</li>
+    <li><b>B. When <code>holds</code> goes back to 0, a stop that is pending
+        acts there.</b> That is in the functions that release a lock.</li>
+    <li><b>C. A wake-up that is for one task never picks a stopped one.</b>
+        And who gets such a wake-up holds it, until it has used it.</li>
+</ul>
+<p>SIGCONT makes the task go on from the instruction where it was. If it
+sleeps on a condition, it looks again at what it waits for, as today.</p>
+</div>
+
+<div class="gd">
+<div class="gd-head"><span><b>The stop</b></span>
+<span><code>kernel/sched.c</code></span></div>
+<div class="gd-cols"><div>Today</div>
+<div>Proposed (a sketch)</div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>Rule A.</b> The question changes, and nothing else does.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">void task_stop(struct task *ti)</span><span class="l">{</span><span class="l">    ...</span><span class="l">    if (state != STOPPED &amp;&amp; !is_task_dying(ti)) {</span><span class="l"> </span><span class="l">        ti-&gt;was_stopped = true;</span><span class="l"> </span><span class="l del">        if (<mark tabindex="0" data-tip="True for a task in the middle of any system call: also one that holds nothing at all.">running_in_kernel(ti)</mark>)</span><span class="l del">            ti-&gt;stop_pending = true;</span><span class="l del">        else</span><span class="l del">            task_change_state_unsafe(ti, STOPPED);</span><span class="l">    }</span></pre></div><div class="pane new"><pre><span class="l">void task_stop(struct task *ti)</span><span class="l">{</span><span class="l">    ...</span><span class="l">    if (state != STOPPED &amp;&amp; !is_task_dying(ti)) {</span><span class="l"> </span><span class="l">        ti-&gt;was_stopped = true;</span><span class="l"> </span><span class="l add">        if (<mark tabindex="0" data-tip="RUNNABLE is a task that was preempted, in user mode or in the kernel. With one CPU, the target of somebody else's signal is never RUNNING.">state == RUNNABLE &amp;&amp; !ti-&gt;holds</mark>)</span><span class="l add">            task_change_state_unsafe(ti, STOPPED);</span><span class="l add">        else</span><span class="l add">            <mark tabindex="0" data-tip="Three cases: it holds something (rule B acts later), it sleeps (the end of the sleep acts), or it stops itself (it stops on its way out of the kernel, as today).">ti-&gt;stop_pending = true</mark>;</span><span class="l">    }</span></pre></div></div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">2</span><div><b>The end of a sleep</b>, for any reason: a timer, a child that ends, a signal with a handler.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">void task_end_sleep(struct task *ti)</span><span class="l">{</span><span class="l">    ...</span><span class="l">    if (state == SLEEPING) {</span><span class="l">        wake_vruntime_handoff(ti);</span><span class="l">        task_change_state_unsafe(ti, RUNNABLE);</span><span class="l">        runnable = true;</span><span class="l">    }</span></pre></div><div class="pane new"><pre><span class="l">void task_end_sleep(struct task *ti)</span><span class="l">{</span><span class="l">    ...</span><span class="l add">    if (state == SLEEPING &amp;&amp; <mark tabindex="0" data-tip="A stopped task whose sleep is over. It is not given the CPU to find that out: it will see it after SIGCONT.">ti-&gt;stop_pending &amp;&amp; !ti-&gt;holds</mark>) {</span><span class="l add">        ti-&gt;stop_pending = false;</span><span class="l add">        task_change_state_unsafe(ti, STOPPED);</span><span class="l add">    } else if (state == SLEEPING) {</span><span class="l">        wake_vruntime_handoff(ti);</span><span class="l">        task_change_state_unsafe(ti, RUNNABLE);</span><span class="l">        runnable = true;</span><span class="l">    }</span></pre></div></div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">3</span><div><b>Rule B.</b> Each lock counts from the moment in which a task asks for it.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    ...</span><span class="l"> </span><span class="l">void kmutex_unlock(struct kmutex *m)</span><span class="l">{</span><span class="l">    ...</span><span class="l">    enable_preemption();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l add">    <mark tabindex="0" data-tip="Before the wait, not after it: the owner gives the mutex directly to the first one in the line, so a task in the line can own it at any time.">get_curr_task()-&gt;holds++</mark>;</span><span class="l">    ...</span><span class="l"> </span><span class="l">void kmutex_unlock(struct kmutex *m)</span><span class="l">{</span><span class="l">    ...</span><span class="l">    enable_preemption();</span><span class="l add">    <mark tabindex="0" data-tip="holds--, and if that was the last one and a stop is pending, stop_curr_task(). It does nothing while the caller has the preemption disabled: then the task stops a little later, on its way out of the kernel.">task_unhold()</mark>;</span><span class="l">}</span></pre></div></div></div>
+</div>
+
+<details class="more">
+<summary>Details: is there a window between the count and the flag?</summary>
+<p>No. The two change in different tasks, and there is one CPU. If the signal
+comes before the count goes to 0, the task finds the flag right after. If it
+comes after that, the task was preempted there with a count of 0, and rule A
+stops it on the spot. Both orders end with a task that is stopped.</p>
+</details>
+
+<details class="more">
+<summary>Details: what is not touched</summary>
+<ul>
+    <li>The scheduler's choice of the next task. A STOPPED task is not in the
+        tree of the runnable ones today already.</li>
+    <li>The way out of a system call: it has the test of
+        <code>stop_pending</code> already, for a task that stops itself.</li>
+    <li>SIGKILL: it ends a stop and wakes the task up, as today. The task goes
+        on from where it was, and dies on its way out.</li>
+    <li>A task that is dying is never stopped, as today.</li>
+</ul>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="audit">5. What others can wait for: the whole list</h2>
+
+<div class="short">
+<p>The design is right if this list is complete. So I looked for every place
+in <code>kernel/</code> and <code>modules/</code> where a task can wait, and
+asked for each: who has to run, to end that wait
+<span class="pill ok">read</span>?</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>The wait</th><th>Who ends it</th><th>What it needs</th></tr>
+<tr><td>a <code>kmutex</code>: 24 places</td><td>the owner</td>
+    <td>counted in <code>kmutex_lock()</code></td></tr>
+<tr><td>a read-write lock: the inodes and the tree of ramfs, devfs,
+    sysfs</td>
+    <td>the writer, or the last reader. A writer in the line keeps out the new
+        readers too</td>
+    <td>counted in the lock's own functions, from the first line of
+        each</td></tr>
+<tr><td>a condition that wakes <b>one</b>: the readers of a pipe, its line of
+    writers, the tracer</td>
+    <td>the one that was woken</td><td>rule C: a turn
+    (<a href="#turns">next chapter</a>)</td></tr>
+<tr><td>a condition that wakes <b>all</b>: the input of a terminal, the end of
+    a pipe</td>
+    <td>nobody in particular: each one looks for itself</td>
+    <td>nothing</td></tr>
+<tr><td>ACPI's semaphores: the battery and the other files of sysfs that run
+    ACPI methods, in the task that reads them</td>
+    <td>the task inside ACPI</td>
+    <td>a count around the calls of our module that evaluate a method. A
+        semaphore cannot count by itself: one task can wait and another one
+        signal</td></tr>
+<tr><td>a child: <code>waitpid()</code>, the parent of a
+    <code>vfork()</code></td>
+    <td>the child</td>
+    <td>nothing: with the child stopped, the parent waits. As today with a
+        child that is in user mode</td></tr>
+<tr><td>a kernel thread, or the job of a worker</td>
+    <td>a kernel thread: never stopped</td><td>nothing</td></tr>
+<tr><td>a section with the preemption or the interrupts off</td>
+    <td>the task itself</td>
+    <td>nothing: nobody else runs there, so nobody can send the
+        signal</td></tr>
+<tr><td>a loop that yields the CPU until something changes</td>
+    <td></td><td>there is none</td></tr>
+</table></div>
+
+<p>A flag like &ldquo;I am doing this, wait for me&rdquo;, set under a lock
+and cleared later under the same lock, would be a hidden entry of this list. I
+found none. <code>printk()</code> has one, and it is held only with the
+preemption off.</p>
+
+<!-- ===================================================================== -->
+<h2 id="turns">6. Turns: the hard part</h2>
+
+<div class="short">
+<p>A wake-up for one task is a thing like a lock: whoever has it must use it
+or pass it on. Today the pipe does that by hand: the stopped reader is woken
+up, notices that it is stopped, wakes up another one, and stops.</p>
+<p>Proposed, in one place for everybody:
+<code>kcond_signal_one()</code> <b>skips the stopped waiters</b>, and
+<b>counts for the one that it picks</b>.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 920 262" role="img"
+     aria-label="Two orders of a stop and a wake-up, with two readers of a pipe. If the stop of reader A comes first, the wake-up goes to reader B. If the wake-up comes first, reader A has a turn, takes the byte, and then stops.">
+<text x="0" y="12" class="lab">1. THE STOP COMES FIRST</text>
+<text x="0" y="46" class="m">reader A</text>
+<rect class="emp" x="90" y="30" width="250" height="24" rx="3"/>
+<text x="150" y="46" text-anchor="middle" class="m">sleeps</text>
+<circle class="dotb" cx="240" cy="42" r="5"/>
+<text x="250" y="46">SIGSTOP</text>
+<text x="352" y="46" class="okt">stopped: it is still in the line, and it is skipped</text>
+<text x="0" y="82" class="m">reader B</text>
+<rect class="emp" x="90" y="66" width="330" height="24" rx="3"/>
+<text x="150" y="82" text-anchor="middle" class="m">sleeps</text>
+<rect class="sec" x="420" y="66" width="130" height="24" rx="3"/>
+<text x="485" y="82" text-anchor="middle">takes the byte</text>
+<text x="0" y="116" class="m">writer</text>
+<rect class="bx" x="370" y="102" width="50" height="24" rx="3"/>
+<text x="395" y="118" text-anchor="middle" class="m">write</text>
+<path class="aro" d="M420 108 L428 92" marker-end="url(#aho)"/>
+
+<text x="0" y="156" class="lab">2. THE WAKE-UP COMES FIRST</text>
+<text x="0" y="190" class="m">reader A</text>
+<rect class="emp" x="90" y="174" width="120" height="24" rx="3"/>
+<text x="150" y="190" text-anchor="middle" class="m">sleeps</text>
+<rect class="bx" x="210" y="174" width="170" height="24" rx="3"/>
+<text x="295" y="190" text-anchor="middle">has a turn: holds = 1</text>
+<circle class="dotb" cx="372" cy="186" r="5"/>
+<rect class="sec" x="380" y="174" width="130" height="24" rx="3"/>
+<text x="445" y="190" text-anchor="middle">takes the byte</text>
+<text x="520" y="190" class="okt">holds = 0: stopped</text>
+<text x="372" y="168" text-anchor="middle">SIGSTOP</text>
+<text x="0" y="226" class="m">reader B</text>
+<rect class="emp" x="90" y="210" width="420" height="24" rx="3"/>
+<text x="300" y="226" text-anchor="middle" class="m">sleeps: the byte was for A, before A was stopped</text>
+</svg>
+
+<p>The second case is fine for everybody. The byte came before the stop, so A
+is entitled to it; its <code>read()</code> returns it after SIGCONT.</p>
+
+<details class="more">
+<summary>Details: the line of the writers of a pipe</summary>
+<p>The writers of a full pipe wait in a line, and only the first one may
+write. A stopped writer that sleeps at the head of the line would block the
+ones behind it. So &ldquo;the first one&rdquo; becomes &ldquo;the first one
+that is not stopped&rdquo;, in one small function that both questions use:
+who is woken up, and who may write. The stopped one keeps its place, and is
+the first one again after SIGCONT.</p>
+<p>One thing stays as it is today. The first writer waits for 4&nbsp;KB of
+room, the second one for 10 bytes, and there are 100: when the first one is
+stopped, nobody tells the second one that it could go. It goes at the next
+<code>read()</code>.</p>
+</details>
+
+<details class="more">
+<summary>Details: a stopped task in poll() or select()</summary>
+<p>It can be in the same line as the readers. The wake-up is written down for
+it, as today, so that it finds it after SIGCONT, and it does not use up the
+turn: the next one in the line is looked at.</p>
+<p>While reading that code I saw something that is there today, stop or no
+stop <span class="pill muted">read only, not tried</span>: with one process in
+<code>poll()</code> and one in <code>read()</code> on the same pipe, one byte
+wakes up only the first of the two in the line. If that is the one in
+<code>poll()</code>, and it never reads, the other one goes on sleeping with
+the byte there. It is a case for the tests of step 0.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="cases">7. The cases, walked through</h2>
+
+<div class="tbl"><table>
+<tr><th>Case</th><th>What happens</th></tr>
+<tr><td><b>A.</b> A process copies a file of its own, in a loop of
+    <code>read()</code> and <code>write()</code></td>
+    <td>under the lock of an inode: it finishes that copy, 64&nbsp;KB at most,
+        and stops when it releases the lock. Anywhere else in the two calls:
+        at once</td></tr>
+<tr><td><b>B.</b> Fifty processes that write on the same terminal</td>
+    <td>one owns the terminal's lock, 49 wait for it. The owner ends its write
+        after the unit that it is drawing, as since yesterday. Each of the
+        others gets the lock, draws one unit, and stops: on a real serial line
+        at 115200 baud, a quarter of a second for all of them. It can be
+        nothing: see <a href="#late">chapter 9</a></td></tr>
+<tr><td><b>C.</b> A process in <code>nanosleep()</code>, and its time ends
+    during the stop</td>
+    <td>it is STOPPED, and does not run. After SIGCONT the call returns at
+        once</td></tr>
+<tr><td><b>D.</b> A reader of the terminal, and somebody types</td>
+    <td>all the readers are woken up. The stopped one does not run; another
+        one takes the line. After SIGCONT it looks again, and first checks
+        that it is still in the foreground, as today</td></tr>
+<tr><td><b>E.</b> SIGKILL to a process that is stopped in the middle of a
+    call</td>
+    <td>it runs again from there, and dies on its way out of the
+        kernel</td></tr>
+<tr><td><b>F.</b> A signal with a handler, to a stopped process</td>
+    <td>it stays pending. After SIGCONT, the call ends as it would have ended
+        and the handler runs</td></tr>
+<tr><td><b>G.</b> A process stops itself, with <code>raise()</code> or as
+    the member of a group that it signals</td>
+    <td>on its way out of the call, as today. The loop over the group is one
+        section with the preemption off, and the caller comes last</td></tr>
+<tr><td><b>H.</b> <code>fork()</code></td>
+    <td>it is one section with the preemption off, from its beginning to its
+        end: a stop comes before it or after it, as today. The child does not
+        get the parent's count, nor its stop</td></tr>
+<tr><td><b>I.</b> <code>execve()</code>, in the middle</td>
+    <td>it stops there, with the old program gone and the new one not started
+        yet. For the others it is a stopped process</td></tr>
+</table></div>
+
+<!-- ===================================================================== -->
+<h2 id="correct">8. Why it is correct, and what can go wrong</h2>
+
+<div class="short">
+<p><b>The argument.</b> A stopped task that holds nothing is, for everybody
+else, a task that was preempted and is not chosen again for a long time. The
+kernel has to be right for that one anyway. The only new thing is that the
+long time has no end, so the only new question is &ldquo;who waits for this
+task?&rdquo; Chapter 5 answers it.</p>
+<p><b>The price.</b> Today, a forgotten case makes a stop late. After this, a
+forgotten case lets a stopped process block another one until SIGCONT. So the
+mistakes have to be loud.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>A possible mistake</th><th>What makes it loud</th></tr>
+<tr><td>A count that is not given back</td>
+    <td>an assertion on the way back to user mode: a task that leaves the
+        kernel holds nothing. It is checked at every system call, in every
+        debug build</td></tr>
+<tr><td>A lock that does not count</td>
+    <td>an assertion where a task goes to sleep for a mutex: its owner is not
+        STOPPED. The same for the owner of a read-write lock</td></tr>
+<tr><td>A turn that is lost</td>
+    <td>a test that stops and continues readers and writers at random, and
+        counts the bytes at the end</td></tr>
+<tr><td>A new kind of wait, added in a year</td>
+    <td>there are four functions with which a task can wait for a lock or a
+        turn. The rule stands in the comment of each: &ldquo;does somebody
+        wait for the one that gets this?&rdquo;</td></tr>
+</table></div>
+
+<!-- ===================================================================== -->
+<h2 id="late">9. How late a stop can still be</h2>
+
+<div class="short">
+<p>Of N processes that are stopped, only the ones that hold something can
+still run, and each one only up to its last release. So the delay is the sum
+of the sections that are in progress or in line, and not of whole system
+calls.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>What keeps a lock for long</th><th>How long
+    <span class="pill muted">by reading</span></th></tr>
+<tr><td>a read or a write of a file</td>
+    <td>one copy of 64&nbsp;KB at most</td></tr>
+<tr><td>a write on the terminal</td>
+    <td>one unit: 64 bytes on a serial line, 5.6&nbsp;ms at 115200 baud</td></tr>
+<tr><td>a <code>truncate()</code> of a big file in ramfs</td>
+    <td>all its blocks: it grows with the file</td></tr>
+<tr><td>closing all the descriptors at <code>execve()</code></td>
+    <td>16 of them at most, in the default build</td></tr>
+</table></div>
+
+<p>It also shows what the next step is, if you want it shorter: make those
+sections shorter. That is your study of the sections with the preemption off,
+for the sleeping locks. It is in <code>TODO.md</code> now, with your
+words.</p>
+
+<details class="more">
+<summary>Details: a stronger promise, that I would not start with</summary>
+<p>A task that waits in line for a lock is counted, so it gets the lock, does
+its work and stops. It could be skipped instead, like the reader of a pipe,
+and take its place again after SIGCONT. Then only the owners could still run:
+in case B, one process and not fifty.</p>
+<p>For the terminal, where a section can be long, there is a cheap version
+with no new mechanism. A writer that gets the lock and has to stop releases it
+before it draws. The release is where it stops (rule B), and after SIGCONT it
+asks for the lock again. Then nothing of the 49 is drawn after the stop, and
+the write does not fail nor end early. I would do that one, in step 3.</p>
+<p>For all the locks, it needs a new state, a free mutex with somebody in its
+line, and code that gives it the mutex after SIGCONT. The read-write locks are built in another
+way, and would need more. I would measure first: a line of N short sections is
+short too.</p>
+</details>
+
+<details class="more">
+<summary>Details: what this does not shorten</summary>
+<p>The sections with the preemption off. A stop cannot land inside one,
+because nobody else runs there: a whole <code>fork()</code>, for example. And
+the signal itself is one: <code>kill()</code> of a process group walks all the
+tasks of the system with the preemption off, and stops each one of the group in
+there. With many processes that is long. Both are there today, and both are in
+the new entry of <code>TODO.md</code>.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="others">10. The alternatives</h2>
+
+<div class="tbl"><table>
+<tr><th>The design</th><th>For</th><th>Against</th></tr>
+<tr><td><b>Today's:</b> stop on the way out of the kernel</td>
+    <td>no state; a mistake is harmless</td>
+    <td>a stop waits for a whole system call</td></tr>
+<tr><td><b>Today's, with priority:</b> a task that has to stop is scheduled
+    first, to be done with it</td>
+    <td>small; helps with N processes</td>
+    <td>a long call is as long as before. A new rule in the scheduler, and
+        stopping a process gives it the CPU</td></tr>
+<tr><td><b>Linux's:</b> the stop interrupts the wait, the call goes back to
+    the way out, and starts over after SIGCONT</td>
+    <td>one path for every signal</td>
+    <td>a call that does not wait still goes on to its end. It needs the
+        restart of the calls, for every one of them</td></tr>
+<tr><td><b>The first design:</b> stop anywhere</td>
+    <td>the simplest</td><td>chapter 3</td></tr>
+<tr><td><b>This one</b></td>
+    <td>the first design, without its two defects</td>
+    <td>a count in every lock, and the audit of chapter 5 to keep true</td></tr>
+</table></div>
+
+<p><b>SA_RESTART.</b> With this design no system call is interrupted by a
+stop: it is only paused. So the proposal in
+<a href="syscall-restart.html"><code>syscall-restart.html</code></a> still
+needs one internal value and not four, for a better reason than before. The
+two can be decided one after the other: this one first.</p>
+
+<!-- ===================================================================== -->
+<h2 id="cost">11. What it costs, and what goes away</h2>
+
+<div class="tbl"><table>
+<tr><th>What</th><th>How much</th></tr>
+<tr><td>Each lock and unlock</td>
+    <td>one addition, one subtraction, one comparison</td></tr>
+<tr><td>Each wake-up</td><td>one comparison more</td></tr>
+<tr><td>The choice of the next task, the timer, the way out of a system
+    call</td><td>nothing</td></tr>
+<tr><td>Memory</td><td>two bytes in each task</td></tr>
+<tr><td>Sections with the preemption off</td>
+    <td>no new one. <code>kcond_signal_one()</code> gets longer by one step
+        for each stopped waiter that it skips</td></tr>
+<tr><td>Code</td>
+    <td>about 100 lines more in the locks and the scheduler, about 50 less in
+        the pipe, the terminal and the signals
+        <span class="pill muted">an estimate</span></td></tr>
+</table></div>
+
+<p><b>What goes away:</b> the two branches of the pipe that stop a task in the
+middle of a wait, with the wake-up passed on by hand; the one of the
+terminal's read, but for the check of the foreground; and the three kinds of
+places where a task may stop, in the comment of
+<code>stop_pending</code>.</p>
+
+<!-- ===================================================================== -->
+<h2 id="way">12. The way there, and the tests</h2>
+
+<div class="tbl"><table>
+<tr><th>#</th><th>Commit</th><th>What a program sees</th></tr>
+<tr><td>0</td><td><b>The measure.</b> A system test stops N busy processes,
+    and then looks at what they still do: how many calls end after
+    <code>kill()</code> has returned, and how long it takes until nobody runs.
+    On today's kernel it gives the numbers that this document does not have.
+    If they say that it is not worth it, we stop here.</td>
+    <td>nothing</td></tr>
+<tr><td>1</td><td><b>The count</b>, in the mutex, the read-write lock and
+    around ACPI, with its assertions. Nobody uses it yet: the assertions run
+    under all the suites first.</td><td>nothing</td></tr>
+<tr><td>2</td><td><b>Turns:</b> a wake-up for one task skips the stopped ones.
+    The pipe loses its own code for that.</td><td>nothing</td></tr>
+<tr><td>3</td><td><b>The stop acts where the task is:</b> the two changes in
+    the scheduler, the one in the release of a lock, and the terminal's
+    read.</td>
+    <td>a stopped process does no more work</td></tr>
+<tr><td>4</td><td><b>The parent is told when it is true.</b> See question 2.</td>
+    <td><code>waitpid()</code> reports a stop when the process does not run
+        anymore</td></tr>
+<tr><td>5</td><td><b>The documents:</b> <code>job-control.md</code>, Q19 of the
+    storage review, and the document on SA_RESTART.</td><td>nothing</td></tr>
+</table></div>
+
+<ul>
+    <li><b>The tests that exist</b> stay as they are, and are the judge:
+        <code>sig18</code> (a stopped process does not keep the lock of the
+        terminal, of an inode, of a filesystem), <code>sig19</code> and
+        <code>sig20</code> (two readers and two writers of a pipe), the
+        job-control tests, the interactive ones.</li>
+    <li><b>New:</b> one test for each row of the table in chapter 2; the test
+        of step 0, with a limit; and the random one, with stops and
+        continuations in the middle of pipes, files and the terminal, that
+        counts the bytes at the end.</li>
+    <li><b>Planted mistakes,</b> each has to make a test fail: a read-write
+        lock that does not count, a turn that is not counted, a stopped waiter
+        that is not skipped, a count that is not given back.</li>
+</ul>
+
+<!-- ===================================================================== -->
+<h2 id="questions">13. Questions for you</h2>
+
+<dl class="q">
+<dt>1. Do it?
+    <span class="pill warn">my opinion: yes, and step 0 first</span></dt>
+<dd><p>Step 0 is one test, and it can say no.</p></dd>
+
+<dt>2. When does <code>waitpid()</code> say &ldquo;stopped&rdquo;?
+    <span class="pill warn">my opinion: when the process does not run
+    anymore</span></dt>
+<dd><p>Today it says it when the signal is sent. After step 3 the two moments
+are the same, but for a process that holds a lock. If you want to stop N
+processes and know that nothing moves, that difference is what you need: wait
+for each, and then it is true.</p></dd>
+
+<dt>3. A process in line for a lock: let it have it, or skip it?
+    <span class="pill warn">my opinion: let it have it</span></dt>
+<dd><p>It then does one section and stops. To skip it is the stronger promise
+of chapter 9, for more code. The measure of step 0 can change my
+mind.</p></dd>
+
+<dt>4. When?
+    <span class="pill warn">my opinion: steps 0 to 2 now, step 3 after the
+    terminal's input is done</span></dt>
+<dd><p>Step 3 touches <code>tty_read_int()</code>, where the other agent works
+now. Steps 0 to 2 do not meet it.</p></dd>
+</dl>
+
+<details class="more">
+<summary>Details: what I am not sure of</summary>
+<ul>
+    <li>Nothing was measured. I do not know how late a stop is today in
+        practice: most system calls of Tilck are short.</li>
+    <li>The list of chapter 5 is by reading. The assertions of step 1 are
+        there because a reading can miss something.</li>
+    <li>ACPI: I looked at the calls that our module makes from a task that
+        reads a file of sysfs. I did not follow what ACPICA does with its
+        semaphores inside.</li>
+    <li>How <code>kcond_wait()</code> knows that it got a turn, and not
+        another kind of wake-up, is a detail of step 2 that I have not
+        written.</li>
+    <li>What Linux does is from general knowledge, and is only used to
+        compare the designs.</li>
+</ul>
+</details>
+
+</main>
+<div id="tip" hidden></div>
+<script>
+/* The note of a highlighted piece of code, shown on hover, focus or tap */
+(function () {
+    var tip = document.getElementById('tip');
+
+    function show(el) {
+        tip.textContent = el.getAttribute('data-tip');
+        tip.hidden = false;
+
+        var r = el.getBoundingClientRect();
+        var t = tip.getBoundingClientRect();
+        var x = Math.min(r.left, window.innerWidth - t.width - 8);
+        var y = r.top - t.height - 8;
+
+        tip.style.left = Math.max(8, x) + 'px';
+        tip.style.top = (y < 8 ? r.bottom + 8 : y) + 'px';
+    }
+
+    function hide() { tip.hidden = true; }
+
+    function target(e) {
+        return e.target.closest ? e.target.closest('[data-tip]') : null;
+    }
+
+    ['mouseover', 'focusin', 'click'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            var el = target(e);
+            if (el) show(el); else if (name === 'click') hide();
+        });
+    });
+
+    ['mouseout', 'focusout'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            if (target(e)) hide();
+        });
+    });
+
+    window.addEventListener('scroll', hide, true);
+})();
+</script>
+</body>
+</html>

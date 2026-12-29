@@ -319,6 +319,57 @@ more than a row, or carry a budget of work instead of a count of bytes. The
 software scroll of the whole screen at each line feed is the largest cost,
 and a framebuffer scroll that moves the pixels would shrink all of it.
 
+## A study of every section with the preemption disabled
+
+**Added:** 2026-12-29, by the owner, while discussing where a stop signal
+takes effect (`sigstop.html`): "I wanted Tilck to be "very preemptable", not
+just that it supports kernel preemption. Indeed, that includes having only
+small windows where preemption is disabled. A technically preemptable kernel
+where most of the time preemption is disabled is not really much
+preemptable." And: "Tilck disables preemption too much."
+
+**What to do.** Study all the cases of disabled preemption, give each one a
+label, "like the Linux's "local locks"", and see what can be done to make
+them shorter.
+
+**What is missing.** `disable_preemption()` is called in 160 places of
+`kernel/` and `modules/`, and none of them says what it protects. It is one
+lock for everything: a task that changes a terminal keeps out the ones that
+want a list of tasks. So nobody can tell which sections could be split, moved
+to a mutex, or left out. Some that are long, by reading:
+
+- `do_fork()` is one section from its beginning to its end, with the copy of
+  the address space and of all the handles;
+- a signal to a process group walks all the tasks of the system in one
+  section (`send_signal_to_group()`), and does the work of the signal for
+  each task of the group in there;
+- the bottom half of the keyboard has the preemption disabled for the whole
+  key, with its echo;
+- a unit of a write on a terminal: see the entry above;
+- nine entries of the i386 table of the system calls run the whole call like
+  that (`SYSFL_NO_PREEMPT`): the signal masks, `pause()`, `ppoll()`,
+  `pselect6()`.
+
+**Why it was put off.** The owner's decision: "not now (just save the note in
+a TODO)".
+
+**What to consider.**
+
+- The label. A name for what is protected, given where the section begins and
+  ends. In a normal build it is `disable_preemption()` as today, and costs
+  nothing. In a debug build it can say which section is the longest, and
+  check that the data of a label is touched only under that label. Once a
+  label is the only guard of its data, it can become a mutex, or nothing at
+  all, without looking at the rest of the kernel.
+- What Linux calls "local locks" is the idea only: the name, the interface
+  and the code have to be ours (`CLAUDE.md`, "Originality and licensing").
+- It is the other half of the audit of `realtime-roadmap.md` (its sections 3
+  and R7). That one measures how long the sections are, to prove a bound.
+  This one says what each is for, to make them shorter. The labels come first:
+  a measure by label says where to work.
+- The sections with the interrupts disabled need the same, and there are
+  fewer of them.
+
 ## A study of where Tilck differs from POSIX with no reason
 
 **Added:** 2026-12-27, during the design of the shared open-file object

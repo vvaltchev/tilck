@@ -181,6 +181,9 @@ Decisions that every area below is designed under.
   rules for the background, BusyBox's shell built with it): in progress
   since 2026-12-24, `job-control.md`; what Linux does, measured:
   `job-control-linux-reference.md`.
+- Two proposals under discussion, not decided: a stop signal that acts at
+  once, also in the middle of a system call, `sigstop.html`; and after that
+  one, SA_RESTART, `syscall-restart.html`.
 
 ### The toolchain and the package manager
 
