@@ -253,9 +253,9 @@ What the code that takes typed bytes does today, the problems that come from
 it, and one design that removes them together.
 </p>
 <p class="meta">
-Draft 9 &middot; 2026-12-29 &middot; decided by the owner on 2026-12-28
-(<a href="#decisions">chapter 13</a>); the first seven commits and ESC&nbsp;c
-are on <code>exp-work</code> (<a href="#way">chapter 12</a>)
+Draft 10 &middot; 2026-12-29 &middot; decided by the owner on 2026-12-28
+(<a href="#decisions">chapter 13</a>); <b>all of it is built</b> and on
+<code>exp-work</code> (<a href="#way">chapter 12</a>)
 &middot; &ldquo;today&rdquo; is <code>exp-work</code> as pushed
 (<code>6f7e1317d</code>) &middot; the prototype is on the local branch
 <code>exp-tty-proto</code> &middot; the working plan is
@@ -298,6 +298,20 @@ else can run, and red is where something goes wrong.</p>
 
 <!-- ===================================================================== -->
 <h2 id="short">1. The short version</h2>
+
+<div class="note">
+<p><b>The work is done.</b> This document compares the code before it
+(&ldquo;today&rdquo;) with the design (&ldquo;proposed&rdquo;), and the
+design is what the tree has now. Of the fourteen problems, twelve are gone.
+Two stay in part or in full, by your decisions: a reply of the terminal is
+still a part of the line, so an erase reaches it (problem 6, decision 5), and
+a Ctrl+C typed on a serial port behind 1&nbsp;KB that nobody reads is not seen
+(problem 9, decision 7).</p>
+<p>The table with the test that shows each one is in the plan,
+<a href="tty-input-design.md"><code>tty-input-design.md</code></a>. The code
+as it is now, with no history, is in &ldquo;The design now&rdquo; of
+<a href="tty-canonical-editing-redesign.md"><code>tty-canonical-editing-redesign.md</code></a>.</p>
+</div>
 
 <div class="short">
 <p><b>The input side of the tty has fourteen problems today that look
@@ -354,7 +368,9 @@ together:</p>
 </table></div>
 
 <p><b>It is not a rewrite of the subsystem.</b> In the prototype,
-<code>tty_input.c</code> goes from 884 lines to 792, and the terminal's
+<code>tty_input.c</code> goes from 884 lines to 792 (as built it has 960:
+the port that keeps its bytes back, the marks, VMIN, and the comments that say
+why), and the terminal's
 interface (<code>echo()</code> returns 16 bits, <code>undo_echo()</code>
 takes them back) stays as it is.</p>
 
@@ -1199,9 +1215,11 @@ with no room. The design now keeps a serial port's bytes back instead
 <h2 id="linux">9. What a program sees, against Linux</h2>
 
 <div class="short">
-<p>Ten cases come into line with Linux or get better. Of the cases measured,
-two differences stay, both by decision: the longest line, and a write that
-always draws its first unit (<a href="#wait">chapter 6</a>).</p>
+<p>Twelve cases come into line with Linux or get better. Of the cases
+measured, four differences stay: the longest line and the first unit of a
+write (<a href="#wait">chapter 6</a>), by decision, and two of a
+<code>read()</code> that waits for more than one byte, at the end of the
+table.</p>
 </div>
 
 <p>Linux was measured in the sandbox with a pseudo terminal
@@ -1251,12 +1269,34 @@ always draws its first unit (<a href="#wait">chapter 6</a>).</p>
     <td><code>abc</code> and a byte 0</td>
     <td class="was"><code>abc</code> and 0x04</td>
     <td class="now"><code>abc</code> and a byte 0</td></tr>
+<tr><td>VMIN = 5 and 3 bytes there: <code>read()</code> of 64, of 3, and with
+    O_NONBLOCK</td>
+    <td>waits; 3; 3</td><td class="was">waits; waits;
+        EAGAIN</td>
+    <td class="now">waits; 3; 3</td></tr>
+<tr><td>A program waits for a line, and another one sets the raw mode with
+    VMIN = 0</td>
+    <td>goes on waiting</td><td class="was">gets the end of the file</td>
+    <td class="now">goes on waiting</td></tr>
+<tr><td>VMIN = 5, a <code>read()</code> waits with 3 bytes there, and a signal
+    comes</td>
+    <td>returns the 3 bytes</td><td>EINTR</td>
+    <td>EINTR; the next <code>read()</code> gets them</td></tr>
+<tr><td>VMIN = 200 and 200 bytes there, <code>read()</code> of 256</td>
+    <td>64, less than VMIN</td><td>200</td><td>200</td></tr>
 <tr><td>A line of 5000 characters</td>
     <td>cut at 4095</td><td>cut at 1023</td><td>cut at 1023</td></tr>
 </table></div>
 
 <details class="more">
-<summary>Details: what a switch of ICANON does in real use</summary>
+<summary>Details: why the signal is different, and what a switch of ICANON does
+in real use</summary>
+<p><b>The signal.</b> On Linux a reader that waits for five bytes has already
+taken the three that are there. So it has to return them, and in the meantime
+no other reader finds them. Here the bytes stay in the terminal until there
+are enough. A signal, a flush or a kill finds them where they are, and nothing
+is lost.</p>
+<p><b>The switch of ICANON.</b></p>
 <p>A shell with a line editor turns ICANON off to read a command, and on again
 to run it, and it flushes nothing. So this happens at each command, to what
 was typed ahead.</p>
@@ -1367,23 +1407,16 @@ should</summary>
 </ul>
 </details>
 
-<h3>Not proven</h3>
+<h3>Not proven, now that it is built</h3>
+<p>What the prototype had left open is built, and runs in CI on i386 and
+riscv64, release and UBSAN included. What is still open:</p>
 <ul>
-    <li><b>An erase in units.</b> In the design, <code>undo_echo()</code>
-        returns how many values it undid in one unit, so that a KILL of a
-        long line is several short sections. The prototype does not have it:
-        there a KILL of 1023 characters is one section, a quarter of a second
-        at a real serial speed.</li>
-    <li><b>Units made of whole escape sequences</b> (chapter 6) are designed,
-        not built.</li>
-    <li><b>SIGCONT and the other waits.</b> By reading, a wake-up with nothing
-        to do is harmless for every wait on a condition. The tty, system and
-        interactive job-control tests ran on it; no test written for pipes
-        did.</li>
-    <li><b>Other builds:</b> riscv64, x86_64, release, UBSAN, clang.</li>
-    <li><b>Three statements about Linux</b> are from memory, not measured:
-        where its echo goes during a write, what a reply does with ICANON,
-        and whether its terminal reset touches the termios.</li>
+    <li><b>Real hardware.</b> Nothing was run on a real serial line. The times
+        at 115200 baud are computed, and that a port raises its interrupt for
+        bytes that came while it was off is from the datasheet.</li>
+    <li><b>x86_64</b> is only built: the port prints nothing yet.</li>
+    <li><b>Two statements about Linux</b> are from memory, not measured: where
+        its echo goes during a write, and what a reply does with ICANON.</li>
 </ul>
 
 <!-- ===================================================================== -->
@@ -1452,9 +1485,11 @@ time. So each property is tested where it is real.</p>
     termios.</td>
     <td>14</td>
     <td>the reader's look at the special characters</td></tr>
-<tr><td>8</td><td><b>Without ICANON a read takes what is there;
-    <code>poll()</code> with VMIN at 0.</b></td>
-    <td>12, 13</td><td></td></tr>
+<tr><td>8 <span class="pill ok">done</span></td><td><b>Without ICANON a read
+    takes what is there; <code>poll()</code> with VMIN at 0.</b> With it: how
+    many bytes a <code>read()</code> waits for is decided when it begins.</td>
+    <td>12, 13</td><td>three functions of the ring that only the tty
+    used</td></tr>
 </table></div>
 
 <details class="more">

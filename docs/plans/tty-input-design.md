@@ -653,8 +653,9 @@ The prototype had left some things open: the erase in units, the units made of
 whole escape sequences, the marks, the other builds and the panic. All of them
 are built, and run in CI's configurations. What is still open:
 
-- SIGCONT and the other waits on a condition: read, and run through the tty,
-  system and interactive job-control tests; no test written for pipes.
+- SIGCONT and the other waits on a condition: read one by one. The terminal
+  (`tty_sigttin`) and the pipes (`sigcont_pipe`) have a test, the locks and the
+  tracer do not.
 - Nothing was run on a real serial line, nor on a real UART. The times at
   115200 baud are computed, and that a port raises its interrupt for the bytes
   that came while it was off is from the datasheet.
@@ -970,3 +971,8 @@ does not end the wait for another program's write.
   only for what was typed before ICANON came on: a reply is still a part of the
   line, by decision 5. "The design now", in `tty-canonical-editing-redesign.md`,
   has the whole input side now.
+- 2026-12-29, the review of step 8 and of the whole, by the architect:
+  accepted, three commits. The two differences of a `read()` that waits for more
+  than one byte stay: they come from the design, where a reader that sleeps has
+  taken nothing, and a program finds the bytes with its next `read()`. CI was
+  green on `87504de86`, with steps 6 and 7.

@@ -173,10 +173,10 @@ Decisions that every area below is designed under.
 - Details: `tty-canonical-editing-redesign.md` and `io-cursor-plan.md`; the
   debug panel's port to user space: `dp-feature-spec.md`.
 - The input side of the tty (how a typed byte is taken, the line being
-  typed, what a reader gets and how it sleeps): a redesign decided on
-  2026-12-28 and in progress, `tty-input-design.md`; to read it, with
-  diagrams and today's code next to the new one: `tty-input-redesign.html`.
-  Its rule: input never waits for output.
+  typed, what a reader gets and how it sleeps): redesigned and built on
+  2026-12-28 and 29, `tty-input-design.md`; to read it, with diagrams and the
+  code of before next to the new one: `tty-input-redesign.html`. Its rule:
+  input never waits for output.
 - Job control, as on Linux (stop signals, orphaned groups, the terminal's
   rules for the background, BusyBox's shell built with it): in progress
   since 2026-12-24, `job-control.md`; what Linux does, measured:
