@@ -596,7 +596,7 @@ tilck_option(FATPART_CLUSTER_SIZE
     TYPE     UINT
     CATEGORY "Misc"
     DEFAULT  8
-    HELP     "FAT ramdisk cluster size (sectors, a multiple of 8)"
+    HELP     "FAT ramdisk cluster size (sectors, a power of 2, from 8 on)"
 )
 
 tilck_option(FAT_TEST_DIR
@@ -1311,6 +1311,29 @@ math(EXPR BOOTPART_LAST_SEC "${BOOTPART_SEC} + ${BOOTPART_SZ_SEC} - 1")
 math(EXPR INITRD_SECTOR     "${BOOTPART_LAST_SEC} + 1")
 math(EXPR INITRD_SZ_SEC     "${INITRD_SZ_MB} * 1048576 / ${SECTOR_SIZE}")
 math(EXPR INITRD_LAST_SEC   "${INITRD_SECTOR} + ${INITRD_SZ_SEC} - 1")
+
+# The clusters of any FAT partition have a power of two of sectors. Also, the
+# kernel maps the files of the ramdisk from the ramdisk's own memory, so there a
+# cluster must be a whole number of pages: 4096 bytes on every architecture, see
+# page_size.h. With a smaller one, it turns mmap off for the whole volume, and
+# execve() loads the programs by copy: see fat_ramdisk_prepare_for_mmap() in
+# kernel/fs/fat32_mm.c.
+math(EXPR SEC_PER_PAGE      "4096 / ${SECTOR_SIZE}")
+math(EXPR CLU_LOW_BITS "${FATPART_CLUSTER_SIZE} & (${FATPART_CLUSTER_SIZE}-1)")
+
+if (CLU_LOW_BITS OR FATPART_CLUSTER_SIZE LESS SEC_PER_PAGE)
+    message(FATAL_ERROR
+        "FATPART_CLUSTER_SIZE=${FATPART_CLUSTER_SIZE}: it must be a power of "
+        "two, not smaller than ${SEC_PER_PAGE}. A cluster of the ramdisk must "
+        "be a whole number of pages (${SEC_PER_PAGE} sectors of ${SECTOR_SIZE} "
+        "bytes are one page) for the kernel to memory-map its files. With a "
+        "smaller one, it turns mmap off for the ramdisk and execve() loads "
+        "the programs by copy.")
+endif()
+
+unset(CLU_LOW_BITS)
+unset(SEC_PER_PAGE)
+
 math(EXPR INITRD_MAX_CLU    "${INITRD_SZ_SEC} / ${FATPART_CLUSTER_SIZE}")
 
 # The number of its clusters makes a FAT partition a FAT12, below 4085 of them,
@@ -1324,26 +1347,6 @@ if (NOT INITRD_MAX_CLU GREATER 4096)
 endif()
 
 unset(INITRD_MAX_CLU)
-
-# The kernel maps the files of the ramdisk from the ramdisk's own memory, so a
-# cluster must be a whole number of pages: 4096 bytes on every architecture, see
-# page_size.h. With any other size, it turns mmap off for the whole volume, and
-# execve() loads the programs by copy: see fat_ramdisk_prepare_for_mmap() in
-# kernel/fs/fat32_mm.c.
-math(EXPR SEC_PER_PAGE      "4096 / ${SECTOR_SIZE}")
-math(EXPR CLU_SEC_REM       "${FATPART_CLUSTER_SIZE} % ${SEC_PER_PAGE}")
-
-if (CLU_SEC_REM)
-    message(FATAL_ERROR
-        "FATPART_CLUSTER_SIZE=${FATPART_CLUSTER_SIZE} is not a multiple of "
-        "${SEC_PER_PAGE}: a cluster of the ramdisk must be a whole number of "
-        "pages (${SEC_PER_PAGE} sectors of ${SECTOR_SIZE} bytes are one page) "
-        "for the kernel to memory-map its files. With another size, it turns "
-        "mmap off for the ramdisk and execve() loads the programs by copy.")
-endif()
-
-unset(CLU_SEC_REM)
-unset(SEC_PER_PAGE)
 
 math(EXPR SEC_PER_CYL   "${CHS_HPC} * ${CHS_SPT}")
 math(EXPR CHS_CYLS      "(${IMG_SZ_SEC} + ${SEC_PER_CYL} - 1) / ${SEC_PER_CYL}")
