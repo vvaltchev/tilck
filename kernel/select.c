@@ -17,6 +17,13 @@ struct select_ctx {
     fd_set *u_sets[3];
     int cond_cnt;
     u64 ticks;               /* what to wait: it can be 0 or WAIT_FOREVER */
+
+    /*
+     * The handle of each descriptor in the sets, or NULL if it's not open. The
+     * call has a reference to each of them until it ends: what it waits on goes
+     * away with the file.
+     */
+    fs_handle handles[KRN_MAX_HANDLES];
 };
 
 /*
@@ -65,6 +72,21 @@ static const struct select_wait select_waits[] = {
     { 2, &vfs_get_except_cond },
 };
 
+static void
+select_get_handles(struct select_ctx *c)
+{
+    for (int i = 0; i < 3; i++) {
+
+        if (!c->sets[i])
+            continue;
+
+        for (int fd = 0; fd < c->nfds; fd++) {
+            if (FD_ISSET(fd, c->sets[i]) && !c->handles[fd])
+                c->handles[fd] = get_fs_handle(fd);
+        }
+    }
+}
+
 static int
 select_count_cond_per_set(struct select_ctx *c,
                           fd_set *set,
@@ -78,52 +100,44 @@ select_count_cond_per_set(struct select_ctx *c,
         if (!FD_ISSET(i, set))
             continue;
 
-        const fs_handle h = get_fs_handle(i);
-
-        if (!h)
+        if (!c->handles[i])
             return -EBADF;
 
-        if (gcfunc(h))
+        if (gcfunc(c->handles[i]))
             c->cond_cnt++;
     }
 
     return 0;
 }
 
-static int
-select_set_kcond(int nfds,
+static void
+select_set_kcond(struct select_ctx *ctx,
                  struct multi_obj_waiter *w,
                  int *idx,
                  fd_set *set,
                  func_get_rwe_cond get_cond)
 {
-    fs_handle h;
     struct kcond *c;
 
     if (!set)
-        return 0;
+        return;
 
-    for (int i = 0; i < nfds; i++) {
+    for (int i = 0; i < ctx->nfds; i++) {
 
         if (!FD_ISSET(i, set))
             continue;
 
-        if (!(h = get_fs_handle(i)))
-            return -EBADF;
-
-        c = get_cond(h);
+        c = get_cond(ctx->handles[i]);
 
         if (c) {
             ASSERT((*idx) < w->count);
             mobj_waiter_set(w, (*idx)++, WOBJ_KCOND, c, &c->wait_list);
         }
     }
-
-    return 0;
 }
 
 static int
-select_eval_ready_set(int nfds,
+select_eval_ready_set(struct select_ctx *c,
                       fd_set *set,
                       fd_set *out,
                       func_rwe_ready is_ready)
@@ -135,12 +149,12 @@ select_eval_ready_set(int nfds,
 
     FD_ZERO(out);
 
-    for (int i = 0; i < nfds; i++) {
+    for (int i = 0; i < c->nfds; i++) {
 
         if (!FD_ISSET(i, set))
             continue;
 
-        const fs_handle h = get_fs_handle(i);
+        const fs_handle h = c->handles[i];
 
         if (h && is_ready(h)) {
             FD_SET(i, out);
@@ -167,8 +181,7 @@ select_eval_ready(struct select_ctx *c)
     int count = 0;
 
     for (int i = 0; i < 3; i++)
-        count +=
-            select_eval_ready_set(c->nfds, c->sets[i], c->rsets[i], grf[i]);
+        count += select_eval_ready_set(c, c->sets[i], c->rsets[i], grf[i]);
 
     return count;
 }
@@ -238,7 +251,6 @@ select_wait_on_cond(struct select_ctx *c)
     const bool time_limit = c->ticks != WAIT_FOREVER;
     struct multi_obj_waiter *waiter = NULL;
     const struct select_wait *sw;
-    fd_set *set;
     int idx = 0;
     int rc = 0;
     struct task *curr = get_curr_task();
@@ -250,10 +262,7 @@ select_wait_on_cond(struct select_ctx *c)
     for (int i = 0; i < ARRAY_SIZE(select_waits); i++) {
 
         sw = &select_waits[i];
-        set = c->sets[sw->set];
-
-        if ((rc = select_set_kcond(c->nfds, waiter, &idx, set, sw->get_cond)))
-            goto out;
+        select_set_kcond(c, waiter, &idx, c->sets[sw->set], sw->get_cond);
     }
 
     if (time_limit)
@@ -321,12 +330,61 @@ select_wait_on_cond(struct select_ctx *c)
     }
 
     task_cancel_wakeup_timer(curr);
-
-out:
     free_mobj_waiter(waiter);
 
     if (pending_signals())
         return -EINTR;
+
+    return rc;
+}
+
+/* Returns the number of the ready files, or an error, with the result sets */
+static int
+select_wait_ready(struct select_ctx *c)
+{
+    int rc = select_eval_ready(c);
+
+    if (rc == 0) {
+
+        if ((rc = select_compute_cond_cnt(c)))
+            return rc;
+
+        if (c->cond_cnt > 0 && c->ticks > 0) {
+
+            /*
+             * The count of condition variables for all the file descriptors is
+             * greater than 0. That's typical.
+             */
+
+            rc = select_wait_on_cond(c);
+
+        } else {
+
+            /*
+             * It is not that difficult cond_cnt to be 0: it's enough the
+             * specified files to NOT have r/w/e get kcond functions. Also, all
+             * the sets might be NULL (see the comment below).
+             */
+
+            if (c->ticks > 0) {
+
+                /*
+                 * Corner case: no conditions on which to wait, but timeout is >
+                 * 0: this is still a valid case. Many years ago the
+                 * following call:
+                 *    select(0, NULL, NULL, NULL, &tv)
+                 * was even used as a portable implementation of nanosleep().
+                 */
+
+                kernel_sleep_sig(c->ticks);
+            }
+
+            if (pending_signals())
+                return -EINTR;
+
+            rc = select_eval_ready(c);
+        }
+    }
 
     return rc;
 }
@@ -346,6 +404,7 @@ do_select(int user_nfds,
         .u_sets = { user_rfds, user_wfds, user_efds },
         .cond_cnt = 0,
         .ticks = ticks,
+        .handles = { 0 },
     };
 
     int rc;
@@ -356,50 +415,12 @@ do_select(int user_nfds,
     if ((rc = select_read_user_sets(ctx.sets, ctx.rsets, ctx.u_sets)))
         return rc;
 
-    rc = select_eval_ready(&ctx);
+    select_get_handles(&ctx);
+    rc = select_wait_ready(&ctx);
+    put_fs_handles(ctx.handles);
 
-    if (rc == 0) {
-
-        if ((rc = select_compute_cond_cnt(&ctx)))
-            return rc;
-
-        if (ctx.cond_cnt > 0 && ctx.ticks > 0) {
-
-            /*
-             * The count of condition variables for all the file descriptors is
-             * greater than 0. That's typical.
-             */
-
-            if ((rc = select_wait_on_cond(&ctx)) < 0)
-                return rc;
-
-        } else {
-
-            /*
-             * It is not that difficult cond_cnt to be 0: it's enough the
-             * specified files to NOT have r/w/e get kcond functions. Also, all
-             * the sets might be NULL (see the comment below).
-             */
-
-            if (ctx.ticks > 0) {
-
-                /*
-                 * Corner case: no conditions on which to wait, but timeout is >
-                 * 0: this is still a valid case. Many years ago the
-                 * following call:
-                 *    select(0, NULL, NULL, NULL, &tv)
-                 * was even used as a portable implementation of nanosleep().
-                 */
-
-                kernel_sleep_sig(ctx.ticks);
-            }
-
-            if (pending_signals())
-                return -EINTR;
-
-            rc = select_eval_ready(&ctx);
-        }
-    }
+    if (rc < 0)
+        return rc;
 
     {
         const int wrc = select_write_user_sets(&ctx);

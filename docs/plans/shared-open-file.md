@@ -54,11 +54,12 @@ Rules of the design, from the owner:
   every open descriptor, and walks the mappings to point them at the copies.
   If an allocation or a hook fails, it closes the copies made so far and
   returns `-ENOMEM`.
-- `vfs_close()` runs once per descriptor: it removes the mappings made
-  through the handle, calls `on_close`, releases the inode, frees the
-  block, releases the file lock object and the filesystem.
-- `get_fs_handle(fd)` returns a pointer with nothing held, with a TODO that
-  says it stops being safe with threads.
+- `vfs_close()` gives back a reference, since step 4, and with the last one it
+  closes the file: it removes the mappings made through the handle, calls
+  `on_close`, releases the inode, frees the block, releases the file lock
+  object and the filesystem. Each descriptor still has a handle of its own.
+- `get_fs_handle(fd)` returned a pointer with nothing held, with a TODO that
+  said it stops being safe with threads. Since step 4, it returns a reference.
 
 ## The four decisions
 
@@ -135,8 +136,10 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
   touches the table and its lookups, and the rule is one from the start
   (whoever uses a handle holds a reference). The owner had wanted get and
   put for a long time, as the prerequisite for threads.
-- 30 lookups: 23 in `kernel/fs/fs_syscalls.c`, 3 in `poll.c`, 3 in
-  `select.c`, 1 in `process_mm.c`.
+- `poll()` and `select()` use many handles, and wait on objects that go away
+  with their files: they take all the references once, at the beginning, and
+  give them back at the end. They looked for each descriptor again at each
+  step.
 - A put that is missed on an error path is a leak. Each system call is a
   thin function around one that takes the handle, with one exit; and a
   debug check says that no system call returns holding one.
@@ -217,6 +220,7 @@ no change but for the fixes in 1 and 6:
 4. **The reference count, with get and put.** `get_fs_handle()` takes a
    reference under `fslock`, and each lookup gives it back. The last put
    releases the open file. A debug check: no system call returns holding one.
+   Done.
 5. **One mutex per handle**, taken by the VFS in `read`, `write`, `lseek` and
    `getdents` on a file that has a position. Every field of every handle is
    checked against the rule of decision 3.
@@ -227,7 +231,9 @@ no change but for the fixes in 1 and 6:
 The change:
 
 7. **`dup()` and `fork()` take a reference and copy nothing** (D-1), with the
-   acceptance tests above.
+   acceptance tests above. `fork()` reads the table of its process, so it has to
+   hold `fslock` from before it disables the preemption until it has all the
+   references: see the Log, step 4.
 
 What goes away after it:
 
@@ -310,3 +316,17 @@ What goes away after it:
 - 2026-12-29, before step 4: ramfs has a list of the open handles of each
   directory. The close of one takes the lock of that list now, so a handle that
   is being closed is not reachable from there.
+- 2026-12-29, step 4: a handle has a count. The table has a reference for each
+  slot, and a system call has one from the lookup to its end. The selftest
+  `open_file` has two kernel threads, that share the table of the kernel's
+  process: one is blocked in a `read()` on a pipe while the other one closes
+  that descriptor, or replaces it. That's what two threads of a program will do.
+- 2026-12-29, step 4, what is left for the threads. `fork()` copies the table
+  with the preemption disabled but with no lock. Another thread could have been
+  preempted in the middle of a `dup2()`, with the slot empty, or with a handle
+  there and not its flags yet. So `fork()` has to take `fslock`, before it
+  disables the preemption. That's for step 7: until then, a `fork()` that fails
+  halfway closes the copies that it made, and nobody can close a file with that
+  lock held. `execve()` and the end of a process need nothing more: they empty
+  one slot at a time with the lock held, and by then all the other threads of
+  the process have to be gone, for other reasons too.

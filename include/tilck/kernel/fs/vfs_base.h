@@ -88,11 +88,13 @@ struct mnt_fs {
  * Each fs_handle struct should contain at its beginning the fields of the
  * following base struct [a rough attempt to emulate inheritance in C].
  *
- * TODO: introduce a ref-count in the fs_base_handle struct when implementing
- * thread support.
+ * The handle is an open file, and it's there as long as somebody has a
+ * reference to it: the slot of a descriptor, or a system call that is using the
+ * handle. See get_fs_handle() and vfs_close().
  */
 
 #define FS_HANDLE_BASE_FIELDS                                         \
+    REF_COUNTED_OBJECT;                                               \
     struct mnt_fs *fs;                                                \
     const struct file_ops *fops;                                      \
     int fl_flags;                                                     \
@@ -144,6 +146,9 @@ bool vfs_handle_fault(struct user_mapping *um, void *va, bool p, bool rw);
 int vfs_dup(fs_handle h, fs_handle *dup_h);
 void vfs_close(fs_handle h);
 fs_handle get_fs_handle(int fd);
+void put_fs_handle(fs_handle h);
+void put_fs_handles(fs_handle *handles);
+void check_no_held_handles(void *syscall_func);
 
 static ALWAYS_INLINE bool
 is_mmap_supported(fs_handle h)

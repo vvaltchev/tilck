@@ -207,6 +207,7 @@ void terminate_process(int exit_code, int term_sig)
     ASSERT(state != TASK_STATE_ZOMBIE);
     ASSERT(!is_kernel_thread(ti));
     ASSERT(is_preemption_enabled());
+    ASSERT(!ti->held_handles);      /* a system call that doesn't return */
 
     if (term_sig)
         trace_task_killed(term_sig);

@@ -15,6 +15,7 @@
 #include <tilck/kernel/user.h>
 #include <tilck/kernel/elf_utils.h>
 #include <tilck/kernel/signal.h>
+#include <tilck/kernel/fs/vfs_base.h>
 #include <tilck/mods/tracing.h>
 
 #include "idt_int.h"
@@ -555,6 +556,9 @@ do_syscall_int(syscall_type fptr, regs_t *r, bool raw_regs)
         syscall_raw_regs fptr2 = (void *)fptr;
         r->eax = (u32) fptr2(r, r->ebx,r->ecx,r->edx,r->esi,r->edi,r->ebp);
     }
+
+    if (DEBUG_CHECKS)
+        check_no_held_handles(fptr);
 }
 
 /*

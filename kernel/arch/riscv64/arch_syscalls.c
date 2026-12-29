@@ -417,6 +417,9 @@ do_syscall_int(syscall_type fptr, regs_t *r, bool raw_regs)
         syscall_raw_regs fptr2 = (void *)fptr;
         r->a0 = fptr2(r, r->a0,r->a1,r->a2,r->a3,r->a4,r->a5);
     }
+
+    if (DEBUG_CHECKS)
+        check_no_held_handles(fptr);
 }
 
 static void do_special_syscall(regs_t *r)

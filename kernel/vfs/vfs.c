@@ -25,7 +25,12 @@ static u32 next_device_id;
 
 /* ------------ handle-based functions ------------- */
 
-void vfs_close(fs_handle h)
+/*
+ * Closes an open file: nobody has a reference to it anymore. That can sleep and
+ * take any lock of the file system. So, it runs in a task, with the preemption
+ * enabled, and without the lock on the descriptors of the process.
+ */
+static void vfs_release_handle(fs_handle h)
 {
     struct mnt_fs *fs;
     struct locked_file *lf;
@@ -33,8 +38,9 @@ void vfs_close(fs_handle h)
     struct process *pi = get_curr_proc();
     struct fs_handle_base *hb = h;
 
+    DEBUG_ONLY(check_not_in_irq_handler());
     NO_TEST_ASSERT(is_preemption_enabled());
-    ASSERT(h != NULL);
+    ASSERT(!kmutex_is_curr_task_holding_lock(&pi->fslock));
 
     fs = hb->fs;
     lf = hb->lf;
@@ -64,6 +70,19 @@ void vfs_close(fs_handle h)
 }
 
 /*
+ * Gives back a reference to an open file: vfs_open() and vfs_dup() return the
+ * first one. The last one closes the file, whoever has it.
+ */
+void vfs_close(fs_handle h)
+{
+    struct fs_handle_base *hb = h;
+    ASSERT(h != NULL);
+
+    if (release_obj(hb) == 0)
+        vfs_release_handle(h);
+}
+
+/*
  * Note: because of the way file handles are allocated on Tilck, dup() can
  * fail with -ENOMEM, while on POSIX systems that is not allowed.
  *
@@ -89,6 +108,7 @@ int vfs_dup(fs_handle h, fs_handle *dup_h)
         return -ENOMEM;
 
     memcpy32(new_handle, h, MAX_FS_HANDLE_SIZE / 4);
+    atomic_store(&new_handle->ref_count, 1);
     fsops->retain_inode(hb->fs, fsops->get_inode(h));
 
     if (fsops->on_dup_cb) {
@@ -1492,6 +1512,7 @@ fs_handle vfs_create_new_handle(struct mnt_fs *fs, const struct file_ops *fops)
     if (!hb)
         return NULL;
 
+    atomic_store(&hb->ref_count, 1);
     hb->fs = fs;
     hb->fops = fops;
     return hb;

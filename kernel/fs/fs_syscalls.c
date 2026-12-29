@@ -12,6 +12,8 @@
 #include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/pipe.h>
+#include <tilck/kernel/elf_utils.h>
+#include <tilck/kernel/debug_utils.h>
 
 static inline bool is_fd_in_valid_range(int fd)
 {
@@ -123,25 +125,73 @@ static int close_fd(struct process *pi, int fd)
 }
 
 /*
- * Even if getting the fs_handle this way is safe now, it won't be anymore
- * after thread-support is added to the kernel. For example, a thread might
- * work with given handle while another closes it.
- *
- * TODO: introduce a ref-count in the fs_base_handle struct and function like
- * put_fs_handle() or rename both to something like acquire/release_fs_handle.
+ * Returns the handle of a descriptor, with a reference to it, or NULL if it's
+ * not open. A system call works on the file that it finds here, also if another
+ * thread closes the descriptor meanwhile. Before it returns, it has to give the
+ * reference back, in any case: see put_fs_handle().
  */
 fs_handle get_fs_handle(int fd)
 {
-    fs_handle handle = NULL;
+    struct fs_handle_base *hb = NULL;
     struct task *curr = get_curr_task();
 
+    if (!is_fd_in_valid_range(fd))
+        return NULL;
+
     kmutex_lock(&curr->pi->fslock);
-
-    if (is_fd_in_valid_range(fd) && curr->pi->handles[fd])
-        handle = curr->pi->handles[fd];
-
+    {
+        if ((hb = curr->pi->handles[fd]))
+            retain_obj(hb);
+    }
     kmutex_unlock(&curr->pi->fslock);
-    return handle;
+
+    if (DEBUG_CHECKS && hb)
+        curr->held_handles++;
+
+    return hb;
+}
+
+/*
+ * Gives back what get_fs_handle() returned. If the descriptor has been closed
+ * since then, this is what closes the file: so, not with `fslock` held.
+ */
+void put_fs_handle(fs_handle h)
+{
+    if (DEBUG_CHECKS) {
+        ASSERT(get_curr_task()->held_handles > 0);
+        get_curr_task()->held_handles--;
+    }
+
+    vfs_close(h);
+}
+
+/*
+ * The same for a call that uses many of them, as poll(). `handles` has a place
+ * for each descriptor, KRN_MAX_HANDLES in all: NULL, if there's none to give.
+ */
+void put_fs_handles(fs_handle *handles)
+{
+    for (int fd = 0; fd < KRN_MAX_HANDLES; fd++) {
+        if (handles[fd])
+            put_fs_handle(handles[fd]);
+    }
+}
+
+/*
+ * Debug builds call this after each system call, with its function. A reference
+ * that was not given back is a file that nobody can close anymore.
+ */
+void check_no_held_handles(void *syscall_func)
+{
+    const int count = get_curr_task()->held_handles;
+    const char *name;
+
+    if (LIKELY(!count))
+        return;
+
+    name = find_sym_at_addr((ulong)syscall_func, NULL, NULL);
+    panic("The system call %s [%p] did not give back %d handle(s)",
+          name ? name : "<unknown>", syscall_func, count);
 }
 
 
@@ -316,30 +366,37 @@ int sys_read(int fd, void *u_buf, size_t count)
 {
     struct io_cursor c;
     fs_handle h;
+    int rc;
 
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
     user_buf_cursor(&c, h, u_buf, count);
-    return (int)vfs_read_io(h, &c);
+    rc = (int)vfs_read_io(h, &c);
+    put_fs_handle(h);
+    return rc;
 }
 
 int sys_write(int fd, const void *u_buf, size_t count)
 {
     struct io_cursor c;
     fs_handle h;
+    int rc;
 
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
     user_buf_cursor(&c, h, (void *)u_buf, count);
-    return (int)vfs_write_io(h, &c);
+    rc = (int)vfs_write_io(h, &c);
+    put_fs_handle(h);
+    return rc;
 }
 
 int sys_pread64(int fd, void *u_buf, size_t count, s64 off)
 {
     struct io_cursor c;
     fs_handle h;
+    int rc;
 
     if (off < 0 || off > OFFT_MAX)
         return -EINVAL;
@@ -348,13 +405,16 @@ int sys_pread64(int fd, void *u_buf, size_t count, s64 off)
         return -EBADF;
 
     user_buf_cursor(&c, h, u_buf, count);
-    return (int)vfs_pread_io(h, &c, (offt)off);
+    rc = (int)vfs_pread_io(h, &c, (offt)off);
+    put_fs_handle(h);
+    return rc;
 }
 
 int sys_pwrite64(int fd, const void *u_buf, size_t count, s64 off)
 {
     struct io_cursor c;
     fs_handle h;
+    int rc;
 
     if (off < 0 || off > OFFT_MAX)
         return -EINVAL;
@@ -363,17 +423,22 @@ int sys_pwrite64(int fd, const void *u_buf, size_t count, s64 off)
         return -EBADF;
 
     user_buf_cursor(&c, h, (void *)u_buf, count);
-    return (int)vfs_pwrite_io(h, &c, (offt)off);
+    rc = (int)vfs_pwrite_io(h, &c, (offt)off);
+    put_fs_handle(h);
+    return rc;
 }
 
 int sys_ioctl(int fd, ulong request, void *argp)
 {
     fs_handle handle = get_fs_handle(fd);
+    int rc;
 
     if (!handle)
         return -EBADF;
 
-    return vfs_ioctl(handle, request, argp);
+    rc = vfs_ioctl(handle, request, argp);
+    put_fs_handle(handle);
+    return rc;
 }
 
 /*
@@ -417,10 +482,11 @@ int sys_writev(int fd, const struct iovec *u_iov, int u_iovcnt)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    if ((rc = user_segs_cursor(&c, h, u_iov, u_iovcnt)))
-        return rc;
+    if (!(rc = user_segs_cursor(&c, h, u_iov, u_iovcnt)))
+        rc = (int)vfs_write_io(h, &c);
 
-    return (int)vfs_write_io(h, &c);
+    put_fs_handle(h);
+    return rc;
 }
 
 int sys_readv(int fd, const struct iovec *u_iov, int u_iovcnt)
@@ -432,10 +498,11 @@ int sys_readv(int fd, const struct iovec *u_iov, int u_iovcnt)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    if ((rc = user_segs_cursor(&c, h, u_iov, u_iovcnt)))
-        return rc;
+    if (!(rc = user_segs_cursor(&c, h, u_iov, u_iovcnt)))
+        rc = (int)vfs_read_io(h, &c);
 
-    return (int)vfs_read_io(h, &c);
+    put_fs_handle(h);
+    return rc;
 }
 
 static int
@@ -484,7 +551,10 @@ int sys_fstat64(int fd, struct k_stat64 *u_statbuf)
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    if ((rc = vfs_fstat64(h, &statbuf)))
+    rc = vfs_fstat64(h, &statbuf);
+    put_fs_handle(h);
+
+    if (rc)
         return rc;
 
     if ((rc = copy_to_user(u_statbuf, &statbuf, sizeof(struct k_stat64))))
@@ -630,12 +700,15 @@ int sys_ia32_truncate64(const char *u_path, s64 len)
 int sys_ia32_ftruncate64(int fd, s64 len)
 {
     fs_handle h;
+    int rc;
 
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
     // NOTE: truncating the 64-bit length to a pointer-size integer
-    return vfs_ftruncate(h, (offt)len);
+    rc = vfs_ftruncate(h, (offt)len);
+    put_fs_handle(h);
+    return rc;
 }
 
 int sys_llseek(int fd, size_t off_hi, size_t off_low, u64 *u_result, u32 whence)
@@ -651,17 +724,16 @@ int sys_llseek(int fd, size_t off_hi, size_t off_low, u64 *u_result, u32 whence)
     if (!(handle = get_fs_handle(fd)))
         return -EBADF;
 
-    if (sizeof(off64) > sizeof(offt)) {
+    /*
+     * Check if we can handle such an offset. See the definition of `offt`
+     * for comments about that.
+     */
+    if ((offt)off64 == off64)
+        new_off = vfs_seek(handle, (offt)off64, (int)whence);
+    else
+        new_off = -EINVAL;
 
-        /*
-         * Check if we can handle such an offset. See the definition of `offt`
-         * for comments about that.
-         */
-        if (off64 < INT32_MIN || off64 > INT32_MAX)
-            return -EINVAL;
-    }
-
-    new_off = vfs_seek(handle, (offt)off64, (int)whence);
+    put_fs_handle(handle);
 
     if (new_off < 0)
         return (int) new_off; /* return back vfs_seek's error */
@@ -689,6 +761,7 @@ long sys_lseek(int fd, long offset, u32 whence)
         return -EBADF;
 
     new_off = vfs_seek(handle, offset, (int)whence);
+    put_fs_handle(handle);
     res = (long)new_off;
     return res == new_off ? res : -EOVERFLOW;
 }
@@ -696,11 +769,14 @@ long sys_lseek(int fd, long offset, u32 whence)
 int sys_getdents64(int fd, struct linux_dirent64 *u_dirp, u32 buf_size)
 {
     fs_handle handle;
+    int rc;
 
     if (!(handle = get_fs_handle(fd)))
         return -EBADF;
 
-    return vfs_getdents64(handle, u_dirp, buf_size);
+    rc = vfs_getdents64(handle, u_dirp, buf_size);
+    put_fs_handle(handle);
+    return rc;
 }
 
 int sys_access(const char *u_path, mode_t mode)
@@ -750,13 +826,16 @@ int sys_dup2(int oldfd, int newfd)
     if (!is_fd_in_valid_range(newfd))
         return -EBADF;
 
-    if (newfd == oldfd)
-        return get_fs_handle(oldfd) ? newfd : -EBADF; /* nothing to do */
-
     kmutex_lock(&curr->pi->fslock);
 
-    if (!(old_h = get_fs_handle(oldfd))) {
+    /* No need for a reference: nobody empties the slot, until we unlock */
+    if (!(old_h = curr->pi->handles[oldfd])) {
         rc = -EBADF;
+        goto out;
+    }
+
+    if (newfd == oldfd) {
+        rc = newfd; /* nothing to do */
         goto out;
     }
 
@@ -883,14 +962,10 @@ void close_cloexec_handles(struct process *pi)
     }
 }
 
-int sys_fcntl64(int fd, int cmd, int arg)
+static int do_fcntl(struct fs_handle_base *hb, int fd, int cmd, int arg)
 {
-    struct fs_handle_base *hb;
     int rc = 0;
     struct task *curr = get_curr_task();
-
-    if (!(hb = get_fs_handle(fd)))
-        return -EBADF;
 
     switch (cmd) {
 
@@ -977,6 +1052,19 @@ int sys_fcntl64(int fd, int cmd, int arg)
     return rc;
 }
 
+int sys_fcntl64(int fd, int cmd, int arg)
+{
+    fs_handle h;
+    int rc;
+
+    if (!(h = get_fs_handle(fd)))
+        return -EBADF;
+
+    rc = do_fcntl(h, fd, cmd, arg);
+    put_fs_handle(h);
+    return rc;
+}
+
 static int
 do_chown(const char *u_path, int owner, int group, bool reslink)
 {
@@ -1008,14 +1096,18 @@ int sys_lchown(const char *u_path, int owner, int group)
 int sys_fchown(int fd, uid_t owner, gid_t group)
 {
     struct fs_handle_base *hb = get_fs_handle(fd);
+    int rc;
 
     if (!hb)
         return -EBADF;
 
     if (!(hb->fs->flags & VFS_FS_RW))
-        return -EROFS;
+        rc = -EROFS;
+    else
+        rc = (owner == 0 && group == 0) ? 0 : -EPERM;
 
-    return (owner == 0 && group == 0) ? 0 : -EPERM;
+    put_fs_handle(hb);
+    return rc;
 }
 
 long sys_fchownat(int dfd, const char *u_path,
@@ -1037,21 +1129,27 @@ long sys_fchownat(int dfd, const char *u_path,
 int sys_fsync(int fd)
 {
     struct fs_handle_base *hb = get_fs_handle(fd);
+    int rc;
 
     if (!hb)
         return -EBADF;
 
-    return vfs_fsync(hb);
+    rc = vfs_fsync(hb);
+    put_fs_handle(hb);
+    return rc;
 }
 
 int sys_fdatasync(int fd)
 {
     struct fs_handle_base *hb = get_fs_handle(fd);
+    int rc;
 
     if (!hb)
         return -EBADF;
 
-    return vfs_fdatasync(hb);
+    rc = vfs_fdatasync(hb);
+    put_fs_handle(hb);
+    return rc;
 }
 
 int sys_syncfs(int fd)
@@ -1062,6 +1160,7 @@ int sys_syncfs(int fd)
         return -EBADF;
 
     vfs_syncfs(hb->fs);
+    put_fs_handle(hb);
     return 0;
 }
 
@@ -1090,16 +1189,19 @@ int sys_chmod(const char *u_path, mode_t mode)
 
 int sys_fchmod(int fd, mode_t mode)
 {
-    struct fs_handle_base *hb;
-    hb = get_fs_handle(fd);
+    struct fs_handle_base *hb = get_fs_handle(fd);
+    int rc;
 
     if (!hb)
         return -EBADF;
 
     if (!(hb->fs->flags & VFS_FS_RW))
-        return -EROFS;
+        rc = -EROFS;
+    else
+        rc = vfs_fchmod(hb, mode);
 
-    return vfs_fchmod(hb, mode);
+    put_fs_handle(hb);
+    return rc;
 }
 
 long sys_fchmodat(int dfd, const char *u_path, mode_t mode)

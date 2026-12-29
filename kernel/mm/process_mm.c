@@ -226,80 +226,51 @@ mmap_on_user_heap(struct process *pi,
     return um;
 }
 
-long
-sys_mmap_pgoff(void *addr, size_t len, int prot,
-               int flags, int fd, size_t pgoffset)
+/* Can the file be mapped like that? */
+static int
+mmap_check_file(const struct fs_handle_base *handle,
+                size_t actual_len,
+                int prot,
+                size_t pgoffset)
 {
-    size_t actual_len;
-    int rc, fl;
+    const int fl = handle->fl_flags;
+
+    if ((prot & (PROT_READ | PROT_WRITE)) == 0)
+        return -EINVAL; /* nor read nor write prot */
+
+    if ((prot & (PROT_READ | PROT_WRITE)) == PROT_WRITE)
+        return -EINVAL; /* disallow write-only mappings */
+
+    /*
+     * A file mapping needs the descriptor open for reading, whatever its
+     * protection, and a writable one (always shared) for writing too.
+     */
+    if ((fl & O_ACCMODE) == O_WRONLY)
+        return -EACCES;
+
+    if ((prot & PROT_WRITE) && (fl & O_ACCMODE) != O_RDWR)
+        return -EACCES;
+
+    if (pgoffset > (MMAP_MAX_FILE_END - actual_len) >> PAGE_SHIFT)
+        return -EOVERFLOW;
+
+    return 0;
+}
+
+/* Maps the file `handle`, or anonymous memory if that's NULL */
+static long
+do_mmap(struct fs_handle_base *handle, size_t len, int prot, size_t pgoffset)
+{
+    size_t actual_len = pow2_round_up_at(len, PAGE_SIZE);
+    int rc;
     u32 per_heap_kmalloc_flags = KMALLOC_FL_MULTI_STEP | PAGE_SIZE;
-    struct fs_handle_base *handle = NULL;
     struct user_mapping *um = NULL;
-    struct task *curr = get_curr_task();
-    struct process *pi = curr->pi;
+    struct process *pi = get_curr_proc();
 
-    if ((flags & MAP_PRIVATE) && (flags & MAP_SHARED))
-        return -EINVAL; /* non-sense parameters */
+    if (handle) {
 
-    if (!len)
-        return -EINVAL;
-
-    if (addr)
-        return -EINVAL; /* addr != NULL not supported */
-
-    if (!(prot & PROT_READ))
-        return -EINVAL;
-
-    if (len > USER_MMAP_MAX_SZ)
-        return -ENOMEM; /* it never fits, and rounding it up can wrap */
-
-    actual_len = pow2_round_up_at(len, PAGE_SIZE);
-
-    if (fd == -1) {
-
-        if (!(flags & MAP_ANONYMOUS))
-            return -EINVAL;
-
-        /* MAP_SHARED not supported for anonymous mappings */
-        if (flags & MAP_SHARED)
-            return -EINVAL;
-
-        if (!(flags & MAP_PRIVATE))
-            return -EINVAL;
-
-        if (pgoffset != 0)
-            return -EINVAL; /* pgoffset != 0 does not make sense here */
-
-    } else {
-
-        if (!(flags & MAP_SHARED))
-            return -EINVAL;
-
-        handle = get_fs_handle(fd);
-
-        if (!handle)
-            return -EBADF;
-
-        fl = handle->fl_flags;
-
-        if ((prot & (PROT_READ | PROT_WRITE)) == 0)
-            return -EINVAL; /* nor read nor write prot */
-
-        if ((prot & (PROT_READ | PROT_WRITE)) == PROT_WRITE)
-            return -EINVAL; /* disallow write-only mappings */
-
-        /*
-         * A file mapping needs the descriptor open for reading, whatever its
-         * protection, and a writable one (always shared) for writing too.
-         */
-        if ((fl & O_ACCMODE) == O_WRONLY)
-            return -EACCES;
-
-        if ((prot & PROT_WRITE) && (fl & O_ACCMODE) != O_RDWR)
-            return -EACCES;
-
-        if (pgoffset > (MMAP_MAX_FILE_END - actual_len) >> PAGE_SHIFT)
-            return -EOVERFLOW;
+        if ((rc = mmap_check_file(handle, actual_len, prot, pgoffset)))
+            return rc;
 
         per_heap_kmalloc_flags |= KMALLOC_FL_NO_ACTUAL_ALLOC;
     }
@@ -359,6 +330,57 @@ sys_mmap_pgoff(void *addr, size_t len, int prot,
     }
 
     return (long)um->vaddr;
+}
+
+long
+sys_mmap_pgoff(void *addr, size_t len, int prot,
+               int flags, int fd, size_t pgoffset)
+{
+    fs_handle handle;
+    long rc;
+
+    if ((flags & MAP_PRIVATE) && (flags & MAP_SHARED))
+        return -EINVAL; /* non-sense parameters */
+
+    if (!len)
+        return -EINVAL;
+
+    if (addr)
+        return -EINVAL; /* addr != NULL not supported */
+
+    if (!(prot & PROT_READ))
+        return -EINVAL;
+
+    if (len > USER_MMAP_MAX_SZ)
+        return -ENOMEM; /* it never fits, and rounding it up can wrap */
+
+    if (fd == -1) {
+
+        if (!(flags & MAP_ANONYMOUS))
+            return -EINVAL;
+
+        /* MAP_SHARED not supported for anonymous mappings */
+        if (flags & MAP_SHARED)
+            return -EINVAL;
+
+        if (!(flags & MAP_PRIVATE))
+            return -EINVAL;
+
+        if (pgoffset != 0)
+            return -EINVAL; /* pgoffset != 0 does not make sense here */
+
+        return do_mmap(NULL, len, prot, 0);
+    }
+
+    if (!(flags & MAP_SHARED))
+        return -EINVAL;
+
+    if (!(handle = get_fs_handle(fd)))
+        return -EBADF;
+
+    rc = do_mmap(handle, len, prot, pgoffset);
+    put_fs_handle(handle);
+    return rc;
 }
 
 long sys_mmap(void *addr, size_t len, int prot,

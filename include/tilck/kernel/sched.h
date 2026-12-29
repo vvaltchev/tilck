@@ -220,6 +220,12 @@ struct task {
      */
     bool restore_old_mask;
 
+    /*
+     * The references that the current system call has: see get_fs_handle().
+     * Only debug builds count them, but the field takes no room.
+     */
+    u16 held_handles;
+
     /* Kernel thread name, NULL for user tasks */
     const char *kthread_name;
 
