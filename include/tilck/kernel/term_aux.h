@@ -50,7 +50,8 @@ size_t term_unit_len(const char *buf, size_t len, size_t unit_max);
 
 /*
  * Draws one unit of a write. `color` carries the color from one unit to the
- * next; `last` tells the last unit of the write, which updates the cursor.
+ * next; `last` tells the last unit of the write, which updates the cursor. That
+ * one can have no text, when the write has ended early.
  */
 typedef void
 (*term_draw_func)(term *t, const char *buf, size_t len, u8 *color, bool last);
@@ -61,4 +62,5 @@ term_write_in_units(term *t,
                     size_t unit_max,
                     term_draw_func draw,
                     struct io_cursor *c,
-                    const u8 *color_ref);
+                    const u8 *color_ref,
+                    bool interruptible);

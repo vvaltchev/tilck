@@ -191,7 +191,7 @@ ta_write(const char *buf, size_t len)
     struct io_cursor c;
 
     io_cursor_kernel(&c, (void *)buf, len);
-    ta_intf->write(ta_term, &c, &color);
+    ta_intf->write(ta_term, &c, &color, false);
 }
 
 /* Whether the drawing bit is clear, as it must be between two units */

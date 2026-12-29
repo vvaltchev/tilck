@@ -126,7 +126,9 @@ struct task {
      *
      * Until then the task goes on in the kernel, or sleeps there, and counts
      * as stopped for everybody else: see is_task_stopped(). That is how the
-     * classic UNIX kernels do it: no system call is interrupted or restarted.
+     * classic UNIX kernels do it: no system call is interrupted with nothing
+     * done, and none is restarted. A long write on a terminal, that can take
+     * seconds, returns early with what it has drawn: see tty_write_int().
      *
      * Invariant: stop_pending => the task is in the kernel, and it's not dying.
      * Therefore, every way out of the kernel has to check it: the ones back to

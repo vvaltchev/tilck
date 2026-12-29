@@ -205,7 +205,10 @@ sterm_draw(term *_t, const char *buf, size_t len, u8 *color, bool last)
 }
 
 static size_t
-sterm_write(term *_t, struct io_cursor *c, const u8 *color)
+sterm_write(term *_t,
+            struct io_cursor *c,
+            const u8 *color,
+            bool interruptible)
 {
     struct sterm *const t = _t;
 
@@ -214,7 +217,8 @@ sterm_write(term *_t, struct io_cursor *c, const u8 *color)
                                STERM_UNIT_MAX,
                                &sterm_draw,
                                c,
-                               color);
+                               color,
+                               interruptible);
 }
 
 /*

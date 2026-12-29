@@ -28,6 +28,7 @@ extern "C" {
     #include <tilck/kernel/term_aux.h>
     #include <tilck/kernel/ringbuf.h>
     #include <tilck/kernel/sched.h>
+    #include <tilck/kernel/process_int.h>
     #include <tilck/kernel/errno.h>
     #include <tilck/kernel/io_cursor.h>
     #include <tilck/kernel/fs/devfs.h>
@@ -289,7 +290,7 @@ public:
     size_t console_write(const char *buf, size_t n) {
         struct io_cursor c;
         io_cursor_kernel(&c, (void *)buf, n);
-        return t->tintf->write(t->tstate, &c, &t->curr_color);
+        return t->tintf->write(t->tstate, &c, &t->curr_color, false);
     }
 
     size_t console_write(const char *buf) {
@@ -2284,7 +2285,7 @@ TEST_F(console_test, secondary_term_alloc_init_dispose)
     {
         struct io_cursor c;
         io_cursor_kernel(&c, (void *)"hi\r\nthere\r\n", 11);
-        ASSERT_EQ(t->tintf->write(t2, &c, &t->curr_color), 11u);
+        ASSERT_EQ(t->tintf->write(t2, &c, &t->curr_color, false), 11u);
     }
 
     t->tintf->dispose(t2);
@@ -4113,7 +4114,7 @@ TEST_F(console_test_units, a_write_ends_where_a_copy_stops)
     io_cursor_user(&c, text, 8);
     units = printk_end_drawing_calls;
     force_enable_preemption();
-    drawn = t->tintf->write(t->tstate, &c, &t->curr_color);
+    drawn = t->tintf->write(t->tstate, &c, &t->curr_color, false);
     disable_preemption();
     units = printk_end_drawing_calls - units;
     set_user_copy_fault(0, 0, -1);
@@ -6125,6 +6126,160 @@ TEST_F(console_test_units, an_echo_does_not_wait_for_a_write)
     ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][1]), 'b');
 }
 
+/* The current task, as long as this object exists: one that can get signals */
+class signalled_task {
+
+    struct task *const prev = get_curr_task();
+    struct task ti;
+
+public:
+
+    signalled_task() {
+        memset((void *)&ti, 0, sizeof(ti));
+        set_curr_task(&ti);
+    }
+
+    ~signalled_task() {
+        set_curr_task(prev);
+    }
+
+    void send_sigkill() {
+        ti.sa_pending[0] = 1ul << (SIGKILL - 1);
+    }
+
+    void send_sigstop() {
+        ti.stop_pending = true;
+    }
+
+    void forget_signals() {
+        ti.sa_pending[0] = 0;
+        ti.stop_pending = false;
+    }
+};
+
+/* What write() returns to a program */
+static ssize_t program_write(struct tty *t, const string &text)
+{
+    struct io_cursor c;
+    ssize_t rc;
+
+    io_cursor_kernel(&c, (void *)text.data(), text.size());
+    force_enable_preemption();
+    rc = tty_write_int(t, nullptr, &c);
+    disable_preemption();
+    return rc;
+}
+
+/*
+ * A signal or a stop ends a program's write between two units. The program gets
+ * how much of the text was drawn, and the cursor is where that ends. When it
+ * writes the others, the screen is as with one write.
+ */
+TEST_F(console_test_units, a_write_ends_early_for_a_signal)
+{
+    const string text = "one\ntwo\n\033[31mthree\nfour\nfi";
+    const ssize_t end_of_unit[] = { 4, 8, 19, 24, 26 };
+    const int col_after_unit[] = { 0, 0, 0, 0, 2 };
+    signalled_task task;
+    after_each_unit unit;
+    const auto screen = []() {
+        return string((const char *)test_video_framebuffer,
+                      sizeof(test_video_framebuffer));
+    };
+
+    program_write(t, text);
+    const string whole = screen();
+
+    for (bool stop : { false, true }) {
+        for (int n = 0; n < (int)ARRAY_SIZE(end_of_unit); n++) {
+
+            int units = 0;
+
+            unit.func = [&]() {
+                if (units++ == n)
+                    stop ? task.send_sigstop() : task.send_sigkill();
+            };
+
+            console_write("\033c");
+            units = 0;
+            task.forget_signals();
+
+            ASSERT_EQ(program_write(t, text), end_of_unit[n]);
+            ASSERT_EQ(cursor_row, MIN(n + 1, 4));
+            ASSERT_EQ(cursor_col, col_after_unit[n]);
+
+            unit.func = nullptr;
+            task.forget_signals();
+            program_write(t, text.substr((size_t)end_of_unit[n]));
+            ASSERT_EQ(screen(), whole);
+        }
+    }
+}
+
+/*
+ * A signal or a stop can come before the first unit, while the write waits for
+ * another one, for example. That unit is drawn in any case: a write never fails
+ * for that, and never returns 0.
+ */
+TEST_F(console_test_units, a_write_that_begins_draws_one_unit)
+{
+    for (bool stop : { false, true }) {
+
+        write_mutex_taken mutex;
+        signalled_task task;
+
+        const auto send = [&]() {
+            stop ? task.send_sigstop() : task.send_sigkill();
+        };
+
+        console_write("\033c");
+        mutex.first = send;
+        EXPECT_EQ(program_write(t, "ab\ncd\n"), 3);
+        EXPECT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'a');
+        EXPECT_EQ(vgaentry_get_char(test_video_framebuffer[1][0]), ' ');
+        EXPECT_EQ(cursor_row, 1);
+        EXPECT_EQ(cursor_col, 0);
+
+        /* That's still pending. A short text is all there */
+        EXPECT_EQ(program_write(t, "e"), 1);
+        EXPECT_EQ(vgaentry_get_char(test_video_framebuffer[1][0]), 'e');
+        EXPECT_EQ(cursor_col, 1);
+        EXPECT_EQ(program_write(t, ""), 0);
+    }
+}
+
+/* The current task has nothing to do with any other text */
+TEST_F(console_test_units, only_a_programs_write_ends_early)
+{
+    const string text = "ab\ncd\nef";
+    const u8 color = DEFAULT_COLOR16;
+    signalled_task task;
+    struct io_cursor c;
+
+    const auto check = [&](const char *what) {
+        EXPECT_EQ(vgaentry_get_char(test_video_framebuffer[0][0]), 'a') << what;
+        EXPECT_EQ(vgaentry_get_char(test_video_framebuffer[2][1]), 'f') << what;
+        console_write("\033c");
+    };
+
+    task.send_sigkill();
+
+    force_enable_preemption();
+    tty_write_kmsg(t, text.data(), text.size(), color);
+    disable_preemption();
+    check("a message of the kernel");
+
+    force_enable_preemption();
+    term_write(text.data(), text.size(), color);
+    disable_preemption();
+    check("the text of the kernel, with no tty");
+
+    /* It's one unit: there is no place where to end */
+    io_cursor_kernel(&c, (void *)text.data(), text.size());
+    EXPECT_EQ(tty_write_int(t, nullptr, &c), (ssize_t)text.size());
+    check("a caller that cannot sleep");
+}
+
 /* =============================================================== */
 /* The creation of a tty without enough memory                     */
 /* =============================================================== */
@@ -6218,7 +6373,7 @@ TEST_F(console_test_no_memory, for_the_tty_of_the_first_terminal)
 
     /* It has no tty now, so it's just plain text */
     io_cursor_kernel(&c, (void *)"\033[31m", 5);
-    __curr_term_intf->write(__curr_term, &c, &color);
+    __curr_term_intf->write(__curr_term, &c, &color, false);
 
     ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][5]), 'e');
     ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][6]), '\033');

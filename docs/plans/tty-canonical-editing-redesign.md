@@ -83,6 +83,14 @@ So a key is handled when it comes, Ctrl+C too, and one thread is enough for the
 four serial ports. On the other hand, during a write of more than one unit with
 no newline, a typed key can be echoed in the middle of that text, on both.
 
+**A signal ends a program's write**, and so does a stop, after a unit. The
+program gets how much was drawn, and writes the rest if it's still there. So
+Ctrl+C and Ctrl+Z don't wait for a long text on a slow line. At least one unit
+is always drawn: a write never fails for a signal, as nothing here would start
+it over. It's the tty that asks for all that, for a program's write: see
+`tty_write_int()`. The messages of the kernel are all drawn, also when the
+current task has a signal pending.
+
 **A unit never ends inside an escape sequence**, so an echo does not break one.
 Neither does what printk() writes, on a serial line. When a unit would end
 there, it ends before the sequence, which begins the next one: that's

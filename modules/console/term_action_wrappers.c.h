@@ -92,7 +92,10 @@ vterm_draw_text(term *t, const char *buf, size_t len, u8 *color, bool last)
 }
 
 static size_t
-vterm_write(term *_t, struct io_cursor *c, const u8 *color)
+vterm_write(term *_t,
+            struct io_cursor *c,
+            const u8 *color,
+            bool interruptible)
 {
     struct vterm *const t = _t;
 
@@ -103,7 +106,8 @@ vterm_write(term *_t, struct io_cursor *c, const u8 *color)
                                VTERM_UNIT_MAX,
                                &vterm_draw_text,
                                c,
-                               color);
+                               color,
+                               interruptible);
 }
 
 static u16

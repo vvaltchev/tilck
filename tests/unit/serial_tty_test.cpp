@@ -69,8 +69,11 @@ public:
     /* A program's write */
     string sent_by_write(const string &s) {
         struct io_cursor c;
+        size_t n;
+
         io_cursor_kernel(&c, (void *)s.data(), s.size());
-        EXPECT_EQ(t->tintf->write(t->tstate, &c, &t->curr_color), s.size());
+        n = t->tintf->write(t->tstate, &c, &t->curr_color, false);
+        EXPECT_EQ(n, s.size());
         return sent();
     }
 

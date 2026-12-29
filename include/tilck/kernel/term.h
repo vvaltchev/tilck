@@ -74,10 +74,20 @@ struct term_interface {
      * begins to draw, after the ones that it had to wait for: one of them can
      * have changed the color of the tty. The caller's memory is
      * copied a unit at a time: it may be a user cursor, unless the caller has
-     * the preemption disabled. Returns the bytes drawn: fewer than the cursor
-     * had only when a copy from it stopped short.
+     * the preemption disabled.
+     *
+     * If `interruptible`, a signal or a stop of the current task ends it early,
+     * after a unit: at least one is drawn in any case. That's for a program's
+     * write: see tty_write_int(). Any other text is all drawn, no matter which
+     * task happens to write it.
+     *
+     * Returns the bytes drawn: fewer than the cursor had only in that case, and
+     * when a copy from it stopped short.
      */
-    size_t (*write)(term *t, struct io_cursor *c, const u8 *color);
+    size_t (*write)(term *t,
+                    struct io_cursor *c,
+                    const u8 *color,
+                    bool interruptible);
 
     /*
      * Writes plain text in `color`, bypassing the filter: no escape sequence
@@ -203,7 +213,7 @@ static ALWAYS_INLINE void term_write(const char *buf, size_t len, u8 color)
     struct io_cursor c;
 
     io_cursor_kernel(&c, (void *)buf, len);
-    __curr_term_intf->write(__curr_term, &c, &color);
+    __curr_term_intf->write(__curr_term, &c, &color, false);
 }
 
 static ALWAYS_INLINE void term_write_raw(const char *buf, size_t len, u8 color)

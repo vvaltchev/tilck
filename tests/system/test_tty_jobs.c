@@ -542,3 +542,127 @@ int cmd_tty_setpgrp(int argc, char **argv)
     jobs_end();
     return 0;
 }
+
+/* Tilck can take all of it in one write(): the limit there is a bit higher */
+static char jobs_text[60 * 1024];
+
+static void jobs_sigusr1_handler(int sig)
+{
+    /* do nothing */
+}
+
+/* Always writes, up to when a write() is cut: 0, or fails: its error */
+static int jobs_write_until_cut(size_t len)
+{
+    ssize_t rc;
+
+    do {
+        rc = write(jobs_tty, jobs_text, len);
+    } while (rc == (ssize_t)len);
+
+    return rc > 0 ? 0 : (rc < 0 ? errno : 255);
+}
+
+/* On a serial line, it can take more than a second */
+static int jobs_write_long(void)
+{
+    return jobs_write_until_cut(sizeof(jobs_text));
+}
+
+/* Who waits for the end of this one, does it for a few ms */
+static int jobs_write_medium(void)
+{
+    return jobs_write_until_cut(1024);
+}
+
+/* There is nothing to cut here: it can only fail */
+static int jobs_write_short(void)
+{
+    return jobs_write_until_cut(1);
+}
+
+/* First, the writer has the time to be in write(). A stop is a short one */
+static void jobs_signal_writer(int pid, int sig)
+{
+    usleep(20 * 1000);
+    jobs_kill(pid, sig);
+
+    if (sig == SIGSTOP) {
+        usleep(20 * 1000);
+        jobs_kill(pid, SIGCONT);
+    }
+}
+
+/*
+ * Sends signals to a process that always does long writes, until one is cut.
+ * The first signal should be enough, if it does not come between two writes.
+ */
+static void jobs_cut_a_write(const char *what, int sig)
+{
+    const int pid = jobs_start(&jobs_write_long, 0);
+    int rc, wstatus;
+
+    for (int i = 0; i < 50; i++) {
+
+        jobs_signal_writer(pid, sig);
+        rc = waitpid(pid, &wstatus, WNOHANG);
+        DEVSHELL_CMD_ASSERT(rc == 0 || rc == pid);
+
+        if (!rc)
+            continue;
+
+        DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+        rc = WEXITSTATUS(wstatus);
+        printf("\n    %s: signals: %d, errno: %d, expected: 0\n",
+               what, i + 1, rc);
+
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        return;
+    }
+
+    jobs_end_child(pid);
+    printf("\n    %s: the write() goes on after each signal\n", what);
+    DEVSHELL_CMD_ASSERT(false);
+}
+
+/*
+ * Test that a long write() on the terminal ends early for a signal and for a
+ * stop, and returns how much it has written. It never fails for that, not even
+ * when they come while it still waits for its turn.
+ */
+int cmd_tty_wrsig(int argc, char **argv)
+{
+    int other, writer, rc;
+
+    /* It moves nothing on the screen, and nothing is to see in the logs */
+    memset(jobs_text, '\r', sizeof(jobs_text));
+
+    signal(SIGUSR1, &jobs_sigusr1_handler);
+    jobs_begin();
+
+    /* Without a signal, nothing cuts it */
+    rc = write(jobs_tty, jobs_text, sizeof(jobs_text));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(jobs_text));
+
+    jobs_cut_a_write("a signal", SIGUSR1);
+    jobs_cut_a_write("a stop", SIGSTOP);
+
+    /* With another one that always writes, a short write mostly waits */
+    other = jobs_start(&jobs_write_medium, 0);
+    writer = jobs_start(&jobs_write_short, 0);
+
+    for (int i = 0; i < 10; i++) {
+        jobs_signal_writer(writer, SIGUSR1);
+        jobs_signal_writer(writer, SIGSTOP);
+    }
+
+    rc = waitpid(writer, NULL, WNOHANG);
+    printf("\n    signals for a short write: it fails: %d, expected: 0\n",
+           rc != 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    jobs_end_child(writer);
+    jobs_end_child(other);
+    jobs_end();
+    return 0;
+}

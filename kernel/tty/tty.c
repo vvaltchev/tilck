@@ -347,15 +347,17 @@ struct tty *get_serial_tty(int n)
 }
 
 /*
- * The tty's write path: `color` is the color of the text before any escape
- * sequence in it changes the tty's color.
+ * A program's write. On a slow line, a long one takes seconds. So, it does not
+ * go on up to its end when the program has a signal to take, or has to stop: it
+ * ends after a draw unit, and returns how many bytes it has drawn. As on Linux,
+ * it's up to the program to write the others.
+ *
+ * It never ends before the first unit. Tilck does not start a system call over:
+ * so, for a signal, the program would get an error or a 0, that a program
+ * written for Linux does not expect, while it has to handle a short count in
+ * any case. What it costs is one unit of text, when the signal comes just
+ * before the write, or while it waits for the one of another program.
  */
-static size_t
-tty_write_text(struct tty *t, struct io_cursor *c, const u8 *color)
-{
-    return t->tintf->write(t->tstate, c, color);
-}
-
 ssize_t
 tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 {
@@ -367,9 +369,13 @@ tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
     }
 
     io_cursor_limit(c, MAX_TERM_WRITE_LEN);
-    return (ssize_t) tty_write_text(t, c, &t->curr_color);
+    return (ssize_t) t->tintf->write(t->tstate, c, &t->curr_color, true);
 }
 
+/*
+ * A message of the kernel. All of it is written, also if the current task has a
+ * signal to take: it's not a write of that task.
+ */
 void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color)
 {
     struct io_cursor c;
@@ -381,7 +387,7 @@ void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color)
     ASSERT(size <= MAX_TERM_WRITE_LEN);
 
     io_cursor_kernel(&c, (void *)buf, size);
-    tty_write_text(t, &c, &color);
+    t->tintf->write(t->tstate, &c, &color, false);
 }
 
 /* printk()'s text: drawn on the tty's terminal, without the tty's parser */

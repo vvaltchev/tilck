@@ -33,7 +33,7 @@ dbg_write_raw_int(const char *buf, int len)
     struct io_cursor c;
 
     io_cursor_kernel(&c, (void *)buf, (size_t)len);
-    t->tintf->write(t->tstate, &c, &color);
+    t->tintf->write(t->tstate, &c, &color, false);
 }
 
 /*

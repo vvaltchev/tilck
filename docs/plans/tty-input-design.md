@@ -407,11 +407,16 @@ The same holds for a character of UTF-8, of up to four bytes (found with
 step 4, not in the first design): the other side of a serial line usually
 draws characters, and a unit of 64 bytes could end inside one.
 
-What "at once" means for Ctrl+C during a long write: its echo and its signal
-come at once. The program that is in the middle of that `write()` still gets
-the signal when the write ends: a write is not cut short by a pending
-signal. On a real line at 115200 baud that is up to 5.7 s for 64 KB. On
-Linux a write to a terminal ends early there. Open, for the owner.
+What "at once" means for Ctrl+C during a long write: its echo, its signal and
+the end of that write. A program's `write()` on a terminal ends after a unit
+when the program has a signal to take, or has to stop, and returns how much
+it has drawn. On a real line at 115200 baud, the rest of 64 KB would be up to
+5.7 s. As on Linux, measured on a pseudo terminal, but for one thing: the
+first unit is always drawn. A signal that comes before it, on Linux, gives
+EINTR or starts the call over. Tilck starts nothing over, so an error there
+would be one that programs do not expect. Only a program's write is like
+that: what the kernel writes is all drawn, no matter which task does it. See
+`tty_write_int()`.
 
 ### The transitions
 
@@ -479,11 +484,15 @@ Linux was measured in the sandbox with a pseudo terminal. After this work:
   typed is dropped and the line can be ended, as on Linux (today nothing
   more is taken, for good).
 - Ctrl+C on a serial tty with 1 KB of lines that nobody reads: not seen, as
-  on Linux with 4 KB. During a long write: handled at once (the write itself
-  goes on to its end: see "The echo, and a program's write").
+  on Linux with 4 KB. During a long write: handled at once, and the write ends
+  there, as on Linux (see "The echo, and a program's write").
+- A signal while a program waits for the end of another one's write to the
+  same terminal: it does not end that wait, a known difference. Not measured
+  on Linux. When the signal is for both of them, as Ctrl+C is, the write that
+  is in progress ends early, and so does the wait.
 - A line of 5000 characters: cut at 1023 and its end (Linux: 4095), and what
-  is cut is not echoed (Linux echoes it). The one difference that stays, by
-  decision 4.
+  is cut is not echoed (Linux echoes it). This difference stays, by decision
+  4.
 
 ## What goes away
 
@@ -722,3 +731,13 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   calls the scheduler if the preemption is enabled and somebody asked for
   the CPU, as a write does between two units; the keyboard has the
   preemption disabled for the whole key.
+- 2026-12-28, after step 4: a signal, or a stop, ends a program's write on a
+  terminal after a unit. Decided by the owner. Measured on Linux 7.3, on a
+  pseudo terminal that nobody reads: with some bytes written, write() returns
+  how many, with any handler and also after SIGSTOP or Ctrl+Z and SIGCONT; with
+  none, it fails with EINTR after a handler, and starts over with SA_RESTART and
+  after a stop. The second half is not like that here, on purpose: Tilck does
+  not start a system call over, so the first unit is always drawn, and a write
+  never fails for a signal. In `write_keys`, on both architectures, no byte of
+  the text comes after the echo of Ctrl+C or of Ctrl+Z, and `fg` writes the
+  rest.

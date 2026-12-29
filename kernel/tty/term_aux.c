@@ -2,6 +2,7 @@
 
 #include <tilck/common/string_util.h>
 
+#include <tilck/kernel/sched.h>
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/term_aux.h>
 
@@ -136,6 +137,12 @@ size_t term_unit_len(const char *buf, size_t len, size_t unit_max)
     return n;
 }
 
+/* Does the current task have a signal to take, or a stop? */
+static bool term_write_is_interrupted(void)
+{
+    return pending_signals() || get_curr_task()->stop_pending;
+}
+
 /*
  * A write on a terminal. A caller that can sleep holds the terminal's write
  * mutex for the whole write, and draws it unit by unit: two such writes never
@@ -150,8 +157,12 @@ size_t term_unit_len(const char *buf, size_t len, size_t unit_max)
  * copied with the preemption enabled: the cursor may describe user memory.
  * The unit is drawn from the chunk, up to and including its first newline, see
  * term_unit_len(), and what is left of the chunk moves to its front before it
- * is topped up again. Returns the bytes drawn: when a copy stops short, the
- * write ends with the bytes that came before.
+ * is topped up again.
+ *
+ * Returns the bytes drawn. The write ends before the end of the text when a
+ * copy stops short and, if `interruptible`, when the task has a signal to take
+ * or has to stop. Nobody asks that before the first unit: so, a signal never
+ * makes this return 0. See tty_write_int().
  */
 size_t
 term_write_in_units(term *t,
@@ -159,10 +170,12 @@ term_write_in_units(term *t,
                     size_t unit_max,
                     term_draw_func draw,
                     struct io_cursor *c,
-                    const u8 *color_ref)
+                    const u8 *color_ref,
+                    bool interruptible)
 {
     char chunk[TERM_UNIT_MAX_LEN];
     size_t have = 0, tot = 0;
+    bool last = false;
     size_t n;
     u8 color;
 
@@ -191,8 +204,6 @@ term_write_in_units(term *t,
 
         while (true) {
 
-            bool last;
-
             have += io_copy_from(c, chunk + have, unit_max - have);
 
             if (!have)
@@ -219,6 +230,19 @@ term_write_in_units(term *t,
              */
             if (need_reschedule())
                 schedule();
+
+            if (interruptible && term_write_is_interrupted())
+                break;
+        }
+
+        if (tot && !last) {
+
+            /* It has ended early: what is left is to update the cursor */
+            term_unit_begin();
+            {
+                draw(t, chunk, 0, &color, true);
+            }
+            term_unit_end();
         }
     }
     kmutex_unlock(write_lock);
