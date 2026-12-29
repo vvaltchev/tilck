@@ -567,3 +567,7 @@ readers are not woken; `tty_int.h` declares two `static` functions of
 - 2026-12-28, step 2, the first of three commits: `kcond_wait_sig_atomic()`. All
   the waits on a condition are one function that is entered with the preemption
   disabled. The two that were there disable it, this one finds it disabled.
+- 2026-12-28, step 2, the second commit: SIGCONT wakes up a task that sleeps on
+  a condition. The reader that is continued in the background stops at once: it
+  took 196 ms in `tty_sigttin`. The users of `kcond_wait*()` are in the commit's
+  message, one by one. `sigcont_pipe` is the test that was missing for pipes.

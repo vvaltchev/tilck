@@ -1961,6 +1961,26 @@ static int sig20_read_count(size_t len, char c)
     return count;
 }
 
+/* Fills the pipe with 'f': returns how many of them */
+static size_t sig20_fill_pipe(void)
+{
+    char fill[256];
+    size_t filled = 0;
+    ssize_t n;
+    int rc;
+
+    memset(fill, 'f', sizeof(fill));
+    rc = fcntl(sig19_pipe[1], F_SETFL, O_NONBLOCK);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    while ((n = write(sig19_pipe[1], fill, sizeof(fill))) > 0)
+        filled += (size_t)n;
+
+    rc = fcntl(sig19_pipe[1], F_SETFL, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return filled;
+}
+
 /*
  * A process stopped while it waits in write() on a full pipe writes nothing,
  * and does not keep the writers after it waiting: when there is room, the
@@ -1969,11 +1989,9 @@ static int sig20_read_count(size_t len, char c)
 int cmd_sig20(int argc, char **argv)
 {
     const size_t len = 1024;
-    char fill[256];
     int failed = 0;
     int stopped, other;
     size_t filled;
-    ssize_t n;
     int rc;
 
     rc = pipe(sig19_pipe);
@@ -1981,16 +1999,7 @@ int cmd_sig20(int argc, char **argv)
 
     for (int round = 0; round < 5; round++) {
 
-        /* Fill the pipe */
-        memset(fill, 'f', sizeof(fill));
-        rc = fcntl(sig19_pipe[1], F_SETFL, O_NONBLOCK);
-        DEVSHELL_CMD_ASSERT(rc == 0);
-
-        for (filled = 0; (n = write(sig19_pipe[1], fill, sizeof(fill))) > 0; )
-            filled += (size_t)n;
-
-        rc = fcntl(sig19_pipe[1], F_SETFL, 0);
-        DEVSHELL_CMD_ASSERT(rc == 0);
+        filled = sig20_fill_pipe();
         DEVSHELL_CMD_ASSERT(filled >= 2 * len);
 
         /* Two writers wait for room, the first one stopped */
@@ -2041,6 +2050,68 @@ int cmd_sig20(int argc, char **argv)
             break;
     }
 
+    close(sig19_pipe[0]);
+    close(sig19_pipe[1]);
+    return failed > 0;
+}
+
+/* Stops the process and continues it, a few times: is it still there after? */
+static int sigcont_pipe_poke(const char *what, int pid)
+{
+    for (int i = 0; i < 3; i++) {
+        sig19_stop(pid);
+        kill(pid, SIGCONT);
+    }
+
+    usleep(50 * 1000);
+    return sig19_check(what, waitpid(pid, NULL, WNOHANG), 0);
+}
+
+/*
+ * A process that waits on a pipe is woken up by SIGCONT, after a stop, and
+ * finds nothing to do: it has to wait again. Then it reads its byte, or it
+ * writes when there is room, and a writer has still its place in the line.
+ */
+int cmd_sigcont_pipe(int argc, char **argv)
+{
+    const size_t len = 1024;
+    int pids[2];
+    int failed = 0;
+    size_t filled;
+    int rc;
+
+    rc = pipe(sig19_pipe);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    pids[0] = sig19_start_reader();
+    failed += sigcont_pipe_poke("a reader", pids[0]);
+    write(sig19_pipe[1], "a", 1);
+    failed += sig19_check("its byte", sig19_exit_code(pids[0]), 'a');
+
+    filled = sig20_fill_pipe();
+    DEVSHELL_CMD_ASSERT(filled >= 2 * len);
+
+    pids[0] = sig19_start_writer('1', len);
+    usleep(50 * 1000);
+    pids[1] = sig19_start_writer('2', len);
+    failed += sigcont_pipe_poke("the first writer", pids[0]);
+    failed += sigcont_pipe_poke("the second writer", pids[1]);
+
+    if (!failed) {
+
+        /* Room for one of them */
+        failed += sig19_check("bytes of the fill, first read",
+                              sig20_read_count(len, 'f'), (int)len);
+        failed += sig19_check("the first writer, with room for it",
+                              sig19_exit_code(pids[0]), 0);
+        failed += sig19_check("the second writer, with no room",
+                              waitpid(pids[1], NULL, WNOHANG), 0);
+    }
+
+    kill(pids[0], SIGKILL);
+    kill(pids[1], SIGKILL);
+    waitpid(pids[0], NULL, 0);
+    waitpid(pids[1], NULL, 0);
     close(sig19_pipe[0]);
     close(sig19_pipe[1]);
     return failed > 0;

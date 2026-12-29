@@ -353,6 +353,24 @@ int cmd_tty_read(int argc, char **argv)
     return failed;
 }
 
+/*
+ * How long a process that sleeps can take to go on, when it has a reason for
+ * that: it should be woken up at once. That's for the best of some rounds, as
+ * any of them can take longer on a machine with a lot to do.
+ */
+#define TTY_WAKEUP_MAX_MS                                 100
+#define TTY_WAKEUP_ROUNDS                                   5
+
+/* The time of something that does not happen */
+#define TTY_WAKEUP_NEVER                             999999l
+
+static long tty_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static void tty_sigttin_handler(int sig)
 {
     /* do nothing */
@@ -419,6 +437,32 @@ static void tty_sigttin_kill(int pid)
     DEVSHELL_CMD_ASSERT(WIFSIGNALED(wstatus) && WTERMSIG(wstatus) == SIGKILL);
 }
 
+/*
+ * A reader that waits for input in the foreground is stopped, and it's in the
+ * background when it's continued: SIGTTIN has to stop it. Returns how long that
+ * took, since SIGCONT. `other` leads the group of the reader.
+ */
+static long tty_sigttin_move_to_background(int fd, int other)
+{
+    long start_ms;
+    int pid, rc;
+
+    rc = tcsetpgrp(fd, other);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    pid = tty_sigttin_start_reader(fd, other);
+    usleep(50 * 1000);
+    kill(pid, SIGSTOP);
+    tty_sigttin_wait_stop("waiting for input", pid, SIGSTOP);
+
+    rc = tcsetpgrp(fd, getpgid(0));
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    start_ms = tty_now_ms();
+    kill(pid, SIGCONT);
+    tty_sigttin_wait_stop("moved to the background", pid, SIGTTIN);
+    tty_sigttin_kill(pid);
+    return tty_now_ms() - start_ms;
+}
+
 /* The parent of the reader dies: nobody would continue it, if it stopped */
 static void tty_sigttin_orphaned(int fd)
 {
@@ -469,6 +513,7 @@ int cmd_tty_sigttin(int argc, char **argv)
 {
     const struct sigaction act = { .sa_handler = &tty_sigttin_handler };
     int fd, fd_nb, rc, pid, other;
+    long best_ms = TTY_WAKEUP_NEVER;
     pid_t saved_pgid;
     sigset_t set;
 
@@ -503,16 +548,11 @@ int cmd_tty_sigttin(int argc, char **argv)
     kill(pid, SIGCONT);
     tty_sigttin_wait_exit("continued in the foreground", pid, EAGAIN);
 
-    /* A reader that waits in the foreground, and then goes in the background */
-    pid = tty_sigttin_start_reader(fd, other);
-    usleep(50 * 1000);
-    kill(pid, SIGSTOP);
-    tty_sigttin_wait_stop("waiting for input", pid, SIGSTOP);
-    rc = tcsetpgrp(fd, getpgid(0));
-    DEVSHELL_CMD_ASSERT(rc == 0);
-    kill(pid, SIGCONT);
-    tty_sigttin_wait_stop("moved to the background", pid, SIGTTIN);
-    tty_sigttin_kill(pid);
+    for (int i = 0; i < TTY_WAKEUP_ROUNDS; i++)
+        best_ms = MIN(best_ms, tty_sigttin_move_to_background(fd, other));
+
+    printf("    the best time: %ld ms, max: %d\n", best_ms, TTY_WAKEUP_MAX_MS);
+    DEVSHELL_CMD_ASSERT(best_ms <= TTY_WAKEUP_MAX_MS);
     tty_sigttin_kill(other);
 
     /* The cases where the reader does not stop */
@@ -974,16 +1014,6 @@ struct tty_wakeup_msg {
     char buf[16];
 };
 
-/* A time, in milliseconds, for a line that does not come */
-#define TTY_WAKEUP_NEVER                             999999l
-
-static long tty_wakeup_now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /*
  * Starts a process that waits for a line, and gives it time to be there. The
  * kind is 'r' for one that calls read(), and tells on `out` when it returns and
@@ -1007,7 +1037,7 @@ static int tty_wakeup_start(int fd, int out, char kind)
         }
 
         rc = read(fd, msg.buf, sizeof(msg.buf) - 1);
-        msg.when_ms = tty_wakeup_now_ms();
+        msg.when_ms = tty_now_ms();
 
         if (rc > 0)
             rc = write(out, &msg, sizeof(msg));
@@ -1060,7 +1090,7 @@ static long tty_wakeup_round(int fd, const char *kinds)
     for (int i = 0; i < count; i++)
         pids[i] = tty_wakeup_start(fd, fds[1], kinds[i]);
 
-    start_ms = tty_wakeup_now_ms();
+    start_ms = tty_now_ms();
 
     for (int i = 0; i < count; i++) {
         if (kinds[i] == 'r') {

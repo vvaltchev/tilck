@@ -556,6 +556,24 @@ static void continue_stopped_task(struct task *ti)
     ti->wstatus = CONTINUED;
     wake_up_tasks_waiting_on(ti, task_continued);
     task_continue(ti);
+
+    /*
+     * The stop did nothing to the sleep of the task, if it was in one. Now, if
+     * it sleeps on a condition, it has to look again at what it waits for: that
+     * can depend on more than what signals the condition, as for the reader of
+     * a terminal, that could be in the background now. Any signal can wake it
+     * up, see signal_wakeup_task(), so it does that after each wake-up.
+     *
+     * The other sleeps go on, as nothing of what they wait for depends on the
+     * stop: a child, for waitpid(), a file, for poll() and select(), the time.
+     * And who waits for a mutex, or for a semaphore, must sleep until it's its
+     * turn.
+     */
+    if (atomic_load(&ti->state) == TASK_STATE_SLEEPING) {
+
+        if (ti->wobj.type == WOBJ_KCOND)
+            wake_up(ti);
+    }
 }
 
 /*

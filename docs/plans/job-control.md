@@ -339,7 +339,9 @@ As built:
   in the task, set where a task is stopped and not cleared by `SIGCONT`. A
   reader clears it when it starts and, when it finds it set, checks the
   foreground again before it takes any input. Without it, the line typed at
-  the prompt after `bg` went to the job.
+  the prompt after `bg` went to the job. `SIGCONT` also wakes up a task that
+  sleeps on a condition, so a reader checks that at once and not at the next
+  timeout of its wait (2026-12-28: `tty-input-design.md`).
 - `open()` takes a free terminal unless the file is opened only for writing
   (measured), or with `O_NOCTTY`.
 - Not implemented: `TCFLSH`, `TCSBRK`, `TCXONC`.

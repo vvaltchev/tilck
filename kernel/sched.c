@@ -848,6 +848,7 @@ void task_change_state_idempotent(struct task *ti, enum task_state new_state)
  *    just set ti->stop_pending. The task stops itself where it owns no lock:
  *    see the comment of that field. Nothing is done to its sleep, if it has
  *    one: it ends when it would have ended, and the time of a timeout runs.
+ *    But SIGCONT ends a sleep on a condition: see continue_stopped_task().
  *
  *  - STOPPED: already stopped, nothing to do.
  *  - Dying, or a ZOMBIE already: it will never stop, nothing to do.
