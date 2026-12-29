@@ -20,7 +20,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   name for the unstable branch: the work goes on there, and is merged
   again when he says so. His condition for a merge: every CI workflow
   green on the head to merge, and the review's HTML up to date.
-- `docs/plans/storage-stack-review.html` (draft 34): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 41): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -59,8 +59,8 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   and diagnose failures.
 - A fix goes into the commit that introduced the problem, by a
   non-interactive rebase, and the branch is force-pushed: allowed on
-  `exp-work` until it is merged. Since the merge of 2026-12-23 that means
-  the commits after `0661de8c0` only (the architect's reading: what is on
+  `exp-work` until it is merged. Since the merge of 2026-12-24 that means
+  the commits after `c0f3e4b94` only (the architect's reading: what is on
   `master` is not rewritten). A defect older than the branch gets its own
   commit. After a rewrite: `doc_hashes remap`.
 - Each defect is reproduced first by a test that fails without its fix; one

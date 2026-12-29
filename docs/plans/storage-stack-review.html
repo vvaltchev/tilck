@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 40 for discussion &middot; 2026-12-24 &middot; branch
+Draft 41 for discussion &middot; 2026-12-28 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -376,33 +376,44 @@ of 500&nbsp;Hz that they were meant to have:
         through the loaders (<code>--boot loader</code>). The picture is in
         <a href="boot-protocols.html"><code>boot-protocols.html</code></a>,
         the plan and what was done in <code>direct-boot.md</code>.</li>
-    <li>One hundred and fifty-seven of the one hundred and ninety-seven
+    <li>The FAT code made safe (2026-12-25, twenty-seven commits): a damaged
+        image no longer makes the kernel read or map memory outside it; the
+        names, the times and the root directory are right;
+        <code>pread()</code> works. The study, the fixes and what is open are
+        in <code>fat-and-block-devices.md</code>.</li>
+    <li>One hundred and sixty-seven of the two hundred
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
         measured. Three rounds by four agents in parallel fixed fifty-one
         on 2026-12-23 and twice twenty-three on 2026-12-24; in between, the
-        stop of a task was redone as in the classic UNIX kernels (<span class="id">D-81</span>).</li>
+        stop of a task was redone as in the classic UNIX kernels (<span class="id">D-81</span>).
+        Ten more are closed since, seven of them by the work on job
+        control.</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Thirty-eight <a href="#defects">open defects</a>: twenty-four
-        local ones that the last round found and did not fix, eleven that
-        wait for a proposal, three that wait for you. Two are kernel panics
+    <li>Thirty-one <a href="#defects">open defects</a>: seventeen local
+        ones that need no decision, eleven that wait for a proposal, three
+        that wait for you. Two are kernel panics
         that a program can cause: removing a program that is running
         (<span class="id">D-86</span>), and on i386 a raw <code>clone()</code> call
         (<span class="id">D-174</span>).</li>
     <li>Two decisions that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>), and how a ramfs directory numbers its positions
         (<span class="id">D-155</span>).</li>
-    <li>Four entries of <code>docs/plans/TODO.md</code>: an end-to-end test
+    <li>Five entries of <code>docs/plans/TODO.md</code> that come from this
+        work: an end-to-end test
         of ACPI events, put off when <span class="id">D-77</span> was fixed;
         atomics without the <code>lock</code> prefix for the state of one
         CPU (<span class="id">Q18</span>, decided: the prefix stays for
         now); the <code>fork()</code> that shares the page tables on
-        riscv64; and a <code>fork()</code> that reserves upfront the memory
-        that its later copies need.</li>
+        riscv64; a <code>fork()</code> that reserves upfront the memory
+        that its later copies need; and a study of where Tilck differs from
+        POSIX with no reason, put off on 2026-12-27 during the design of
+        <span class="id">P2</span>.</li>
     <li><a href="#p2"><span class="id">P2</span></a>, the shared open-file
-        object, and the part of <a href="#p10"><span class="id">P10</span></a>
+        object, whose design is decided (2026-12-27) and not built yet, and
+        the part of <a href="#p10"><span class="id">P10</span></a>
         (the address-space map) that needs nothing else: both independent of
         everything below.</li>
     <li><a href="#p3"><span class="id">P3</span></a> and
@@ -411,7 +422,10 @@ of 500&nbsp;Hz that they were meant to have:
         on.</li>
     <li><a href="#p5"><span class="id">P5</span></a> to
         <a href="#p9"><span class="id">P9</span></a>: page cache, block
-        layer, FAT32 on a block device, mounting, file locks.</li>
+        layer, FAT32 on a block device, mounting, file locks. They were
+        written before the direction that you set on 2026-12-25: block
+        devices in memory first, FAT that can write, and no hard dependency
+        on the page cache (<code>fat-and-block-devices.md</code>).</li>
     <li><a href="#p11"><span class="id">P11</span></a>, memory commitment:
         proposed, to be discussed after the I/O and filesystem work.</li>
     <li><a href="#p12"><span class="id">P12</span></a>, a descriptor per page
@@ -528,18 +542,18 @@ stopped after its first step (<a href="#p10">P10</a>).
 
 <h3>Defects</h3>
 <p>
-The review and the work that followed it turned up one hundred and
-ninety-seven defects. One hundred and fifty-seven are fixed and two were not
-defects. The thirty-eight that are open are listed in
+The review and the work that followed it turned up two hundred defects. One
+hundred and sixty-seven are fixed and two were not
+defects. The thirty-one that are open are listed in
 <a href="#defects">section 8</a>: two wait for the shared open-file object
-(<span class="id">D-1</span>, <span class="id">D-87</span>), four for the inode as the backing object of
-a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-83</span>, <span class="id">D-86</span>), one
+(<span class="id">D-1</span>, <span class="id">D-83</span>), three for the inode as the backing object of
+a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
 fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
-three more for the inode, the locking model and the address-space map
-(<span class="id">D-149</span>, <span class="id">D-157</span>, <span class="id">D-163</span>), three need a decision
-from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-155</span>), and twenty-four
-are local: found in the last round and not fixed.
+four more for the inode, the locking model and the address-space map
+(<span class="id">D-149</span>, <span class="id">D-157</span>, <span class="id">D-163</span>, <span class="id">D-198</span>), three need a decision
+from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-155</span>), and seventeen
+are local and not fixed yet.
 </p>
 
 <!-- ====================================================================== -->
@@ -558,8 +572,11 @@ are local: found in the last round and not fixed.
         I/O.</li>
     <li><b>Simplicity over generality.</b> One mechanism per problem.</li>
     <li><b>In-memory filesystems must not get slower.</b></li>
+    <li><b>No hard dependency on the page cache,</b> and no assumption of
+        virtual memory where it can be avoided: Tilck is to scale down to
+        CPUs with no MMU.</li>
     <li><b>Original code and names.</b></li>
-    <li><b>No SMP, ever; user threads are announced.</b> More CPUs will
+    <li><b>No SMP, ever; user threads come soon.</b> More CPUs will
         mean one kernel per CPU, so the kernel's state stays the state of
         one CPU.</li>
 </ul>
@@ -602,13 +619,27 @@ and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
         need.</li>
     <li><b>In-memory filesystems must not get slower.</b> ramfs is the root
         filesystem and the common case.</li>
+    <li><b>No hard dependency on the page cache.</b> Stated by the owner on
+        2026-12-25: &ldquo;the filesystems should use an interface for IO that
+        could bypass the page cache entirely for certain block devices or for
+        a build that doesn't support that at all&rdquo;. With it: Tilck is to
+        scale down to CPUs with no MMU, where files cannot be mapped and all
+        I/O is direct. The CPUs with an MMU stay the first class for now, but
+        no design may assume virtual memory where it does not have to
+        (<code>fat-and-block-devices.md</code>, <code>ROADMAP.md</code>).
+        <span class="id">P5</span> to <span class="id">P7</span> are older
+        than this constraint: each says what it changes there.</li>
     <li><b>Original code and names.</b> The techniques proposed here (a
         transfer descriptor, a page cache, per-directory locking, a request
         queue) are textbook; every identifier below is a placeholder chosen to
         fit Tilck's existing vocabulary (<code>fs_handle</code>,
         <code>mnt_fs</code>, <code>vfs_*</code>), not a name from another
         kernel.</li>
-    <li><b>No SMP, ever; user threads are announced.</b> Stated by the owner
+    <li><b>No SMP, ever; user threads come soon.</b> The threads: on
+        2026-12-27 the owner said that threads for user programs, with
+        pthreads, come soon, so what is designed now for a process's
+        descriptors and mappings has to hold for two of its threads. SMP:
+        stated by the owner
         on 2026-12-23: Tilck will support more than one CPU &ldquo;as an RT
         multi-kernel rather than SMP&rdquo;, and SMP as the modern systems do
         it &ldquo;is off the table&rdquo;. Most of the OS will run
@@ -681,7 +712,8 @@ and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
 <tr><td><code>vfs_inode_ptr_t</code></td>
     <td><code>void *</code> owned by the filesystem.</td>
     <td>ramfs: <code>struct ramfs_inode *</code>. FAT: pointer to the directory
-        entry inside the image. kernelfs: the pipe.</td></tr>
+        entry inside the image; the root, which has none, has one made by the
+        mount (<code>f6745fb5f</code>). kernelfs: the pipe.</td></tr>
 <tr><td><code>struct fs_path</code></td>
     <td>Result of a lookup: inode, parent inode, directory-entry pointer,
         type.</td>
@@ -716,8 +748,8 @@ and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
     <td>deny-write state</td>
     <td>guarded by <code>disable_preemption()</code></td></tr>
 <tr><td class="id">L6</td><td><code>disable_preemption()</code> used as a lock</td>
-    <td>mapping lists, the ramfs block tree in the fault path, truncate's
-        unmapping loop</td>
+    <td>mapping lists, every change of the ramfs block tree and the fault path
+        that reads it, truncate's unmapping loop</td>
     <td>&mdash;</td></tr>
 </table></div>
 <p>
@@ -850,8 +882,8 @@ Linux gives 64. The same structure causes several other things:
         POSIX keeps the mapping. <code>fork_dup_all_handles()</code> has to
         re-point every mapping at the copied handle.</li>
     <li>Filesystems need <code>on_dup_cb</code> hooks (pipes count their ends
-        per descriptor, devfs duplicates per-handle state) only because the
-        handle is copied.</li>
+        per descriptor, sysfs writes out its handle's buffer; in devfs only a
+        test device has one) only because the handle is copied.</li>
     <li><code>get_fs_handle()</code> returns an unretained pointer; the TODO in
         <code>fs_syscalls.c:36</code> already notes that user threads make this
         a use-after-free.</li>
@@ -879,7 +911,11 @@ be re-implemented by each filesystem or bolted on the side:
         component (<code>__vfs_resolve_get_entry()</code>);</li>
     <li>identity: a disk filesystem must return the <em>same</em> in-memory
         object for two lookups of one file, or locking and caching cannot work.
-        Nothing in the VFS provides that today.</li>
+        Nothing in the VFS provides that today. FAT shows it: since
+        <code>2689511fb</code> a directory has one inode number, but it is
+        still a different pointer when it is reached through its entry in the
+        parent, its own <code>.</code> or the <code>..</code> of a
+        child.</li>
 </ul>
 </details>
 
@@ -904,7 +940,9 @@ process.
     <li><code>get_entry</code> returns <code>void</code>. &ldquo;Not found&rdquo;
         and &ldquo;could not read the directory&rdquo; are the same answer. With
         <code>O_CREAT</code> an I/O error during lookup would create a duplicate
-        name.</li>
+        name. FAT meets it today: a name in a damaged directory is
+        <code>ENOENT</code>, not <code>EIO</code>
+        (<span class="id">D-198</span>).</li>
     <li><code>on_close</code> and <code>vfs_close()</code> return
         <code>void</code>. Any filesystem that defers writes reports the error
         at <code>close()</code> or <code>fsync()</code>.</li>
@@ -920,8 +958,8 @@ process.
 <summary>Details</summary>
 <p>
 <code>vfs_chmod()</code> checks that the operation exists and the mount is
-writable; <code>vfs_fchmod()</code> calls <code>fsops-&gt;chmod</code>
-unconditionally. <code>vfs_truncate()</code> takes the deny-write lock;
+writable; <code>vfs_fchmod()</code> checks only the first, since
+<code>66d71d6d4</code>. <code>vfs_truncate()</code> takes the deny-write lock;
 <code>vfs_ftruncate()</code> does not. <code>vfs_getdents64()</code> takes the
 filesystem lock; <code>vfs_fstat64()</code> and <code>vfs_futimens()</code>
 take none. With an inode object both families become one function taking the
@@ -991,12 +1029,15 @@ Data I/O is serialized by a lock private to ramfs. FAT has none (it is
 read-only). The VFS therefore cannot write generic code that needs it:
 truncate against concurrent read, <code>O_APPEND</code> atomicity, the page
 cache, <code>mmap</code> against truncate. The consequences are visible in
-ramfs itself: <code>ramfs_mmap()</code> walks the inode's block tree and
-appends to its mapping list with no lock, and <code>ramfs_handle_fault()</code>
-inserts into the same tree protected only by preemption being off, while
-<code>ramfs_write()</code> modifies the tree under the inode lock with
-preemption <em>on</em>. A writer preempted in the middle of an AVL insert and a
-second process faulting on or mapping the same file corrupt the tree.
+ramfs itself. When the review was written, a writer preempted in the middle of
+an AVL insert and a second process faulting on or mapping the same file could
+corrupt the block tree: the writer had the inode lock and preemption
+<em>on</em>, the others no lock and preemption off. Since
+<code>40d0414ff</code> every change of the tree is made with preemption
+disabled, so nobody meets it halfway. What is left
+(<span class="id">D-8</span>): the fault handler still cannot take the inode
+lock, so it can add a block while a <code>read()</code> that holds that lock,
+with preemption on, is searching the tree.
 </p>
 </details>
 
@@ -1027,10 +1068,11 @@ filesystems&rdquo; (comment in <code>flock.c</code>) but can only say
 &ldquo;exclusive, whole file, do not wait&rdquo;, are invoked as a side effect
 of opening for writing, and have no implementer. A remote lock manager needs
 shared and exclusive modes, byte ranges, blocking requests, and an owner.
-Meanwhile user-visible locking is absent in a dangerous way:
-<code>flock()</code> is a stub, and <code>fcntl(F_SETLK)</code> falls into the
-<code>default</code> branch of <code>sys_fcntl64()</code>, prints &ldquo;Ignored
-unknown cmd&rdquo; and returns 0, so a program believes it holds a lock.
+Meanwhile user-visible locking is absent, and says so: <code>flock()</code>
+is a stub that fails with <code>ENOSYS</code>, and the record locks of
+<code>fcntl()</code> fail with <code>ENOLCK</code> since
+<code>5e8c64d81</code> and <code>12125da58</code>. Before, they returned 0 and
+a program believed that it held a lock.
 </p>
 </details>
 
@@ -1123,15 +1165,24 @@ inode and stores it in handles. The same library serves the legacy bootloader,
 the EFI bootloader, <code>fathack</code> and the unit tests. Any change must
 keep those four users working and must not slow the bootloader down.
 </p>
+<p>
+<b>Since 2026-12-25</b> the library does not trust the image: the header is
+checked before it is used (<code>ad9fbc3ec</code>), and no
+cluster number becomes a pointer without a check
+(<code>ac763dd5c</code>..<code>697e9021a</code>). The shape is the same: a
+<code>struct fat_volume</code> is a checked pointer to a whole image in memory.
+</p>
 </details>
 
-<h3><span class="id">F-D2</span> The kernel FAT driver's access pattern is sequential-only</h3>
+<h3><span class="id">F-D2</span> The kernel FAT driver is made for sequential access</h3>
 <details class="more">
 <summary>Details</summary>
 <ul>
-    <li>The handle holds a cluster cursor, so <code>pread()</code> is refused
-        (<code>fat32.c:43</code>, returns <code>EPERM</code>) and a backward
-        seek rewinds to the start of the chain.</li>
+    <li>The handle holds a position in the file's chain of clusters, so a read
+        before the last one follows the chain again from its start.
+        <code>pread()</code>, which used to fail with <code>EPERM</code>, works
+        since <code>b547b63fa</code>: it moves on a copy of that position, at
+        the same cost.</li>
     <li>Directory reads restart from the first entry on every
         <code>getdents()</code>; the VFS skips the entries already returned
         (<code>VFS_FS_RQ_DE_SKIP</code>, described in the code as a
@@ -1201,10 +1252,10 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-One hundred and ninety-seven defects were found; one hundred and
-fifty-seven are fixed, and two turned out not to be defects. Of the
-thirty-eight open ones, twenty-four are local and need no decision, eleven
-wait for a proposal, and three wait for you.
+Two hundred defects were found; one hundred and sixty-seven are fixed, and
+two turned out not to be defects. Of the thirty-one open ones, seventeen are
+local and need no decision, eleven wait for a proposal, and three wait for
+you.
 </p>
 <ul>
     <li><b>The round of 2026-12-23,</b> by four agents in parallel, fixed
@@ -1235,9 +1286,21 @@ wait for a proposal, and three wait for you.
         paging is on is silent on riscv64 only (<span class="id">D-171</span>); and
         <code>select()</code> and <code>poll()</code> differed from
         Linux in four results on a pipe with one end closed, not one
-        (<span class="id">D-156</span>). The agents met twenty-four more defects, not
-        fixed: <span class="id">D-174</span> to <span class="id">D-197</span>. One of the twenty-six
+        (<span class="id">D-156</span>). The agents met twenty-four more
+        defects: <span class="id">D-174</span> to <span class="id">D-197</span>. One of the twenty-six
         is open and waits for you: <span class="id">D-155</span>.</li>
+    <li><b>From 2026-12-24 to 28,</b> no round on this list, but other work
+        closed ten of its rows: seven on signals and the terminal by job
+        control (<span class="id">D-190</span> to <span class="id">D-193</span>, <span class="id">D-195</span> to <span class="id">D-197</span>), <span class="id">D-175</span>, <span class="id">D-184</span>,
+        and <span class="id">D-87</span>, which the fix of <span class="id">D-153</span> had already
+        closed. Three rows are new, all from the study of the FAT code: <span class="id">D-198</span> to <span class="id">D-200</span>.</li>
+    <li><b>Without a number here:</b> the defects that the work on job
+        control, on the system calls and on the FAT code found and fixed as
+        it went. Their lists are in <code>job-control.md</code> (&ldquo;Found
+        on the way&rdquo;) and <code>fat-and-block-devices.md</code>; the ones
+        that touch the storage stack are also at the end of the list of fixed
+        ones below. Several let a program read or write kernel
+        memory.</li>
     <li><b>Not defects:</b> <span class="id">D-66</span> (root is subject to the
         permission bits on purpose, <span class="id">Q13</span>) and <span class="id">D-107</span>
         (nothing in Tilck can set the wall clock, so the monotonic clock has
@@ -1248,7 +1311,7 @@ wait for a proposal, and three wait for you.
         and, on i386, a raw <code>clone()</code> system call with
         arguments that the C library never passes (<span class="id">D-174</span>).
         <span class="id">D-33</span> is a kernel panic when memory runs out in the fault
-        of a mapped ramfs file (<a href="#p11">P11</a>). One new defect
+        of a mapped ramfs file (<a href="#p11">P11</a>). One defect
         loses data: on i386 a write to a ramfs file at the offset of
         4&nbsp;GB lands at its start (<span class="id">D-177</span>).</li>
     <li><b>Waiting for you:</b> <span class="id">D-21</span> and <span class="id">D-48</span> (<span class="id">Q14</span>), which I recommend to decide with the inode and the locking
@@ -1257,9 +1320,9 @@ wait for a proposal, and three wait for you.
 </ul>
 
 <details class="sec">
-<summary>The thirty-eight open defects, and the list of fixed ones</summary>
+<summary>The thirty-one open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The one hundred and fifty-seven that are fixed, and where</summary>
+<summary>The one hundred and sixty-seven that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1747,6 +1810,54 @@ wait for a proposal, and three wait for you.
             handler. A race, shown with a window widened on purpose: 3
             runs of 3 before, 0 of 3 after.</li>
         </ul></li>
+    <li>Ten that other work closed, from 2026-12-24 to 28:
+        <ul>
+        <li><span class="id">D-87</span> (<code>69523d6e7</code>): the same defect as <span class="id">D-153</span>, closed by the same commit. Its row had stayed among
+            the open ones.</li>
+        <li><span class="id">D-175</span> (<code>8ad773187</code>): <code>select()</code> and <code>poll()</code> with nothing to wait on and no timeout
+            wait for a signal, as on Linux.</li>
+        <li><span class="id">D-184</span> (<code>5f0b18522</code>): in a panic a wake-up is counted and ends the wait of the one task that goes
+            on, whoever else was waiting on that condition: the debugger
+            answers the first line.</li>
+        <li><span class="id">D-190</span> (<code>7cbbbb43d</code>), <span class="id">D-191</span> (<code>5f8bcf2de</code>), <span class="id">D-192</span> (<code>82cd1e963</code>), <span class="id">D-193</span> (<code>053576a42</code>), <span class="id">D-195</span> (<code>2a6959653</code>), <span class="id">D-196</span> (<code>5e14713ff</code>), <span class="id">D-197</span> (<code>f97428fa1</code>): the stop signals and the terminal, closed by job
+            control as on Linux. What each one does now is in
+            <code>job-control.md</code>.</li>
+        </ul></li>
+    <li>Without a number, found and fixed on 2026-12-25 in what this review
+        covers. The commit messages have the evidence:
+        <ul>
+        <li><b>The FAT code:</b> twenty-seven commits, from
+            <code>ad9fbc3ec</code> to <code>eeb4363b0</code>; the list of the
+            defects is in <code>fat-and-block-devices.md</code>.</li>
+        <li><b>The check of a user address</b> could wrap
+            (<code>229710bfc</code>): with one call a program could overwrite
+            the kernel's memory.</li>
+        <li><b><code>mmap()</code>:</b> an offset that wraps with the length
+            let a program read kernel memory through a file of sysfs
+            (<code>76a89c381</code>); a length that wraps when it is rounded
+            stopped a debug kernel on i386 (<code>25fedcf5f</code>); and
+            <code>munmap()</code> past the end of a file stopped riscv64
+            where there was no page table (<code>a3e165cff</code>).</li>
+        <li><b>The ELF loader</b> checks every segment before it loads it. A
+            segment at a kernel address replaced the kernel's bytes there
+            (<code>332397c80</code>), and a writable one over a read-only one
+            was written in the file itself or in the kernel's zero page
+            (<code>758c01fcd</code>). Also <code>cc67d5986</code>,
+            <code>a9c0a4a43</code>, <code>d9bac9546</code>.</li>
+        <li><b>System calls on files:</b> <code>fstatat()</code> with
+            <code>AT_EMPTY_PATH</code> (<code>d3c5234fb</code>) and
+            <code>getcwd()</code> (<code>e0e0d8d64</code>) used the caller's
+            memory directly; <code>utimensat()</code> stored a piece of the
+            kernel stack as the time of the file (<code>80d051451</code>);
+            <code>readv()</code> and <code>writev()</code> of 2^29 segments
+            passed the check on i386 (<code>39cf05e32</code>); the first line
+            of a script was read past its buffer
+            (<code>a1cbdde66</code>).</li>
+        <li><b><code>poll()</code> and <code>select()</code>:</b>
+            <code>b38705f5c</code>, <code>0d91f2710</code> and
+            <code>7b0a7c6aa</code>, with which <code>ppoll()</code> and
+            <code>pselect6()</code> are complete.</li>
+        </ul></li>
 </ul>
 </details>
 
@@ -1766,17 +1877,22 @@ did not confirm it myself.
     <td><code>vfs_dup()</code></td>
     <td><span class="pill bad">ran</span> <code>(ls /; ls /) &gt; f</code> gives
         one listing</td>
-    <td>the shared open-file object (<span class="id">P2</span>)</td></tr>
+    <td>the shared open-file object (<span class="id">P2</span>), whose
+        design is decided</td></tr>
 <tr><td class="id">D-8</td>
     <td>The ramfs block tree and mapping list are read and modified without the
         inode lock by <code>mmap</code> and the fault handler
-        (<span class="id">F-C2</span>).</td>
-    <td><code>ramfs/mmap.c.h</code></td>
+        (<span class="id">F-C2</span>). Since <code>40d0414ff</code> every
+        change is made with preemption disabled, so nobody meets the tree
+        halfway. What is left: a fault can add a block while a
+        <code>read()</code>, with preemption on, is searching the tree, and
+        the read can then miss a block that is there and return
+        zeroes.</td>
+    <td><code>ramfs/mmap.c.h</code>, <code>ramfs_read_nolock()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>a fault handler that can take the inode lock
-        (<span class="id">P10</span>); the only local fix is to spread
-        <code>disable_preemption()</code> over every access to the block
-        tree</td></tr>
+        (<span class="id">P10</span>), or the search of a read with
+        preemption disabled too</td></tr>
 <tr><td class="id">D-21</td>
     <td>If the old name is unlinked or replaced while <code>rename()</code>
         or <code>link()</code> has the lock dropped, the call fails cleanly,
@@ -1801,10 +1917,12 @@ did not confirm it myself.
     <td>reserved memory (<span class="id">P11</span>)</td></tr>
 <tr><td class="id">D-41</td>
     <td>The mappings the ELF loader makes of an executable on ramfs are not
-        registered with the file, and nothing refuses a truncate of a running
-        executable: its blocks are freed while the process still maps
-        them.</td>
-    <td><code>kernel/elf.c</code>, ramfs truncate</td>
+        registered with the file: if its blocks go, the process still maps
+        them. Removing the file does that (<span class="id">D-86</span>). A
+        truncate does not, though this row used to say so: it fails with
+        <code>ETXTBSY</code> while the program runs, and so does an open for
+        writing (the test <code>execve1</code> checks both).</td>
+    <td><code>kernel/elf.c</code>, ramfs</td>
     <td><span class="pill muted">reported</span></td>
     <td>the inode as the backing object (<span class="id">P10</span>)</td></tr>
 <tr><td class="id">D-48</td>
@@ -1813,20 +1931,15 @@ did not confirm it myself.
     <td><span class="pill muted">reported</span> as measured</td>
     <td><span class="id">Q14</span></td></tr>
 <tr><td class="id">D-83</td>
-    <td><code>close(fd)</code> removes a shared mapping of that file; on Linux the mapping outlives the descriptor. A comment suggests it is deliberate.</td>
+    <td><code>close(fd)</code> removes a shared mapping of that file; on Linux the mapping outlives the descriptor. A comment suggests it is deliberate. Decided on 2026-12-27: a mapping will hold a reference to its handle, so this no longer waits for the inode (<span class="id">P10</span>).</td>
     <td><code>kernel/mm/</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
-    <td>the inode as the backing object (<span class="id">P10</span>)</td></tr>
+    <td>the shared open-file object (<span class="id">P2</span>)</td></tr>
 <tr><td class="id">D-86</td>
     <td>Removing a program that is running frees its inode and its pages while they are in use: a running program holds a lock on its file, found by the inode's address, but no reference to the inode. <code>cp /initrd/bin/busybox /tmp; /tmp/busybox sleep 100 &amp; rm /tmp/busybox</code>, then new files are &ldquo;busy&rdquo; or the kernel panics in the copy-on-write handler. Close to <span class="id">D-41</span>.</td>
     <td><code>kernel/elf.c</code>, ramfs</td>
     <td><span class="pill muted">reported</span> as reproduced</td>
     <td>the inode as the backing object (<span class="id">P10</span>), <span class="id">Q14</span></td></tr>
-<tr><td class="id">D-87</td>
-    <td><code>fork()</code> drops the close-on-exec flag in the child: the handles are duplicated with the function of <code>dup()</code>, which clears the descriptor flags. Such descriptors then survive fork and exec.</td>
-    <td><code>fork_dup_all_handles()</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>the shared open-file object (<span class="id">P2</span>)</td></tr>
 <tr><td class="id">D-125</td>
     <td>A mapping of a FAT file shows, after the end of the file in its last page, what the partition has there; Linux and ramfs show zeroes. The page that is mapped is the ramdisk's own.</td>
     <td><code>fat_mmap()</code></td>
@@ -1856,11 +1969,6 @@ did not confirm it myself.
     <td>On i386 the raw <code>clone()</code> system call gets its arguments shifted by one: its entry in the table of the system calls lacks the flag for the functions that take the registers. <code>syscall(SYS_clone, 0x1000, SIGCHLD, 0, 0, 0)</code> from a user program stops the kernel; a plain <code>clone(SIGCHLD)</code> and <code>posix_spawn()</code> fail with ENOSYS.</td>
     <td>the i386 table of the system calls</td>
     <td><span class="pill muted">reported</span> as seen, in a run</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-175</td>
-    <td><code>select()</code> with nothing to wait on and no timeout returns 0 at once; Linux waits.</td>
-    <td><code>kernel/select.c</code></td>
-    <td><span class="pill muted">reported</span> as seen</td>
     <td>nothing</td></tr>
 <tr><td class="id">D-176</td>
     <td><code>FATPART_CLUSTER_SIZE=0</code> gives CMake's own &ldquo;divide by zero&rdquo; before a clear message. And with a ramdisk of 64&nbsp;MB or more, a multiple of 8 that is not a power of two (24) would pass both checks: <code>mformat</code> accepts it silently. What is left of <span class="id">D-131</span>.</td>
@@ -1902,11 +2010,6 @@ did not confirm it myself.
     <td><code>kernel/arch/riscv/cpu_features.c</code></td>
     <td><span class="pill muted">reported</span> as seen</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-184</td>
-    <td>The panic debugger answers its first line late when a shell was waiting for input on the same terminal: the wake-up goes to the frozen shell, and the debugger answers after a second line.</td>
-    <td><code>kernel/kcond.c</code>, the debugger</td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-185</td>
     <td>On i386, a panic before the command line is read ignores <code>-sercon</code>: nothing goes to the serial port.</td>
     <td>the early boot</td>
@@ -1932,45 +2035,25 @@ did not confirm it myself.
     <td>the riscv64 entry code</td>
     <td><span class="pill muted">reported</span> as seen</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-190</td>
-    <td>A stop signal with the default action that the process blocks (<code>SIGTSTP</code>) stops it anyway; Linux keeps it pending.</td>
-    <td><code>kernel/signal.c</code></td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing (the architect's)</td></tr>
-<tr><td class="id">D-191</td>
-    <td>A stopped process whose parent dies stays stopped for ever; Linux continues the processes of a group that becomes orphaned. Easier to meet since <span class="id">D-164</span>, as a background reader now stops.</td>
-    <td><code>kernel/signal.c</code>, the exit of a process</td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing (the architect's)</td></tr>
-<tr><td class="id">D-192</td>
-    <td><code>tcsetattr()</code> and <code>tcsetpgrp()</code> from a background group work; Linux stops the caller with <code>SIGTTOU</code>.</td>
-    <td><code>kernel/tty/tty_ioctl.c</code></td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-193</td>
-    <td><code>TIOCSCTTY</code> on the terminal of another session succeeds, where Linux gives EPERM (<code>init</code> relies on it: it keeps the first terminal as its own and the shell takes it); and on the caller's own terminal it gives EPERM, where Linux gives 0.</td>
-    <td><code>kernel/tty/tty_ioctl.c</code>, <code>init</code></td>
-    <td><span class="pill muted">reported</span> as seen</td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-194</td>
-    <td>The interactive test <code>tracing</code> ends on the second terminal, so the tests after it run there. The two tests added in the last round go back to the first one by themselves.</td>
+    <td>The interactive test <code>tracing</code> ends on the second terminal, so the tests after it run there. The ones that need the first terminal go back to it by themselves.</td>
     <td><code>tests/interactive/tracing.py</code></td>
     <td><span class="pill muted">reported</span> as seen</td>
     <td>nothing</td></tr>
-<tr><td class="id">D-195</td>
-    <td>A <code>SIGSTOP</code> that arrives after a <code>SIGKILL</code>, before the task has died, looks able to stop it with the kill still pending.</td>
-    <td><code>kernel/signal.c</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing (the architect's)</td></tr>
-<tr><td class="id">D-196</td>
-    <td><code>TCGETS</code> copies the terminal's settings with the preemption enabled: it could return a mix of old and new values. The sibling of <span class="id">D-169</span>.</td>
-    <td><code>tty_ioctl_tcgets()</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
+<tr><td class="id">D-198</td>
+    <td>Looking up a name in a damaged directory of a FAT volume gives ENOENT, not EIO, when the name is not in the part that can be read: the function of a filesystem that looks a name up cannot return an error (<span class="id">F-B4</span>). <code>getdents()</code> does give EIO.</td>
+    <td><code>fat_get_entry()</code>, <code>fs_ops</code></td>
+    <td><span class="pill warn">read</span></td>
+    <td>a lookup that can fail (<span class="id">P3</span>)</td></tr>
+<tr><td class="id">D-199</td>
+    <td>The root of devfs lists no <code>.</code> and no <code>..</code>; the other filesystems list both. The two names work in a path.</td>
+    <td><code>devfs_getdents()</code></td>
+    <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-197</td>
-    <td>What is left of <span class="id">D-164</span>: if <code>SIGCONT</code> follows <code>SIGSTOP</code> before a reader that waits for input has really stopped (up to 250&nbsp;ms), the check on the foreground group is not made again; Linux makes it.</td>
-    <td><code>kernel/tty/tty_input.c</code></td>
-    <td><span class="pill muted">reported</span>, read only, by the agent that wrote it</td>
+<tr><td class="id">D-200</td>
+    <td>A ramdisk that cannot be mounted, for example one with a damaged header, is a kernel panic at boot, where one that is missing is a warning. The line before the panic says what is wrong with it.</td>
+    <td><code>kernel/main.c</code></td>
+    <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
 </table></div>
 <p>
@@ -1978,8 +2061,8 @@ Three more things came up that are outside the storage stack: the image does
 not depend on the <code>tracer</code> binary in <code>CMakeLists.txt</code>, so
 a rebuilt tracer is not picked up until the image is regenerated; the tracer
 has no names for the open-file-description lock commands; and the riscv64
-build prints format warnings in <code>userapps/</code> that were there
-before.
+build printed format warnings in <code>userapps/</code> that were there
+before (fixed since, in <code>f7c74e81a</code>).
 </p>
 
 </details>
@@ -2265,10 +2348,10 @@ before it changes anything, or not at all. There is no retry path.
 <summary>The code: the walk</summary>
 <div class="gd one">
 <div class="gd-head"><code>kernel/mm/process_mm_base.c</code><span><code>user_prepare_range()</code>: new code, nothing did this before</span></div>
-<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>The range.</b> <code>write</code> is true when the kernel is going to write to this memory, that is for a <code>read()</code> system call.</div></div><div class="gd-panes"><div class="pane new"><pre><span class="l">int user_prepare_range(void *vaddrp, size_t len, bool write)</span><span class="l">{</span><span class="l">    pdir_t *pdir = get_curr_pdir();</span><span class="l">    const ulong begin = (ulong)vaddrp;</span><span class="l">    const ulong end = begin + len;</span><span class="l"> </span><span class="l">    if (user_out_of_range(vaddrp, len) || end &lt; begin)</span><span class="l">        return -EFAULT;</span></pre></div></div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>The range.</b> <code>write</code> is true when the kernel is going to write to this memory, that is for a <code>read()</code> system call.</div></div><div class="gd-panes"><div class="pane new"><pre><span class="l">int user_prepare_range(void *vaddrp, size_t len, bool write)</span><span class="l">{</span><span class="l">    pdir_t *pdir = get_curr_pdir();</span><span class="l">    const ulong begin = (ulong)vaddrp;</span><span class="l">    const ulong end = begin + len;</span><span class="l">    int rc;</span><span class="l"> </span><span class="l">    if (<mark tabindex="0" data-tip="Since 229710bfc it compares the length with the room that there is after the pointer, so no sum can wrap. The walk had a test of its own for the wrap, which is gone.">user_out_of_range</mark>(vaddrp, len))</span><span class="l">        return -EFAULT;</span></pre></div></div></div>
 <div class="gd-step"><div class="gd-note"><span class="n">2</span><div><b>One page-table lookup per page.</b> With the cap of 64&nbsp;KB per call, that is at most 17 pages.</div></div><div class="gd-panes"><div class="pane new"><pre><span class="l">    for (ulong va = begin &amp; PAGE_MASK; va &lt; end; va += PAGE_SIZE) {</span><span class="l"> </span><span class="l">        const enum page_state state = <mark tabindex="0" data-tip="New, one per architecture. It answers: absent, read-only, copy-on-write or writable. It changes nothing.">get_page_state</mark>(pdir, TO_PTR(va));</span></pre></div></div></div>
 <div class="gd-step"><div class="gd-note"><span class="n">3</span><div><b>Pages that need nothing.</b> Copy-on-write pages are left alone on purpose.</div></div><div class="gd-panes"><div class="pane new"><pre><span class="l">        if (state == PAGE_STATE_RW || state == <mark tabindex="0" data-tip="Not resolved here: that would commit a whole large buffer that may receive a few bytes. So a read() can still stop midway with ENOMEM. That is the subject of P11.">PAGE_STATE_COW</mark>)</span><span class="l">            continue;</span><span class="l"> </span><span class="l">        if (state == PAGE_STATE_RO &amp;&amp; !write)</span><span class="l">            continue;</span></pre></div></div></div>
-<div class="gd-step"><div class="gd-note"><span class="n">4</span><div><b>Pages that need work, and bad addresses.</b> A bad address fails here, before the filesystem saw the call. Linux would write what it can first; you accepted the stricter rule.</div></div><div class="gd-panes"><div class="pane new"><pre><span class="l">        if (!<mark tabindex="0" data-tip="An untouched page of a file mapping is filled now, by calling the mapping&#x27;s fault function as an ordinary function. This fixed D-11.">user_populate_page</mark>(va, state == PAGE_STATE_RO, write))</span><span class="l">            return <mark tabindex="0" data-tip="Anything else is a bad address: the call fails upfront, and the file has not changed.">-EFAULT</mark>;</span><span class="l">    }</span><span class="l"> </span><span class="l">    return 0;</span><span class="l">}</span></pre></div></div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">4</span><div><b>Pages that need work, and bad addresses.</b> A bad address fails here, before the filesystem saw the call. Linux would write what it can first; you accepted the stricter rule.</div></div><div class="gd-panes"><div class="pane new"><pre><span class="l">        if ((rc = <mark tabindex="0" data-tip="An untouched page of a file mapping is filled now, by calling the mapping&#x27;s fault function as an ordinary function. This fixed D-11.">user_populate_page</mark>(va, state == PAGE_STATE_RO, write)))</span><span class="l">            return <mark tabindex="0" data-tip="-EFAULT for a bad address: the call fails upfront, and the file has not changed. Since 5e26b933a also -ENOMEM, on i386: the page can need a private copy of a page table that fork() shares.">rc</mark>;</span><span class="l">    }</span><span class="l"> </span><span class="l">    return 0;</span><span class="l">}</span></pre></div></div></div>
 </div>
 </details>
 <details class="more">
@@ -2384,8 +2467,8 @@ Nobody waits and nothing is nested.</p>
 <div class="gd">
 <div class="gd-head"><code>modules/console/, include/tilck/kernel/term_aux.h, kernel/tty/term_aux.c</code><span>the action queue, and the draw units that replaced it</span></div>
 <div class="gd-cols"><div>Before <code>a4a9f0355</code></div><div>Now</div></div>
-<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>What a write is.</b> It was an <em>action</em> put in a queue, holding a pointer to the caller's bytes. It is now a cursor handed to one function that draws.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">static void</span><span class="l">vterm_write(term *t, <mark tabindex="0" data-tip="The caller&#x27;s pointer. Not a defect by itself: the trouble is what the queue did with it (step 2).">const char *buf</mark>, size_t len, u8 color)</span><span class="l">{</span><span class="l">    struct term_action a;</span><span class="l gap">⋮</span><span class="l">    term_make_action_write(&amp;a, <mark tabindex="0" data-tip="The action stores the pointer, not the bytes.">buf</mark>, (u32)len, color);</span><span class="l">    term_execute_or_enqueue_action(t, &amp;a);</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">static size_t</span><span class="l">vterm_write(term *_t, <mark tabindex="0" data-tip="The caller&#x27;s bytes are reached through the cursor and copied before they are drawn (step 2).">struct io_cursor *c</mark>, u8 color)</span><span class="l">{</span><span class="l">    struct vterm *const t = _t;</span><span class="l gap">⋮</span><span class="l">    return term_write_in_units(t,</span><span class="l">                               &amp;t-&gt;write_lock,</span><span class="l">                               VTERM_UNIT_MAX,</span><span class="l">                               &amp;vterm_draw_text,</span><span class="l">                               c,</span><span class="l">                               color);</span><span class="l">}</span></pre></div></div></div>
-<div class="gd-step"><div class="gd-note"><span class="n">2</span><div><b>D-27: the pointer outlived the bytes.</b> If another task was drawing, the action was queued and the caller returned at once. The caller then reused its buffer, and the other task drew whatever the pointer pointed at by then. A selftest drew <code>seconsecond</code> where <code>first</code> had been written.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l gap">⋮  term_execute_or_enqueue_action_template()</span><span class="l">    disable_preemption();</span><span class="l">    if (UNLIKELY(!safe_ringbuf_write_elem(&amp;rb_data-&gt;rb, a, &amp;was_empty))) {</span><span class="l gap">⋮  the queue is full</span><span class="l">    }</span><span class="l gap">⋮</span><span class="l">    if (<mark tabindex="0" data-tip="Somebody else is drawing right now.">!was_empty</mark>) {</span><span class="l gap">⋮  a comment</span><span class="l">        <mark tabindex="0" data-tip="The caller goes on, and its buffer changes. The action in the queue still points at it.">return;</mark></span><span class="l">    }</span></pre></div><div class="pane new"><pre><span class="l gap">⋮  term_write_in_units(), for a caller that can sleep</span><span class="l">    char <mark tabindex="0" data-tip="80 bytes on this function&#x27;s stack. The bytes are copied here before they are drawn, so no pointer to the caller&#x27;s memory is kept.">chunk</mark>[TERM_UNIT_MAX_LEN];</span><span class="l gap">⋮</span><span class="l">    kmutex_lock(<mark tabindex="0" data-tip="One mutex per terminal, held for a whole write: two tasks&#x27; writes do not interleave. printk(), the echo and a scroll do not take it.">write_lock</mark>);</span><span class="l">    {</span><span class="l">        while (true) {</span><span class="l"> </span><span class="l">            bool last;</span><span class="l"> </span><span class="l">            have += <mark tabindex="0" data-tip="The copy from the caller, with preemption enabled. It may fault and may be short.">io_copy_from</mark>(c, chunk + have, unit_max - have);</span><span class="l"> </span><span class="l">            if (!have)</span><span class="l">                break;</span></pre></div></div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>What a write is.</b> It was an <em>action</em> put in a queue, holding a pointer to the caller's bytes. It is now a cursor handed to one function that draws.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">static void</span><span class="l">vterm_write(term *t, <mark tabindex="0" data-tip="The caller&#x27;s pointer. Not a defect by itself: the trouble is what the queue did with it (step 2).">const char *buf</mark>, size_t len, u8 color)</span><span class="l">{</span><span class="l">    struct term_action a;</span><span class="l gap">⋮</span><span class="l">    term_make_action_write(&amp;a, <mark tabindex="0" data-tip="The action stores the pointer, not the bytes.">buf</mark>, (u32)len, color);</span><span class="l">    term_execute_or_enqueue_action(t, &amp;a);</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">static size_t</span><span class="l">vterm_write(term *_t, <mark tabindex="0" data-tip="The caller&#x27;s bytes are reached through the cursor and copied before they are drawn (step 2).">struct io_cursor *c</mark>, const u8 *color)</span><span class="l">{</span><span class="l">    struct vterm *const t = _t;</span><span class="l gap">⋮</span><span class="l">    return term_write_in_units(t,</span><span class="l">                               &amp;t-&gt;write_lock,</span><span class="l">                               VTERM_UNIT_MAX,</span><span class="l">                               &amp;vterm_draw_text,</span><span class="l">                               c,</span><span class="l">                               color);</span><span class="l">}</span></pre></div></div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">2</span><div><b>D-27: the pointer outlived the bytes.</b> If another task was drawing, the action was queued and the caller returned at once. The caller then reused its buffer, and the other task drew whatever the pointer pointed at by then. A selftest drew <code>seconsecond</code> where <code>first</code> had been written.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l gap">⋮  term_execute_or_enqueue_action_template()</span><span class="l">    disable_preemption();</span><span class="l">    if (UNLIKELY(!safe_ringbuf_write_elem(&amp;rb_data-&gt;rb, a, &amp;was_empty))) {</span><span class="l gap">⋮  the queue is full</span><span class="l">    }</span><span class="l gap">⋮</span><span class="l">    if (<mark tabindex="0" data-tip="Somebody else is drawing right now.">!was_empty</mark>) {</span><span class="l gap">⋮  a comment</span><span class="l">        <mark tabindex="0" data-tip="The caller goes on, and its buffer changes. The action in the queue still points at it.">return;</mark></span><span class="l">    }</span></pre></div><div class="pane new"><pre><span class="l gap">⋮  term_write_in_units(), for a caller that can sleep</span><span class="l">    char <mark tabindex="0" data-tip="80 bytes on this function&#x27;s stack. The bytes are copied here before they are drawn, so no pointer to the caller&#x27;s memory is kept.">chunk</mark>[TERM_UNIT_MAX_LEN];</span><span class="l gap">⋮</span><span class="l">    kmutex_lock(<mark tabindex="0" data-tip="One mutex per terminal, held for a whole write: two tasks&#x27; writes do not interleave. printk(), the echo of the keyboard and a scroll do not take it.">write_lock</mark>);</span><span class="l">    {</span><span class="l">        while (true) {</span><span class="l"> </span><span class="l">            bool last;</span><span class="l"> </span><span class="l">            have += <mark tabindex="0" data-tip="The copy from the caller, with preemption enabled. It may fault and may be short.">io_copy_from</mark>(c, chunk + have, unit_max - have);</span><span class="l"> </span><span class="l">            if (!have)</span><span class="l">                break;</span></pre></div></div></div>
 <div class="gd-step"><div class="gd-note"><span class="n">3</span><div><b>D-28: two actions ran nested.</b> A caller with preemption disabled, such as a <code>printk()</code> in an interrupt handler, skipped the lock and ran the queue itself, even when it had interrupted a task in the middle of an action. A selftest drew <code>CCCCPPPPCCCC</code>. Now drawing happens only inside a <em>unit</em>, and units cannot nest.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">    if (UNLIKELY(in_panic()) || <mark tabindex="0" data-tip="True in an interrupt handler, among others.">!is_preemption_enabled()</mark>) {</span><span class="l">        /* We don't need to grab the lock, as the preemption is disabled! */</span><span class="l">        <mark tabindex="0" data-tip="Runs the actions now, without the lock: possibly in the middle of an action of the task that was interrupted.">return term_exec_everything(t, rb_data, exec);</mark></span><span class="l">    }</span><span class="l"> </span><span class="l">    /* Don't disable the preemption, just grab term's lock */</span><span class="l">    kmutex_lock(&amp;rb_data-&gt;lock);</span><span class="l">    {</span><span class="l">        term_exec_everything(t, rb_data, exec);</span><span class="l">    }</span><span class="l">    kmutex_unlock(&amp;rb_data-&gt;lock);</span></pre></div><div class="pane new"><pre><span class="l">            n = term_unit_len(chunk, have, unit_max);</span><span class="l">            last = n == have &amp;&amp; (!c-&gt;left || c-&gt;err);</span><span class="l"> </span><span class="l">            <mark tabindex="0" data-tip="disable_preemption(), then set printk()&#x27;s drawing bit. From here only an interrupt handler can arrive, and its printk() is queued in printk()&#x27;s own ring.">term_unit_begin();</mark></span><span class="l">            {</span><span class="l">                draw(t, chunk, n, &amp;color, last);</span><span class="l">            }</span><span class="l">            <mark tabindex="0" data-tip="Draw what interrupt handlers queued meanwhile, clear the bit, enable preemption.">term_unit_end();</mark></span></pre></div></div></div>
 <div class="gd-step"><div class="gd-note"><span class="n">4</span><div><b>A long write no longer holds the terminal.</b> A unit is up to a newline, at most 80 bytes on a video terminal and 64 on a serial one. Between two units the task can be preempted, and an echo, a scroll or another task's <code>printk()</code> can draw.</div></div><div class="gd-panes"><div class="pane old none"><p>Nothing like it. The task that found the queue empty drew everything that everybody had queued, however long that was.</p></div><div class="pane new"><pre><span class="l">            tot += n;</span><span class="l">            have -= n;</span><span class="l">            memmove(chunk, chunk + n, have);</span><span class="l gap">⋮  a comment</span><span class="l">            if (<mark tabindex="0" data-tip="A timer tick during the unit found preemption disabled. It is honored here, between two units.">need_reschedule()</mark>)</span><span class="l">                schedule();</span><span class="l">        }</span><span class="l">    }</span><span class="l">    kmutex_unlock(write_lock);</span></pre></div></div></div>
 </div>
@@ -2393,13 +2476,14 @@ Nobody waits and nothing is nested.</p>
 <details class="more">
 <summary>Design notes: what <code>printk()</code> must guarantee, the write mutex, what was deleted</summary>
 <p>
-The tty's read side needs nothing: its per-descriptor read buffer (4&nbsp;KB;
-it carries a completed line from the input ring to the caller and keeps the
-leftover) is copied out with <code>io_copy_to()</code>. The write side has no
-buffer of its own: it hands the bounce buffer's pointer to the terminal. Until
-this rework the terminal ran the write as an <em>action</em> or queued it,
-pointer included. Reading that code showed two defects,
-<span class="id">D-27</span> (a queued action outlived the bytes it pointed
+The tty's read side needed nothing: its per-descriptor read buffer (4&nbsp;KB;
+it carried a completed line from the input ring to the caller and kept the
+leftover) was copied out with <code>io_copy_to()</code>. (That buffer is gone
+since <code>784fb1580</code>: what nobody has read stays in the terminal.) The
+write side had no buffer of its own: it handed the bounce buffer's pointer to
+the terminal. Until this rework the terminal ran the write as an
+<em>action</em> or queued it, pointer included. Reading that code showed two
+defects, <span class="id">D-27</span> (a queued action outlived the bytes it pointed
 at) and <span class="id">D-28</span> (two actions ran nested on one terminal),
 both then reproduced by selftests. The bounce buffer kept the first one mostly
 harmless for tty writes, so the terminal was reworked before
@@ -2418,7 +2502,10 @@ stack. Ordering with tty output is best effort; delivery wins.
         one. A unit of <code>tty_write()</code> is up to a newline, at most 80
         bytes on a video terminal and 64 on a serial one; a
         <code>printk()</code> call, an echo and a scroll are one unit
-        each.</li>
+        each. Since <code>5cf7a3187</code> a unit of a write does not end
+        inside an escape sequence that fits in a unit, so what is drawn
+        between two units does not break it. A unit is bounded in bytes, not
+        in work: an entry of <code>TODO.md</code>.</li>
     <li><b>Interrupt handlers.</b> Only a handler can arrive inside a unit.
         Its <code>printk()</code> copies the text into <code>printk()</code>'s
         ring, and the interrupted unit draws the ring before it ends. This is
@@ -2431,8 +2518,10 @@ stack. Ordering with tty output is best effort; delivery wins.
         disabling preemption, and CI caught the window as a panic
         (fixed in <code>23c26e965</code>).</li>
     <li><b>A write mutex per terminal</b> for callers that can sleep, held for
-        a whole write. <code>printk()</code>, echo and scroll do not take it
-        and land between two units of a long write.</li>
+        a whole write. <code>printk()</code>, the echo of the keyboard and a
+        scroll do not take it and land between two units of a long write.
+        What a typed byte may wait for is the subject of
+        <a href="tty-input-redesign.html"><code>tty-input-redesign.html</code></a>.</li>
     <li><b><code>printk()</code> draws raw</b>, as it did until 2018: no
         escape parser, one colour per call. It never moves the view: while the
         user is scrolled back its text goes into the buffer only, and only
@@ -2608,7 +2697,8 @@ decision at a time:</p>
         one block, so the private part is inline.</li>
     <li><b>A mapping holds a reference to its handle</b>, so it survives the
         <code>close()</code> of its descriptor, as POSIX requires. Today
-        <code>close()</code> removes the mappings. This does not wait for
+        <code>close()</code> removes the mappings
+        (<span class="id">D-83</span>). This does not wait for
         <a href="#p10">P10</a>.</li>
     <li><b>One mutex per handle protects all of its mutable state</b>, the
         position included. <code>read</code>, <code>write</code>,
@@ -2653,9 +2743,9 @@ fs_handle:
 <pre><code>pi-&gt;fds[fd] = { fs_handle h; u8 fd_flags; }
 
 fs_handle (ref-counted, shared):
-    inode, fops
-    fl_flags, spec_flags
-    pos, pos_lock</code></pre>
+    fs, fops
+    fl_flags, spec_flags, lf
+    lock, pos</code></pre>
 </div>
 </div>
 
@@ -3020,6 +3110,7 @@ then.
     <li>Generic read, write, truncate, <code>mmap</code> and fault are written once; a disk filesystem supplies <code>read_page</code> and <code>write_page</code>.</li>
     <li>Bounded by a hard cap, so the cache never eats memory an RT task pre-allocated. Writeback by a worker thread; its policy is <span class="id">Q4</span>.</li>
     <li>To be revised with <span class="id">P12</span>: the per-page object becomes the frame's own descriptor. The cache keeps a fixed budget and evicts; how is not designed yet.</li>
+    <li>The cache has to be optional (2026-12-25): a filesystem must work on a device, or in a build, that has none.</li>
 </ul>
 </div>
 
@@ -3029,7 +3120,7 @@ then.
 ramfs already contains a page cache: an AVL tree of page-sized blocks per
 inode, with read, write, hole, truncate, <code>mmap</code> and fault logic on
 top (<code>rw_ops.c.h</code>, <code>mmap.c.h</code>, <code>blocks.c.h</code>,
-680 lines). The proposal is to lift that into the VFS and let ramfs be
+about 800 lines). The proposal is to lift that into the VFS and let ramfs be
 its simplest client: a cache whose pages have no backing store, are never
 dirty and never evicted.
 </p>
@@ -3091,11 +3182,29 @@ processes&rdquo;). The flag names are placeholders to be replaced.</p>
     <li>A device object and a request; partitions as child devices; metadata reached through the device's own cached pages.</li>
     <li>A &ldquo;direct access&rdquo; operation for devices that are memory: no copy and no extra RAM, which keeps the ramdisk as cheap as it is today.</li>
     <li>Drivers in order: memdisk, virtio-blk (CI can run it), then one per board.</li>
+    <li>To be revised with your direction of 2026-12-25 (the note in the full proposal).</li>
 </ul>
 </div>
 
 <details class="sec">
 <summary>The full proposal</summary>
+<div class="note">
+<p><b>To be revised with the direction of 2026-12-25.</b> Written down in
+<code>fat-and-block-devices.md</code>, with a first shape to be discussed;
+nothing of it is designed or built yet. What it changes here:</p>
+<ul>
+    <li><b>A filesystem asks its device for a block, uses it and gives it
+        back,</b> and does not know who answers: the device's own memory, a
+        few buffers that the mount reserved, or the page cache. Below, the
+        page cache is the only way to reach metadata
+        (<code>bc_get()</code>).</li>
+    <li><b>Block devices in memory are more than the initrd:</b> created,
+        partitioned, formatted and mounted from Tilck, before any real disk.
+        The first real one may be virtio-blk.</li>
+    <li><b><code>mmap()</code> of a file</b> is possible when the device is
+        memory or when there is a page cache, and refused otherwise.</li>
+</ul>
+</div>
 <pre><code>struct blkdev {
 
     REF_COUNTED_OBJECT;
@@ -3193,11 +3302,30 @@ serves memory-mapped flash later.
     <li>One FAT implementation, parameterized by how sectors are reached, instead of a memory-image library for the bootloaders plus a second driver in the kernel.</li>
     <li>First the memory back end for the four users of today, then the block back end; the initrd goes through memdisk.</li>
     <li>The existing FAT unit tests stay unchanged, and boot time is measured before and after.</li>
+    <li>The code was studied and made safe on 2026-12-25. The study has a possible order for the rest of this work: <code>fat-and-block-devices.md</code>.</li>
 </ul>
 </div>
 
 <details class="sec">
 <summary>The full proposal</summary>
+<div class="note">
+<p><b>What changed since this was written</b> (2026-12-25,
+<code>fat-and-block-devices.md</code>):</p>
+<ul>
+    <li><b>In the tree:</b> <code>struct fat_volume</code>, a volume with a
+        checked header, and <code>struct fat_chain</code>, a position in a
+        chain of clusters that never leaves the volume
+        (<code>ac763dd5c</code>). They are the beginning of
+        <code>fat_vol</code> below, still over a pointer to the image.
+        <code>pread()</code> works.</li>
+    <li><b>The direction you set:</b> FAT16 and FAT32 with create and write,
+        and a tool of our own on the same library, so that the writing is
+        tested on Linux first. The initrd stays read-only.</li>
+    <li><b>The first steps need no other proposal:</b> the access to the
+        blocks with the memory device only, an identity for files and
+        directories, the writing in the library, the tool.</li>
+</ul>
+</div>
 <p>
 One FAT implementation, parameterized by how sectors are reached, instead of a
 memory-image library for the bootloaders and a second driver for the kernel.
@@ -3242,8 +3370,8 @@ struct fat_dir_cursor {           /* resumable directory iteration */
         <code>VFS_FS_RQ_DE_SKIP</code> be deleted.</li>
     <li><b>The inode</b> holds the first cluster, the entry location, and a
         hint (last file-cluster index and its disk cluster) so that sequential
-        reads stay constant time per cluster, backward seeks do not rewind
-        from the start, and <code>pread()</code> works.</li>
+        reads stay constant time per cluster and backward seeks do not rewind
+        from the start.</li>
     <li><b>Order of work:</b> first move all four users to the new interface
         with the memory back end only, with identical behaviour and the
         existing unit tests as the proof; then add the block back end; then
@@ -3346,7 +3474,7 @@ stands in its way.
 <div class="short">
 <b>In short</b>
 <ul>
-    <li>Since May every process has a map that lists every region of its address space. What each entry says is incomplete: no backing file for program segments, permissions that are not what the page tables enforce, no flags.</li>
+    <li>Since May every process has a map that lists every region of its address space. What each entry says is incomplete: no backing file for program segments, permissions that the page tables do not come from, no flags.</li>
     <li>It is an unsorted list protected by <code>disable_preemption()</code>, and the mmap area has two owners that are kept in step by hand.</li>
     <li>Completing it: a tree, a range-correct <code>munmap()</code>, permissions that drive the page tables, <code>mprotect()</code>, a listing, an address-space lock. The backing object is the inode of <span class="id">P3</span>.</li>
     <li>Part of it needs nothing else and can be done now (phase 2b).</li>
@@ -3431,24 +3559,27 @@ only the deny-write object in <code>pi-&gt;elf</code>. The map cannot say which
 file a text page comes from, and the file cannot enumerate the processes
 running it.
 </p>
+<p>
+The first half goes away before this proposal: with <a href="#p2">P2</a>, as
+decided on 2026-12-27, a mapping holds a reference to its handle, which
+outlives the descriptor and is shared after a <code>fork()</code>.
+</p>
 </details>
 
-<h4><span class="id">F-M2</span> Permissions are recorded but are not what the page tables say</h4>
+<h4><span class="id">F-M2</span> Permissions are recorded but do not drive the page tables</h4>
 <details class="more">
 <summary>Details</summary>
 <ul>
-    <li>Segments the loader reads into memory are mapped
-        <code>PAGING_FL_RWUS</code> whatever <code>p_flags</code> says
-        (<code>elf.c:79</code>): a segment recorded as read+execute is
-        writable.</li>
-    <li><code>ramfs_mmap()</code> decides writability from the handle's open
-        mode (<code>O_RDWR</code>), not from the mapping's <code>prot</code>:
-        <code>mmap(PROT_READ)</code> on a read-write descriptor yields writable
-        pages.</li>
+    <li>Writing is right today, but each place decides it for itself: the ELF
+        loader maps its pages writable and then takes that back where
+        <code>p_flags</code> has no write permission; ramfs maps a page as
+        writable as the mapping is, since <code>7657b2093</code> (before, as
+        writable as the descriptor); an anonymous mapping with
+        <code>PROT_READ</code> only is made read-only after it is mapped,
+        since <code>439239bc8</code>; the fault handler tests
+        <code>prot</code> before it calls the filesystem.</li>
     <li><code>PROT_EXEC</code> is stored and never used.
         <code>mprotect()</code> is a stub.</li>
-    <li>The only code that acts on <code>prot</code> is the fault handler, to
-        decide whether to call the filesystem.</li>
 </ul>
 </details>
 
@@ -3488,7 +3619,9 @@ Addresses in the mmap area are handed out by a per-process kmalloc heap
 <code>kmalloc_heap_dup()</code>) while the mapping list describes the same
 ranges a second time. They are kept in step by hand
 (<code>KFREE_FL_NO_ACTUAL_FREE</code>, <code>VFS_MM_DONT_MMAP</code>). Base
-regions are outside the heap altogether.
+regions are outside the heap altogether, and the area has a fixed place: a
+program with a segment in it is refused since <code>d9bac9546</code>, which is
+a limit of Tilck that Linux does not have.
 </p>
 </details>
 
@@ -3537,9 +3670,10 @@ No sysfs file, debug-panel screen or tracer view lists a process's mappings.
     <li><b>The backing object is the inode</b> (<a href="#p3">P3</a>), and the
         page cache (<a href="#p5">P5</a>) is the &ldquo;get_page/put_page&rdquo;
         provider the May commit was heading for. One object answers both
-        plans. A mapping retains its inode, so it survives
-        <code>close()</code>, needs no fix-up on <code>fork()</code>, and
-        &ldquo;which file&rdquo; is always known. Device mappings
+        plans. A mapping retains its inode, so
+        &ldquo;which file&rdquo; is always known. (That it survives
+        <code>close()</code> and needs no fix-up on <code>fork()</code>
+        comes earlier, with <a href="#p2">P2</a>.) Device mappings
         (<code>/dev/fb0</code>) reference the device node's inode and keep
         their own <code>mmap</code>.</li>
     <li><b>Program segments point at the executable's inode.</b> The
@@ -4074,7 +4208,7 @@ of it left no trace in the documents; this is a fresh look.
         (<code>memory-management-todo.md</code>)</td>
     <td>A free finds the slab of an object from its address, with no header
         in the object.</td></tr>
-<tr><td><span class="id">D-41</span>, <span class="id">D-83</span>,
+<tr><td><span class="id">D-41</span> and
         <span class="id">D-86</span>: &ldquo;the inode as the backing object
         of a mapping&rdquo; (<span class="id">P10</span>)</td>
     <td>The link from a mapped page to its inode, which those defects
@@ -4105,8 +4239,8 @@ of it left no trace in the documents; this is a fresh look.
         <span class="id">P5</span> decides. One option to weigh there: a table
         of frame numbers per inode, in the manner of the indirect blocks of
         early UNIX. It needs no links here, and the fault handler would read
-        one word of it, where today it walks a tree that a writer may be
-        rebalancing (<span class="id">D-8</span>).</li>
+        one word of it, where today it walks a tree that nobody may change
+        with the preemption enabled (<span class="id">D-8</span>).</li>
     <li><b>A wait queue per page.</b> One flag for &ldquo;being read or
         written&rdquo; and one shared condition are enough at Tilck's
         scale.</li>
@@ -4230,9 +4364,10 @@ independent of each other.
 </p>
 
 <p>
-<span class="pill done">implemented</span> Phases 0b (the terminal) and 1
-(<span class="id">P1</span>), the defects found on the way, and ten of the
-defects of phase 0.
+<span class="pill done">implemented</span> Phases 0b (the terminal), 1
+(<span class="id">P1</span>) and 2c (the first step of
+<span class="id">P12</span>), the defects found on the way, and most of phase
+0: its row below says what is left.
 </p>
 
 <details class="done">
@@ -4283,13 +4418,21 @@ defects of phase 0.
     <td>The open defects that need no structural work. Done on
         2026-12-23 and 24, in three rounds, for all but the twenty-four
         that the third round found (<span class="id">D-174</span> to <span class="id">D-197</span>)
-        and <span class="id">D-155</span>, which waits for your decision.</td>
+        and <span class="id">D-155</span>, which waits for your decision.
+        Nine of the twenty-four are closed since, and two local ones are new
+        (<span class="id">D-199</span>, <span class="id">D-200</span>): seventeen
+        are left.</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td>&mdash;</td></tr>
 <tr><td class="id">2</td>
-    <td><span class="id">P2</span>: shared handles, the fd table split.</td>
-    <td>Offset and flags shared across <code>fork</code>/<code>dup</code>.</td><td>&mdash;</td></tr>
+    <td><span class="id">P2</span>: shared handles, the fd table split, a
+        reference to the handle held by each mapping and by each system call
+        in progress. The design is decided (2026-12-27); nothing is built
+        yet.</td>
+    <td>Offset and flags shared across <code>fork</code>/<code>dup</code>;
+        a mapping survives <code>close</code>; the full list is in
+        <code>shared-open-file.md</code>.</td><td>&mdash;</td></tr>
 <tr><td class="id">2b</td>
     <td><span class="id">P10</span>, the part that needs nothing else: tree
         instead of list, range-correct <code>munmap</code>, flags,
@@ -4319,8 +4462,7 @@ defects of phase 0.
         path under the inode lock; mappings backed by the inode, program
         segments included (the rest of <span class="id">P10</span>);
         optionally <code>MAP_PRIVATE</code>.</td>
-    <td>Truncate against mapped pages; mmap/write races; mapping survives
-        <code>close</code>.</td><td>2b, 2c, 3</td></tr>
+    <td>Truncate against mapped pages; mmap/write races.</td><td>2b, 2c, 3</td></tr>
 <tr><td class="id">5</td>
     <td><span class="id">P6</span>: block layer, memdisk, block nodes in
         devfs, direct access, the metadata accessors.</td>
@@ -4349,6 +4491,14 @@ Phase 3 is the largest and the one that changes the most code that works today;
 it is also the one the rest stands on. If a smaller first step is preferred, the
 inode object and the deny-write counters can land before the locking change.
 </p>
+<p>
+Phases 5 to 8 are to be revised with your direction of 2026-12-25. Its study
+(<code>fat-and-block-devices.md</code>) has a possible order, not decided: the
+access to the blocks with the memory device only, the identity of files and
+directories, and the writing in the library with a tool of our own do not need
+phases 2 to 4 and can go before or beside them; block devices in memory come
+before any real disk.
+</p>
 
 <!-- ====================================================================== -->
 <h2 id="questions">23. Open questions</h2>
@@ -4357,7 +4507,7 @@ inode object and the deny-write counters can land before the locking change.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided: Q2 (not implemented yet), Q8, Q13, Q15, Q16 and Q19 (implemented), Q17 (accepted, first step implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
+<summary>Decided: Q2 (not implemented yet), Q8, Q13, Q15, Q16 and Q19 (implemented), Q10 (soon), Q17 (accepted, first step implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q2</span> Is changing <code>fs_handle</code> into a shared, ref-counted object acceptable, with <code>fd_flags</code> and <code>pi</code> moving out of it?</dt>
 <dd>Yes (decided on 2026-12-27): the handle itself is the shared object, and
@@ -4372,6 +4522,13 @@ reasons are in <a href="#p2">P2</a>; the plan is in
 did. It bounds how long an inode lock is held and how many pages the upfront
 walk of <span class="id">P1</span> visits. <code>/dev/fb0</code> is exempt
 (<code>VFS_SPFL_RAW_MEMORY</code>).</dd>
+
+<dt><span class="id">Q10</span> When do user-space threads arrive?</dt>
+<dd>Soon, with pthreads (the owner, 2026-12-27). So the descriptor table and
+the handles are made right for two threads of one process in Phase 2, not
+merely prepared: a system call holds a reference to the handle it uses
+(<a href="#p2">P2</a>). There is no plan file for the threads yet;
+<code>ROADMAP.md</code> has the direction.</dd>
 
 <dt><span class="id">Q16</span> May a worker thread enqueue a job on itself? (<span class="id">D-77</span>)</dt>
 <dd>Yes, as long as there is room (decided on 2026-12-23). ACPICA does it:
@@ -4518,26 +4675,27 @@ first or second. This decides how much of writeback Phase 8 needs.</dd>
 
 <dt><span class="id">Q5</span> First real block driver and first hardware target.</dt>
 <dd>Recommended: virtio-blk first because CI can run it. Which board comes
-next decides the second driver.</dd>
+next decides the second driver. You said on 2026-12-25 that block devices in
+memory, made and removed from Tilck, come before any real disk, and that
+virtio-blk is a candidate for the first real one.</dd>
 
 <dt><span class="id">Q6</span> Page-cache budget: a fixed cap, or all free memory with reclaim?</dt>
 <dd>Recommended: a fixed, configurable cap. It is the only choice compatible
-with pre-allocated RT memory and it needs no reclaim hook in kmalloc.</dd>
+with pre-allocated RT memory and it needs no reclaim hook in kmalloc. Since
+2026-12-25 a build, or a device, with no page cache at all has to work
+too.</dd>
 
 <dt><span class="id">Q7</span> Which filesystems are really planned?</dt>
 <dd>FAT32 only, FAT32 and ext2, or a flash-oriented filesystem for embedded
 use? The page and block interfaces above fit the first two. A log-structured
 flash filesystem would want raw flash access rather than a block device, which
-affects P6.</dd>
+affects P6. Settled for the first one: FAT16 and FAT32 with create and write
+(2026-12-25). What comes after it is open.</dd>
 
 <dt><span class="id">Q9</span> The root filesystem of a disk-booted system.</dt>
 <dd>ramfs root with the disk mounted below it (today's shape, simplest), or
 root on disk? The second needs either a root switch, which <code>mp_init()</code>
 forbids, or mounting the disk as root from the start.</dd>
-
-<dt><span class="id">Q10</span> When do user-space threads arrive?</dt>
-<dd>It decides how much of the fd-table and handle locking must be right in
-Phase 2 rather than merely prepared.</dd>
 
 <dt><span class="id">Q11</span> Who hands out addresses in the mmap area?</dt>
 <dd>Today a per-process kmalloc heap does, duplicated on every
