@@ -15,8 +15,6 @@ function install_debian_family {
     local major_ver
     local ver
 
-    echo debian > $TC/.distro
-
     if [ "$RUNNING_IN_CI" == 1 ]; then
         $MAIN_DIR/scripts/tc/debian/update -ci
     fi
@@ -146,7 +144,6 @@ function install_debian_family {
 
 function install_fedora {
 
-    echo fedora > $TC/.distro
     local fedoraVer="$(rpm -E %fedora)"
 
     if [ "$RUNNING_IN_CI" == 1 ]; then
@@ -250,8 +247,6 @@ function install_fedora {
 }
 
 function install_arch {
-
-    echo arch > $TC/.distro
 
     if [ "$RUNNING_IN_CI" == 1 ]; then
         $MAIN_DIR/scripts/tc/arch/update -ci
@@ -438,8 +433,6 @@ function gem_install_failed {
 
 function install_freebsd {
 
-    echo freebsd > $TC/.distro
-
     pkg_list=()
     pkg_list+=(gmake)
     pkg_list+=(gsed)
@@ -530,8 +523,6 @@ function install_freebsd {
 }
 
 function install_darwin {
-
-    echo darwin > $TC/.distro
 
     if ! which brew &> /dev/null; then
         echo
