@@ -221,6 +221,7 @@ svg.dia .doto { fill: var(--ok); }
     }
     .pane.old::before { content: "Today"; }
     .pane.new::before { content: "Proposed"; }
+    .pane.new.done::before { content: "Now"; }
 }
 nav.toc {
     background: var(--panel); padding: 1rem 1.25rem; border-radius: 6px;
@@ -252,8 +253,9 @@ What the code that takes typed bytes does today, the problems that come from
 it, and one design that removes them together.
 </p>
 <p class="meta">
-Draft 4 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
-(<a href="#decisions">chapter 13</a>); nothing of it is merged yet
+Draft 5 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
+(<a href="#decisions">chapter 13</a>); the first three commits and ESC&nbsp;c
+are on <code>exp-work</code> (<a href="#way">chapter 12</a>)
 &middot; &ldquo;today&rdquo; is <code>exp-work</code> as pushed
 (<code>6f7e1317d</code>) &middot; the prototype is on the local branch
 <code>exp-tty-proto</code> &middot; the working plan is
@@ -836,9 +838,9 @@ refuses a byte that was given to it, and nobody sleeps.</p>
 <div class="gd">
 <div class="gd-head"><span><b>The serial driver's bottom half</b></span>
 <span><code>modules/serial/serial.c</code></span></div>
-<div class="gd-cols"><div>Today</div>
-<div>Proposed (the name of the question is not final)</div></div>
-<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>Ask first.</b> Today the byte is taken, and the tty sleeps with it when there is no room. Proposed: the byte stays in the UART until the tty wants it.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l del">    while (serial_read_ready(p)) {</span><span class="l"> </span><span class="l">        c = serial_read(p);</span><span class="l del">        tty_send_keyevent(t, make_key_event(0, c, true), <mark tabindex="0" data-tip="The 'block' argument: with no room, the thread that serves the four ports sleeps inside the tty until a reader takes something.">true</mark>);</span><span class="l">    }</span></pre></div><div class="pane new"><pre><span class="l add">    while (serial_read_ready(p) &amp;&amp; <mark tabindex="0" data-tip="True when there is room for a byte that does not end a line, or when there is nothing to read. The second case is a buffer full of a line with no end: no reader can make room, so the byte is taken and the rule of the room drops it, unless it ends the line, erases or sends a signal.">tty_input_wanted(t)</mark>) {</span><span class="l"> </span><span class="l">        c = serial_read(p);</span><span class="l add">        tty_send_keyevent(t, make_key_event(0, c, true));</span><span class="l">    }</span><span class="l add"> </span><span class="l add">    /* <mark tabindex="0" data-tip="The tty remembers that it has refused. When a reader takes bytes, or the input is flushed, it calls the function that the serial driver registered, and that queues this bottom half again. Only after a refusal: not on every read().">Not wanted: the tty calls us when there is room</mark> */</span></pre></div></div></div>
+<div class="gd-cols"><div>Before</div>
+<div>Now (commit 1)</div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>Ask first.</b> Before, the byte was taken, and the tty slept with it when there was no room. Now the byte stays in the UART until the tty wants it.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">    while (serial_read_ready(p)) {</span><span class="l"> </span><span class="l">        c = serial_read(p);</span><span class="l del">        tty_send_keyevent(t, make_key_event(0, c, true), <mark tabindex="0" data-tip="The 'block' argument: with no room, the thread that serves the four ports slept inside the tty until a reader took something.">true</mark>);</span><span class="l">    }</span></pre></div><div class="pane new done"><pre><span class="l">    while (serial_read_ready(p)) {</span><span class="l"> </span><span class="l add">        if (!<mark tabindex="0" data-tip="True when there is room, or when there is nothing to read. The second case is a buffer full of a line with no end: no reader can make room, so the byte is taken and dropped, unless it ends the line, erases or sends a signal. With false, the tty remembers that it has refused.">tty_wants_input(dev-&gt;tty)</mark>)</span><span class="l add">            <mark tabindex="0" data-tip="The job ends here, and its thread is free for the other ports. The interrupt of this port was turned off by its handler and stays off: the port raises nothing while it is held.">return</mark>;</span><span class="l"> </span><span class="l">        c = serial_read(p);</span><span class="l add">        tty_send_keyevent(dev-&gt;tty, make_key_event(0, c, true));</span><span class="l">    }</span><span class="l add"> </span><span class="l add">    <mark tabindex="0" data-tip="All the bytes are read: the interrupt of the port is on again, and the next byte raises it. After a refusal, this same call is what the tty makes, through the function that the driver registered: the bytes still in the UART raise the interrupt, and all begins again from the handler.">serial_set_irq(p, true)</mark>;</span></pre></div></div></div>
 </div>
 
 <div class="tbl"><table>
@@ -864,12 +866,29 @@ baud it takes a reader that makes no room for 90&nbsp;ms
 <span class="pill muted">computed</span>. Lowering the RTS line while the
 port is held would make it hold on a real cable too: it is in
 <code>TODO.md</code>, not in this work.</p>
-<p><b>The interrupt.</b> On x86 the interrupt controller sees edges: bytes
-left in the UART raise nothing new, which is why the tty has to call. On
-riscv64 the driver turns the UART's receive interrupt off in its handler and
-on again when a byte is read <span class="pill muted">by reading</span>.</p>
-<p><b>The refusal and the room cannot miss each other:</b> the question, a
-reader's taking and a flush are sections with the preemption disabled.</p>
+<p><b>The interrupt is off while the port is held.</b> The handler turns
+the port's interrupt off; the driver's job turns it on when it has read all
+the bytes. After a refusal the job ends and leaves it off. When the tty
+calls, the driver turns it on, and the bytes still in the UART raise it.
+Nothing is queued by the call, and a port has one job at most.</p>
+<p><b>Draft 4 had this wrong.</b> There the held port kept its interrupt
+pending and the tty's call queued the job. On a PC, COM1 and COM3 share an
+IRQ, and the interrupt controller sees only the line going up: a port that
+keeps the line up makes the other one deaf. The implementing agent found it;
+the test is <code>held_port</code>. The same defect was already there
+without any held port, when both ports had an interrupt at once
+<span class="pill ok">test: <code>both_ports</code></span>.</p>
+<p><b>What it rests on:</b> a 16550 raises its interrupt for bytes that came
+while it was off. So it is in QEMU, on both architectures
+<span class="pill ok">run</span>; for the real chips it is from the
+datasheet <span class="pill muted">not run</span>.</p>
+<p><b>The refusal and what ends it cannot miss each other:</b> the question,
+a reader's taking, a flush and a change of the termios are sections with the
+preemption disabled. The termios are in the list for a buffer full of bytes
+with no end of line when a program turns ICANON on: then nothing can be
+read, and only who types can go on.</p>
+<p><b>A panic</b> calls the driver in any case: no thread runs from there
+on, and a job that was in the middle would leave the interrupt off.</p>
 <p><b>Linux</b>, on a pseudo terminal <span class="pill ok">measured</span>:
 20000 bytes of lines with a reader, nothing lost; with nobody reading it
 takes 15360 and keeps the rest out, and a Ctrl+C after that sends no signal;
@@ -1128,9 +1147,6 @@ with no room. The design now keeps a serial port's bytes back instead
 <details class="more">
 <summary>Details: what the design does not touch</summary>
 <ul>
-    <li><b>ESC&nbsp;c in a program's output</b> resets the termios and empties
-        the input. The design is right with it or without it: decision
-        6.</li>
     <li>The escape sequence of a function key is pushed one byte at a time,
         and a full ring cuts it in the middle.</li>
     <li>A file of <code>/dev/tty0</code> finds its tty again at each call: a
@@ -1349,18 +1365,18 @@ time. So each property is tested where it is real.</p>
 <h3>The commits</h3>
 <div class="tbl"><table>
 <tr><th>#</th><th>Commit</th><th>Problems</th><th>What it deletes</th></tr>
-<tr><td>1</td><td><b>Nobody sleeps for room.</b> A serial port keeps its
-    bytes while a reader can make room, and the tty calls it when there is
-    some.</td>
+<tr><td>1 <span class="pill ok">done</span></td><td><b>Nobody sleeps for
+    room.</b> A serial port keeps its bytes while a reader can make room, and
+    the tty calls it when there is some.</td>
     <td>8</td>
     <td>the <code>block</code> argument, the loop that waits,
         <code>output_cond</code></td></tr>
-<tr><td>2</td><td><b>A wait in the section of its check; SIGCONT wakes a task
+<tr><td>2 <span class="pill ok">done</span></td><td><b>A wait in the section of its check; SIGCONT wakes a task
     that waits on a condition; the read sleeps that way.</b></td>
     <td>10, 11</td>
     <td>the 250&nbsp;ms timeout and its comment, the wake-up that a stopped
         reader passed on</td></tr>
-<tr><td>3</td><td><b>A unit of a write does not end inside an escape
+<tr><td>3 <span class="pill ok">done</span></td><td><b>A unit of a write does not end inside an escape
     sequence.</b></td>
     <td></td>
     <td>the <code>TODO.md</code> entry about the keyboard's echo</td></tr>
@@ -1402,7 +1418,8 @@ one before the next step begins.</p>
 <h2 id="decisions">13. The decisions</h2>
 
 <p>All seven were taken by the owner on 2026-12-28: the first six with the
-design, the seventh after the first tests.</p>
+design, the seventh after the first tests, and the sixth changed after the
+third commit.</p>
 
 <dl class="q">
 <dt>1. Does an echo wait for a program's write?
@@ -1431,10 +1448,33 @@ three differences from Linux of chapter 9 go away.</p></dd>
     <span class="pill ok">decided: a part of the line, as today</span></dt>
 <dd><p>Three system tests rely on it to make a line without a keyboard.</p></dd>
 
-<dt>6. ESC&nbsp;c resets the termios and empties the input
-    <span class="pill ok">decided: out of this work</span></dt>
-<dd><p>The design is right with it or without it. It stays recorded as
-open.</p></dd>
+<dt>6. ESC&nbsp;c: what does it reset?
+    <span class="pill ok">decided: the terminal, and nothing of the tty</span>
+    <span class="pill ok">done</span></dt>
+<dd><p>It reset the termios, the keyboard mode and the typed-ahead input too,
+from any program's output. First decided as &ldquo;out of this work&rdquo;;
+changed by the owner: it has to do what is standard and expected.</p>
+<div class="tbl"><table>
+<tr><th>Who</th><th>What ESC&nbsp;c resets</th><th>Termios, input</th></tr>
+<tr><td>ECMA-48, DEC VT100 and VT510</td>
+    <td>the device, to its power-on or saved state</td>
+    <td>nothing about the host</td></tr>
+<tr><td>Linux's console <span class="pill muted">read in its source</span></td>
+    <td>screen, cursor, attributes, character sets, tab stops, private
+        modes, its own keyboard flags</td>
+    <td>not touched, nor the mode of <code>KDSKBMODE</code></td></tr>
+<tr><td>FreeBSD's console <span class="pill muted">read in its source</span></td>
+    <td>attributes, cursor, scroll region, modes, character sets, tab stops,
+        the display</td>
+    <td>not touched</td></tr>
+<tr><td>Tilck, now</td>
+    <td>screen and history, cursor, colors, character sets, tab stops,
+        scroll region, the terminal's modes</td>
+    <td>not touched</td></tr>
+</table></div>
+<p>Who wants the termios back uses an ioctl: BusyBox's <code>reset</code>
+writes ESC&nbsp;c and then runs <code>stty sane</code>
+<span class="pill ok">test: <code>tty_modes</code></span>.</p></dd>
 
 <dt>7. A full buffer on a serial port: drop, or keep the bytes in the port?
     <span class="pill ok">decided: keep them, as Linux</span></dt>

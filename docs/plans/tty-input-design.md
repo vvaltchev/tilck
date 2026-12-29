@@ -93,7 +93,7 @@ goes through the serial path.
 ## The decisions
 
 All taken by the owner on 2026-12-28: the first six with the design, the
-seventh after step 0.
+seventh after step 0, and the sixth changed after step 3.
 
 1. **No echo waits for a program's write**, on a serial tty as on the video
    one. "On other systems, the input doesn't wait for the output and the
@@ -110,8 +110,16 @@ seventh after step 0.
 5. **A reply of the terminal with ICANON on is a part of the line**, as
    today. The system tests `tty_unread`, `tty_poll` and `tty_kbflush` rely on
    it to make a line without a keyboard.
-6. **ESC c**, which resets the termios and empties the input from a
-   program's output, is out of this work.
+6. **ESC c resets the terminal, and nothing of the tty.** It reset the
+   termios and emptied the input from a program's output. The first decision
+   was "out of this work"; the owner changed it on 2026-12-28: it has to do
+   what is standard and expected. ECMA-48 and DEC define RIS as a reset of
+   the device; the consoles of Linux and FreeBSD, read in their sources,
+   reset their own state and touch neither the termios nor the input, nor
+   (Linux) the keyboard mode of `KDSKBMODE`. So here: the screen, the
+   cursor, the colors, the character sets, the tab stops, the scroll region
+   and the terminal's modes, and nothing else. Who wants the termios back
+   uses an ioctl, as `reset` does with `stty sane`.
 7. **A serial port holds its bytes back while a reader can make room**, as
    on Linux; it does not drop them. The design had "a byte that does not fit
    is dropped" for every source. Step 0 measured what that does on a line
@@ -229,10 +237,16 @@ stays in the UART (decision 7). So the driver asks before it takes a byte out
 of the port, and nothing in the tty ever refuses a byte that was given to it.
 
 ```c
-while (serial_read_ready(p) && tty_input_wanted(t)) {
+while (serial_read_ready(p)) {
+
+    if (!tty_wants_input(dev->tty))
+        return;             /* the interrupt of the port stays off */
+
     c = serial_read(p);
-    tty_send_keyevent(t, make_key_event(0, c, true));
+    tty_send_keyevent(dev->tty, make_key_event(0, c, true));
 }
+
+serial_set_irq(p, true);    /* all read: the next byte raises it */
 ```
 
 - **The question.** The tty wants a byte when there is room for one that
@@ -243,22 +257,35 @@ while (serial_read_ready(p) && tty_input_wanted(t)) {
   (problem 8).
 - **When the answer is no**, the driver's loop ends, and its thread is free
   for the other ports. Nobody sleeps. The tty remembers that it has refused.
-- **Going on.** When a reader takes bytes, or the input is flushed, and the
-  tty has refused since the last time, it calls the function that the source
-  registered for this tty. For a serial port that queues the driver's bottom
-  half again. The question, the taking and the flush are sections with the
-  preemption disabled, so a refusal and the room that ends it cannot miss
-  each other.
+- **Going on.** When a reader takes bytes, when the input is flushed, or
+  when the termios change, and the tty has refused since the last time, it
+  calls the function that the source registered for this tty
+  (`tty_set_input_source()`), once for each refusal. The question and each
+  of those changes are sections with the preemption disabled, so a refusal
+  and what ends it cannot miss each other. The termios are in the list for
+  a buffer full of bytes with no end of line when a program turns ICANON
+  on: then nothing can be read, and only who types can go on.
 - **Where the bytes are meanwhile.** In QEMU, the emulated UART's 16 bytes,
   and behind them QEMU's own input, which it does not read while that is
   full: nothing is lost. On a real line with no flow control the UART loses
   what comes after its 16 bytes: the same loss as a drop, in another place,
   and at 115200 baud it takes a reader that makes no room for 90 ms.
-- **The interrupt meanwhile.** On x86 the interrupt controller sees edges:
-  bytes left in the UART raise nothing new, which is why the tty has to
-  call. On riscv64 the driver turns the UART's receive interrupt off in its
-  handler and on again when a byte is read, so bytes left there raise
-  nothing either.
+- **The interrupt meanwhile: off.** The interrupt of a port is turned off
+  in its handler, and on again by the driver's job when it has read all the
+  bytes. After a refusal the job ends and leaves it off; the function that
+  the tty calls turns it on, and the bytes that are still in the UART raise
+  it: all begins again from the handler. Nothing is queued by the call. The
+  first design here kept the interrupt pending while the port was held and
+  had the call queue the job. That is wrong on a PC: COM1 and COM3 share an
+  IRQ whose controller sees edges, so a port that keeps the line up makes
+  the other one deaf (the implementing agent found it; the test is
+  `held_port`). It also means one job at most for each port, with nothing
+  to count. It rests on a 16550 raising its interrupt for bytes that came
+  while it was off: so it is in QEMU on both architectures; for the real
+  chips it is from the datasheet, not from a run.
+- **A panic** calls the registered function in any case: no thread runs
+  from there on, and a job that was in the middle would leave the port's
+  interrupt off, with no input for the debugger.
 - **What stays** (problem 9): with the buffer full of lines that no program
   reads, a Ctrl+C typed on that serial port stays in the port, behind bytes
   that nobody takes. As on Linux. The keyboard is not held, so on the screen
@@ -392,7 +419,10 @@ is still cut: those are the strings, which draw nothing.
   everything typed on the keyboard is dropped, and the special characters
   still work; a serial port keeps its bytes until a reader makes room.
 - KD_GRAPHICS: no echo; the value is 0. As today.
-- A panic: the same code, from the interrupt handler, as today.
+- A panic: the same code, in the one task that goes on. The interrupt
+  handlers queue their job as always, and the task runs the jobs when it
+  waits (`kcond_wait_in_panic()`): nothing here runs from an interrupt
+  handler, in panic or out of it.
 
 ### The invariants
 
@@ -483,6 +513,9 @@ time. So each property is tested where it is real.
 Each step builds, passes the tests and the style check, and comes with its
 part of `tty-canonical-editing-redesign.md`.
 
+Done on 2026-12-28: steps 0, 1, 2 and 3, and ESC c (decision 6), which is
+not one of the steps. Next: step 4. The Log has what each one found.
+
 0. **The tests that judge the rewrite**: the serial runner with the scenarios
    that pass today, the system test of the blocked reader with a bound that
    today's code meets, the random unit test against today's functions where
@@ -525,11 +558,10 @@ what a program can see and are apart for that reason. 8 is independent.
 
 ## Out of this work
 
-Recorded by the review, and not touched: ESC c from a program's output
-(decision 6); the escape sequence of a function key is pushed one byte at a
-time and a full ring cuts it in the middle; a file of `/dev/tty0` finds its
-tty again at each call, so a reader that sleeps stays on the tty where it
-began; VTIME is not supported (here it would be the timeout of the reader's
+Recorded by the review, and not touched: the escape sequence of a function
+key is pushed one byte at a time and a full ring cuts it in the middle; a
+file of `/dev/tty0` finds its tty again at each call, so a reader that
+sleeps stays on the tty where it began; VTIME is not supported (here it would be the timeout of the reader's
 wait); START and STOP are taken out of the input with IXON and do nothing
 else; when a session loses its terminal the input is not flushed and the
 readers are not woken; `tty_int.h` declares two `static` functions of
@@ -621,3 +653,27 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   used it to have a new tty call `reset_tty()`. BusyBox's `reset` runs `stty
   sane` after it, and so it still gives back a shell that works: that is in the
   interactive test `tty_modes`.
+- 2026-12-28, the review of steps 1 to 3, by the architect. The section "A
+  source that can hold its bytes back" is rewritten: the port's interrupt is
+  off while it is held, and the tty's call turns it on (the first design, a
+  pending interrupt and a queued job, made the other port of the same IRQ
+  deaf). Decision 6 is changed and done. The HTML document is Draft 5.
+- 2026-12-28, the debugger that runs after a panic, found while testing step
+  1 with a planted panic: a typed line could stay unread until the next key,
+  on both architectures. In panic the driver's work runs in the interrupt
+  handler, so its signal could come between the reader's look and its halt.
+  Now, in panic, a signal is counted and the wait halts only if none came
+  since the last wait returned (`kcond_wait_in_panic()`,
+  `enable_interrupts_and_halt()`). With -pk a panic no longer turns the VM
+  off before the debugger, so there is a serial test for it: `debugger`, in
+  `tests/serial/panic`.
+- 2026-12-28, the same debugger, in CI: that test failed in two riscv64 jobs
+  (GCC 12.4 with UBSAN). In panic the interrupt handler did the driver's
+  whole job, and so it changed the ring while the reader was taking a line:
+  updates of the count of the line ends were lost (lines left unread), or of
+  the count of the bytes (an assertion, and a second panic). Reproduced with
+  CI's image: 21 runs of 160. Fixed by design: in panic the handlers queue
+  their job as always, and the task runs the queued jobs when it waits; the
+  panic branches of the serial and keyboard drivers are gone, and the jobs
+  queued before the panic are dropped. The test also checks that no echo
+  lands inside an answer.
