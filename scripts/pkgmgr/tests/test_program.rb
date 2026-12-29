@@ -120,9 +120,9 @@ class TestProgram < Minitest::Test
 
   # Its group: its own when it writes to a log, so that all of it can be
   # told at once, and ours when it has the terminal, which is for the group
-  # in the foreground.
+  # in the foreground. Ruby is what asks, since a host may have no ps.
   def test_whose_group_a_program_is_in
-    say = sh("echo $$; ps -o pgid= -p $$")
+    say = [RbConfig.ruby, "-e", "puts Process.pid, Process.getpgrp"]
     ok, out = printed(say)
     assert ok
     pid, group = out.split.map(&:to_i)
@@ -133,7 +133,8 @@ class TestProgram < Minitest::Test
     assert_equal 1, out.split.uniq.length
 
     to = (@dir / "to").to_s
-    assert Program.run(sh("ps -o pgid= -p $$ > #{to}"))
+    assert Program.run([RbConfig.ruby, "-e",
+                        "File.write(ARGV[0], Process.getpgrp)", to])
     assert_equal Process.getpgrp, File.read(to).to_i
   end
 
