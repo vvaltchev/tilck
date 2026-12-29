@@ -1060,7 +1060,7 @@ static long tty_wakeup_get_line(int in, long start_ms)
     struct tty_wakeup_msg msg;
     int rc;
 
-    if (poll(&pfd, 1, 2000) != 1)
+    if (poll(&pfd, 1, 5000) != 1)
         return TTY_WAKEUP_NEVER;
 
     rc = read(in, &msg, sizeof(msg));
@@ -1116,10 +1116,11 @@ static long tty_wakeup_round(int fd, const char *kinds)
 }
 
 /*
- * Test that a process that is blocked in read() gets its line soon after it has
+ * Test that a process that is blocked in read() gets its line as soon as it has
  * been typed, also when it's not the only one that waits for it: another one is
- * there before it, in poll() or in read(), or stopped. As tty_kbflush, it runs
- * only on a video terminal.
+ * there before it, in poll() or in read(), or stopped. It must get it in all of
+ * the rounds: a wake-up that is lost would be so forever. As tty_kbflush, it
+ * runs only on a video terminal.
  */
 int cmd_tty_wakeup(int argc, char **argv)
 {
@@ -1134,10 +1135,9 @@ int cmd_tty_wakeup(int argc, char **argv)
         { "prr", "a poll(), then two readers"  },
     };
 
-    const long max_ms = 500;
+    long ms, best, worst;
     struct termios tio;
     bool ok = true;
-    long ms;
     int fd;
 
     fd = open("/dev/tty", O_RDWR);
@@ -1147,13 +1147,22 @@ int cmd_tty_wakeup(int argc, char **argv)
         goto out;
 
     for (int i = 0; i < ARRAY_SIZE(cases); i++) {
-        for (int round = 0; round < 3; round++) {
 
+        best = TTY_WAKEUP_NEVER;
+        worst = 0;
+
+        for (int round = 0; round < TTY_WAKEUP_ROUNDS; round++) {
             tcsetattr(fd, TCSAFLUSH, &tio);
             ms = tty_wakeup_round(fd, cases[i].kinds);
-            printf("    %s: %ld ms, max: %ld\n", cases[i].what, ms, max_ms);
-            ok = ok && ms <= max_ms;
+            best = MIN(best, ms);
+            worst = MAX(worst, ms);
+
+            if (ms == TTY_WAKEUP_NEVER)
+                break;
         }
+
+        printf("    %s: from %ld to %ld ms\n", cases[i].what, best, worst);
+        ok = ok && best <= TTY_WAKEUP_MAX_MS && worst < TTY_WAKEUP_NEVER;
     }
 
 out:

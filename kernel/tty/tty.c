@@ -126,7 +126,8 @@ static void init_tty_struct(struct tty *t, u16 minor, u16 serial_port_fwd)
     t->serial_port_fwd = serial_port_fwd;
     t->kd_gfx_mode = KD_TEXT;
     t->curr_color = make_color(DEFAULT_FG_COLOR, DEFAULT_BG_COLOR);
-    tty_reset_termios(t);
+    tty_input_init(t);
+    tty_reset_termios(t); /* it needs the input: see tty_on_termios_change() */
 
     if (MOD_console_actual && !serial_port_fwd)
         reset_console_data(t);
@@ -280,13 +281,7 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf)
 
 struct tty *create_tty_nodev(void)
 {
-    struct tty *const t = allocate_and_init_tty(0, 0, 0);
-
-    if (!t)
-        return NULL;
-
-    tty_input_init(t);
-    return t;
+    return allocate_and_init_tty(0, 0, 0);
 }
 
 STATIC int internal_init_tty(u16 major, u16 minor, u16 serial_port_fwd)
@@ -309,7 +304,6 @@ STATIC int internal_init_tty(u16 major, u16 minor, u16 serial_port_fwd)
         return -ENOMEM;
     }
 
-    tty_input_init(t);
     ttys[minor] = t;
     return 0;
 }

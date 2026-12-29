@@ -152,6 +152,12 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
  * Any number of tasks can read, while a worker thread writes what is typed. No
  * interrupt handler does that. So, the two fields always change together in a
  * section with the preemption disabled, which is short and never sleeps.
+ *
+ * Whatever can give something to read, a byte that is written or a change of
+ * the termios, wakes up all the tasks that wait for it, in the same section:
+ * the readers and who is in poll() or select(). Each of them looks again. They
+ * are a few, and so nobody has to pass a wake-up on. A reader looks and goes to
+ * sleep in one section too: see tty_read_int().
  */
 
 void tty_inbuf_reset(struct tty *t)
@@ -164,8 +170,7 @@ void tty_inbuf_reset(struct tty *t)
     enable_preemption();
 }
 
-/* To be called after a change of the termios: the delimiters depend on them */
-void tty_inbuf_recount_delims(struct tty *t)
+static void tty_inbuf_recount_delims(struct tty *t)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
 
@@ -179,6 +184,17 @@ void tty_inbuf_recount_delims(struct tty *t)
         if (tty_is_line_delim_char(t, ringbuf_peek_elem1(rb, i)))
             t->end_line_delim_count++;
     }
+}
+
+/*
+ * To be called after a change of the termios. The delimiters depend on them,
+ * and a reader might have something to read now: without ICANON, for example,
+ * also a line that has no end yet.
+ */
+void tty_inbuf_on_termios_change(struct tty *t)
+{
+    tty_inbuf_recount_delims(t);
+    kcond_signal_all(&t->input_cond);
 }
 
 /*
@@ -296,6 +312,9 @@ tty_inbuf_try_write(struct tty *t, u8 c, bool block)
 
     if (ok && delim)
         t->end_line_delim_count++;
+
+    if (ok && (delim || !canon))
+        kcond_signal_all(&t->input_cond);
 
     return ok;
 }
@@ -463,9 +482,6 @@ tty_handle_non_printable_key(struct kb_dev *kb,
         tty_inbuf_write_elem(t, (u8) *p++, block);
     }
 
-    if (!(t->c_term.c_lflag & ICANON))
-        kcond_signal_one(&t->input_cond);
-
     return kb_handler_ok_and_continue;
 }
 
@@ -498,21 +514,12 @@ void tty_send_reply(struct tty *t, const char *buf, size_t len)
             }
         }
 
-        /* Wake up a reader as typing would: raw mode on any byte */
+        /* As for a typed byte: see tty_inbuf_try_write() */
         if (delim || !canon)
-            kcond_signal_one(&t->input_cond);
+            kcond_signal_all(&t->input_cond);
     }
 out:
     enable_preemption();
-}
-
-static void
-tty_keypress_handle_canon_mode(struct tty *t, u32 key, u8 c, bool block)
-{
-    tty_inbuf_write_elem(t, c, block);
-
-    if (tty_is_line_delim_char(t, c))
-        kcond_signal_one(&t->input_cond);
 }
 
 void tty_send_keyevent(struct tty *t, struct key_event ke, bool block)
@@ -537,15 +544,7 @@ void tty_send_keyevent(struct tty *t, struct key_event ke, bool block)
     if (tty_handle_special_controls(t, c))
         return;
 
-    if (t->c_term.c_lflag & ICANON) {
-        tty_keypress_handle_canon_mode(t, ke.key, c, block);
-        return;
-    }
-
-    /* raw mode input handling */
     tty_inbuf_write_elem(t, c, block);
-    kcond_signal_one(&t->input_cond);
-    return;
 }
 
 static int
@@ -613,7 +612,6 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
         }
 
         tty_inbuf_write_elem(t, mr, false);
-        kcond_signal_one(&t->input_cond);
         return kb_handler_ok_and_stop;
     }
 
@@ -703,34 +701,25 @@ static size_t tty_inbuf_take_line(struct tty *t, char *buf, size_t len)
 /*
  * Takes, from the input of the terminal, what a read() of `len` bytes has to
  * return, and sets `count` to its length. Returns false if there is nothing to
- * read yet. It's all in one section: no other reader takes a part of the same
- * bytes, and no flush comes in the middle.
+ * read yet. It's all in the caller's section: no other reader takes a part of
+ * the same bytes, and no flush comes in the middle.
  */
 static bool
 tty_inbuf_take(struct tty *t, char *buf, size_t len, size_t *count)
 {
-    bool ready;
+    /* In raw mode, just the minimum that the program has asked for */
+    const size_t min_len = MAX(t->c_term.c_cc[VMIN], 1u);
 
-    disable_preemption();
-    {
-        ready = tty_read_ready_int(t);
+    ASSERT(!is_preemption_enabled());
 
-        if (ready && (t->c_term.c_lflag & ICANON)) {
+    if (!tty_read_ready_int(t))
+        return false;
 
-            *count = tty_inbuf_take_line(t, buf, len);
+    *count = t->c_term.c_lflag & ICANON
+        ? tty_inbuf_take_line(t, buf, len)
+        : ringbuf_read_bytes(&t->input_ringbuf, (u8 *)buf, MIN(len, min_len));
 
-        } else if (ready) {
-
-            /* In raw mode, just the minimum that the program has asked for */
-            const size_t min_len = MAX(t->c_term.c_cc[VMIN], 1u);
-
-            *count = ringbuf_read_bytes(&t->input_ringbuf,
-                                        (u8 *)buf,
-                                        MIN(len, min_len));
-        }
-    }
-    enable_preemption();
-    return ready;
+    return true;
 }
 
 /*
@@ -811,25 +800,27 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
         return 0;
 
     /*
-     * Wait until there is actually data to return: a completed line in
-     * canonical mode, VMIN bytes in raw mode. That is exactly when input_cond
-     * is signalled: in canonical mode only on a line delimiter, in raw mode on
-     * every byte. Until then, a line is still in the ring, where VERASE can
-     * edit it.
+     * Wait until there is something to return: a line in canonical mode, VMIN
+     * bytes in raw mode. Until then, a line is still in the ring, where VERASE
+     * can edit it.
+     *
+     * The task looks at all that can end its wait, and then goes to sleep, in
+     * one section with the preemption disabled. So, nothing can come between
+     * the two, and whatever comes later wakes it up: some input, a change of
+     * the termios, a signal, or SIGCONT after a stop. No timeout is needed.
      */
     while (true) {
+
+        disable_preemption();
 
         if (UNLIKELY(curr->stop_pending || curr->was_stopped)) {
 
             /*
-             * A stopped task takes no input. If it was woken up for some, that
-             * wake-up goes to the next reader. No lock is held here: see
+             * A stopped task takes no input. No lock is held here: see
              * stop_curr_task_in_wait(). The task does not stop here if SIGCONT
              * has come already, but the rest is the same.
              */
-            if (tty_read_ready_int(t))
-                kcond_signal_one(&t->input_cond);
-
+            enable_preemption();
             stop_curr_task_in_wait();
             curr->was_stopped = false;
 
@@ -840,31 +831,18 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
             continue;
         }
 
-        if (tty_inbuf_take(t, buf, MIN(c->left, sizeof(buf)), &count))
+        if (tty_inbuf_take(t, buf, MIN(c->left, sizeof(buf)), &count)) {
+            enable_preemption();
             break;
+        }
 
-        if (h->fl_flags & O_NONBLOCK)
+        if (h->fl_flags & O_NONBLOCK) {
+            enable_preemption();
             return -EAGAIN;
+        }
 
-        /*
-         * Use a finite timeout instead of KCOND_WAIT_FOREVER: this loop
-         * re-checks the predicate with no lock held, so a writer (the
-         * kb_worker_thread bottom half) that signals input_cond between our
-         * predicate check and our entry into kcond_wait() will hit an empty
-         * wait_list and the wakeup is lost. The loop re-checks the predicate,
-         * so a wakeup arriving via timeout instead of signal is handled
-         * correctly; worst-case latency on a missed signal becomes the timeout.
-         *
-         * The timeout is intentionally not SCHED_LATENCY_TICKS: under the
-         * stress config (KRN_MINIMAL_TIME_SLICE) the slice collapses to 1 tick,
-         * which would make every blocked tty reader add itself to the
-         * wakeup-timer list every tick and force tick_all_timers() to walk it
-         * on each interrupt. That's enough scheduler pressure to perturb boot
-         * timing on slow emulators (riscv64 without KVM hangs at the first
-         * shell prompt at slice=1). 250ms is still imperceptible for
-         * interactive input but keeps the timer-list churn bounded.
-         */
-        kcond_wait_sig(&t->input_cond, NULL, KRN_TIMER_HZ / 4);
+        /* It returns with the preemption enabled */
+        kcond_wait_sig_atomic(&t->input_cond, KCOND_WAIT_FOREVER);
 
         if (pending_signals())
             return -EINTR;

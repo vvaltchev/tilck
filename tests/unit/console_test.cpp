@@ -35,14 +35,6 @@ extern "C" {
     #include <tilck/common/color_defs.h>
     #include <tilck/common/printk.h>
 
-    /*
-     * Declared in the internal header kernel/tty/tty_int.h — we can't
-     * include that from tests (it's private to the tty subsystem), but the
-     * symbol is exported from kernel/tty/tty_input.c and gets linked into
-     * the test binary via libkernel_test_patched.a.
-     */
-    void tty_input_init(struct tty *t);
-
     /* Fault-injection knob of the arch_user_copy() fake (asm_fake_funcs.c). */
     void set_user_copy_fault(ulong lo, ulong hi, int fault_after);
 }
@@ -288,7 +280,6 @@ public:
         suppress_printk = false;
         t = allocate_and_init_tty(1, false, 0);
         ASSERT_NE(t, nullptr);
-        tty_input_init(t);
     }
 
     void TearDown() override {

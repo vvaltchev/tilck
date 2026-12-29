@@ -23,9 +23,6 @@ extern "C" {
     #include <tilck/kernel/hal.h>
     #include <tilck/common/color_defs.h>
     #include <tilck/common/printk.h>
-
-    /* See the same declaration in console_test.cpp */
-    void tty_input_init(struct tty *t);
 }
 
 using namespace std;
@@ -56,7 +53,6 @@ public:
 
         t = allocate_and_init_tty(65 /* ttyS1 */, COM2, 0);
         ASSERT_NE(t, nullptr);
-        tty_input_init(t);
         sent_bytes.clear();
     }
 

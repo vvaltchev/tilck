@@ -43,6 +43,13 @@ it happens: later, nobody can tell. The first design looked for it later, in the
 map of the tabs. That was only for the tabs, it had to follow each change of the
 screen, and it cost a store in memory for each character that anybody wrote.
 
+**A reader sleeps until there is something for it**, with no timeout. It looks
+at the input and goes to sleep in one section with the preemption disabled.
+Whatever can give something to read wakes up all the tasks that wait, in a
+section too: the end of a line, any byte without ICANON, a change of the
+termios. SIGCONT wakes a reader up as well, as it can be in the background after
+a stop. See `tty_read_int()`.
+
 **The value comes later than the byte.** The byte goes in the ring first, and
 then its echo is drawn. In between, others can take the byte, empty the ring,
 and put something else in the same slot, as the reply to a query. It's right in

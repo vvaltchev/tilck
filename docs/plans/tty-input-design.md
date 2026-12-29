@@ -571,3 +571,14 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   a condition. The reader that is continued in the background stops at once: it
   took 196 ms in `tty_sigttin`. The users of `kcond_wait*()` are in the commit's
   message, one by one. `sigcont_pipe` is the test that was missing for pipes.
+- 2026-12-28, step 2, the last commit: `read()` sleeps with no timeout, and all
+  the tasks that wait are woken up. Problems 10 and 11. The timeout covered two
+  more things that nobody had written down. A change of the termios can give
+  something to read, and did not wake up anybody: the serial test `modes`. And
+  a serial key looked at ICANON once before the byte was stored and once after,
+  to decide if to wake up a reader: now the store does it. Also the check for a
+  stop is in the section of the sleep. In the prototype it was before it, and a
+  stop and its SIGCONT could come in between, unseen. `tty_wakeup` has a limit
+  of 100 ms, for the best of 5 rounds. On the build of CI's interactive job,
+  without KVM, with one CPU of the host for that VM and other four, the best was
+  0 ms and the worst 3 ms.

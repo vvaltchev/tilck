@@ -50,9 +50,9 @@ const struct termios default_termios =
 
 /*
  * To be called after a change of the termios, in the same section with the
- * preemption disabled. What depends on them changes with them: the count of the
- * lines that can be read, because of the control characters that end one, and
- * what the terminal does for a newline.
+ * preemption disabled. What depends on them changes with them: what the readers
+ * can take, because of ICANON and of the control characters that end a line,
+ * and what the terminal does for a newline.
  *
  * So, who uses them, a worker thread that handles a key or a task that reads or
  * writes, never sees some of them old and some of them new. No interrupt
@@ -64,7 +64,7 @@ tty_on_termios_change(struct tty *t)
     const tcflag_t flags = OPOST | ONLCR;
 
     ASSERT(!is_preemption_enabled());
-    tty_inbuf_recount_delims(t);
+    tty_inbuf_on_termios_change(t);
     t->tintf->set_onlcr(t->tstate, (t->c_term.c_oflag & flags) == flags);
 }
 
