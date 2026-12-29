@@ -43,7 +43,8 @@ static ALWAYS_INLINE void term_unit_end(void)
 
 /*
  * The length of the next unit of a write: up to and including a newline, and
- * no more than `unit_max` bytes. It does not end inside an escape sequence.
+ * no more than `unit_max` bytes. It does not end inside an escape sequence, nor
+ * inside a character of more bytes.
  */
 size_t term_unit_len(const char *buf, size_t len, size_t unit_max);
 

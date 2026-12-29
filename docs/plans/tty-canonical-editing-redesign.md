@@ -90,10 +90,12 @@ Neither does what printk() writes, on a serial line. When a unit would end
 there, it ends before the sequence, which begins the next one: that's
 `term_unit_len()`. It looks at the frame of the sequences, as the standards give
 it, and not at what they do: so it's the same for the two terminals, and for a
-sequence that nobody knows. Two cases are left. A sequence that is longer than a
-unit is cut: in practice it's a control string, as the title of a window, that
-draws nothing. And a program can split a sequence between two writes: then, an
-echo can go in the middle.
+sequence that nobody knows. The same goes for a character of UTF-8, which has up
+to four bytes. Our console draws a cell for each of them, but the other side of
+a serial line can draw a character. Two cases are left. A sequence that is
+longer than a unit is cut: in practice it's a control string, as the title of a
+window, that draws nothing. And a program can split a sequence, or a character,
+between two writes: then, an echo can go in the middle.
 
 **What comes back from outside is checked.** A program can write on the terminal
 in the middle of a line, and then the cursor is not where the line has left

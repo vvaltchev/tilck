@@ -81,36 +81,56 @@ static size_t term_esc_seq_len(const char *buf, size_t len)
 }
 
 /*
+ * The length of the character at the beginning of `buf`, or 0 if it goes on
+ * after the `len` bytes that are there. In UTF-8, the first byte says how many
+ * there are, and the next ones are from 0x80 to 0xbf. Our console draws a cell
+ * for each byte, but the other side of a serial line can know better. In any
+ * other charset, a byte that looks like the first of some is just that byte.
+ */
+static ALWAYS_INLINE size_t term_char_len(const char *buf, size_t len)
+{
+    const u8 c = (u8)buf[0];
+    size_t bytes, n;
+
+    if (LIKELY(c < 0xc0 || c >= 0xf8))
+        return 1;
+
+    bytes = c < 0xe0 ? 2 : (c < 0xf0 ? 3 : 4);
+    n = term_skip_bytes(buf, MIN(len, bytes), 1, '\x80', '\xbf');
+
+    return n == len && n < bytes ? 0 : n;
+}
+
+/*
  * Who draws between two units of a write, as the echo of the keyboard and
- * printk() do, must not land inside an escape sequence: it would break it. So,
- * when the unit would end there, it ends before the sequence, which begins the
- * next unit. No state is needed: this is one pass over the bytes of the unit.
+ * printk() do, must not land inside an escape sequence, nor inside a character:
+ * it would break it. So, when the unit would end there, it ends before that,
+ * which begins the next unit. No state is needed: this is one pass over the
+ * bytes of the unit.
  *
  * It cannot do that for a sequence that is longer than a unit, which is cut. In
  * practice, that's a control string, and the terminal does not draw it. Nor for
- * one that the program has split between two writes.
+ * what the program has split between two writes.
  */
 size_t term_unit_len(const char *buf, size_t len, size_t unit_max)
 {
     const size_t max = MIN(len, unit_max);
-    size_t seq_len;
     size_t n = 0; /* a unit can always end here */
 
     while (n < max) {
 
-        if (buf[n] == '\033') {
+        const size_t item_len =
+            buf[n] == '\033'
+                ? term_esc_seq_len(buf + n, max - n)
+                : term_char_len(buf + n, max - n);
 
-            seq_len = term_esc_seq_len(buf + n, max - n);
+        if (!item_len)
+            return n ? n : max;
 
-            if (!seq_len)
-                return n ? n : max;
+        n += item_len;
 
-            n += seq_len;
-
-        } else if (buf[n++] == '\n') {
-
+        if (buf[n - 1] == '\n')
             break;
-        }
     }
 
     return n;

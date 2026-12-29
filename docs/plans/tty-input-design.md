@@ -677,3 +677,8 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   panic branches of the serial and keyboard drivers are gone, and the jobs
   queued before the panic are dropped. The test also checks that no echo
   lands inside an answer.
+- 2026-12-28, before step 4: a unit of a write does not end inside a character
+  of UTF-8 either. The design did not have this. Up to here, the echo of a
+  serial tty waited for the end of a write, and only printk() could be in the
+  middle of a character. From step 4 on, each key typed during a write could
+  break one on the terminal of the other side.

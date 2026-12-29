@@ -3940,10 +3940,64 @@ TEST(term_units, a_unit_ends_at_a_newline_or_at_the_limit)
     ASSERT_EQ(term_unit_len(text, 7, 2), 2u);            /* before "\n" */
 }
 
-/*
- * When the limit is inside an escape sequence, the unit ends before that. Here,
- * the limit is 10 bytes, and each text is cut in units as a write is.
- */
+/* The units of a write of `text`, when they have 10 bytes at most */
+static vector<string> cut_in_units(const string &text)
+{
+    vector<string> units;
+
+    for (size_t i = 0, n; i < text.size(); i += n) {
+        n = term_unit_len(text.data() + i, text.size() - i, 10);
+        units.push_back(text.substr(i, n));
+    }
+
+    return units;
+}
+
+/* A character of UTF-8 has up to four bytes: a unit has all of them, or none */
+TEST(term_units, a_unit_does_not_end_inside_a_character)
+{
+    const string two = "\xc3\xa9";                  /* e with acute accent */
+    const string three = "\xe2\x82\xac";            /* the Euro sign */
+    const string four = "\xf0\x9f\x98\x80";         /* a smiley */
+
+    const struct {
+        string text;
+        vector<string> units;
+    } cases[] = {
+
+        /* The limit is inside, and then right after */
+        { "abcdefghi" + two,        { "abcdefghi", two }                      },
+        { "abcdefgh" + two + "X",   { "abcdefgh" + two, "X" }                 },
+        { "abcdefghi" + three,      { "abcdefghi", three }                    },
+        { "abcdefgh" + three,       { "abcdefgh", three }                     },
+        { "abcdefg" + three + "X",  { "abcdefg" + three, "X" }                },
+        { "abcdefghi" + four,       { "abcdefghi", four }                     },
+        { "abcdefg" + four,         { "abcdefg", four }                       },
+        { "abcdef" + four + "X",    { "abcdef" + four, "X" }                  },
+
+        /* Many of them, a sequence, and a newline, which ends a unit */
+        { three + three + three + three, { three + three + three, three }     },
+        { "abcd" + two + "\033[31m", { "abcd" + two, "\033[31m" }             },
+        { "ab" + three + "\n" + two, { "ab" + three + "\n", two }             },
+
+        /* The text ends in the middle of one: what is there has to go out */
+        { "abc\xe2\x82",            { "abc", "\xe2\x82" }                     },
+        { "\xf0",                   { "\xf0" }                                },
+
+        /* In other charsets, each byte is a character: they all go out */
+        { "abcdefghi\xe9 bc",       { "abcdefghi", "\xe9 bc" }                },
+        { "abcdefgh\xe9 bc",        { "abcdefgh\xe9 ", "bc" }                 },
+        { string(11, '\xe9'),       { string(9, '\xe9'), "\xe9", "\xe9" }     },
+        { "abcdefghi\xa4\xff",      { "abcdefghi\xa4", "\xff" }               },
+        { string(11, '\x80'),       { string(10, '\x80'), "\x80" }            },
+        { "\xc3\n",                 { "\xc3\n" }                              },
+    };
+
+    for (const auto &c : cases)
+        EXPECT_EQ(cut_in_units(c.text), c.units);
+}
+
+/* When the limit is inside an escape sequence, the unit ends before that */
 TEST(term_units, a_unit_does_not_end_inside_an_escape_sequence)
 {
     const struct {
@@ -3987,21 +4041,12 @@ TEST(term_units, a_unit_does_not_end_inside_an_escape_sequence)
         /* A string that is longer than a unit */
         { "ab\033]0;01234567\aX",   { "ab", "\033]0;012345", "67\aX" }        },
 
-        /* The other bytes over 0x7f are not a sequence, as in UTF-8 */
+        /* This byte is not CSI: it can be a part of a character */
         { "abcdefgh\x9b" "31mX",    { "abcdefgh\x9b" "3", "1mX" }             },
     };
 
-    for (const auto &c : cases) {
-
-        vector<string> units;
-
-        for (size_t i = 0, n; i < c.text.size(); i += n) {
-            n = term_unit_len(c.text.data() + i, c.text.size() - i, 10);
-            units.push_back(c.text.substr(i, n));
-        }
-
-        EXPECT_EQ(units, c.units);
-    }
+    for (const auto &c : cases)
+        EXPECT_EQ(cut_in_units(c.text), c.units);
 }
 
 /*
