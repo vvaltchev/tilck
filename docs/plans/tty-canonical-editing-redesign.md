@@ -67,9 +67,17 @@ tty, as today. See the comment of `tty_inbuf_push()`.
   with the preemption disabled (`modules/kb8042/generic_x86/kb.c`). The echo
   takes no lock and is drawn at once, between two units of a program's write, as
   it was before this design. So, during a write of more than one unit (80 bytes)
-  with no newline, a typed key can be echoed in the middle of that text, and
-  also inside an escape sequence of it, which is broken then. `TODO.md` has an
-  entry for that.
+  with no newline, a typed key can be echoed in the middle of that text.
+
+**A unit never ends inside an escape sequence**, so an echo does not break one.
+Neither does what printk() writes, on a serial line. When a unit would end
+there, it ends before the sequence, which begins the next one: that's
+`term_unit_len()`. It looks at the frame of the sequences, as the standards give
+it, and not at what they do: so it's the same for the two terminals, and for a
+sequence that nobody knows. Two cases are left. A sequence that is longer than a
+unit is cut: in practice it's a control string, as the title of a window, that
+draws nothing. And a program can split a sequence between two writes: then, an
+echo can go in the middle.
 
 **What comes back from outside is checked.** A program can write on the terminal
 in the middle of a line, and then the cursor is not where the line has left

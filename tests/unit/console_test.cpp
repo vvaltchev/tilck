@@ -3634,6 +3634,70 @@ TEST(term_units, a_unit_ends_at_a_newline_or_at_the_limit)
 }
 
 /*
+ * When the limit is inside an escape sequence, the unit ends before that. Here,
+ * the limit is 10 bytes, and each text is cut in units as a write is.
+ */
+TEST(term_units, a_unit_does_not_end_inside_an_escape_sequence)
+{
+    const struct {
+        string text;
+        vector<string> units;
+    } cases[] = {
+
+        /* The three kinds of sequences, and the limit right after them */
+        { "abcdefghi\033DX",        { "abcdefghi", "\033DX" }                 },
+        { "abcdefgh\033DX",         { "abcdefgh\033D", "X" }                  },
+        { "abcdefgh\033(0X",        { "abcdefgh", "\033(0X" }                 },
+        { "abcdefg\033[31mX",       { "abcdefg", "\033[31mX" }                },
+        { "abcde\033[31mX",         { "abcde\033[31m", "X" }                  },
+        { "abcdef\033[1 qX",        { "abcdef", "\033[1 qX" }                 },
+        { "abcde\033]0;t\aX",       { "abcde", "\033]0;t\aX" }                },
+        { "abc\033]0;tt\aX",        { "abc\033]0;tt\a", "X" }                 },
+        { "abcde\033P0t\033\\X",    { "abcde", "\033P0t\033\\X" }             },
+        { "abcd\033_0t\033\\X",     { "abcd\033_0t\033\\", "X" }              },
+
+        /* The limit is right after the first byte of a sequence, or of ST */
+        { "abcdefghi\033[mX",       { "abcdefghi", "\033[mX" }                },
+        { "abcd\033]0;t\033\\X",    { "abcd", "\033]0;t\033\\X" }             },
+
+        /* More than one, and one that begins in the middle of another one */
+        { "abc\033[1m\033[31mX",    { "abc\033[1m", "\033[31mX" }             },
+        { "abcde\033[3\033[1mX",    { "abcde\033[3", "\033[1mX" }             },
+
+        /* A new color for the palette of `linux`: it has no end */
+        { "\033]P0123456\033[1mX",  { "\033]P0123456", "\033[1mX" }           },
+        { "\033]P0123456hello",     { "\033]P0123456", "hello" }              },
+
+        /* A newline ends a unit in any case, but it's not one in a string */
+        { "ab\033[1m\ncd",          { "ab\033[1m\n", "cd" }                   },
+        { "ab\033[3\n1mX",          { "ab\033[3\n", "1mX" }                   },
+        { "abc\033]0;\n\n\aX",      { "abc\033]0;\n\n\a", "X" }               },
+
+        /* The text ends in the middle of a sequence, that has to go out */
+        { "ab\033[3",               { "ab", "\033[3" }                        },
+        { "\033",                   { "\033" }                                },
+
+        /* A string that is longer than a unit */
+        { "ab\033]0;01234567\aX",   { "ab", "\033]0;012345", "67\aX" }        },
+
+        /* The other bytes over 0x7f are not a sequence, as in UTF-8 */
+        { "abcdefgh\x9b" "31mX",    { "abcdefgh\x9b" "3", "1mX" }             },
+    };
+
+    for (const auto &c : cases) {
+
+        vector<string> units;
+
+        for (size_t i = 0, n; i < c.text.size(); i += n) {
+            n = term_unit_len(c.text.data() + i, c.text.size() - i, 10);
+            units.push_back(c.text.substr(i, n));
+        }
+
+        EXPECT_EQ(units, c.units);
+    }
+}
+
+/*
  * The test binary runs with the preemption disabled, which is the context of
  * a caller that cannot sleep: there, a write is one unit. These tests enable
  * it around a write, as for a task in write().
@@ -3726,11 +3790,11 @@ TEST_F(console_test_units, a_write_that_cannot_sleep_is_one_unit)
     ASSERT_EQ(units_of("ab\ncd\nef", 8, false), 1);
 }
 
-TEST_F(console_test_units, an_escape_sequence_split_across_two_units)
+TEST_F(console_test_units, an_escape_sequence_at_the_limit_of_a_unit)
 {
     char buf[90];
 
-    /* 79 cells, then "ESC [ 3 1 m X": the unit limit falls after the ESC */
+    /* 79 cells, then "ESC [ 3 1 m X": the limit is after the ESC */
     memset(buf, 'a', 79);
     memcpy(buf + 79, "\033[31mX", 6);
     ASSERT_EQ(units_of(buf, 85, true), 2);
@@ -3752,6 +3816,82 @@ TEST_F(console_test_units, the_color_carries_over_to_the_next_unit)
     check_color_at(0, 0, make_color(COLOR_RED, COLOR_BLACK));
     check_color_at(4, 14, make_color(COLOR_RED, COLOR_BLACK));
     ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[4][14]), 'r');
+}
+
+/* A key that is typed after each unit of a write: see kb_irq_bottom_half() */
+class key_after_each_unit : public KernelSingleton {
+public:
+
+    function<void()> type_key;
+
+    void printk_end_drawing() override {
+
+        const function<void()> func = exchange(type_key, nullptr);
+        KernelSingleton::printk_end_drawing();
+
+        if (func)
+            func(); /* its echo is a unit too, that comes back here */
+
+        type_key = func;
+    }
+};
+
+/*
+ * The echo of a key goes between two units of a program's write, and it's a
+ * character more there. All the rest is as without it, also the colors: so, no
+ * escape sequence was broken.
+ */
+TEST_F(console_test_units, an_echo_does_not_break_a_sequence)
+{
+    static const char *const seqs[] = {
+        "\033[31m", "\033[1;44m", "\033[m", "\033[38;5;1m", "\033[?25h",
+        "\033[1 q", "\033(B", "\0337", "\033=", "\033]0;title\a",
+        "\033]0;a title\033\\", "\033Panything\033\\",
+    };
+
+    key_after_each_unit keyboard;
+    mt19937 rng(1);
+
+    /* The cells of the text: not the empty ones, nor the ones of the keys */
+    const auto cells = []() {
+
+        vector<int> res;
+
+        for (const auto &row : test_video_framebuffer) {
+            for (u16 entry : row) {
+                if (!strchr(" k", vgaentry_get_char(entry)))
+                    res.push_back(entry);
+            }
+        }
+
+        return res;
+    };
+
+    for (int i = 0; i < 2000; i++) {
+
+        vector<int> expected;
+        string text;
+
+        /* It has to stay on the screen, together with the keys */
+        for (int n = 0; n < 60; n++) {
+
+            text += (char)('a' + rng() % 10);
+
+            if (rng() % 4 == 0)
+                text += seqs[rng() % ARRAY_SIZE(seqs)];
+        }
+
+        console_write("\033c");
+        console_write(text.data(), text.size());
+        expected = cells();
+        ASSERT_EQ(expected.size(), 60u);
+
+        console_write("\033c");
+        keyboard.type_key = [&]() { feed_key('k'); };
+        sleepable_write(text.data(), text.size());
+        keyboard.type_key = nullptr;
+        ASSERT_EQ(cells(), expected) << "text: " << text;
+    }
 }
 
 

@@ -582,3 +582,11 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   of 100 ms, for the best of 5 rounds. On the build of CI's interactive job,
   without KVM, with one CPU of the host for that VM and other four, the best was
   0 ms and the worst 3 ms.
+- 2026-12-28, step 3: a unit of a write does not end inside an escape sequence.
+  The frame of a sequence is known by `term_unit_len()`, in `term_aux.c`, where
+  the units are made. The parser of the console is not the place for it: it
+  knows what the sequences do, and the serial terminal has none. The `TODO.md`
+  entry about the keyboard's echo is gone. The interactive test
+  `tty_write_keys` types while a program writes: before this step, it left `;1H`
+  on the screen. The test for a serial console comes with step 4, as until then
+  its echo waits for the whole write.

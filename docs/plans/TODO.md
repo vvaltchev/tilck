@@ -455,34 +455,3 @@ the stream: that is the hard part, with when to ask (at the first open, and
 again when the user resizes the window, which nothing tells us). What the
 size is then used for: the serial terminal's own column, `TIOCGWINSZ` for
 the programs, and `SIGWINCH`.
-
-## The keyboard's echo cannot wait for a program's write
-
-**Added:** 2026-12-28, from the same review.
-
-**What is missing.** A write to a terminal is drawn one unit at a time, at
-most 80 bytes or up to a newline, and the write holds the terminal's write
-lock from its first unit to its last. The echo of a typed key is a short
-write of its own, and on a serial tty it waits for that lock: it is drawn
-after the program's write. The keyboard's bottom half
-(`modules/kb8042/generic_x86/kb.c`) calls the key handlers with the
-preemption disabled, so on a video tty the echo cannot wait: it takes no
-lock and is drawn at once, between two units of the program's write.
-
-So a key typed while a program writes more than a unit without a newline is
-echoed in the middle of that text, and if a unit ends inside an escape
-sequence, inside the sequence: the echo's bytes go through the same parser,
-and the sequence is broken. It is rare, since it takes a key in the instant
-of a long write, and it was so before the terminal was reworked.
-
-**Why it was put off.** The owner's decision: the descriptions that said
-otherwise are corrected, and the keyboard's handler is a design question of
-its own.
-
-**What to consider.** Why the handlers run with the preemption disabled
-(what they protect: the list of handlers, the state of the keys), and
-whether the part that reaches the tty can run with it enabled, as the
-serial port's bottom half does. An echo that waits for a program's write
-also waits behind a program that writes for long: that is what a serial tty
-does today. The alternative is a parser state per writer, which is more
-state for a rare case.

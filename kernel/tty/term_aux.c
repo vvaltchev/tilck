@@ -5,6 +5,117 @@
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/term_aux.h>
 
+/* The first of the bytes from `i` on that is not between `first` and `last` */
+static size_t
+term_skip_bytes(const char *buf, size_t len, size_t i, char first, char last)
+{
+    while (i < len && IN_RANGE_INC(buf[i], first, last))
+        i++;
+
+    return i;
+}
+
+/* See the next function */
+static size_t term_ctrl_string_len(const char *buf, size_t len)
+{
+    for (size_t i = 2; i < len; i++) {
+
+        if (buf[i] == '\a')
+            return i + 1;
+
+        if (buf[i] == '\033') {
+
+            if (i + 1 == len)
+                break; /* it could be the one of ST */
+
+            return buf[i + 1] == '\\' ? i + 2 : i;
+        }
+    }
+
+    return 0;
+}
+
+/*
+ * The length of the escape sequence at the beginning of `buf`, or 0 if it goes
+ * on after the `len` bytes that are there. This is just the frame of a
+ * sequence, the same for the ones that nobody knows. From ECMA-35 and ECMA-48:
+ *
+ *    - ESC, any number of intermediate bytes, and one final byte.
+ *
+ *    - ESC [, parameter bytes, intermediate bytes, and one final byte.
+ *
+ *    - A control string: ESC and one of ] P X ^ _, and then anything, up to ST,
+ *      that is ESC \. Many programs end it with BEL.
+ *
+ * A control character is not a part of a sequence, but in a string: here, the
+ * sequence is over before it. That is right for ESC, which begins another one.
+ * No program has a reason to write the other ones there.
+ */
+static size_t term_esc_seq_len(const char *buf, size_t len)
+{
+    size_t i = 1;
+
+    if (len > 1) {
+
+        switch (buf[1]) {
+
+            case '[':
+                i = term_skip_bytes(buf, len, 2, 0x30, 0x3f);
+                break;
+
+            case ']':
+            case 'P':
+            case 'X':
+            case '^':
+            case '_':
+                return term_ctrl_string_len(buf, len);
+        }
+    }
+
+    i = term_skip_bytes(buf, len, i, 0x20, 0x2f);
+
+    if (i == len)
+        return 0;
+
+    return IN_RANGE(buf[i], 0, ' ') ? i : i + 1;
+}
+
+/*
+ * Who draws between two units of a write, as the echo of the keyboard and
+ * printk() do, must not land inside an escape sequence: it would break it. So,
+ * when the unit would end there, it ends before the sequence, which begins the
+ * next unit. No state is needed: this is one pass over the bytes of the unit.
+ *
+ * It cannot do that for a sequence that is longer than a unit, which is cut. In
+ * practice, that's a control string, and the terminal does not draw it. Nor for
+ * one that the program has split between two writes.
+ */
+size_t term_unit_len(const char *buf, size_t len, size_t unit_max)
+{
+    const size_t max = MIN(len, unit_max);
+    size_t seq_len;
+    size_t n = 0; /* a unit can always end here */
+
+    while (n < max) {
+
+        if (buf[n] == '\033') {
+
+            seq_len = term_esc_seq_len(buf + n, max - n);
+
+            if (!seq_len)
+                return n ? n : max;
+
+            n += seq_len;
+
+        } else if (buf[n++] == '\n') {
+
+            break;
+        }
+    }
+
+    return n;
+}
+
 /*
  * A write on a terminal. A caller that can sleep holds the terminal's write
  * mutex for the whole write, and draws it unit by unit: two such writes never
@@ -17,10 +128,10 @@
  *
  * The text comes from the cursor, a unit at a time, into a chunk on the stack,
  * copied with the preemption enabled: the cursor may describe user memory.
- * The unit is drawn from the chunk, up to and including its first newline,
- * and what is left of the chunk moves to its front before it is topped up
- * again. Returns the bytes drawn: when a copy stops short, the write ends
- * with the bytes that came before.
+ * The unit is drawn from the chunk, up to and including its first newline, see
+ * term_unit_len(), and what is left of the chunk moves to its front before it
+ * is topped up again. Returns the bytes drawn: when a copy stops short, the
+ * write ends with the bytes that came before.
  */
 size_t
 term_write_in_units(term *t,
@@ -104,10 +215,9 @@ term_write_in_units(term *t,
  *    - The one of the keyboard, kb_irq_bottom_half(), calls the handlers of the
  *      keys with the preemption disabled. So, on a video tty, the echo takes no
  *      mutex and never waits: during a program's write, it's drawn between two
- *      of its units. When the first of them has ended just because it had the
- *      longest size, with no newline, the echo goes in the middle of a line.
- *      It can go even inside an escape sequence, and break it, as the parser
- *      gets the echo as well.
+ *      of its units. When the first of them has ended with no newline, the
+ *      echo goes in the middle of a line, but not inside an escape sequence:
+ *      see term_unit_len().
  */
 u16
 term_echo_in_unit(term *t,

@@ -43,20 +43,9 @@ static ALWAYS_INLINE void term_unit_end(void)
 
 /*
  * The length of the next unit of a write: up to and including a newline, and
- * no more than `unit_max` bytes.
+ * no more than `unit_max` bytes. It does not end inside an escape sequence.
  */
-static inline size_t
-term_unit_len(const char *buf, size_t len, size_t unit_max)
-{
-    const size_t n = MIN(len, unit_max);
-
-    for (size_t i = 0; i < n; i++) {
-        if (buf[i] == '\n')
-            return i + 1;
-    }
-
-    return n;
-}
+size_t term_unit_len(const char *buf, size_t len, size_t unit_max);
 
 /*
  * Draws one unit of a write. `color` carries the color from one unit to the
