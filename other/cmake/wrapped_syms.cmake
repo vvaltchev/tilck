@@ -12,6 +12,7 @@ set(
     get_rem_stack
     kmutex_lock
     kmutex_unlock
+    kcond_wait_sig_atomic
     fat_ramdisk_prepare_for_mmap
     wth_create_thread_for
     wth_wakeup

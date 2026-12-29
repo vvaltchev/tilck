@@ -334,3 +334,7 @@ What goes away after it:
   with the lock that protects them, the one of the file system. That's D-157.
   It's also what protects the entry where a handle is: `unlink()` moves that
   forward, in the handles of anybody.
+- 2026-12-29, before step 5: `fcntl(F_SETFL)` can change the flags of an open
+  file while another task uses it, so each operation has to look at them once. A
+  `read()` on a terminal did that twice, and could fail with `EAGAIN` with some
+  bytes there. All the other ones are fine.

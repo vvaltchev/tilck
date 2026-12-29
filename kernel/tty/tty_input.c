@@ -790,8 +790,7 @@ tty_inbuf_take(struct tty *t,
 
 /*
  * How many bytes a read() of `len` waits for, without ICANON: VMIN, or all that
- * it asks for, if that's less. With O_NONBLOCK it does not wait: one byte is
- * enough.
+ * it asks for, if that's less.
  *
  * That's decided when the read() begins, as on Linux, no matter what happens to
  * the termios while it sleeps. When a program sets VMIN to 0, another read()
@@ -799,7 +798,7 @@ tty_inbuf_take(struct tty *t,
  * with no input: for its program, it would be the end of the file.
  */
 static size_t
-tty_get_min_read_len(struct tty *t, struct devfs_handle *h, size_t len)
+tty_get_min_read_len(struct tty *t, size_t len)
 {
     size_t min_len = 1;
 
@@ -809,8 +808,7 @@ tty_get_min_read_len(struct tty *t, struct devfs_handle *h, size_t len)
             min_len = MIN((size_t)t->c_term.c_cc[VMIN], len);
     }
     enable_preemption();
-
-    return h->fl_flags & O_NONBLOCK ? MIN(min_len, 1u) : min_len;
+    return min_len;
 }
 
 /*
@@ -879,6 +877,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
     struct task *const curr = get_curr_task();
     char buf[TTY_INPUT_BS];
     size_t len, min_len, count;
+    bool nonblock;
     int rc;
 
     ASSERT(is_preemption_enabled());
@@ -891,7 +890,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
         return 0;
 
     len = MIN(c->left, sizeof(buf));
-    min_len = tty_get_min_read_len(t, h, len);
+    min_len = tty_get_min_read_len(t, len);
 
     /*
      * Wait until there is something to return: a line with ICANON, `min_len`
@@ -925,12 +924,22 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
             continue;
         }
 
+        /*
+         * With O_NONBLOCK, a read() does not wait: one byte is enough. As on
+         * Linux, that counts from the next turn also when somebody else sets it
+         * on this open file during the wait.
+         */
+        nonblock = !!(h->fl_flags & O_NONBLOCK);
+
+        if (nonblock)
+            min_len = MIN(min_len, 1u);
+
         if (tty_inbuf_take(t, buf, len, min_len, &count)) {
             enable_preemption();
             break;
         }
 
-        if (h->fl_flags & O_NONBLOCK) {
+        if (nonblock) {
             enable_preemption();
             return -EAGAIN;
         }

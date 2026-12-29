@@ -2565,6 +2565,50 @@ TEST_F(console_test_read, vmin)
     }
 }
 
+/* When a read() goes to sleep, something happens, once, and wakes it up */
+class read_that_waits : public KernelSingleton {
+public:
+
+    function<void()> meanwhile;
+
+    bool kcond_wait_sig_atomic(struct kcond *c, u32 timeout_ticks) override {
+
+        if (!meanwhile) {
+            ADD_FAILURE() << "the read() waits again";
+            abort();
+        }
+
+        exchange(meanwhile, nullptr)();
+        enable_preemption();
+        return true;
+    }
+};
+
+/*
+ * A read() waits for VMIN bytes. Then O_NONBLOCK gets set on its open file, by
+ * a process that shares it, and some bytes come, less than VMIN. It gets them,
+ * and not an error: from Linux, measured with a pseudo terminal.
+ */
+TEST_F(console_test_read, nonblock_is_set_while_a_read_waits)
+{
+    for (const string s : { "a", "ab", "abcd", "abcdef" }) {
+
+        read_that_waits w;
+
+        set_lflags(ICANON, false);
+        set_cc(VMIN, 4);
+        h1.fl_flags = 0;
+
+        w.meanwhile = [&]() {
+            h1.fl_flags = O_NONBLOCK;
+            type(s);
+        };
+
+        EXPECT_EQ(read_tty(&h1, 8), s);
+        EXPECT_EQ(read_tty(&h1, 8), nothing);
+    }
+}
+
 /*
  * A program that calls poll() or select() before each read() of just one byte,
  * as the `read` of a shell does. The handle is a blocking one: with the wrong
