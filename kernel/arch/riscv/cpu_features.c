@@ -33,7 +33,8 @@
 
 volatile struct riscv_cpu_features riscv_cpu_features;
 static char isa_string_buf[128];
-static char isa_ext_string_buf[1024];
+static char isa_ext_list_buf[1024];     /* strings, one after the other */
+static int isa_ext_list_len;            /* 0 if there is no list */
 static char model_name[64];
 
 static const char *isa_exts_names[] =
@@ -149,8 +150,8 @@ static int fdt_parse_isa_extensions(void *fdt)
 
             prop = fdt_getprop(fdt, cpu_node, "riscv,isa-extensions", &len);
             if (prop && len) {
-                memcpy(isa_ext_string_buf, (void *)prop,
-                       MIN((ulong)len, sizeof(isa_ext_string_buf)));
+                isa_ext_list_len = MIN(len, (int)sizeof(isa_ext_list_buf));
+                memcpy(isa_ext_list_buf, prop, (size_t)isa_ext_list_len);
             }
 
             return 0;
@@ -162,25 +163,23 @@ static int fdt_parse_isa_extensions(void *fdt)
 
 static bool isa_ext_string_match(const char *string)
 {
-    char *buf = isa_ext_string_buf;
-    char *end = buf + strnlen(buf, sizeof(isa_ext_string_buf));
-    char *chr;
+    char *buf, *end, *chr;
 
-    // try isa_ext_string_buf
-
-    for (char *ptr = buf; ptr < end; ptr += strlen(ptr) + 1) {
-
-        if (!strcmp(string, ptr))
-            return true;
-    }
+    if (fdt_stringlist_contains(isa_ext_list_buf, isa_ext_list_len, string))
+        return true;
 
     /*
-     * try isa_string_buf, Some platforms(e.g. qemu-virt) may not have
-     * riscv,isa-extensions property defined in the device tree
+     * Try isa_string_buf. The list of the extensions replaces the property
+     * "riscv,isa", which is deprecated: a device tree can have just one of the
+     * two. If it has both, the extension can be in any of them.
      */
+    if (isa_ext_list_len && !isa_string_buf[0])
+        return false;
+
     buf = isa_string_buf;
     if (strncmp(buf, "rv64", 4) && strncmp(buf, "rv32", 4))
-        panic("riscv: \"riscv,isa\" property not defined in device tree");
+        panic("riscv: neither \"riscv,isa-extensions\" nor \"riscv,isa\" "
+              "is defined in the device tree");
 
     if (strlen(string) == 1) {
 
