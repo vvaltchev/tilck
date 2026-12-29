@@ -59,9 +59,11 @@ static void open_file_reader(void *unused)
     put_fs_handle(h);
 }
 
+/* Waits for a thread to block. It must not end before that. */
 static void open_file_wait_for_sleep(int tid)
 {
     enum task_state state;
+    struct task *ti;
 
     do {
 
@@ -69,9 +71,12 @@ static void open_file_wait_for_sleep(int tid)
 
         disable_preemption();
         {
-            state = atomic_load(&get_task(tid)->state);
+            ti = get_task(tid);
+            VERIFY(ti != NULL);
+            state = atomic_load(&ti->state);
         }
         enable_preemption();
+        VERIFY(state != TASK_STATE_ZOMBIE);
 
     } while (state != TASK_STATE_SLEEPING);
 }
@@ -141,10 +146,43 @@ static void open_file_close_in_use(bool use_dup2)
     VERIFY(sys_close(FD_OTHER) == 0);
 }
 
+static void open_file_dir_seeker(void *h)
+{
+    VERIFY(vfs_seek(h, 2, SEEK_SET) == 2);
+}
+
+/*
+ * The entries of a directory of ramfs come and go with the exclusive lock of
+ * the file system held. An lseek() walks them, so it has to wait for that.
+ */
+static void open_file_seek_in_locked_dir(void)
+{
+    struct fs_handle_base *hb;
+    fs_handle h;
+    int tid;
+
+    printk("- lseek() on a directory\n");
+    VERIFY(vfs_open("/", &h, O_RDONLY, 0) == 0);
+    hb = h;
+
+    vfs_fs_exlock(hb->fs);
+    {
+        VERIFY((tid = kthread_create(&open_file_dir_seeker, 0, h)) > 0);
+        open_file_wait_for_sleep(tid);
+        VERIFY(hb->dir_pos == 0);
+    }
+    vfs_fs_exunlock(hb->fs);
+
+    kthread_join(tid, true);
+    VERIFY(hb->dir_pos == 2);
+    vfs_close(h);
+}
+
 void selftest_open_file(void)
 {
     open_file_close_in_use(false);
     open_file_close_in_use(true);
+    open_file_seek_in_locked_dir();
     se_regular_end();
 }
 

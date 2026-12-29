@@ -330,3 +330,7 @@ What goes away after it:
   lock held. `execve()` and the end of a process need nothing more: they empty
   one slot at a time with the lock held, and by then all the other threads of
   the process have to be gone, for other reasons too.
+- 2026-12-29, before step 5: `lseek()` on a directory of ramfs walks its entries
+  with the lock that protects them, the one of the file system. That's D-157.
+  It's also what protects the entry where a handle is: `unlink()` moves that
+  forward, in the handles of anybody.

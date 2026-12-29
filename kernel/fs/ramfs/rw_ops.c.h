@@ -36,13 +36,10 @@ ramfs_dir_seek(struct ramfs_handle *rh, offt off, int whence)
 }
 
 static offt
-ramfs_seek_nolock(struct ramfs_handle *rh, offt off, int whence)
+ramfs_file_seek(struct ramfs_handle *rh, offt off, int whence)
 {
     struct ramfs_inode *i = rh->inode;
     offt new_pos;
-
-    if (i->type == VFS_DIR)
-        return ramfs_dir_seek(rh, off, whence);
 
     switch (whence) {
 
@@ -74,9 +71,20 @@ static offt ramfs_seek(fs_handle h, offt off, int whence)
     struct ramfs_handle *rh = h;
     offt ret;
 
+    if (rh->inode->type == VFS_DIR) {
+
+        /* The entries of a directory change with the exlock of the fs held */
+        ramfs_shlock(rh->fs);
+        {
+            ret = ramfs_dir_seek(rh, off, whence);
+        }
+        ramfs_shunlock(rh->fs);
+        return ret;
+    }
+
     ramfs_file_shlock(h);
     {
-        ret = ramfs_seek_nolock(rh, off, whence);
+        ret = ramfs_file_seek(rh, off, whence);
     }
     ramfs_file_shunlock(h);
     return ret;
