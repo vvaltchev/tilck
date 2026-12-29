@@ -1,7 +1,7 @@
 # The input side of the tty: the redesign
 
 Status on 2026-12-28: the design is decided by the owner, in seven points.
-Steps 0 to 5 of eight are implemented and on `exp-work`, with ESC c; the
+Steps 0 to 6 of eight are implemented and on `exp-work`, with ESC c; the
 Log at the end has each one. This file is the working plan and the log of
 the work. The same content, written to be read, with diagrams and with today's
 code next to the new one: `tty-input-redesign.html`.
@@ -94,7 +94,8 @@ goes through the serial path.
 ## The decisions
 
 All taken by the owner on 2026-12-28: the first six with the design, the
-seventh after step 0, and the sixth changed after step 3.
+seventh after step 0, and the sixth changed after step 3. On 2026-12-29 the
+third got its rule for a switch of ICANON, after a measure on Linux.
 
 1. **No echo waits for a program's write**, on a serial tty as on the video
    one. "On other systems, the input doesn't wait for the output and the
@@ -106,7 +107,12 @@ seventh after step 0, and the sixth changed after step 3.
    blocked `read()` goes.
 3. **Where a line ends is recorded when it is typed**, not looked up when it
    is read. "I strongly prefer the recording approach." It is a part of this
-   work, not a later one.
+   work, not a later one. **When ICANON comes on, what was recorded before is
+   forgotten**, as on Linux: all that is pending is one line. The design had
+   "a line stays the line that was typed" there too. That honors an ICANON
+   that has been off since, it gives a different result for the same bytes by
+   the mode in which they were typed, and there is no design reason to differ
+   from Linux ("take approach B and follow Linux's behavior", 2026-12-29).
 4. **The longest line stays 1023 characters.**
 5. **A reply of the terminal with ICANON on is a part of the line**, as
    today. The system tests `tty_unread`, `tty_poll` and `tty_kbflush` rely on
@@ -159,14 +165,16 @@ Two changes, and each removes a family of special cases.
                              which they were typed, what undoes its echo
 ```
 
-- The ring of bytes: `struct ringbuf`, 1024 bytes, as today.
+- The ring: `struct ringbuf`, 1024 places, as today. Each place has two bytes
+  from step 7 on: the character, and its mark. So the two are stored, read and
+  taken back together by construction, and there is no second array to keep in
+  step (2 KB for each tty, in place of 1 KB and a separate array of bits).
 - `line_len`: how many of the last bytes of the ring are the line.
 - `line_undo[]`: a plain array used as a stack, 16 bits for each character
   that a line can have (2 KB).
-- The marks: two bits for each place of the ring (256 bytes). "A line ends
-  with this byte", and "this place is an end of file: it ends a line and is
-  not data". An empty line has no byte of its own to carry the first one,
-  which is why there are two.
+- The marks. "A line ends with this byte", and "this place is an end of file:
+  it ends a line and is not data". An empty line has no byte of its own to
+  carry the first one, which is why there are two cases.
 - `input_cond`: where the readers and `poll()` wait.
 
 All of it is allocated with the tty. Nothing else: no count of the lines, no
@@ -185,7 +193,7 @@ one CPU that is mutual exclusion.
 | has room | room for `n` bytes; the last free place is only for the end of a line |
 | take | what a `read()` returns, from the part that can be read |
 | reset | a flush: the ring is empty and `line_len` is 0 |
-| on a change of the termios | when ICANON has changed, what is pending is closed (below); wakes the waiters |
+| on a change of the termios | when ICANON goes off, the line is committed; when it comes on, all that is pending becomes one line (below); wakes the waiters |
 
 The names in the prototype are `tty_inbuf_add()`, `_commit()`,
 `_take_back()`, `_has_room()`, `_take()`, `_reset()`,
@@ -318,30 +326,35 @@ quarter of a second with the preemption disabled.
 - A byte typed with ICANON that ends a line (NL, EOL, EOL2) is stored with
   the mark "a line ends with this byte". It is data: a reader gets it.
 - An EOF typed with ICANON is stored as a place with the mark "end of file":
-  it ends the line, and a reader never gets it as data.
+  it ends the line, and a canonical reader never gets it as data. The byte in
+  that place is 0, as on Linux, and not the character that was typed: that is
+  what a `read()` with ICANON off gets there.
 - Any other byte, and every byte typed without ICANON, is stored with no
   mark. The mark of a place is written each time a byte is stored there, in
   the same section, so no place ever has the mark of an earlier byte.
-- **A switch of ICANON closes what is pending.** When a change of the termios
-  turns ICANON on or off, the line being typed is committed, and if there is
-  something to read and its last byte has no mark, that byte gets the mark "a
-  line ends with this byte". So what was typed before the switch is read by
-  itself, whenever the reader comes. No other change of the termios touches
-  the marks: a line stays the line that it was when it was typed.
+- **When ICANON goes off**, the line being typed is committed. The marks stay
+  where they are, and nobody looks at them: a `read()` just takes the bytes.
+- **When ICANON comes on, all that is pending is one line.** The marks of
+  before are cleared and the last byte, if there is any, gets the mark "a line
+  ends with this byte". One loop over what is pending, 1024 places at most, in
+  the section of the change. So it does not matter in which mode those bytes
+  were typed, and an ICANON of the past has no effect on what is read now. If
+  the last place was an end of file it is still one: `abc^D`, off, on, is read
+  as `abc`. An end of file in the middle is the byte 0 now.
+- No other change of the termios touches the marks: as long as ICANON stays on,
+  a line is the line that it was when it was typed, also with another VEOL or
+  VEOF.
 - A canonical `read()` takes bytes from the front, up to the size asked, and
   stops after the first marked byte, or at an end-of-file place, which it
   consumes without copying. If the size asked ends right before an
   end-of-file place, that place is consumed too, so that the next read does
   not see an empty line. It does not look at the special characters.
-- A `read()` without ICANON does not look at the marks.
 
 With ICANON on, what can be read is empty or ends with a mark: bytes typed
 with ICANON are committed only by their line's end, and what was there before
-was closed by the switch. So a canonical reader always finds a mark.
+got its mark when ICANON came on. So a canonical reader always finds a mark.
 
-To settle before this part is written, by a measure on Linux in the sandbox
-(the reviewer's probe is the starting point): what a reader without ICANON
-gets from input that was typed with it, an end of file included.
+The measures on Linux are in the Log, before step 7.
 
 ### A reader, and what wakes it
 
@@ -420,10 +433,11 @@ that: what the kernel writes is all drawn, no matter which task does it. See
 
 ### The transitions
 
-- ICANON goes off with a line half typed: the line is committed and closed
-  with a mark; its undo values are forgotten. As on Linux.
-- ICANON comes on with bytes that nobody has read: they are closed with a
-  mark; they can be read at once, and ERASE does not reach them. As on Linux.
+- ICANON goes off with a line half typed: the line is committed, and its undo
+  values are forgotten. As on Linux.
+- ICANON comes on with bytes that nobody has read: they are one line, no matter
+  how many lines were typed; they can be read at once, and ERASE does not reach
+  them. As on Linux.
 - ECHO goes off or on in the middle of a line: nothing. Each byte has the
   value of what its own echo did, which is 0 if it had none.
 - A flush from another task (TCSETSF, KDSKBMODE): the ring is empty and
@@ -451,9 +465,10 @@ that: what the kernel writes is all drawn, no matter which task does it. See
   after the echo is drawn; there is no other store of an undo value.
 - **N3.** A reader never takes a byte of the line, and who types never
   touches a byte that can be read.
-- **N4.** What can be read does not change until it is read or flushed, in
-  its bytes and in where its lines end; a commit is `line_len = 0`, copies
-  nothing and cannot fail.
+- **N4.** What can be read does not change until it is read or flushed: not its
+  bytes, ever, and where its lines end only when ICANON comes on, which makes
+  one line of all of it. A commit is `line_len = 0`, copies nothing and cannot
+  fail.
 - **N5.** Without ICANON the line is empty.
 - **N6.** A line being typed can always be ended.
 - **N7.** The line and what the screen shows of it change together: an echo
@@ -478,6 +493,12 @@ Linux was measured in the sandbox with a pseudo terminal. After this work:
   (today the end of the file).
 - VEOL changed after a line was typed: the line ends where it ended, as on
   Linux.
+- Two lines typed with ICANON, then ICANON off and on again before anybody
+  reads: one `read()` gets both, as on Linux. A shell with a line editor does
+  that switch around each command, so what is typed ahead for a program comes
+  like that.
+- `abc` and Ctrl+D typed with ICANON, read with ICANON off: "abc" and a byte 0,
+  as on Linux (today 0x04).
 - A full buffer on a serial tty: with something to read, what is typed
   stays in the port until a reader makes room, as on Linux (today the
   thread of the four ports sleeps); full of a line with no end, what is
@@ -537,8 +558,9 @@ time. So each property is tested where it is real.
 Each step builds, passes the tests and the style check, and comes with its
 part of `tty-canonical-editing-redesign.md`.
 
-Done on 2026-12-28: steps 0 to 5, ESC c (decision 6) and the write that a
-signal ends, which are not among the steps. Next: steps 6 and 7. The Log has what each one found.
+Done on 2026-12-28: steps 0 to 6, ESC c (decision 6) and the write that a
+signal ends, which are not among the steps. Next: step 7. The Log has what
+each one found.
 
 0. **The tests that judge the rewrite**: the serial runner with the scenarios
    that pass today, the system test of the blocked reader with a bound that
@@ -795,3 +817,10 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   says: the ones with "one line". Linux forgets where the lines end when ICANON
   comes on, and all that is pending is one line. Here, the lines would stay the
   ones that were typed. Step 7 waits for a decision on that.
+- 2026-12-29, the review of step 6, by the architect: accepted, one commit. And
+  the owner's decision on those three rows: as Linux. When ICANON comes on, the
+  marks of before are cleared and all that is pending is one line. The same rule
+  for the byte of an end of file: 0, as on Linux. The architect had proposed to
+  keep the lines as they were typed, with no design reason that holds. Decision
+  3, the section "The end of a line: recorded when typed", the transitions and
+  N4 say it now.
