@@ -206,10 +206,10 @@ void task_set_wakeup_timer(struct task *ti, u64 ticks)
 {
     /*
      * The last wait of the task has left nothing behind: see the comment of
-     * task_cancel_wakeup_timer(). A panic can come in the middle of any wait.
+     * task_cancel_wakeup_timer().
      */
-    ASSERT(in_panic() || !ktimer_is_armed(&ti->primary_timer));
-    ASSERT(in_panic() || !ti->timer_ready);
+    ASSERT(!ktimer_is_armed(&ti->primary_timer));
+    ASSERT(!ti->timer_ready);
     ktimer_arm(&ti->primary_timer, ticks);
 }
 

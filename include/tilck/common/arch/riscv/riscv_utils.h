@@ -139,6 +139,18 @@ static ALWAYS_INLINE void enable_interrupts_forced(void)
     csr_set(CSR_SSTATUS, SR_SIE);
 }
 
+/*
+ * Enables the interrupts, which must be disabled, and halts the CPU until one
+ * comes. The order is the opposite one: WFI ends when an interrupt is pending,
+ * also with the interrupts disabled, and at once if it's pending already. Then,
+ * the interrupt is handled as soon as they are enabled.
+ */
+static ALWAYS_INLINE void enable_interrupts_and_halt(void)
+{
+    asmVolatile("wfi" : : : "memory");
+    enable_interrupts_forced();
+}
+
 #endif /* !UNIT_TEST_ENVIRONMENT */
 
 static ALWAYS_INLINE void hw_fpu_enable(void)

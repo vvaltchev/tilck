@@ -261,6 +261,21 @@ static ALWAYS_INLINE void enable_interrupts(const ulong *const var)
     }
 }
 
+/*
+ * Enables the interrupts, which must be disabled, and halts the CPU until one
+ * comes. An interrupt that is pending already ends the halt at once: STI has
+ * effect only after the instruction that follows it, so no interrupt can be
+ * handled between the two, and leave HLT to wait for the next one.
+ */
+static ALWAYS_INLINE void enable_interrupts_and_halt(void)
+{
+    asmVolatile("sti\n\t"
+                "hlt\n\t"
+                : /* no output */
+                : /* no input */
+                : "memory");
+}
+
 #endif /* !UNIT_TEST_ENVIRONMENT */
 
 /*

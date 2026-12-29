@@ -245,6 +245,11 @@
     {
         __tilck_test_irqs_disabled--;
     }
+
+    static ALWAYS_INLINE void enable_interrupts_and_halt(void)
+    {
+        enable_interrupts_forced(); /* no interrupt will come: don't halt */
+    }
 #endif
 
 STATIC_ASSERT(ARCH_TASK_MEMBERS_SIZE == sizeof(arch_task_members_t));

@@ -25,8 +25,59 @@ bool kcond_is_anyone_waiting(struct kcond *c)
 }
 
 /*
+ * The conditions in panic.
+ *
+ * With kopt_panic_kb, one task goes on after a panic, to run the debugger, and
+ * there is no scheduler. The only interrupts are the ones of its input: the
+ * keyboard or the serial port. The whole work of the driver is done in their
+ * handlers, up to the signal of the condition, and disabling the preemption
+ * does not keep them out. So, a signal can come at any point: also between the
+ * task's look at what it waits for and its wait, when nobody is waiting yet.
+ *
+ * But nobody has to be found, as only one task can wait. It's enough to count
+ * the signals, of all the conditions together, and to remember how many they
+ * were when the last wait returned. A wait ends as soon as there is a new one,
+ * and then the task looks again:
+ *
+ *    - If the signal came after the last look, that's what has to happen.
+ *
+ *    - If it came before that look, the task has already seen what the signal
+ *      was about: it just looks once more than necessary.
+ *
+ * The count is checked with the interrupts disabled, and it's the halt itself
+ * that enables them. So, a signal that comes after the check ends the halt.
+ */
+static atomic_int_t panic_signals;
+static int panic_signals_seen;
+
+static void kcond_signal_in_panic(void)
+{
+    atomic_fetch_add(&panic_signals, 1);
+}
+
+static void kcond_wait_in_panic(bool sig)
+{
+    ASSERT(are_interrupts_enabled()); /* otherwise, no signal can come */
+
+    disable_interrupts_forced();
+    {
+        while (atomic_load(&panic_signals) == panic_signals_seen) {
+
+            if (sig && pending_signals())
+                break; /* Ctrl+C, for example: see kcond_wait_sig() */
+
+            enable_interrupts_and_halt();
+            disable_interrupts_forced();
+        }
+
+        panic_signals_seen = atomic_load(&panic_signals);
+    }
+    enable_interrupts_forced();
+}
+
+/*
  * The wait itself. It's called with the preemption disabled, just once, and
- * returns with it enabled.
+ * returns with it enabled. In panic, it returns always true: there is no timer.
  */
 static ALWAYS_INLINE bool
 kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
@@ -46,7 +97,13 @@ kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
      */
     ASSERT(!m || !(m->flags & KMUTEX_FL_RECURSIVE) || m->lock_count == 1);
 
-panic_retry_hack:
+    if (UNLIKELY(in_panic())) {
+
+        /* The mutex, if any, stays locked: there is nobody else to take it */
+        kcond_wait_in_panic(sig);
+        enable_preemption();
+        return true;
+    }
 
     if (sig && pending_signals()) {
 
@@ -69,23 +126,8 @@ panic_retry_hack:
         kmutex_unlock(m);
     }
 
-    if (UNLIKELY(in_panic())) {
-
-        /*
-         * During panic, everything is special. When kopt_panic_kb is enabled,
-         * there's a single task, the current one, and IRQ 1 is enabled too.
-         * Waiting for an event means just waiting for an IRQ. Halting the CPU
-         * is what sleeping means in the special single-task mode we have in
-         * panic, when kopt_panic_kb is enabled.
-         */
-        halt();
-        enable_preemption();
-
-    } else {
-
-        /* Go to sleep until a signal is fired or timeout happens */
-        enter_sleep_wait_state();
-    }
+    /* Go to sleep until a signal is fired or timeout happens */
+    enter_sleep_wait_state();
 
     /* ------------------- We've been woken up ------------------- */
 
@@ -105,29 +147,6 @@ panic_retry_hack:
 
     if (m) {
         kmutex_lock(m); // Re-acquire the lock [if any]
-    }
-
-    if (UNLIKELY(in_panic())) {
-
-        /*
-         * When we're in panic and kopt_panic_kb is enabled, we have just a
-         * single task, no scheduler and no IRQs other than from PS/2 or COM1.
-         * Still, the TTY layer needs condition variables to work in order to
-         * canonical mode to work. We cannot sleep in the proper sense, by we
-         * can HALT the the CPU and wait for an IRQ to wake us up. Now, the
-         * problem is that we will wake up on every IRQ, even if we never got
-         * signalled. That would incorrect behavior from the caller point of
-         * view therefore, we need to check if the wait_obj_reset() succeeded:
-         * in the positive case, we know that's not a timeout here (because
-         * signal resets the wobj for us), so we retry the whole thing. If it
-         * didn't succeed, we have been signalled, so return. In other words,
-         * kcond_wait() returns ALWAYS true during panic.
-         */
-
-        if (!ret) {
-            disable_preemption();
-            goto panic_retry_hack;
-        }
     }
 
     return ret;
@@ -179,19 +198,6 @@ kcond_signal_int(struct kcond *c, struct wait_obj *wo)
     ti = wo->type != WOBJ_MWO_ELEM
         ? CONTAINER_OF(wo, struct task, wobj)
         : CONTAINER_OF(wo, struct mwobj_elem, wobj)->ti;
-
-    if (UNLIKELY(in_panic())) {
-
-        /*
-         * In this case, we have to ignore the task's state, which cannot change
-         * and just reset the wait object, in order to kcond_wait() to
-         * understand that this condition has been actually signalled.
-         *
-         * See the comments above in kcond_wait() for more context.
-         */
-        wait_obj_reset(wo);
-        return;
-    }
 
     if (wo->type == WOBJ_MWO_ELEM) {
 
@@ -245,6 +251,11 @@ kcond_signal_int(struct kcond *c, struct wait_obj *wo)
 
 void kcond_signal_one(struct kcond *c)
 {
+    if (UNLIKELY(in_panic())) {
+        kcond_signal_in_panic();
+        return;
+    }
+
     disable_preemption();
     {
         DEBUG_ONLY(check_not_in_irq_handler());
@@ -263,6 +274,12 @@ void kcond_signal_one(struct kcond *c)
 void kcond_signal_all(struct kcond *c)
 {
     struct wait_obj *wo_pos, *temp;
+
+    if (UNLIKELY(in_panic())) {
+        kcond_signal_in_panic();
+        return;
+    }
+
     disable_preemption();
     {
         DEBUG_ONLY(check_not_in_irq_handler());
