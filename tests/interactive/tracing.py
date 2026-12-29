@@ -75,3 +75,7 @@ wait_for_text("TilckDebugPanel")
 # Exit from the debug panel
 send_string_to_vm(r"q")
 wait_for_shell_prompt()
+
+# Back to tty1, where the next test expects to be
+send_string_to_vm(r"{alt-f1}")
+wait_for_shell_prompt()
