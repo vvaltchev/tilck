@@ -1,7 +1,8 @@
 # The input side of the tty: the redesign
 
-Status on 2026-12-28: the design is decided, in six points, by the owner.
-Nothing is implemented. This file is the working plan and will be the log of
+Status on 2026-12-28: the design is decided by the owner, in seven points.
+Steps 0 to 4 of eight are implemented and on `exp-work`, with ESC c; the
+Log at the end has each one. This file is the working plan and the log of
 the work. The same content, written to be read, with diagrams and with today's
 code next to the new one: `tty-input-redesign.html`.
 
@@ -279,8 +280,11 @@ serial_set_irq(p, true);    /* all read: the next byte raises it */
   had the call queue the job. That is wrong on a PC: COM1 and COM3 share an
   IRQ whose controller sees edges, so a port that keeps the line up makes
   the other one deaf (the implementing agent found it; the test is
-  `held_port`). It also means one job at most for each port, with nothing
-  to count. It rests on a 16550 raising its interrupt for bytes that came
+  `held_port`). It also means that nothing has to be counted: a port has one
+  job in the queue at most, and a second one only for the moment in which
+  the tty calls while the job that was refused is still returning. A port
+  with no tty (no memory for it at boot) has its interrupt turned off the
+  first time that it comes, and it stays off. It rests on a 16550 raising its interrupt for bytes that came
   while it was off: so it is in QEMU on both architectures; for the real
   chips it is from the datasheet, not from a run.
 - **A panic** calls the registered function in any case: no thread runs
@@ -399,6 +403,16 @@ what the console does with it. It needs no state, it is one pass over a part
 of the unit, and it works for both terminals. A sequence longer than a unit
 is still cut: those are the strings, which draw nothing.
 
+The same holds for a character of UTF-8, of up to four bytes (found with
+step 4, not in the first design): the other side of a serial line usually
+draws characters, and a unit of 64 bytes could end inside one.
+
+What "at once" means for Ctrl+C during a long write: its echo and its signal
+come at once. The program that is in the middle of that `write()` still gets
+the signal when the write ends: a write is not cut short by a pending
+signal. On a real line at 115200 baud that is up to 5.7 s for 64 KB. On
+Linux a write to a terminal ends early there. Open, for the owner.
+
 ### The transitions
 
 - ICANON goes off with a line half typed: the line is committed and closed
@@ -465,7 +479,8 @@ Linux was measured in the sandbox with a pseudo terminal. After this work:
   typed is dropped and the line can be ended, as on Linux (today nothing
   more is taken, for good).
 - Ctrl+C on a serial tty with 1 KB of lines that nobody reads: not seen, as
-  on Linux with 4 KB. During a long write: at once.
+  on Linux with 4 KB. During a long write: handled at once (the write itself
+  goes on to its end: see "The echo, and a program's write").
 - A line of 5000 characters: cut at 1023 and its end (Linux: 4095), and what
   is cut is not echoed (Linux echoes it). The one difference that stays, by
   decision 4.
@@ -513,8 +528,8 @@ time. So each property is tested where it is real.
 Each step builds, passes the tests and the style check, and comes with its
 part of `tty-canonical-editing-redesign.md`.
 
-Done on 2026-12-28: steps 0, 1, 2 and 3, and ESC c (decision 6), which is
-not one of the steps. Next: step 4. The Log has what each one found.
+Done on 2026-12-28: steps 0, 1, 2, 3 and 4, and ESC c (decision 6), which
+is not one of the steps. Next: step 5. The Log has what each one found.
 
 0. **The tests that judge the rewrite**: the serial runner with the scenarios
    that pass today, the system test of the blocked reader with a bound that
@@ -561,8 +576,8 @@ what a program can see and are apart for that reason. 8 is independent.
 Recorded by the review, and not touched: the escape sequence of a function
 key is pushed one byte at a time and a full ring cuts it in the middle; a
 file of `/dev/tty0` finds its tty again at each call, so a reader that
-sleeps stays on the tty where it began; VTIME is not supported (here it would be the timeout of the reader's
-wait); START and STOP are taken out of the input with IXON and do nothing
+sleeps stays on the tty where it began; VTIME is not supported (here it
+would be the timeout of the reader's wait); START and STOP are taken out of the input with IXON and do nothing
 else; when a session loses its terminal the input is not flushed and the
 readers are not woken; `tty_int.h` declares two `static` functions of
 `tty_input.c`; a `read()` has 1 KB on the kernel's stack.
@@ -697,3 +712,13 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   sections of a long erase, a serial tty can give way to a thread with a higher
   priority; the keyboard cannot, as its bottom half has the preemption disabled
   for the whole key.
+- 2026-12-28, the review of step 4, by the architect: accepted, three
+  commits. Two things that the design did not have. A unit of a write does
+  not end inside a character of UTF-8 either: without the wait, any key
+  typed during a write could break one on the terminal of the other side.
+  And "Ctrl+C during a long write: at once" is true for the echo and for the
+  signal, not for the end of the write: reported to the owner as open. One
+  question about the caller is left in the erase: between two sections it
+  calls the scheduler if the preemption is enabled and somebody asked for
+  the CPU, as a write does between two units; the keyboard has the
+  preemption disabled for the whole key.
