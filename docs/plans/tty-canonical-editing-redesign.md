@@ -1,6 +1,10 @@
 # TTY canonical line-editing redesign — plan & post-mortem
 
-## The design now (2026-12-28)
+## The design now (2026-12-29)
+
+This section is about the input side of a tty as it is: what is typed, its echo,
+the editing of a line, and what a program reads. Its design, with the reasons,
+the measures on Linux and the log of the work, is in `tty-input-design.md`.
 
 What follows this section is the history: how the line editing got to work, and
 what went wrong before that. Two parts of it are not true anymore:
@@ -13,7 +17,42 @@ what went wrong before that. Two parts of it are not true anymore:
 - The map of the tabs (`tabs_buf`). It had a byte for each cell of the screen,
   to know where a typed tab began. The terminal says that by itself now.
 
-**The line discipline owns the line** (`kernel/tty/tty_input.c`).
+**The way of a byte**, from who types to who reads. It's all in
+`kernel/tty/tty_input.c`, but for the two ends.
+
+```
+ keyboard      --> its worker thread --+
+                                       +--> a key --> the input --> read()
+ serial ports  --> their one worker  --+      |       of the tty    poll()
+                   thread                     v           ^
+                                        its echo, on      |
+ a program that asks something,         the terminal      |
+ as where the cursor is  --> the terminal replies --------+
+```
+
+- A driver gives each byte to `tty_send_keyevent()`. The keyboard gives keys to
+  `tty_keypress_handler()`, which makes bytes of them: an arrow is an escape
+  sequence, so more than one. In the medium raw mode, they are the scancodes.
+- CR and NL are changed first, as IGNCR, ICRNL and INLCR say.
+- Then the special characters: `tty_ctrl_handlers[]` has what each one does.
+  The ones that send a signal have their echo, empty the input, unless NOFLSH is
+  set, and send it. The ones that erase change the line.
+- Any other byte goes to `tty_type()`: if there is room for it, its echo is
+  drawn, and then it's stored in the input. When it ends a line, or without
+  ICANON, the readers can take it.
+- A terminal that a program has asked something, as where the cursor is, replies
+  with `tty_send_reply()`. It's input as if somebody had typed it, but with no
+  echo and no special characters. With ICANON, it's a part of the line that is
+  being typed: a program that wants a reply turns ICANON off before.
+
+The input is a ring of 1024 places, the length of the line that is being typed,
+and what undoes the echo of each byte of that line. Nothing is allocated while a
+key is handled. All of that changes only in sections with the preemption
+disabled, that never sleep. No interrupt handler does it. With one CPU, there is
+no need for a lock. In a panic no thread runs, and the only task there is runs
+the jobs of the drivers while it waits: the code is the same.
+
+**The line discipline owns the line.**
 
 - The line that is being typed is the last bytes of the input ring: `line_len`
   is how many they are. No reader takes them. All the bytes before them are for
@@ -77,8 +116,13 @@ is enough. With VMIN at 0 it does not wait, and returns 0 when there is nothing,
 while poll() and select() say that there is nothing to read. How many bytes a
 read waits for is decided when it begins, as on Linux: the ones that sleep
 already don't care about a new VMIN. Until there are enough, the bytes stay in
-the terminal: a reader that sleeps has nothing of its own. VTIME is not
-supported: it's as if it were 0.
+the terminal: a reader that sleeps has nothing of its own. So a signal gives
+EINTR, and the next read finds them.
+
+**What is not there.** VTIME: it's as if it were 0. START and STOP, with IXON:
+they are taken out of the input, and do nothing. REPRINT and LNEXT, the same.
+ECHOPRT. IUTF8: an erase takes back one byte, also of a character that has more
+of them.
 
 **A reader sleeps until there is something for it**, with no timeout. It looks
 at the input and goes to sleep in one section with the preemption disabled.

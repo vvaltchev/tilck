@@ -1,10 +1,10 @@
 # The input side of the tty: the redesign
 
-Status on 2026-12-28: the design is decided by the owner, in seven points.
-Steps 0 to 7 of eight are implemented and on `exp-work`, with ESC c; the
-Log at the end has each one. This file is the working plan and the log of
-the work. The same content, written to be read, with diagrams and with today's
-code next to the new one: `tty-input-redesign.html`.
+Status on 2026-12-29: all of it is implemented, steps 0 to 8, with ESC c and
+the write that a signal ends. The design was decided by the owner, in seven
+points. This file is the plan as it was built, and the log of the work. The
+same content, written to be read, with diagrams and with the code of before next
+to the new one: `tty-input-redesign.html`.
 
 How the work is done: as for `io-cursor-plan.md`. An Opus agent writes the
 code and the tests, one small self-contained commit at a time; the architect
@@ -27,8 +27,9 @@ the code before this work, and is brought forward commit by commit.
 
 ## The problems today
 
-"Today" is `exp-work` at `6f7e1317d`. The numbers are the ones of the HTML
-document.
+"Today", here and in the rest of this file, is before this work: `exp-work` at
+`6f7e1317d`. The numbers are the ones of the HTML document. Where each problem
+has ended is in "The problems, at the end".
 
 Cause A, a wait in the middle of a key. A typed byte is handled in three
 stages: a section that stores the byte, then the echo, then a section that
@@ -190,15 +191,15 @@ one CPU that is mutual exclusion.
 |---|---|
 | add a byte, with its undo value | appends it to the line, with its mark; when ICANON is off, or the byte ends a line, the line is committed |
 | commit | `line_len = 0`, and wakes all the waiters |
-| take back | removes the last byte of the line, if `line_len > 0`, and gives its undo value |
+| take back | removes the last bytes of the line, and undoes their echo: as many as the terminal undoes in one unit |
+| ready | how many bytes can be read: all but the last `line_len` |
 | has room | room for `n` bytes; the last free place is only for the end of a line |
 | take | what a `read()` returns, from the part that can be read |
 | reset | a flush: the ring is empty and `line_len` is 0 |
 | on a change of the termios | when ICANON goes off, the line is committed; when it comes on, all that is pending becomes one line (below); wakes the waiters |
 
-The names in the prototype are `tty_inbuf_add()`, `_commit()`,
-`_take_back()`, `_has_room()`, `_take()`, `_reset()`,
-`_on_termios_change()`.
+Their names are `tty_inbuf_add()`, `_commit()`, `_ready()`, `_has_room()`,
+`_take()`, `_reset()`, `_on_termios_change()`, and `tty_take_back()`.
 
 ### A typed byte
 
@@ -210,28 +211,26 @@ nothing); otherwise:
 static void tty_type(struct tty *t, u8 c)
 {
     const bool canon = !!(t->c_term.c_lflag & ICANON);
-    const bool line_end = canon && tty_is_line_delim_char(t, c);
     u16 undo;
 
     ASSERT(!is_preemption_enabled());
 
-    if (!tty_inbuf_has_room(t, 1, line_end))
+    if (!tty_inbuf_has_room(t, 1, canon && tty_is_line_delim_char(t, c)))
         return;                            /* dropped, and not echoed */
 
     undo = tty_draw_echo(t, c, tty_get_echo_type(t, c));
-
-    if (!tty_inbuf_add(t, c, undo))
-        t->tintf->undo_echo(t->tstate, &undo, 1);
+    tty_inbuf_add(t, c, undo);
 }
 ```
 
-The last two lines: on a video terminal the echo goes through the parser of
-the escape sequences as any text. With ECHOCTL off an echo can be the last
-byte of a query that the user typed by hand, and then the terminal replies
-from inside the echo, and the reply takes room. That is the only way in which
-the room can go between the check and the store, and it is a call that comes
-back in, not concurrency. The echo is then undone, exactly, as nobody else
-has drawn in between.
+The store looks at the room again, by itself. On a video terminal the echo goes
+through the parser of the escape sequences as any text. With ECHOCTL off an
+echo can be the last byte of a query that the user typed by hand, and then the
+terminal replies from inside the echo, and the reply takes room. That is the
+only way in which the room can go between the check and the store, and it is a
+call that comes back in, not concurrency. The byte is then dropped, and there
+is no echo to undo: the last byte of a sequence draws nothing. (The first
+design undid that echo; a planted mistake showed that it was dead code.)
 
 **The room.** A byte that does not end a line needs two free places, so after
 it one is left; only the end of a line takes that one. So a line being typed
@@ -272,9 +271,10 @@ serial_set_irq(p, true);    /* all read: the next byte raises it */
   calls the function that the source registered for this tty
   (`tty_set_input_source()`), once for each refusal. The question and each
   of those changes are sections with the preemption disabled, so a refusal
-  and what ends it cannot miss each other. The termios are in the list for
-  a buffer full of bytes with no end of line when a program turns ICANON
-  on: then nothing can be read, and only who types can go on.
+  and what ends it cannot miss each other. The termios are in the list because
+  they are a part of the question. Since step 6 new ones cannot end a refusal:
+  what can be read stays so. Then the driver asks and is refused again, and the
+  code does not rest on that argument.
 - **Where the bytes are meanwhile.** In QEMU, the emulated UART's 16 bytes,
   and behind them QEMU's own input, which it does not read while that is
   full: nothing is lost. On a real line with no flow control the UART loses
@@ -293,9 +293,9 @@ serial_set_irq(p, true);    /* all read: the next byte raises it */
   job in the queue at most, and a second one only for the moment in which
   the tty calls while the job that was refused is still returning. A port
   with no tty (no memory for it at boot) has its interrupt turned off the
-  first time that it comes, and it stays off. It rests on a 16550 raising its interrupt for bytes that came
-  while it was off: so it is in QEMU on both architectures; for the real
-  chips it is from the datasheet, not from a run.
+  first time that it comes, and it stays off. It rests on a 16550 raising its
+  interrupt for bytes that came while it was off: so it is in QEMU on both
+  architectures; for the real chips it is from the datasheet, not from a run.
 - **A panic** calls the registered function in any case: no thread runs
   from there on, and a job that was in the middle would leave the port's
   interrupt off, with no input for the debugger.
@@ -318,18 +318,19 @@ write. How many values go in one unit is the terminal's knowledge, so
 many. An erase stops when `line_len` is 0: it no longer looks for the
 beginning of the line.
 
-The prototype does not have the count: it undoes up to 64 values in one
-section, which for a KILL of 1023 characters on a real serial line would be a
-quarter of a second with the preemption disabled.
+So the erase of a long line is the one thing for which a key is more than one
+section, on a serial tty: a KILL of 1023 characters on a real line takes about
+a quarter of a second. The keyboard's bottom half has the preemption disabled
+by itself, for the whole key.
 
 ### The end of a line: recorded when typed
 
 - A byte typed with ICANON that ends a line (NL, EOL, EOL2) is stored with
   the mark "a line ends with this byte". It is data: a reader gets it.
-- An EOF typed with ICANON is stored as a place with the mark "end of file":
-  it ends the line, and a canonical reader never gets it as data. The byte in
-  that place is 0, as on Linux, and not the character that was typed: that is
-  what a `read()` with ICANON off gets there.
+- An EOF typed with ICANON is stored as a 0 with the mark, and that is an end
+  of file: it ends the line, and a canonical reader never gets it as data. The
+  byte is 0, as on Linux, and not the character that was typed: that is what a
+  `read()` with ICANON off gets there.
 - Any other byte, and every byte typed without ICANON, is stored with no
   mark. The mark of a place is written each time a byte is stored there, in
   the same section, so no place ever has the mark of an earlier byte.
@@ -341,7 +342,10 @@ quarter of a second with the preemption disabled.
   the section of the change. So it does not matter in which mode those bytes
   were typed, and an ICANON of the past has no effect on what is read now. If
   the last place was an end of file it is still one: `abc^D`, off, on, is read
-  as `abc`. An end of file in the middle is the byte 0 now.
+  as `abc`. An end of file in the middle is the byte 0 now. And a 0 that was
+  typed as data, if it comes last, is an end of file: Linux does that too.
+- Only `tty_set_termios()` changes the termios. It has the old ones and the new
+  ones in one section: that is how a switch is seen, with no flag to keep.
 - No other change of the termios touches the marks: as long as ICANON stays on,
   a line is the line that it was when it was typed, also with another VEOL or
   VEOF.
@@ -363,15 +367,22 @@ What a reader can see: only the part before the line. Never a byte whose echo
 has not been drawn, and never a byte that can still be erased.
 
 What it takes: with ICANON, as above. Without ICANON, all that is there, up
-to the size asked, when it is VMIN bytes at least; with VMIN at 0 that can be
-nothing, and then `poll()` says "not readable".
+to the size asked, when it is `min_len` bytes at least. That is VMIN, or the
+size asked if it is less; with O_NONBLOCK one byte is enough; with VMIN at 0
+that can be nothing, and then `poll()` says "not readable".
+
+`min_len` is decided when the `read()` begins, and with ICANON on at that
+moment it is 1. So a reader that sleeps does not care about a new VMIN: with a
+new VMIN of 0 it would return 0 with no input, which is the end of the file for
+its program. Until there is enough, nothing is taken: the bytes stay in the
+terminal, for another reader or for a flush.
 
 How it sleeps: the look and the sleep are one section.
 
 ```c
 disable_preemption();
 
-if (tty_inbuf_take(t, buf, len, &count)) {
+if (tty_inbuf_take(t, buf, len, min_len, &count)) {
     enable_preemption();
     break;
 }
@@ -487,6 +498,18 @@ Linux was measured in the sandbox with a pseudo terminal. After this work:
 
 - Raw mode, 6 bytes typed, `read()` of 64: 6, as on Linux (today 1).
 - VMIN = 0, nothing typed, `poll()`: not readable, as on Linux.
+- VMIN = 5 and 3 bytes there: a `read()` of 64 waits, one of 3 returns, and one
+  with O_NONBLOCK gets the 3, as on Linux.
+- A program waits for a line, and another one sets the raw mode with VMIN = 0:
+  the first one goes on waiting, as on Linux (today it gets the end of the
+  file).
+- VMIN = 5, a `read()` that waits with 3 bytes there, and a signal: EINTR, and
+  the 3 bytes are for the next `read()`. On Linux it returns them, and another
+  reader does not find them in the meantime: there, who waits has taken them
+  already. This difference comes from the design: a reader that sleeps has
+  nothing.
+- VMIN over 64, and as many bytes there: a `read()` gets them. Linux returns 64,
+  not even as many as VMIN. Not copied.
 - "abc" typed in raw mode, then ICANON on: readable at once, as on Linux.
 - "abc" half typed, ICANON off and on again, ERASE, "d", Enter: "abc", then
   "d\n", as on Linux (today "abd\n").
@@ -516,7 +539,7 @@ Linux was measured in the sandbox with a pseudo terminal. After this work:
   is cut is not echoed (Linux echoes it). This difference stays, by decision
   4.
 
-## What goes away
+## What went away
 
 `input_echo[]` by slot, `echo_slot`, `tty_inbuf_push()`, `_pop()`,
 `_wait_for_echo()`, `_set_echo()`, `_try_write()`, `_write_elem()`;
@@ -526,7 +549,32 @@ takes the place of the last byte, and the search for a line end in
 waits for room; the 250 ms timeout and the wake-up that a stopped reader
 passed on; the write lock and the "can the caller sleep" branches of the
 echo; the reader's look at the special characters; the unit test of the late
-store.
+store. Also `tty_on_termios_change()`, `tty_write_text()`, and the functions of
+the ring that only the tty used: `ringbuf_write_elem1()`,
+`ringbuf_read_elem1()`, `ringbuf_read_bytes()`. None of these functions and
+fields is in the code anymore, nor in a comment.
+
+## The problems, at the end
+
+| # | Problem | Now | What shows it |
+|---|---|---|---|
+| 1 | The undo value is stored late | gone: the echo first, then one store | `a_key_is_one_step` |
+| 2 | A serial key waits for a program's write | gone: an echo takes no lock | `an_echo_does_not_wait_for_a_write`; serial `write_keys` |
+| 3 | A serial key reads the termios in pieces | gone: a key is one section | `a_key_is_one_step` |
+| 4 | The line ends are counted and recounted | gone: `elems - line_len` | the random test; `another_eol_and_the_line_that_is_being_typed` |
+| 5 | A line end takes the place of a byte | gone: one place is kept for it | `line_longer_than_the_buffer`; serial `long_line` |
+| 6 | ERASE takes what was never in the line | gone for what was typed before ICANON came on. A reply stays a part of the line, by decision 5 | `erase_does_not_reach_what_comes_before_the_line`; `a_query_that_is_typed` |
+| 7 | Raw input is stuck when ICANON comes on | gone | `a_switch_of_icanon`; `tty_unread` |
+| 8 | A long line stops a serial console | gone | serial `long_line`; `a_long_line_does_not_stop_the_source` |
+| 9 | Ctrl+C does nothing after 1 KB typed ahead | stays, by decision 7, as on Linux | no test: `held_port` shows that the bytes stay in the port |
+| 10 | A blocked `read()` wakes every 250 ms | gone: no timeout | `tty_wakeup`; `tty_sigttin` for SIGCONT |
+| 11 | One wake-up for the readers and `poll()` | gone: all are woken | `tty_wakeup` |
+| 12 | A raw `read()` returns one byte | gone | `vmin`; `tty_vmin`; serial `paste` |
+| 13 | `poll()` with VMIN at 0 says "readable" | gone | `vmin`; `tty_vmin` |
+| 14 | A line's end is judged again when read | gone: a mark | `what_was_typed_with_other_termios`; serial `type_ahead` |
+
+The random test is `any_sequence_of_operations`: it has 4, 5, 6, 7, 12, 13 and
+14, in any order, against a model.
 
 ## The tests, and where each property is real
 
@@ -536,32 +584,40 @@ time. So each property is tested where it is real.
 
 - What the structure does (the room, the cut of a long line, the lines and
   the EOF, the marks, the hand-over of ICANON, VMIN): sequential by nature.
-  Unit tests, and one random test: any sequence of the operations against a
-  model of the lines, compared after each step.
+  Unit tests, and one random test, `any_sequence_of_operations`: the operations
+  in any order against a model of the lines, compared after each step.
 - What is echoed and what an erase draws, on the screen: the interactive
-  runner (`tty_edit`, `tty_undo`, `sh_edit`, `sh_read`, there today).
+  runner (`tty_edit`, `tty_undo`, `sh_edit`, `sh_read`, there before).
 - The same on a serial line, as bytes, and problem 8: a runner that types on
   the serial line of a VM and compares the bytes that come back (step 0:
   `tests/runners/run_serial_test`). With decision 7 also: more than the
-  buffer typed in one go, with a reader and with a reader that comes later,
-  arrives whole.
+  buffer typed in one go, with a reader, with a reader that comes later, and
+  with ICANON off, arrives whole (`paste`). And what is typed ahead for a
+  program, with a shell in between (`type_ahead`).
 - A reader and who types at the same time (a blocked `read()` that gets its
-  line, two readers, a reader and a `poll()`): system tests, which type
-  without a keyboard as `tty_unread` does.
+  line, two readers, a reader and a `poll()`, new termios for a reader that
+  sleeps): the system tests `tty_wakeup` and `tty_vmin`, which type without a
+  keyboard as `tty_unread` does.
 - A reader that is stopped, continued, moved to the background:
-  `tty_sigttin`, `tty_ctrl_z`, the `jc_*` interactive tests, there today.
-- A key typed while a program writes: on both consoles.
-- What a program sees against Linux: each line of the list above, as a
-  system test that runs on Tilck and, in the sandbox, on Linux.
+  `tty_sigttin`, `tty_ctrl_z`, the `jc_*` interactive tests, there before.
+- A key typed while a program writes: on both consoles (`tty_write_keys`, and
+  the serial `write_keys`, that types Ctrl+C and Ctrl+Z too).
+- What a program sees against Linux. The design wanted system tests that run on
+  both. In the end each table was measured on Linux with a probe, in the
+  sandbox, and its values are in the unit tests
+  `what_was_typed_with_other_termios`, `a_switch_of_icanon` and `vmin`, and in
+  the system tests `tty_unread` and `tty_vmin`. The probes are not in the tree:
+  the tables in the Log are.
+- The panic, where a key runs in the only task there is: the serial test
+  `debugger`.
 
 ## The order of the work
 
 Each step builds, passes the tests and the style check, and comes with its
 part of `tty-canonical-editing-redesign.md`.
 
-Done by 2026-12-29: steps 0 to 7, ESC c (decision 6) and the write that a
-signal ends, which are not among the steps. Next: step 8. The Log has what
-each one found.
+All done on 2026-12-29, with ESC c (decision 6) and the write that a signal
+ends, which are not among the steps. The Log has what each one found.
 
 0. **The tests that judge the rewrite**: the serial runner with the scenarios
    that pass today, the system test of the blocked reader with a bound that
@@ -591,17 +647,22 @@ echo can break an escape sequence. After 4 nothing can run in the middle of a
 key, so 5 removes the late store when it has become dead code. 6 and 7 change
 what a program can see and are apart for that reason. 8 is independent.
 
-## Not proven by the prototype
+## What is not proven
 
-- An erase in units (`undo_echo()` that returns a count), the units made of
-  whole escape sequences, and the marks: designed, not built.
+The prototype had left some things open: the erase in units, the units made of
+whole escape sequences, the marks, the other builds and the panic. All of them
+are built, and run in CI's configurations. What is still open:
+
 - SIGCONT and the other waits on a condition: read, and run through the tty,
   system and interactive job-control tests; no test written for pipes.
-- Every build but i386 with the default configuration.
-- The panic path: read, not run.
+- Nothing was run on a real serial line, nor on a real UART. The times at
+  115200 baud are computed, and that a port raises its interrupt for the bytes
+  that came while it was off is from the datasheet.
+- x86_64 is only built.
 - Two statements about Linux are from memory, not measured: where its echo
   goes during a write, and what a reply does with ICANON. A third one, that
   its terminal reset does not touch the termios, was read in its source.
+- No test sees that the erase of a long line gives way between two units.
 
 ## Out of this work
 
@@ -609,10 +670,11 @@ Recorded by the review, and not touched: the escape sequence of a function
 key is pushed one byte at a time and a full ring cuts it in the middle; a
 file of `/dev/tty0` finds its tty again at each call, so a reader that
 sleeps stays on the tty where it began; VTIME is not supported (here it
-would be the timeout of the reader's wait); START and STOP are taken out of the input with IXON and do nothing
-else; when a session loses its terminal the input is not flushed and the
-readers are not woken; `tty_int.h` declares two `static` functions of
-`tty_input.c`; a `read()` has 1 KB on the kernel's stack.
+would be the timeout of the reader's wait); START and STOP are taken out of the
+input with IXON and do nothing else; when a session loses its terminal the
+input is not flushed and the readers are not woken; a `read()` has 1 KB on the
+kernel's stack. IUTF8 is not supported: ERASE takes back one byte. A signal
+does not end the wait for another program's write.
 
 ## Log
 
@@ -900,3 +962,11 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   had seen: a program that sets VMIN to 0 gave a false end of the file to the
   others that were waiting. The system test `tty_vmin` has the readers that
   wait, and `paste` has a part with ICANON off.
+- 2026-12-29, the end of the work. The functions of the ring that only the tty
+  used are gone. This file was read again next to the code, from its top. What
+  was not true anymore: the undo of a dropped echo in `tty_type()`, the reason
+  why the driver is called on a change of the termios, and the lists of what is
+  not proven, of the tests and of what is out of this work. Problem 6 is gone
+  only for what was typed before ICANON came on: a reply is still a part of the
+  line, by decision 5. "The design now", in `tty-canonical-editing-redesign.md`,
+  has the whole input side now.
