@@ -253,8 +253,8 @@ What the code that takes typed bytes does today, the problems that come from
 it, and one design that removes them together.
 </p>
 <p class="meta">
-Draft 8 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
-(<a href="#decisions">chapter 13</a>); the first five commits and ESC&nbsp;c
+Draft 9 &middot; 2026-12-29 &middot; decided by the owner on 2026-12-28
+(<a href="#decisions">chapter 13</a>); the first seven commits and ESC&nbsp;c
 are on <code>exp-work</code> (<a href="#way">chapter 12</a>)
 &middot; &ldquo;today&rdquo; is <code>exp-work</code> as pushed
 (<code>6f7e1317d</code>) &middot; the prototype is on the local branch
@@ -560,9 +560,9 @@ only, and a mark where each finished line ends.</p>
         a byte that a reader can take.</li>
     <li><b>A reader</b> takes from the front, at most what is before the
         line.</li>
-    <li><b>The end of a line is a mark</b> stored with its last byte: two
-        bits for each place of the ring. A canonical reader stops at the
-        first mark, and does not look at the termios.</li>
+    <li><b>The end of a line is a mark</b> stored with its last byte: each
+        place of the ring has a byte and a mark. A canonical reader stops at
+        the first mark, and does not look at the termios.</li>
 </ul>
 
 <h3>Where a finished line ends</h3>
@@ -575,17 +575,18 @@ only, and a mark where each finished line ends.</p>
 <tr><td>A Ctrl+D typed with ICANON</td>
     <td class="was">the byte 0x04 in the ring; a reader that finds it there
         takes it for the end of the file, however it was typed</td>
-    <td class="now">a place with the mark &ldquo;end of file, not
-        data&rdquo;</td></tr>
+    <td class="now">a marked 0: an end of file, not data. With ICANON off, a
+        reader gets the 0, as on Linux</td></tr>
 <tr><td>ICANON is switched with input pending</td>
     <td class="was">nothing is recorded: what is pending joins the line typed
         after it, unless a reader comes in between</td>
-    <td class="now">what is pending is closed with a mark: it is read by
-        itself, whenever the reader comes</td></tr>
+    <td class="now">when ICANON comes on, all that is pending becomes one
+        line, however it was typed, as on Linux</td></tr>
 <tr><td>What a read returns depends on</td>
     <td class="was">what was typed, the termios now, and when the reader
         runs</td>
-    <td class="now">what was typed, and the mode it was typed in</td></tr>
+    <td class="now">what was typed, and the switches of ICANON since
+        then</td></tr>
 </table></div>
 <p>The marks are written in the same section as their byte, so they need no
 check of their own. Without ICANON a reader does not look at them.</p>
@@ -598,7 +599,9 @@ or in the proposal.</p>
 <summary>Details: memory</summary>
 <p>Today: 1 KB for the ring and 2 KB for the undo values, for each tty. The
 proposal: the same, with lines of 1023 characters as today
-(<a href="#decisions">decision 4</a>), and 256 bytes for the marks.</p>
+(<a href="#decisions">decision 4</a>), and 1&nbsp;KB for the marks: a byte
+for each place, next to the character, so that nothing can get the two out of
+step.</p>
 </details>
 
 <!-- ===================================================================== -->
@@ -725,13 +728,14 @@ a check at the right moment; in the proposal there is no such moment.</p>
 <tr><th>What happens</th><th>Today</th><th>Proposed</th></tr>
 <tr><td>ICANON goes off with a line half typed</td>
     <td>The count of the line ends is set to 0; the bytes can be read.</td>
-    <td><code>line_len = 0</code>, and the last byte gets a mark: the bytes
-        can be read, as a line by itself. As on Linux.</td></tr>
+    <td><code>line_len = 0</code>: the bytes can be read. As on
+        Linux.</td></tr>
 <tr><td>ICANON comes on with bytes that nobody has read</td>
     <td>They become the beginning of the line: no reader gets them before the
         next Enter, and ERASE can take them.</td>
-    <td>The last of them gets a mark: they can be read at once, as a line by
-        itself, and ERASE does not reach them. As on Linux.</td></tr>
+    <td>They are one line now: the marks of before are cleared, and the last
+        byte gets one. They can be read at once, and ERASE does not reach
+        them. As on Linux.</td></tr>
 <tr><td>ECHO goes off or on in the middle of a line</td>
     <td colspan="2">Nothing, in both. Each byte has the value of what its own
         echo did, which is 0 if it had none: a password typed with ECHO off
@@ -1146,8 +1150,9 @@ each. Four parts cover all of them.</p>
 <tr><td class="id">7</td><td>Raw-mode input is stuck when ICANON comes on</td>
     <td>It was never a part of the line: it is before the boundary.</td></tr>
 <tr><td class="id">14</td><td>A line's end is judged again when read</td>
-    <td>A mark is stored with the byte that ends a line, and a switch of
-        ICANON closes what is pending.</td></tr>
+    <td>A mark is stored with the byte that ends a line. Only ICANON that
+        comes on changes the marks that are there: it makes one line of all
+        that is pending.</td></tr>
 <tr class="grp"><td colspan="3">Nobody sleeps for room (chapter 5)</td></tr>
 <tr><td class="id">8</td><td>A long line stops a serial console for good</td>
     <td>With nothing to read, a byte with no room is taken and dropped. The
@@ -1194,8 +1199,9 @@ with no room. The design now keeps a serial port's bytes back instead
 <h2 id="linux">9. What a program sees, against Linux</h2>
 
 <div class="short">
-<p>Eight cases come into line with Linux or get better. Of the cases
-measured, one difference stays: the longest line, by decision.</p>
+<p>Ten cases come into line with Linux or get better. Of the cases measured,
+two differences stay, both by decision: the longest line, and a write that
+always draws its first unit (<a href="#wait">chapter 6</a>).</p>
 </div>
 
 <p>Linux was measured in the sandbox with a pseudo terminal
@@ -1236,19 +1242,37 @@ measured, one difference stays: the longest line, by decision.</p>
 <tr><td>VEOL changed after a line was typed</td>
     <td>the line ends where it ended</td><td class="was">split again</td>
     <td class="now">the line ends where it ended</td></tr>
+<tr><td><code>one\n</code> and <code>two\n</code> typed with ICANON, which
+    then goes off and on again, before anybody reads</td>
+    <td>one <code>read()</code> gets both</td>
+    <td class="was">one line for each <code>read()</code></td>
+    <td class="now">one <code>read()</code> gets both</td></tr>
+<tr><td><code>abc</code> and Ctrl+D typed with ICANON, read without it</td>
+    <td><code>abc</code> and a byte 0</td>
+    <td class="was"><code>abc</code> and 0x04</td>
+    <td class="now"><code>abc</code> and a byte 0</td></tr>
 <tr><td>A line of 5000 characters</td>
     <td>cut at 4095</td><td>cut at 1023</td><td>cut at 1023</td></tr>
 </table></div>
 
 <details class="more">
-<summary>Details: what recording costs, and what is not measured</summary>
-<p>Two bits for each place of the ring: &ldquo;a line ends here&rdquo;, and
-&ldquo;this place is an end of file, not data&rdquo;, since an empty line has
-no byte to carry the first. That is 256 bytes for each tty, written in the
-section that stores the byte.</p>
-<p>Not measured on Linux yet: what a reader without ICANON gets from input
-that was typed with it, an end of file included. The agent measures it before
-writing that part.</p>
+<summary>Details: what a switch of ICANON does in real use</summary>
+<p>A shell with a line editor turns ICANON off to read a command, and on again
+to run it, and it flushes nothing. So this happens at each command, to what
+was typed ahead.</p>
+<ul>
+    <li>You type <code>cat</code>, <code>one</code> and <code>two</code> while
+        another program runs. <code>cat</code> gets the two lines with one
+        <code>read()</code>. What it prints is the same.</li>
+    <li>You type a Ctrl+D ahead. If the shell reads it with its editor, it
+        gets a 0, and BusyBox's shell ignores that: the shell does not end.
+        Before, it did <span class="pill ok">measured on Tilck</span>.</li>
+    <li>An end of file typed after some lines, for a program that is not
+        running yet, is lost: another one is needed.</li>
+</ul>
+<p>All the rows, 38 of them with Linux's values, are in the unit test
+<code>what_was_typed_with_other_termios</code> and in the log of the
+plan.</p>
 </details>
 
 <!-- ===================================================================== -->
@@ -1352,8 +1376,6 @@ should</summary>
         at a real serial speed.</li>
     <li><b>Units made of whole escape sequences</b> (chapter 6) are designed,
         not built.</li>
-    <li><b>The marks</b> (chapter 3) are designed, not built: the prototype
-        looks the end of a line up, as today.</li>
     <li><b>SIGCONT and the other waits.</b> By reading, a wake-up with nothing
         to do is harmless for every wait on a condition. The tty, system and
         interactive job-control tests ran on it; no test written for pipes
@@ -1420,11 +1442,14 @@ time. So each property is tested where it is real.</p>
     <td>1, 3</td>
     <td>the late store and its slot, <code>input_echo[]</code> by slot, six
         functions, the unit test of the late store</td></tr>
-<tr><td>6</td><td><b>What can be read is counted, not looked for.</b></td>
+<tr><td>6 <span class="pill ok">done</span></td><td><b>What can be read is
+    counted, not looked for.</b></td>
     <td>4, 5, 6, 7</td>
     <td>the count of the line ends, its recount, the replacement of the last
         byte</td></tr>
-<tr><td>7</td><td><b>The end of a line is recorded when it is typed.</b></td>
+<tr><td>7 <span class="pill ok">done</span></td><td><b>The end of a line is
+    recorded when it is typed.</b> With it: only one function changes the
+    termios.</td>
     <td>14</td>
     <td>the reader's look at the special characters</td></tr>
 <tr><td>8</td><td><b>Without ICANON a read takes what is there;
@@ -1466,9 +1491,13 @@ choice of order).</p></dd>
 <dt>3. Where a line ends: looked up when read, or recorded when typed?
     <span class="pill ok">decided: recorded</span></dt>
 <dd><p>&ldquo;I strongly prefer the recording approach.&rdquo; It is
-implemented as a part of this work, not later. It costs 256 bytes for each
-tty; what a read returns no longer depends on when the reader runs, and the
-three differences from Linux of chapter 9 go away.</p></dd>
+implemented as a part of this work, not later. The differences from Linux of
+chapter 9 go away.</p>
+<p>Added on 2026-12-29, after the measures on Linux: <b>when ICANON comes on,
+what was recorded before is forgotten</b>, and all that is pending is one
+line. The design kept each line as it was typed. That honored an ICANON that
+had been off since, with no reason to differ from Linux: &ldquo;take approach
+B and follow Linux's behavior&rdquo;.</p></dd>
 
 <dt>4. The longest line
     <span class="pill ok">decided: 1023, as today</span></dt>

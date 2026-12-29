@@ -1,7 +1,7 @@
 # The input side of the tty: the redesign
 
 Status on 2026-12-28: the design is decided by the owner, in seven points.
-Steps 0 to 6 of eight are implemented and on `exp-work`, with ESC c; the
+Steps 0 to 7 of eight are implemented and on `exp-work`, with ESC c; the
 Log at the end has each one. This file is the working plan and the log of
 the work. The same content, written to be read, with diagrams and with today's
 code next to the new one: `tty-input-redesign.html`.
@@ -174,7 +174,8 @@ Two changes, and each removes a family of special cases.
   that a line can have (2 KB).
 - The marks. "A line ends with this byte", and "this place is an end of file:
   it ends a line and is not data". An empty line has no byte of its own to
-  carry the first one, which is why there are two cases.
+  carry the first one, which is why there are two cases. One mark is enough
+  for both: a marked 0 is an end of file.
 - `input_cond`: where the readers and `poll()` wait.
 
 All of it is allocated with the tty. Nothing else: no count of the lines, no
@@ -558,8 +559,8 @@ time. So each property is tested where it is real.
 Each step builds, passes the tests and the style check, and comes with its
 part of `tty-canonical-editing-redesign.md`.
 
-Done on 2026-12-28: steps 0 to 6, ESC c (decision 6) and the write that a
-signal ends, which are not among the steps. Next: step 7. The Log has what
+Done by 2026-12-29: steps 0 to 7, ESC c (decision 6) and the write that a
+signal ends, which are not among the steps. Next: step 8. The Log has what
 each one found.
 
 0. **The tests that judge the rewrite**: the serial runner with the scenarios
@@ -855,3 +856,7 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   characters anymore. The random test against the model has the switches of
   ICANON, as promised at step 0. The serial test `type_ahead` is what happens in
   real use: a command and its lines, typed while another program runs.
+- 2026-12-29, the review of step 7, by the architect: accepted, two commits.
+  One effect in real use: a Ctrl+D that is typed ahead, and that the shell
+  reads with its line editor, is a 0 now, and BusyBox's shell ignores it.
+  Before, it ended the shell. The same shell gets the same byte on Linux.
