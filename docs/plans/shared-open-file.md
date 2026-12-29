@@ -1,8 +1,8 @@
 # The shared open-file object: one handle behind every duplicate of a descriptor
 
-Status on 2026-12-27: the design is decided, in four points, by the owner.
-Nothing is implemented. This file is the working plan and will be the log of
-the work; the reasoning and the wider context are in
+Status on 2026-12-29: the design is decided, in four points, by the owner
+(2026-12-27), and so is the order of the work. The implementation has begun.
+This file is the working plan and the log of the work; the reasoning and the wider context are in
 `storage-stack-review.html` (proposal P2, defect D-1, question Q2).
 
 How the work is done: as for `io-cursor-plan.md`. Opus agents write the code
@@ -194,13 +194,46 @@ the lock.
 
 ## The order of the work
 
-To be written before the first commit, as a sequence of commits that each
-build and pass the tests. The constraint that shapes it: the count, the get
-and put, and the table's slot can come before anything is shared, with
-`dup()` and `fork()` still copying; sharing is then one commit that the
-tests above judge, and the hooks and `hb->pi` go after it.
+Decided on 2026-12-29. Each commit builds and passes the tests by itself.
+
+Before anything is shared. `dup()` and `fork()` still copy, and a program sees
+no change but for the fixes in 1 and 6:
+
+1. **Two open defects of sysfs, D-180 and D-181.** A second write on one
+   handle, and a write after a seek past the data. With a shared handle, a
+   second write on the same one is what each shell loop does.
+2. **A slot of the table is the handle and its flags.** `fd_flags` leaves the
+   handle.
+3. **`hb->pi` goes.** Its readers mean the current process. The design had
+   this after the sharing, but a child would then have a handle with its
+   parent's process in it.
+4. **The reference count, with get and put.** `get_fs_handle()` takes a
+   reference under `fslock`, and each lookup gives it back. The last put
+   releases the open file. A debug check: no system call returns holding one.
+5. **One mutex per handle**, taken by the VFS in `read`, `write`, `lseek` and
+   `getdents` on a file that has a position. Every field of every handle is
+   checked against the rule of decision 3.
+6. **A mapping holds a reference** (D-83). `remove_all_mappings_of_handle()`
+   goes, and `fork()` has no mappings to re-point: the child's ones hold the
+   same handle.
+
+The change:
+
+7. **`dup()` and `fork()` take a reference and copy nothing** (D-1), with the
+   acceptance tests above.
+
+What goes away after it:
+
+8. **The code of the copies:** `vfs_dup()`, the hooks of devfs, kernelfs and
+   sysfs, the pipe's count per descriptor, the test device whose `dup()`
+   fails, the way back of a `fork()` that failed halfway.
+9. **The names and the documents:** `on_close` is the release of an open
+   file; the review closes D-1, D-83, D-180 and D-181.
 
 ## Log
 
 - 2026-12-27: the four decisions, in a design discussion one point at a
   time. Recorded here, in the review (P2, Q2) and in the roadmap.
+- 2026-12-29: the order of the work, agreed with the owner. No commit since
+  the design has touched the files that it speaks of. One correction to it:
+  `hb->pi` has to go before the handles are shared, not after.
