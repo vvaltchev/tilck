@@ -307,3 +307,6 @@ What goes away after it:
   walks have a mutex of their own now, one for the whole sysfs. The hook of
   `dup()` cannot take it, as `fork()` calls that with the preemption disabled:
   so it does not store what the old handle has in its buffer anymore.
+- 2026-12-29, before step 4: ramfs has a list of the open handles of each
+  directory. The close of one takes the lock of that list now, so a handle that
+  is being closed is not reachable from there.

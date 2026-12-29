@@ -58,8 +58,16 @@ static void ramfs_on_close(fs_handle h)
     struct ramfs_inode *i = rh->inode;
 
     if (i->type == VFS_DIR) {
-        /* Remove this handle from h->inode->handles_list */
-        list_remove(&rh->node);
+
+        /*
+         * Remove this handle from h->inode->handles_list. Who removes an entry
+         * walks that list with this lock: see ramfs_dir_remove_entry().
+         */
+        ramfs_exlock(rh->fs);
+        {
+            list_remove(&rh->node);
+        }
+        ramfs_exunlock(rh->fs);
     }
 }
 
