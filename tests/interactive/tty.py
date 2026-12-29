@@ -12,3 +12,8 @@ send_string_to_vm(
     r"tty_gfxdeath,tty_unread,tty_poll,tty_wakeup{ret}"
 )
 wait_for_text("Tests passed 8/8")
+
+# By itself: with the others, the screen would change for more than the runner
+# waits for a stable one
+send_string_to_vm(r"clear; devshell -c runall tty_vmin{ret}")
+wait_for_text("Tests passed 1/1")

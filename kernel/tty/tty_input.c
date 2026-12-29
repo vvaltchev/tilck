@@ -696,16 +696,20 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
     return tty_keypress_handler_int(t, kb, ke);
 }
 
-/* Is there something for a read()? If not, a blocking one waits for it */
+/*
+ * Is there something to read? That's the question of poll() and select(). With
+ * ICANON, it's a line. Without it, VMIN says how many bytes: at least one, even
+ * if a read() does not wait for it when VMIN is 0.
+ */
 bool tty_read_ready_int(struct tty *t)
 {
     bool ready;
 
-    disable_preemption(); /* poll() asks too, with the preemption enabled */
+    disable_preemption();
     {
         ready = t->c_term.c_lflag & ICANON
             ? tty_inbuf_ready(t) > 0
-            : tty_inbuf_ready(t) >= t->c_term.c_cc[VMIN];
+            : tty_inbuf_ready(t) >= MAX(t->c_term.c_cc[VMIN], 1u);
     }
     enable_preemption();
     return ready;
@@ -758,27 +762,55 @@ static size_t tty_inbuf_take_bytes(struct tty *t, char *buf, size_t len)
 
 /*
  * Takes, from the input of the terminal, what a read() of `len` bytes has to
- * return, and sets `count` to its length. Returns false if there is nothing to
- * read yet. It's all in the caller's section: no other reader takes a part of
- * the same bytes, and no flush comes in the middle.
+ * return, and sets `count` to its length. With ICANON, that's a line. Without
+ * it, that's all that is there, if there are `min_len` bytes at least. Returns
+ * false if there is not that yet, and then nothing is taken. It's all in the
+ * caller's section: no other reader takes a part of the same bytes, and no
+ * flush comes in the middle.
  */
 static bool
-tty_inbuf_take(struct tty *t, char *buf, size_t len, size_t *count)
+tty_inbuf_take(struct tty *t,
+               char *buf,
+               size_t len,
+               size_t min_len,
+               size_t *count)
 {
-    /* In raw mode, just the minimum that the program has asked for */
-    const size_t min_len = MAX(t->c_term.c_cc[VMIN], 1u);
+    const bool canon = !!(t->c_term.c_lflag & ICANON);
 
-    ASSERT(!is_preemption_enabled());
-
-    if (!tty_read_ready_int(t))
+    if (tty_inbuf_ready(t) < (canon ? 1 : min_len))
         return false;
 
-    *count = t->c_term.c_lflag & ICANON
+    *count = canon
         ? tty_inbuf_take_line(t, buf, len)
-        : tty_inbuf_take_bytes(t, buf, MIN(len, min_len));
+        : tty_inbuf_take_bytes(t, buf, len);
 
     tty_resume_source(t);
     return true;
+}
+
+/*
+ * How many bytes a read() of `len` waits for, without ICANON: VMIN, or all that
+ * it asks for, if that's less. With O_NONBLOCK it does not wait: one byte is
+ * enough.
+ *
+ * That's decided when the read() begins, as on Linux, no matter what happens to
+ * the termios while it sleeps. When a program sets VMIN to 0, another read()
+ * can be waiting already, for a line or for a byte. That one must not return 0
+ * with no input: for its program, it would be the end of the file.
+ */
+static size_t
+tty_get_min_read_len(struct tty *t, struct devfs_handle *h, size_t len)
+{
+    size_t min_len = 1;
+
+    disable_preemption(); /* ICANON and VMIN have to be of the same termios */
+    {
+        if (!(t->c_term.c_lflag & ICANON))
+            min_len = MIN((size_t)t->c_term.c_cc[VMIN], len);
+    }
+    enable_preemption();
+
+    return h->fl_flags & O_NONBLOCK ? MIN(min_len, 1u) : min_len;
 }
 
 /*
@@ -846,7 +878,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 {
     struct task *const curr = get_curr_task();
     char buf[TTY_INPUT_BS];
-    size_t count;
+    size_t len, min_len, count;
     int rc;
 
     ASSERT(is_preemption_enabled());
@@ -858,10 +890,13 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
     if (!c->left)
         return 0;
 
+    len = MIN(c->left, sizeof(buf));
+    min_len = tty_get_min_read_len(t, h, len);
+
     /*
-     * Wait until there is something to return: a line in canonical mode, VMIN
-     * bytes in raw mode. Until then, a line is still in the ring, where VERASE
-     * can edit it.
+     * Wait until there is something to return: a line with ICANON, `min_len`
+     * bytes without it. Until then, all of it stays in the terminal: this task
+     * has nothing that a flush, or another reader, could miss.
      *
      * The task looks at all that can end its wait, and then goes to sleep, in
      * one section with the preemption disabled. So, nothing can come between
@@ -890,7 +925,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
             continue;
         }
 
-        if (tty_inbuf_take(t, buf, MIN(c->left, sizeof(buf)), &count)) {
+        if (tty_inbuf_take(t, buf, len, min_len, &count)) {
             enable_preemption();
             break;
         }

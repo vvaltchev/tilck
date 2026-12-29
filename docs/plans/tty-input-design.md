@@ -860,3 +860,43 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   One effect in real use: a Ctrl+D that is typed ahead, and that the shell
   reads with its line editor, is a 0 now, and BusyBox's shell ignores it.
   Before, it ended the shell. The same shell gets the same byte on Linux.
+- 2026-12-29, step 8: the measure on Linux 7.3, on a pseudo terminal without
+  ICANON and with VTIME 0. A read() is of 64 bytes, if not said. "Ready" is what
+  poll() and select() say.
+
+  | VMIN | what is there | Linux |
+  |---|---|---|
+  | 1 | `abcdef` | ready; `abcdef` |
+  | 1 | `abcdef`, read() of 3 | `abc`, `def` |
+  | 1 | nothing | not ready; it waits, or EAGAIN with O_NONBLOCK |
+  | 5 | `abc`, then `d`, then `ef` | not ready; it waits, then `abcdef` |
+  | 5 | `abc`, read() of 3, or of 2 | `abc`, or `ab`, at once |
+  | 5 | `abcdefgh` | ready; `abcdefgh` |
+  | 5 | `abc`, O_NONBLOCK | `abc`, then EAGAIN |
+  | 0 | nothing, O_NONBLOCK or not | not ready; 0 |
+  | 0 | `abc`, O_NONBLOCK or not | ready; `abc` |
+  | 255 | 254 bytes, then one more | not ready, then ready |
+  | 1, 0, or 64 | 200 bytes, read() of 256 | 200 bytes |
+  | 65 or more | 200 bytes, read() of 256 | 64 bytes |
+
+  And a read() that waits already, while something changes:
+
+  | it waits with | then | Linux |
+  |---|---|---|
+  | VMIN 5, `abc` there | VMIN is 1, `d`, `e` | it waits up to `abcde` |
+  | VMIN 1 | VMIN is 0, `a` | it waits, then `a` |
+  | ICANON | off, with VMIN 0, `a` | it waits, then `a` |
+  | VMIN 1 | ICANON, `a`, Enter | it waits, then `a\n` |
+  | VMIN 5, `abc` there | a signal | `abc` |
+  | VMIN 5, `abc` there | another read(), O_NONBLOCK | EAGAIN for that one |
+
+  All the rows are the same here, but for three. With VMIN over 64, a read() on
+  Linux returns 64 bytes, and not even as many as VMIN: here it gets all of
+  them. And the last two: on Linux, who waits has taken the three bytes already.
+  Here they stay in the terminal until there are five. So a signal gives EINTR
+  and the bytes are for the next read(), and another reader finds them.
+- 2026-12-29, step 8. Problems 12 and 13. How many bytes a read() waits for is
+  min(VMIN, size), decided when it begins. That also closes a case that nobody
+  had seen: a program that sets VMIN to 0 gave a false end of the file to the
+  others that were waiting. The system test `tty_vmin` has the readers that
+  wait, and `paste` has a part with ICANON off.

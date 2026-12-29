@@ -70,6 +70,16 @@ it happens: later, nobody can tell. The first design looked for it later, in the
 map of the tabs. That was only for the tabs, it had to follow each change of the
 screen, and it cost a store in memory for each character that anybody wrote.
 
+**What a read gets.** With ICANON, a line, or the part of it that it asks for.
+Without it, all that is there, up to what it asks for, when there are VMIN bytes
+at least. It never waits for more than it asks for, and with O_NONBLOCK one byte
+is enough. With VMIN at 0 it does not wait, and returns 0 when there is nothing,
+while poll() and select() say that there is nothing to read. How many bytes a
+read waits for is decided when it begins, as on Linux: the ones that sleep
+already don't care about a new VMIN. Until there are enough, the bytes stay in
+the terminal: a reader that sleeps has nothing of its own. VTIME is not
+supported: it's as if it were 0.
+
 **A reader sleeps until there is something for it**, with no timeout. It looks
 at the input and goes to sleep in one section with the preemption disabled.
 Whatever can give something to read wakes up all the tasks that wait, in a

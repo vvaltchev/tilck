@@ -1045,6 +1045,138 @@ out:
     return 0;
 }
 
+/*
+ * A blocking read(), by another process, that has to wait: the input is just
+ * `requests` answers of the terminal, 4 bytes each. Then the termios become the
+ * ones in `after`, and it still has to wait. One more answer ends it, and it
+ * must have got `expected`.
+ */
+static bool
+tty_vmin_waiting_read(const char *what,
+                      int fd,
+                      const struct termios *before,
+                      int requests,
+                      const struct termios *after,
+                      const char *expected)
+{
+    struct pollfd pfd = { .events = POLLIN };
+    char buf[16] = {0};
+    bool waits, returned;
+    int pid, rc, fds[2];
+
+    tcsetattr(fd, TCSAFLUSH, before);
+
+    for (int i = 0; i < requests; i++) {
+        rc = write(fd, "\033[5n", 4);
+        DEVSHELL_CMD_ASSERT(rc == 4);
+    }
+
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        rc = read(fd, buf, sizeof(buf) - 1);
+        exit(write(fds[1], buf, sizeof(buf)) != sizeof(buf));
+    }
+
+    usleep(20 * 1000);
+    tcsetattr(fd, TCSANOW, after);
+    pfd.fd = fds[0];
+    waits = poll(&pfd, 1, 100) == 0;
+
+    rc = write(fd, "\033[5n", 4);
+    DEVSHELL_CMD_ASSERT(rc == 4);
+    returned = poll(&pfd, 1, 2000) == 1;
+
+    if (returned) {
+        rc = read(fds[0], buf, sizeof(buf));
+        DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+    }
+
+    kill(pid, SIGKILL);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    close(fds[0]);
+    close(fds[1]);
+
+    if (!waits)
+        printf("    %s: it does not wait\n", what);
+
+    return tty_unread_compare(what, buf, expected) && waits && returned;
+}
+
+/*
+ * Test VMIN, without ICANON: what poll() and select() say, how much a read()
+ * gets, and that one that waits already does not care about a new VMIN. Without
+ * that, a program that waits for a line would find the end of the file, when
+ * another one sets VMIN to 0. The expected values are the ones of Linux,
+ * measured with a pseudo terminal. As tty_kbflush, it runs only on a video
+ * terminal.
+ */
+int cmd_tty_vmin(int argc, char **argv)
+{
+    struct termios tio, min0, min1, min5;
+    char buf[16] = {0};
+    bool ok = true;
+    int fd, rc;
+
+    fd = open("/dev/tty", O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    if (!tty_unread_begin(fd, &tio))
+        goto out;
+
+    min0 = tio;
+    min0.c_lflag &= ~ICANON;
+    min1 = min0;
+    min5 = min0;
+    min0.c_cc[VMIN] = 0;
+    min1.c_cc[VMIN] = 1;
+    min5.c_cc[VMIN] = 5;
+
+    tcsetattr(fd, TCSAFLUSH, &min0);
+    ok &= !tty_poll_is_ready(fd, false) && !tty_poll_is_ready(fd, true);
+    rc = read(fd, buf, sizeof(buf));
+    printf("VMIN 0, no input: ok: %d, read(): %d, expected: 0\n", ok, rc);
+    ok &= rc == 0;
+
+    ok &= tty_kbflush_make_input(fd);
+    ok &= tty_poll_is_ready(fd, false) && tty_poll_is_ready(fd, true);
+    rc = read(fd, buf, sizeof(buf));
+    printf("VMIN 0, 4 bytes: ok: %d, read(): %d, expected: 4\n", ok, rc);
+    ok &= rc == 4;
+
+    tcsetattr(fd, TCSAFLUSH, &min5);
+    ok &= !tty_kbflush_make_input(fd) && !tty_poll_is_ready(fd, true);
+    rc = read(fd, buf, 4);
+    printf("VMIN 5, read() of 4: ok: %d, read(): %d, expected: 4\n", ok, rc);
+    ok &= rc == 4;
+
+    ok &= !tty_kbflush_make_input(fd);
+    ok &= tty_kbflush_make_input(fd);
+    rc = read(fd, buf, sizeof(buf));
+    printf("VMIN 5, 8 bytes: ok: %d, read(): %d, expected: 8\n", ok, rc);
+    ok &= rc == 8;
+
+    printf("A read() that waits, and new termios\n");
+    ok &= tty_vmin_waiting_read("VMIN 5, then 1", fd,
+                                &min5, 1, &min1, "\033[0n\033[0n");
+    ok &= tty_vmin_waiting_read("VMIN 1, then 0", fd,
+                                &min1, 0, &min0, "\033[0n");
+    ok &= tty_vmin_waiting_read("ICANON, then VMIN 0", fd,
+                                &tio, 0, &min0, "\033[0n");
+    ok &= tty_vmin_waiting_read("VMIN 1, then ICANON", fd,
+                                &min1, 0, &tio, "\033[0n");
+
+out:
+    tty_unread_end(fd);
+    close(fd);
+    DEVSHELL_CMD_ASSERT(ok);
+    return 0;
+}
+
 /* What a process that waits for a line says, when it gets one */
 struct tty_wakeup_msg {
     long when_ms;

@@ -23,3 +23,11 @@ run_in_shell("cat /tmp/pasted", OUTPUT)
 start_program('sh -c "sleep 1; read x; cat > /tmp/later"')
 type_and_expect(TYPED, OUTPUT + SHELL_PROMPT)
 run_in_shell("cat /tmp/later", b"\r\n".join(LINES[1:]) + b"\r\n")
+
+# With ICANON off, each read() takes all that is there, and not just a line. The
+# end of the file would be a character as any other: it's not typed.
+start_program(f'sh -c "stty -icanon; echo raw; head -c {len(TYPED) - 1} '
+              f'> /tmp/raw; stty icanon"')
+expect(b"raw\r\n")
+type_and_expect(TYPED[:-1], OUTPUT + SHELL_PROMPT)
+run_in_shell("cat /tmp/raw", OUTPUT)

@@ -2508,9 +2508,61 @@ TEST_F(console_test_read, a_reset_of_the_terminal_does_not_touch_the_tty)
     console_write("\033c");
     EXPECT_TRUE(t->mediumraw_mode);
     EXPECT_EQ(memcmp(&t->c_term, &saved, sizeof(saved)), 0);
-    EXPECT_EQ(read_tty(&h1), "a");
-    EXPECT_EQ(read_tty(&h1), "b");
+    EXPECT_EQ(read_tty(&h1), "ab");
     EXPECT_EQ(read_tty(&h1), nothing);
+}
+
+/*
+ * Without ICANON, VMIN says how many bytes a read() waits for, but it never
+ * waits for more than it asks for, and it takes all that is there. The values
+ * are the ones of Linux, measured with a pseudo terminal, but for the last row:
+ * when VMIN is over 64, Linux returns 64 bytes, and not even as many as VMIN.
+ */
+TEST_F(console_test_read, vmin)
+{
+    const int blocking = 0;
+    const int nonblock = O_NONBLOCK;
+
+    const struct {
+        u8 vmin;
+        string typed;
+        bool ready;                 /* what poll() and select() say */
+        int flags;
+        size_t n;                   /* how much each read() asks for */
+        vector<string> reads;       /* what each read() gets */
+    } cases[] = {
+        { 1,   "",               false, nonblock, 64,  {nothing}          },
+        { 1,   "abcdef",         true,  blocking, 64,  {"abcdef"}         },
+        { 1,   "abcdef",         true,  blocking, 3,   {"abc", "def"}     },
+        { 5,   "abc",            false, blocking, 3,   {"abc"}            },
+        { 5,   "abc",            false, blocking, 2,   {"ab"}             },
+        { 5,   "abc",            false, nonblock, 64,  {"abc", nothing}   },
+        { 5,   "abcde",          true,  blocking, 64,  {"abcde"}          },
+        { 5,   "abcdefgh",       true,  blocking, 64,  {"abcdefgh"}       },
+        { 0,   "",               false, blocking, 64,  {""}               },
+        { 0,   "",               false, nonblock, 64,  {""}               },
+        { 0,   "abc",            true,  blocking, 64,  {"abc", ""}        },
+        { 0,   "abc",            true,  nonblock, 64,  {"abc", ""}        },
+        { 255, string(254, 'x'), false, nonblock, 9,   {string(9, 'x')}   },
+        { 255, string(255, 'x'), true,  blocking, 256, {string(255, 'x')} },
+    };
+
+    set_lflags(ICANON, false);
+
+    for (const auto &c : cases) {
+
+        const string ctx = "VMIN: " + to_string(c.vmin) + ", " + c.typed +
+                           ", n: " + to_string(c.n);
+
+        tty_inbuf_reset(t);
+        set_cc(VMIN, c.vmin);
+        type(c.typed);
+        EXPECT_EQ(tty_read_ready_int(t), c.ready) << ctx;
+        h1.fl_flags = c.flags;
+
+        for (const string &s : c.reads)
+            EXPECT_EQ(read_tty(&h1, c.n), s) << ctx;
+    }
 }
 
 /*
@@ -2811,14 +2863,8 @@ TEST_F(console_test_read, what_was_typed_with_other_termios)
                 type(step);
         }
 
-        while ((s = read_tty(&h1, c.n)) != nothing) {
-
-            /* Without ICANON, how many they are is another matter */
-            if (reads.empty() || (t->c_term.c_lflag & ICANON))
-                reads.push_back(s);
-            else
-                reads.back() += s;
-        }
+        while ((s = read_tty(&h1, c.n)) != nothing)
+            reads.push_back(s);
 
         EXPECT_EQ(reads, c.reads) << PrintToString(c.steps) << ", " << c.n;
     }
@@ -2848,6 +2894,7 @@ struct input_model {
     deque<string> lines;    /* with ICANON */
     string line;
     string bytes;           /* without it */
+    size_t vmin;
 
     size_t size() const {
 
@@ -2863,8 +2910,9 @@ struct input_model {
         return canon && (c == '\n' || c == eof || (eol && c == eol));
     }
 
+    /* For poll(). Without ICANON, VMIN counts, but 0 is as 1 */
     bool ready() const {
-        return !(canon ? lines.empty() : bytes.empty());
+        return canon ? !lines.empty() : bytes.size() >= (vmin ? vmin : 1);
     }
 
     void switch_canon() {
@@ -2928,9 +2976,13 @@ struct input_model {
         bytes.clear();
     }
 
-    /* Without ICANON, that's as many bytes as VMIN: just one */
+    /* Is there nothing for a read() that does not wait? */
+    bool must_wait() const {
+        return canon ? lines.empty() : vmin && bytes.empty();
+    }
+
     string read_bytes(size_t n) {
-        const string res = bytes.substr(0, min(n, (size_t)1));
+        const string res = bytes.substr(0, n);
         bytes.erase(0, res.size());
         return res;
     }
@@ -2953,10 +3005,10 @@ struct input_model {
 
 /*
  * Any sequence of what can happen to the input: keys, replies of the terminal,
- * a flush, a switch of ICANON, and two programs that read it, a part of a line
- * at a time or more. The buffer gets full, sometimes. After each step, there
- * must be something to read, or not, as in the model, and what a program gets
- * must be the same.
+ * a flush, a switch of ICANON, another VMIN, and two programs that read it, a
+ * part of a line at a time or more. The buffer gets full, sometimes. After each
+ * step, there must be something to read, or not, as in the model, and what a
+ * program gets must be the same.
  */
 TEST_F(console_test_read, any_sequence_of_operations)
 {
@@ -2976,6 +3028,7 @@ TEST_F(console_test_read, any_sequence_of_operations)
             {},
             {},
             {},
+            1,
         };
 
         /* With ICANON, a key that erases. Without it, a byte as the others */
@@ -2993,6 +3046,7 @@ TEST_F(console_test_read, any_sequence_of_operations)
         tty_inbuf_reset(t);
         set_lflags(ICANON, true);
         set_cc(VEOL, (u8)m.eol);
+        set_cc(VMIN, (u8)m.vmin);
 
         for (int j = 0; j < 1000; j++) {
 
@@ -3055,10 +3109,15 @@ TEST_F(console_test_read, any_sequence_of_operations)
                 set_lflags(ICANON, !m.canon);
                 m.switch_canon();
 
+            } else if (what < 87) {
+
+                m.vmin = rnd(8);
+                set_cc(VMIN, (u8)m.vmin);
+
             } else {
 
                 const size_t n = rnd(4) ? 1 + rnd(8) : 2 * TTY_INPUT_BS;
-                const string exp = !m.ready() ? nothing :
+                const string exp = m.must_wait() ? nothing :
                                    m.canon ? m.read_line(n) : m.read_bytes(n);
 
                 ASSERT_EQ(read_tty(rnd(2) ? &h1 : &h2, n), exp) << ctx;
