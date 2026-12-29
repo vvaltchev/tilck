@@ -6,6 +6,7 @@
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/interrupts.h>
+#include <tilck/kernel/worker_thread.h>
 
 void kcond_init(struct kcond *c)
 {
@@ -29,50 +30,50 @@ bool kcond_is_anyone_waiting(struct kcond *c)
  *
  * With kopt_panic_kb, one task goes on after a panic, to run the debugger, and
  * there is no scheduler. The only interrupts are the ones of its input: the
- * keyboard or the serial port. The whole work of the driver is done in their
- * handlers, up to the signal of the condition, and disabling the preemption
- * does not keep them out. So, a signal can come at any point: also between the
- * task's look at what it waits for and its wait, when nobody is waiting yet.
+ * keyboard or the serial port. Their handlers queue a job for a worker thread,
+ * as always, but no thread will run it: the task does it, here. So, waiting
+ * means running the jobs as they come, and halting the CPU when there are none.
  *
- * But nobody has to be found, as only one task can wait. It's enough to count
- * the signals, of all the conditions together, and to remember how many they
- * were when the last wait returned. A wait ends as soon as there is a new one,
- * and then the task looks again:
+ * All that can change what the task waits for, and signal the condition, is in
+ * those jobs. As they run only during a wait, nothing can happen between the
+ * task's look at what it waits for and the wait.
  *
- *    - If the signal came after the last look, that's what has to happen.
- *
- *    - If it came before that look, the task has already seen what the signal
- *      was about: it just looks once more than necessary.
- *
- * The count is checked with the interrupts disabled, and it's the halt itself
- * that enables them. So, a signal that comes after the check ends the halt.
+ * A signal does not have to find who waits: it's the task that is running the
+ * job. The count of the signals, of all the conditions together, is how the
+ * wait knows that a job has signalled one, and that the task has to look again.
+ * Most of the jobs don't, as the one of a key in the middle of a line.
  */
-static atomic_int_t panic_signals;
-static int panic_signals_seen;
+static int panic_signals;
 
 static void kcond_signal_in_panic(void)
 {
-    atomic_fetch_add(&panic_signals, 1);
+    panic_signals++;
 }
 
 static void kcond_wait_in_panic(bool sig)
 {
-    ASSERT(are_interrupts_enabled()); /* otherwise, no signal can come */
+    const int old_signals = panic_signals;
 
-    disable_interrupts_forced();
-    {
-        while (atomic_load(&panic_signals) == panic_signals_seen) {
+    ASSERT(are_interrupts_enabled()); /* otherwise, no job can come */
 
-            if (sig && pending_signals())
-                break; /* Ctrl+C, for example: see kcond_wait_sig() */
+    while (panic_signals == old_signals) {
 
+        if (sig && pending_signals())
+            break; /* Ctrl+C, for example: see kcond_wait_sig() */
+
+        /*
+         * No job can come between the check and the halt, as it's the halt that
+         * enables the interrupts. One that comes later ends the halt.
+         */
+        disable_interrupts_forced();
+
+        if (wth_has_queued_jobs())
+            enable_interrupts_forced();
+        else
             enable_interrupts_and_halt();
-            disable_interrupts_forced();
-        }
 
-        panic_signals_seen = atomic_load(&panic_signals);
+        wth_run_queued_jobs();
     }
-    enable_interrupts_forced();
 }
 
 /*
@@ -100,8 +101,8 @@ kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
     if (UNLIKELY(in_panic())) {
 
         /* The mutex, if any, stays locked: there is nobody else to take it */
-        kcond_wait_in_panic(sig);
         enable_preemption();
+        kcond_wait_in_panic(sig);
         return true;
     }
 

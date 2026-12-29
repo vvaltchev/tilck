@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# pylint: skip-file
+#
+# NOTE: this file, as all the others in this directory, runs in the same global
+# context as its runner (run_serial_test).
+
+# The debugger that the kernel runs after a panic, with the option -pk. There is
+# no scheduler, and one task does everything: the debugger, and the job that the
+# interrupt handler of the serial port queues, when the debugger waits for a
+# line. Each line has to get its answer with no need of another key, also when
+# the interrupt comes while the task is about to halt the CPU.
+ANSWER = b"Unrecognized command '%s'\r\n> "
+
+# Many lines in one go. How many of them have their echo before each answer
+# depends on when they come. But a job never interrupts the debugger, so an echo
+# is never in the middle of an answer: without the answers, all the echoes are
+# there, one after the other.
+def type_lines(lines, answer):
+
+    echo = b"".join(l + b"\r\n" for l in lines)
+    count = len(echo) + sum(len(answer % l) for l in lines)
+    deadline = time.monotonic() + STEP_TIMEOUT
+    console.send(b"".join(l + b"\r" for l in lines))
+
+    while len(console.unread) < count:
+        console.receive_more(deadline, f"{count} bytes")
+
+    rest = console.unread
+
+    for l in lines:
+        rest = rest.replace(answer % l, b"", 1)
+
+    if rest != echo:
+        raise SerialTestFailure(
+            Fail.some_tests_failed,
+            f"The answers or the echoes are not whole.\nGot: {console.unread}"
+        )
+
+    console.unread = b""
+
+start_program("devshell -c selftest panic")
+wait_for(rb"KERNEL PANIC")
+wait_for(rb"panic debugger ---\r\n> ")
+
+for i in range(100):
+    type_and_expect(b"one\r", b"one\r\n" + ANSWER % b"one")
+
+for i in range(100):
+    type_lines([b"line%02d" % n for n in range(60)], ANSWER)

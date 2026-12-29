@@ -83,19 +83,6 @@ static void serial_handle_irq(struct serial_device *dev)
     if (UNLIKELY(!dev->tty))
         return; /* nobody is there for its bytes: the interrupt stays off */
 
-    if (UNLIKELY(in_panic())) {
-
-        /* Special panic-only trick: see the comment in
-         * keyboard_irq_handler() */
-        ulong val;
-        disable_interrupts(&val);
-        {
-            ser_bh_handler(dev);
-        }
-        enable_interrupts(&val);
-        return;
-    }
-
     /* It cannot fail: the queue has room for the jobs of all the ports */
     VERIFY(wth_enqueue_on(dev->wth, &ser_bh_handler, dev));
 }

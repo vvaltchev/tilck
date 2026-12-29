@@ -18,9 +18,13 @@
 extern "C" {
 
     #include <tilck/kernel/kmalloc.h>
+    #include <tilck/kernel/hal.h>
+    #include <tilck/kernel/sched.h>
     #include <tilck/kernel/worker_thread.h>
     #include "kernel/wth_int.h" // private header
 }
+
+extern volatile bool __in_panic;   /* as declared by in_panic() */
 
 using namespace std;
 using namespace testing;
@@ -145,6 +149,55 @@ TEST_F(worker_thread_test, advanced)
 
     // There are no more jobs, expecting the RUN failed.
     ASSERT_FALSE(res);
+}
+
+static struct kcond panic_test_cond;
+static vector<int> panic_test_jobs;
+
+static void panic_test_job(void *arg)
+{
+    const int n = (int)(long)arg;
+    panic_test_jobs.push_back(n);
+
+    if (n == 3)
+        kcond_signal_one(&panic_test_cond);
+}
+
+/*
+ * In panic, the only task runs the jobs by itself when it waits on a condition,
+ * until one of them signals it. It never runs the ones that were queued before
+ * the panic.
+ */
+TEST_F(worker_thread_test, wait_in_panic)
+{
+    struct worker_thread *wth = wth_find_worker(WTH_PRIO_HIGHEST);
+
+    kcond_init(&panic_test_cond);
+    panic_test_jobs.clear();
+
+    ASSERT_FALSE(wth_has_queued_jobs());
+    ASSERT_TRUE(wth_enqueue_on(wth, &panic_test_job, TO_PTR(1)));
+    ASSERT_TRUE(wth_has_queued_jobs());
+
+    disable_interrupts_forced();
+    {
+        wth_drop_queued_jobs();
+    }
+    enable_interrupts_forced();
+    ASSERT_FALSE(wth_has_queued_jobs());
+
+    __in_panic = true;
+    force_enable_preemption();         /* a task's context */
+
+    EXPECT_TRUE(wth_enqueue_on(wth, &panic_test_job, TO_PTR(2)));
+    EXPECT_TRUE(wth_enqueue_on(wth, &panic_test_job, TO_PTR(3)));
+    EXPECT_TRUE(kcond_wait(&panic_test_cond, NULL, KCOND_WAIT_FOREVER));
+
+    disable_preemption();              /* the test binary's initial state */
+    __in_panic = false;
+
+    EXPECT_FALSE(wth_has_queued_jobs());
+    EXPECT_EQ(panic_test_jobs, vector<int>({2, 3}));
 }
 
 TEST_F(worker_thread_test, chaos)

@@ -23,7 +23,10 @@ import subprocess
 RUNNERS_DIR = '@CMAKE_SOURCE_DIR@/tests/runners'
 SERIAL_TESTS = '@CMAKE_SOURCE_DIR@/tests/serial'
 SERIAL_TWO_PORTS = '@CMAKE_SOURCE_DIR@/tests/serial/two_ports'
+SERIAL_PANIC = '@CMAKE_SOURCE_DIR@/tests/serial/panic'
 SERIAL_FAILING = '@CMAKE_SOURCE_DIR@/tests/serial/failing'
+KERNEL_SELFTESTS = '@KERNEL_SELFTESTS@'
+MOD_debugpanel = '@MOD_debugpanel@'
 KERNEL_DIRECT_BOOT_FILE = '@KERNEL_DIRECT_BOOT_FILE@'
 FATPART_FILE = '@CMAKE_BINARY_DIR@/fatpart'
 KERNEL_FORCE_TC_ISYSTEM = '@KERNEL_FORCE_TC_ISYSTEM@'
@@ -45,6 +48,9 @@ from lib.boot_modes import VmConfig, get_direct_boot_args
 # No messages from the "sched alive" thread, one per second, which some builds
 # have: here, the bytes of the kernel come on the same line as all the others.
 KERNEL_CMDLINE = '-sercon -noacpi -pr -sat 0'
+
+# With this option too, the kernel runs its debugger after a panic
+PANIC_DEBUGGER_OPT = ' -pk'
 
 # How long a test waits for the bytes that have to come, in seconds. The longest
 # wait is the first one, for the shell's prompt after the boot. That takes less
@@ -230,14 +236,22 @@ def run_in_shell(cmd, output):
 
 ###############################################################################
 
-# The directories of the tests that can run on this architecture. In the VMs for
-# riscv64 there is just one serial port.
+# The directories of the tests that can run on this build. In the VMs for
+# riscv64 there is just one serial port. The tests in `panic` need a self test,
+# to make the kernel panic, and the debugger, which is in the debug panel.
 def get_test_dirs():
 
-    if ARCH in ['i386', 'x86_64']:
-        return [SERIAL_TESTS, SERIAL_TWO_PORTS]
+    dirs = [SERIAL_TESTS]
 
-    return [SERIAL_TESTS]
+    if ARCH in ['i386', 'x86_64']:
+        dirs.append(SERIAL_TWO_PORTS)
+
+    if is_cmake_opt_enabled(KERNEL_SELFTESTS) and \
+       is_cmake_opt_enabled(MOD_debugpanel):
+
+        dirs.append(SERIAL_PANIC)
+
+    return dirs
 
 def get_test_file(name):
 
@@ -259,9 +273,15 @@ def dump_list_of_tests():
         if f.endswith(".py"):
             raw_print(os.path.splitext(f)[0])
 
-def start_vm(two_ports):
+# Starts the VM for a test that is in `test_dir`
+def start_vm(test_dir):
 
     global g_process, console, com3
+
+    cmdline = KERNEL_CMDLINE
+
+    if test_dir == SERIAL_PANIC:
+        cmdline += PANIC_DEBUGGER_OPT
 
     vm = VmConfig(
         arch=ARCH,
@@ -275,7 +295,7 @@ def start_vm(two_ports):
     )
 
     # Not with -nographic, as there Ctrl+A is a key for QEMU itself
-    args = get_direct_boot_args(vm, KERNEL_CMDLINE) + [
+    args = get_direct_boot_args(vm, cmdline) + [
         '-display', 'none',
         '-monitor', 'none',
         '-serial', 'stdio',
@@ -283,7 +303,7 @@ def start_vm(two_ports):
 
     qemu_fds = []
 
-    if two_ports:
+    if test_dir == SERIAL_TWO_PORTS:
 
         # Nothing on COM2, and the other end of a socket on COM3
         ours, theirs = [ s.detach() for s in socket.socketpair() ]
@@ -398,7 +418,7 @@ def main():
         detect_kvm(QEMU_BIN)
 
     g_deadline = time.monotonic() + args.timeout
-    start_vm(os.path.dirname(file) == SERIAL_TWO_PORTS)
+    start_vm(os.path.dirname(file))
 
     try:
 

@@ -298,6 +298,68 @@ void wth_run(void *arg)
     }
 }
 
+/*
+ * The jobs in panic
+ *
+ * With kopt_panic_kb, one task goes on after a panic, to run the debugger, and
+ * no worker thread runs anymore. The interrupt handlers of the debugger's input
+ * queue their jobs as always, and the task runs them each time that it waits:
+ * see kcond_wait_in_panic(). So, a job never interrupts the code of the task,
+ * and what they have in common needs no more care than out of panic.
+ *
+ * Who queues a job wakes up the thread too. That changes nothing there, as the
+ * scheduler does not leave the current task: sched_should_return_immediately().
+ */
+
+/*
+ * Called when a panic begins, with the interrupts disabled. The jobs that are
+ * in the queues by then belong to a system that is gone, whoever queued them:
+ * they must not run in the debugger. The queues are made new again, instead of
+ * being read, as the panic could come in the middle of a write in one of them.
+ *
+ * A driver whose job is lost has to be able to go on. The one of the keyboard
+ * keeps what it has read in a buffer, that the job of the next key will find.
+ * The interrupt of a serial port stays off until its job turns it on again: for
+ * that, there is tty_setup_for_panic().
+ */
+void wth_drop_queued_jobs(void)
+{
+    ASSERT(!are_interrupts_enabled());
+
+    for (int i = 0; i < worker_threads_cnt; i++) {
+
+        struct worker_thread *const t = worker_threads[i];
+        safe_ringbuf_init(&t->rb, t->rb.max_elems, t->rb.elem_size, t->jobs);
+    }
+}
+
+bool wth_has_queued_jobs(void)
+{
+    for (int i = 0; i < worker_threads_cnt; i++) {
+        if (!safe_ringbuf_is_empty(&worker_threads[i]->rb))
+            return true;
+    }
+
+    return false;
+}
+
+/*
+ * Run all the queued jobs, in the current task. Only in panic: see above. The
+ * timers with a deferred callback are not here, as there is no timer interrupt.
+ */
+void wth_run_queued_jobs(void)
+{
+    struct wjob job;
+
+    ASSERT(in_panic());
+    ASSERT(is_preemption_enabled());
+
+    for (int i = 0; i < worker_threads_cnt; i++) {
+        while (safe_ringbuf_read_elem(&worker_threads[i]->rb, &job))
+            job.func(job.arg);
+    }
+}
+
 struct task *wth_get_runnable_thread(void)
 {
     struct worker_thread *selected = NULL;

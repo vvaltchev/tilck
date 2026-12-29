@@ -19,6 +19,7 @@
 #include <tilck/kernel/irq.h>
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/system_mmap.h>
+#include <tilck/kernel/worker_thread.h>
 
 volatile bool __in_panic;
 volatile bool __in_double_fault;
@@ -171,6 +172,7 @@ NORETURN void panic(const char *fmt, ...)
 
         disable_preemption();
         iterate_over_tasks(&stop_all_other_tasks, NULL);
+        wth_drop_queued_jobs();
         enable_interrupts_forced();
     }
 
