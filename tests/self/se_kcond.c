@@ -119,3 +119,46 @@ void selftest_kcond(void)
 }
 
 REGISTER_SELF_TEST(kcond, se_short, &selftest_kcond)
+
+static atomic_int_t atomic_test_event;
+
+static void kcond_atomic_thread(void *unused)
+{
+    atomic_store(&atomic_test_event, 1);
+    kcond_signal_all(&cond);
+}
+
+/*
+ * We have looked for the event of a thread and we are about to sleep, while
+ * that thread is ready to run and to signal the condition. If it could do that
+ * before the sleep, we would sleep until the timeout.
+ */
+void selftest_kcond_atomic(void)
+{
+    int tid;
+
+    kcond_init(&cond);
+
+    for (int i = 0; i < 100; i++) {
+
+        atomic_store(&atomic_test_event, 0);
+        disable_preemption();
+
+        tid = kthread_create(&kcond_atomic_thread, 0, NULL);
+        VERIFY(tid > 0);
+        sched_set_need_resched();
+        VERIFY(!atomic_load(&atomic_test_event));
+
+        if (!kcond_wait_sig_atomic(&cond, KRN_TIMER_HZ))
+            panic("[iteration %d]: the signal is lost", i);
+
+        VERIFY(is_preemption_enabled());
+        VERIFY(atomic_load(&atomic_test_event));
+        kthread_join(tid, true);
+    }
+
+    kcond_destroy(&cond);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(kcond_atomic, se_short, &selftest_kcond_atomic)

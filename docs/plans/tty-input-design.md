@@ -561,3 +561,9 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   rule of today for a full buffer, where the end of a line takes the place of
   the byte before it: step 6 changes that in the model too. It has no change of
   ICANON yet, for the same reason: it comes with steps 6 and 7.
+- 2026-12-28, step 1 is on hold. It would lose a part of what is typed faster
+  than a program reads it, as a text of more than 1 KB pasted on QEMU's serial
+  console: today that waits for the reader. The owner has to choose.
+- 2026-12-28, step 2, the first of three commits: `kcond_wait_sig_atomic()`. All
+  the waits on a condition are one function that is entered with the preemption
+  disabled. The two that were there disable it, this one finds it disabled.

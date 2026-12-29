@@ -24,6 +24,10 @@ bool kcond_is_anyone_waiting(struct kcond *c)
     return ret;
 }
 
+/*
+ * The wait itself. It's called with the preemption disabled, just once, and
+ * returns with it enabled.
+ */
 static ALWAYS_INLINE bool
 kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
 {
@@ -31,6 +35,7 @@ kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
     bool ret;
 
     DEBUG_ONLY(check_not_in_irq_handler());
+    ASSERT(!is_preemption_enabled());
     ASSERT(!m || kmutex_is_curr_task_holding_lock(m));
 
     /*
@@ -42,8 +47,6 @@ kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
     ASSERT(!m || !(m->flags & KMUTEX_FL_RECURSIVE) || m->lock_count == 1);
 
 panic_retry_hack:
-
-    disable_preemption();
 
     if (sig && pending_signals()) {
 
@@ -121,8 +124,10 @@ panic_retry_hack:
          * kcond_wait() returns ALWAYS true during panic.
          */
 
-        if (!ret)
+        if (!ret) {
+            disable_preemption();
             goto panic_retry_hack;
+        }
     }
 
     return ret;
@@ -130,6 +135,7 @@ panic_retry_hack:
 
 bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
 {
+    disable_preemption();
     return kcond_wait_int(c, m, timeout_ticks, false);
 }
 
@@ -144,7 +150,22 @@ bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
  */
 bool kcond_wait_sig(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
 {
+    disable_preemption();
     return kcond_wait_int(c, m, timeout_ticks, true);
+}
+
+/*
+ * As kcond_wait_sig(), for a caller without a mutex. It disables the
+ * preemption, looks at what it waits for, and calls this function in the same
+ * section. Who changes that signals the condition after the change. So, no
+ * signal is lost: either the change comes before the look, that sees it, or
+ * the change and the signal come both when the caller sleeps already.
+ *
+ * It returns with the preemption enabled.
+ */
+bool kcond_wait_sig_atomic(struct kcond *c, u32 timeout_ticks)
+{
+    return kcond_wait_int(c, NULL, timeout_ticks, true);
 }
 
 static void
