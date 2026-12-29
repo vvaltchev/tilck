@@ -71,14 +71,26 @@ struct process {
 
     int *set_child_tid;                    /* NOTE: this is an user pointer */
 
-    struct kmutex fslock;                  /* protects `handles` and `cwd` */
+    struct kmutex fslock;                  /* protects the handles and `cwd` */
     mode_t umask;
 
     struct vfs_path cwd;                   /* CWD as a struct vfs_path */
     char *debug_cmdline;                   /* debug field used by debugpanel */
 
     struct locked_file *elf;
-    fs_handle handles[KRN_MAX_HANDLES];       /* small fixed-size array */
+
+    /*
+     * The table of the descriptors. Each slot has a handle, or NULL if the
+     * descriptor is not open, and the flags of the descriptor: FD_CLOEXEC or 0,
+     * and 0 if it's not open. All the rest of its state is in the handle.
+     *
+     * Only fill_handle_slot() and empty_handle_slot() change a slot: see there.
+     *
+     * NOTE: it's not an array of structs because of the padding that they would
+     * have. On i386, a struct task_and_process would not fit in 1 KB anymore.
+     */
+    fs_handle handles[KRN_MAX_HANDLES];
+    u8 fd_flags[KRN_MAX_HANDLES];
 
     /*
      * The purpose of having this opaque `arch_fields` member here is to avoid
@@ -186,6 +198,7 @@ void hangup_orphaned_groups(void);
 void process_set_cwd2_nolock(struct vfs_path *tp);
 void process_set_cwd2_nolock_raw(struct process *pi, struct vfs_path *tp);
 void terminate_process(int exit_code, int term_sig);
+void close_all_handles(struct process *pi);
 void close_cloexec_handles(struct process *pi);
 int setup_sig_handler(regs_t *r,
                       const ulong *mask,

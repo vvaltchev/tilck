@@ -267,7 +267,6 @@ $35 = *(struct fs_handle_base *) 0xc00615c0 = {
   pi         = 1,
   fs         = 0xc01f9ce0 <buf+40160>,
   fs_type    = devfs,
-  fd_flags   = 0,
   fl_flags   = 32768,
   spec_flags = (none),
   pos        = 0

@@ -1368,6 +1368,39 @@ int cmd_dup1(int argc, char **argv)
     return 0;
 }
 
+/*
+ * A dup2() that fails leaves the handle that it had to replace as it was. It
+ * can fail on Tilck, as it needs memory for the new handle: with this device,
+ * it does that each time.
+ */
+int cmd_dup2_fail(int argc, char **argv)
+{
+    int fd, nodup_fd, rc;
+    char buf[4];
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    nodup_fd = open("/dev/test_nodup", O_RDONLY);
+    DEVSHELL_CMD_ASSERT(nodup_fd > 0);
+    fd = open("/initrd/bin/init", O_RDONLY | O_CLOEXEC);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    dup1_check("dup2()", fd, dup2(nodup_fd, fd), -ENOMEM);
+
+    DEVSHELL_CMD_ASSERT(raw_fcntl(fd, F_GETFD, 0) == FD_CLOEXEC);
+    rc = read(fd, buf, sizeof(buf));
+    DEVSHELL_CMD_ASSERT(rc == 4 && !memcmp(buf, "\177ELF", 4));
+
+    rc = close(fd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = close(nodup_fd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 static void
 fcntl1_expect_failure(int fd, int cmd, int err)
 {

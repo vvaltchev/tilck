@@ -43,12 +43,12 @@ Rules of the design, from the owner:
 ## Today
 
 - `struct process` has `fs_handle handles[KRN_MAX_HANDLES]`: an array of
-  pointers, in the process itself.
+  pointers, in the process itself. The flags of each descriptor are next to it,
+  in `fd_flags[KRN_MAX_HANDLES]`, since step 2: they were in the handle.
 - A handle is one heap block of `MAX_FS_HANDLE_SIZE` (128 bytes on 32 bits,
   256 on 64), allocated by `open()`, `pipe()` and the like. Each
   filesystem's handle fits in it and begins with `FS_HANDLE_BASE_FIELDS`:
-  `pi`, `fs`, `fops`, `fl_flags`, `fd_flags`, `spec_flags`, `lf`, and the
-  position.
+  `pi`, `fs`, `fops`, `fl_flags`, `spec_flags`, `lf`, and the position.
 - `vfs_dup()` allocates a block, copies the whole handle into it, retains
   the inode, and calls the filesystem's `on_dup_cb`. `fork()` does that for
   every open descriptor, sets `pi` in each copy, and walks the mappings to
@@ -65,12 +65,14 @@ Rules of the design, from the owner:
 ### 1. The handle itself is the shared object
 
 ```
-struct process { ...; struct { fs_handle h; u8 fd_flags; } fds[KRN_MAX_HANDLES]; }
+struct process { ...; fs_handle handles[KRN_MAX_HANDLES];
+                      u8 fd_flags[KRN_MAX_HANDLES]; ... }
+
 fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ...
 ```
 
-- The table stays one array in the process. A slot holds a pointer and the
-  close-on-exec bit, which is the only state of a descriptor.
+- The table stays in the process. A slot holds a pointer and the close-on-exec
+  bit, which is the only state of a descriptor.
 - `dup()` and `fork()` take a reference: no allocation, no copy, no hook,
   nothing that can fail.
 - The alternative was a new object between the descriptor and the handle,
@@ -163,10 +165,14 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
 
 ## Details that the implementation settles
 
-- A slot of the table is a struct of the pointer and the flags, not two
-  arrays side by side.
+- A slot of the table is one element of two arrays, the pointers and the flags.
+  It was to be a struct of the two, but on i386 the padding of 16 of them would
+  bring `struct task_and_process` from 976 bytes to 1040, and a process would
+  take a block of 2 KB in place of 1. With the two arrays, it's 992. One
+  function fills a slot and one empties it, so the two are always in step.
 - `dup2()` over an open descriptor replaces the slot under `fslock` and
-  releases the old handle after the lock is given back.
+  releases the old handle after the lock is given back. So do `close()`,
+  `execve()` and the end of a process. Done with step 2.
 - The names: the filesystem's `on_close` becomes the release of an open
   file.
 - Whether the largest handle still fits in its block with the mutex (20
@@ -203,7 +209,7 @@ no change but for the fixes in 1 and 6:
    handle, and a write after a seek past the data. With a shared handle, a
    second write on the same one is what each shell loop does. Done.
 2. **A slot of the table is the handle and its flags.** `fd_flags` leaves the
-   handle.
+   handle. Done.
 3. **`hb->pi` goes.** Its readers mean the current process. The design had
    this after the sharing, but a child would then have a handle with its
    parent's process in it.
@@ -277,3 +283,11 @@ What goes away after it:
   after a second write on one handle, the close stored nothing, and a `sync()`
   after that never ended; and a write after a seek past the data left there
   what the heap had.
+- 2026-12-29, step 2: the flags of a descriptor are in the process, in an array
+  of their own, and not in a struct with the pointer: see "Details that the
+  implementation settles". `fill_handle_slot()` and `empty_handle_slot()` are
+  the only ones that change a slot, with `fslock` held, and nobody closes a
+  file with that lock held anymore, but for an `open()` that fails halfway in
+  sysfs. That's a part of step 4 already done. A `dup2()` that failed for lack
+  of memory left in the table a handle that it had freed: now it duplicates
+  first, and changes the table only after that.

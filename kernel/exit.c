@@ -96,20 +96,6 @@ handle_children_of_dying_process(struct task *ti)
     }
 }
 
-static void
-close_all_handles(void)
-{
-    struct process *pi = get_curr_proc();
-    ASSERT(is_preemption_enabled());
-
-    for (int i = 0; i < KRN_MAX_HANDLES; i++) {
-        if (pi->handles[i]) {
-            vfs_close(pi->handles[i]);
-            pi->handles[i] = NULL;
-        }
-    }
-}
-
 struct on_task_exit_cb {
     struct list_node node;
     void (*cb)(struct task *);
@@ -265,7 +251,7 @@ void terminate_process(int exit_code, int term_sig)
      */
     enable_preemption();
     {
-        close_all_handles();
+        close_all_handles(pi);
     }
     disable_preemption();
 

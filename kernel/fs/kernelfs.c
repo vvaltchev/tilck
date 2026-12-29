@@ -105,7 +105,6 @@ kfs_create_new_handle(const struct file_ops *fops,
 
     h->kobj = kobj;
     h->fl_flags = fl_flags;
-    h->fd_flags = 0;
 
     /* Retain the object, as, in general, each file-handle retains the inode */
     retain_obj(h->kobj);

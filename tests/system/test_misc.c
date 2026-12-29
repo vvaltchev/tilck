@@ -394,6 +394,105 @@ int cmd_cloexec2(int argc, char **argv)
     return failures != 0;
 }
 
+/* Two free handles, the lowest ones: when they were in use, they had `flags` */
+static void cloexec3_free_two(int fds[2], int flags)
+{
+    int rc;
+
+    for (int i = 0; i < 2; i++) {
+        fds[i] = dup(0);
+        DEVSHELL_CMD_ASSERT(fds[i] > 0);
+        rc = fcntl(fds[i], F_SETFD, flags);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+
+    close(fds[0]);
+    close(fds[1]);
+}
+
+/* `fd` must be the handle `exp_fd` and have the flags `exp`: then, close it */
+static int cloexec3_check(const char *what, int fd, int exp_fd, int exp)
+{
+    const int flags = fcntl(fd, F_GETFD);
+
+    printf("  %s: %d with %d, expected: %d with %d\n",
+           what, fd, flags, exp_fd, exp);
+
+    close(fd);
+    return fd != exp_fd || flags != exp;
+}
+
+static int cloexec3_new_handles(int src, int old_flags)
+{
+    int fds[2], pipefd[2];
+    int failures = 0;
+    int rc;
+
+    /* With the raw system call: open() of libc sets FD_CLOEXEC itself, too */
+    cloexec3_free_two(fds, old_flags);
+    rc = syscall(SYS_openat, AT_FDCWD, "/dev/null", O_RDONLY, 0);
+    failures += cloexec3_check("open()", rc, fds[0], 0);
+
+    cloexec3_free_two(fds, old_flags);
+    rc = syscall(SYS_openat, AT_FDCWD, "/dev/null", O_RDONLY | O_CLOEXEC, 0);
+    failures += cloexec3_check("open(O_CLOEXEC)", rc, fds[0], FD_CLOEXEC);
+
+    cloexec3_free_two(fds, old_flags);
+    failures += cloexec3_check("dup()", dup(src), fds[0], 0);
+
+    cloexec3_free_two(fds, old_flags);
+    failures += cloexec3_check("dup2()", dup2(src, fds[1]), fds[1], 0);
+
+    /* The same, on a handle in use */
+    rc = dup2(0, fds[1]);
+    DEVSHELL_CMD_ASSERT(rc == fds[1]);
+    rc = fcntl(fds[1], F_SETFD, old_flags);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = dup2(src, fds[1]);
+    failures += cloexec3_check("dup2() on an open one", rc, fds[1], 0);
+
+    cloexec3_free_two(fds, old_flags);
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    failures += cloexec3_check("pipe(), read", pipefd[0], fds[0], 0);
+    failures += cloexec3_check("pipe(), write", pipefd[1], fds[1], 0);
+
+    cloexec3_free_two(fds, old_flags);
+    rc = syscall(SYS_pipe2, pipefd, O_CLOEXEC);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    failures += cloexec3_check("pipe2(), read", pipefd[0], fds[0], FD_CLOEXEC);
+    failures += cloexec3_check("pipe2(), write", pipefd[1], fds[1], FD_CLOEXEC);
+    return failures;
+}
+
+/*
+ * The FD_CLOEXEC flag of a new handle is what the call that makes it says, and
+ * nothing else: neither the flag of the handle that it's a duplicate of, nor
+ * the one of the handle that had the same number before.
+ */
+int cmd_cloexec3(int argc, char **argv)
+{
+    static const int flags[2] = { 0, FD_CLOEXEC };
+    int failures = 0;
+    int src;
+
+    for (int i = 0; i < 2; i++) {
+
+        src = open("/dev/null", O_RDONLY | (i ? 0 : O_CLOEXEC));
+        DEVSHELL_CMD_ASSERT(src > 0);
+
+        for (int j = 0; j < 2; j++) {
+            printf("Source with %d, number used before with %d\n",
+                   fcntl(src, F_GETFD), flags[j]);
+            failures += cloexec3_new_handles(src, flags[j]);
+        }
+
+        close(src);
+    }
+
+    return failures != 0;
+}
+
 /* Test scripts testing EXTRA components running on Tilck */
 
 static const char *extra_test_scripts[] = {

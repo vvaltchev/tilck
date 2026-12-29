@@ -101,9 +101,6 @@ int vfs_dup(fs_handle h, fs_handle *dup_h)
 
     *dup_h = new_handle;
 
-    /* The new file descriptor does NOT share old file descriptor's fd_flags */
-    new_handle->fd_flags = 0;
-
     /* Check that the locked_file object (if any) is still the same */
     ASSERT(new_handle->lf == hb->lf);
 
@@ -424,9 +421,6 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
 
         /* open() succeeded, the FS is already retained */
         hb->fl_flags = flags;
-
-        if (flags & O_CLOEXEC)
-            hb->fd_flags |= FD_CLOEXEC;
 
         if (type == VFS_FILE && (fs->flags & VFS_FS_RW)) {
             if (flags & (O_WRONLY | O_RDWR)) {

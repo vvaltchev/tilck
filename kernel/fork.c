@@ -21,7 +21,6 @@ STATIC int fork_dup_all_handles(struct process *pi)
         int rc;
         fs_handle dup_h = NULL;
         fs_handle h = pi->handles[i];
-        const struct fs_handle_base *hb = h;
         struct fs_handle_base *dup_hb;
         struct user_mapping *um;
 
@@ -48,10 +47,12 @@ STATIC int fork_dup_all_handles(struct process *pi)
         /* Update file handle's process pointer to the new process */
         dup_hb->pi = pi;
 
-        /* vfs_dup() clears fd_flags, as dup() has to: a fork() keeps them */
-        dup_hb->fd_flags = hb->fd_flags;
-
-        /* Replace the older (parent's) handle with the new one */
+        /*
+         * Replace the older (parent's) handle with the new one. Only that, as
+         * the slot is in use: the new process got the flags of its descriptors
+         * with the copy of its parent's struct process, and a fork() keeps
+         * them. There is no `fslock` to hold, as nobody else knows of it yet.
+         */
         pi->handles[i] = dup_h;
 
         /*

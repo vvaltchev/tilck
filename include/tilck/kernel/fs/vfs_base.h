@@ -98,7 +98,6 @@ struct mnt_fs {
     struct mnt_fs *fs;                                                \
     const struct file_ops *fops;                                      \
     int fl_flags;                                                     \
-    u16 fd_flags;                                                     \
     u16 spec_flags;                                                   \
     struct locked_file *lf;                                           \
     union {                                                           \

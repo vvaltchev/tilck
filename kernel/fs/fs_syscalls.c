@@ -36,6 +36,93 @@ static int get_free_handle_num(struct process *pi)
 }
 
 /*
+ * The slots of the table of the descriptors are filled and emptied by these two
+ * functions only, so a handle and the flags of its descriptor are always there
+ * together. Two more functions write in the table, one field each, in slots
+ * that stay in use: set_fd_flags() and fork_dup_all_handles().
+ */
+static void
+fill_handle_slot(struct process *pi, int fd, fs_handle h, u8 fd_flags)
+{
+    ASSERT(kmutex_is_curr_task_holding_lock(&pi->fslock));
+    ASSERT(is_fd_in_valid_range(fd));
+    ASSERT(h != NULL);
+    ASSERT(!pi->handles[fd] && !pi->fd_flags[fd]);
+
+    pi->handles[fd] = h;
+    pi->fd_flags[fd] = fd_flags;
+}
+
+/*
+ * Returns the handle that was there, or NULL if the slot was empty already. The
+ * caller has to close it, after it has given back `fslock`: that can sleep.
+ */
+static fs_handle empty_handle_slot(struct process *pi, int fd)
+{
+    fs_handle h;
+
+    ASSERT(kmutex_is_curr_task_holding_lock(&pi->fslock));
+    ASSERT(is_fd_in_valid_range(fd));
+
+    h = pi->handles[fd];
+    pi->handles[fd] = NULL;
+    pi->fd_flags[fd] = 0;
+    return h;
+}
+
+/* The flags of `fd`, or -EBADF if it's not open */
+static int get_fd_flags(struct process *pi, int fd)
+{
+    int rc = -EBADF;
+
+    ASSERT(is_fd_in_valid_range(fd));
+
+    kmutex_lock(&pi->fslock);
+    {
+        if (pi->handles[fd])
+            rc = pi->fd_flags[fd];
+    }
+    kmutex_unlock(&pi->fslock);
+    return rc;
+}
+
+/* Changes the flags of `fd` and returns 0, or -EBADF if it's not open */
+static int set_fd_flags(struct process *pi, int fd, u8 fd_flags)
+{
+    int rc = -EBADF;
+
+    ASSERT(is_fd_in_valid_range(fd));
+
+    kmutex_lock(&pi->fslock);
+    {
+        if (pi->handles[fd]) {
+            pi->fd_flags[fd] = fd_flags;
+            rc = 0;
+        }
+    }
+    kmutex_unlock(&pi->fslock);
+    return rc;
+}
+
+/* Closes `fd` and returns 0, or -EBADF if it's not open */
+static int close_fd(struct process *pi, int fd)
+{
+    fs_handle h;
+
+    kmutex_lock(&pi->fslock);
+    {
+        h = empty_handle_slot(pi, fd);
+    }
+    kmutex_unlock(&pi->fslock);
+
+    if (!h)
+        return -EBADF;
+
+    vfs_close(h);
+    return 0;
+}
+
+/*
  * Even if getting the fs_handle this way is safe now, it won't be anymore
  * after thread-support is added to the kernel. For example, a thread might
  * work with given handle while another closes it.
@@ -95,7 +182,7 @@ int sys_open(const char *u_path, int flags, mode_t mode)
 
     ASSERT(h != NULL);
 
-    curr->pi->handles[free_fd] = h;
+    fill_handle_slot(curr->pi, free_fd, h, flags & O_CLOEXEC ? FD_CLOEXEC : 0);
     ret = free_fd;
 
 end:
@@ -163,20 +250,10 @@ int sys_rmdir(const char *u_path)
 
 int sys_close(int fd)
 {
-    fs_handle handle;
-    int ret = 0;
-    struct task *curr = get_curr_task();
-
-    if (!(handle = get_fs_handle(fd)))
+    if (!is_fd_in_valid_range(fd))
         return -EBADF;
 
-    kmutex_lock(&curr->pi->fslock);
-    {
-        vfs_close(handle);
-        curr->pi->handles[fd] = NULL;
-    }
-    kmutex_unlock(&curr->pi->fslock);
-    return ret;
+    return close_fd(get_curr_proc(), fd);
 }
 
 int sys_mkdir(const char *u_path, mode_t mode)
@@ -664,6 +741,7 @@ int sys_dup2(int oldfd, int newfd)
 {
     int rc;
     fs_handle old_h, new_h;
+    fs_handle replaced_h = NULL;
     struct task *curr = get_curr_task();
 
     if (!is_fd_in_valid_range(oldfd))
@@ -680,20 +758,6 @@ int sys_dup2(int oldfd, int newfd)
     if (!(old_h = get_fs_handle(oldfd))) {
         rc = -EBADF;
         goto out;
-    }
-
-    new_h = get_fs_handle(newfd);
-
-    if (new_h) {
-
-        /*
-         * CORNER CASE: In general, the new handle should be available, but the
-         * linux kernel allows the user code to pass also an IN-USE handle: in
-         * that case the behavior is to just silently close that handle, before
-         * reusing it.
-         */
-        vfs_close(new_h);
-        new_h = NULL;
     }
 
     if ((rc = vfs_dup(old_h, &new_h))) {
@@ -719,11 +783,21 @@ int sys_dup2(int oldfd, int newfd)
         goto out;
     }
 
-    curr->pi->handles[newfd] = new_h;
+    /*
+     * CORNER CASE: In general, the new handle should be available, but the
+     * linux kernel allows the user code to pass also an IN-USE handle: in
+     * that case the behavior is to just silently close that handle.
+     */
+    replaced_h = empty_handle_slot(curr->pi, newfd);
+    fill_handle_slot(curr->pi, newfd, new_h, 0); /* the flags are not dup-ed */
     rc = newfd;
 
 out:
     kmutex_unlock(&curr->pi->fslock);
+
+    if (replaced_h)
+        vfs_close(replaced_h);
+
     return rc;
 }
 
@@ -795,21 +869,18 @@ static void debug_print_fcntl_command(int cmd)
     }
 }
 
+void close_all_handles(struct process *pi)
+{
+    for (int fd = 0; fd < KRN_MAX_HANDLES; fd++)
+        close_fd(pi, fd); /* does nothing, if it's not open */
+}
+
 void close_cloexec_handles(struct process *pi)
 {
-    kmutex_lock(&pi->fslock);
-
-    for (u32 i = 0; i < KRN_MAX_HANDLES; i++) {
-
-        struct fs_handle_base *h = pi->handles[i];
-
-        if (h && (h->fd_flags & FD_CLOEXEC)) {
-            vfs_close(h);
-            pi->handles[i] = NULL;
-        }
+    for (int fd = 0; fd < KRN_MAX_HANDLES; fd++) {
+        if (get_fd_flags(pi, fd) == FD_CLOEXEC)
+            close_fd(pi, fd);
     }
-
-    kmutex_unlock(&pi->fslock);
 }
 
 int sys_fcntl64(int fd, int cmd, int arg)
@@ -847,20 +918,18 @@ int sys_fcntl64(int fd, int cmd, int arg)
                 rc = new_fd < 0 ? -EMFILE : sys_dup2(fd, new_fd);
                 if (rc >= 0) {
                     /* dup2 succeeded: it returned the new descriptor */
-                    struct fs_handle_base *h2 = get_fs_handle(new_fd);
-                    ASSERT(h2 != NULL);
-                    h2->fd_flags |= FD_CLOEXEC;
+                    set_fd_flags(curr->pi, new_fd, FD_CLOEXEC);
                 }
                 kmutex_unlock(&curr->pi->fslock);
                 return rc;
             }
 
         case F_SETFD:
-            hb->fd_flags = arg & FD_CLOEXEC; /* the only flag there is */
-            break;
+            /* The only flag there is */
+            return set_fd_flags(curr->pi, fd, arg & FD_CLOEXEC);
 
         case F_GETFD:
-            return hb->fd_flags;
+            return get_fd_flags(curr->pi, fd);
 
         case F_SETFL:
 
@@ -1107,6 +1176,7 @@ int sys_pipe(int u_pipefd[2])
 int sys_pipe2(int u_pipefd[2], int flags)
 {
     int fds[2];
+    const u8 fd_flags = flags & O_CLOEXEC ? FD_CLOEXEC : 0;
     struct fs_handle_base *read_h = NULL;
     struct fs_handle_base *write_h = NULL;
     struct pipe *p = NULL;
@@ -1152,7 +1222,7 @@ int sys_pipe2(int u_pipefd[2], int flags)
     if (!(read_h = pipe_create_read_handle(p)))
         goto fault;
 
-    curr->pi->handles[fds[0]] = read_h;
+    fill_handle_slot(curr->pi, fds[0], read_h, fd_flags);
 
     if ((fds[1] = get_free_handle_num(curr->pi)) < 0)
         goto no_fds;
@@ -1160,15 +1230,10 @@ int sys_pipe2(int u_pipefd[2], int flags)
     if (!(write_h = pipe_create_write_handle(p)))
         goto fault;
 
-    curr->pi->handles[fds[1]] = write_h;
+    fill_handle_slot(curr->pi, fds[1], write_h, fd_flags);
 
     if ((ret = copy_to_user(u_pipefd, fds, sizeof(fds))))
         goto err_end;
-
-    if (flags & O_CLOEXEC) {
-        read_h->fd_flags |= FD_CLOEXEC;
-        write_h->fd_flags |= FD_CLOEXEC;
-    }
 
 end:
     kmutex_unlock(&curr->pi->fslock);
@@ -1177,12 +1242,12 @@ end:
 err_end:
 
     if (read_h) {
-        curr->pi->handles[fds[0]] = NULL;
+        empty_handle_slot(curr->pi, fds[0]);
         kfs_destroy_handle((void *)read_h);
     }
 
     if (write_h) {
-        curr->pi->handles[fds[1]] = NULL;
+        empty_handle_slot(curr->pi, fds[1]);
         kfs_destroy_handle((void *)write_h);
     }
 

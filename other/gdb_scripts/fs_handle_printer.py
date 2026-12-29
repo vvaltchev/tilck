@@ -29,7 +29,6 @@ class printer_fs_handle_base:
             ("pi        ", h['pi']['pid']),
             ("fs        ", h['fs']),
             ("fs_type   ", h['fs']['fs_type_name'].string()),
-            ("fd_flags  ", h['fd_flags']),
             ("fl_flags  ", h['fl_flags']),
             ("spec_flags", spf_str),
             ("pos       ", h['h_fpos']),
