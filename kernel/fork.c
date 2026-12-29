@@ -21,7 +21,6 @@ STATIC int fork_dup_all_handles(struct process *pi)
         int rc;
         fs_handle dup_h = NULL;
         fs_handle h = pi->handles[i];
-        struct fs_handle_base *dup_hb;
         struct user_mapping *um;
 
         if (!h)
@@ -41,11 +40,6 @@ STATIC int fork_dup_all_handles(struct process *pi)
             disable_preemption();
             return -ENOMEM;
         }
-
-        dup_hb = dup_h;
-
-        /* Update file handle's process pointer to the new process */
-        dup_hb->pi = pi;
 
         /*
          * Replace the older (parent's) handle with the new one. Only that, as

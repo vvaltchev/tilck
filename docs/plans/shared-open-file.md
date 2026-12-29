@@ -48,12 +48,12 @@ Rules of the design, from the owner:
 - A handle is one heap block of `MAX_FS_HANDLE_SIZE` (128 bytes on 32 bits,
   256 on 64), allocated by `open()`, `pipe()` and the like. Each
   filesystem's handle fits in it and begins with `FS_HANDLE_BASE_FIELDS`:
-  `pi`, `fs`, `fops`, `fl_flags`, `spec_flags`, `lf`, and the position.
+  `fs`, `fops`, `fl_flags`, `spec_flags`, `lf`, and the position.
 - `vfs_dup()` allocates a block, copies the whole handle into it, retains
   the inode, and calls the filesystem's `on_dup_cb`. `fork()` does that for
-  every open descriptor, sets `pi` in each copy, and walks the mappings to
-  point them at the copies. If an allocation or a hook fails, it closes the
-  copies made so far and returns `-ENOMEM`.
+  every open descriptor, and walks the mappings to point them at the copies.
+  If an allocation or a hook fails, it closes the copies made so far and
+  returns `-ENOMEM`.
 - `vfs_close()` runs once per descriptor: it removes the mappings made
   through the handle, calls `on_close`, releases the inode, frees the
   block, releases the file lock object and the filesystem.
@@ -156,8 +156,9 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
   is one buffer now.
 - The test device whose `dup()` fails, and the tests of a `fork()` and a
   `dup()` that fail halfway, go: they cannot fail.
-- `hb->pi` goes: a shared handle has no one process. Its three readers (the
-  mapping code and the framebuffer's driver) mean the current process.
+- `hb->pi` goes: a shared handle has no one process. Its readers (the mapping
+  code and the framebuffer's driver) mean the process of the mapping, which has
+  that in `um->pi`: the current one, or the parent of a vforked child.
 - `fcntl(F_SETFL)` through one descriptor shows through its duplicates, in
   other processes too, as on Linux: a program that sets `O_NONBLOCK` on its
   standard input sets it for the shell that started it.
@@ -210,9 +211,9 @@ no change but for the fixes in 1 and 6:
    second write on the same one is what each shell loop does. Done.
 2. **A slot of the table is the handle and its flags.** `fd_flags` leaves the
    handle. Done.
-3. **`hb->pi` goes.** Its readers mean the current process. The design had
-   this after the sharing, but a child would then have a handle with its
-   parent's process in it.
+3. **`hb->pi` goes.** Its readers mean the process of the mapping. The design
+   had this after the sharing, but a child would then have a handle with its
+   parent's process in it. Done.
 4. **The reference count, with get and put.** `get_fs_handle()` takes a
    reference under `fslock`, and each lookup gives it back. The last put
    releases the open file. A debug check: no system call returns holding one.
@@ -291,3 +292,10 @@ What goes away after it:
   sysfs. That's a part of step 4 already done. A `dup2()` that failed for lack
   of memory left in the table a handle that it had freed: now it duplicates
   first, and changes the table only after that.
+- 2026-12-29, step 3: a handle does not know its process. Who un-maps the pages
+  of a file asks the mapping, `um->pi`. That's the current process in every path
+  there is, or the parent of a vforked child, which has the same page directory.
+  But not always the page directory in use: during an `execve()`, that's already
+  the one of the new program. An assertion went with the field, on the mappings
+  that a vforked child leaves to its parent: none of them can have a handle of
+  the child. Step 6 makes that fine, as the mapping keeps its handle alive.

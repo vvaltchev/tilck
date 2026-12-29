@@ -1492,7 +1492,6 @@ fs_handle vfs_create_new_handle(struct mnt_fs *fs, const struct file_ops *fops)
     if (!hb)
         return NULL;
 
-    hb->pi = get_curr_proc();
     hb->fs = fs;
     hb->fops = fops;
     return hb;

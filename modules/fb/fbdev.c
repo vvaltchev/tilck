@@ -142,12 +142,10 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 
 static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
 {
-    struct fs_handle_base *hb = um->h;
-
     ASSERT(IS_PAGE_ALIGNED(len));
-    ASSERT(hb->pi->pdir == get_curr_proc()->pdir);
+    ASSERT(um->pi->pdir == get_curr_proc()->pdir);
 
-    unmap_pages_permissive(hb->pi->pdir, vaddr, len >> PAGE_SHIFT, false);
+    unmap_pages_permissive(um->pi->pdir, vaddr, len >> PAGE_SHIFT, false);
     return 0;
 }
 

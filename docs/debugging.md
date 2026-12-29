@@ -264,7 +264,6 @@ Dump the base handle struct for the given handle.
 ```
 (gdb) get-handle2 1 0
 $35 = *(struct fs_handle_base *) 0xc00615c0 = {
-  pi         = 1,
   fs         = 0xc01f9ce0 <buf+40160>,
   fs_type    = devfs,
   fl_flags   = 32768,

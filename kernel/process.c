@@ -637,9 +637,6 @@ vforked_child_transfer_dispose_mi(struct process *pi)
      */
 
     list_for_each_ro(um, &pi->mi->mappings, pi_node) {
-
-        ASSERT(!um->h || ((struct fs_handle_base *)um->h)->pi != pi);
-
         if (um->pi == pi)
             um->pi = parent->pi;
     }

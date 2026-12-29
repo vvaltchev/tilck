@@ -26,7 +26,6 @@ class printer_fs_handle_base:
         spf_str = " ".join(names) if spec_flags else "(none)"
 
         return [
-            ("pi        ", h['pi']['pid']),
             ("fs        ", h['fs']),
             ("fs_type   ", h['fs']['fs_type_name'].string()),
             ("fl_flags  ", h['fl_flags']),

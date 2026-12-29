@@ -8,7 +8,6 @@
 #include <tilck/kernel/hal_types.h>
 
 /* Forward declarations */
-struct process;
 struct user_mapping;
 struct fs_ops;
 struct locked_file;
@@ -94,7 +93,6 @@ struct mnt_fs {
  */
 
 #define FS_HANDLE_BASE_FIELDS                                         \
-    struct process *pi;                                               \
     struct mnt_fs *fs;                                                \
     const struct file_ops *fops;                                      \
     int fl_flags;                                                     \
