@@ -201,7 +201,7 @@ no change but for the fixes in 1 and 6:
 
 1. **Two open defects of sysfs, D-180 and D-181.** A second write on one
    handle, and a write after a seek past the data. With a shared handle, a
-   second write on the same one is what each shell loop does.
+   second write on the same one is what each shell loop does. Done.
 2. **A slot of the table is the handle and its flags.** `fd_flags` leaves the
    handle.
 3. **`hb->pi` goes.** Its readers mean the current process. The design had
@@ -237,3 +237,43 @@ What goes away after it:
 - 2026-12-29: the order of the work, agreed with the owner. No commit since
   the design has touched the files that it speaks of. One correction to it:
   `hb->pi` has to go before the handles are shared, not after.
+- 2026-12-29, the measure before the work, at `dc73c4ace`, on i386 with KVM
+  (Core Ultra 9 285T). `min` is in cycles of the TSC. The clock of the CPU
+  changes from a run to the next, by 20% and more, so the other column is the
+  median of a call divided by the one of `getuid()` in the same VM: from a run
+  to another that moves by 5%, and by 10% for `fork()`.
+
+  | | debug, min | / getuid | release, min | / getuid |
+  |---|---:|---:|---:|---:|
+  | `getuid()` | 671 | 1.00 | 638 | 1.00 |
+  | `lseek()` | 800 | 1.19 | 755 | 1.18 |
+  | `read()`, 1 byte | 841 | 1.26 | 780 | 1.22 |
+  | `read()`, 4 KB | 888 | 1.33 | 790 | 1.24 |
+  | `write()`, 1 byte | 865 | 1.30 | 804 | 1.26 |
+  | `write()`, 4 KB | 912 | 1.37 | 832 | 1.30 |
+  | `pread()`, 1 byte | 834 | 1.25 | 772 | 1.21 |
+  | `pwrite()`, 1 byte | 859 | 1.28 | 796 | 1.25 |
+  | `fork()`, 3 descriptors | 14000 | 21.55 | 9714 | 15.48 |
+  | `fork()`, 16 descriptors | 17070 | 26.33 | 10680 | 17.13 |
+  | the same and `_exit()`, `waitpid()`, 3 | 27438 | 41.70 | 18578 | 29.39 |
+  | the same and `_exit()`, `waitpid()`, 16 | 32024 | 48.86 | 20224 | 32.11 |
+
+  How to get it again. The devshell has `fork_perf`, with 3 descriptors only,
+  and `fs_perf2`, which writes to a file that grows, so a program of its own
+  does it. It opens a file of 64 KB in `/tmp`, writes all of it once, and times
+  2000 batches of 16 calls each, from position 0 for each batch: `min` and
+  median of a batch, by 16. Then it closes the file, opens it again as many
+  times as it takes to have 3 and then 16 descriptors, and times 4000 times a
+  `fork()` in the parent, and up to the end of `waitpid()`. It runs as
+  `taskset -c 6 vmrun -b <build> -o run /initrd/usr/bin/p2perf`, on one of the
+  fast cores, 30 times for each build, one build after the other in turn: the
+  least of the `min`, and the median of the ratios. The builds are the default
+  one and `build_generators/gcc_fast_rel`. The program gets in the image with
+  no change to the tree, by a `userapps/extra/p2perf/manifest.txt` in the build
+  directory with the path of its binary. To compare, build this commit again
+  and run the two in turn. `vmrun cmd fork_perf` agrees: 36475 to 41516 and
+  25137 to 26728, as an average.
+- 2026-12-29, step 1: D-180 and D-181 are fixed. Both were real, in a unit test:
+  after a second write on one handle, the close stored nothing, and a `sync()`
+  after that never ended; and a write after a seek past the data left there
+  what the heap had.

@@ -354,7 +354,7 @@ sysfs_file_write(fs_handle h, struct io_cursor *c, offt *pos)
     void *pd = i->file.prop_data;
     struct sysfs_data *d = sh->fs->device_data;
     char buf[SYSFS_LOAD_STORE_MAX];
-    offt rc, rem;
+    offt rc, rem, gap;
     size_t n;
 
     if (!prop->type || !prop->type->store)
@@ -402,17 +402,26 @@ sysfs_file_write(fs_handle h, struct io_cursor *c, offt *pos)
 
             rc = MIN(rem, (offt)c->left);
             rc = (offt)io_copy_from(c, sh->file.data + *pos, (size_t)rc);
-            *pos += rc;
 
             if (!rc)
                 break;   /* nothing arrived: nothing changed */
+
+            /* After a seek, the write can leave a gap past the data: zeroes */
+            gap = *pos - sh->file.data_len;
+
+            if (gap > 0)
+                bzero(sh->file.data + sh->file.data_len, (size_t)gap);
+
+            *pos += rc;
 
             disable_preemption();
             {
                 if (*pos > sh->file.data_len)
                     sh->file.data_len = *pos;
 
-                list_add_tail(&d->dirty_handles, &sh->file.dirty_node);
+                /* It's there already, if this is not the first write */
+                if (!list_is_node_in_list(&sh->file.dirty_node))
+                    list_add_tail(&d->dirty_handles, &sh->file.dirty_node);
             }
             enable_preemption();
             break;

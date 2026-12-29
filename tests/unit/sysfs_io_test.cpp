@@ -55,6 +55,17 @@ text_load(struct sysobj *obj, void *data, void *buf, offt sz, offt off)
 }
 
 /*
+ * As the load() of sysobj_ptype_databuf, in a buffer where every byte that it
+ * does not set is garbage: as in the heap, but at each run of the tests.
+ */
+static offt
+data_load(struct sysobj *obj, void *data, void *buf, offt sz, offt off)
+{
+    memset(buf, '#', static_cast<size_t>(sz));
+    return sysobj_ptype_databuf.load(obj, data, buf, sz, off);
+}
+
+/*
  * A stream property: each load() consumes `stream_len` bytes, and what does
  * not reach the reader is reported to on_undelivered(), recorded here.
  */
@@ -100,7 +111,7 @@ protected:
     bool bool_val;
     char data[16];
     struct sysfs_buffer databuf;
-    struct sysobj_prop_type text_type, stream_type;
+    struct sysobj_prop_type text_type, stream_type, data_type;
     struct sysobj_prop prop_imm, prop_unset, prop_text, prop_stream;
     struct sysobj_prop prop_ulong, prop_long, prop_bool, prop_data;
     struct sysobj_prop *props[9];
@@ -136,6 +147,9 @@ protected:
         stream_type.load = &stream_load;
         stream_type.on_undelivered = &stream_on_undelivered;
 
+        data_type = sysobj_ptype_databuf;
+        data_type.load = &data_load;
+
         prop_imm = { "imm", &sysobj_ptype_imm_string };
         prop_unset = { "unset", &sysobj_ptype_imm_string };
         prop_text = { "text", &text_type };
@@ -143,7 +157,7 @@ protected:
         prop_ulong = { "ulong", &sysobj_ptype_rw_ulong };
         prop_long = { "long", &sysobj_ptype_rw_long };
         prop_bool = { "bool", &sysobj_ptype_rw_bool };
-        prop_data = { "data", &sysobj_ptype_databuf };
+        prop_data = { "data", &data_type };
 
         props[0] = &prop_imm;
         props[1] = &prop_unset;
@@ -379,6 +393,51 @@ TEST_F(sysfs_io, buffered_write_up_to_the_end_and_past_it)
     vfs_close(h);
 
     EXPECT_EQ(string(data, sizeof(data)), "..............ab");
+}
+
+/*
+ * Every write of a handle leaves its data to be stored at the close, also when
+ * one before it did. After that, sync() has nothing to do with the handle.
+ */
+TEST_F(sysfs_io, buffered_writes_on_one_handle)
+{
+    char buf[] = "abcdef";
+    fs_handle h = nullptr;
+    struct mnt_fs *fs;
+
+    ASSERT_EQ(vfs_open("/t/data", &h, O_WRONLY, 0), 0);
+    fs = static_cast<struct fs_handle_base *>(h)->fs;
+    EXPECT_EQ(vfs_write(h, buf, 2), 2);
+    EXPECT_EQ(vfs_write(h, buf + 2, 2), 2);
+    EXPECT_EQ(vfs_write(h, buf + 4, 2), 2);
+    EXPECT_EQ(string(data, sizeof(data)), "................");
+    vfs_close(h);
+
+    ASSERT_EQ(string(data, sizeof(data)), "abcdef..........");
+    fs->fsops->syncfs(fs);
+}
+
+/* As in any file: there are zeroes between the end of the data and a write */
+TEST_F(sysfs_io, buffered_write_past_the_end_of_the_data)
+{
+    const string expected("....\0\0\0\0ab\0\0cd", 14);
+    char buf[] = "abcd";
+    char all[sizeof(data)];
+    fs_handle h = nullptr;
+
+    databuf.used = 4;
+    ASSERT_EQ(vfs_open("/t/data", &h, O_RDWR, 0), 0);
+    EXPECT_EQ(vfs_seek(h, 8, SEEK_SET), 8);
+    EXPECT_EQ(vfs_write(h, buf, 2), 2);
+    EXPECT_EQ(vfs_pwrite(h, buf + 2, 2, 12), 2);
+
+    EXPECT_EQ(vfs_seek(h, 0, SEEK_SET), 0);
+    ASSERT_EQ(vfs_read(h, all, sizeof(all)), 14);
+    EXPECT_EQ(string(all, 14), expected);
+    vfs_close(h);
+
+    ASSERT_EQ(databuf.used, 14u);
+    EXPECT_EQ(string(data, 14), expected);
 }
 
 TEST_F(sysfs_io, stream_copy_stopped_short_reports_the_rest)
