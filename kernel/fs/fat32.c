@@ -54,10 +54,11 @@ fat_read(fs_handle handle, struct io_cursor *c, offt *pos)
     offt written_to_buf = 0;
 
     /*
-     * pread() has a position of its own, and must not move the handle: it uses
-     * a copy of the chain, which is of help if it reads after that point.
+     * pread() has a position of its own, and does not have the lock of the
+     * handle: it cannot even look at the chain there, that another read() can
+     * be moving. It starts from the first cluster.
      */
-    struct fat_chain pread_chain = h->chain;
+    struct fat_chain pread_chain = {0};
     struct fat_chain *const chain =
         pos == &h->h_fpos ? &h->chain : &pread_chain;
 

@@ -2,6 +2,22 @@
 
 #include "vfs_int.h"
 
+/*
+ * The lock of an open file, for the calls that use its position. A file with no
+ * position has nothing to protect: see FS_HANDLE_BASE_FIELDS.
+ */
+static void vfs_lock_pos(struct fs_handle_base *hb)
+{
+    if (hb->fops->seek)
+        kmutex_lock(&hb->lock);
+}
+
+static void vfs_unlock_pos(struct fs_handle_base *hb)
+{
+    if (hb->fops->seek)
+        kmutex_unlock(&hb->lock);
+}
+
 void vfs_fs_exlock(struct mnt_fs *fs)
 {
     NO_TEST_ASSERT(is_preemption_enabled());

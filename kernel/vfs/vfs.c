@@ -109,6 +109,7 @@ int vfs_dup(fs_handle h, fs_handle *dup_h)
 
     memcpy32(new_handle, h, MAX_FS_HANDLE_SIZE / 4);
     atomic_store(&new_handle->ref_count, 1);
+    kmutex_init(&new_handle->lock, 0);
     fsops->retain_inode(hb->fs, fsops->get_inode(h));
 
     if (fsops->on_dup_cb) {
@@ -134,15 +135,13 @@ int vfs_dup(fs_handle h, fs_handle *dup_h)
 
 /*
  * The data path. The memory of a user cursor is made ready by the upfront walk
- * before the file is called, and the file moves the bytes with the cursor; it
- * returns how many it moved or its own error, and a count of zero after a
- * failed copy becomes the copy's error.
+ * before the file is called, and before any lock is taken. Then the file moves
+ * the bytes with the cursor; it returns how many it moved or its own error, and
+ * a count of zero after a failed copy becomes the copy's error.
  */
 static ssize_t
-vfs_read_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
+vfs_begin_read(struct fs_handle_base *hb, struct io_cursor *c)
 {
-    ssize_t rc;
-
     NO_TEST_ASSERT(is_preemption_enabled());
     ASSERT(hb != NULL);
 
@@ -152,18 +151,12 @@ vfs_read_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
     if ((hb->fl_flags & O_WRONLY) && !(hb->fl_flags & O_RDWR))
         return -EBADF; /* file not opened for reading */
 
-    if (c->user && (rc = io_cursor_prepare(c, true)))
-        return rc;
-
-    rc = hb->fops->read(hb, c, pos);
-    return rc ? rc : c->err;
+    return c->user ? io_cursor_prepare(c, true) : 0;
 }
 
 static ssize_t
-vfs_write_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
+vfs_begin_write(struct fs_handle_base *hb, struct io_cursor *c)
 {
-    ssize_t rc;
-
     NO_TEST_ASSERT(is_preemption_enabled());
     ASSERT(hb != NULL);
 
@@ -173,33 +166,64 @@ vfs_write_int(struct fs_handle_base *hb, struct io_cursor *c, offt *pos)
     if (!(hb->fl_flags & (O_WRONLY | O_RDWR)))
         return -EBADF; /* file not opened for writing */
 
-    if (c->user && (rc = io_cursor_prepare(c, false)))
-        return rc;
-
-    rc = hb->fops->write(hb, c, pos);
-    return rc ? rc : c->err;
+    return c->user ? io_cursor_prepare(c, false) : 0;
 }
 
 ssize_t vfs_read_io(fs_handle h, struct io_cursor *c)
 {
     struct fs_handle_base *hb = h;
-    return vfs_read_int(hb, c, &hb->h_fpos);
+    ssize_t rc;
+
+    if ((rc = vfs_begin_read(hb, c)))
+        return rc;
+
+    vfs_lock_pos(hb);
+    {
+        rc = hb->fops->read(hb, c, &hb->h_fpos);
+    }
+    vfs_unlock_pos(hb);
+    return rc ? rc : c->err;
 }
 
 ssize_t vfs_write_io(fs_handle h, struct io_cursor *c)
 {
     struct fs_handle_base *hb = h;
-    return vfs_write_int(hb, c, &hb->h_fpos);
+    ssize_t rc;
+
+    if ((rc = vfs_begin_write(hb, c)))
+        return rc;
+
+    vfs_lock_pos(hb);
+    {
+        rc = hb->fops->write(hb, c, &hb->h_fpos);
+    }
+    vfs_unlock_pos(hb);
+    return rc ? rc : c->err;
 }
 
+/* The position is the caller's: these two do not need the lock */
 ssize_t vfs_pread_io(fs_handle h, struct io_cursor *c, offt off)
 {
-    return vfs_read_int(h, c, &off);
+    struct fs_handle_base *hb = h;
+    ssize_t rc;
+
+    if ((rc = vfs_begin_read(hb, c)))
+        return rc;
+
+    rc = hb->fops->read(hb, c, &off);
+    return rc ? rc : c->err;
 }
 
 ssize_t vfs_pwrite_io(fs_handle h, struct io_cursor *c, offt off)
 {
-    return vfs_write_int(h, c, &off);
+    struct fs_handle_base *hb = h;
+    ssize_t rc;
+
+    if ((rc = vfs_begin_write(hb, c)))
+        return rc;
+
+    rc = hb->fops->write(hb, c, &off);
+    return rc ? rc : c->err;
 }
 
 ssize_t vfs_read(fs_handle h, void *buf, size_t buf_size)
@@ -237,6 +261,7 @@ ssize_t vfs_pwrite(fs_handle h, void *buf, size_t buf_size, offt off)
 offt vfs_seek(fs_handle h, offt off, int whence)
 {
     struct fs_handle_base *hb = (struct fs_handle_base *) h;
+    offt rc;
 
     NO_TEST_ASSERT(is_preemption_enabled());
     ASSERT(h != NULL);
@@ -247,7 +272,12 @@ offt vfs_seek(fs_handle h, offt off, int whence)
     if (!hb->fops->seek)
         return -ESPIPE;
 
-    return hb->fops->seek(h, off, whence);
+    vfs_lock_pos(hb);
+    {
+        rc = hb->fops->seek(h, off, whence);
+    }
+    vfs_unlock_pos(hb);
+    return rc;
 }
 
 /*
@@ -1480,6 +1510,9 @@ fs_handle vfs_alloc_handle_raw(void)
 
 void vfs_free_handle(fs_handle h)
 {
+    struct fs_handle_base *hb = h;
+    kmutex_destroy(&hb->lock);
+
     if (UNLIKELY(in_panic())) {
 
         for (int i = 0; i < PANIC_HANDLES; i++) {
@@ -1513,6 +1546,7 @@ fs_handle vfs_create_new_handle(struct mnt_fs *fs, const struct file_ops *fops)
         return NULL;
 
     atomic_store(&hb->ref_count, 1);
+    kmutex_init(&hb->lock, 0);
     hb->fs = fs;
     hb->fops = fops;
     return hb;

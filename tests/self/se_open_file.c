@@ -178,11 +178,203 @@ static void open_file_seek_in_locked_dir(void)
     vfs_close(h);
 }
 
+/*
+ * A file whose read() sleeps between the two halves of what it does: it looks
+ * at the position, and then moves it by one.
+ */
+
+#define SLOW_READS    5
+
+static int slow_seen[2 * SLOW_READS];   /* how many reads began at each one */
+static int slow_inside;                 /* how many are there now... */
+static int slow_max_inside;             /* ...and the most at the same time */
+
+static ssize_t slow_read(fs_handle h, struct io_cursor *c, offt *pos)
+{
+    const offt p = *pos;
+
+    disable_preemption();
+    {
+        slow_seen[p]++;
+        slow_inside++;
+        slow_max_inside = MAX(slow_max_inside, slow_inside);
+    }
+    enable_preemption();
+
+    kernel_sleep(1);
+
+    disable_preemption();
+    {
+        slow_inside--;
+    }
+    enable_preemption();
+
+    *pos = p + 1;
+    return 1;
+}
+
+static offt slow_seek(fs_handle h, offt off, int whence)
+{
+    return -EINVAL;
+}
+
+static const struct file_ops slow_ops_with_pos = {
+    .read = slow_read,
+    .seek = slow_seek,
+};
+
+static const struct file_ops slow_ops_stream = {
+    .read = slow_read,
+};
+
+static void open_file_slow_reader(void *h)
+{
+    char c;
+
+    for (int i = 0; i < SLOW_READS; i++)
+        VERIFY(vfs_read(h, &c, 1) == 1);
+}
+
+/*
+ * Two threads read from one open file at the same time. If it has a position,
+ * each read() is whole: it begins where the one before it ended. Otherwise it's
+ * a stream, and they don't wait for each other.
+ */
+static void open_file_two_readers(bool with_pos)
+{
+    struct fs_handle_base *hb;
+    fs_handle h;
+    int tids[2];
+
+    printk("- two readers, %s position\n", with_pos ? "with a" : "no");
+    bzero(slow_seen, sizeof(slow_seen));
+    slow_max_inside = 0;
+
+    /* Any file is fine, as its functions are replaced */
+    VERIFY(vfs_open("/dev/null", &h, O_RDONLY, 0) == 0);
+    hb = h;
+    hb->fops = with_pos ? &slow_ops_with_pos : &slow_ops_stream;
+
+    for (int i = 0; i < 2; i++)
+        VERIFY((tids[i] = kthread_create(&open_file_slow_reader, 0, h)) > 0);
+
+    kthread_join_all(tids, ARRAY_SIZE(tids), true);
+    VERIFY(slow_max_inside == (with_pos ? 1 : 2));
+
+    if (with_pos) {
+
+        for (int i = 0; i < 2 * SLOW_READS; i++)
+            VERIFY(slow_seen[i] == 1);
+
+        VERIFY(hb->h_fpos == 2 * SLOW_READS);
+    }
+
+    vfs_close(h);
+}
+
+enum pos_op {
+    POS_OP_READ,
+    POS_OP_WRITE,
+    POS_OP_LSEEK,
+    POS_OP_GETDENTS,
+    POS_OP_PREAD,
+    POS_OP_PWRITE,
+    POS_OP_COUNT,
+};
+
+struct pos_op_ctx {
+    enum pos_op op;
+    fs_handle file;
+    fs_handle dir;
+};
+
+static void open_file_do_pos_op(void *arg)
+{
+    struct pos_op_ctx *ctx = arg;
+    char buf[2] = "x";
+
+    switch (ctx->op) {
+
+        case POS_OP_READ:
+            VERIFY(vfs_read(ctx->file, buf, 1) == 1);
+            break;
+
+        case POS_OP_WRITE:
+            VERIFY(vfs_write(ctx->file, buf, 1) == 1);
+            break;
+
+        case POS_OP_LSEEK:
+            VERIFY(vfs_seek(ctx->file, 0, SEEK_SET) == 0);
+            break;
+
+        case POS_OP_GETDENTS:
+            /* There is no room for any entry */
+            VERIFY(vfs_getdents64(ctx->dir, NULL, 0) == -EINVAL);
+            break;
+
+        case POS_OP_PREAD:
+            VERIFY(vfs_pread(ctx->file, buf, 1, 0) == 1);
+            break;
+
+        case POS_OP_PWRITE:
+            VERIFY(vfs_pwrite(ctx->file, buf, 1, 0) == 1);
+            break;
+
+        default:
+            NOT_REACHED();
+    }
+}
+
+/* Who uses the position of an open file waits for its lock, and only they do */
+static void open_file_who_takes_the_lock(void)
+{
+    static const char path[] = "/se_open_file";
+    struct fs_handle_base *hb;
+    struct pos_op_ctx ctx;
+    int tid;
+
+    printk("- who takes the lock\n");
+    VERIFY(vfs_open(path, &ctx.file, O_CREAT | O_RDWR, 0644) == 0);
+    VERIFY(vfs_write(ctx.file, "abcd", 4) == 4);
+    VERIFY(vfs_seek(ctx.file, 0, SEEK_SET) == 0);
+    VERIFY(vfs_open("/", &ctx.dir, O_RDONLY, 0) == 0);
+
+    for (int op = 0; op < POS_OP_COUNT; op++) {
+
+        const bool waits = op < POS_OP_PREAD;
+
+        ctx.op = op;
+        hb = op == POS_OP_GETDENTS ? ctx.dir : ctx.file;
+
+        kmutex_lock(&hb->lock);
+        {
+            tid = kthread_create(&open_file_do_pos_op, 0, &ctx);
+            VERIFY(tid > 0);
+
+            if (waits)
+                open_file_wait_for_sleep(tid);
+            else
+                kthread_join(tid, true);
+        }
+        kmutex_unlock(&hb->lock);
+
+        if (waits)
+            kthread_join(tid, true);
+    }
+
+    vfs_close(ctx.dir);
+    vfs_close(ctx.file);
+    VERIFY(vfs_unlink(path) == 0);
+}
+
 void selftest_open_file(void)
 {
     open_file_close_in_use(false);
     open_file_close_in_use(true);
     open_file_seek_in_locked_dir();
+    open_file_two_readers(true);
+    open_file_two_readers(false);
+    open_file_who_takes_the_lock();
     se_regular_end();
 }
 

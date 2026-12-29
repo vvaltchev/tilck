@@ -81,8 +81,9 @@ struct sysfs_data {
      * kinds never take it.
      *
      * It comes after `rwlock`, which open() holds while it loads a buffer, and
-     * nothing here is locked after it. The functions that register an object
-     * take no lock: that happens at boot, and no object is ever removed.
+     * after the lock of a handle, that read() and write() hold. Nothing here is
+     * locked after it. The functions that register an object take no lock: that
+     * happens at boot, and no object is ever removed.
      *
      * The property's load() and store() run with it held, and so does the copy
      * from and to the caller. That cannot get back here: a fault during a copy
@@ -104,10 +105,15 @@ struct sysfs_handle {
 
         struct {
 
-            char *data;
-            offt data_len;     /* one-shot files: see sysfs_read_oneshot() */
             offt data_max_len;
+
+            /* SYSFS_BUF_BUFFERED: see `buf_lock` in struct sysfs_data */
+            char *data;
+            offt data_len;
             struct list_node dirty_node;
+
+            /* SYSFS_BUF_ONESHOT: see sysfs_read_oneshot() */
+            atomic_int_t text_len;
 
         } file;
 
@@ -118,6 +124,8 @@ struct sysfs_handle {
         } dir;
     };
 };
+
+STATIC_ASSERT(sizeof(struct sysfs_handle) <= MAX_FS_HANDLE_SIZE);
 
 CREATE_FS_PATH_STRUCT(sysfs_path, struct sysfs_inode *, struct sysfs_entry *);
 

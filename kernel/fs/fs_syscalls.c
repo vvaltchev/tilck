@@ -1021,6 +1021,11 @@ static int do_fcntl(struct fs_handle_base *hb, int fd, int cmd, int arg)
             if ((arg & O_DIRECT) && is_pipe_handle(hb))
                 return -EINVAL;
 
+            /*
+             * No need for the lock of the handle: the bits that are kept never
+             * change, and the store is a single one. A read() that is waiting
+             * must not delay this, and it looks at the flags just once.
+             */
             const int unchangeable = hb->fl_flags & ~FCNTL_CHANGEABLE_FL;
             hb->fl_flags = (arg & FCNTL_CHANGEABLE_FL) | unchangeable;
             break;

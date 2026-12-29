@@ -629,6 +629,28 @@ TEST_F(sysfs_io, stream_copy_stopped_short_reports_the_rest)
     EXPECT_EQ(undelivered_delivered, 0);
 }
 
+/*
+ * A stream has no position, so the VFS does not take the lock of the handle for
+ * it: a read() there can wait forever. All the other files have one.
+ */
+TEST_F(sysfs_io, only_a_stream_has_no_position)
+{
+    fs_handle h = nullptr;
+
+    ASSERT_EQ(vfs_open("/t/stream", &h, O_RDONLY, 0), 0);
+    EXPECT_EQ(static_cast<struct fs_handle_base *>(h)->fops->seek, nullptr);
+    EXPECT_EQ(vfs_seek(h, 0, SEEK_SET), -ESPIPE);
+    EXPECT_EQ(vfs_seek(h, 0, SEEK_CUR), -ESPIPE);
+    EXPECT_EQ(vfs_seek(h, 0, SEEK_END), -ESPIPE);
+    vfs_close(h);
+
+    for (const char *path : { "/t/imm", "/t/text", "/t/ulong", "/t" }) {
+        ASSERT_EQ(vfs_open(path, &h, O_RDONLY, 0), 0) << path;
+        EXPECT_EQ(vfs_seek(h, 1, SEEK_SET), 1) << path;
+        vfs_close(h);
+    }
+}
+
 TEST_F(sysfs_io, stream_copy_complete_reports_nothing)
 {
     const string expected = make_text(stream_len, 'S');

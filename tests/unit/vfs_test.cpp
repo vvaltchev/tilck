@@ -220,6 +220,37 @@ TEST_F(vfs_fat32, pread)
     close(fd);
 }
 
+/*
+ * A pread() has no lock, and a read() of another task can be in the middle of
+ * its work: here, it has already changed the cluster in the handle, but not yet
+ * its number. The pread() must not look there.
+ */
+TEST_F(vfs_fat32, pread_while_a_read_moves_the_handle)
+{
+    vector<char> first(200), other(200), buf(200);
+    struct fatfs_handle *fh;
+    fs_handle h = NULL;
+    u32 clu;
+
+    ASSERT_EQ(vfs_open("/bigfile", &h, 0, O_RDONLY), 0);
+    fh = static_cast<struct fatfs_handle *>(h);
+
+    ASSERT_EQ(vfs_read(h, first.data(), 200), 200);
+    ASSERT_EQ(vfs_seek(h, 64 * KB, SEEK_SET), 64 * KB);
+    ASSERT_EQ(vfs_read(h, other.data(), 200), 200);
+    ASSERT_NE(first, other);
+
+    clu = fh->chain.clu;
+    ASSERT_GT(fh->chain.idx, 0u);
+    fh->chain.idx = 0;
+
+    ASSERT_EQ(vfs_pread(h, buf.data(), 200, 0), 200);
+    EXPECT_EQ(buf, first);
+    EXPECT_EQ(fh->chain.clu, clu);
+    EXPECT_EQ(fh->chain.idx, 0u);
+    vfs_close(h);
+}
+
 class vfs_ramfs : public vfs_test_base {
 
 protected:

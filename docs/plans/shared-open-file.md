@@ -112,12 +112,30 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
   what Linux does to save an uncontended lock; the count can change during
   the call (a `fork()`, a new thread), and making that safe is hard
   reasoning for two cheap operations.
-- It protects everything in the handle that a call changes, not the
-  position alone: FAT's cursor of the last cluster read, the position of a
-  directory, the buffer of a sysfs file. The rule: a call that takes the
-  lock may write to the handle; one that does not (`pread`, `pwrite`,
-  `fstat`, `ioctl`, `mmap`) writes nothing in it. Every field of every
-  handle is checked against that.
+- It protects the position and what goes along with it: FAT's cursor of the
+  last cluster read, the position of a directory. The rule: without the lock,
+  a call neither writes nor reads what the lock protects.
+- **This is a correction, made with step 5 (2026-12-29).** The form that the
+  owner decided was: the lock protects everything in the handle that a call
+  changes, the buffer of a sysfs file too; a call that takes the lock may write
+  to the handle, and one that does not (`pread`, `pwrite`, `fstat`, `ioctl`,
+  `mmap`) writes nothing in it. Every field of every handle was checked against
+  that, and it was wrong in both directions:
+  - Too weak. A `pread()` on FAT wrote nothing in the handle, but it copied the
+    cursor from there: two words, that a `read()` could be changing. Now it
+    starts from the first cluster.
+  - Too strong. Some fields are changed by who has no descriptor, and cannot
+    take the lock of a handle: `unlink()` moves forward the entry where the
+    handles of a directory are, and `sync()` stores the buffers of the open
+    files of sysfs. A `pread()` and a `pwrite()` use that buffer too. These
+    fields have a lock of their file system: the one of the entries in ramfs,
+    the mutex of the buffers in sysfs.
+  - Two fields need no lock, as they are a single word where an operation looks
+    just once: the status flags, as a `fcntl()` must not wait for a `read()`,
+    and the length of the last text of a one-shot file of sysfs.
+- A file has a position if it has a `seek` function. That's how the VFS knows,
+  and a file whose `read()` or `write()` can wait for its own reasons has none:
+  pipes, ttys, the sound card, the events of the tracer.
 - An atomic position, with a lockless `lseek`, was considered and dropped.
   It does not make the three steps whole, and a lockless seek beside locked
   reads and writes gives results that no order of the calls explains: a
@@ -179,8 +197,10 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
   `execve()` and the end of a process. Done with step 2.
 - The names: the filesystem's `on_close` becomes the release of an open
   file.
-- Whether the largest handle still fits in its block with the mutex (20
-  bytes on 32 bits, 32 on 64): the static assertions say.
+- The largest handle still fits in its block with the mutex (20 bytes on 32
+  bits, 32 on 64): it's the one of sysfs on i386, 92 bytes of 128, and the one
+  of devfs on 64 bits, 144 of 256. The static assertions check it, now for sysfs
+  too.
 
 ## Acceptance
 
@@ -223,7 +243,7 @@ no change but for the fixes in 1 and 6:
    Done.
 5. **One mutex per handle**, taken by the VFS in `read`, `write`, `lseek` and
    `getdents` on a file that has a position. Every field of every handle is
-   checked against the rule of decision 3.
+   checked against the rule of decision 3. Done.
 6. **A mapping holds a reference** (D-83). `remove_all_mappings_of_handle()`
    goes, and `fork()` has no mappings to re-point: the child's ones hold the
    same handle.
@@ -338,3 +358,30 @@ What goes away after it:
   file while another task uses it, so each operation has to look at them once. A
   `read()` on a terminal did that twice, and could fail with `EAGAIN` with some
   bytes there. All the other ones are fine.
+- 2026-12-29, step 5: a handle has a mutex, and the VFS holds it in `read()`,
+  `write()`, `lseek()` and `getdents()` on a file with a position. The rule of
+  decision 3 was wrong, and it's corrected there. The message of the commit has
+  the list of all the files, and the one of all the fields of the handles.
+- 2026-12-29, the measure after step 5, done as the one before the work, with
+  the three kernels in turn in the same session: `dc73c4ace`, the commit before
+  the mutex, and the one with it. The `min`, in cycles:
+
+  | | debug | | | release | | |
+  |---|---:|---:|---:|---:|---:|---:|
+  | | before | step 4 | step 5 | before | step 4 | step 5 |
+  | `getuid()` | 669 | 670 | 670 | 638 | 638 | 639 |
+  | `lseek()` | 800 | 817 | 846 | 755 | 773 | 804 |
+  | `read()`, 1 byte | 842 | 876 | 906 | 778 | 799 | 831 |
+  | `read()`, 4 KB | 890 | 921 | 944 | 790 | 808 | 837 |
+  | `write()`, 1 byte | 867 | 896 | 928 | 804 | 823 | 854 |
+  | `write()`, 4 KB | 913 | 941 | 968 | 831 | 849 | 880 |
+  | `pread()`, 1 byte | 832 | 869 | 870 | 771 | 784 | 785 |
+  | `pwrite()`, 1 byte | 858 | 889 | 890 | 796 | 807 | 807 |
+  | `fork()`, 3 descriptors | 14146 | 13834 | 14144 | 9334 | 9332 | 9406 |
+  | `fork()`, 16 descriptors | 17284 | 16964 | 17724 | 10412 | 10464 | 10840 |
+
+  The mutex costs about 30 cycles for each call that takes it, and nothing for
+  the others. The reference costs from 11 to 21 in a release build, and up to 37
+  in a debug one, which counts them in the task too. A `read()` of 1 byte is 7%
+  slower than before the work, with the two. `fork()` prepares a mutex for each
+  copy of a handle now: that goes away with the copies, in step 7.

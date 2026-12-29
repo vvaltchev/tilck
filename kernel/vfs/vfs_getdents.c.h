@@ -115,18 +115,25 @@ int vfs_getdents64(fs_handle h, struct linux_dirent64 *user_dirp, u32 buf_size)
         .buf_size      = buf_size,
         .offset        = 0,
         .fs_flags      = hb->fs->flags,
-        .off           = hb->fs->flags & VFS_FS_RQ_DE_SKIP ? 0 : ctx.h->dir_pos,
+        .off           = 0,
         .ent           = { 0 },
     };
 
-    /* See the comment in vfs.h about the "fs-locks" */
-    vfs_fs_shlock(hb->fs);
+    vfs_lock_pos(hb);
     {
-        rc = hb->fs->fsops->getdents(hb, &vfs_getdents_cb, &ctx);
+        if (!(hb->fs->flags & VFS_FS_RQ_DE_SKIP))
+            ctx.off = hb->dir_pos;
 
-        if (!rc)
-            rc = (int) ctx.offset;
+        /* See the comment in vfs.h about the "fs-locks" */
+        vfs_fs_shlock(hb->fs);
+        {
+            rc = hb->fs->fsops->getdents(hb, &vfs_getdents_cb, &ctx);
+
+            if (!rc)
+                rc = (int) ctx.offset;
+        }
+        vfs_fs_shunlock(hb->fs);
     }
-    vfs_fs_shunlock(hb->fs);
+    vfs_unlock_pos(hb);
     return rc;
 }

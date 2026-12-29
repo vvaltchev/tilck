@@ -229,10 +229,14 @@ sysfs_read_immutable(struct sysfs_handle *sh,
  * A one-shot file has no buffer of its own: each read loads the whole text into
  * `buf` and gives the caller the part of it from the position on.
  *
- * The length of the text is kept in `data_len`, for the next read: if it goes
+ * The length of the text is kept in `text_len`, for the next read: if it goes
  * on from there, it is at the end of the file. The text is not loaded again, as
  * by now the property might have a longer one, whose tail makes no sense after
  * what the caller has read.
+ *
+ * A pread() sets it too, and has no lock: that's why it's an atomic. If a text
+ * of another length comes, the next read() does not see that it was at the end:
+ * it loads the text again, and might return the tail of a longer one.
  */
 static offt
 sysfs_read_oneshot(struct sysfs_handle *sh,
@@ -245,7 +249,7 @@ sysfs_read_oneshot(struct sysfs_handle *sh,
     offt rc;
     size_t n;
 
-    if (*pos > 0 && *pos == sh->file.data_len)
+    if (*pos > 0 && *pos == atomic_load(&sh->file.text_len))
         return 0;
 
     rc = sysfs_call_load(i->file.obj,
@@ -258,7 +262,7 @@ sysfs_read_oneshot(struct sysfs_handle *sh,
     if (rc < 0)
         return rc;
 
-    sh->file.data_len = rc;
+    atomic_store(&sh->file.text_len, (int)rc);
 
     if (*pos >= rc)
         return 0;   /* past the end of the text, after a seek */
@@ -461,12 +465,8 @@ static offt
 sysfs_file_seek(fs_handle h, offt target_off, int whence)
 {
     struct sysfs_handle *sh = h;
-    struct sysobj_prop *prop = sh->inode->file.prop;
     const offt len = sh->file.data_max_len;
     offt new_pos = sh->h_fpos;
-
-    if (prop->type && prop->type->buf_type == SYSFS_BUF_STREAM)
-        return -ESPIPE;
 
     switch (whence) {
 
@@ -617,12 +617,28 @@ static const struct file_ops static_ops_file_sysfs =
     .datasync = sysfs_fsync,
 };
 
+/*
+ * A SYSFS_BUF_STREAM file. It has no position, so no seek function: its load()
+ * can wait forever, and the VFS must not hold the lock of the handle there.
+ */
+static const struct file_ops static_ops_stream_sysfs =
+{
+    .read = sysfs_file_read,
+    .write = sysfs_file_write,
+    .ioctl = sysfs_file_ioctl,
+    .mmap = sysfs_mmap,
+    .munmap = sysfs_munmap,
+    .sync = sysfs_fsync,
+    .datasync = sysfs_fsync,
+};
+
 static int
 sysfs_open_file(struct mnt_fs *fs, struct sysfs_inode *pos, fs_handle *out)
 {
     struct sysfs_handle *h;
     struct sysobj_prop *prop = pos->file.prop;
     const offt size = sysfs_get_file_size(pos);
+    const struct file_ops *fops = &static_ops_file_sysfs;
     enum sysfs_buf_type bt = SYSFS_BUF_ONESHOT;
     int rc;
 
@@ -632,7 +648,10 @@ sysfs_open_file(struct mnt_fs *fs, struct sysfs_inode *pos, fs_handle *out)
     /* An immutable file can be empty; a buffer cannot */
     ASSERT(size > 0 || (!size && bt != SYSFS_BUF_BUFFERED));
 
-    if (!(h = vfs_create_new_handle(fs, &static_ops_file_sysfs)))
+    if (bt == SYSFS_BUF_STREAM)
+        fops = &static_ops_stream_sysfs;
+
+    if (!(h = vfs_create_new_handle(fs, fops)))
         return -ENOMEM;
 
     h->type = VFS_FILE;

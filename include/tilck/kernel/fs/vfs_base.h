@@ -5,6 +5,7 @@
 #include <tilck/common/atomics.h>
 
 #include <tilck/kernel/list.h>
+#include <tilck/kernel/sync.h>
 #include <tilck/kernel/hal_types.h>
 
 /* Forward declarations */
@@ -91,6 +92,30 @@ struct mnt_fs {
  * The handle is an open file, and it's there as long as somebody has a
  * reference to it: the slot of a descriptor, or a system call that is using the
  * handle. See get_fs_handle() and vfs_close().
+ *
+ * Any number of tasks can use one handle at the same time. Its fields, and the
+ * ones that a file system adds, are of four kinds:
+ *
+ *  - The ones that never change after the open: most of them.
+ *
+ *  - The position, and what goes along with it, as FAT's cluster of the last
+ *    read. They are for who holds `lock`, and the VFS takes that: read(),
+ *    write(), lseek() and getdents() are whole. Without the lock, a call
+ *    neither writes nor reads them: pread() and pwrite() have a position of
+ *    their own.
+ *
+ *  - The ones that others change too, with no descriptor: they have a lock of
+ *    their file system. In ramfs, unlink() moves forward the entry where a
+ *    directory's handle is. In sysfs, sync() stores the buffers of the files.
+ *
+ *  - The ones that are a single word, where an operation has to look just once:
+ *    `fl_flags`, that fcntl() changes, and `text_len` in sysfs.
+ *
+ * A file has a position if it has a seek function. The others are streams, as
+ * pipes and ttys: a read() there can wait forever, so they never take `lock`.
+ *
+ * The order: `lock` first, then what the file system takes. Nobody takes it
+ * with a lock of a file system held.
  */
 
 #define FS_HANDLE_BASE_FIELDS                                         \
@@ -100,6 +125,7 @@ struct mnt_fs {
     int fl_flags;                                                     \
     u16 spec_flags;                                                   \
     struct locked_file *lf;                                           \
+    struct kmutex lock;                                               \
     union {                                                           \
         offt h_fpos;               /* file offset  */                 \
         offt dir_pos;              /* dir position */                 \
@@ -117,8 +143,8 @@ struct fs_handle_base {
 
 /*
  * The file is a plain region of memory, copied to or from the caller with no
- * lock held: one call moves as much as the caller asks, and IO_MAX_PER_CALL
- * does not apply.
+ * lock held but the one of the handle: one call moves as much as the caller
+ * asks, and IO_MAX_PER_CALL does not apply.
  */
 #define VFS_SPFL_RAW_MEMORY                    (1 << 3)
 
