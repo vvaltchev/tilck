@@ -15,8 +15,10 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   say which head the three kernel CI workflows last ran on, and how they
   ended.
 - `master` was fast-forwarded to `exp-work` twice, by the owner's decision:
-  on 2026-12-23 at `0661de8c0`, and on 2026-12-24 at `c0f3e4b94`, after the
-  three kernel workflows passed on that head. `exp-work` is the owner's
+  on 2026-12-23 at `0661de8c0`, on 2026-12-24 at `c0f3e4b94`, after the
+  three kernel workflows passed on that head, and on 2026-12-28 at
+  `a356ea707`, after all ten workflows (the kernel ones, the package
+  manager and the six toolchain ones) passed on `e32068ae3`, its parent. `exp-work` is the owner's
   name for the unstable branch: the work goes on there, and is merged
   again when he says so. His condition for a merge: every CI workflow
   green on the head to merge, and the review's HTML up to date.
@@ -59,8 +61,8 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   and diagnose failures.
 - A fix goes into the commit that introduced the problem, by a
   non-interactive rebase, and the branch is force-pushed: allowed on
-  `exp-work` until it is merged. Since the merge of 2026-12-24 that means
-  the commits after `c0f3e4b94` only (the architect's reading: what is on
+  `exp-work` until it is merged. Since the merge of 2026-12-28 that means
+  the commits after `a356ea707` only (the architect's reading: what is on
   `master` is not rewritten). A defect older than the branch gets its own
   commit. After a rewrite: `doc_hashes remap`.
 - Each defect is reproduced first by a test that fails without its fix; one

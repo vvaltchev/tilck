@@ -253,7 +253,7 @@ What the code that takes typed bytes does today, the problems that come from
 it, and one design that removes them together.
 </p>
 <p class="meta">
-Draft 6 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
+Draft 7 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
 (<a href="#decisions">chapter 13</a>); the first four commits and ESC&nbsp;c
 are on <code>exp-work</code> (<a href="#way">chapter 12</a>)
 &middot; &ldquo;today&rdquo; is <code>exp-work</code> as pushed
@@ -957,12 +957,22 @@ so it cannot be measured in a VM.</p>
 on i386 and 220 on riscv64, during writes of 52&nbsp;KB
 <span class="pill ok">measured</span>; an erase is drawn the same way, a few
 characters for each unit.</p>
-<p><b>What &ldquo;at once&rdquo; covers.</b> The echo of Ctrl+C and its signal
-come at once. The program that is in the middle of that
-<code>write()</code> still gets the signal when the write ends: a write is
-not cut short by a pending signal. On a real line that is up to
-5.7&nbsp;s for 64&nbsp;KB. Linux ends a terminal write early there.
-<span class="pill muted">open: your call</span></p>
+<p><b>A long write ends early too</b> (your decision, after commit 4). The
+echo of Ctrl+C and its signal come at once, but the program in the middle of
+a <code>write()</code> used to get the signal only when the write ended: up
+to 5.7&nbsp;s for 64&nbsp;KB on a real line. Now a program's write ends
+after the unit that is being drawn when the task has a signal to take or has
+to stop, and returns the bytes drawn; Ctrl+Z is the same. After the key, 0
+bytes of that write come out <span class="pill ok">measured</span>.</p>
+<p><b>One deliberate difference from Linux:</b> a write that has begun always
+draws its first unit. On Linux a write with nothing written yet fails with
+EINTR or starts over <span class="pill ok">measured on a pseudo
+terminal</span>. Tilck never starts a system call over, so an error or a 0
+for a signal would reach programs that do not expect it; a short count is
+what every program handles. The cost: when the signal comes just before the
+write, or while it waits for another program's write, one unit of text (64
+bytes) comes out after the <code>^C</code>
+<span class="pill ok">measured</span>.</p>
 <p><b>One more thing a unit must not cut:</b> a character of UTF-8. The other
 side of a serial line usually draws characters of up to four bytes, and a
 unit of 64 bytes could end inside one. It was not in the design; it came
