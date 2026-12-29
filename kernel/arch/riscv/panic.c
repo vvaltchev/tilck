@@ -240,7 +240,7 @@ NORETURN void panic(const char *fmt, ...)
     if (kopt_panic_mmap)
         dump_memory_map();
 
-    if (DEBUG_QEMU_EXIT_ON_PANIC)
+    if (DEBUG_QEMU_EXIT_ON_PANIC && !kopt_panic_kb)
         debug_qemu_turn_off_machine();
 
     if (kopt_panic_kb) {

@@ -76,6 +76,9 @@
  * debug_qemu_turn_off_machine() won't turn off the VM. Also it's worth
  * remarking debug_qemu_turn_off_machine() does *nothing* if we're running on
  * real HW (because it checks x86_cpu_features.ecx1.hypervisor).
+ *
+ * A panic does not turn off the VM when the kernel has the -panic_kb option: it
+ * runs the debugger.
  */
 
 #define DEBUG_QEMU_EXIT_ON_INIT_EXIT   1
