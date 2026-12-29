@@ -336,7 +336,7 @@ public:
         struct key_event ke = {};
         ke.pressed = true;
         ke.print_char = (char)c;
-        tty_send_keyevent(t, ke, false);
+        tty_send_keyevent(t, ke);
     }
 
     /*
@@ -2747,6 +2747,253 @@ TEST_F(console_test_read, any_sequence_of_operations)
             ASSERT_EQ(tty_read_ready_int(t), !m.lines.empty()) << ctx;
             ASSERT_EQ(t->input_ringbuf.elems, m.size()) << ctx;
         }
+    }
+}
+
+/*
+ * A driver that can hold its bytes back, as the one of the serial ports does:
+ * they stay in the port while the terminal does not want them. When it calls,
+ * the driver's job is in the queue. That runs here when the test says it.
+ */
+class console_test_source : public console_test_read {
+public:
+
+    string port;            /* the bytes that have come and are still there */
+    int calls = 0;
+
+    void SetUp() override {
+        console_test_read::SetUp();
+        tty_set_input_source(t, &resume, this);
+    }
+
+    static void resume(void *ctx) {
+        static_cast<console_test_source *>(ctx)->calls++;
+    }
+
+    void run_job() {
+
+        size_t n = 0;
+
+        while (n < port.size() && tty_wants_input(t))
+            type(string(1, port[n++]));
+
+        port.erase(0, n);
+    }
+
+    /* Many lines, more than what the terminal can keep, by `extra` bytes */
+    string lines_that_do_not_fit(size_t extra) {
+
+        const size_t len = t->input_ringbuf.max_elems + extra;
+        string s;
+
+        for (int i = 0; s.size() < len; i++)
+            s += "line " + to_string(i) + "\n";
+
+        s.resize(len);
+        return s;
+    }
+};
+
+TEST_F(console_test_source, one_call_for_each_refusal)
+{
+    const string all = lines_that_do_not_fit(100);
+    string got;
+
+    port = all;
+    run_job();
+    EXPECT_EQ(port, all.substr(all.size() - 100));
+
+    /* It's still the same refusal, for a driver that asks more than once */
+    run_job();
+    EXPECT_EQ(port, all.substr(all.size() - 100));
+    EXPECT_EQ(calls, 0);
+
+    /* The first reader calls. Before the job runs, nobody else has to */
+    got += read_tty(&h1, 5);
+    EXPECT_EQ(calls, 1);
+    got += read_tty(&h1, 1);
+    EXPECT_EQ(calls, 1);
+
+    run_job();
+    EXPECT_EQ(port, all.substr(all.size() - 100 + got.size()));
+    got += read_tty(&h1);
+    EXPECT_EQ(calls, 2);
+
+    while (tty_read_ready_int(t)) {
+        run_job();
+        got += read_tty(&h1);
+    }
+
+    /* The end of the last line has not been typed yet */
+    port += "\n";
+    run_job();
+    got += read_tty(&h1);
+    EXPECT_EQ(got, all + "\n");
+}
+
+TEST_F(console_test_source, no_call_without_a_refusal)
+{
+    port = lines_that_do_not_fit(0);
+    run_job();
+    EXPECT_EQ(port, "");
+
+    read_tty(&h1);
+    tty_on_termios_change(t);
+    tty_inbuf_reset(t);
+    EXPECT_EQ(calls, 0);
+}
+
+/*
+ * A line with no end that fills the buffer. There is nothing to wait for, as no
+ * reader can make room: the terminal takes what comes, and drops it.
+ */
+TEST_F(console_test_source, a_long_line_does_not_stop_the_source)
+{
+    const size_t max = t->input_ringbuf.max_elems;
+    const string kill(1, (char)t->c_term.c_cc[VKILL]);
+    const string intr(1, (char)t->c_term.c_cc[VINTR]);
+    const string too_long(max + 100, 'a');
+
+    const struct {
+        string end;             /* what is typed next */
+        string line;            /* what a program gets */
+    } cases[] = {
+        { "\n",              string(max - 1, 'a') + "\n" },
+        { kill + "bc\n",     "bc\n"                      },
+        { intr + "bc\n",     "bc\n"                      },
+    };
+
+    for (const auto &c : cases) {
+
+        port = too_long;
+        run_job();
+        EXPECT_EQ(port, "");
+        EXPECT_EQ(read_tty(&h1), nothing);
+
+        port = c.end;
+        run_job();
+        EXPECT_EQ(port, "");
+        EXPECT_EQ(read_tty(&h1), c.line);
+        EXPECT_EQ(calls, 0);
+    }
+}
+
+/* What can make the terminal want some bytes that it has refused */
+TEST_F(console_test_source, what_ends_a_refusal)
+{
+    const string intr(1, (char)t->c_term.c_cc[VINTR]);
+
+    const struct {
+        const char *what;
+        function<void()> func;
+    } cases[] = {
+        { "a reader", [&] { read_tty(&h1); } },
+        { "a flush", [&] { tty_inbuf_reset(t); } },
+        { "a flush, after a signal", [&] { type(intr); } },
+        { "another mode of the keyboard", [&] {
+            tty_set_medium_raw_mode(t, false);
+        } },
+        { "new termios: no line there has an end anymore", [&] {
+            t->c_term.c_lflag |= ICANON;
+            tty_on_termios_change(t);
+        } },
+    };
+
+    for (const auto &c : cases) {
+
+        /* Without ICANON, what is typed can be read, also without its end */
+        tty_reset_termios(t);
+        tty_inbuf_reset(t);
+        t->c_term.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+        tty_on_termios_change(t);
+
+        calls = 0;
+        port = string(t->input_ringbuf.max_elems + 1, 'a');
+        run_job();
+        ASSERT_EQ(port, "a") << c.what;
+        ASSERT_EQ(calls, 0) << c.what;
+
+        c.func();
+        EXPECT_EQ(calls, 1) << c.what;
+        run_job();
+        EXPECT_EQ(port, "") << c.what;
+    }
+}
+
+/*
+ * Bytes that come at any time, two readers, and the job of the driver. It runs
+ * when it's in the queue: after an interrupt, for new bytes, or after a call of
+ * the terminal. Nothing is lost, and at the end nothing is left behind, in a
+ * port that nobody looks at anymore.
+ */
+TEST_F(console_test_source, no_byte_is_lost_nor_forgotten)
+{
+    mt19937 rng(1);
+    const auto rnd = [&](u32 n) { return (u32)rng() % n; };
+
+    for (int i = 0; i < 100; i++) {
+
+        string typed, got;
+        bool raw = i % 2;
+        bool irq = false;
+
+        const auto read_some = [&]() {
+
+            const string s = read_tty(rnd(2) ? &h1 : &h2, 1 + rnd(2000));
+
+            if (s == nothing)
+                return false;
+
+            got += s;
+            return true;
+        };
+
+        const auto run_job_if_queued = [&]() {
+
+            const bool queued = irq || calls > 0;
+
+            irq = false;
+            calls = 0;
+
+            if (queued)
+                run_job();
+
+            return queued;
+        };
+
+        if (raw)
+            t->c_term.c_lflag &= ~(tcflag_t)ICANON;
+        else
+            t->c_term.c_lflag |= ICANON;
+
+        tty_on_termios_change(t);
+
+        for (int j = 0; j < 300; j++) {
+
+            switch (rnd(3)) {
+
+                case 0: {
+                    const string s = string(rnd(300), 'a') + "\n";
+                    port += s;
+                    typed += s;
+                    irq = true;
+                    break;
+                }
+
+                case 1:
+                    run_job_if_queued();
+                    break;
+
+                case 2:
+                    read_some();
+                    break;
+            }
+        }
+
+        while (run_job_if_queued() || read_some()) { }
+
+        ASSERT_EQ(port, "") << "sequence " << i;
+        ASSERT_EQ(got, typed) << "sequence " << i;
     }
 }
 

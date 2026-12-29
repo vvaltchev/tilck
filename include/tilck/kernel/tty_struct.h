@@ -31,8 +31,12 @@ struct tty {
 
     struct ringbuf input_ringbuf;
     struct kcond input_cond;     /* signal when we can read from input_rb */
-    struct kcond output_cond;    /* signal when we can write to input_rb */
     int end_line_delim_count;
+
+    /* The driver that can hold its bytes back, if any: see tty_wants_input() */
+    void (*resume_source)(void *ctx);
+    void *source_ctx;
+    bool source_held;
 
     bool mediumraw_mode;
     u8 curr_color;

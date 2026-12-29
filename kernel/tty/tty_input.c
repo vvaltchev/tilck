@@ -21,7 +21,7 @@
 
 #include "tty_int.h"
 
-static void tty_inbuf_write_elem(struct tty *t, u8 c, bool block);
+static void tty_inbuf_write_elem(struct tty *t, u8 c);
 static void tty_keypress_echo(struct tty *t, u8 c);
 static void tty_edit_line(struct tty *t, int ctrl_type);
 
@@ -160,12 +160,66 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
  * sleep in one section too: see tty_read_int().
  */
 
+void tty_set_input_source(struct tty *t, void (*resume)(void *), void *ctx)
+{
+    ASSERT(!t->resume_source); /* one for each tty, and forever */
+
+    t->resume_source = resume;
+    t->source_ctx = ctx;
+}
+
+/*
+ * Does the tty want one more byte, from a driver that can hold it back? That's
+ * a serial port: the bytes that its driver has not read yet stay in the UART.
+ *
+ * It does when there is room for it, and when there is nothing to read. In the
+ * second case, the buffer can be full of a line that has no end yet. No reader
+ * can make room there, so there is nothing to wait for. The byte might be the
+ * end of the line, or a character that erases, or one that sends a signal: all
+ * of them go through. Any other one that does not fit is dropped.
+ *
+ * With `false`, the driver has to wait until the tty calls it. The answer can
+ * change when a reader takes something, when the input is flushed, and when the
+ * termios change, as there might be nothing to read with the new ones. All of
+ * them call tty_resume_source() in the section of the change, and the question
+ * is one section too. So, no call is missed: a change comes either before the
+ * question, which sees it, or after it, and then it finds the driver held.
+ */
+bool tty_wants_input(struct tty *t)
+{
+    bool wanted;
+
+    ASSERT(t->resume_source != NULL);
+
+    disable_preemption();
+    {
+        wanted = !ringbuf_is_full(&t->input_ringbuf) || !tty_read_ready_int(t);
+        ASSERT(!wanted || !t->source_held); /* otherwise, a call is missing */
+
+        if (!wanted)
+            t->source_held = true;
+    }
+    enable_preemption();
+    return wanted;
+}
+
+static void tty_resume_source(struct tty *t)
+{
+    ASSERT(!is_preemption_enabled());
+
+    if (t->source_held) {
+        t->source_held = false;
+        t->resume_source(t->source_ctx);
+    }
+}
+
 void tty_inbuf_reset(struct tty *t)
 {
     disable_preemption();
     {
         ringbuf_reset(&t->input_ringbuf);
         t->end_line_delim_count = 0;
+        tty_resume_source(t);
     }
     enable_preemption();
 }
@@ -189,12 +243,14 @@ static void tty_inbuf_recount_delims(struct tty *t)
 /*
  * To be called after a change of the termios. The delimiters depend on them,
  * and a reader might have something to read now: without ICANON, for example,
- * also a line that has no end yet.
+ * also a line that has no end yet. Or nothing anymore: with ICANON, if no line
+ * has an end. Then, who types has to go on, to end it.
  */
 void tty_inbuf_on_termios_change(struct tty *t)
 {
     tty_inbuf_recount_delims(t);
     kcond_signal_all(&t->input_cond);
+    tty_resume_source(t);
 }
 
 /*
@@ -285,11 +341,9 @@ static void tty_inbuf_set_echo(struct tty *t, u32 slot, u16 echo)
  *
  * There is always room for the end of a line, in the place of the character
  * before it: as on Linux, a line that is too long is cut. Without its end, no
- * reader could ever take it, and make room. With `block`, the caller prefers to
- * wait for the readers, when there are other lines for them.
+ * reader could ever take it, and make room.
  */
-static bool
-tty_inbuf_try_write(struct tty *t, u8 c, bool block)
+static bool tty_inbuf_try_write(struct tty *t, u8 c)
 {
     const bool canon = !!(t->c_term.c_lflag & ICANON);
     const bool delim = canon && tty_is_line_delim_char(t, c);
@@ -300,7 +354,7 @@ tty_inbuf_try_write(struct tty *t, u8 c, bool block)
     ASSERT(!is_preemption_enabled());
     ok = tty_inbuf_push(t, c);
 
-    if (!ok && delim && !(block && t->end_line_delim_count)) {
+    if (!ok && delim) {
 
         DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &last, &last_echo));
 
@@ -414,58 +468,29 @@ static void tty_edit_line(struct tty *t, int ctrl_type)
         tty_keypress_echo(t, '\n');
 }
 
-static void
-tty_inbuf_write_elem(struct tty *t, u8 c, bool block)
+/* A byte that does not fit is dropped, and has no echo */
+static void tty_inbuf_write_elem(struct tty *t, u8 c)
 {
     enum tty_echo_type echo;
     u32 slot = TTY_NO_SLOT;
     bool ok;
 
-    ASSERT(in_panic() || !block || is_preemption_enabled());
+    disable_preemption();
+    {
+        echo = tty_get_echo_type(t, c);
+        ok = tty_inbuf_try_write(t, c);
 
-    while (true) {
-
-        disable_preemption();
-        {
-            echo = tty_get_echo_type(t, c);
-            ok = tty_inbuf_try_write(t, c, block);
-
-            if (ok)
-                slot = tty_inbuf_wait_for_echo(t);
-        }
-        enable_preemption();
-
-        if (LIKELY(ok)) {
-            /* Everything is fine, we wrote the `c` in the ringbuf */
-            tty_inbuf_set_echo(t, slot, tty_draw_echo(t, c, echo));
-            break;
-        }
-
-        /* Oops, our buffer is full. And now what? */
-
-        if (!block) {
-            /* We cannot block, discard the data! */
-            break;
-        }
-
-        /* OK, signal all consumers waiting for input (tty_read()) */
-        kcond_signal_all(&t->input_cond);
-
-        /*
-         * Now, block on the `output_cond` waiting for a consumer to signal
-         * us. The wait is finite so a missed wakeup (signal racing our
-         * predicate check) only delays drainage by SCHED_LATENCY_TICKS,
-         * not forever.
-         */
-        kcond_wait(&t->output_cond, NULL, SCHED_LATENCY_TICKS);
+        if (ok)
+            slot = tty_inbuf_wait_for_echo(t);
     }
+    enable_preemption();
+
+    if (ok)
+        tty_inbuf_set_echo(t, slot, tty_draw_echo(t, c, echo));
 }
 
 static int
-tty_handle_non_printable_key(struct kb_dev *kb,
-                             struct tty *t,
-                             u32 key,
-                             bool block)
+tty_handle_non_printable_key(struct kb_dev *kb, struct tty *t, u32 key)
 {
     char seq[16];
     const u8 modifiers = kb_get_current_modifiers(kb);
@@ -479,7 +504,7 @@ tty_handle_non_printable_key(struct kb_dev *kb,
     }
 
     while (*p) {
-        tty_inbuf_write_elem(t, (u8) *p++, block);
+        tty_inbuf_write_elem(t, (u8) *p++);
     }
 
     return kb_handler_ok_and_continue;
@@ -522,7 +547,7 @@ out:
     enable_preemption();
 }
 
-void tty_send_keyevent(struct tty *t, struct key_event ke, bool block)
+void tty_send_keyevent(struct tty *t, struct key_event ke)
 {
     u8 c = (u8)ke.print_char;
 
@@ -544,7 +569,7 @@ void tty_send_keyevent(struct tty *t, struct key_event ke, bool block)
     if (tty_handle_special_controls(t, c))
         return;
 
-    tty_inbuf_write_elem(t, c, block);
+    tty_inbuf_write_elem(t, c);
 }
 
 static int
@@ -556,10 +581,10 @@ tty_keypress_handler_int(struct tty *t,
     ASSERT(kb != NULL);
 
     if (!c)
-        return tty_handle_non_printable_key(kb, t, ke.key, false);
+        return tty_handle_non_printable_key(kb, t, ke.key);
 
     if (kb_is_alt_pressed(kb))
-        tty_inbuf_write_elem(t, '\e', false);
+        tty_inbuf_write_elem(t, '\e');
 
     if (kb_is_ctrl_pressed(kb)) {
         if (isalpha(c) || c == '\\' || c == '[') {
@@ -569,7 +594,7 @@ tty_keypress_handler_int(struct tty *t,
     }
 
     ke.print_char = (char)c;
-    tty_send_keyevent(t, ke, false);
+    tty_send_keyevent(t, ke);
     return kb_handler_ok_and_continue;
 }
 
@@ -611,7 +636,7 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
             return kb_handler_ok_and_stop;
         }
 
-        tty_inbuf_write_elem(t, mr, false);
+        tty_inbuf_write_elem(t, mr);
         return kb_handler_ok_and_stop;
     }
 
@@ -719,6 +744,7 @@ tty_inbuf_take(struct tty *t, char *buf, size_t len, size_t *count)
         ? tty_inbuf_take_line(t, buf, len)
         : ringbuf_read_bytes(&t->input_ringbuf, (u8 *)buf, MIN(len, min_len));
 
+    tty_resume_source(t);
     return true;
 }
 
@@ -848,8 +874,6 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
             return -EINTR;
     }
 
-    kcond_signal_all(&t->output_cond); /* there might be more room now */
-
     /*
      * The caller's memory was checked before the wait: see io_cursor_prepare().
      * If it does not take all the bytes, because something has changed since
@@ -860,7 +884,6 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 
 void tty_input_init(struct tty *t)
 {
-    kcond_init(&t->output_cond);
     kcond_init(&t->input_cond);
     ringbuf_init(&t->input_ringbuf, TTY_INPUT_BS, 1, t->input_buf);
     t->echo_slot = TTY_NO_SLOT;

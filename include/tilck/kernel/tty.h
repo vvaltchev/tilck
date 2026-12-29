@@ -12,7 +12,17 @@ static ALWAYS_INLINE struct tty *get_curr_tty(void)
     return __curr_tty;
 }
 
-void tty_send_keyevent(struct tty *t, struct key_event ke, bool block);
+/*
+ * What is typed. A driver that can hold its bytes back registers a function on
+ * its tty, asks before it takes each byte, and stops at the first `false`. Then
+ * the tty calls that function, just once, when it wants some bytes again. The
+ * call comes with the preemption disabled. There is one more when a panic
+ * begins, as no thread runs from there on. All the other sources don't ask: a
+ * byte that does not fit is dropped.
+ */
+void tty_set_input_source(struct tty *t, void (*resume)(void *), void *ctx);
+bool tty_wants_input(struct tty *t);
+void tty_send_keyevent(struct tty *t, struct key_event ke);
 void tty_send_reply(struct tty *t, const char *buf, size_t len);
 void tty_setup_for_panic(struct tty *t);
 int tty_get_num(struct tty *t);

@@ -184,6 +184,13 @@ void tty_setup_for_panic(struct tty *t)
     }
 
     tty_reset_termios(t);
+
+    /*
+     * The threads don't run in panic. If the one of the driver was in the
+     * middle of something, nobody will end it: the driver has to begin again.
+     */
+    if (t->resume_source)
+        t->resume_source(t->source_ctx);
 }
 
 /*

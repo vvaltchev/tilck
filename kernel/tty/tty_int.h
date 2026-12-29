@@ -59,5 +59,5 @@ extern struct tty *__curr_tty;
 
 /* Internal functions */
 static void tty_keypress_echo(struct tty *t, u8 c);
-static void tty_inbuf_write_elem(struct tty *t, u8 c, bool block);
+static void tty_inbuf_write_elem(struct tty *t, u8 c);
 

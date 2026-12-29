@@ -50,6 +50,18 @@ section too: the end of a line, any byte without ICANON, a change of the
 termios. SIGCONT wakes a reader up as well, as it can be in the background after
 a stop. See `tty_read_int()`.
 
+**Nobody sleeps for room.** A byte that does not fit is dropped, and has no
+echo. But a serial port can hold its bytes back: they stay in the UART until its
+driver reads them. So, the driver asks before it takes each one, with
+`tty_wants_input()`. The answer is no when the buffer is full and there is
+something to read, as a reader can make room. Then the job of the driver is
+over, and the tty calls the driver when a reader takes something, when the input
+is flushed, or when the termios change. If the buffer is full of a line with no
+end, no reader can take anything, and the answer is yes: what does not fit is
+dropped, while the end of the line, an erase and a signal go through. The
+keyboard does not ask, and neither do the replies of the terminal: they cannot
+wait.
+
 **The value comes later than the byte.** The byte goes in the ring first, and
 then its echo is drawn. In between, others can take the byte, empty the ring,
 and put something else in the same slot, as the reply to a query. It's right in

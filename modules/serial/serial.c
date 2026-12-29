@@ -45,7 +45,11 @@ struct serial_device legacy_serial_ports[] =
 /*
  * The interrupt of a port is off from when it comes until here, where a job has
  * read all the bytes. When it's on again, the bytes that have come after the
- * last look raise it. So, there is never more than one job for each port.
+ * last look raise it.
+ *
+ * If the tty does not want a byte, that one and the next ones stay in the port,
+ * and the interrupt stays off, until the tty calls serial_resume(). This does
+ * not wait: it's one thread for all the ports.
  */
 static void ser_bh_handler(void *ctx)
 {
@@ -55,16 +59,29 @@ static void ser_bh_handler(void *ctx)
 
     while (serial_read_ready(p)) {
 
+        if (!tty_wants_input(dev->tty))
+            return;
+
         c = serial_read(p);
-        tty_send_keyevent(dev->tty, make_key_event(0, c, true), true);
+        tty_send_keyevent(dev->tty, make_key_event(0, c, true));
     }
 
     serial_set_irq(p, true);
 }
 
+/* With its interrupt on, the bytes that are still in the port raise it */
+static void serial_resume(void *ctx)
+{
+    struct serial_device *const dev = ctx;
+    serial_set_irq(dev->ioport, true);
+}
+
 static void serial_handle_irq(struct serial_device *dev)
 {
     serial_set_irq(dev->ioport, false);
+
+    if (UNLIKELY(!dev->tty))
+        return; /* nobody is there for its bytes: the interrupt stays off */
 
     if (UNLIKELY(in_panic())) {
 
@@ -156,6 +173,9 @@ static void init_serial_comm(void)
 
         dev->tty = get_serial_tty((int)i);
         dev->wth = wth;
+
+        if (dev->tty) /* there might have been no memory for it */
+            tty_set_input_source(dev->tty, &serial_resume, dev);
     }
 
     irq_install_handler(X86_PC_COM1_COM3_IRQ, &com1_com3_irq);

@@ -599,3 +599,18 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   are read, and one handler looks at both ports. The counter of the jobs is
   gone. The test is `both_ports`, in `tests/serial/two_ports`: the VMs of the
   tests in that directory have a second serial port, on a PC only.
+- 2026-12-28, step 1, with decision 7. The driver of the serial ports asks
+  before it takes a byte, with `tty_wants_input()`, and nobody sleeps for room
+  anymore: `output_cond`, the `block` argument and the loop are gone. After a
+  no, the interrupt of the port stays off, and what the tty calls turns it on:
+  the bytes that are there raise it, and all begins again from there. That's
+  instead of a job in the queue. Problem 8: `long_line` passes. `full_input`
+  asked for problem 9, that stays, and is not there anymore. The new test
+  `paste` types 9 KB in one go, for a program that reads and for one that comes
+  later: it passes also before this step, as the thread waited for room.
+  `held_port` does not: it has a program that reads from COM3 while the console
+  is full. Two more things than in the section about the design. A change of
+  the termios calls the driver too: when the buffer is full of bytes with no
+  end of line and a program turns ICANON on, there is nothing to read anymore,
+  and only who types can go on. And a panic calls it in any case, as the thread
+  of the driver does not run anymore.

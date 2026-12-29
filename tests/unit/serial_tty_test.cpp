@@ -84,7 +84,7 @@ public:
     /* The echo of some bytes, as they come from the line */
     string echo_of(const string &s) {
         for (char c : s)
-            tty_send_keyevent(t, make_key_event(0, c, true), false);
+            tty_send_keyevent(t, make_key_event(0, c, true));
         return sent();
     }
 };
