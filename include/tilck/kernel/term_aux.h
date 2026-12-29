@@ -62,15 +62,3 @@ term_write_in_units(term *t,
                     term_draw_func draw,
                     struct io_cursor *c,
                     const u8 *color_ref);
-
-/* Undoes, in one unit, the echo of `count` typed bytes: see undo_echo() */
-typedef void
-(*term_undo_func)(term *t, const u16 *echoes, size_t count, bool last);
-
-void
-term_undo_echo_in_units(term *t,
-                        struct kmutex *write_lock,
-                        size_t unit_max,
-                        term_undo_func undo,
-                        const u16 *echoes,
-                        size_t count);

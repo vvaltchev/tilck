@@ -4170,21 +4170,21 @@ TEST_F(console_test_units, the_color_carries_over_to_the_next_unit)
     ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[4][14]), 'r');
 }
 
-/* A key that is typed after each unit of a write: see kb_irq_bottom_half() */
-class key_after_each_unit : public KernelSingleton {
+/* What happens after each draw unit, before who has drawn it goes on */
+class after_each_unit : public KernelSingleton {
 public:
 
-    function<void()> type_key;
+    function<void()> func;
 
     void printk_end_drawing() override {
 
-        const function<void()> func = exchange(type_key, nullptr);
+        const function<void()> now = exchange(func, nullptr);
         KernelSingleton::printk_end_drawing();
 
-        if (func)
-            func(); /* its echo is a unit too, that comes back here */
+        if (now)
+            now(); /* it can draw: then, that unit comes back here */
 
-        type_key = func;
+        func = now;
     }
 };
 
@@ -4201,7 +4201,7 @@ TEST_F(console_test_units, an_echo_does_not_break_a_sequence)
         "\033]0;a title\033\\", "\033Panything\033\\",
     };
 
-    key_after_each_unit keyboard;
+    after_each_unit unit;
     mt19937 rng(1);
 
     /* The cells of the text: not the empty ones, nor the ones of the keys */
@@ -4239,9 +4239,9 @@ TEST_F(console_test_units, an_echo_does_not_break_a_sequence)
         ASSERT_EQ(expected.size(), 60u);
 
         reset_tty(); /* the keys need some room */
-        keyboard.type_key = [&]() { feed_key('k'); };
+        unit.func = [&]() { feed_key('k'); }; /* see kb_irq_bottom_half() */
         sleepable_write(text.data(), text.size());
-        keyboard.type_key = nullptr;
+        unit.func = nullptr;
         ASSERT_EQ(cells(), expected) << "text: " << text;
     }
 }
@@ -7047,6 +7047,58 @@ TEST_F(console_test_editing, erase_of_a_backspace)
     }
 }
 
+/*
+ * The erase of a long line takes more than one draw unit. After each of them,
+ * what is left of the line is what is left of it on the screen: nobody can see
+ * them differ. Here, a unit is of 40 characters at most, as each of them could
+ * have two cells.
+ */
+TEST_F(console_test_editing, a_long_line_and_its_echo_go_away_together)
+{
+    const struct {
+        string line;
+        string key;
+        string left;
+        vector<size_t> units;       /* what is on the screen after each one */
+    } cases[] = {
+        { string(95, 'a'), kill, "", { 55, 15, 0 } },
+        { "a " + string(80, 'a'), werase, "a ", { 42, 2 } },
+        { "a " + string(41, 'a') + "  ", werase, "a ", { 43, 3, 2 } },
+        { "aaa", erase, "aa", { 2 } },
+    };
+
+    for (const auto &c : cases) {
+        for (bool can_sleep : { false, true }) {
+
+            after_each_unit unit;
+            vector<size_t> units;
+            size_t on_screen = c.line.size();
+
+            reset_tty();
+            type(c.line);
+
+            unit.func = [&]() {
+                EXPECT_EQ(input().size(), on_screen);
+                on_screen = (size_t)(cursor_row * TEST_TERM_COLS + cursor_col);
+                units.push_back(on_screen);
+            };
+
+            if (can_sleep)
+                force_enable_preemption();
+
+            type(c.key);
+
+            if (can_sleep)
+                disable_preemption();
+
+            unit.func = nullptr;
+            EXPECT_EQ(units, c.units) << c.line;
+            EXPECT_EQ(input(), c.left);
+            check(c.left == "a " ? "a" : c.left, (int)c.left.size(), c.left);
+        }
+    }
+}
+
 /* What others do right after a draw unit, before who has drawn it goes on */
 class after_the_next_unit : public KernelSingleton {
 public:
@@ -7312,7 +7364,16 @@ TEST_F(console_test_typed_line, anything_at_all)
                 for (int j = 0; j < n; j++)
                     echoes[j] = (u16)rng();
 
-                t->tintf->undo_echo(t->tstate, echoes, (size_t)n);
+                for (size_t j = 0; j < (size_t)n; ) {
+
+                    const size_t left = (size_t)n - j;
+                    const size_t done =
+                        t->tintf->undo_echo(t->tstate, echoes + j, left);
+
+                    ASSERT_GE(done, 1u);
+                    ASSERT_LE(done, left);
+                    j += done;
+                }
 
             } else if (what < 95) {
 

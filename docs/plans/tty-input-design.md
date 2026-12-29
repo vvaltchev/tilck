@@ -690,3 +690,10 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   a write that is in progress. Ctrl+C is handled at once, but a program that
   writes 64 KB in one go on a real serial line still ends when the write does,
   up to 5.7 seconds later.
+- 2026-12-28, step 4, the erase. `undo_echo()` is one unit that takes no lock,
+  and returns how many echoes it has undone. The tty takes back that many
+  characters in the same section: N7 holds for an erase from here on. WERASE is
+  two steps, the blanks and the word, with no state in between. Between two
+  sections of a long erase, a serial tty can give way to a thread with a higher
+  priority; the keyboard cannot, as its bottom half has the preemption disabled
+  for the whole key.

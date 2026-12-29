@@ -4,9 +4,9 @@
 # NOTE: this file, as all the others in this directory, runs in the same global
 # context as its runner (run_serial_test).
 
-# Keys that are typed while a program writes. Their echo, and the signal of the
-# last one, don't wait for the end of the write. And the echo is never inside an
-# escape sequence, nor inside a character of UTF-8.
+# Keys that are typed while a program writes. Their echo, the erase of it, and
+# the signal of the last one, don't wait for the end of the write. And they are
+# never inside an escape sequence, nor inside a character of UTF-8.
 #
 # A write is drawn in units of 64 bytes at most. This piece of text was found by
 # trying many of them: when it's repeated, that limit comes to be inside each of
@@ -16,8 +16,8 @@ ITEM = (rb"\033\[[0-9;]*m|\xc3\xa9|\xe2\x82\xac|"
         rb"\xf0\x9f\x98\x80|[adg]")
 TEXT = PIECE * 1600         # one write(), that can have 64 KB at most
 
-KEYS = b"k" * 20 + b"\x03"
-ECHO = rb"k|\^C"
+KEYS = b"k\x7f" * 10 + b"\x03"
+ECHO = rb"k|\x08 \x08|\^C"
 
 octal = "".join(chr(b) if 0x20 <= b < 0x7f else f"\\{b:03o}" for b in PIECE)
 
@@ -29,7 +29,7 @@ def fail(msg):
 
 # Where the echoes are: how many bytes of a write there are before each one. The
 # number is 0 between a write and the next one.
-offsets = {b"k": [], b"^C": []}
+offsets = {b"k": [], b"\b \b": [], b"^C": []}
 
 for _ in range(5):
 

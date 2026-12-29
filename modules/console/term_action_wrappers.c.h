@@ -121,31 +121,25 @@ vterm_echo(term *t, const char *buf, size_t len, const u8 *color_ref)
     return res;
 }
 
-static void
-vterm_draw_undone_echo(term *_t, const u16 *echoes, size_t count, bool last)
-{
-    struct vterm *const t = _t;
-
-    ts_scroll_to_bottom(t);
-
-    for (size_t i = 0; i < count; i++)
-        term_undo_echo(t, echoes[i]);
-
-    if (last && t->cursor_enabled)
-        term_int_enable_cursor(t, true);
-}
-
-static void
+static size_t
 vterm_undo_echo(term *_t, const u16 *echoes, size_t count)
 {
+    const size_t max = VTERM_UNIT_MAX / 2; /* two cells each, at most */
+    const size_t n = MIN(count, max);
     struct vterm *const t = _t;
 
-    term_undo_echo_in_units(t,
-                            &t->write_lock,
-                            VTERM_UNIT_MAX / 2, /* two cells each, at most */
-                            &vterm_draw_undone_echo,
-                            echoes,
-                            count);
+    term_unit_begin();
+    {
+        ts_scroll_to_bottom(t);
+
+        for (size_t i = 0; i < n; i++)
+            term_undo_echo(t, echoes[i]);
+
+        if (t->cursor_enabled)
+            term_int_enable_cursor(t, true);
+    }
+    term_unit_end();
+    return n;
 }
 
 /*

@@ -277,8 +277,8 @@ void tty_inbuf_on_termios_change(struct tty *t)
  * If there were two of them, one of the values would be lost: its byte would
  * have 0.
  *
- * This function and the next one are the only ones that write a byte in the
- * ring and take the last one back. The readers take the bytes from the other
+ * This is the only function that writes a byte in the ring. An erase takes back
+ * the last ones: see tty_take_back(). The readers take the bytes from the other
  * end, and don't look at the echo.
  */
 static bool tty_inbuf_push(struct tty *t, u8 c)
@@ -296,17 +296,6 @@ static bool tty_inbuf_push(struct tty *t, u8 c)
     if (t->echo_slot == slot)
         t->echo_slot = TTY_NO_SLOT;
 
-    return true;
-}
-
-static bool tty_inbuf_pop(struct tty *t, u8 *c, u16 *echo)
-{
-    struct ringbuf *const rb = &t->input_ringbuf;
-
-    if (!ringbuf_unwrite_elem(rb, c))
-        return false;
-
-    *echo = t->input_echo[rb->write_pos];
     return true;
 }
 
@@ -346,7 +335,6 @@ static bool tty_inbuf_try_write(struct tty *t, u8 c)
 {
     const bool canon = !!(t->c_term.c_lflag & ICANON);
     const bool delim = canon && tty_is_line_delim_char(t, c);
-    u16 last_echo;
     bool ok;
     u8 last;
 
@@ -355,7 +343,7 @@ static bool tty_inbuf_try_write(struct tty *t, u8 c)
 
     if (!ok && delim) {
 
-        DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &last, &last_echo));
+        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(&t->input_ringbuf, &last));
 
         if (tty_is_line_delim_char(t, last))
             t->end_line_delim_count--;
@@ -372,40 +360,89 @@ static bool tty_inbuf_try_write(struct tty *t, u8 c)
     return ok;
 }
 
+/* Which characters an erase takes back */
+enum tty_char_type {
+    tty_any_char,
+    tty_blank,
+    tty_not_blank,
+};
+
+static bool tty_is_char_of_type(u8 c, enum tty_char_type type)
+{
+    const bool blank = c == ' ' || c == '\t';
+    return type == tty_any_char || blank == (type == tty_blank);
+}
+
+/* How many characters can be taken back in one section, at most */
+#define TTY_TAKE_BACK_MAX                                64
+
 /*
- * Takes back the last characters of the line that is being typed, `max` of them
- * at most, and sets `echoes` to what it takes to undo the echo of each. Returns
- * how many they are, for ERASE, WERASE or KILL: 0 when there are no more.
+ * Takes back the last characters of the line that is being typed, as long as
+ * they are of that type, and undoes their echo, if `undo` is true. Returns how
+ * many they are: 0 when there are no more.
+ *
+ * The line and what the screen shows of it change together, in one section. So,
+ * that's for `max` characters at most, and for no more than the ones that the
+ * terminal undoes in one draw unit.
  *
  * That line begins after the character that ends the one before it, if any, as
- * what has its end can't be edited. WERASE takes back the blanks at the end and
- * then a word, up to the blank before it: `in_word` keeps its state.
+ * what has its end can't be edited.
  */
-static u32
-tty_take_back(struct tty *t, int ctrl_type, bool *in_word, u16 *echoes, u32 max)
+static size_t
+tty_take_back(struct tty *t, enum tty_char_type type, size_t max, bool undo)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
-    u32 n = 0;
+    u16 echoes[TTY_TAKE_BACK_MAX];
+    size_t n = 0;
 
-    ASSERT(!is_preemption_enabled());
+    ASSERT(max <= TTY_TAKE_BACK_MAX);
 
-    while (n < max && !ringbuf_is_empty(rb)) {
+    disable_preemption();
+    {
+        while (n < max && n < ringbuf_get_elems(rb)) {
 
-        u8 c = ringbuf_peek_elem1(rb, (u32)ringbuf_get_elems(rb) - 1);
-        const bool blank = c == ' ' || c == '\t';
+            const u32 pos = (u32)(ringbuf_get_elems(rb) - 1 - n);
+            const u8 c = ringbuf_peek_elem1(rb, pos);
 
-        if (tty_is_line_delim_char(t, c))
-            break;
+            if (tty_is_line_delim_char(t, c) || !tty_is_char_of_type(c, type))
+                break;
 
-        if (ctrl_type == VWERASE && *in_word && blank)
-            break;
+            echoes[n++] = t->input_echo[(rb->read_pos + pos) % rb->max_elems];
+        }
 
-        DEBUG_CHECKED_SUCCESS(tty_inbuf_pop(t, &c, &echoes[n]));
-        n++;
-        *in_word = *in_word || !blank;
+        if (n && undo)
+            n = t->tintf->undo_echo(t->tstate, echoes, n);
+
+        for (size_t i = 0; i < n; i++) {
+            u8 c;
+            DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, &c));
+        }
+    }
+    enable_preemption();
+    return n;
+}
+
+/*
+ * Takes back all of them. Returns false if there was none.
+ *
+ * For a long line, that's many sections in a row. Between two of them, who has
+ * to run does, as between two units of a write: see term_write_in_units(). But
+ * the keyboard has the preemption disabled in any case.
+ */
+static bool
+tty_take_back_all(struct tty *t, enum tty_char_type type, bool undo)
+{
+    bool found = false;
+
+    while (tty_take_back(t, type, TTY_TAKE_BACK_MAX, undo)) {
+
+        found = true;
+
+        if (is_preemption_enabled() && need_reschedule())
+            schedule();
     }
 
-    return n;
+    return found;
 }
 
 /*
@@ -430,33 +467,28 @@ static void tty_edit_line(struct tty *t, int ctrl_type)
 {
     const tcflag_t lflag = t->c_term.c_lflag;
     tcflag_t flags = ECHO | ECHOE;
-    bool in_word = false;
-    bool found = false;
     bool undo_echo;
-    u16 echoes[64];
-    u32 n;
+    bool found;
 
     if (ctrl_type == VKILL)
         flags |= ECHOK | ECHOKE;
 
     undo_echo = t->kd_gfx_mode == KD_TEXT && (lflag & flags) == flags;
 
-    do {
+    if (ctrl_type == VERASE) {
 
-        const u32 max = ctrl_type == VERASE ? 1 : ARRAY_SIZE(echoes);
+        found = tty_take_back(t, tty_any_char, 1, undo_echo);
 
-        disable_preemption();
-        {
-            n = tty_take_back(t, ctrl_type, &in_word, echoes, max);
-        }
-        enable_preemption();
+    } else if (ctrl_type == VWERASE) {
 
-        if (n && undo_echo)
-            t->tintf->undo_echo(t->tstate, echoes, n);
+        /* The blanks at the end, and then a word, up to the blank before it */
+        found = tty_take_back_all(t, tty_blank, undo_echo);
+        found = tty_take_back_all(t, tty_not_blank, undo_echo) || found;
 
-        found = found || n;
+    } else {
 
-    } while (n == ARRAY_SIZE(echoes));
+        found = tty_take_back_all(t, tty_any_char, undo_echo);
+    }
 
     if (!found || undo_echo || !(lflag & ECHO))
         return;

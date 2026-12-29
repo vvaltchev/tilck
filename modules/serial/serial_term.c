@@ -371,44 +371,41 @@ static void sterm_undo_left(struct sterm *t, u32 cols)
 }
 
 /* What does not fit with where the cursor is now is ignored */
-static void
-sterm_draw_undone_echo(term *_t, const u16 *echoes, size_t count, bool last)
+static void sterm_undo_one_echo(struct sterm *t, u16 val)
 {
-    struct sterm *const t = _t;
+    const union sterm_echo e = { .val = val };
 
-    for (size_t i = 0; i < count; i++) {
+    if (!e.moved) {
 
-        const union sterm_echo e = { .val = echoes[i] };
+        for (u32 i = 0; i < e.cells; i++)
+            sterm_erase_cell(t);
 
-        if (!e.moved) {
-
-            for (u32 j = 0; j < e.cells; j++)
-                sterm_erase_cell(t);
-
-            continue;
-        }
-
-        if (e.down)
-            sterm_send_own_seq(t, "\033[A", t->col);
-
-        if (e.right)
-            sterm_undo_right(t, e.cols);
-        else
-            sterm_undo_left(t, e.cols);
+        return;
     }
+
+    if (e.down)
+        sterm_send_own_seq(t, "\033[A", t->col);
+
+    if (e.right)
+        sterm_undo_right(t, e.cols);
+    else
+        sterm_undo_left(t, e.cols);
 }
 
-static void
+static size_t
 sterm_undo_echo(term *_t, const u16 *echoes, size_t count)
 {
+    const size_t max = STERM_UNIT_MAX / STERM_UNDO_MAX;
+    const size_t n = MIN(count, max);
     struct sterm *const t = _t;
 
-    term_undo_echo_in_units(t,
-                            &t->write_lock,
-                            STERM_UNIT_MAX / STERM_UNDO_MAX,
-                            &sterm_draw_undone_echo,
-                            echoes,
-                            count);
+    term_unit_begin();
+    {
+        for (size_t i = 0; i < n; i++)
+            sterm_undo_one_echo(t, echoes[i]);
+    }
+    term_unit_end();
+    return n;
 }
 
 /*

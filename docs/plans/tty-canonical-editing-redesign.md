@@ -35,8 +35,11 @@ what went wrong before that. Two parts of it are not true anymore:
 **The terminal says what each echo has done, and undoes it.** There are two
 operations for that in `struct term_interface`: `echo()` draws what a typed byte
 shows, and returns those 16 bits, and `undo_echo()` gets them back, for the last
-byte first. One call can have up to 64 of them, so KILL does not take a call for
-each character.
+byte first. One call can have many of them, and it's one draw unit: the terminal
+undoes as many as it can, and returns how many. In the same section, the tty
+takes back that many characters of the line. So the line and what the screen
+shows of it go away together. The erase of a long line, by WERASE or KILL, takes
+many of those sections. See `tty_take_back()`.
 
 Why like that: the discipline knows no column, and what an echo does depends
 on it. A tab takes from none to all of the cells of a row. A character can be
@@ -73,12 +76,12 @@ any case: a push sets the value of its slot to 0, and from then on nobody waits
 for the value of that slot. That holds with one source of typed bytes for each
 tty, as today. See the comment of `tty_inbuf_push()`.
 
-**No echo waits for a program's write.** It's one draw unit, that takes no lock,
-on both terminals. During a write, it's drawn between two units of it: they have
-80 bytes at most on the screen, and 64 on a serial line. So a key is handled
-when it comes, Ctrl+C too, and one thread is enough for the four serial ports.
-On the other hand, during a write of more than one unit with no newline, a typed
-key can be echoed in the middle of that text, on both.
+**No echo waits for a program's write**, and no erase of it. Each is a draw unit
+that takes no lock, on both terminals. During a write, it's drawn between two
+units of it: they have 80 bytes at most on the screen, and 64 on a serial line.
+So a key is handled when it comes, Ctrl+C too, and one thread is enough for the
+four serial ports. On the other hand, during a write of more than one unit with
+no newline, a typed key can be echoed in the middle of that text, on both.
 
 **A unit never ends inside an escape sequence**, so an echo does not break one.
 Neither does what printk() writes, on a serial line. When a unit would end

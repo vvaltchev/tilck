@@ -175,8 +175,61 @@ TEST_F(serial_tty_test, an_echo_does_not_wait_for_a_write)
     write_in_progress write;
 
     force_enable_preemption();
-    EXPECT_EQ(echo_of("ab\x01"), "ab^A");
+    EXPECT_EQ(echo_of("ab c\x01"), "ab c^A");
+    EXPECT_EQ(echo_of("\x7f"), "\b \b\b \b");               /* ERASE */
+    EXPECT_EQ(echo_of("\x17"), "\b \b");                    /* WERASE */
+    EXPECT_EQ(echo_of("\x15"), "\b \b\b \b\b \b");          /* KILL */
     disable_preemption();
+}
+
+/* How many bytes go out in each draw unit */
+class bytes_of_each_unit : public KernelSingleton {
+public:
+
+    vector<size_t> units;
+    size_t tot = 0;
+
+    void printk_end_drawing() override {
+        units.push_back(sent_bytes.size() - tot);
+        tot = sent_bytes.size();
+        KernelSingleton::printk_end_drawing();
+    }
+};
+
+/*
+ * A unit is drawn with the preemption disabled, and the line can be slow: also
+ * the erase of a long line has no unit longer than the ones of a write.
+ */
+TEST_F(serial_tty_test, an_erase_is_drawn_in_short_units)
+{
+    const struct {
+        string text;
+        string key;
+    } cases[] = {
+        { string(1000, 'x'),    "\x15" },
+        { string(1000, 'x'),    "\x17" },
+        { string(1000, '\x01'), "\x15" },       /* ^A: two cells for each */
+        { string(1000, '\t'),   "\x15" },
+    };
+
+    for (const auto &c : cases) {
+
+        size_t tot = 0;
+        sent_by_write("\r");
+        echo_of(c.text);
+
+        bytes_of_each_unit unit;
+        const string bytes = echo_of(c.key);
+
+        for (size_t n : unit.units) {
+            EXPECT_LE(n, 64u);
+            tot += n;
+        }
+
+        EXPECT_GE(unit.units.size(), 200u);
+        EXPECT_EQ(tot, bytes.size());
+        EXPECT_EQ(t->input_ringbuf.elems, 0u);
+    }
 }
 
 /* termios(3), ECHOCTL: "^X", but for TAB and NL. DEL is "^?" everywhere */

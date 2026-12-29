@@ -105,19 +105,20 @@ struct term_interface {
     u16 (*echo)(term *t, const char *buf, size_t len, const u8 *color);
 
     /*
-     * Undoes the echo of the last `count` bytes that the user has typed: the
-     * cells are as they were, and the cursor is back where the first of them
-     * began. `echoes` has what echo() has returned for each one, the last one
-     * first.
+     * Undoes the echo of the last bytes that the user has typed: the cells are
+     * as they were, and the cursor is back where the first of them began.
+     * `echoes` has what echo() has returned for each one, the last one first,
+     * and `count` is how many they are: at least one.
+     *
+     * As echo(), it's one draw unit, and it never waits. How many echoes can be
+     * undone in one unit is up to the terminal. It returns how many it has
+     * undone, from the first one on: the others are for the next calls.
      *
      * It's exact as long as nobody else has written on the terminal since then.
      * The cells don't get back a text that was under the echo. A value that
      * does not fit with where the cursor is now does nothing.
-     *
-     * It waits for the end of a program's write when the caller can sleep, and
-     * the keyboard cannot: see term_undo_echo_in_units().
      */
-    void (*undo_echo)(term *t, const u16 *echoes, size_t count);
+    size_t (*undo_echo)(term *t, const u16 *echoes, size_t count);
 
     void (*scroll_up)(term *t, u32 lines);
     void (*scroll_down)(term *t, u32 lines);
