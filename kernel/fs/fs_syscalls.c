@@ -597,16 +597,23 @@ int sys_llseek(int fd, size_t off_hi, size_t off_low, u64 *u_result, u32 whence)
     return 0;
 }
 
-long sys_lseek(int fd, offt offset, u32 whence)
+/*
+ * The offsets here are pointer-sized integers, not offt: on 32-bit systems,
+ * this is the old system call, with offsets of 32 bits. A position that does
+ * not fit in the returned value is an error, but the file is there anyway.
+ */
+long sys_lseek(int fd, long offset, u32 whence)
 {
     fs_handle handle;
     offt new_off;
+    long res;
 
     if (!(handle = get_fs_handle(fd)))
         return -EBADF;
 
     new_off = vfs_seek(handle, offset, (int)whence);
-    return (long)new_off;
+    res = (long)new_off;
+    return res == new_off ? res : -EOVERFLOW;
 }
 
 int sys_getdents64(int fd, struct linux_dirent64 *u_dirp, u32 buf_size)

@@ -694,6 +694,66 @@ int cmd_seek1(int argc, char **argv)
     return wrong != 0;
 }
 
+/* Returns 1 if the result, or -errno, is not `exp` */
+static int seek2_check(int fd, long off, int whence, long exp)
+{
+    long res = syscall(SYS_lseek, (long)fd, off, (long)whence);
+
+    if (res < 0)
+        res = -errno;
+
+    if (res == exp)
+        return 0;
+
+    printf("lseek(%ld, %d): %ld, expected: %ld\n", off, whence, res, exp);
+    return 1;
+}
+
+/*
+ * The system call lseek() itself. On i386 that's the old one, with offsets of
+ * 32 bits, that the C library does not use: it has _llseek() for that.
+ */
+int cmd_seek2(int argc, char **argv)
+{
+    const long max = INT32_MAX;
+    int fd, rc, wrong = 0;
+    off_t pos;
+
+    fd = open(SEEK1_FILE, O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = write(fd, "0123456789", 10);
+    DEVSHELL_CMD_ASSERT(rc == 10);
+
+    wrong += seek2_check(fd, 3, SEEK_SET, 3);
+    wrong += seek2_check(fd, 2, SEEK_CUR, 5);
+    wrong += seek2_check(fd, -4, SEEK_CUR, 1);
+    wrong += seek2_check(fd, 0, SEEK_END, 10);
+    wrong += seek2_check(fd, -1, SEEK_END, 9);
+    wrong += seek2_check(fd, -1, SEEK_SET, -EINVAL);
+    wrong += seek2_check(fd, -11, SEEK_END, -EINVAL);
+    wrong += seek2_check(fd, 0, 7, -EINVAL);
+    wrong += seek2_check(fd, 0, SEEK_CUR, 9);
+    wrong += seek2_check(fd, max, SEEK_SET, max);
+    wrong += seek2_check(-1, 0, SEEK_CUR, -EBADF);
+
+    pos = lseek(fd, (off_t)max + 1, SEEK_SET);
+
+    if (sizeof(long) == 4 && pos > 0 && running_on_tilck()) {
+
+        /* A good position, that a result of 32 bits cannot tell */
+        wrong += seek2_check(fd, 0, SEEK_CUR, -EOVERFLOW);
+        wrong += seek2_check(fd, max, SEEK_CUR, -EOVERFLOW);
+        pos = lseek(fd, 0, SEEK_CUR);
+        DEVSHELL_CMD_ASSERT(pos == 2 * (off_t)max + 1);
+        wrong += seek2_check(fd, 0, SEEK_SET, 0);
+    }
+
+    close(fd);
+    rc = unlink(SEEK1_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}
+
 /*
  * Write a single byte at an offset not aligned to the page size, inside a
  * hole: the rest of the page has to read back as zeros.

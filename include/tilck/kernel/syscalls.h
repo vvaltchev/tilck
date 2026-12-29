@@ -58,7 +58,7 @@ CREATE_STUB_SYSCALL_IMPL(sys_lchown16)
 /* sys_break does NOT exist on Linux, see break(2) */
 CREATE_STUB_SYSCALL_IMPL(sys_oldstat)
 
-long sys_lseek(int fd, offt offset, u32 whence);
+long sys_lseek(int fd, long offset, u32 whence);
 
 int sys_getpid(void);
 int sys_mount(const char *u_source,
