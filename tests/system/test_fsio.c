@@ -855,3 +855,67 @@ int cmd_fsio12(int argc, char **argv)
     fsio_close(fd);
     return wrong != 0;
 }
+
+/* The result of a call, or -errno */
+static off_t fsio_res(off_t rc)
+{
+    return rc < 0 ? -errno : rc;
+}
+
+/*
+ * A read() or a write() that would go past the greatest position of a file
+ * moves nothing, neither the bytes that are before it. One that ends exactly
+ * there is fine.
+ */
+int cmd_fsio13(int argc, char **argv)
+{
+    char buf[10] = "0123456789", buf2[10] = {0};
+    struct iovec iov[2] = { { buf, 4 }, { buf + 4, 6 } };
+    int fd, rc, wrong = 0;
+    struct stat st;
+    off_t max;
+
+    fd = fsio_open();
+    max = fsio_get_max_pos(fd);
+    printf("The greatest position is %lld\n", (long long)max);
+
+#define CHECK(call, exp)     wrong += fsio10_check(#call, fsio_res(call), (exp))
+
+    CHECK(pwrite(fd, buf, 10, max - 5), -EINVAL);
+    CHECK(pwrite(fd, buf, 1, max), -EINVAL);
+    CHECK(pwrite(fd, buf, 0, max), 0);
+    CHECK(pread(fd, buf2, 10, max - 5), -EINVAL);
+    CHECK(pread(fd, buf2, 1, max), -EINVAL);
+    CHECK(pread(fd, buf2, 0, max), 0);
+
+    CHECK(lseek(fd, max - 5, SEEK_SET), max - 5);
+    CHECK(write(fd, buf, 10), -EINVAL);
+    CHECK(writev(fd, iov, 2), -EINVAL);
+    CHECK(read(fd, buf2, 10), -EINVAL);
+    CHECK(lseek(fd, 0, SEEK_CUR), max - 5);
+    CHECK(lseek(fd, 0, SEEK_END), 0);
+
+    /* The last bytes that a file can have, with their page */
+    CHECK(pwrite(fd, buf, 10, max - 10), 10);
+    CHECK(pread(fd, buf2, 10, max - 10), 10);
+    CHECK(memcmp(buf, buf2, 10), 0);
+    CHECK(lseek(fd, 0, SEEK_END), max);
+    CHECK(read(fd, buf2, 0), 0);
+
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += fsio10_check("blocks", st.st_blocks, 8);
+
+    /* O_APPEND: there's no room after the end of the file */
+    rc = fcntl(fd, F_SETFL, O_APPEND);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    CHECK(lseek(fd, 0, SEEK_SET), 0);
+    CHECK(write(fd, buf, 1), -EFBIG);
+    CHECK(write(fd, buf, 0), 0);
+    CHECK(lseek(fd, 0, SEEK_END), max);
+
+#undef CHECK
+
+    fsio_close(fd);
+    return wrong != 0;
+}

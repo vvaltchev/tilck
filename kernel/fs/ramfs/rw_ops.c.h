@@ -271,6 +271,16 @@ static int ramfs_truncate(struct mnt_fs *fs, vfs_inode_ptr_t i, offt len)
     return ramfs_inode_truncate_safe(i, len, false);
 }
 
+/*
+ * Does a transfer of the bytes left in `c` at `pos` end past the greatest
+ * position that a file can have? If so, it fails before it moves any of them.
+ */
+static bool
+ramfs_ends_past_max_pos(struct io_cursor *c, offt pos)
+{
+    return c->left > (u64)(OFFT_MAX - pos);
+}
+
 static ssize_t
 ramfs_read_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
 {
@@ -281,6 +291,9 @@ ramfs_read_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
         return -EISDIR;
 
     ASSERT(inode->type == VFS_FILE);
+
+    if (ramfs_ends_past_max_pos(c, *pos))
+        return -EINVAL;
 
     while (c->left > 0 && *pos < inode->fsize) {
 
@@ -366,8 +379,16 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
     /* We can be sure it's a file because dirs cannot be open for writing */
     ASSERT(inode->type == VFS_FILE);
 
-    if (rh->fl_flags & O_APPEND)
+    if (ramfs_ends_past_max_pos(c, *pos))
+        return -EINVAL;
+
+    if (rh->fl_flags & O_APPEND) {
+
+        if (ramfs_ends_past_max_pos(c, inode->fsize))
+            return -EFBIG;
+
         *pos = inode->fsize;
+    }
 
     while (c->left > 0) {
 
