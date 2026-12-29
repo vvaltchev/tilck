@@ -32,6 +32,7 @@ extern bool suppress_printk;
 
 void *base_va = nullptr;
 static unordered_map<ulong, ulong> mappings;
+static unordered_set<ulong> rw_mappings;    /* the writable ones of them */
 static int map_page_limit = -1;
 
 static const size_t test_mem_size = 256 * MB;
@@ -41,6 +42,7 @@ void initialize_test_kernel_heap()
     if (base_va != nullptr) {
         bzero(base_va, test_mem_size);
         mappings.clear();
+        rw_mappings.clear();
         return;
     }
 
@@ -91,7 +93,17 @@ int map_page(pdir_t *, void *vaddr, ulong paddr, u32 pg_flags)
         map_page_limit--;
 
     mappings[(ulong)vaddr] = paddr;
+    rw_mappings.erase((ulong)vaddr);
+
+    if (pg_flags & PAGING_FL_RW)
+        rw_mappings.insert((ulong)vaddr);
+
     return 0;
+}
+
+bool is_rw_mapped(pdir_t *, void *vaddrp)
+{
+    return rw_mappings.find((ulong)vaddrp & PAGE_MASK) != rw_mappings.end();
 }
 
 size_t
@@ -105,7 +117,7 @@ map_pages(pdir_t *pdir,
         int rc = map_page(pdir,
                           (char *)vaddr + (i << PAGE_SHIFT),
                           paddr + (i << PAGE_SHIFT),
-                          0);
+                          pg_flags);
         if (rc)
             return i;
     }
@@ -116,6 +128,7 @@ map_pages(pdir_t *pdir,
 void unmap_page(pdir_t *, void *vaddrp, bool free_pageframe)
 {
     mappings[(ulong)vaddrp] = INVALID_PADDR;
+    rw_mappings.erase((ulong)vaddrp);
 }
 
 int unmap_page_permissive(pdir_t *, void *vaddrp, bool free_pageframe)

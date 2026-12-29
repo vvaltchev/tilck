@@ -20,6 +20,7 @@ using namespace testing;
 
 extern "C" {
     #include <tilck/common/boot.h>
+    #include <tilck/kernel/paging.h>
     #include <tilck/kernel/system_mmap.h>
     #include <tilck/kernel/system_mmap_int.h>
     #include <tilck/kernel/test/mem_regions.h>
@@ -114,6 +115,46 @@ TEST_P(mem_regions_test, check)
 
     for (int i = 0; i < mem_regions_count; i++) {
         ASSERT_EQ(test_mem_reg(mem_regions[i]), expected[i]);
+    }
+}
+
+/*
+ * Which regions the kernel can write through the linear mapping: the memory,
+ * the ones where ACPI and the UEFI firmware have their data, and its own image.
+ * Any other one, as the ramdisk, is read-only there.
+ */
+TEST(linear_map_mem_region_test, writable_regions)
+{
+    static const struct {
+        u32 type;
+        u32 extra;
+        bool rw;
+    } cases[] = {
+        { MULTIBOOT_MEMORY_AVAILABLE,        0,                     true  },
+        { MULTIBOOT_MEMORY_RESERVED,         0,                     false },
+        { MULTIBOOT_MEMORY_RESERVED,         MEM_REG_EXTRA_RAMDISK, false },
+        { MULTIBOOT_MEMORY_RESERVED,         MEM_REG_EXTRA_KERNEL,  true  },
+        { MULTIBOOT_MEMORY_ACPI_RECLAIMABLE, 0,                     true  },
+        { MULTIBOOT_MEMORY_NVS,              0,                     true  },
+        { MULTIBOOT_MEMORY_BADRAM,           0,                     false },
+        { TILCK_BOOT_EFI_RUNTIME_RO,         0,                     false },
+        { TILCK_BOOT_EFI_RUNTIME_RW,         0,                     true  },
+    };
+
+    for (const auto &c : cases) {
+
+        struct mem_region r = { 16 * MB, 2 * PAGE_SIZE, c.type, c.extra };
+        ulong va, va_end;
+
+        ASSERT_TRUE(linear_map_mem_region(&r, &va, &va_end));
+        ASSERT_EQ(va_end - va, 2 * PAGE_SIZE);
+
+        for (ulong p = va; p < va_end; p += PAGE_SIZE) {
+            EXPECT_EQ(is_rw_mapped(get_kernel_pdir(), TO_PTR(p)), c.rw)
+                << "type: " << c.type << ", extra: " << c.extra;
+        }
+
+        unmap_pages(get_kernel_pdir(), TO_PTR(va), 2, false);
     }
 }
 

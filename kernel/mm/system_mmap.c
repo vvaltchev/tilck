@@ -544,6 +544,7 @@ linear_map_mem_region(struct mem_region *r, ulong *vbegin, ulong *vend)
 
     const bool rw = (r->type == MULTIBOOT_MEMORY_AVAILABLE)        ||
                     (r->type == MULTIBOOT_MEMORY_ACPI_RECLAIMABLE) ||
+                    (r->type == MULTIBOOT_MEMORY_NVS)              ||
                     (r->type == TILCK_BOOT_EFI_RUNTIME_RW)         ||
                     (r->extra & MEM_REG_EXTRA_KERNEL);
 
