@@ -862,8 +862,9 @@ static bool tty_unread_make_rest(int fd)
  */
 int cmd_tty_unread(int argc, char **argv)
 {
-    struct termios tio, raw, no_eol;
+    struct termios tio, raw, no_eol, eof;
     int fd, fd2, pid, rc, wstatus;
+    char buf[16] = {0};
     bool ok = true;
 
     fd = open("/dev/tty", O_RDWR | O_NONBLOCK);
@@ -904,6 +905,26 @@ int cmd_tty_unread(int argc, char **argv)
     tcsetattr(fd, TCSANOW, &no_eol);
     ok &= tty_unread_check("typed without it", fd, 10, "\033[0n");
     ok &= tty_unread_check("nothing else", fd, 10, "");
+    tcsetattr(fd, TCSANOW, &tio);
+
+    printf("Two lines, and a switch of ICANON\n");
+    ok &= tty_kbflush_make_input(fd);
+    ok &= tty_kbflush_make_input(fd);
+    tcsetattr(fd, TCSANOW, &raw);
+    tcsetattr(fd, TCSANOW, &tio);
+    ok &= tty_unread_check("one line", fd, 10, "\033[0n\033[0n");
+
+    printf("An end of file, read without ICANON\n");
+    eof = no_eol;
+    eof.c_cc[VEOF] = 'n';
+    tcsetattr(fd, TCSANOW, &eof);
+    ok &= tty_kbflush_make_input(fd);
+    raw.c_cc[VMIN] = 4;
+    tcsetattr(fd, TCSANOW, &raw);
+    rc = read(fd, buf, sizeof(buf));
+    printf("    rc: %d, expected: 4, the last byte: %d, expected: 0\n",
+           rc, buf[3]);
+    ok &= rc == 4 && !memcmp(buf, "\033[0", 4);
     tcsetattr(fd, TCSANOW, &tio);
 
     printf("Two handles\n");

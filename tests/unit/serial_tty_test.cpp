@@ -720,11 +720,15 @@ TEST_F(serial_tty_test, erase_on_a_wider_terminal)
 TEST_F(serial_tty_test, echo_of_the_bytes_over_127)
 {
     const string bytes = "\x80\x9b\xc3\xa9\xff";
-    char buf[16];
+    struct tty_input_elem e;
+    string input;
 
     EXPECT_EQ(echo_of(bytes), bytes);
-    EXPECT_EQ(ringbuf_read_bytes(&t->input_ringbuf, (u8 *)buf, 16), 5u);
-    EXPECT_EQ(string(buf, 5), bytes);
+
+    while (ringbuf_read_elem(&t->input_ringbuf, &e))
+        input += (char)e.c;
+
+    EXPECT_EQ(input, bytes);
 }
 
 /* What goes out to undo each echo. It depends on the column where it began */

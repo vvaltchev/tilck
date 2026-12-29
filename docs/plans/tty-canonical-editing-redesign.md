@@ -23,6 +23,20 @@ what went wrong before that. Two parts of it are not true anymore:
   typed. When ICANON goes off, what was typed of the line is too. So, a switch
   never hides something from the readers, and an erase never reaches what was
   typed before it.
+- Where a line ends is recorded when its end is typed. Each place of the ring
+  has a byte and a mark, `struct tty_input_elem`: the two are stored, read and
+  taken back together. A marked byte is the end of a line. If it's 0, it's an
+  end of file, which is not data. A reader with ICANON stops at the first mark,
+  and does not look at the termios: another VEOL or VEOF is only for what is
+  typed after it. A reader without ICANON does not look at the marks, and gets
+  the 0.
+- When ICANON comes on, all that nobody has read becomes one line, no matter
+  how it was typed: only its last byte has a mark. That's what Linux does. See
+  `tty_inbuf_on_termios_change()`. A shell with a line editor turns ICANON off
+  and on around each command: so, the lines that were typed ahead for a program
+  come with one `read()`.
+- Only `tty_set_termios()` changes the termios. It knows the old ones and the
+  new ones, so nobody has to remember if ICANON was on.
 - ERASE takes its last character back. WERASE takes back the last word: the
   blanks at the end, spaces and tabs, and then what is there up to the previous
   blank. KILL takes back the whole line. They are editing commands, handled

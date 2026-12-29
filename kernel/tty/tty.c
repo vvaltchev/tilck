@@ -219,7 +219,7 @@ tty_full_destroy(struct tty *t)
     }
 
     kfree_array_obj(t->line_undo, u16, TTY_INPUT_BS);
-    kfree2(t->input_buf, TTY_INPUT_BS);
+    kfree_array_obj(t->input_buf, struct tty_input_elem, TTY_INPUT_BS);
     kfree_obj(t, struct tty);
 }
 
@@ -235,7 +235,7 @@ allocate_and_init_tty(u16 minor, u16 serial_port_fwd, int rows_buf)
         return NULL;
 
     /* A line can be as long as the whole buffer: see tty_input.c */
-    t->input_buf = kzmalloc(TTY_INPUT_BS);
+    t->input_buf = kzalloc_array_obj(struct tty_input_elem, TTY_INPUT_BS);
     t->line_undo = kzalloc_array_obj(u16, TTY_INPUT_BS);
 
     if (!t->input_buf || !t->line_undo) {

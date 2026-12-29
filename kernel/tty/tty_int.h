@@ -23,7 +23,7 @@ void tty_input_init(struct tty *t);
 enum kb_handler_action
 tty_keypress_handler(struct kb_dev *, struct key_event ke);
 
-void tty_inbuf_on_termios_change(struct tty *t);
+void tty_inbuf_on_termios_change(struct tty *t, bool was_canon);
 
 ssize_t
 tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);

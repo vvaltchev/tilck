@@ -196,6 +196,48 @@ TEST(ringbuf, unwrite)
     ringbuf_destory(&rb);
 }
 
+/* An element where it is in the ring, also when the ring wraps around */
+TEST(ringbuf, elem_at)
+{
+    struct elem {
+        u8 a;
+        u8 b;
+    };
+
+    struct elem buffer[3];
+    struct ringbuf rb;
+    struct elem e;
+
+    ringbuf_init(&rb, ARRAY_SIZE(buffer), sizeof(buffer[0]), buffer);
+
+    for (u8 first = 0; first < 6; first++) {
+
+        for (u8 i = 0; i < 3; i++) {
+            e = { (u8)(first + i), i };
+            ASSERT_TRUE(ringbuf_write_elem(&rb, &e));
+        }
+
+        for (u8 i = 0; i < 3; i++) {
+
+            struct elem *const p = (struct elem *)ringbuf_elem_at(&rb, i);
+
+            ASSERT_EQ(p->a, first + i);
+            ASSERT_EQ(p->b, i);
+            p->b = 10 + i;
+        }
+
+        for (u8 i = 0; i < 3; i++) {
+            ASSERT_TRUE(ringbuf_read_elem(&rb, &e));
+            ASSERT_EQ(e.a, first + i);
+            ASSERT_EQ(e.b, 10 + i);
+        }
+
+        /* The next time, the first one is one place after */
+        ASSERT_TRUE(ringbuf_write_elem(&rb, &e));
+        ASSERT_TRUE(ringbuf_read_elem(&rb, &e));
+    }
+}
+
 TEST(ringbuf, read_write_bytes)
 {
     struct ringbuf rb;

@@ -345,9 +345,9 @@ public:
 
     size_t drain_tty_input(char *out, size_t maxlen) {
         size_t count = 0;
-        u8 b;
-        while (count < maxlen && ringbuf_read_elem1(&t->input_ringbuf, &b))
-            out[count++] = (char)b;
+        struct tty_input_elem e;
+        while (count < maxlen && ringbuf_read_elem(&t->input_ringbuf, &e))
+            out[count++] = (char)e.c;
         return count;
     }
 
@@ -1635,10 +1635,11 @@ TEST_F(console_test_reply_path, reply_is_never_echoed)
 TEST_F(console_test_reply_path, reply_is_dropped_when_input_is_full)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
+    struct tty_input_elem x = { 'x', false };
 
     /* Leave room for 5 bytes: the 6-byte reply does not fit */
     while (ringbuf_get_elems(rb) < rb->max_elems - 5)
-        ASSERT_TRUE(ringbuf_write_elem1(rb, 'x'));
+        ASSERT_TRUE(ringbuf_write_elem(rb, &x));
 
     console_write("\033[6n");
     ASSERT_EQ(ringbuf_get_elems(rb), rb->max_elems - 5);
@@ -2715,20 +2716,142 @@ TEST_F(console_test_read, another_eol_and_the_line_that_is_being_typed)
 }
 
 /*
- * The input of a terminal in canonical mode, as the programs see it: the lines
- * that can be read, each one with its end, and the one that is being typed.
+ * What was typed with some termios, and is read with others. The values are the
+ * ones of Linux, measured with a pseudo terminal.
+ */
+TEST_F(console_test_read, what_was_typed_with_other_termios)
+{
+    /* The steps that are not a text to type: ICANON, VEOL and VEOF */
+    static const string on = "<icanon>";
+    static const string off = "<-icanon>";
+    static const string eol_x = "<eol x>";
+    static const string no_eol = "<no eol>";
+    static const string eof_y = "<eof y>";
+    static const string eof_4 = "<eof ^D>";
+    static const string no_eof = "<no eof>";
+
+    const map<string, function<void()>> termios = {
+        { on,     [&] { set_lflags(ICANON, true); }  },
+        { off,    [&] { set_lflags(ICANON, false); } },
+        { eol_x,  [&] { set_cc(VEOL, 'x'); }         },
+        { no_eol, [&] { set_cc(VEOL, 0); }           },
+        { eof_y,  [&] { set_cc(VEOF, 'y'); }         },
+        { eof_4,  [&] { set_cc(VEOF, 4); }           },
+        { no_eof, [&] { set_cc(VEOF, 0); }           },
+    };
+
+    const struct {
+        vector<string> steps;
+        vector<string> reads;       /* what each read() gets */
+        size_t n = 64;              /* how much each read() asks for */
+    } cases[] = {
+
+        /* With ICANON, and read without it. An end of file is a 0 there */
+        { {"abc\4", off},                     {"abc\0"s}              },
+        { {"\4", off},                        {"\0"s}                 },
+        { {"abc\4def\n", off},                {"abc\0def\n"s}         },
+
+        /* Without it, and read with ICANON. It's all one line */
+        { {off, "abc", on},                   {"abc"}                 },
+        { {off, "abc", on, "def\n"},          {"abc", "def\n"}        },
+        { {off, "ab\ncd", on},                {"ab\ncd"}              },
+        { {off, "a\4b", on},                  {"a\4b"}                },
+        { {off, "ab\4", on},                  {"ab\4"}                },
+
+        /* A 0 that comes last is an end of file, even if it was data */
+        { {off, "ab\0"s, on},                 {"ab"}                  },
+        { {off, "ab\0"s, on},                 {"ab"},               2 },
+        { {off, "\0"s, on},                   {""}                    },
+        { {off, "a\0b"s, on},                 {"a\0b"s}               },
+        { {off, "a\0\0"s, on},                {"a\0"s}                },
+        { {off, "ab\0"s, on, "c\n"},          {"ab", "c\n"}           },
+        { {"ab\0"s, off, on},                 {"ab"}                  },
+
+        /* With ICANON, and it's not on all the time. It's one line, again */
+        { {"one\ntwo\n", off, on},            {"one\ntwo\n"}          },
+        { {"one\ntwo\n", off, on},            {"one\nt", "wo\n"},   5 },
+        { {"one\ntwo\n", off, on, "three\n"}, {"one\ntwo\n", "three\n"} },
+        { {"one\ntwo\nabc", off, on},         {"one\ntwo\nabc"}       },
+        { {"one\ntwo\n\4", off, on},          {"one\ntwo\n"}          },
+        { {"one\n", off, "xy", on},           {"one\nxy"}             },
+        { {"abc\4def\n", off, on},            {"abc\0def\n"s}         },
+        { {"abc\4", off, "d", on},            {"abc\0d"s}             },
+        { {"abc\4", off, on},                 {"abc"}                 },
+        { {"abc\4", off, on},                 {"abc"},              3 },
+        { {"abc\4\4", off, on},               {"abc\0"s}              },
+        { {"\4", off, on},                    {""}                    },
+        { {"\4\4", off, on},                  {"\0"s}                 },
+        { {"\4", off, on, "x\n"},             {"", "x\n"}             },
+
+        /* ICANON stays on: each line is what it was when it was typed */
+        { {eol_x, "axb\n", no_eol},           {"ax", "b\n"}           },
+        { {"axb\n", eol_x},                   {"axb\n"}               },
+        { {"abc\4", eof_y},                   {"abc"}                 },
+        { {eof_y, "aby", eof_4},              {"ab"}                  },
+        { {"aby\n", eof_y},                   {"aby\n"}               },
+        { {no_eof, "a\4b\n", eof_4},          {"a\4b\n"}              },
+        { {"one\ntwo\n", on},                 {"one\n", "two\n"}      },
+        { {"ab\0\n"s},                        {"ab\0\n"s}             },
+        { {"ab\0\4"s},                        {"ab\0"s}               },
+    };
+
+    for (const auto &c : cases) {
+
+        vector<string> reads;
+        string s;
+
+        tty_reset_termios(t);
+        tty_inbuf_reset(t);
+        set_lflags(ECHO, false);
+
+        for (const string &step : c.steps) {
+            if (termios.count(step))
+                termios.at(step)();
+            else
+                type(step);
+        }
+
+        while ((s = read_tty(&h1, c.n)) != nothing) {
+
+            /* Without ICANON, how many they are is another matter */
+            if (reads.empty() || (t->c_term.c_lflag & ICANON))
+                reads.push_back(s);
+            else
+                reads.back() += s;
+        }
+
+        EXPECT_EQ(reads, c.reads) << PrintToString(c.steps) << ", " << c.n;
+    }
+
+    /* The rest of a line, and the next one */
+    tty_reset_termios(t);
+    set_lflags(ECHO, false);
+    type("abc\ndef\n");
+    EXPECT_EQ(read_tty(&h1, 2), "ab");
+    set_lflags(ICANON, false);
+    set_lflags(ICANON, true);
+    EXPECT_EQ(read_tty(&h1), "c\ndef\n");
+    EXPECT_EQ(read_tty(&h1), nothing);
+}
+
+/*
+ * The input of a terminal, as the programs see it. With ICANON: the lines that
+ * can be read, each one with its end, and the one that is being typed. Without
+ * it, just the bytes. A 0 at the end of a line is an end of file.
  */
 struct input_model {
 
     const size_t max;       /* how many bytes the terminal can keep */
     const char eof;
     const char eol;         /* 0 if it's disabled */
-    deque<string> lines;
+    bool canon;
+    deque<string> lines;    /* with ICANON */
     string line;
+    string bytes;           /* without it */
 
     size_t size() const {
 
-        size_t tot = line.size();
+        size_t tot = line.size() + bytes.size();
 
         for (const string &s : lines)
             tot += s.size();
@@ -2737,7 +2860,31 @@ struct input_model {
     }
 
     bool is_end(char c) const {
-        return c == '\n' || c == eof || (eol && c == eol);
+        return canon && (c == '\n' || c == eof || (eol && c == eol));
+    }
+
+    bool ready() const {
+        return !(canon ? lines.empty() : bytes.empty());
+    }
+
+    void switch_canon() {
+
+        if (canon) {
+
+            for (const string &s : lines)
+                bytes += s;
+
+            bytes += line;
+            lines.clear();
+            line.clear();
+
+        } else if (!bytes.empty()) {
+
+            lines.push_back(bytes);
+            bytes.clear();
+        }
+
+        canon = !canon;
     }
 
     void add(char c) {
@@ -2746,7 +2893,12 @@ struct input_model {
         if (size() + !is_end(c) >= max)
             return;
 
-        line += c;
+        if (!canon) {
+            bytes += c;
+            return;
+        }
+
+        line += c == eof ? '\0' : c;
 
         if (is_end(c)) {
             lines.push_back(line);
@@ -2773,13 +2925,21 @@ struct input_model {
     void flush() {
         lines.clear();
         line.clear();
+        bytes.clear();
+    }
+
+    /* Without ICANON, that's as many bytes as VMIN: just one */
+    string read_bytes(size_t n) {
+        const string res = bytes.substr(0, min(n, (size_t)1));
+        bytes.erase(0, res.size());
+        return res;
     }
 
     /* A line, or a part of it. An EOF ends it, and is not a part of it */
-    string read(size_t n) {
+    string read_line(size_t n) {
 
         string &first = lines.front();
-        const size_t len = first.size() - (first.back() == eof);
+        const size_t len = first.size() - (first.back() == '\0');
         const string res = first.substr(0, min(n, len));
 
         if (res.size() == len)
@@ -2793,13 +2953,14 @@ struct input_model {
 
 /*
  * Any sequence of what can happen to the input: keys, replies of the terminal,
- * a flush, and two programs that read it, a part of a line at a time or more.
- * The buffer gets full, sometimes. After each step, there must be a line to
- * read, or none, as in the model, and what a program gets must be the same.
+ * a flush, a switch of ICANON, and two programs that read it, a part of a line
+ * at a time or more. The buffer gets full, sometimes. After each step, there
+ * must be something to read, or not, as in the model, and what a program gets
+ * must be the same.
  */
 TEST_F(console_test_read, any_sequence_of_operations)
 {
-    static const char text_keys[] = "aab  \tn";
+    static const char text_keys[] = "aab  \tn"; /* and the 0 at the end */
     const string reply = "\033[0n";
     mt19937 rng(1);
 
@@ -2811,11 +2972,26 @@ TEST_F(console_test_read, any_sequence_of_operations)
             t->input_ringbuf.max_elems,
             (char)t->c_term.c_cc[VEOF],
             i % 2 ? 'n' : '\0',
+            true,
+            {},
             {},
             {},
         };
 
+        /* With ICANON, a key that erases. Without it, a byte as the others */
+        const auto type_erase = [&](int cc, function<void()> erase) {
+
+            const char key = (char)t->c_term.c_cc[cc];
+            type(string(1, key));
+
+            if (m.canon)
+                erase();
+            else
+                m.add(key);
+        };
+
         tty_inbuf_reset(t);
+        set_lflags(ICANON, true);
         set_cc(VEOL, (u8)m.eol);
 
         for (int j = 0; j < 1000; j++) {
@@ -2826,7 +3002,7 @@ TEST_F(console_test_read, any_sequence_of_operations)
 
             if (what < 45) {
 
-                const char key = text_keys[rnd(sizeof(text_keys) - 1)];
+                const char key = text_keys[rnd(sizeof(text_keys))];
                 type(string(1, key));
                 m.add(key);
 
@@ -2838,18 +3014,15 @@ TEST_F(console_test_read, any_sequence_of_operations)
 
             } else if (what < 63) {
 
-                type(string(1, (char)t->c_term.c_cc[VERASE]));
-                m.erase();
+                type_erase(VERASE, [&] { m.erase(); });
 
             } else if (what < 66) {
 
-                type(string(1, (char)t->c_term.c_cc[VWERASE]));
-                m.erase_word();
+                type_erase(VWERASE, [&] { m.erase_word(); });
 
             } else if (what < 68) {
 
-                type(string(1, (char)t->c_term.c_cc[VKILL]));
-                m.line.clear();
+                type_erase(VKILL, [&] { m.line.clear(); });
 
             } else if (what < 76) {
 
@@ -2877,15 +3050,21 @@ TEST_F(console_test_read, any_sequence_of_operations)
 
                 set_lflags(ECHO, !(t->c_term.c_lflag & ECHO));
 
+            } else if (what < 85) {
+
+                set_lflags(ICANON, !m.canon);
+                m.switch_canon();
+
             } else {
 
                 const size_t n = rnd(4) ? 1 + rnd(8) : 2 * TTY_INPUT_BS;
-                const string exp = m.lines.empty() ? nothing : m.read(n);
+                const string exp = !m.ready() ? nothing :
+                                   m.canon ? m.read_line(n) : m.read_bytes(n);
 
                 ASSERT_EQ(read_tty(rnd(2) ? &h1 : &h2, n), exp) << ctx;
             }
 
-            ASSERT_EQ(tty_read_ready_int(t), !m.lines.empty()) << ctx;
+            ASSERT_EQ(tty_read_ready_int(t), m.ready()) << ctx;
             ASSERT_EQ(t->input_ringbuf.elems, m.size()) << ctx;
         }
     }
@@ -3470,11 +3649,11 @@ public:
     /* The input that nobody has read yet */
     string input() {
 
-        const struct ringbuf *const rb = &t->input_ringbuf;
+        struct ringbuf *const rb = &t->input_ringbuf;
         string res;
 
         for (u32 i = 0; i < rb->elems; i++)
-            res += (char)rb->buf[(rb->read_pos + i) % rb->max_elems];
+            res += (char)((struct tty_input_elem *)ringbuf_elem_at(rb, i))->c;
 
         return res;
     }

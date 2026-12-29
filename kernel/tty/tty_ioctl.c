@@ -64,8 +64,10 @@ tty_set_termios(struct tty *t, const struct termios *new_term)
 
     disable_preemption();
     {
+        const bool was_canon = !!(t->c_term.c_lflag & ICANON);
+
         t->c_term = *new_term;
-        tty_inbuf_on_termios_change(t);
+        tty_inbuf_on_termios_change(t, was_canon);
         t->tintf->set_onlcr(t->tstate, (new_term->c_oflag & flags) == flags);
     }
     enable_preemption();

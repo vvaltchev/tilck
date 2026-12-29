@@ -824,3 +824,34 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   keep the lines as they were typed, with no design reason that holds. Decision
   3, the section "The end of a line: recorded when typed", the transitions and
   N4 say it now.
+- 2026-12-29, step 7: more measures on Linux 7.3, on a pseudo terminal, as in
+  the table above. `0` is a byte 0 that is typed as data (Ctrl+@).
+
+  | typed, and then | Linux |
+  |---|---|
+  | without ICANON: `ab0`, on | `ab` |
+  | without: `0`, on | an end of file |
+  | without: `a0b`, on | `a\0b` |
+  | without: `a00`, on | `a\0` |
+  | without: `ab0`, on, `c\n` | `ab`, `c\n` |
+  | with ICANON: `ab0\n` | `ab\0\n` |
+  | with ICANON: `ab0`, off, on | `ab` |
+  | with ICANON: `^D`, off, on | an end of file |
+  | with ICANON: `^D^D`, off, on | `\0` |
+  | with ICANON: `abc^D^D`, off, on | `abc\0` |
+  | with ICANON: `abc^D`, off, `d`, on | `abc\0d` |
+  | with ICANON: `one\ntwo\n^D`, off, on | `one\ntwo\n`, and no end of file |
+  | with ICANON: `one\ntwo\n`, off, on, reads of 5 | `one\nt`, `wo\n` |
+  | with ICANON: `one\ntwo\n`, off, on, `three\n` | `one\ntwo\n`, `three\n` |
+  | `one\ntwo\n`, the same termios again, or ECHOE off | `one\n`, `two\n` |
+  | `one\ntwo\n`, TCSAFLUSH | nothing |
+
+  So on Linux a 0 that comes last when ICANON comes on is an end of file, also
+  when it was data. That's what one mark gives, with no case of its own.
+- 2026-12-29, step 7, two commits. The first one: only `tty_set_termios()`
+  changes the termios. The second one: the marks. Problem 14. One mark for each
+  place, and the end of file is a marked 0. When ICANON comes on, a loop leaves
+  a mark only on the last byte. The reader does not look at the special
+  characters anymore. The random test against the model has the switches of
+  ICANON, as promised at step 0. The serial test `type_ahead` is what happens in
+  real use: a command and its lines, typed while another program runs.

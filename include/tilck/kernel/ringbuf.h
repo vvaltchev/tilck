@@ -71,11 +71,14 @@ inline bool ringbuf_write_elem1(struct ringbuf *rb, u8 val)
     return true;
 }
 
-/* The byte that is `n` bytes after the next one to read, without reading it */
-inline u8 ringbuf_peek_elem1(struct ringbuf *rb, u32 n)
+/*
+ * The element that is `n` places after the next one to read, where it is in the
+ * ring: the caller can look at it without reading it, or change it.
+ */
+inline void *ringbuf_elem_at(struct ringbuf *rb, u32 n)
 {
     ASSERT(n < rb->elems);
-    return rb->buf[(rb->read_pos + n) % rb->max_elems];
+    return rb->buf + ((rb->read_pos + n) % rb->max_elems) * rb->elem_size;
 }
 
 inline bool ringbuf_read_elem1(struct ringbuf *rb, u8 *elem_ptr)

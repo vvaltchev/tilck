@@ -17,6 +17,16 @@ struct tty;
 void tty_reset_filter_ctx(struct tty *t);
 void tty_inbuf_reset(struct tty *t);
 
+/*
+ * A place of the input: a byte, and if something ends there. If the byte is 0,
+ * that's an end of file, which is not data. Otherwise it's a line, and the byte
+ * is a part of it.
+ */
+struct tty_input_elem {
+    u8 c;
+    bool mark;
+};
+
 struct tty {
 
     term *tstate;
@@ -30,7 +40,7 @@ struct tty {
     int fg_pgid;
 
     struct ringbuf input_ringbuf;
-    char *input_buf;             /* the buffer of input_ringbuf */
+    struct tty_input_elem *input_buf;    /* the buffer of input_ringbuf */
     struct kcond input_cond;     /* signal when we can read from input_rb */
     u32 line_len;                /* the last bytes there are the line that is
                                     being typed: how many they are */

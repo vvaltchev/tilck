@@ -147,8 +147,8 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
  *         v                                           v
  *         +--------------------------+----------------+
  *         |     for the readers      |    the line    |
- *         +--------------------------+----------------+
- *                                     <-- line_len -->
+ *         +-----------^---------^----+----------------+
+ *                     marks           <-- line_len -->
  *
  * With ICANON, the last `line_len` bytes are the line that is being typed. It
  * has no end yet, so no reader takes it. Only who types touches it: a byte goes
@@ -162,6 +162,12 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
  * just `line_len = 0`, and nothing moves. See tty_inbuf_commit(). Without
  * ICANON, each byte does that as soon as it comes: so, the line is always
  * empty.
+ *
+ * Where a line ends is written down when its end is typed: that byte has a
+ * mark, in the same place of the ring. A reader stops there, and does not ask
+ * which characters end a line now. So, with ICANON, what is for the readers is
+ * empty or ends with a mark. When ICANON comes on, all of it becomes one line:
+ * see tty_inbuf_on_termios_change(). Without ICANON, nobody looks at the marks.
  *
  * Any number of tasks can read, while a worker thread handles what is typed. No
  * interrupt handler does that. So, all of this changes in sections with the
@@ -268,16 +274,41 @@ void tty_inbuf_reset(struct tty *t)
 }
 
 /*
- * To be called after a change of the termios. Without ICANON there is no line:
- * what was typed of it is for the readers. In any case, there might be
- * something to read now, for example with another VMIN. When other characters
- * end a line, that's for what is typed from here on: the line that is being
- * typed does not change.
+ * All that is there for the readers becomes one line, no matter what the marks
+ * said before. As on Linux, if its last byte is 0, now that's an end of file.
  */
-void tty_inbuf_on_termios_change(struct tty *t)
+static void tty_inbuf_make_one_line(struct tty *t)
 {
-    if (!(t->c_term.c_lflag & ICANON))
+    const u32 ready = tty_inbuf_ready(t);
+    struct tty_input_elem *e;
+
+    for (u32 i = 0; i < ready; i++) {
+        e = ringbuf_elem_at(&t->input_ringbuf, i);
+        e->mark = i == ready - 1;
+    }
+}
+
+/*
+ * To be called after a change of the termios: `was_canon` is what ICANON was
+ * before. When it goes off, there is no line anymore: what was typed of it is
+ * for the readers. When it comes on, all that nobody has read is one line: how
+ * it was typed does not count.
+ *
+ * As long as ICANON stays on, nothing happens to the lines that are there, not
+ * even when other characters end a line: that's for what is typed from here on.
+ *
+ * In any case, there might be something to read now: with another VMIN, for
+ * example.
+ */
+void tty_inbuf_on_termios_change(struct tty *t, bool was_canon)
+{
+    const bool canon = !!(t->c_term.c_lflag & ICANON);
+
+    if (was_canon && !canon)
         t->line_len = 0;
+
+    if (!was_canon && canon)
+        tty_inbuf_make_one_line(t);
 
     kcond_signal_all(&t->input_cond);
     tty_resume_source(t);
@@ -285,19 +316,23 @@ void tty_inbuf_on_termios_change(struct tty *t)
 
 /*
  * Adds a byte to the line that is being typed, together with what undoes its
- * echo. If it ends the line, all of that is for the readers. Without ICANON,
- * each byte is. This is the only function that adds a byte to the input.
- * Returns false if there is no room.
+ * echo. If it ends the line, it gets the mark, and all of the line is for the
+ * readers. Without ICANON, each byte is, and has no mark. This is the only
+ * function that adds a byte to the input. Returns false if there is no room.
  */
 static bool tty_inbuf_add(struct tty *t, u8 c, u16 undo)
 {
     const bool canon = !!(t->c_term.c_lflag & ICANON);
     const bool line_end = canon && tty_is_line_delim_char(t, c);
+    struct tty_input_elem e = { .c = c, .mark = line_end };
 
     if (!tty_inbuf_has_room(t, 1, line_end))
         return false;
 
-    DEBUG_CHECKED_SUCCESS(ringbuf_write_elem1(&t->input_ringbuf, c));
+    if (line_end && tty_is_special_char(t, c, VEOF))
+        e.c = 0; /* with the mark, it's an end of file */
+
+    DEBUG_CHECKED_SUCCESS(ringbuf_write_elem(&t->input_ringbuf, &e));
     t->line_undo[t->line_len++] = undo;
 
     if (line_end || !canon)
@@ -336,16 +371,18 @@ tty_take_back(struct tty *t, enum tty_char_type type, size_t max, bool undo)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
     const u32 elems = (u32)ringbuf_get_elems(rb);
+    const struct tty_input_elem *e;
     u16 echoes[TTY_TAKE_BACK_MAX];
     u32 n = 0;
-    u8 c;
 
     ASSERT(!is_preemption_enabled());
     ASSERT(max <= TTY_TAKE_BACK_MAX);
 
     while (n < max && n < t->line_len) {
 
-        if (!tty_is_char_of_type(ringbuf_peek_elem1(rb, elems - 1 - n), type))
+        e = ringbuf_elem_at(rb, elems - 1 - n);
+
+        if (!tty_is_char_of_type(e->c, type))
             break;
 
         echoes[n] = t->line_undo[t->line_len - 1 - n];
@@ -356,7 +393,7 @@ tty_take_back(struct tty *t, enum tty_char_type type, size_t max, bool undo)
         n = (u32)t->tintf->undo_echo(t->tstate, echoes, n);
 
     for (u32 i = 0; i < n; i++)
-        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, &c));
+        DEBUG_CHECKED_SUCCESS(ringbuf_unwrite_elem(rb, NULL));
 
     t->line_len -= n;
     return n;
@@ -675,35 +712,46 @@ bool tty_read_ready_int(struct tty *t)
 }
 
 /*
- * Takes the first line, or what is left of it, up to `len` bytes. There must be
- * something for the readers. What was typed without ICANON can have no end:
- * then, all of it is taken. An EOF ends the line, but it's not among the bytes,
- * so with nothing else in the line the result is 0. If it comes right after the
- * last byte that has a place in `buf`, it's taken too: it is not an empty line
- * for the next read.
+ * With ICANON: takes the first line, or what is left of it, up to `len` bytes.
+ * There must be something for the readers, and then there is a mark. An EOF
+ * ends the line, but it's not among the bytes, so with nothing else in the line
+ * the result is 0. If it comes right after the last byte that has a place in
+ * `buf`, it's taken too: it is not an empty line for the next read.
  */
 static size_t tty_inbuf_take_line(struct tty *t, char *buf, size_t len)
 {
     struct ringbuf *const rb = &t->input_ringbuf;
-    bool end_of_line = false;
+    struct tty_input_elem e;
     size_t n = 0;
+    bool eof;
 
-    ASSERT(tty_inbuf_ready(t) > 0);
+    do {
 
-    while (!end_of_line && tty_inbuf_ready(t) > 0) {
-
-        u8 c = ringbuf_peek_elem1(rb, 0);
-        const bool eof = tty_is_special_char(t, c, VEOF);
+        ASSERT(tty_inbuf_ready(t) > 0);
+        e = *(struct tty_input_elem *)ringbuf_elem_at(rb, 0);
+        eof = e.mark && !e.c;
 
         if (n == len && !eof)
             break;
 
-        DEBUG_CHECKED_SUCCESS(ringbuf_read_elem1(rb, &c));
-        end_of_line = tty_is_line_delim_char(t, c);
+        DEBUG_CHECKED_SUCCESS(ringbuf_read_elem(rb, &e));
 
         if (!eof)
-            buf[n++] = (char)c;
-    }
+            buf[n++] = (char)e.c;
+
+    } while (!e.mark);
+
+    return n;
+}
+
+/* Without ICANON: takes `len` bytes, or less if there are no more */
+static size_t tty_inbuf_take_bytes(struct tty *t, char *buf, size_t len)
+{
+    struct tty_input_elem e;
+    size_t n = 0;
+
+    while (n < len && ringbuf_read_elem(&t->input_ringbuf, &e))
+        buf[n++] = (char)e.c;
 
     return n;
 }
@@ -727,7 +775,7 @@ tty_inbuf_take(struct tty *t, char *buf, size_t len, size_t *count)
 
     *count = t->c_term.c_lflag & ICANON
         ? tty_inbuf_take_line(t, buf, len)
-        : ringbuf_read_bytes(&t->input_ringbuf, (u8 *)buf, MIN(len, min_len));
+        : tty_inbuf_take_bytes(t, buf, MIN(len, min_len));
 
     tty_resume_source(t);
     return true;
@@ -870,5 +918,8 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
 void tty_input_init(struct tty *t)
 {
     kcond_init(&t->input_cond);
-    ringbuf_init(&t->input_ringbuf, TTY_INPUT_BS, 1, t->input_buf);
+    ringbuf_init(&t->input_ringbuf,
+                 TTY_INPUT_BS,
+                 sizeof(t->input_buf[0]),
+                 t->input_buf);
 }
