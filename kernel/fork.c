@@ -71,8 +71,11 @@ STATIC int fork_dup_all_handles(struct process *pi)
     return 0;
 }
 
-// Returns child's pid
-int do_fork(regs_t *user_regs, bool vfork)
+/*
+ * Returns child's pid. The child has the registers of its parent, except for
+ * the user stack pointer when `child_sp` is not 0.
+ */
+int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
 {
     int pid;
     int rc = -EAGAIN;
@@ -122,6 +125,9 @@ int do_fork(regs_t *user_regs, bool vfork)
     child->state_regs--; // make room for a regs_t struct in child's stack
     *child->state_regs = *user_regs; // copy parent's regs_t
     set_return_register(child->state_regs, 0);
+
+    if (child_sp)
+        regs_set_usersp(child->state_regs, child_sp);
 
     // Make the parent to get child's pid as return value.
     set_return_register(user_regs, (ulong) child->tid);

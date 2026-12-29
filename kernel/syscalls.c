@@ -248,12 +248,12 @@ int sys_getrusage(int who, struct k_rusage *user_buf)
 
 int sys_fork(void *u_regs)
 {
-    return do_fork(u_regs, false);
+    return do_fork(u_regs, false, 0);
 }
 
 int sys_vfork(void *u_regs)
 {
-    return do_fork(u_regs, true);
+    return do_fork(u_regs, true, 0);
 }
 
 long sys_clone(regs_t *u_regs, ulong clone_flags, ulong newsp,
@@ -262,10 +262,10 @@ long sys_clone(regs_t *u_regs, ulong clone_flags, ulong newsp,
     // TODO: Add full support for clone()
 
     if (clone_flags == SIGCHLD)
-        return sys_fork(u_regs);
+        return do_fork(u_regs, false, newsp);
 
     if (clone_flags == (CLONE_VFORK | CLONE_VM | SIGCHLD))
-        return sys_vfork(u_regs);
+        return do_fork(u_regs, true, newsp);
 
     return -ENOSYS;
 }
