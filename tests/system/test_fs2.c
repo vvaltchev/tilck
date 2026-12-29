@@ -40,6 +40,74 @@ int cmd_fs7(int argc, char **argv)
     return 0;
 }
 
+static int trunc1_check(const char *what, int rc, int exp_errno)
+{
+    const int err = rc < 0 ? errno : 0;
+
+    if (err == exp_errno)
+        return 0;
+
+    printf("%s: %d (%s), expected: %d (%s)\n",
+           what, err, strerror(err), exp_errno, strerror(exp_errno));
+    return 1;
+}
+
+/* ftruncate() of `path`, opened with `fl`, to nothing and to a greater size */
+static int trunc1_check_ftruncate(const char *path, int fl, int exp_errno)
+{
+    int fd, wrong = 0;
+
+    printf("ftruncate() of %s, flags: %d\n", path, fl);
+    fd = open(path, fl);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    wrong += trunc1_check("    to 0", ftruncate(fd, 0), exp_errno);
+    wrong += trunc1_check("    to 1000", ftruncate(fd, 1000), exp_errno);
+    close(fd);
+    return wrong;
+}
+
+/*
+ * What truncate() and ftruncate() refuse: anything but a regular file, and a
+ * descriptor that is not open for writing. All the results are those of Linux.
+ */
+int cmd_trunc1(int argc, char **argv)
+{
+    static const char dir[] = "/tmp/trunc1_dir";
+    static const char file[] = "/tmp/trunc1_file";
+    int fd, rc, wrong = 0;
+    struct stat st;
+
+    rc = mkdir(dir, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fd = open(file, O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = write(fd, "0123456789", 10);
+    DEVSHELL_CMD_ASSERT(rc == 10);
+    close(fd);
+
+    wrong += trunc1_check("truncate(dir, 0)", truncate(dir, 0), EISDIR);
+    wrong += trunc1_check("truncate(dir, 1000)", truncate(dir, 1000), EISDIR);
+    wrong += trunc1_check_ftruncate(dir, O_RDONLY, EINVAL);
+    wrong += trunc1_check_ftruncate("/dev/null", O_RDWR, EINVAL);
+    wrong += trunc1_check_ftruncate(file, O_RDONLY, EINVAL);
+
+    /* Nothing of that changed the file or the directory, which is empty */
+    rc = stat(file, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    printf("The size of the file is %d\n", (int)st.st_size);
+    wrong += st.st_size != 10;
+    wrong += trunc1_check("rmdir(dir)", rmdir(dir), 0);
+
+    wrong += trunc1_check_ftruncate(file, O_WRONLY, 0);
+    rc = stat(file, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += st.st_size != 1000;
+
+    rc = unlink(file);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}
+
 static const char test_str[] = "this is a test string\n";
 static const char test_str2[] = "hello from the 2nd page";
 static const char test_str_exp[] = "This is a test string\n";

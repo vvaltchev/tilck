@@ -28,12 +28,15 @@ enum mnt_op {
     T_TRUNCATE,         /* truncate(path, 0)                     */
     T_UTIMES,           /* utimes(path)                          */
     T_READLINK,         /* readlink(path)                        */
+    T_CHOWN,            /* chown(path, 0, 0)                     */
+    T_CHOWN_1,          /* chown(path, 1, 1)                     */
+    T_LCHOWN,           /* lchown(path, 0, 0)                    */
 };
 
 static const char *const mnt_op_names[] =
 {
     "mkdir", "rmdir", "unlink", "symlink", "chmod", "truncate", "utimes",
-    "readlink",
+    "readlink", "chown", "chown_1", "lchown",
 };
 
 struct mnt_case {
@@ -98,6 +101,14 @@ static const struct mnt_case rofs1_cases[] =
     { T_CHMOD,     "/initrd",        EROFS     },
     { T_TRUNCATE,  RO_X,             ENOENT    },
     { T_TRUNCATE,  RO_F,             EROFS     },
+    { T_TRUNCATE,  RO_D,             EISDIR    },
+    { T_TRUNCATE,  "/initrd",        EISDIR    },
+    { T_CHOWN,     RO_X,             ENOENT    },
+    { T_CHOWN,     RO_F,             EROFS     },
+    { T_CHOWN,     RO_D,             EROFS     },
+    { T_CHOWN,     "/initrd",        EROFS     },
+    { T_CHOWN_1,   RO_F,             EROFS     },
+    { T_LCHOWN,    RO_F,             EROFS     },
     { T_UTIMES,    RO_X,             ENOENT    },
     { T_UTIMES,    RO_F,             EROFS     },
     { T_UTIMES,    RO_D,             EROFS     },
@@ -145,6 +156,18 @@ mnt_call(enum mnt_op op, const char *path)
 
         case T_READLINK:
             rc = readlink(path, buf, sizeof(buf));
+            break;
+
+        case T_CHOWN:
+            rc = chown(path, 0, 0);
+            break;
+
+        case T_CHOWN_1:
+            rc = chown(path, 1, 1);
+            break;
+
+        case T_LCHOWN:
+            rc = lchown(path, 0, 0);
             break;
     }
 
@@ -222,10 +245,16 @@ static const struct mnt_case mntpt1_cases[] =
     { T_SYMLINK,   DEV_X "/",        ENOENT    },
     { T_RMDIR,     DEV_X,            ENOENT    },
     { T_RMDIR,     DEV_X "/",        ENOENT    },
+    { T_RMDIR,     DEV_F,            ENOTDIR   },
+    { T_RMDIR,     DEV_F "/",        ENOTDIR   },
     { T_UNLINK,    DEV_X,            ENOENT    },
     { T_UNLINK,    DEV_X "/",        ENOENT    },
     { T_UNLINK,    DEV_F "/",        ENOTDIR   },
     { T_CHMOD,     DEV_X,            ENOENT    },
+    { T_TRUNCATE,  "/dev",           EISDIR    },
+    { T_TRUNCATE,  DEV_F,            EINVAL    },
+    { T_CHOWN,     "/dev",           0         },
+    { T_CHOWN,     DEV_F,            0         },
 };
 
 /* On a mount point, and in /dev, whose files are only the kernel's to make */

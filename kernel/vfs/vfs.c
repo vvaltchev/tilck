@@ -281,8 +281,9 @@ int vfs_ftruncate(fs_handle h, offt length)
     struct fs_handle_base *hb = (struct fs_handle_base *) h;
     const struct fs_ops *fsops = hb->fs->fsops;
 
-    if (!fsops->truncate)
-        return -EROFS;
+    /* Not open for writing, as any directory, or not a regular file */
+    if (!(hb->fl_flags & (O_WRONLY | O_RDWR)) || !fsops->truncate)
+        return -EINVAL;
 
     return fsops->truncate(hb->fs, fsops->get_inode(h), length);
 }
@@ -603,7 +604,7 @@ vfs_rmdir_impl(struct mnt_fs *fs,
         return -EBUSY; /* a mount point is in use */
 
     if (!fs->fsops->rmdir)
-        return -EPERM;
+        return p->fs_path.type == VFS_DIR ? -EPERM : -ENOTDIR;
 
     return fs->fsops->rmdir(p);
 }
@@ -676,6 +677,10 @@ vfs_truncate_impl(struct mnt_fs *fs,
 
     if (!p->fs_path.inode)
         return -ENOENT;
+
+    /* Only a regular file has a size to change, whatever its file system is */
+    if (p->fs_path.type != VFS_FILE)
+        return p->fs_path.type == VFS_DIR ? -EISDIR : -EINVAL;
 
     if (!fs->fsops->truncate)
         return -EROFS;
@@ -786,6 +791,9 @@ vfs_chown_impl(struct mnt_fs *fs,
 {
     if (!p->fs_path.inode)
         return -ENOENT;
+
+    if (!(fs->flags & VFS_FS_RW))
+        return -EROFS;
 
     return (owner == 0 && group == 0) ? 0 : -EPERM;
 }
