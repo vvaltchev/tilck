@@ -43,7 +43,7 @@ jobs:
 
   build:
     runs-on: ubuntu-24.04
-    container: ghcr.io/vvaltchev/tilck-x86_64:v10
+    container: ghcr.io/vvaltchev/tilck-x86_64:v11
     steps:
       - uses: actions/checkout@v5
       - run: printenv
