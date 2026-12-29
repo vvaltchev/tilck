@@ -8,7 +8,41 @@
  * cannot take. So every change of the tree is made with preemption disabled
  * as well: the handler never meets the tree in the middle of a change (Tilck
  * runs on one CPU).
+ *
+ * The key of the tree is the offset of the block in the file: it's an offt, so
+ * the *_ptr() functions of bintree.h cannot be used here. They compare integers
+ * of the size of a pointer: on 32-bit systems, half of the offset.
  */
+
+static long ramfs_compare_offsets(offt a, offt b)
+{
+    return a < b ? -1 : a > b;
+}
+
+static long ramfs_insert_remove_block_cmp(const void *a, const void *b)
+{
+    const struct ramfs_block *b1 = a;
+    const struct ramfs_block *b2 = b;
+    return ramfs_compare_offsets(b1->offset, b2->offset);
+}
+
+static long ramfs_find_block_cmp(const void *obj, const void *valptr)
+{
+    const struct ramfs_block *b = obj;
+    const offt *searched_offset = valptr;
+    return ramfs_compare_offsets(b->offset, *searched_offset);
+}
+
+/* The block of the page of the file at the offset `page`, NULL for a hole */
+static struct ramfs_block *
+ramfs_find_block(struct ramfs_inode *inode, offt page)
+{
+    return bintree_find(inode->blocks_tree_root,
+                        &page,
+                        ramfs_find_block_cmp,
+                        struct ramfs_block,
+                        node);
+}
 
 static struct ramfs_block *ramfs_new_block(offt page)
 {
@@ -51,11 +85,11 @@ ramfs_append_new_block(struct ramfs_inode *inode, struct ramfs_block *block)
     ASSERT(!is_preemption_enabled());
 
     DEBUG_ONLY_UNSAFE(bool success =)
-        bintree_insert_ptr(&inode->blocks_tree_root,
-                           block,
-                           struct ramfs_block,
-                           node,
-                           offset);
+        bintree_insert(&inode->blocks_tree_root,
+                       block,
+                       ramfs_insert_remove_block_cmp,
+                       struct ramfs_block,
+                       node);
 
     ASSERT(success);
     inode->blocks_count++;
@@ -68,11 +102,11 @@ ramfs_remove_block(struct ramfs_inode *inode, struct ramfs_block *block)
     disable_preemption();
     {
         ramfs_hide_block(inode, block);
-        bintree_remove_ptr(&inode->blocks_tree_root,
-                           block,
-                           struct ramfs_block,
-                           node,
-                           offset);
+        bintree_remove(&inode->blocks_tree_root,
+                       block,
+                       ramfs_insert_remove_block_cmp,
+                       struct ramfs_block,
+                       node);
 
         inode->blocks_count--;
     }

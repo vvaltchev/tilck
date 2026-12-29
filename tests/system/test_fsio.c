@@ -15,11 +15,14 @@
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <linux/fb.h>
 #include <linux/kd.h>
 
 #include "devshell.h"
 #include "test_common.h"
+
+#define FSIO_GB                  ((off_t)1 << 30)
 
 static const char fsio_file[] = "/tmp/fsio_file";
 
@@ -719,5 +722,136 @@ int cmd_fsio10(int argc, char **argv)
     wrong += fsio10_check("read()", read(fd, buf, sizeof(buf)), 0);
 
     close(fd);
+    return wrong != 0;
+}
+
+/* The greatest position in a file: a kernel can have offsets of 32 bits */
+static off_t fsio_get_max_pos(int fd)
+{
+    const off_t max = lseek(fd, INT64_MAX, SEEK_SET);
+    const off_t rc = lseek(fd, 0, SEEK_SET);
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return max < 0 ? INT32_MAX : max;
+}
+
+/* Returns 1 if the file doesn't have 16 times the character `c` at `off` */
+static int fsio_check_chars(int fd, off_t off, char c)
+{
+    char buf[16], exp[16];
+    int rc;
+
+    memset(exp, c, sizeof(exp));
+    rc = pread(fd, buf, sizeof(buf), off);
+
+    if (rc == sizeof(buf) && !memcmp(buf, exp, sizeof(buf)))
+        return 0;
+
+    printf("    at %lld: pread() = %d, first char: %d, expected: %d\n",
+           (long long)off, rc, buf[0], c);
+    return 1;
+}
+
+static void fsio_write_chars(int fd, off_t off, char c)
+{
+    char buf[16];
+    int rc;
+
+    memset(buf, c, sizeof(buf));
+    rc = pwrite(fd, buf, sizeof(buf), off);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+}
+
+/* Positions that differ in the upper 32 bits, or just in the 31st of them */
+static const off_t fsio11_offs[] =
+{
+    3 * FSIO_GB,
+    0,
+    4 * FSIO_GB,
+    1 * FSIO_GB,
+    4 * FSIO_GB + 8192,
+    2 * FSIO_GB,
+    1024 * FSIO_GB,
+    8192,
+};
+
+/*
+ * A sparse file with data at positions far from each other: each write stays
+ * where it was made, and what a truncate() removes does not come back.
+ */
+int cmd_fsio11(int argc, char **argv)
+{
+    const off_t new_size = 2 * FSIO_GB + 4096;
+    const off_t old_size = 1024 * FSIO_GB + 4096;
+    int fd, rc, wrong = 0;
+    struct stat st;
+
+    fd = fsio_open();
+
+    if (fsio_get_max_pos(fd) < old_size) {
+        printf(STR_SKIP "The kernel has offsets of 32 bits\n");
+        fsio_close(fd);
+        return 0;
+    }
+
+    printf("Write in %d pages, and read them back\n", ARRAY_SIZE(fsio11_offs));
+
+    for (int i = 0; i < ARRAY_SIZE(fsio11_offs); i++)
+        fsio_write_chars(fd, fsio11_offs[i], 'a' + i);
+
+    for (int i = 0; i < ARRAY_SIZE(fsio11_offs); i++)
+        wrong += fsio_check_chars(fd, fsio11_offs[i], 'a' + i);
+
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += fsio10_check("blocks", st.st_blocks, 8 * ARRAY_SIZE(fsio11_offs));
+
+    printf("Truncate the file to 2 GB + 4 KB, and extend it again\n");
+    rc = ftruncate(fd, new_size);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = ftruncate(fd, old_size);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < ARRAY_SIZE(fsio11_offs); i++) {
+        const off_t off = fsio11_offs[i];
+        wrong += fsio_check_chars(fd, off, off < new_size ? 'a' + i : 0);
+    }
+
+    fsio_close(fd);
+    return wrong != 0;
+}
+
+/* A mapping of the first page of a file does not show the one at 4 GB */
+int cmd_fsio12(int argc, char **argv)
+{
+    int fd, rc, wrong = 0;
+    volatile char *map;
+
+    fd = fsio_open();
+
+    if (fsio_get_max_pos(fd) < 5 * FSIO_GB) {
+        printf(STR_SKIP "The kernel has offsets of 32 bits\n");
+        fsio_close(fd);
+        return 0;
+    }
+
+    rc = ftruncate(fd, 5 * FSIO_GB);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    map = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    /* A hole: the mapping shows the zero page, until there is a block */
+    wrong += fsio10_check("map, empty file", map[0], 0);
+    fsio_write_chars(fd, 4 * FSIO_GB, 'x');
+    wrong += fsio10_check("map, after a write at 4 GB", map[0], 0);
+
+    map[0] = 'y';
+    wrong += fsio_check_chars(fd, 4 * FSIO_GB, 'x');
+    fsio_write_chars(fd, 0, 'z');
+    wrong += fsio10_check("map, after a write at 0", map[0], 'z');
+
+    rc = munmap((void *)map, 4096);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fsio_close(fd);
     return wrong != 0;
 }

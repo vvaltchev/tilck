@@ -50,13 +50,13 @@ ramfs_map_file_page(pdir_t *pdir,
 static bool
 ramfs_um_shows(struct user_mapping *um, offt off, ulong paddr, void **vaddr)
 {
-    const size_t page_off = (size_t)off;
+    const offt um_off = (offt)um->off;
     ulong curr;
 
-    if (page_off < um->off || page_off - um->off >= um->len)
+    if (off < um_off || off - um_off >= (offt)um->len)
         return false;
 
-    *vaddr = TO_PTR(um->vaddr + (page_off - um->off));
+    *vaddr = TO_PTR(um->vaddr + (ulong)(off - um_off));
     return !get_mapping2(um->pi->pdir, *vaddr, &curr) && curr == paddr;
 }
 
@@ -160,12 +160,7 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 
             if (in_file) {
 
-                b = bintree_find_ptr(i->blocks_tree_root,
-                                     page,
-                                     struct ramfs_block,
-                                     node,
-                                     offset);
-
+                b = ramfs_find_block(i, page);
                 rc = ramfs_map_file_page(pdir, um, TO_PTR(vaddr), b);
             }
         }
@@ -218,11 +213,7 @@ ramfs_handle_fault_int(struct process *pi,
         return false; /* Read/write past EOF */
 
     /* The block that the file has for this page, if any */
-    block = bintree_find_ptr(i->blocks_tree_root,
-                             page,
-                             struct ramfs_block,
-                             node,
-                             offset);
+    block = ramfs_find_block(i, page);
 
     if (p) {
 

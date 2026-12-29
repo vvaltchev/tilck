@@ -149,11 +149,12 @@ static offt ramfs_seek(fs_handle h, offt off, int whence)
  * Case 3) is the same as case 2) with the exception that `voff` is just 0.
  */
 
-static void ramfs_unmap_past_eof_mappings(struct ramfs_inode *i, size_t len)
+static void ramfs_unmap_past_eof_mappings(struct ramfs_inode *i, offt len)
 {
-    const size_t rlen = pow2_round_up_at(len, PAGE_SIZE);
+    const u64 rlen = pow2_round_up_at64((u64)len, PAGE_SIZE);
     struct user_mapping *um;
     ulong va;
+
     ASSERT(!is_preemption_enabled());
 
     list_for_each_ro(um, &i->mappings_list, inode_node) {
@@ -161,7 +162,7 @@ static void ramfs_unmap_past_eof_mappings(struct ramfs_inode *i, size_t len)
         if (um->off + um->len <= rlen)
             continue;
 
-        const ulong voff = rlen >= um->off ? rlen - um->off : 0;
+        const ulong voff = rlen >= um->off ? (ulong)(rlen - um->off) : 0;
         const ulong vend = um->vaddr + um->len;
 
         for (va = um->vaddr + voff; va < vend; va += PAGE_SIZE) {
@@ -200,7 +201,7 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
     disable_preemption();
     {
         i->fsize = len;
-        ramfs_unmap_past_eof_mappings(i, (size_t) len);
+        ramfs_unmap_past_eof_mappings(i, len);
     }
     enable_preemption();
 
@@ -213,11 +214,11 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
                                      node);
 
             if (b && b->offset >= len) {
-                bintree_remove_ptr(&i->blocks_tree_root,
-                                   b,
-                                   struct ramfs_block,
-                                   node,
-                                   offset);
+                bintree_remove(&i->blocks_tree_root,
+                               b,
+                               ramfs_insert_remove_block_cmp,
+                               struct ramfs_block,
+                               node);
 
                 i->blocks_count--;
             }
@@ -284,18 +285,14 @@ ramfs_read_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
     while (c->left > 0 && *pos < inode->fsize) {
 
         struct ramfs_block *block;
-        const offt page     = *pos & (offt)PAGE_MASK;
         const offt page_off = *pos & (offt)OFFSET_IN_PAGE_MASK;
+        const offt page     = *pos - page_off;
         const offt page_rem = (offt)PAGE_SIZE - page_off;
         const offt file_rem = inode->fsize - *pos;
         const size_t to_read = (size_t)MIN3(page_rem, (offt)c->left, file_rem);
         size_t n;
 
-        block = bintree_find_ptr(inode->blocks_tree_root,
-                                 page,
-                                 struct ramfs_block,
-                                 node,
-                                 offset);
+        block = ramfs_find_block(inode, page);
 
         if (block)
             n = io_copy_to(c, block->vaddr + page_off, to_read);
@@ -376,8 +373,8 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
 
         struct ramfs_block *block;
         bool new_block = false;
-        const offt page     = *pos & (offt)PAGE_MASK;
         const offt page_off = *pos & (offt)OFFSET_IN_PAGE_MASK;
+        const offt page     = *pos - page_off;
         const offt page_rem = (offt)PAGE_SIZE - page_off;
         const size_t to_write = (size_t)MIN(page_rem, (offt)c->left);
         size_t n;
@@ -388,11 +385,7 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
          */
         disable_preemption();
         {
-            block = bintree_find_ptr(inode->blocks_tree_root,
-                                     page,
-                                     struct ramfs_block,
-                                     node,
-                                     offset);
+            block = ramfs_find_block(inode, page);
 
             if (!block && (block = ramfs_new_block(page))) {
                 ramfs_append_new_block(inode, block);
