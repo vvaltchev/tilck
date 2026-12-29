@@ -34,6 +34,11 @@ How to write one:
     wait_for() only where they are not the matter of the test, as for what the
     shell's line editor draws.
 
+The VM of a test in `two_ports/` has one more serial port, COM3, that has the
+same IRQ as the console's one. What a test types there, and what comes back,
+goes through `com3`: com3.send(), com3.expect() and so on. That's on a PC only:
+in the VMs for riscv64 there is just one serial port.
+
 A test in `failing/`, when that directory exists, shows a defect that is known
 and not fixed yet. The runner does not list those tests, and runs one of them
 only when it's asked for by its name. When the defect is fixed, the test moves

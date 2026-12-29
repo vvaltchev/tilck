@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck/common/basic_defs.h>
-#include <tilck/common/printk.h>
-#include <tilck/common/atomics.h>
 
 #include <tilck/kernel/modules.h>
 #include <tilck/kernel/hal.h>
@@ -21,7 +19,6 @@ struct serial_device {
     const char *name;
     u16 ioport;
     struct tty *tty;
-    atomic_int_t jobs_cnt;
     struct worker_thread *wth;
 };
 
@@ -45,32 +42,29 @@ struct serial_device legacy_serial_ports[] =
     },
 };
 
+/*
+ * The interrupt of a port is off from when it comes until here, where a job has
+ * read all the bytes. When it's on again, the bytes that have come after the
+ * last look raise it. So, there is never more than one job for each port.
+ */
 static void ser_bh_handler(void *ctx)
 {
     struct serial_device *const dev = ctx;
-    struct tty *const t = dev->tty;
     const u16 p = dev->ioport;
     char c;
 
     while (serial_read_ready(p)) {
 
         c = serial_read(p);
-        tty_send_keyevent(t, make_key_event(0, c, true), true);
+        tty_send_keyevent(dev->tty, make_key_event(0, c, true), true);
     }
 
-    atomic_fetch_sub(&dev->jobs_cnt, 1);
+    serial_set_irq(p, true);
 }
 
-static enum irq_action serial_con_irq_handler(void *ctx)
+static void serial_handle_irq(struct serial_device *dev)
 {
-    struct serial_device *const dev = ctx;
-
-    /* Not an IRQ from this "device" [irq sharing] */
-    if (!serial_irq_pending(dev->ioport))
-        return IRQ_NOT_HANDLED;
-
-    if (atomic_load(&dev->jobs_cnt) >= 2)
-        return IRQ_HANDLED;
+    serial_set_irq(dev->ioport, false);
 
     if (UNLIKELY(in_panic())) {
 
@@ -79,20 +73,45 @@ static enum irq_action serial_con_irq_handler(void *ctx)
         ulong val;
         disable_interrupts(&val);
         {
-            atomic_fetch_add(&dev->jobs_cnt, 1);
             ser_bh_handler(dev);
         }
         enable_interrupts(&val);
-        return IRQ_HANDLED;
+        return;
     }
 
-    if (!wth_enqueue_on(dev->wth, &ser_bh_handler, dev)) {
-        printk("Serial: WARNING: hit job queue limit\n");
-        return IRQ_HANDLED;
-    }
+    /* It cannot fail: the queue has room for the jobs of all the ports */
+    VERIFY(wth_enqueue_on(dev->wth, &ser_bh_handler, dev));
+}
 
-    atomic_fetch_add(&dev->jobs_cnt, 1);
-    return IRQ_HANDLED;
+/*
+ * Two ports have the same IRQ, and `ctx` is an array with both of them. On a
+ * PC, the interrupt controller sees when the line of the IRQ goes up. While one
+ * port keeps it up, an interrupt of the other one changes nothing there, and
+ * nobody will tell us about it later. So, this looks at both ports until none
+ * of them has an interrupt pending: then, the line is down.
+ */
+static enum irq_action serial_con_irq_handler(void *ctx)
+{
+    struct serial_device *const *const ports = ctx;
+    enum irq_action ret = IRQ_NOT_HANDLED;
+    bool found;
+
+    do {
+
+        found = false;
+
+        for (int i = 0; i < 2; i++) {
+
+            if (serial_irq_pending(ports[i]->ioport)) {
+                serial_handle_irq(ports[i]);
+                found = true;
+                ret = IRQ_HANDLED;
+            }
+        }
+
+    } while (found);
+
+    return ret;
 }
 
 void early_init_serial_ports(void)
@@ -103,10 +122,20 @@ void early_init_serial_ports(void)
     init_serial_port(COM4);
 }
 
-DEFINE_IRQ_HANDLER_NODE(com1, serial_con_irq_handler, &legacy_serial_ports[0]);
-DEFINE_IRQ_HANDLER_NODE(com2, serial_con_irq_handler, &legacy_serial_ports[1]);
-DEFINE_IRQ_HANDLER_NODE(com3, serial_con_irq_handler, &legacy_serial_ports[2]);
-DEFINE_IRQ_HANDLER_NODE(com4, serial_con_irq_handler, &legacy_serial_ports[3]);
+static struct serial_device *com1_com3[2] =
+{
+    &legacy_serial_ports[0],
+    &legacy_serial_ports[2],
+};
+
+static struct serial_device *com2_com4[2] =
+{
+    &legacy_serial_ports[1],
+    &legacy_serial_ports[3],
+};
+
+DEFINE_IRQ_HANDLER_NODE(com1_com3_irq, serial_con_irq_handler, com1_com3);
+DEFINE_IRQ_HANDLER_NODE(com2_com4_irq, serial_con_irq_handler, com2_com4);
 
 static void init_serial_comm(void)
 {
@@ -129,10 +158,8 @@ static void init_serial_comm(void)
         dev->wth = wth;
     }
 
-    irq_install_handler(X86_PC_COM1_COM3_IRQ, &com1);
-    irq_install_handler(X86_PC_COM1_COM3_IRQ, &com3);
-    irq_install_handler(X86_PC_COM2_COM4_IRQ, &com2);
-    irq_install_handler(X86_PC_COM2_COM4_IRQ, &com4);
+    irq_install_handler(X86_PC_COM1_COM3_IRQ, &com1_com3_irq);
+    irq_install_handler(X86_PC_COM2_COM4_IRQ, &com2_com4_irq);
 }
 
 static struct module serial_module = {

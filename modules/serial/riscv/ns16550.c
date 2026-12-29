@@ -164,13 +164,9 @@ static void ns16550_wait_for_read(void *priv)
 
 static char ns16550_read(void *priv)
 {
-    char c;
     struct ns16550 *uart = priv;
-
     ns16550_wait_for_read(uart);
-    c = (char)ns16550_reg_rd(uart, UART_RBR);
-    ns16550_reg_wr(uart, UART_IER, IER_RCV_AVAIL_INTR);
-    return c;
+    return (char)ns16550_reg_rd(uart, UART_RBR);
 }
 
 static bool ns16550_write_ready(void *priv)
@@ -198,6 +194,12 @@ static void ns16550_clear_irq(void *priv)
 
     if (ns16550_reg_rd(uart, UART_IIR) & IIR_RCV_AVAIL)
         ns16550_reg_wr(uart, UART_IER, IER_NO_INTR);
+}
+
+static void ns16550_set_irq(void *priv, bool enabled)
+{
+    struct ns16550 *uart = priv;
+    ns16550_reg_wr(uart, UART_IER, enabled ? IER_RCV_AVAIL_INTR : IER_NO_INTR);
 }
 
 static void ns16550_set_baud_divisor(struct ns16550 *uart, int baud_divisor)
@@ -277,6 +279,7 @@ struct fdt_serial_ops ns16550_ops = {
     .rx_c = ns16550_read,
     .tx_c = ns16550_write,
     .clr_i = ns16550_clear_irq,
+    .set_i = ns16550_set_irq,
 };
 
 int ns16550_init(void *fdt, int node, const struct fdt_match *match)

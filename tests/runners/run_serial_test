@@ -15,12 +15,14 @@ import re
 import sys
 import time
 import select
+import socket
 import argparse
 import subprocess
 
 # Constants coming from CMake (this file gets pre-processed by CMake)
 RUNNERS_DIR = '@CMAKE_SOURCE_DIR@/tests/runners'
 SERIAL_TESTS = '@CMAKE_SOURCE_DIR@/tests/serial'
+SERIAL_TWO_PORTS = '@CMAKE_SOURCE_DIR@/tests/serial/two_ports'
 SERIAL_FAILING = '@CMAKE_SOURCE_DIR@/tests/serial/failing'
 KERNEL_DIRECT_BOOT_FILE = '@KERNEL_DIRECT_BOOT_FILE@'
 FATPART_FILE = '@CMAKE_BINARY_DIR@/fatpart'
@@ -62,59 +64,113 @@ class SerialTestFailure(Exception):
 # Global state variables
 g_process = None
 g_deadline = None                # when the time of the whole test ends
-g_output = b''                   # all that the VM has sent
-g_unread = b''                   # the last part of it: no step took it yet
 
-# Wait for more bytes from the VM, until `deadline`. `what` is what the test is
-# waiting for: it's just for the message of a failure.
-def receive_more(deadline, what):
+# Our side of a serial line of the VM: the file descriptors to read what comes
+# from there, and to type. The tests type on the console with the functions that
+# are below, with the same names. The ones that have another line, `com3`, call
+# these methods on it.
+class SerialLine:
 
-    global g_output, g_unread
+    def __init__(self, name, read_fd, write_fd):
+        self.name = name
+        self.read_fd = read_fd
+        self.write_fd = write_fd
+        self.output = b''        # all that the VM has sent
+        self.unread = b''        # the last part of it: no step took it yet
 
-    left = min(deadline, g_deadline) - time.monotonic()
-    ready, _, _ = select.select([g_process.stdout], [], [], max(left, 0))
+    # Wait for more bytes from the VM, until `deadline`. `what` is what the test
+    # is waiting for: it's just for the message of a failure.
+    def receive_more(self, deadline, what):
 
-    if not ready:
-        raise SerialTestFailure(
-            Fail.timeout,
-            f"Timeout.\nWaiting for: {what}\nGot:         {g_unread}"
-        )
+        left = min(deadline, g_deadline) - time.monotonic()
+        ready, _, _ = select.select([self.read_fd], [], [], max(left, 0))
 
-    data = os.read(g_process.stdout.fileno(), 65536)
+        if not ready:
+            raise SerialTestFailure(
+                Fail.timeout,
+                f"Timeout, on {self.name}.\n"
+                f"Waiting for: {what}\nGot:         {self.unread}"
+            )
 
-    if not data:
-        raise SerialTestFailure(
-            Fail.qemu_died_unexpectedly,
-            f"The VM is off.\nWaiting for: {what}\nGot:         {g_unread}"
-        )
+        data = os.read(self.read_fd, 65536)
 
-    g_output += data
-    g_unread += data
+        if not data:
+            raise SerialTestFailure(
+                Fail.qemu_died_unexpectedly,
+                f"The VM is off.\n"
+                f"Waiting for: {what}\nGot:         {self.unread}"
+            )
 
-# Get the rest of what the VM is sending, for a second at most. The first bytes
-# that a test did not expect can be the beginning of a kernel panic.
-def receive_the_rest():
+        self.output += data
+        self.unread += data
 
-    deadline = time.monotonic() + 1
+    # Get the rest of what the VM is sending, for a second at most. The first
+    # bytes that a test did not expect can be the beginning of a kernel panic.
+    def receive_the_rest(self):
 
-    try:
-        while True:
-            receive_more(deadline, "nothing")
-    except SerialTestFailure:
-        pass
+        deadline = time.monotonic() + 1
+
+        try:
+            while True:
+                self.receive_more(deadline, "nothing")
+        except SerialTestFailure:
+            pass
+
+    def send(self, data):
+
+        msg_print(f"{self.name}: type   {data}")
+
+        try:
+            os.write(self.write_fd, data)
+        except BrokenPipeError:
+            pass # the VM is off: the next wait finds that out
+
+    def expect(self, expected):
+
+        msg_print(f"{self.name}: expect {expected}")
+        deadline = time.monotonic() + STEP_TIMEOUT
+
+        while len(self.unread) < len(expected) and \
+              expected.startswith(self.unread):
+
+            self.receive_more(deadline, expected)
+
+        if not self.unread.startswith(expected):
+            raise SerialTestFailure(
+                Fail.some_tests_failed,
+                f"Other bytes came, on {self.name}.\n"
+                f"Expected: {expected}\nGot:      {self.unread}"
+            )
+
+        self.unread = self.unread[len(expected):]
+
+    def wait_for(self, regex):
+
+        msg_print(f"{self.name}: wait   {regex}")
+        deadline = time.monotonic() + STEP_TIMEOUT
+        m = re.search(regex, self.unread)
+
+        while not m:
+            self.receive_more(deadline, regex)
+            m = re.search(regex, self.unread)
+
+        self.unread = self.unread[m.end():]
+        return m
+
+    def type_and_expect(self, data, expected):
+        self.send(data)
+        self.expect(expected)
+
+# The lines of the VM. `com3` is only for the tests in `two_ports`.
+console = None
+com3 = None
 
 # NOTE: utility function used by the serial tests
 #
 # What does: types some bytes.
 #
 def send(data):
-
-    msg_print(f"Type:   {data}")
-
-    try:
-        g_process.stdin.write(data)
-    except BrokenPipeError:
-        pass # the VM is off: the next wait finds that out
+    console.send(data)
 
 # NOTE: utility function used by the serial tests
 #
@@ -122,22 +178,7 @@ def send(data):
 # bytes after them, if any, are for the next step.
 #
 def expect(expected):
-
-    global g_unread
-
-    msg_print(f"Expect: {expected}")
-    deadline = time.monotonic() + STEP_TIMEOUT
-
-    while len(g_unread) < len(expected) and expected.startswith(g_unread):
-        receive_more(deadline, expected)
-
-    if not g_unread.startswith(expected):
-        raise SerialTestFailure(
-            Fail.some_tests_failed,
-            f"Other bytes came.\nExpected: {expected}\nGot:      {g_unread}"
-        )
-
-    g_unread = g_unread[len(expected):]
+    console.expect(expected)
 
 # NOTE: utility function used by the serial tests
 #
@@ -145,27 +186,14 @@ def expect(expected):
 # what comes before them. Returns the match.
 #
 def wait_for(regex):
-
-    global g_unread
-
-    msg_print(f"Wait:   {regex}")
-    deadline = time.monotonic() + STEP_TIMEOUT
-    m = re.search(regex, g_unread)
-
-    while not m:
-        receive_more(deadline, regex)
-        m = re.search(regex, g_unread)
-
-    g_unread = g_unread[m.end():]
-    return m
+    return console.wait_for(regex)
 
 # NOTE: utility function used by the serial tests
 #
 # What does: types some bytes, and checks that exactly these ones come back.
 #
 def type_and_expect(data, expected):
-    send(data)
-    expect(expected)
+    console.type_and_expect(data, expected)
 
 # NOTE: utility function used by the serial tests
 #
@@ -202,9 +230,18 @@ def run_in_shell(cmd, output):
 
 ###############################################################################
 
+# The directories of the tests that can run on this architecture. In the VMs for
+# riscv64 there is just one serial port.
+def get_test_dirs():
+
+    if ARCH in ['i386', 'x86_64']:
+        return [SERIAL_TESTS, SERIAL_TWO_PORTS]
+
+    return [SERIAL_TESTS]
+
 def get_test_file(name):
 
-    for path in [SERIAL_TESTS, SERIAL_FAILING]:
+    for path in get_test_dirs() + [SERIAL_FAILING]:
 
         file = os.path.join(path, name + ".py")
 
@@ -216,13 +253,15 @@ def get_test_file(name):
 # One test per line. NOTE: run_all_tests reads this list
 def dump_list_of_tests():
 
-    for f in sorted(os.listdir(SERIAL_TESTS)):
+    files = [ f for path in get_test_dirs() for f in os.listdir(path) ]
+
+    for f in sorted(files):
         if f.endswith(".py"):
             raw_print(os.path.splitext(f)[0])
 
-def start_vm():
+def start_vm(two_ports):
 
-    global g_process
+    global g_process, console, com3
 
     vm = VmConfig(
         arch=ARCH,
@@ -242,10 +281,33 @@ def start_vm():
         '-serial', 'stdio',
     ]
 
+    qemu_fds = []
+
+    if two_ports:
+
+        # Nothing on COM2, and the other end of a socket on COM3
+        ours, theirs = [ s.detach() for s in socket.socketpair() ]
+        com3 = SerialLine("com3", ours, ours)
+        qemu_fds = [theirs]
+
+        args += [
+            '-serial', 'null',
+            '-chardev', f'socket,id=com3,fd={theirs}',
+            '-serial', 'chardev:com3',
+        ]
+
     g_process = subprocess.Popen(args,
                                  stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE,
+                                 pass_fds=qemu_fds,
                                  bufsize=0)
+
+    for fd in qemu_fds:
+        os.close(fd)
+
+    console = SerialLine("console",
+                         g_process.stdout.fileno(),
+                         g_process.stdin.fileno())
 
 def stop_vm():
     g_process.kill()
@@ -336,7 +398,7 @@ def main():
         detect_kvm(QEMU_BIN)
 
     g_deadline = time.monotonic() + args.timeout
-    start_vm()
+    start_vm(os.path.dirname(file) == SERIAL_TWO_PORTS)
 
     try:
 
@@ -345,11 +407,11 @@ def main():
     except SerialTestFailure as e:
 
         msg_print(f"FAILED. {e}")
-        receive_the_rest()
-        msg_print("All that the VM has sent:")
-        direct_print(g_output + b'\n')
+        console.receive_the_rest()
+        msg_print("All that the VM has sent on the console:")
+        direct_print(console.output + b'\n')
 
-        if g_output.find(b'KERNEL PANIC') != -1:
+        if console.output.find(b'KERNEL PANIC') != -1:
             set_once_fail_reason(Fail.panic)
 
         set_once_fail_reason(e.reason)

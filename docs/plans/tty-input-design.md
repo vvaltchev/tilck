@@ -590,3 +590,12 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   `tty_write_keys` types while a program writes: before this step, it left `;1H`
   on the screen. The test for a serial console comes with step 4, as until then
   its echo waits for the whole write.
+- 2026-12-28, step 1, the driver of the serial ports first. COM1 and COM3 have
+  the same IRQ, and when both had an interrupt, COM3 had no input: the first
+  handler ended the walk, and the interrupt controller of a PC does not tell a
+  second time. That was there before this work. It would have been worse with
+  decision 7, as a port that holds its bytes back has always an interrupt
+  pending. Now the interrupt of a port is off from when it comes until its bytes
+  are read, and one handler looks at both ports. The counter of the jobs is
+  gone. The test is `both_ports`, in `tests/serial/two_ports`: the VMs of the
+  tests in that directory have a second serial port, on a PC only.

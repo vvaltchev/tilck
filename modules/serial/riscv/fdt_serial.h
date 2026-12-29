@@ -17,6 +17,7 @@ struct fdt_serial_ops {
     char (*rx_c)(void *priv);
     void (*tx_c)(void *priv, char c);
     void (*clr_i)(void *priv);
+    void (*set_i)(void *priv, bool enabled);
 };
 
 struct fdt_serial_dev {
@@ -25,6 +26,7 @@ struct fdt_serial_dev {
 
     int x86_irq;
     u16 x86_port;
+    bool irq_off;               /* by serial_set_irq() */
 
     struct irq_handler_node irq_node;
     struct fdt_serial_ops *ops;

@@ -66,11 +66,23 @@ void init_serial_port(u16 port)
 
 /*
  * Here, the UART cannot tell that: its interrupt has been turned off by now, in
- * fdt_serial_generic_irq_handler(), until its data is read.
+ * fdt_serial_generic_irq_handler(). So, it has one if there are bytes to read,
+ * and if nobody had turned its interrupt off before that.
  */
 bool serial_irq_pending(u16 port)
 {
-    return serial_read_ready(port);
+    struct fdt_serial_dev *const uart = get_fdt_serial_by_port(port);
+    return uart && !uart->irq_off && serial_read_ready(port);
+}
+
+void serial_set_irq(u16 port, bool enabled)
+{
+    struct fdt_serial_dev *const uart = get_fdt_serial_by_port(port);
+
+    if (uart) {
+        uart->irq_off = !enabled;
+        uart->ops->set_i(uart->priv, enabled);
+    }
 }
 
 bool serial_read_ready(u16 port)

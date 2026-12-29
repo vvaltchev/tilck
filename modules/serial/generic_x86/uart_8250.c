@@ -141,6 +141,11 @@ bool serial_irq_pending(u16 port)
     return !(inb(port + UART_IIR) & IIR_NO_INTR_PENDING);
 }
 
+void serial_set_irq(u16 port, bool enabled)
+{
+    outb(port + UART_IER, enabled ? IER_RCV_AVAIL_INTR : IER_NO_INTR);
+}
+
 bool serial_read_ready(u16 port)
 {
     return !!(inb(port + UART_LSR) & LSR_DATA_READY);
