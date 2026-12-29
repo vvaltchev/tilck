@@ -29,6 +29,7 @@
 #include <sys/mman.h>      // system header
 #include "paging_int.h"
 #include "paging_generic.h"
+#include "early_error.h"
 
 ulong kernel_va_pa_offset;
 ulong linear_va_pa_offset;
@@ -1018,7 +1019,8 @@ void *prepare_early_mapping(ulong fdt_paddr)
     linear_va_pa_offset = BASE_VA - base_pa;
 
     /* Kernel physical address must be aligned to L1 level big pages(2/4 MB) */
-    ASSERT(IS_L1_PAGE_ALIGNED(kernel_pa));
+    if (!IS_L1_PAGE_ALIGNED(kernel_pa))
+        early_bad_kernel_paddr(kernel_pa);
 
     /* Copy the flattened device tree to 1MB below kernel's head */
     memcpy((void *)(kernel_pa - MB), (void *)fdt_paddr, MB);

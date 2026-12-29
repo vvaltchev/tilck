@@ -144,8 +144,16 @@ _wait_forerver:
 
 .align 3
 _early_fault:
-    wfi
-    j   _early_fault
+    /* A second exception would come here again: just stop, in that case */
+    lla   a5, _wait_forerver
+    csrw  CSR_STVEC, a5
+
+    /* The stack pointer may be the reason of the exception: start over */
+    lla   sp, kernel_initial_stack + ASM_KERNEL_STACK_SZ
+    csrr  a0, CSR_SCAUSE
+    csrr  a1, CSR_SEPC
+    csrr  a2, CSR_STVAL
+    call  early_cpu_exception
 
 END_FUNC(_start)
 
