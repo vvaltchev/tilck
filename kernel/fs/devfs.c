@@ -26,6 +26,9 @@ static struct mnt_fs *devfs;
 static struct driver_info *drivers[32];
 static u32 drivers_count;
 
+/* The first entries of the directory: they are not in its list of files */
+static const char *const devfs_dot_entries[] = { ".", ".." };
+
 struct mnt_fs *
 get_devfs(void)
 {
@@ -191,14 +194,14 @@ devfs_dir_seek(fs_handle h, offt off, int whence)
     struct devfs_file *pos;
     struct devfs_handle *dh = h;
     struct devfs_data *d = dh->fs->device_data;
-    offt n = 0;
+    offt n = ARRAY_SIZE(devfs_dot_entries);
 
     if (new_pos < 0)
         return new_pos;
 
     list_for_each_ro(pos, &d->root_dir.files_list, dir_node) {
 
-        if (n == new_pos)
+        if (n >= new_pos)
             break;
 
         n++;
@@ -463,6 +466,20 @@ devfs_getdents(fs_handle h, get_dents_func_cb vfs_cb, void *arg)
 
     if (dh->type != VFS_DIR)
         return -ENOTDIR;
+
+    /* As in the root of any mounted file system, both are the root itself */
+    for (offt i = dh->dir_pos; i < ARRAY_SIZE(devfs_dot_entries); i++) {
+
+        struct vfs_dent64 dent = {
+            .ino  = d->root_dir.inode,
+            .type = VFS_DIR,
+            .name_len = (u16)(strlen(devfs_dot_entries[i]) + 1),
+            .name = devfs_dot_entries[i],
+        };
+
+        if ((rc = vfs_cb(&dent, arg)))
+            return rc;
+    }
 
     if (!dh->dpos) {
         dh->dpos = list_first_obj(

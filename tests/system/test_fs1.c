@@ -435,11 +435,73 @@ int cmd_fs6(int argc, char **argv)
     d = opendir("/dev");
     DEVSHELL_CMD_ASSERT(d != NULL);
 
-    generic_fs_dir_seek_test(d, 13, 5, 2, false);
+    /* How many files there are depends on the drivers: 20 is enough for all */
+    generic_fs_dir_seek_test(d, 20, 5, 2, false);
 
     rc = closedir(d);
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
+}
+
+/*
+ * Lists `path`, reading as many entries as `size` bytes can have at a time.
+ * Returns 1 if "." and ".." are not there once each, both as directories.
+ */
+static int dots1_check(const char *path, size_t size)
+{
+    char buf[512] ALIGNED_AT(8);
+    int fd, rc, dot = 0, dotdot = 0, others = 0;
+    struct linux_dirent64 *de;
+    struct stat st;
+
+    DEVSHELL_CMD_ASSERT(size <= sizeof(buf));
+    fd = open(path, O_RDONLY | O_DIRECTORY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    while ((rc = getdents64(fd, (void *)buf, size)) > 0) {
+
+        for (int off = 0; off < rc; off += de->d_reclen) {
+
+            de = (void *)(buf + off);
+
+            if (!strcmp(de->d_name, "."))
+                dot += de->d_type == DT_DIR && de->d_ino == st.st_ino;
+            else if (!strcmp(de->d_name, ".."))
+                dotdot += de->d_type == DT_DIR;
+            else
+                others++;
+        }
+    }
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    close(fd);
+
+    printf("%s: \".\": %d, \"..\": %d, others: %d\n",
+           path, dot, dotdot, others);
+
+    return dot != 1 || dotdot != 1;
+}
+
+/* Any directory lists "." and "..", also the root of a file system */
+int cmd_dots1(int argc, char **argv)
+{
+    int wrong = 0;
+
+    wrong += dots1_check("/", 512);
+    wrong += dots1_check("/tmp", 512);
+    wrong += dots1_check("/dev", 512);
+    wrong += dots1_check("/dev", 48); /* one or two entries at a time */
+
+    if (running_on_tilck()) {
+        wrong += dots1_check("/initrd", 512);
+        wrong += dots1_check("/initrd/bin", 512);
+        wrong += dots1_check("/syst", 512);
+        wrong += dots1_check("/syst/kernel", 512);
+    }
+
+    return wrong != 0;
 }
 
 #define DIRSEEK1_DIR "/tmp/dirseek1"
