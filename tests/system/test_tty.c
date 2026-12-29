@@ -1232,7 +1232,6 @@ static bool tty_fb_is_redrawn(void)
 int cmd_tty_gfxmode(int argc, char **argv)
 {
     bool by_hidden, in_gfx, in_text, reset_in_gfx, reset_in_text;
-    struct termios saved;
     int tty, hidden, rc;
 
     if (!tty_fb_open()) {
@@ -1245,8 +1244,6 @@ int cmd_tty_gfxmode(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(tty >= 0);
     hidden = open("/dev/tty2", O_RDWR | O_NOCTTY);
     DEVSHELL_CMD_ASSERT(hidden >= 0);
-    rc = tcgetattr(tty, &saved);
-    DEVSHELL_CMD_ASSERT(rc == 0);
 
     tty_fb_draw();
     ioctl(hidden, KDSETMODE, KD_GRAPHICS);
@@ -1267,7 +1264,6 @@ int cmd_tty_gfxmode(int argc, char **argv)
     reset_in_gfx = tty_fb_is_redrawn();
     ioctl(tty, KDSETMODE, KD_TEXT);
     reset_in_text = tty_fb_is_redrawn();
-    tcsetattr(tty, TCSANOW, &saved);
 
     printf("hidden terminal: redrawn: %d, expected: 0\n", by_hidden);
     printf("graphics mode, twice: redrawn: %d, expected: 0\n", in_gfx);

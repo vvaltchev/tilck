@@ -986,12 +986,16 @@ tty_filter_end_esc_seq(u8 *c,
             break;
 
         case 'c':
+            /*
+             * RIS: the terminal is again as it was at the beginning. That's for
+             * what the terminal has, and nothing else. The termios, the mode of
+             * the keyboard and the input are of the tty: what a program writes
+             * does not change what the others read, nor how.
+             */
             term_make_action_reset(a);
-            tty_inbuf_reset(t);
             t->curr_color = DEFAULT_COLOR16;
             *color = t->curr_color; /* for the rest of this write */
             reset_console_data(t);
-            tty_reset_termios(t);
             break;
 
         case 'D': /* IND: index (cursor down, no CR) */

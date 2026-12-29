@@ -384,9 +384,9 @@ is still cut: those are the strings, which draw nothing.
   `line_len` is 0, in one section. A key is one section too.
 - Ctrl+C, Ctrl+\, Ctrl+Z: their echo, the flush and the signal are inside
   the key's section.
-- ESC c or a query typed by hand with ECHOCTL off: it happens inside the echo
-  of the key, before the byte is stored; the store looks at the termios and
-  at the room by itself.
+- A query typed by hand with ECHOCTL off: its reply comes inside the echo of
+  the key, before the byte is stored; the store looks at the room by itself.
+  ESC c typed like that resets the terminal, and changes nothing here.
 - The buffer is full: a byte that does not end a line is dropped with no echo
   when one place is left. If it is full of lines that nobody reads,
   everything typed on the keyboard is dropped, and the special characters
@@ -519,9 +519,9 @@ what a program can see and are apart for that reason. 8 is independent.
   system and interactive job-control tests; no test written for pipes.
 - Every build but i386 with the default configuration.
 - The panic path: read, not run.
-- Three statements about Linux are from memory, not measured: where its echo
-  goes during a write, what a reply does with ICANON, and whether its
-  terminal reset touches the termios.
+- Two statements about Linux are from memory, not measured: where its echo
+  goes during a write, and what a reply does with ICANON. A third one, that
+  its terminal reset does not touch the termios, was read in its source.
 
 ## Out of this work
 
@@ -614,3 +614,10 @@ readers are not woken; `tty_int.h` declares two `static` functions of
   end of line and a program turns ICANON on, there is nothing to read anymore,
   and only who types can go on. And a panic calls it in any case, as the thread
   of the driver does not run anymore.
+- 2026-12-28, ESC c, after decision 6 was changed. From a program's output, it
+  resets the terminal and nothing of the tty: the termios, the input and the
+  mode of the keyboard stay as they are. As the standards say, and as the
+  consoles of Linux and FreeBSD do, read in their sources. The unit tests that
+  used it to have a new tty call `reset_tty()`. BusyBox's `reset` runs `stty
+  sane` after it, and so it still gives back a shell that works: that is in the
+  interactive test `tty_modes`.

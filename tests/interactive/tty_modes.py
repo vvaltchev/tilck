@@ -45,6 +45,29 @@ wait_for_shell_prompt()
 send_string_to_vm(r"printf '\033c'{ret}")
 wait_for_shell_prompt()
 
+# That reset is only for the terminal, and not for how the keyboard is read. The
+# line that is typed before it is still there for `read`, and ECHO is still off:
+# on the screen there is just what the shell writes.
+def check_rows(expected):
+    return lambda t: [ row for row in screen_rows(t) if row ] == expected
+
+send_string_to_vm(r"stty -echo; sleep 2; printf '\033c'; read x; "
+                  r"stty echo; echo got $x{ret}")
+send_string_to_vm(r"abc{ret}")
+wait_for_screen("just the line that was typed before the reset",
+                check_rows(["got abc", "root@tilck:/#"]))
+
+# The program with that name does it for both, with `stty sane` after ESC c
+send_string_to_vm(r"stty raw -echo{ret}")
+send_string_to_vm(r"reset{ret}")
+wait_for_screen("just the prompt", check_rows(["root@tilck:/#"]))
+send_string_to_vm(r"cat{ret}")
+send_string_to_vm(r"xyz{ret}")
+wait_for_screen("the echo of a line, and the line",
+                check_rows(["root@tilck:/# cat", "xyz", "xyz"]))
+send_string_to_vm(r"{ctrl-c}")
+wait_for_shell_prompt()
+
 # The alternate screen: whatever scrolls there, the main one comes back as it
 # was, and its history too. BusyBox's vi uses that screen.
 numbers = [ str(i) for i in range(1, 61) ]

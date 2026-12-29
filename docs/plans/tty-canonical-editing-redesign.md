@@ -27,6 +27,10 @@ what went wrong before that. Two parts of it are not true anymore:
   for what was never echoed: the reply to a query, or what was typed with ECHO
   off. The flags of the termios can change in the middle of a line: that does
   not matter.
+- What a program writes changes nothing of all this. ESC c resets the terminal:
+  the screen, the cursor, the colors, the character sets, the tab stops, the
+  scroll region and the modes. The termios, the input and the mode of the
+  keyboard are of the tty: they change with an ioctl, as `stty sane` does.
 
 **The terminal says what each echo has done, and undoes it.** There are two
 operations for that in `struct term_interface`: `echo()` draws what a typed byte

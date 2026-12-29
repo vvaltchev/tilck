@@ -331,6 +331,16 @@ public:
         return count;
     }
 
+    /*
+     * The terminal as a new one, and the default termios with no input. ESC c
+     * does the first thing only.
+     */
+    void reset_tty() {
+        console_write("\033c");
+        tty_reset_termios(t);
+        tty_inbuf_reset(t);
+    }
+
     /* Inject one input byte as if typed (drives the tty line discipline). */
     void feed_key(u8 c) {
         struct key_event ke = {};
@@ -2435,6 +2445,56 @@ TEST_F(console_test_read, unread_input_is_of_the_terminal)
 }
 
 /*
+ * What a program writes does not change what the others read, nor how. ESC c is
+ * for the terminal: the termios, the input and the mode of the keyboard are not
+ * a part of it. The tests of what it does there are the ones of the console.
+ */
+TEST_F(console_test_read, a_reset_of_the_terminal_does_not_touch_the_tty)
+{
+    struct termios saved;
+
+    t->c_term.c_iflag &= ~(tcflag_t)ICRNL;
+    t->c_term.c_oflag &= ~(tcflag_t)ONLCR;
+    t->c_term.c_lflag &= ~(tcflag_t)(ECHOE | ISIG);
+    t->c_term.c_cc[VEOL] = 'x';
+    t->c_term.c_cc[VERASE] = 'y';
+    tty_on_termios_change(t);
+    saved = t->c_term;
+
+    type("one\ntwoxthrey");
+    console_write("\033[31mtext\033c");
+    check_screen_vs_expected(R"(
+      +--------------------+
+      |$                   |
+      |                    |
+      |                    |
+      |                    |
+      |                    |
+      +--------------------+
+   )");
+    EXPECT_EQ(t->curr_color, DEFAULT_COLOR16);
+    EXPECT_EQ(memcmp(&t->c_term, &saved, sizeof(saved)), 0);
+
+    /* The lines, and the one that is being typed */
+    type("ee\n");
+    EXPECT_EQ(read_tty(&h1), "one\n");
+    EXPECT_EQ(read_tty(&h1), "twox");
+    EXPECT_EQ(read_tty(&h1), "three\n");
+    EXPECT_EQ(read_tty(&h1), nothing);
+
+    /* The scancodes, as they are, for who has asked for them */
+    tty_set_medium_raw_mode(t, true);
+    saved = t->c_term;
+    type("ab");
+    console_write("\033c");
+    EXPECT_TRUE(t->mediumraw_mode);
+    EXPECT_EQ(memcmp(&t->c_term, &saved, sizeof(saved)), 0);
+    EXPECT_EQ(read_tty(&h1), "a");
+    EXPECT_EQ(read_tty(&h1), "b");
+    EXPECT_EQ(read_tty(&h1), nothing);
+}
+
+/*
  * A program that calls poll() or select() before each read() of just one byte,
  * as the `read` of a shell does. The handle is a blocking one: with the wrong
  * answer from tty_read_ready_int(), such a program waits forever.
@@ -4133,7 +4193,7 @@ TEST_F(console_test_units, an_echo_does_not_break_a_sequence)
         expected = cells();
         ASSERT_EQ(expected.size(), 60u);
 
-        console_write("\033c");
+        reset_tty(); /* the keys need some room */
         keyboard.type_key = [&]() { feed_key('k'); };
         sleepable_write(text.data(), text.size());
         keyboard.type_key = nullptr;
@@ -5818,13 +5878,14 @@ TEST_F(console_test_counts, insert_mode)
         { "abcd\033[1;3H\033[4h\nX",              "abcd",       "  X" },
     };
 
+    t->c_term.c_oflag &= ~(tcflag_t)OPOST;
+
     for (const auto &c : cases) {
 
         vector<string> expected(TEST_TERM_ROWS);
         copy(c.begin() + 1, c.end(), expected.begin());
 
         console_write("\033c");
-        t->c_term.c_oflag &= ~(tcflag_t)OPOST;
         console_write(c[0].c_str());
         ASSERT_NO_FATAL_FAILURE(check_screen(expected, c[0]));
     }
@@ -6682,7 +6743,7 @@ public:
         typed_pos p = { top, 0, top };
 
         log = "";
-        write("\033c");
+        reset_tty();
         t->c_term.c_iflag &= ~(tcflag_t)ICRNL;
         stops.assign((size_t)cols, false);
 
@@ -6980,8 +7041,13 @@ TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
             console_write("\033[6n");
         }, reply },
 
-        { "a reset, and a reply in the same slot", [&] {
+        { "a reset of the terminal, and a reply after it", [&] {
             console_write("\033c\033[6n");
+        }, "b" + reply },
+
+        { "a reset of the tty, and a reply in the same slot", [&] {
+            reset_tty();
+            console_write("\033[6n");
             set_lflags(ICANON, false);
         }, reply },
 
@@ -7009,7 +7075,7 @@ TEST_F(console_test_editing, the_ring_can_change_during_an_echo)
 
         const struct ringbuf *const rb = &t->input_ringbuf;
 
-        console_write("\033c");
+        reset_tty();
         set_lflags(ICANON, false);          /* a reader gets any byte */
         mutex.first = c.others;
         force_enable_preemption();
@@ -7103,7 +7169,8 @@ TEST_F(console_test_editing, a_program_writes_while_a_line_is_typed)
         string keys = c.then_typed;
         const size_t esc = keys.find('\033');
 
-        console_write("\033c> ");
+        reset_tty();
+        console_write("> ");
         type(c.typed);
         console_write(c.written.c_str());
         type(keys.substr(0, esc));
