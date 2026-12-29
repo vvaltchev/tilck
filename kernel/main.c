@@ -185,6 +185,23 @@ we_are_doomed:
         halt();
 }
 
+/*
+ * Separated from read_multiboot_info() because it has to run before anything
+ * that can panic: it's the command line that says where to show the panic (see
+ * -sercon). A panic that comes even before, just uses the default settings.
+ */
+static void
+read_kernel_cmdline(void)
+{
+    multiboot_info_t *mbi = saved_multiboot_mbi;
+
+    if (saved_multiboot_magic != MULTIBOOT_BOOTLOADER_MAGIC)
+        return;             /* read_multiboot_info() will panic */
+
+    if (mbi->flags & MULTIBOOT_INFO_CMDLINE)
+        parse_kernel_cmdline(TO_PTR(mbi->cmdline));
+}
+
 static void
 read_multiboot_info(void)
 {
@@ -247,12 +264,6 @@ read_multiboot_info(void)
 
     /* Set system's memory map based on what was provided to us via multiboot */
     system_mmap_set(mbi);
-
-    /* It's safer to stick to the default settings, when we're in panic */
-    if (!in_panic()) {
-        if (mbi->flags & MULTIBOOT_INFO_CMDLINE)
-            parse_kernel_cmdline(TO_PTR(mbi->cmdline));
-    }
 
 out:
     read_multiboot_info_passed = true;
@@ -369,6 +380,7 @@ kmain(u32 multiboot_magic, u32 mbi_addr)
 
     early_init_serial_ports();
     init_cpu_exception_handling();
+    read_kernel_cmdline();
     early_init_paging();
     early_init_kmalloc();
 

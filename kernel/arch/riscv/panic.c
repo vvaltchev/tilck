@@ -136,6 +136,12 @@ NORETURN void panic(const char *fmt, ...)
         call_kernel_global_ctors();
     }
 
+    if (kopt_panic_kb && !term_is_initialized()) {
+
+        /* Too early: nothing to scroll and no driver for the keyboard */
+        kopt_panic_kb = false;
+    }
+
     if (!kopt_panic_kb) {
 
         /* No interrupts: we're in a panic state */
