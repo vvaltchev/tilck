@@ -267,3 +267,111 @@ int cmd_mntpt1(int argc, char **argv)
 
     return mnt_check_cases(mntpt1_cases, ARRAY_SIZE(mntpt1_cases)) != 0;
 }
+
+/* chmod() to `perms`, and then what stat() says. Returns 1 if it's wrong */
+static int devattr1_chmod(const char *path, mode_t perms)
+{
+    struct stat st;
+    int rc, res;
+
+    res = chmod(path, perms) < 0 ? errno : 0;
+    rc = stat(path, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (!res && (st.st_mode & 0777) == perms)
+        return 0;
+
+    printf("chmod(\"%s\", %#o): %d (%s), mode after: %#o\n",
+           path, perms, res, strerror(res), st.st_mode);
+    return 1;
+}
+
+/* utimes() to `mtime`, and then what stat() says. Returns 1 if it's wrong */
+static int devattr1_utimes(const char *path, time_t mtime)
+{
+    const struct timeval tv[2] = { { .tv_sec = mtime }, { .tv_sec = mtime } };
+    struct stat st;
+    int rc, res;
+
+    res = utimes(path, tv) < 0 ? errno : 0;
+    rc = stat(path, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (!res && st.st_mtime == mtime)
+        return 0;
+
+    printf("utimes(\"%s\", %lld): %d (%s), mtime after: %lld\n",
+           path, (long long)mtime, res, strerror(res), (long long)st.st_mtime);
+    return 1;
+}
+
+/* An open() of /dev/null: returns 1 if its result is not `exp`, an errno */
+static int devattr1_open(int fl, int exp)
+{
+    const int fd = open(DEV_F, fl);
+    const int res = fd < 0 ? errno : 0;
+
+    if (fd >= 0)
+        close(fd);
+
+    if (res == exp)
+        return 0;
+
+    printf("open(\"%s\", %d): %d (%s), expected %d (%s)\n",
+           DEV_F, fl, res, strerror(res), exp, strerror(exp));
+    return 1;
+}
+
+/*
+ * chmod() and utimes() of /dev and of a file there, by their owner. The mode
+ * counts: on Tilck, for root too. Everything is as before at the end.
+ */
+int cmd_devattr1(int argc, char **argv)
+{
+    static const char *const paths[] = { "/dev", DEV_F };
+    int rc, fd, wrong = 0;
+    struct stat st[2];
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    for (int i = 0; i < 2; i++) {
+        rc = stat(paths[i], &st[i]);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        wrong += devattr1_chmod(paths[i], 0500);
+        wrong += devattr1_utimes(paths[i], 1000);
+    }
+
+    /* A file that can only be read */
+    wrong += devattr1_chmod(DEV_F, 0444);
+    wrong += devattr1_open(O_RDONLY, 0);
+    wrong += devattr1_open(O_WRONLY, EACCES);
+    wrong += devattr1_open(O_RDWR, EACCES);
+    wrong += access(DEV_F, W_OK) != -1;
+
+    /* A file that can only be written */
+    wrong += devattr1_chmod(DEV_F, 0222);
+    wrong += devattr1_open(O_RDONLY, EACCES);
+    wrong += devattr1_open(O_WRONLY, 0);
+    wrong += devattr1_open(O_RDWR, EACCES);
+    wrong += access(DEV_F, R_OK) != -1;
+
+    /* A directory that cannot be searched, and one that cannot be read */
+    fd = open("/dev", O_RDONLY | O_DIRECTORY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    wrong += devattr1_chmod("/dev", 0400);
+    wrong += devattr1_open(O_WRONLY, EACCES);
+    wrong += devattr1_chmod("/dev", 0100);
+    wrong += open("/dev", O_RDONLY | O_DIRECTORY) != -1;
+    wrong += fchmod(fd, st[0].st_mode) != 0;
+    close(fd);
+
+    for (int i = 0; i < 2; i++) {
+        wrong += devattr1_chmod(paths[i], st[i].st_mode & 0777);
+        wrong += devattr1_utimes(paths[i], st[i].st_mtime);
+    }
+
+    return wrong != 0;
+}

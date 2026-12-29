@@ -23,9 +23,17 @@ struct devfs_file_info {
     func_on_open on_open;         /* a process has opened the file */
 };
 
+/* What chmod() and utimes() change, in a file and in the directory */
+struct devfs_attrs {
+
+    mode_t perms;                 /* the permission bits */
+    struct k_timespec64 mtime;
+};
+
 struct devfs_file {
 
     enum vfs_entry_type type;     /* Must be FIRST, because of devfs_dir */
+    struct devfs_attrs attrs;
 
     struct list_node dir_node;
     struct devfs_file_info nfo;

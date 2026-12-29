@@ -84,6 +84,7 @@ struct devfs_dir {
      * just one flat directory.
      */
     enum vfs_entry_type type;     /* Must be FIRST, because of devfs_file */
+    struct devfs_attrs attrs;
     struct list files_list;
     tilck_ino_t inode;
 };
@@ -100,6 +101,25 @@ static inline tilck_ino_t
 devfs_get_next_inode(struct devfs_data *d)
 {
     return d->next_inode++;
+}
+
+/* The attributes of an inode: a file or the directory */
+static struct devfs_attrs *
+devfs_get_attrs(vfs_inode_ptr_t i)
+{
+    struct devfs_file *f = i;
+    struct devfs_dir *dir = i;
+
+    return f->type == VFS_DIR ? &dir->attrs : &f->attrs;
+}
+
+static void
+devfs_init_attrs(struct devfs_data *d, struct devfs_attrs *attrs, mode_t perms)
+{
+    *attrs = (struct devfs_attrs) {
+        .perms = perms,
+        .mtime = { .tv_sec = d->wrt_time },
+    };
 }
 
 int
@@ -126,6 +146,7 @@ create_dev_file(const char *filename, u16 major, u16 minor, void **devfile)
     f->dev_major = major;
     f->dev_minor = minor;
     list_node_init(&f->dir_node);
+    devfs_init_attrs(d, &f->attrs, 0666);
 
     rc = dinfo->create_dev_file(minor, &f->type, &f->nfo);
 
@@ -199,6 +220,8 @@ devfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 {
     struct devfs_file *df = i;
     struct devfs_data *ddata = fs->device_data;
+    const struct devfs_attrs *attrs = devfs_get_attrs(i);
+    struct k_timespec64 mtime;
 
     bzero(statbuf, sizeof(struct k_stat64));
 
@@ -208,12 +231,12 @@ devfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 
         case VFS_DIR:
             ASSERT(i == &ddata->root_dir);
-            statbuf->st_mode = 0555 | S_IFDIR;
+            statbuf->st_mode = attrs->perms | S_IFDIR;
             statbuf->st_ino = ddata->root_dir.inode;
             break;
 
         case VFS_CHAR_DEV:
-            statbuf->st_mode = 0666 | S_IFCHR;
+            statbuf->st_mode = attrs->perms | S_IFCHR;
             statbuf->st_ino = df->inode;
             break;
 
@@ -240,10 +263,62 @@ devfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
      * doesn't trip on what's a deliberate truncation.
      */
     statbuf->st_ctim.tv_sec = (s32)ddata->wrt_time;
-    statbuf->st_mtim = statbuf->st_ctim;
-    statbuf->st_atim = statbuf->st_mtim;
 
+    disable_preemption();
+    {
+        mtime = attrs->mtime; /* not one half of it: see devfs_futimens() */
+    }
+    enable_preemption();
+
+    statbuf->st_mtim = to_stat_timespec(mtime);
+    statbuf->st_atim = statbuf->st_mtim;
     return 0;
+}
+
+static int
+devfs_chmod(struct mnt_fs *fs, vfs_inode_ptr_t i, mode_t mode)
+{
+    if (mode & 07000)
+        return -EPERM; /* the special bits are not supported, as in ramfs */
+
+    devfs_get_attrs(i)->perms = mode & 0777;
+    return 0;
+}
+
+static int
+devfs_futimens(struct mnt_fs *fs,
+               vfs_inode_ptr_t i,
+               const struct k_timespec64 times[2])
+{
+    struct devfs_attrs *attrs = devfs_get_attrs(i);
+
+    if (times[1].tv_nsec == UTIME_OMIT)
+        return 0;
+
+    disable_preemption();
+    {
+        attrs->mtime = times[1];
+    }
+    enable_preemption();
+    return 0;
+}
+
+static bool
+devfs_can_search(struct mnt_fs *fs, vfs_inode_ptr_t dir_inode)
+{
+    return !!(devfs_get_attrs(dir_inode)->perms & 0100);
+}
+
+/* Do the permission bits allow open() with the flags `fl`? */
+static bool
+devfs_can_open(vfs_inode_ptr_t i, int fl)
+{
+    const int acc = fl & O_ACCMODE;
+    const mode_t to_read = acc != O_WRONLY ? 0400 : 0;
+    const mode_t to_write = acc != O_RDONLY ? 0200 : 0;
+    const mode_t needed = to_read | to_write;
+
+    return (devfs_get_attrs(i)->perms & needed) == needed;
 }
 
 static const struct file_ops static_ops_devfs =
@@ -303,11 +378,14 @@ devfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
 
     if (dp->inode) {
 
-        if (dp->type == VFS_DIR)
-            return devfs_open_root_dir(p->fs, out);
-
         if ((fl & O_CREAT) && (fl & O_EXCL))
             return -EEXIST;
+
+        if (!devfs_can_open(dp->inode, fl))
+            return -EACCES;
+
+        if (dp->type == VFS_DIR)
+            return devfs_open_root_dir(p->fs, out);
 
         rc = devfs_open_file(p->fs, dp->inode, out);
 
@@ -488,6 +566,7 @@ devfs_release_inode(struct mnt_fs *fs, vfs_inode_ptr_t inode)
 static const struct fs_ops static_fsops_devfs =
 {
     .get_inode = devfs_get_inode,
+    .can_search = devfs_can_search,
     .open = devfs_open,
     .on_close = devfs_on_close,
     .on_dup_cb = devfs_on_dup,
@@ -497,10 +576,11 @@ static const struct fs_ops static_fsops_devfs =
     .rmdir = NULL,
     .truncate = NULL,
     .stat = devfs_stat,
-    .chmod = NULL,
+    .chmod = devfs_chmod,
     .get_entry = devfs_get_entry,
     .rename = NULL,
     .link = NULL,
+    .futimens = devfs_futimens,
     .retain_inode = devfs_retain_inode,
     .release_inode = devfs_release_inode,
 
@@ -535,6 +615,7 @@ create_devfs(void)
     list_init(&d->root_dir.files_list);
     rwlock_wp_init(&d->rwlock, false);
     d->wrt_time = (time_t)get_timestamp();
+    devfs_init_attrs(d, &d->root_dir.attrs, 0555);
 
     return fs;
 }
