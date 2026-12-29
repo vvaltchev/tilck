@@ -252,7 +252,7 @@ What the code that takes typed bytes does today, the problems that come from
 it, and one design that removes them together.
 </p>
 <p class="meta">
-Draft 3 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
+Draft 4 &middot; 2026-12-28 &middot; decided by the owner on 2026-12-28
 (<a href="#decisions">chapter 13</a>); nothing of it is merged yet
 &middot; &ldquo;today&rdquo; is <code>exp-work</code> as pushed
 (<code>6f7e1317d</code>) &middot; the prototype is on the local branch
@@ -337,7 +337,8 @@ together:</p>
 <tr><td><b>A full buffer, serial</b></td>
     <td class="was">who types waits for a reader, forever if the line has no
         end</td>
-    <td class="now">the byte is dropped; a line end always fits</td></tr>
+    <td class="now">nobody sleeps: the port keeps its bytes while a reader can
+        make room; a line with no end is cut, and its end always fits</td></tr>
 <tr><td><b>A key during a program's write, serial</b></td>
     <td class="was">waits for the whole write: Ctrl+C too, up to
         5.7&nbsp;s</td>
@@ -355,7 +356,9 @@ together:</p>
 interface (<code>echo()</code> returns 16 bits, <code>undo_echo()</code>
 takes them back) stays as it is.</p>
 
-<p><b>The six decisions</b> are taken: <a href="#decisions">chapter 13</a>.</p>
+<p><b>The seven decisions</b> are taken: <a href="#decisions">chapter 13</a>.
+The seventh came after the first tests were written, and changed
+<a href="#full">chapter 5</a>.</p>
 
 <!-- ===================================================================== -->
 <h2 id="problems">2. The problems today</h2>
@@ -431,7 +434,8 @@ removes on the way.</p>
     <td><b>Ctrl+C does nothing after 1&nbsp;KB typed ahead on a serial
         console.</b></td>
     <td><code>sleep 15</code> ended by itself, 12.7&nbsp;s after the Ctrl+C.
-        With five lines typed ahead: 0.05&nbsp;s.</td>
+        With five lines typed ahead: 0.05&nbsp;s. <b>This one stays</b>, by
+        decision 7: Linux does the same with its 4&nbsp;KB.</td>
     <td><span class="pill ok">measured</span></td></tr>
 
 <tr class="grp"><td colspan="4">What a reader takes, and how it sleeps</td></tr>
@@ -680,8 +684,9 @@ a check at the right moment; in the proposal there is no such moment.</p>
         echo with its store, a take-back with its undo, each in one
         section.</li>
     <li>A line being typed can always be ended.</li>
-    <li>Who types never waits for a reader, and a reader that waits misses no
-        line.</li>
+    <li>Nobody sleeps for room: a byte given to the tty is stored or dropped
+        at once, and a serial port that kept its bytes back is called when
+        there is room again. A reader that waits misses no line.</li>
     <li>A key is handled under one set of termios.</li>
 </ol>
 
@@ -765,8 +770,15 @@ a check at the right moment; in the proposal there is no such moment.</p>
 <p><b>Today:</b> on a serial tty, the thread that types waits for a reader to
 make room. If the ring is full of a line with no end, each waits for the
 other, forever.</p>
-<p><b>Proposed:</b> who types never waits. A byte that does not fit is
-dropped, and one place is always kept for the end of a line.</p>
+<p><b>Proposed:</b> nobody sleeps for room.</p>
+<ul>
+    <li>One place is always kept for the end of a line, so a line can always
+        be ended.</li>
+    <li>A byte from the keyboard that does not fit is dropped, and not
+        echoed.</li>
+    <li>A serial port keeps its bytes in the UART while a reader can make
+        room, and the tty calls it when there is some (decision 7).</li>
+</ul>
 </div>
 
 <svg class="dia" viewBox="0 0 920 232" role="img"
@@ -792,7 +804,7 @@ dropped, and one place is always kept for the end of a line.</p>
 
 <text x="0" y="178" class="lab">PROPOSED</text>
 <rect class="sec" x="0" y="190" width="920" height="34" rx="3"/>
-<text x="460" y="211" text-anchor="middle">Nobody waits. A byte that does not end a line needs two free places; the last one is only for the end of a line.</text>
+<text x="460" y="211" text-anchor="middle">Nobody sleeps. A byte that does not end a line needs two free places; the last one is only for the end of a line.</text>
 </svg>
 
 <div class="gd">
@@ -808,6 +820,65 @@ dropped, and one place is always kept for the end of a line.</p>
 long is cut at 1023 characters and its end, and what is cut is not echoed, so
 the user sees it. The last typed character is no longer replaced (problem
 5).</p>
+
+<h3>A serial port keeps its bytes back</h3>
+
+<p>The first draft of this chapter dropped every byte that did not fit, from
+any source. The first tests showed what that does in QEMU, where a serial
+line has no speed: the thread of the serial ports outranks every task, so a
+reader does not run while a burst lasts. A paste of 1480 bytes to
+<code>cat &gt; file</code> was cut, with a reader there, where today all of
+it arrives <span class="pill ok">measured</span>.</p>
+
+<p>So the driver asks before it takes a byte out of the port. The tty never
+refuses a byte that was given to it, and nobody sleeps.</p>
+
+<div class="gd">
+<div class="gd-head"><span><b>The serial driver's bottom half</b></span>
+<span><code>modules/serial/serial.c</code></span></div>
+<div class="gd-cols"><div>Today</div>
+<div>Proposed (the name of the question is not final)</div></div>
+<div class="gd-step"><div class="gd-note"><span class="n">1</span><div><b>Ask first.</b> Today the byte is taken, and the tty sleeps with it when there is no room. Proposed: the byte stays in the UART until the tty wants it.</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l del">    while (serial_read_ready(p)) {</span><span class="l"> </span><span class="l">        c = serial_read(p);</span><span class="l del">        tty_send_keyevent(t, make_key_event(0, c, true), <mark tabindex="0" data-tip="The 'block' argument: with no room, the thread that serves the four ports sleeps inside the tty until a reader takes something.">true</mark>);</span><span class="l">    }</span></pre></div><div class="pane new"><pre><span class="l add">    while (serial_read_ready(p) &amp;&amp; <mark tabindex="0" data-tip="True when there is room for a byte that does not end a line, or when there is nothing to read. The second case is a buffer full of a line with no end: no reader can make room, so the byte is taken and the rule of the room drops it, unless it ends the line, erases or sends a signal.">tty_input_wanted(t)</mark>) {</span><span class="l"> </span><span class="l">        c = serial_read(p);</span><span class="l add">        tty_send_keyevent(t, make_key_event(0, c, true));</span><span class="l">    }</span><span class="l add"> </span><span class="l add">    /* <mark tabindex="0" data-tip="The tty remembers that it has refused. When a reader takes bytes, or the input is flushed, it calls the function that the serial driver registered, and that queues this bottom half again. Only after a refusal: not on every read().">Not wanted: the tty calls us when there is room</mark> */</span></pre></div></div></div>
+</div>
+
+<div class="tbl"><table>
+<tr><th>The buffer is full of</th><th>The keyboard, a reply</th>
+    <th>A serial port</th></tr>
+<tr><td>a line with no end (nothing to read)</td>
+    <td>dropped, not echoed; Enter, erase and Ctrl+C work</td>
+    <td>the same: taken, and dropped</td></tr>
+<tr><td>something that a reader can take</td>
+    <td>dropped, not echoed; Ctrl+C works</td>
+    <td>kept in the port until a reader makes room; a Ctrl+C typed there
+        is behind those bytes (problem 9, as on Linux)</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: where the bytes are meanwhile, the interrupt, and Linux</summary>
+<p><b>In QEMU</b> the emulated UART has 16 bytes, and QEMU does not read its
+own input while they are full: nothing is lost. Today's code relies on the
+same thing when its thread sleeps.</p>
+<p><b>On a real line with no flow control</b> the UART loses what comes after
+its 16 bytes. It is the same loss as a drop, in another place, and at 115200
+baud it takes a reader that makes no room for 90&nbsp;ms
+<span class="pill muted">computed</span>. Lowering the RTS line while the
+port is held would make it hold on a real cable too: it is in
+<code>TODO.md</code>, not in this work.</p>
+<p><b>The interrupt.</b> On x86 the interrupt controller sees edges: bytes
+left in the UART raise nothing new, which is why the tty has to call. On
+riscv64 the driver turns the UART's receive interrupt off in its handler and
+on again when a byte is read <span class="pill muted">by reading</span>.</p>
+<p><b>The refusal and the room cannot miss each other:</b> the question, a
+reader's taking and a flush are sections with the preemption disabled.</p>
+<p><b>Linux</b>, on a pseudo terminal <span class="pill ok">measured</span>:
+20000 bytes of lines with a reader, nothing lost; with nobody reading it
+takes 15360 and keeps the rest out, and a Ctrl+C after that sends no signal;
+one line of 20000 bytes with no end is all taken (what is too long is
+dropped), and Ctrl+C works.</p>
+<p><b>What it also does:</b> the thread of the serial ports outranks every
+task. With a drop it would run for as long as a burst lasts; now it stops
+when the buffer is full and goes on at the pace of the readers.</p>
+</details>
 
 <!-- ===================================================================== -->
 <h2 id="wait">6. Input never waits for output</h2>
@@ -887,8 +958,10 @@ when the echo is drawn, so a byte would again be in the line before its
 value. It would also be a queue that can be full. An echo is one to three
 bytes; drawing it in the step costs less than the queue.</p>
 <p><b>What is lost when nobody reads.</b> Typed bytes wait in the ring, 1023
-of them at most. After that they are dropped, and not echoed, so the user
-sees it. Linux drops them too, at 4095, but still echoes them
+of them at most. After that the keyboard's are dropped, and not echoed, so
+the user sees it; a serial port keeps its own until a reader makes room
+(<a href="#full">chapter 5</a>). Linux drops the rest of a line that is too
+long too, at 4095, but still echoes it
 <span class="pill ok">measured</span>.</p>
 </details>
 
@@ -1029,11 +1102,13 @@ each. Four parts cover all of them.</p>
 <tr><td class="id">14</td><td>A line's end is judged again when read</td>
     <td>A mark is stored with the byte that ends a line, and a switch of
         ICANON closes what is pending.</td></tr>
-<tr class="grp"><td colspan="3">Who types never waits (chapter 5)</td></tr>
+<tr class="grp"><td colspan="3">Nobody sleeps for room (chapter 5)</td></tr>
 <tr><td class="id">8</td><td>A long line stops a serial console for good</td>
-    <td rowspan="2">A byte with no room is dropped. The special characters
-        are handled before the room is looked at.</td></tr>
-<tr><td class="id">9</td><td>Ctrl+C does nothing after 1 KB typed ahead</td></tr>
+    <td>With nothing to read, a byte with no room is taken and dropped. The
+        special characters are handled before the room is looked at.</td></tr>
+<tr><td class="id">9</td><td>Ctrl+C does nothing after 1 KB typed ahead</td>
+    <td><b>Stays</b>, as on Linux (decision 7): the port keeps its bytes
+        while a reader can make room, and the Ctrl+C is behind them.</td></tr>
 <tr class="grp"><td colspan="3">A reader looks and sleeps in one section (chapter 7)</td></tr>
 <tr><td class="id">10</td><td>A blocked <code>read()</code> wakes every 250 ms</td>
     <td>No wake-up can be lost; SIGCONT wakes a sleeper.</td></tr>
@@ -1046,7 +1121,9 @@ each. Four parts cover all of them.</p>
 </table></div>
 
 <p>Problems 8, 9 and 12 were measured again on the prototype: gone
-<span class="pill warn">prototype</span>.</p>
+<span class="pill warn">prototype</span>. The prototype drops every byte
+with no room. The design now keeps a serial port's bytes back instead
+(decision 7), so problem 9 stays.</p>
 
 <details class="more">
 <summary>Details: what the design does not touch</summary>
@@ -1091,9 +1168,17 @@ measured, one difference stays: the longest line, by decision.</p>
 <tr><td><code>abc</code> typed in raw mode, then ICANON on</td>
     <td>readable at once</td><td class="was">not before the next Enter</td>
     <td class="now">readable at once</td></tr>
-<tr><td>A full buffer on a serial tty</td>
-    <td>not measured</td><td class="was">who types waits, forever if the
-        line has no end</td><td class="now">dropped</td></tr>
+<tr><td>A full buffer on a serial tty, with a reader</td>
+    <td>nothing lost</td><td class="was">nothing lost: the thread of the
+        four ports sleeps</td><td class="now">nothing lost: the port keeps
+        its bytes</td></tr>
+<tr><td>A buffer full of a line with no end</td>
+    <td>dropped; the line can be ended</td><td class="was">on serial,
+        nothing more is taken, for good</td>
+    <td class="now">dropped; the line can be ended</td></tr>
+<tr><td>Ctrl+C with a buffer full of lines that nobody reads, serial</td>
+    <td>no signal (at 4&nbsp;KB)</td><td class="was">no signal (at
+        1&nbsp;KB)</td><td class="now">no signal (at 1&nbsp;KB)</td></tr>
 <tr><td>Ctrl+C during a long write on a serial tty</td>
     <td>not measured</td><td class="was">after the write</td>
     <td class="now">at once</td></tr>
@@ -1264,9 +1349,10 @@ time. So each property is tested where it is real.</p>
 <h3>The commits</h3>
 <div class="tbl"><table>
 <tr><th>#</th><th>Commit</th><th>Problems</th><th>What it deletes</th></tr>
-<tr><td>1</td><td><b>Who types never waits for a reader.</b> A byte with no
-    room is dropped, on a serial tty as on the screen.</td>
-    <td>8, 9</td>
+<tr><td>1</td><td><b>Nobody sleeps for room.</b> A serial port keeps its
+    bytes while a reader can make room, and the tty calls it when there is
+    some.</td>
+    <td>8</td>
     <td>the <code>block</code> argument, the loop that waits,
         <code>output_cond</code></td></tr>
 <tr><td>2</td><td><b>A wait in the section of its check; SIGCONT wakes a task
@@ -1315,7 +1401,8 @@ one before the next step begins.</p>
 <!-- ===================================================================== -->
 <h2 id="decisions">13. The decisions</h2>
 
-<p>All six were taken by the owner on 2026-12-28.</p>
+<p>All seven were taken by the owner on 2026-12-28: the first six with the
+design, the seventh after the first tests.</p>
 
 <dl class="q">
 <dt>1. Does an echo wait for a program's write?
@@ -1348,6 +1435,14 @@ three differences from Linux of chapter 9 go away.</p></dd>
     <span class="pill ok">decided: out of this work</span></dt>
 <dd><p>The design is right with it or without it. It stays recorded as
 open.</p></dd>
+
+<dt>7. A full buffer on a serial port: drop, or keep the bytes in the port?
+    <span class="pill ok">decided: keep them, as Linux</span></dt>
+<dd><p>Taken after the first tests, which showed that a drop cuts a paste of
+more than 1&nbsp;KB in QEMU even with a reader (<a href="#full">chapter
+5</a>). The price: problem 9 stays, on a serial port only, as on Linux. The
+RTS line, for a real cable, is a <code>TODO.md</code> entry: &ldquo;We need
+to do it eventually.&rdquo;</p></dd>
 </dl>
 
 </main>

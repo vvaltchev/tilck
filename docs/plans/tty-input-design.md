@@ -66,7 +66,8 @@ Who types waits for the readers (serial only: the keyboard cannot sleep).
    The thread that would handle the Enter is the one that waits for room.
    Measured.
 9. Ctrl+C does nothing after 1 KB typed ahead on a serial console: `sleep 15`
-   ended by itself 12.7 s after the Ctrl+C. Measured.
+   ended by itself 12.7 s after the Ctrl+C. Measured. By decision 7 this one
+   stays, as on Linux, which does the same with its 4 KB.
 
 What a reader takes, and how it sleeps.
 
@@ -89,9 +90,10 @@ preemption disabled; a reader is a task in `read()`; `tcsetattr()` is one
 section. On riscv64 the console is the serial one: every system test there
 goes through the serial path.
 
-## The six decisions
+## The decisions
 
-All taken by the owner on 2026-12-28.
+All taken by the owner on 2026-12-28: the first six with the design, the
+seventh after step 0.
 
 1. **No echo waits for a program's write**, on a serial tty as on the video
    one. "On other systems, the input doesn't wait for the output and the
@@ -110,6 +112,18 @@ All taken by the owner on 2026-12-28.
    it to make a line without a keyboard.
 6. **ESC c**, which resets the termios and empties the input from a
    program's output, is out of this work.
+7. **A serial port holds its bytes back while a reader can make room**, as
+   on Linux; it does not drop them. The design had "a byte that does not fit
+   is dropped" for every source. Step 0 measured what that does on a line
+   with no speed, as QEMU's: the thread of the serial ports outranks every
+   task, so a reader does not run while a burst lasts, and a paste of 1480
+   bytes to `cat > file` was cut, with a reader there, where today all of it
+   arrives. Linux, measured: with a reader nothing is lost; with nobody
+   reading it keeps what does not fit out of a buffer full of lines, and a
+   Ctrl+C after that is not seen; a line with no end that fills the buffer
+   is dropped byte by byte, and Ctrl+C works. So problem 8 goes and problem
+   9 stays as on Linux. The RTS line, to make it hold on a real cable too,
+   is in `TODO.md`.
 
 ## The design
 
@@ -204,8 +218,54 @@ has drawn in between.
 **The room.** A byte that does not end a line needs two free places, so after
 it one is left; only the end of a line takes that one. So a line being typed
 can always be ended, however long it is, and nobody ever waits for room: a
-byte that does not fit is dropped and not echoed, on a serial tty as on the
-screen. `output_cond`, the loop that waits and the `block` argument go away.
+byte that does not fit is dropped and not echoed. `output_cond`, the loop
+that waits and the `block` argument go away.
+
+### A source that can hold its bytes back
+
+The keyboard and the terminal's replies cannot wait: for them the rule above
+is all there is. A serial port can: a byte that the driver has not read yet
+stays in the UART (decision 7). So the driver asks before it takes a byte out
+of the port, and nothing in the tty ever refuses a byte that was given to it.
+
+```c
+while (serial_read_ready(p) && tty_input_wanted(t)) {
+    c = serial_read(p);
+    tty_send_keyevent(t, make_key_event(0, c, true));
+}
+```
+
+- **The question.** The tty wants a byte when there is room for one that
+  does not end a line, or when there is nothing to read. The second case is
+  a buffer full of a line with no end: no reader can make room there, so the
+  byte is taken, and the rule of the room drops it, unless it ends the line,
+  erases or sends a signal. That is why a long line cannot stop a console
+  (problem 8).
+- **When the answer is no**, the driver's loop ends, and its thread is free
+  for the other ports. Nobody sleeps. The tty remembers that it has refused.
+- **Going on.** When a reader takes bytes, or the input is flushed, and the
+  tty has refused since the last time, it calls the function that the source
+  registered for this tty. For a serial port that queues the driver's bottom
+  half again. The question, the taking and the flush are sections with the
+  preemption disabled, so a refusal and the room that ends it cannot miss
+  each other.
+- **Where the bytes are meanwhile.** In QEMU, the emulated UART's 16 bytes,
+  and behind them QEMU's own input, which it does not read while that is
+  full: nothing is lost. On a real line with no flow control the UART loses
+  what comes after its 16 bytes: the same loss as a drop, in another place,
+  and at 115200 baud it takes a reader that makes no room for 90 ms.
+- **The interrupt meanwhile.** On x86 the interrupt controller sees edges:
+  bytes left in the UART raise nothing new, which is why the tty has to
+  call. On riscv64 the driver turns the UART's receive interrupt off in its
+  handler and on again when a byte is read, so bytes left there raise
+  nothing either.
+- **What stays** (problem 9): with the buffer full of lines that no program
+  reads, a Ctrl+C typed on that serial port stays in the port, behind bytes
+  that nobody takes. As on Linux. The keyboard is not held, so on the screen
+  Ctrl+C always works.
+
+It also bounds the work of a thread that outranks every task: it stops when
+the buffer is full, and goes on at the pace of the readers.
 
 ### An erase
 
@@ -329,7 +389,8 @@ is still cut: those are the strings, which draw nothing.
   at the room by itself.
 - The buffer is full: a byte that does not end a line is dropped with no echo
   when one place is left. If it is full of lines that nobody reads,
-  everything typed is dropped, and the special characters still work.
+  everything typed on the keyboard is dropped, and the special characters
+  still work; a serial port keeps its bytes until a reader makes room.
 - KD_GRAPHICS: no echo; the value is 0. As today.
 - A panic: the same code, from the interrupt handler, as today.
 
@@ -348,8 +409,9 @@ is still cut: those are the strings, which draw nothing.
 - **N6.** A line being typed can always be ended.
 - **N7.** The line and what the screen shows of it change together: an echo
   with its store, a take-back with its undo, each in one section.
-- **N8.** Who types never waits for a reader, and a reader that waits misses
-  no commit.
+- **N8.** Nobody sleeps for room: a byte given to the tty is stored or
+  dropped at once, and a source that can hold its bytes back is called when
+  there is room again. A reader that waits misses no commit.
 - **N9.** A key is handled under one set of termios.
 - **N10.** A byte and its mark are stored together; with ICANON on, what can
   be read is empty or ends with a mark.
@@ -367,8 +429,13 @@ Linux was measured in the sandbox with a pseudo terminal. After this work:
   (today the end of the file).
 - VEOL changed after a line was typed: the line ends where it ended, as on
   Linux.
-- A full buffer on a serial tty: what is typed is dropped (today who types
-  waits). Ctrl+C during a long write on a serial tty: at once.
+- A full buffer on a serial tty: with something to read, what is typed
+  stays in the port until a reader makes room, as on Linux (today the
+  thread of the four ports sleeps); full of a line with no end, what is
+  typed is dropped and the line can be ended, as on Linux (today nothing
+  more is taken, for good).
+- Ctrl+C on a serial tty with 1 KB of lines that nobody reads: not seen, as
+  on Linux with 4 KB. During a long write: at once.
 - A line of 5000 characters: cut at 1023 and its end (Linux: 4095), and what
   is cut is not echoed (Linux echoes it). The one difference that stays, by
   decision 4.
@@ -397,9 +464,11 @@ time. So each property is tested where it is real.
   model of the lines, compared after each step.
 - What is echoed and what an erase draws, on the screen: the interactive
   runner (`tty_edit`, `tty_undo`, `sh_edit`, `sh_read`, there today).
-- The same on a serial line, as bytes, and problems 8 and 9: a runner that
-  types on the serial line of a VM and compares the bytes that come back. It
-  does not exist: it is the first thing to write, in a form that CI runs.
+- The same on a serial line, as bytes, and problem 8: a runner that types on
+  the serial line of a VM and compares the bytes that come back (step 0:
+  `tests/runners/run_serial_test`). With decision 7 also: more than the
+  buffer typed in one go, with a reader and with a reader that comes later,
+  arrives whole.
 - A reader and who types at the same time (a blocked `read()` that gets its
   line, two readers, a reader and a `poll()`): system tests, which type
   without a keyboard as `tty_unread` does.
@@ -418,7 +487,9 @@ part of `tty-canonical-editing-redesign.md`.
    that pass today, the system test of the blocked reader with a bound that
    today's code meets, the random unit test against today's functions where
    they exist.
-1. **Who types never waits for a reader.** Problems 8, 9.
+1. **Nobody sleeps for room**: a serial port holds its bytes back while a
+   reader can make room, and the tty calls it when there is some (decision
+   7). Problem 8.
 2. **A wait in the section of its check; SIGCONT wakes a task that waits on
    a condition; the read sleeps that way and each store wakes all.** Three
    commits, in this order. Problems 10, 11.

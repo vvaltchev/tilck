@@ -361,6 +361,49 @@ graphics mode goes back to text when its process ends. Whether an existing
 conformance test suite can be run against Tilck, as a tool outside the
 tree, is a question for the owner: its license decides how.
 
+## Flow control on a real serial line: the RTS line
+
+**Added:** 2026-12-28, with decision 7 of `tty-input-design.md`. The owner:
+"We need to do it eventually."
+
+**What is missing.** When the input buffer of a serial tty is full and a
+reader can make room, the driver stops taking bytes out of the UART, and
+goes on when the tty calls it. In QEMU that loses nothing: the emulated
+UART is not given more than it can keep. On a real line nothing tells the
+other side to stop: the UART keeps 16 bytes and loses what comes after
+them. Both UART drivers raise RTS once, when the port is set up
+(`MCR_DTR | MCR_RTS`), and never touch it again.
+
+**Why it was put off.** It is a feature of the driver, apart from the
+redesign of the tty's input. At 115200 baud it takes a reader that makes no
+room for 90 ms to lose a byte, and many cables have three wires and no RTS
+at all.
+
+**What to consider.**
+
+- The two moments exist already: the driver's loop that ends because the
+  tty does not want a byte, and the function that the tty calls when there
+  is room. RTS goes down in the first and up in the second. The other side
+  may send a few bytes more after RTS goes down: the 16 bytes of the FIFO
+  are for those, so the line goes down when the tty refuses, not when the
+  FIFO is full.
+- It works only if the other side looks at its CTS: a terminal program with
+  hardware flow control turned on, and a cable with the wire. Whether to do
+  it always or only with `CRTSCTS` in the termios, which Tilck does not
+  have. With the wire not connected, lowering RTS changes nothing.
+- The other half of `CRTSCTS`: our writes do not look at CTS either, so a
+  slow terminal on the other side loses what we send.
+- A 16750 can do both by itself (`MCR_AUTOFLOW_CTRL`, defined and not used
+  in `modules/serial/generic_x86/uart_8250.c`): what it does with a UART
+  that does not have it, and which of the boards have one.
+- Without the wire, the same in software: `IXOFF`, where the tty sends the
+  STOP character when it refuses and START when it goes on. Tilck takes
+  START and STOP out of the input with `IXON` and does nothing else with
+  them.
+- The test: to check first whether QEMU's UART looks at RTS before it gives
+  a byte to the guest (not checked). If it does not, it needs a real board,
+  or two serial ports of one VM connected to each other.
+
 ## The size of the terminal on the other side of a serial line
 
 **Added:** 2026-12-28, from the third review of the line editing, after the
