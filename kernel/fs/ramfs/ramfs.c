@@ -352,9 +352,14 @@ int ramfs_futimens(struct mnt_fs *fs,
 {
     struct ramfs_inode *i = inode;
 
-    if (times[1].tv_nsec != UTIME_OMIT)
-        i->mtime = times[1];
+    if (times[1].tv_nsec == UTIME_OMIT)
+        return 0;
 
+    rwlock_wp_exlock(&i->rwlock);
+    {
+        i->mtime = times[1];
+    }
+    rwlock_wp_exunlock(&i->rwlock);
     return 0;
 }
 
