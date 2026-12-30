@@ -36,6 +36,7 @@ extern "C" {
     #include <tilck/kernel/io_cursor.h>
     #include <tilck/kernel/fs/devfs.h>
     #include <tilck/kernel/hal.h>
+    #include <tilck/kernel/kmalloc_debug.h>
     #include <tilck/common/color_defs.h>
     #include <tilck/common/printk.h>
 
@@ -6290,6 +6291,88 @@ TEST_F(console_test_alt_screen, the_view_goes_to_the_alternate_screen)
     ASSERT_NO_FATAL_FAILURE(
         check_screen({"main 16", "main 17", "main 18", "main 19", ""}, "main")
     );
+}
+
+/* The allocations, that nobody can do while drawing */
+class allocs_not_while_drawing : public not_while_drawing {
+public:
+
+    int allocs = 0;
+
+    allocs_not_while_drawing() : not_while_drawing(&kmalloc_lock) { }
+
+    void *general_kmalloc(size_t *size, u32 flags) override {
+        allocs++;
+        return KernelSingleton::general_kmalloc(size, flags);
+    }
+};
+
+/*
+ * The alternate screen gets its memory when a program goes there for the first
+ * time, and that's in the middle of a text: what comes before the sequence is
+ * for the main screen, and what comes after it is for the alternate one.
+ */
+TEST_F(console_test, the_alternate_screen_is_not_allocated_while_drawing)
+{
+    const auto check = [](const string &what, const string &row0) {
+
+        for (size_t i = 0; i < TEST_TERM_COLS; i++) {
+            ASSERT_EQ(vgaentry_get_char(test_video_framebuffer[0][i]),
+                      i < row0.size() ? row0[i] : ' ') << what << ", col " << i;
+        }
+
+        ASSERT_TRUE(cursor_enabled) << what;
+        ASSERT_EQ(cursor_row, 0) << what;
+        ASSERT_EQ(cursor_col, row0.size()) << what;
+    };
+
+    const struct {
+        string what;
+        function<void(const string &)> write;
+    } writers[] = {
+        {
+            "a write that cannot sleep",
+            [&](const string &s) { console_write(s.data(), s.size()); }
+        },
+        {
+            "a write that can sleep",
+            [&](const string &s) {
+                force_enable_preemption();
+                console_write(s.data(), s.size());
+                disable_preemption();
+            }
+        },
+        {
+            "the echo of what is typed",
+            [&](const string &s) {
+                set_lflags(ECHOCTL, false);
+                for (char c : s)
+                    feed_key((u8)c);
+            }
+        },
+    };
+
+    for (const auto &w : writers) {
+
+        TearDown();
+        SetUp();
+        allocs_not_while_drawing mem;
+
+        w.write("main\033[?25h\033[?1049l\033[?47l");
+        EXPECT_EQ(mem.allocs, 0) << w.what;
+
+        w.write("!\033[?1049h\033[Halt");
+        EXPECT_EQ(mem.allocs, 1) << w.what;
+        check(w.what + ": alternate", "alt");
+
+        w.write("\033[?1049l+");
+        check(w.what + ": main", "main!+");
+
+        w.write("\033[?47h\033[4G");
+        check(w.what + ": alternate again", "alt");
+        EXPECT_EQ(mem.allocs, 1) << w.what;
+        EXPECT_EQ(mem.wrong_acquires, 0) << w.what;
+    }
 }
 
 /*

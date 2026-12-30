@@ -101,12 +101,24 @@ vterm_after_unit(term *_t)
 {
     struct vterm *const t = _t;
     const term_filter_late_func func = t->late_func;
+    const u32 alt_modes = t->late_alt_modes;
 
     ASSERT(in_panic() || !is_preemption_enabled());
 
     if (func) {
         t->late_func = NULL;
         func(t->filter_ctx);
+    }
+
+    if (alt_modes) {
+        t->late_alt_modes = 0;
+        term_allocate_alt_buffers(t);
+
+        term_unit_begin();
+        {
+            term_set_alt_screen(t, alt_modes, true);
+        }
+        term_unit_end();
     }
 }
 

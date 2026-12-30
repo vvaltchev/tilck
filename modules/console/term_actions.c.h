@@ -102,6 +102,12 @@ term_filter_byte(struct vterm *const t,
     return t->filter((u8 *)c, color, a, t->filter_ctx) == TERM_FILTER_WRITE_C;
 }
 
+/* Does the unit have to end here, for something that cannot be done in it? */
+static ALWAYS_INLINE bool ts_has_late_work(struct vterm *const t)
+{
+    return t->late_func || t->late_alt_modes;
+}
+
 /*
  * A unit of a program's text, through the filter: the tty's escape parser.
  * `color` is the color of the text before the filter changes it, and the
@@ -109,9 +115,8 @@ term_filter_byte(struct vterm *const t,
  * Only the last unit of a write updates the visible cursor: any drawing
  * between two units (printk(), the echo) updates it itself.
  *
- * Returns the bytes drawn: it stops where the unit has to end, see
- * a_after_unit. That can be before the first of them, as this text may not be
- * the first one of its unit.
+ * Returns the bytes drawn: it stops where the unit has to end. That can be
+ * before the first of them, as this text may not be the first one of its unit.
  */
 static u32
 term_draw_text(struct vterm *const t,
@@ -124,7 +129,7 @@ term_draw_text(struct vterm *const t,
 
     ts_scroll_to_bottom(t);
 
-    for (n = 0; n < len && !t->late_func; n++) {
+    for (n = 0; n < len && !ts_has_late_work(t); n++) {
 
         char c = buf[n];
         struct term_action a = { .type1 = a_none };
@@ -528,6 +533,9 @@ static void ts_buf_swap_screens(struct vterm *const t)
  *
  * Without the memory for the alternate screen, the main one stays in use, and
  * keeps its text. On the main screen, there is nothing to leave.
+ *
+ * The first time, the memory is allocated between two draw units, and this is
+ * called in the second one: see term_action_set_modes().
  */
 static void
 term_set_alt_screen(struct vterm *const t, u32 modes, bool enabled)
@@ -537,7 +545,7 @@ term_set_alt_screen(struct vterm *const t, u32 modes, bool enabled)
         if (modes & term_mode_alt_1049)
             term_action_save_cursor(t);
 
-        if (!t->other_screen && term_allocate_alt_buffers(t) < 0)
+        if (!t->other_screen)
             return;
 
         if (!t->using_alt_buffer)
@@ -568,8 +576,18 @@ term_set_alt_screen(struct vterm *const t, u32 modes, bool enabled)
 static void
 term_action_set_modes(struct vterm *const t, u32 modes, bool enabled)
 {
-    if (modes & TERM_MODES_ALT_SCREEN)
-        term_set_alt_screen(t, modes, enabled);
+    if (modes & TERM_MODES_ALT_SCREEN) {
+
+        /*
+         * The first time, there is no memory for the alternate screen, and in a
+         * draw unit nobody can allocate it. So, that switch comes right after
+         * the unit. The other modes are the same on both of the screens.
+         */
+        if (enabled && !t->other_screen)
+            t->late_alt_modes = modes & TERM_MODES_ALT_SCREEN;
+        else
+            term_set_alt_screen(t, modes, enabled);
+    }
 
     if (modes & term_mode_insert)
         t->insert_mode = enabled;

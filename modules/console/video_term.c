@@ -526,17 +526,17 @@ static void term_internal_write_char2(struct vterm *t, char c, u8 color)
     }
 }
 
-/* The alternate screen, empty: it takes no memory until the first use */
-static int
+/*
+ * The alternate screen, empty: it takes no memory until the first use. When
+ * there is no memory for it, there is still no alternate screen after this. Not
+ * to be called in a draw unit, as anything that allocates: see term_aux.h.
+ */
+static void
 term_allocate_alt_buffers(struct vterm *t)
 {
+    ASSERT(!t->other_screen);
     t->other_screen = kalloc_array_obj(u16, t->rows * t->cols);
-
-    if (!t->other_screen)
-        return -ENOMEM;
-
     ts_reset_alt_screen(t);
-    return 0;
 }
 
 

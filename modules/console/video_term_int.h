@@ -346,7 +346,7 @@ static void term_internal_leave_full_row(struct vterm *t);
 static inline void term_redraw(struct vterm *t);
 static void term_redraw2(struct vterm *t, u16 s, u16 e);
 static inline void term_redraw_scroll_region(struct vterm *t);
-static int term_allocate_alt_buffers(struct vterm *t);
+static void term_allocate_alt_buffers(struct vterm *t);
 static void buf_copy_row(struct vterm *t, u32 dest, u32 src);
 static void ts_buf_shift_rows_up(struct vterm *t, u16 begin, u16 end, u32 n);
 static void ts_buf_shift_rows_down(struct vterm *t, u16 begin, u16 end, u32 n);

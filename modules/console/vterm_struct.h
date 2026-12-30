@@ -77,9 +77,12 @@ struct vterm {
     void *filter_ctx;
 
     /*
-     * What the filter has to do after the unit that is being drawn, if any: see
-     * a_after_unit. As soon as it's set, the unit ends.
+     * What is left for after the unit that is being drawn, if any: something
+     * that the filter has to do, see a_after_unit, or the first switch to the
+     * alternate screen, with the modes for it, as it has no memory yet. As soon
+     * as one of them is set, the unit ends: see vterm_after_unit().
      */
     term_filter_late_func late_func;
+    u32 late_alt_modes;
 };
 
