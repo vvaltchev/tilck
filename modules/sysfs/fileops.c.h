@@ -517,33 +517,6 @@ sysfs_on_close(fs_handle h)
     }
 }
 
-static int
-sysfs_on_dup(fs_handle new_h)
-{
-    struct sysfs_handle *h2 = new_h;
-
-    if (h2->type != VFS_FILE)
-        return 0;
-
-    if (!h2->inode->file.prop->type)
-        return 0;
-
-    if (h2->inode->file.prop->type->buf_type == SYSFS_BUF_BUFFERED) {
-
-        /*
-         * The buffer and the place in the list are of the old handle, which
-         * stores what it has when it's closed. The new one loads its own on
-         * demand. We cannot store() anything here: that needs the lock of the
-         * buffers, and fork() calls us with the preemption disabled.
-         */
-        h2->file.data = NULL;
-        h2->file.data_len = 0;
-        list_node_init(&h2->file.dirty_node);
-    }
-
-    return 0;
-}
-
 int sysfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 {
     struct sysfs_handle *sh = um->h;

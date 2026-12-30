@@ -21,8 +21,6 @@ set(
     kmalloc_get_first_heap
     create_dev_file
     get_sys_time
-    vfs_dup
-    vfs_close
     use_kernel_arg
     find_addr_of_symbol
     handle_sys_trace_arg

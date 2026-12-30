@@ -39,8 +39,8 @@ struct pipe *debug_get_pipe_for_handle(fs_handle h, bool *is_write_end);
 
 /*
  * If `obj` matches one of the live pipes' conds (writable / not_empty /
- * err) or its mutex, prints that pipe's read/write handle counts,
- * buffer fill, and the per-pipe ring of recent dup/close events.
+ * err) or its mutex, prints that pipe's buffer fill, and for each end
+ * whether it's open, or who closed it and when.
  *
  * Caller MUST hold preemption disabled (the detector does this around
  * the whole task-state dump). No-op when `obj` doesn't match anything

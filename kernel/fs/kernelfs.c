@@ -82,17 +82,6 @@ kernelfs_release_inode(struct mnt_fs *fs, vfs_inode_ptr_t inode)
     return release_obj((struct kobj_base *)inode);
 }
 
-static int
-kernelfs_on_dup(fs_handle new_h)
-{
-    struct kfs_handle *kh = new_h;
-
-    if (kh->kobj->on_handle_dup)
-        kh->kobj->on_handle_dup(kh);
-
-    return 0;
-}
-
 struct kfs_handle *
 kfs_create_new_handle(const struct file_ops *fops,
                       struct kobj_base *kobj,
@@ -138,7 +127,6 @@ static const struct fs_ops static_fsops_kernelfs =
     /* Implemented here */
     .on_close = kernelfs_on_close,
     .on_close_last_handle = kernelfs_on_close_last_handle,
-    .on_dup_cb = kernelfs_on_dup,
     .get_inode = kernelfs_get_inode,
 
     .fs_exlock = no_lock,

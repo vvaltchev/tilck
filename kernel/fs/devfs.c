@@ -415,20 +415,6 @@ devfs_on_close(fs_handle h)
     }
 }
 
-static int
-devfs_on_dup(fs_handle new_h)
-{
-    struct devfs_handle *h2 = new_h;
-    int rc = 0;
-
-    if (h2->type != VFS_DIR) {
-        if (h2->file->nfo.on_dup_extra)
-            rc = h2->file->nfo.on_dup_extra(h2->file->dev_minor, h2->extra);
-    }
-
-    return rc;
-}
-
 static void
 devfs_exclusive_lock(struct mnt_fs *fs)
 {
@@ -586,7 +572,6 @@ static const struct fs_ops static_fsops_devfs =
     .can_search = devfs_can_search,
     .open = devfs_open,
     .on_close = devfs_on_close,
-    .on_dup_cb = devfs_on_dup,
     .getdents = devfs_getdents,
     .unlink = NULL,
     .mkdir = NULL,

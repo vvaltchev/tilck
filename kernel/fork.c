@@ -8,7 +8,6 @@
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
-#include <tilck/kernel/fs/flock.h>
 #include <tilck/kernel/test/fork.h>
 
 /*
@@ -32,7 +31,7 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
 {
     int pid;
     int rc = -EAGAIN;
-    struct task *child = NULL;
+    struct task *child;
     pdir_t *new_pdir = NULL;
     struct task *curr = get_curr_task();
     struct process *curr_pi = curr->pi;
@@ -150,24 +149,7 @@ oom_case:
 
     rc = -ENOMEM;
 
-    if (child) {
-
-        /*
-         * The new process never ran: undo what allocate_new_process() did. A
-         * vforked process only borrows the mappings info and the lock on the
-         * executable of its parent.
-         */
-        if (vfork)
-            vforked_child_transfer_dispose_mi(child->pi);
-        else if (child->pi->elf)
-            release_subsys_flock(child->pi->elf);
-
-        atomic_store(&child->state, TASK_STATE_ZOMBIE);
-        free_common_task_allocs(child);
-        free_task(child);
-    }
-
-    /* NULL for a vfork(): freeing the process does not destroy its pdir */
+    /* NULL for a vfork(), or when there was no memory for it */
     if (new_pdir)
         pdir_destroy(new_pdir);
 

@@ -67,8 +67,8 @@ static void vfs_release_handle(fs_handle h)
 }
 
 /*
- * Gives back a reference to an open file: vfs_open() and vfs_dup() return the
- * first one. The last one closes the file, whoever has it.
+ * Gives back a reference to an open file: vfs_open() returns the first one. The
+ * last one closes the file, whoever has it.
  */
 void vfs_close(fs_handle h)
 {
@@ -77,57 +77,6 @@ void vfs_close(fs_handle h)
 
     if (release_obj(hb) == 0)
         vfs_release_handle(h);
-}
-
-/*
- * Note: because of the way file handles are allocated on Tilck, dup() can
- * fail with -ENOMEM, while on POSIX systems that is not allowed.
- *
- * TODO: fix the file-handles allocation mechanism in order to make impossible
- * dup() failing with -ENOMEM, by substantially pre-allocating the memory for
- * the file handle objects.
- */
-int vfs_dup(fs_handle h, fs_handle *dup_h)
-{
-    struct fs_handle_base *new_handle;
-    const struct fs_ops *fsops;
-    int rc;
-    struct fs_handle_base *hb = (struct fs_handle_base *) h;
-
-    ASSERT(h != NULL);
-
-    fsops = hb->fs->fsops;
-
-    if (!hb)
-        return -EBADF;
-
-    if (!(new_handle = vfs_alloc_handle_raw()))
-        return -ENOMEM;
-
-    memcpy32(new_handle, h, MAX_FS_HANDLE_SIZE / 4);
-    atomic_store(&new_handle->ref_count, 1);
-    kmutex_init(&new_handle->lock, 0);
-    fsops->retain_inode(hb->fs, fsops->get_inode(h));
-
-    if (fsops->on_dup_cb) {
-        if ((rc = fsops->on_dup_cb(new_handle))) {
-            fsops->release_inode(hb->fs, fsops->get_inode(h));
-            vfs_free_handle(new_handle);
-            return rc;
-        }
-    }
-
-    *dup_h = new_handle;
-
-    /* Check that the locked_file object (if any) is still the same */
-    ASSERT(new_handle->lf == hb->lf);
-
-    /* Retain locked_file object (if any) */
-    if (hb->lf)
-        retain_subsys_flock(hb->lf);
-
-    retain_obj(hb->fs);
-    return 0;
 }
 
 /*
@@ -1488,13 +1437,14 @@ panic_handles[PANIC_HANDLES][MAX_FS_HANDLE_SIZE] ALIGNED_AT(MAX_FS_HANDLE_SIZE);
 static bool
 panic_handles_used[PANIC_HANDLES];
 
-fs_handle vfs_alloc_handle_raw(void)
+static fs_handle vfs_alloc_handle(void)
 {
     if (UNLIKELY(in_panic())) {
 
         for (int i = 0; i < PANIC_HANDLES; i++) {
             if (!panic_handles_used[i]) {
                 panic_handles_used[i] = true;
+                bzero(panic_handles[i], MAX_FS_HANDLE_SIZE);
                 return panic_handles[i];
             }
         }
@@ -1502,7 +1452,7 @@ fs_handle vfs_alloc_handle_raw(void)
         return NULL;
     }
 
-    return kmalloc(MAX_FS_HANDLE_SIZE);
+    return kzmalloc(MAX_FS_HANDLE_SIZE);
 }
 
 void vfs_free_handle(fs_handle h)
@@ -1523,16 +1473,6 @@ void vfs_free_handle(fs_handle h)
     }
 
     kfree2(h, MAX_FS_HANDLE_SIZE);
-}
-
-fs_handle vfs_alloc_handle(void)
-{
-    fs_handle h = vfs_alloc_handle_raw();
-
-    if (h)
-        bzero(h, MAX_FS_HANDLE_SIZE);
-
-    return h;
 }
 
 fs_handle vfs_create_new_handle(struct mnt_fs *fs, const struct file_ops *fops)

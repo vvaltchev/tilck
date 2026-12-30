@@ -102,7 +102,6 @@ typedef bool           (*func_handle_fault) (struct user_mapping *,
 
 typedef int            (*func_rwe_ready)    (fs_handle);
 typedef struct kcond  *(*func_get_rwe_cond) (fs_handle);
-typedef int            (*func_on_dup_cb)    (fs_handle);
 
 typedef ssize_t        (*func_read)         (fs_handle,
                                              struct io_cursor *,
@@ -146,7 +145,6 @@ struct fs_ops {
     func_open open;
     func_close on_close;
     func_close on_close_last_handle;
-    func_on_dup_cb on_dup_cb;
     func_getdents getdents;
     func_unlink unlink;
     func_stat stat;
@@ -386,8 +384,6 @@ create_fs_obj(const char *type,
 
 void destory_fs_obj(struct mnt_fs *fs);
 
-fs_handle vfs_alloc_handle(void);
-fs_handle vfs_alloc_handle_raw(void);  /* doesn't zero the data */
 void vfs_free_handle(fs_handle h);
 fs_handle vfs_create_new_handle(struct mnt_fs *fs, const struct file_ops *fops);
 void vfs_syncfs(struct mnt_fs *fs);

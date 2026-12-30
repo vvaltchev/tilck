@@ -20,27 +20,26 @@
 
 #if KRN_HANG_DETECTION
     #include <tilck/kernel/timer.h>
+#endif
 
 /*
- * Per-pipe ring of recent {init, dup, close} events. The hang detector
- * dumps this alongside the pipe's read/write handle counts when a stuck
- * task is found waiting on the pipe's not_empty/writable cond, or in its
- * line of writers — it makes the "who closed which end and when" picture
- * obvious without needing to interleave a bunch of per-syscall printks.
- * 32 entries is enough to cover a typical pipeline lifecycle plus
- * fork-inheritance noise.
+ * An end of a pipe has one handle, whatever the number of its descriptors, and
+ * it's closed with that. It changes only with the pipe's mutex held.
  */
-#define PIPE_HISTORY 32
+struct pipe_end {
 
-struct pipe_event {
-    u64 ts;                       /* tick counter when the op happened    */
-    int tid;                      /* tid that performed the op            */
-    bool is_write;                /* RD vs WR end                         */
-    u16 read_handles_after;       /* counters as observed AFTER the op,   */
-    u16 write_handles_after;      /* so the trail is self-explaining      */
-    char op;                      /* 'I'=init, 'D'=dup, 'C'=close         */
+    bool open;
+
+#if KRN_HANG_DETECTION
+    /*
+     * Who closed it, and when. The hang detector prints that when a stuck task
+     * is found waiting on the pipe's not_empty/writable cond, or in its line of
+     * writers.
+     */
+    int close_tid;
+    u64 close_ts;                 /* tick counter when it happened */
+#endif
 };
-#endif /* KRN_HANG_DETECTION */
 
 struct pipe {
 
@@ -54,15 +53,11 @@ struct pipe {
     struct kcond err_cond;
     struct list writers;            /* the line of writers that wait */
 
-    atomic_int_t read_handles;
-    atomic_int_t write_handles;
+    struct pipe_end read_end;
+    struct pipe_end write_end;
 
 #if KRN_HANG_DETECTION
-    /* Hang-detector bookkeeping. Off the fast path; only touched
-     * inside dup/close hooks and walked by the dump helper. */
     struct list_node all_pipes_node;
-    struct pipe_event history[PIPE_HISTORY];
-    u8 history_idx;
 #endif
 };
 
@@ -103,28 +98,6 @@ STATIC_ASSERT(PIPE_ATOMIC_MAX <= PIPE_BUF_SIZE);
  * also run preempt-disabled.
  */
 static struct list all_pipes = STATIC_LIST_INIT(all_pipes);
-
-/*
- * Append one entry to the pipe's ring buffer. Caller MUST already hold
- * p->mutex *or* be operating during pipe construction (no concurrent
- * access yet). The dup-side caller is the one exception: it cannot
- * take the mutex (see comment in pipe_on_handle_dup) so its snapshot
- * may race slightly with a concurrent close — accepted as a debug-only
- * inaccuracy.
- */
-static void
-record_pipe_event(struct pipe *p, char op, bool is_write)
-{
-    struct pipe_event *ev = &p->history[p->history_idx % PIPE_HISTORY];
-
-    ev->ts = get_ticks();
-    ev->tid = get_curr_tid();
-    ev->op = op;
-    ev->is_write = is_write;
-    ev->read_handles_after = (u16)atomic_load(&p->read_handles);
-    ev->write_handles_after = (u16)atomic_load(&p->write_handles);
-    p->history_idx++;
-}
 #endif /* KRN_HANG_DETECTION */
 
 /*
@@ -212,7 +185,7 @@ pipe_copy_whole_from(struct pipe *p, struct io_cursor *c)
  * Signals the first writer of the line when it can go on: when the room is
  * enough for it, or when no reader is left (it then fails with EPIPE). Called
  * after anything that could make it so: a read, a writer leaving the line, the
- * last reader going away.
+ * close of the read end.
  */
 static void
 pipe_wake_first_writer(struct pipe *p)
@@ -224,7 +197,7 @@ pipe_wake_first_writer(struct pipe *p)
 
     w = list_first_obj(&p->writers, struct pipe_writer, node);
 
-    if (pipe_room(p) >= w->need || atomic_load(&p->read_handles) == 0)
+    if (pipe_room(p) >= w->need || !p->read_end.open)
         kcond_signal_one(&w->cond);
 }
 
@@ -315,7 +288,7 @@ static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
             break; /* We read something, or the copy failed */
         }
 
-        if (atomic_load(&p->write_handles) == 0) {
+        if (!p->write_end.open) {
             /* No more writers, always return 0, no matter what. */
             break;
         }
@@ -418,7 +391,7 @@ static ssize_t pipe_write(fs_handle h, struct io_cursor *c, offt *pos)
             continue;
         }
 
-        if (atomic_load(&p->read_handles) == 0) {
+        if (!p->read_end.open) {
 
             /* Broken pipe */
             send_signal(get_curr_pid(), SIGPIPE, true);
@@ -525,10 +498,10 @@ static int pipe_except_ready(fs_handle h)
 
     kmutex_lock(&p->mutex);
     {
-        if (atomic_load(&p->read_handles) == 0)
+        if (!p->read_end.open)
             ret |= POLLERR;
 
-        if (atomic_load(&p->write_handles) == 0)
+        if (!p->write_end.open)
             ret |= POLLHUP;
     }
     kmutex_unlock(&p->mutex);
@@ -640,6 +613,16 @@ debug_is_writer_in_line(struct pipe *p, void *obj)
     return false;
 }
 
+static void
+debug_dump_pipe_end(const char *name, struct pipe_end *end)
+{
+    if (end->open)
+        printk(NO_PREFIX "      %s end: open\n", name);
+    else
+        printk(NO_PREFIX "      %s end: closed, ts=%llu tid=%d\n",
+               name, (ulonglong)end->close_ts, end->close_tid);
+}
+
 void debug_dump_pipe_state_for_obj(void *obj)
 {
     struct pipe *p;
@@ -665,12 +648,12 @@ void debug_dump_pipe_state_for_obj(void *obj)
             obj == &p->mutex          ? "mutex"          :
                                         "writer_cond";
 
-        printk(NO_PREFIX "    pipe(%p) [%s]: read_handles=%d write_handles=%d "
-               "rb_used=%zu/%u\n",
+        printk(NO_PREFIX "    pipe(%p) [%s]: rb_used=%zu/%u\n",
                p, which,
-               atomic_load(&p->read_handles),
-               atomic_load(&p->write_handles),
                ringbuf_get_elems(&p->rb), (unsigned)PIPE_BUF_SIZE);
+
+        debug_dump_pipe_end("read", &p->read_end);
+        debug_dump_pipe_end("write", &p->write_end);
 
         /* The line of writers, first to last, when it can be walked */
         if (!p->mutex.owner_task) {
@@ -679,22 +662,6 @@ void debug_dump_pipe_state_for_obj(void *obj)
                        &w->cond, w->need);
             }
         }
-
-        /* Replay the per-pipe event ring in chronological order
-         * (oldest first). Empty slots (op == 0) are pre-recording
-         * leftovers from kzalloc; skip them. */
-        for (int i = 0; i < PIPE_HISTORY; i++) {
-            u8 idx = (u8)((p->history_idx + i) % PIPE_HISTORY);
-            struct pipe_event *ev = &p->history[idx];
-            if (ev->op == 0)
-                continue;
-            printk(NO_PREFIX
-                   "      ts=%llu tid=%d op=%c %s -> r=%u w=%u\n",
-                   (ulonglong)ev->ts, ev->tid, ev->op,
-                   ev->is_write ? "WR" : "RD",
-                   (unsigned)ev->read_handles_after,
-                   (unsigned)ev->write_handles_after);
-        }
     }
 }
 
@@ -702,16 +669,17 @@ void debug_dump_pipe_state_for_obj(void *obj)
 
 static void pipe_on_handle_close(fs_handle h)
 {
-    int old;
     struct kfs_handle *kh = h;
     struct pipe *p = (void *)kh->kobj;
+    struct pipe_end *const end =
+        (kh->fl_flags & O_WRONLY) ? &p->write_end : &p->read_end;
 
     /*
-     * Take p->mutex around BOTH the handle-count decrement and the wakeup
+     * Take p->mutex around BOTH the change of the end and the wakeup
      * broadcast. Every reader/writer in pipe_read()/pipe_write() checks
-     * read_handles/write_handles inside this same mutex right before deciding
-     * to call kcond_wait(). If we decremented and signalled outside the
-     * mutex, a reader that had just observed write_handles > 0 and was about
+     * whether the other end is open inside this same mutex right before
+     * deciding to call kcond_wait(). If we closed it and signalled outside the
+     * mutex, a reader that had just observed an open write end and was about
      * to enter kcond_wait could be preempted between the predicate check and
      * the wait; this close path would then signal an empty wait_list, and
      * the reader would later sleep forever (lost wakeup -> tid stuck waiting
@@ -719,59 +687,24 @@ static void pipe_on_handle_close(fs_handle h)
      */
     kmutex_lock(&p->mutex);
     {
-        old = atomic_fetch_sub(
-            (kh->fl_flags & O_WRONLY) ? &p->write_handles : &p->read_handles,
-            1
-        );
-
-        ASSERT(old > 0);
+        end->open = false;
 
 #if KRN_HANG_DETECTION
-        record_pipe_event(p, 'C', !!(kh->fl_flags & O_WRONLY));
+        end->close_ts = get_ticks();
+        end->close_tid = get_curr_tid();
 #endif
 
-        if (old == 1) {
-            kcond_signal_all(&p->writable_cond);
-            kcond_signal_all(&p->not_empty_cond);
-            kcond_signal_all(&p->err_cond);
+        kcond_signal_all(&p->writable_cond);
+        kcond_signal_all(&p->not_empty_cond);
+        kcond_signal_all(&p->err_cond);
 
-            /*
-             * With no reader left, the writers in the line fail with EPIPE,
-             * one after the other: each one leaving wakes up the next.
-             */
-            pipe_wake_first_writer(p);
-        }
+        /*
+         * With no reader left, the writers in the line fail with EPIPE,
+         * one after the other: each one leaving wakes up the next.
+         */
+        pipe_wake_first_writer(p);
     }
     kmutex_unlock(&p->mutex);
-}
-
-static void pipe_on_handle_dup(fs_handle h)
-{
-    struct kfs_handle *kh = h;
-    struct pipe *p = (void *)kh->kobj;
-    bool is_write = !!(kh->fl_flags & O_WRONLY);
-
-    /*
-     * MUST NOT take p->mutex here. This callback runs inside fork's
-     * fork_dup_all_handles(), which executes with preemption disabled
-     * (do_fork holds disable_preemption around the whole handle copy).
-     * kmutex_lock() can block, and a blocking call from a preempt-disabled
-     * context trips ASSERT(get_preempt_disable_count()==1) inside
-     * save_regs_and_schedule().
-     *
-     * The atomic increment is correct on its own; the per-pipe history
-     * snapshot below races slightly with a concurrent close (the recorded
-     * read_handles/write_handles snapshot may be off by a concurrent
-     * decrement) but that's acceptable for a debug aid.
-     */
-    if (is_write)
-        atomic_fetch_add(&p->write_handles, 1);
-    else
-        atomic_fetch_add(&p->read_handles, 1);
-
-#if KRN_HANG_DETECTION
-    record_pipe_event(p, 'D', is_write);
-#endif
 }
 
 struct pipe *create_pipe(void)
@@ -787,7 +720,6 @@ struct pipe *create_pipe(void)
     }
 
     p->on_handle_close = &pipe_on_handle_close;
-    p->on_handle_dup = &pipe_on_handle_dup;
     p->destory_obj = (void *)&destroy_pipe;
     ringbuf_init(&p->rb, PIPE_BUF_SIZE, 1, p->buf);
     kmutex_init(&p->mutex, 0);
@@ -797,12 +729,7 @@ struct pipe *create_pipe(void)
     list_init(&p->writers);
 
 #if KRN_HANG_DETECTION
-    /* history[] zero-initialized by kzalloc_obj; history_idx starts at 0 */
     list_node_init(&p->all_pipes_node);
-
-    /* Record creation event (no concurrent access yet, no need for mutex) */
-    record_pipe_event(p, 'I', false);
-
     disable_preemption();
     {
         list_add_tail(&all_pipes, &p->all_pipes_node);
@@ -820,7 +747,7 @@ fs_handle pipe_create_read_handle(struct pipe *p)
     res = kfs_create_new_handle(&static_ops_pipe_read_end, (void *)p, O_RDONLY);
 
     if (res != NULL)
-        atomic_fetch_add(&p->read_handles, 1);
+        p->read_end.open = true;
 
     return res;
 }
@@ -832,7 +759,7 @@ fs_handle pipe_create_write_handle(struct pipe *p)
     res = kfs_create_new_handle(&static_ops_pipe_write_end, (void*)p, O_WRONLY);
 
     if (res != NULL)
-        atomic_fetch_add(&p->write_handles, 1);
+        p->write_end.open = true;
 
     return res;
 }

@@ -163,7 +163,6 @@ extern const struct fs_ops static_fsops_testfs = {
     .open                 = nullptr,
     .on_close             = nullptr,
     .on_close_last_handle = nullptr,
-    .on_dup_cb            = nullptr,
     .getdents             = nullptr,
     .unlink               = nullptr,
     .stat                 = nullptr,

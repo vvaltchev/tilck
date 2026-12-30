@@ -53,7 +53,7 @@ static volatile bool sched_alive_thread_enabled = true;
  *
  *   (c) debug_dump_all_tasks_state() -- on a wedge, walk every task
  *       and print state, wait_obj, kind-specific decode, open pipe
- *       fds, and per-pipe history. Aimed at lost-wakeup,
+ *       fds, and the state of the pipes. Aimed at lost-wakeup,
  *       missed-broadcast and deadlock bugs.
  *
  * The whole thing is opt-in via KRN_HANG_DETECTION at build time AND
@@ -107,7 +107,7 @@ static const char *const wobj_type_str[] = {
  * "stuck reader / vanished writer" pattern needs both sides to be
  * visible). When the wait_obj is a kcond/kmutex of a known live pipe,
  * delegates to debug_dump_pipe_state_for_obj() to print that pipe's
- * counts + recent dup/close history.
+ * state.
  *
  * Runs under disable_preemption(); MUST NOT block. printk is OK because
  * it's preempt-safe.

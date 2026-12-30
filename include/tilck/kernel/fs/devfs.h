@@ -6,7 +6,6 @@
 #include <tilck/kernel/list.h>
 
 typedef int (*func_create_per_handle_extra)(int minor, void *extra);
-typedef int (*func_on_dup_per_handle_extra)(int minor, void *extra);
 typedef void (*func_destroy_per_handle_extra)(int minor, void *extra);
 typedef void (*func_on_open)(int minor, int fl);
 
@@ -18,7 +17,6 @@ struct devfs_file_info {
     u16 spec_flags;
 
     func_create_per_handle_extra create_extra;
-    func_on_dup_per_handle_extra on_dup_extra;
     func_destroy_per_handle_extra destroy_extra;
     func_on_open on_open;         /* a process has opened the file */
 };

@@ -475,35 +475,6 @@ TEST_F(sysfs_io, buffered_write_and_sync)
     EXPECT_EQ(string(data, sizeof(data)), "abcd............");
 }
 
-/*
- * A duplicate of a handle has a buffer of its own. What the old one has to
- * store stays there, and it's still sync() that finds it, or its close.
- */
-TEST_F(sysfs_io, buffered_dup_with_something_to_store)
-{
-    char buf[] = "abcd";
-    char all[sizeof(data)];
-    fs_handle h = nullptr, h2 = nullptr;
-    struct mnt_fs *fs;
-
-    ASSERT_EQ(vfs_open("/t/data", &h, O_RDWR, 0), 0);
-    fs = static_cast<struct fs_handle_base *>(h)->fs;
-    EXPECT_EQ(vfs_write(h, buf, 2), 2);
-
-    ASSERT_EQ(vfs_dup(h, &h2), 0);
-    EXPECT_EQ(vfs_pread(h2, all, sizeof(all), 0), (ssize_t)sizeof(all));
-    EXPECT_EQ(string(all, sizeof(all)), "................");
-    vfs_close(h2);
-    EXPECT_EQ(string(data, sizeof(data)), "................");
-
-    fs->fsops->syncfs(fs);
-    EXPECT_EQ(string(data, sizeof(data)), "ab..............");
-
-    EXPECT_EQ(vfs_write(h, buf + 2, 2), 2);
-    vfs_close(h);
-    EXPECT_EQ(string(data, sizeof(data)), "abcd............");
-}
-
 /* The callbacks of a file with a buffer can sleep, whoever calls them */
 TEST_F(sysfs_io, buffered_callbacks_can_sleep)
 {

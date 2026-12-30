@@ -50,8 +50,8 @@ Rules of the design, from the owner:
   filesystem's handle fits in it and begins with `FS_HANDLE_BASE_FIELDS`:
   `fs`, `fops`, `fl_flags`, `spec_flags`, `lf`, and the position.
 - `dup()` and `fork()` take a reference to the handle, since step 7. Before,
-  they called `vfs_dup()`, which allocates a block, copies the whole handle into
-  it, retains the inode, and calls the filesystem's `on_dup_cb`. `fork()` did
+  they called `vfs_dup()`, which allocated a block, copied the whole handle into
+  it, retained the inode, and called the filesystem's `on_dup_cb`. `fork()` did
   that for every open descriptor. If an allocation or a hook failed, it closed
   the copies made so far and returned `-ENOMEM`.
 - `vfs_close()` gives back a reference, since step 4, and with the last one it
@@ -176,8 +176,9 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
   the pipe's mutex, because `fork()` calls it with the preemption disabled.
   The sysfs hook flushed one copy's buffer before the other diverged: there
   is one buffer now.
-- The test device whose `dup()` fails, and the tests of a `fork()` and a
-  `dup()` that fail halfway, go: they cannot fail.
+- The test device whose `dup()` fails goes, and so do the tests of a `dup()`
+  that fails and of a `fork()` that fails while it copies the handles. A
+  `fork()` can still fail before that, for the memory of the new process.
 - `hb->pi` goes: a shared handle has no one process. Its readers (the mapping
   code and the framebuffer's driver) mean the process of the mapping, which has
   that in `um->pi`: the current one, or the parent of a vforked child.
@@ -260,7 +261,7 @@ What goes away after it:
 
 8. **The code of the copies:** `vfs_dup()`, the hooks of devfs, kernelfs and
    sysfs, the pipe's count per descriptor, the test device whose `dup()`
-   fails, the way back of a `fork()` that failed halfway.
+   fails, the way back of a `fork()` that failed halfway. Done.
 9. **The names and the documents:** `on_close` is the release of an open
    file; the review closes D-1, D-83, D-180 and D-181.
 
@@ -430,3 +431,10 @@ What goes away after it:
   not, and the next `cat` fails with `EAGAIN`, as it would on Linux: the shell
   itself works, as it knows about that. `fbdoom` sets it on a terminal that it
   opens by itself.
+- 2026-12-29, step 8: the code of the copies is gone. An end of a pipe is open
+  or closed, with no count: it has one handle, and its `on_handle_close` is the
+  close of the end. The hang detector had the last 32 events of each pipe, that
+  were the ones of the descriptors: now it says, for each end, whether it's
+  open, or who closed it and when. The descriptors of a stuck pipe are in its
+  dump of the tasks, as before. A handle is always born zeroed, as nobody fills
+  it with a copy.
