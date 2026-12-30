@@ -129,6 +129,17 @@ clone_user_ptable(page_table_t *new_pt, page_table_t *orig_pt)
  */
 
 /*
+ * Guards the shared page tables: which ones are PTABLE_COW, in the entries of
+ * the page directories, and their ref-counts. There is one lock for all of them
+ * and not one for each address space, as who shares a table with us is another
+ * address space.
+ *
+ * NOTE: pdir_destroy() drops its reference to a table, and map_page_int() sets
+ * the first one of a new table, without acquiring it.
+ */
+static struct preempt_lock shared_ptables_lock;
+
+/*
  * Gives to the i-th entry of `pdir`, which is PTABLE_COW, a page table that no
  * other page directory uses, and makes the entry writable. Returns false, with
  * nothing changed, if there is no memory for it.
@@ -136,9 +147,10 @@ clone_user_ptable(page_table_t *new_pt, page_table_t *orig_pt)
  * The other users of the table run this same code on it. With a preemption
  * between the check of the count and its decrement, the last two of them could
  * both make a copy, and the original would be left to nobody. Therefore, all of
- * this happens with the preemption disabled. In the page fault handler, that is
- * already the case, see fault_entry(); in a system call, it might not be, as in
- * the mmap() of a file. The interrupt handlers do not touch the user space.
+ * this happens with shared_ptables_lock held, and so with the preemption
+ * disabled. In the page fault handler, it already is, see fault_entry(); in a
+ * system call, it might not be, as in the mmap() of a file. The interrupt
+ * handlers do not touch the user space.
  *
  * After that, nobody else can share the table before the caller has changed it:
  * only a fork() of the process that has `pdir` does that, and that process is
@@ -149,7 +161,7 @@ static bool make_ptable_private(pdir_t *pdir, u32 i)
 {
     bool success = true;
 
-    disable_preemption();
+    preempt_lock_acquire(&shared_ptables_lock);
     {
         page_dir_entry_t e = pdir->entries[i];
         page_table_t *const orig_pt = pdir_get_page_table(pdir, i);
@@ -191,7 +203,7 @@ static bool make_ptable_private(pdir_t *pdir, u32 i)
                 set_curr_pdir(pdir);
         }
     }
-    enable_preemption();
+    preempt_lock_release(&shared_ptables_lock);
     return success;
 }
 
@@ -951,11 +963,11 @@ pdir_t *pdir_clone(pdir_t *pdir)
              &pdir->entries[BASE_VADDR_PD_IDX],
              1024 - BASE_VADDR_PD_IDX);
 
-    disable_preemption();
+    preempt_lock_acquire(&shared_ptables_lock);
     {
         success = pdir_clone_user_part(new_pdir, pdir);
     }
-    enable_preemption();
+    preempt_lock_release(&shared_ptables_lock);
 
     if (UNLIKELY(!success)) {
         pdir_destroy(new_pdir);
