@@ -93,11 +93,12 @@ STATIC_ASSERT(PIPE_ATOMIC_MAX <= PIPE_BUF_SIZE);
  * Global registry of every live pipe. Walked by
  * debug_dump_pipe_state_for_obj() to find a pipe by one of its cond /
  * mutex pointers when a stuck task is waiting on it. Mutation
- * (add / remove on create / destroy) is protected by disable_preemption,
+ * (add / remove on create / destroy) is protected by all_pipes_lock,
  * which is enough because Tilck is single-CPU and the readers (dump)
- * also run preempt-disabled.
+ * run preempt-disabled.
  */
 static struct list all_pipes = STATIC_LIST_INIT(all_pipes);
+static struct preempt_lock all_pipes_lock;
 #endif /* KRN_HANG_DETECTION */
 
 /*
@@ -547,11 +548,11 @@ static const struct file_ops static_ops_pipe_write_end =
 void destroy_pipe(struct pipe *p)
 {
 #if KRN_HANG_DETECTION
-    disable_preemption();
+    preempt_lock_acquire(&all_pipes_lock);
     {
         list_remove(&p->all_pipes_node);
     }
-    enable_preemption();
+    preempt_lock_release(&all_pipes_lock);
 #endif
 
     ASSERT(list_is_empty(&p->writers));
@@ -730,11 +731,11 @@ struct pipe *create_pipe(void)
 
 #if KRN_HANG_DETECTION
     list_node_init(&p->all_pipes_node);
-    disable_preemption();
+    preempt_lock_acquire(&all_pipes_lock);
     {
         list_add_tail(&all_pipes, &p->all_pipes_node);
     }
-    enable_preemption();
+    preempt_lock_release(&all_pipes_lock);
 #endif
 
     return p;
