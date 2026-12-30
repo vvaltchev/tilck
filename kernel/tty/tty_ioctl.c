@@ -309,15 +309,6 @@ static bool tty_is_curr_proc_ctty(struct tty *t)
     return get_curr_proc()->proc_tty == t;
 }
 
-static int tty_ioctl_TIOCNOTTY(struct tty *t)
-{
-    if (!tty_is_curr_proc_ctty(t))
-        return -ENOTTY;
-
-    tty_give_up();
-    return 0;
-}
-
 /* get the session of the terminal */
 static int tty_ioctl_TIOCGSID(struct tty *t, int *user_sid)
 {
@@ -459,7 +450,7 @@ tty_ioctl_int(struct tty *t, struct devfs_handle *h, ulong request, void *argp)
             return tty_take(t, (ulong)argp == 1);
 
         case TIOCNOTTY:
-            return tty_ioctl_TIOCNOTTY(t);
+            return tty_give_up(t);
 
         case TIOCGSID:
             return tty_ioctl_TIOCGSID(t, argp);

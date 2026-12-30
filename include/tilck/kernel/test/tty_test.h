@@ -23,6 +23,9 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 ssize_t
 tty_write_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c);
 
+int
+tty_ioctl_int(struct tty *t, struct devfs_handle *h, ulong request, void *argp);
+
 bool tty_read_ready_int(struct tty *t);
 
 STATIC void

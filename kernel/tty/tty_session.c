@@ -126,34 +126,40 @@ void tty_on_open(struct tty *t, int fl)
 }
 
 /*
- * The current process gives up its controlling terminal. If it's the leader,
- * that's the end of the terminal for the whole session, and the group in the
- * foreground is told so.
+ * The current process gives up `t`, its controlling terminal. If it's the
+ * leader, that's the end of the terminal for the whole session, and the group
+ * in the foreground is told so.
+ *
+ * Until the section begins, we can lose the terminal in other ways: another
+ * session can steal it, or our leader can exit. In that case it's not ours to
+ * give up, as when we never had it, and that's an error.
  */
-void tty_give_up(void)
+int tty_give_up(struct tty *t)
 {
     struct process *const pi = get_curr_proc();
-    struct tty *const t = pi->proc_tty;
+    int rc = 0;
 
+    preempt_lock_acquire(&t->tty_lock);
     preempt_lock_acquire(&tasks_lock);
     {
-        if (pi->sid == pi->pid) {
+        if (pi->proc_tty != t) {
 
-            preempt_lock_acquire(&t->tty_lock);
-            {
-                send_signal_to_group(t->fg_pgid, SIGHUP);
-                send_signal_to_group(t->fg_pgid, SIGCONT);
-                tty_release(t);
-            }
-            preempt_lock_release(&t->tty_lock);
+            rc = -ENOTTY;
+
+        } else if (pi->sid == pi->pid) {
+
+            send_signal_to_group(t->fg_pgid, SIGHUP);
+            send_signal_to_group(t->fg_pgid, SIGCONT);
+            tty_release(t);
 
         } else {
 
-            /* Just our own tie: `t` is not used, and it might be NULL by now */
-            pi->proc_tty = NULL;
+            pi->proc_tty = NULL; /* just our own tie */
         }
     }
     preempt_lock_release(&tasks_lock);
+    preempt_lock_release(&t->tty_lock);
+    return rc;
 }
 
 /*

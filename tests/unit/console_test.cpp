@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <functional>
 
+#include <sys/ioctl.h>
+
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
@@ -28,6 +30,7 @@ extern "C" {
     #include <tilck/kernel/term_aux.h>
     #include <tilck/kernel/ringbuf.h>
     #include <tilck/kernel/sched.h>
+    #include <tilck/kernel/process.h>
     #include <tilck/kernel/process_int.h>
     #include <tilck/kernel/errno.h>
     #include <tilck/kernel/io_cursor.h>
@@ -6648,6 +6651,83 @@ TEST_F(console_test_units, only_a_programs_write_ends_early)
     io_cursor_kernel(&c, (void *)text.data(), text.size());
     EXPECT_EQ(tty_write_int(t, nullptr, &c), (ssize_t)text.size());
     check("a caller that cannot sleep");
+}
+
+/* =============================================================== */
+/* The controlling terminal                                        */
+/* =============================================================== */
+
+/* The current process, as long as this object exists: a leader with `t` */
+class session_leader {
+
+    struct task *const prev = get_curr_task();
+    struct task ti;
+
+public:
+
+    struct process pi;
+
+    session_leader(int pid, struct tty *t) {
+
+        memset((void *)&ti, 0, sizeof(ti));
+        memset((void *)&pi, 0, sizeof(pi));
+
+        pi.pid = pid;
+        pi.pgid = pid;
+        pi.sid = pid;
+        pi.proc_tty = t;
+        t->fg_pgid = pid;
+
+        ti.tid = pid;
+        ti.pi = &pi;
+        set_curr_task(&ti);
+    }
+
+    ~session_leader() {
+        set_curr_task(prev);
+    }
+};
+
+/*
+ * Another task runs, once, when the current one is about to begin a section
+ * with a preempt_lock: that's the last moment when it can.
+ */
+class task_before_a_section : public KernelSingleton {
+public:
+
+    function<void()> other;
+
+    void debug_preempt_lock_acquired() override {
+
+        if (other)
+            exchange(other, nullptr)();
+
+        KernelSingleton::debug_preempt_lock_acquired();
+    }
+};
+
+/*
+ * The leader of a session gives up its terminal, but another session steals it
+ * right before that. It's too late: the terminal remains of the new session.
+ */
+TEST_F(console_test, tiocnotty_of_a_terminal_just_stolen)
+{
+    const int new_pgid = 20;
+    session_leader leader(10, t);
+    task_before_a_section task;
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    /* What TIOCSCTTY does to the two, with 1 as argument */
+    task.other = [&]() {
+        leader.pi.proc_tty = nullptr;
+        t->fg_pgid = new_pgid;
+    };
+
+    EXPECT_EQ(tty_ioctl_int(t, nullptr, TIOCNOTTY, nullptr), -ENOTTY);
+    EXPECT_FALSE(task.other);
+    EXPECT_EQ(t->fg_pgid, new_pgid);
 }
 
 /* =============================================================== */
