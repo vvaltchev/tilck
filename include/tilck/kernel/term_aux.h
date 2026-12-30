@@ -21,7 +21,7 @@
 
 static ALWAYS_INLINE void term_unit_begin(void)
 {
-    disable_preemption();
+    preempt_lock_acquire(&drawing_lock);
 
     if (LIKELY(!in_panic()))
         VERIFY(!printk_begin_drawing());
@@ -32,7 +32,7 @@ static ALWAYS_INLINE void term_unit_end(void)
     if (LIKELY(!in_panic()))
         printk_end_drawing();
 
-    enable_preemption();
+    preempt_lock_release(&drawing_lock);
 }
 
 /*

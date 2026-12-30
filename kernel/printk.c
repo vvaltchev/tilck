@@ -67,6 +67,15 @@ static struct ringbuf_stat printk_rbuf_stat =
  */
 STATIC_ASSERT(sizeof(printk_rbuf) <= 16 * KB);
 
+/*
+ * Guards the terminals while something is drawn on them, and the drawing bit
+ * (`first_printk`), from before it is set to after it is cleared. It is held
+ * by a printk() and by the draw units of the terminals: see term_aux.h. When a
+ * printk() comes in the middle of another drawing, from an interrupt handler or
+ * from code called while drawing, it acquires the lock again.
+ */
+struct preempt_lock drawing_lock;
+
 static ALWAYS_INLINE u32
 printk_calc_used(const struct ringbuf_stat *cs)
 {
@@ -271,12 +280,12 @@ void printk_end_drawing(void)
 
 void printk_flush_ringbuf(void)
 {
-    disable_preemption();
+    preempt_lock_acquire(&drawing_lock);
     {
         if (!printk_begin_drawing())
             printk_end_drawing();
     }
-    enable_preemption();
+    preempt_lock_release(&drawing_lock);
 }
 
 static void printk_append_to_ringbuf(const char *buf, size_t size)
@@ -462,7 +471,7 @@ __tilck_vprintk(char *prefixbuf,
      * would leave it set for another task, whose printk() would then be
      * deferred and whose draw unit would find it set.
      */
-    disable_preemption();
+    preempt_lock_acquire(&drawing_lock);
     old = try_set_first_printk_on_stack(has_newline);
 
     if (prefix && old.newline)
@@ -476,7 +485,7 @@ __tilck_vprintk(char *prefixbuf,
         if (!old.first_printk)
             restore_first_printk_value();
 
-        enable_preemption();
+        preempt_lock_release(&drawing_lock);
         return;
     }
 
@@ -488,7 +497,7 @@ __tilck_vprintk(char *prefixbuf,
         if (!old.first_printk)
             restore_first_printk_value();
 
-        enable_preemption();
+        preempt_lock_release(&drawing_lock);
         return;
     }
 
@@ -525,7 +534,7 @@ __tilck_vprintk(char *prefixbuf,
         printk_append_to_ringbuf(buf, (size_t) written);
     }
 
-    enable_preemption();
+    preempt_lock_release(&drawing_lock);
 }
 
 static void

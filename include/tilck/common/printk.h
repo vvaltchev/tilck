@@ -26,6 +26,10 @@
         bool printk_begin_drawing(void);
         void printk_end_drawing(void);
 
+        /* Held by who draws on a terminal: see kernel/printk.c */
+        struct preempt_lock;
+        extern struct preempt_lock drawing_lock;
+
         ATTR_PRINTF_LIKE(1)
         void tty_printk(const char *fmt, ...);
 
