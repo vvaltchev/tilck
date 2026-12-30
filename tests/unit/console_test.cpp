@@ -39,6 +39,7 @@ extern "C" {
     #include <tilck/kernel/kmalloc_debug.h>
     #include <tilck/common/color_defs.h>
     #include <tilck/common/printk.h>
+    #include <tilck/mods/tracing.h>
 
     /* Fault-injection knob of the arch_user_copy() fake (asm_fake_funcs.c). */
     void set_user_copy_fault(ulong lo, ulong hi, int fault_after);
@@ -274,6 +275,7 @@ public:
 
     void SetUp() override {
         init_kmalloc_for_tests();
+        alloc_trace_printk_buf();
         suppress_printk = true;
         init_first_term();
 

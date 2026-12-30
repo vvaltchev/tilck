@@ -162,6 +162,10 @@ struct syscall_info {
 void
 init_tracing(void);
 
+/* To be called before init_trace_printk() */
+void
+alloc_trace_printk_buf(void);
+
 void
 init_trace_printk(void);
 

@@ -24,6 +24,7 @@ extern "C" {
     #include <tilck/kernel/hal.h>
     #include <tilck/common/color_defs.h>
     #include <tilck/common/printk.h>
+    #include <tilck/mods/tracing.h>
 }
 
 using namespace std;
@@ -45,6 +46,7 @@ public:
 
     void SetUp() override {
         init_kmalloc_for_tests();
+        alloc_trace_printk_buf();
         init_first_serial_term(COM2);
 
         /* What init_console() does next, with the interrupts disabled */

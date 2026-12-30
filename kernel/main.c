@@ -41,6 +41,7 @@
 #include <tilck/mods/fb_console.h>
 #include <tilck/mods/serial.h>
 #include <tilck/mods/acpi.h>
+#include <tilck/mods/tracing.h>
 
 #include <3rd_party/acpi/acpi.h>
 #include <3rd_party/acpi/acexcep.h>
@@ -126,6 +127,14 @@ void
 init_console(void)
 {
     printk("*** Init the kernel console\n");
+
+    /*
+     * As soon as there is a terminal, the next printk() copies all the messages
+     * before it to the buffer of the trace. It does that while drawing, so the
+     * buffer has to be there already.
+     */
+    if (MOD_tracing_actual && trace_printk_is_enabled() && !in_panic())
+        alloc_trace_printk_buf();
 
 #if defined(__riscv64) && MOD_ramfb
 

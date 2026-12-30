@@ -256,12 +256,13 @@ TEST(printk, drawing_bit_held_only_with_preemption_disabled)
     /* No tty in the test binary: printk() draws on the current term */
     ASSERT_EQ(get_curr_tty(), nullptr);
 
-    init_kmalloc_for_tests();          /* the trace's first flush allocates */
+    init_kmalloc_for_tests();
+    alloc_trace_printk_buf();          /* for the first flush of the ring */
 
     /*
      * No trace event for the probe's printk(): the trace's buffer was
-     * allocated from the test heap by whichever test flushed printk()'s ring
-     * first in this process, and other tests rebuild that heap.
+     * allocated from the test heap by whichever test needed it first in this
+     * process, and other tests rebuild that heap.
      */
     tracing_set_printk_lvl(0);
 

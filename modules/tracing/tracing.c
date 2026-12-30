@@ -1369,15 +1369,27 @@ static void register_tracing_sysfs_obj(void) { /* no-op */ }
 
 #endif /* MOD_sysfs */
 
+/*
+ * It's not a part of init_trace_printk() because printk() calls that one while
+ * drawing, and nobody can allocate memory there: see term_aux.h.
+ */
+void
+alloc_trace_printk_buf(void)
+{
+    if (tracing_buf)
+        return;
+
+    if (!(tracing_buf = kzmalloc(TRACE_BUF_SIZE)))
+        tracing_init_oom_panic("tracing_buf");
+}
+
 void
 init_trace_printk(void)
 {
     if (__trace_printk_initialized)
         return;
 
-    if (!(tracing_buf = kzmalloc(TRACE_BUF_SIZE)))
-        tracing_init_oom_panic("tracing_buf");
-
+    ASSERT(tracing_buf != NULL);
     ringbuf_init(&tracing_rb,
                  TRACE_BUF_SIZE / sizeof(struct trace_event),
                  sizeof(struct trace_event),
@@ -1390,6 +1402,7 @@ init_trace_printk(void)
 void
 init_tracing(void)
 {
+    alloc_trace_printk_buf();
     init_trace_printk();
 
     if (!(syms_buf = kalloc_array_obj(struct symbol_node, MAX_SYSCALLS)))
