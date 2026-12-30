@@ -6776,6 +6776,55 @@ TEST_F(console_test, tiocgpgrp_of_a_terminal_just_stolen)
 }
 
 /*
+ * The leader of a session asks for the terminal that it has already, but
+ * another session steals it right before the section. So, it takes it again.
+ */
+TEST_F(console_test, tiocsctty_of_own_terminal_just_stolen)
+{
+    const int new_pgid = 20;
+    session_leader leader(10, t);
+    task_before_a_section task;
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    /* What TIOCSCTTY does to the two, with 1 as argument */
+    task.other = [&]() {
+        leader.pi.proc_tty = nullptr;
+        t->fg_pgid = new_pgid;
+    };
+
+    EXPECT_EQ(tty_ioctl_int(t, nullptr, TIOCSCTTY, (void *)1), 0);
+    EXPECT_FALSE(task.other) << "it did not look at that in a section";
+    EXPECT_EQ(leader.pi.proc_tty, t);
+    EXPECT_EQ(t->fg_pgid, leader.pi.pgid);
+}
+
+/*
+ * The leader of a session with no terminal asks for a free one, but right
+ * before the section it gets another one: as another thread of it would do.
+ * That's the only one that it can have.
+ */
+TEST_F(console_test, tiocsctty_with_another_terminal_just_taken)
+{
+    static struct tty other_tty;
+    session_leader leader(10, t);
+    task_before_a_section task;
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    leader.pi.proc_tty = nullptr;
+    t->fg_pgid = 0;
+    task.other = [&]() { leader.pi.proc_tty = &other_tty; };
+
+    EXPECT_EQ(tty_ioctl_int(t, nullptr, TIOCSCTTY, nullptr), -EPERM);
+    EXPECT_FALSE(task.other);
+    EXPECT_EQ(leader.pi.proc_tty, &other_tty);
+    EXPECT_EQ(t->fg_pgid, 0);
+}
+
+/*
  * A process in the background is about to read from its terminal, but another
  * session steals the terminal right before that. It's not its terminal any
  * more: there is no job control for it, and nobody is told to stop.

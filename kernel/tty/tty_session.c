@@ -84,6 +84,11 @@ static void tty_release(struct tty *t)
  * Make `t` the controlling terminal of the current session, with the group of
  * the current process in the foreground. If another session has it, that's an
  * error, unless `steal` is true.
+ *
+ * Our session might have a terminal already, but until the section begins
+ * another session can steal it: then we have none, as if we never had one. So,
+ * that's a question for the section. Whether we are a leader is not: just our
+ * own setsid() makes us one, and there's no way back.
  */
 int tty_take(struct tty *t, bool steal)
 {
@@ -93,18 +98,23 @@ int tty_take(struct tty *t, bool steal)
     if (pi->sid != pi->pid)
         return -EPERM; /* not a session leader */
 
-    if (pi->proc_tty)
-        return pi->proc_tty == t ? 0 : -EPERM; /* just one for each session */
-
     preempt_lock_acquire(&t->tty_lock);
     preempt_lock_acquire(&tasks_lock);
     {
-        if (!tty_get_session(t) || steal) {
+        if (pi->proc_tty) {
+
+            if (pi->proc_tty != t)
+                rc = -EPERM; /* just one for each session */
+
+        } else if (!tty_get_session(t) || steal) {
+
             tty_release(t);
             pi->proc_tty = t;
             t->fg_pgid = pi->pgid;
+
         } else {
-            rc = -EPERM;
+
+            rc = -EPERM; /* it's of another session */
         }
     }
     preempt_lock_release(&tasks_lock);
