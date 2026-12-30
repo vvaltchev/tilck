@@ -161,6 +161,32 @@ void enable_preemption(void)
     }
 }
 
+/*
+ * How many times a preempt_lock is acquired now, all the instances together. It
+ * is counted in the debug builds only, to check that no task is switched to
+ * another one while it holds a lock: see switch_to_task().
+ */
+static u32 preempt_locks_held;
+
+void debug_preempt_lock_acquired(void)
+{
+    if (DEBUG_CHECKS)
+        preempt_locks_held++;
+}
+
+void debug_preempt_lock_released(void)
+{
+    if (DEBUG_CHECKS) {
+        ASSERT(preempt_locks_held > 0);
+        preempt_locks_held--;
+    }
+}
+
+bool debug_is_any_preempt_lock_held(void)
+{
+    return DEBUG_CHECKS && preempt_locks_held > 0;
+}
+
 bool save_regs_and_schedule(bool skip_disable_preempt)
 {
     /* Private declaraction of the low-level yield function */

@@ -376,6 +376,9 @@ switch_to_task(struct task *ti)
     }
 
     ASSERT(!is_preemption_enabled());
+
+    /* A preempt_lock is a section that only its holder ends: see sched.h */
+    ASSERT(!debug_is_any_preempt_lock_held());
     switch_to_task_safety_checks(curr, ti);
 
     /* Do as much as possible work before disabling the interrupts */

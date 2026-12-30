@@ -334,6 +334,80 @@ static ALWAYS_INLINE bool is_preemption_enabled(void)
     return !get_preempt_disable_count();
 }
 
+/*
+ * A lock made of the preemption counter. To acquire it disables the preemption
+ * and to release it enables it again: so it never waits, and while it's held
+ * no other task runs, whichever instance that is. What an instance adds is a
+ * name for what is guarded, and a count of its own:
+ *
+ *    - Just who holds it can release it, and to release an instance does not
+ *      release another one.
+ *
+ *    - Who holds it can acquire it again.
+ *
+ *    - Nobody sleeps, or is switched to another task, while holding one: see
+ *      switch_to_task().
+ *
+ * As the counter, it is no guard against an interrupt handler. The count
+ * changes only with the preemption disabled, so it needs no atomic operation:
+ * a handler that acquires the same instance leaves the count as it found it. An
+ * instance that is all zeros is free: a static one needs no initialization.
+ */
+struct preempt_lock {
+    u32 count;                 /* How many times it is acquired now */
+};
+
+/* For preempt_lock_release_ex(): do as enable_preemption_nosched() */
+#define PREEMPT_LOCK_NOSCHED                               (1 << 0)
+
+void debug_preempt_lock_acquired(void);
+void debug_preempt_lock_released(void);
+bool debug_is_any_preempt_lock_held(void);
+
+static ALWAYS_INLINE void
+preempt_lock_init(struct preempt_lock *l)
+{
+    l->count = 0;
+}
+
+static ALWAYS_INLINE void
+preempt_lock_acquire(struct preempt_lock *l)
+{
+    disable_preemption();
+    l->count++;
+
+    if (DEBUG_CHECKS)
+        debug_preempt_lock_acquired();
+}
+
+static ALWAYS_INLINE void
+preempt_lock_release_ex(struct preempt_lock *l, u32 flags)
+{
+    ASSERT(l->count > 0);
+    l->count--;
+
+    if (DEBUG_CHECKS)
+        debug_preempt_lock_released();
+
+    if (flags & PREEMPT_LOCK_NOSCHED)
+        enable_preemption_nosched();
+    else
+        enable_preemption();
+}
+
+static ALWAYS_INLINE void
+preempt_lock_release(struct preempt_lock *l)
+{
+    preempt_lock_release_ex(l, 0);
+}
+
+/* For the ASSERTs of the functions that need the lock from their caller */
+static ALWAYS_INLINE bool
+preempt_lock_is_held(struct preempt_lock *l)
+{
+    return l->count > 0;
+}
+
 static ALWAYS_INLINE bool running_in_kernel(struct task *t)
 {
     return !!t->running_in_kernel;

@@ -339,8 +339,8 @@ preemption, but is instantiated and used like a regular lock; almost all of
 today's blocks replaced by instances of it; then, instance by instance, which
 ones can become a real lock that leaves the preemption on. The name is his
 choice of that day: `preempt_lock` (`struct preempt_lock`, taken with
-`preempt_lock(&l)`, released with `preempt_unlock(&l)`). Nothing else about
-the lock is designed yet.
+`preempt_lock_acquire(&l)`, released with `preempt_lock_release(&l)`). Its
+design is chapter 12 of the study, approved on 2026-12-30.
 
 **What is missing.** `disable_preemption()` is called in 160 places of
 `kernel/` and `modules/`, and none of them says what it protects. It is one

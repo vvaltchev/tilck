@@ -1,12 +1,9 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* style_check: disable switch_case_indent, no_packed_case_labels */
 
-#include <signal.h>
-#include <unistd.h>
-#include <functional>
-
 #include <gtest/gtest.h>
 #include "kernel_init_funcs.h"
+#include "expect_panic.h"
 
 extern "C" {
     #include <tilck/common/basic_defs.h>
@@ -252,22 +249,6 @@ TEST_F(pageframe_kind_test, frame_not_in_the_array)
     /* As the page tables made before init_pageframes(): no kind to set */
     pf_set_kind(pageframes_count << PAGE_SHIFT, PF_PTABLE);
     ASSERT_FALSE(pf_has_ref_count(pageframes_count << PAGE_SHIFT));
-}
-
-/*
- * Expect `func` to panic with a message that contains `msg`. The fake panic()
- * writes on the stdout, while gtest looks at the stderr of the process that
- * dies, and it calls abort(): exit instead, as a core dump is of no use here.
- */
-static void expect_panic(const char *msg, const function<void()> &func)
-{
-    const auto func_in_child = [&]() {
-        dup2(STDERR_FILENO, STDOUT_FILENO);
-        signal(SIGABRT, [](int) { _exit(1); });
-        func();
-    };
-
-    EXPECT_DEATH(func_in_child(), msg);
 }
 
 /* Giving back the frame of another owner stops the kernel (debug builds) */
