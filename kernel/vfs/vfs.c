@@ -280,7 +280,7 @@ int vfs_ioctl(fs_handle h, ulong request, void *argp)
     return hb->fops->ioctl(h, request, argp);
 }
 
-int vfs_ftruncate(fs_handle h, offt length)
+int vfs_ftruncate(fs_handle h, s64 len)
 {
     struct fs_handle_base *hb = (struct fs_handle_base *) h;
     const struct fs_ops *fsops = hb->fs->fsops;
@@ -289,7 +289,10 @@ int vfs_ftruncate(fs_handle h, offt length)
     if (!(hb->fl_flags & (O_WRONLY | O_RDWR)) || !fsops->truncate)
         return -EINVAL;
 
-    return fsops->truncate(hb->fs, fsops->get_inode(h), length);
+    if (len > OFFT_MAX)
+        return -EFBIG;
+
+    return fsops->truncate(hb->fs, fsops->get_inode(h), (offt)len);
 }
 
 int vfs_fstat64(fs_handle h, struct k_stat64 *statbuf)
@@ -668,10 +671,14 @@ int vfs_unlink(const char *path)
     );
 }
 
+/*
+ * `len` is a pointer because the arguments that go through the wrapper are of
+ * the size of an ulong: on 32-bit systems, that is half of the length.
+ */
 static ALWAYS_INLINE int
 vfs_truncate_impl(struct mnt_fs *fs,
                   struct vfs_path *p,
-                  offt len, ulong x, ulong y)
+                  const s64 *len, ulong x, ulong y)
 {
     int rc;
     struct locked_file *lf = NULL;
@@ -689,6 +696,9 @@ vfs_truncate_impl(struct mnt_fs *fs,
     if (!(fs->flags & VFS_FS_RW))
         return -EROFS;
 
+    if (*len > OFFT_MAX)
+        return -EFBIG;
+
     rc = acquire_subsys_flock(fs,
                               p->fs_path.inode,
                               SUBSYS_VFS,
@@ -698,21 +708,21 @@ vfs_truncate_impl(struct mnt_fs *fs,
         return rc; /* We couldn't acquire the lock */
 
     /* Got the lock, great. Now do truncate the file */
-    rc = fs->fsops->truncate(fs, p->fs_path.inode, len);
+    rc = fs->fsops->truncate(fs, p->fs_path.inode, (offt)*len);
 
     /* Release the lock */
     release_subsys_flock(lf);
     return rc;
 }
 
-int vfs_truncate(const char *path, offt len)
+int vfs_truncate(const char *path, s64 len)
 {
     return vfs_path_funcs_wrapper(
         path,
         false,               /* exlock */
         VFS_RES_FOLLOW,
         vfs_truncate_impl,
-        len,
+        &len,
         0, 0
     );
 }

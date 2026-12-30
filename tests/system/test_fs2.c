@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <unistd.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <fcntl.h>
 #include <time.h>
@@ -105,6 +106,75 @@ int cmd_trunc1(int argc, char **argv)
 
     rc = unlink(file);
     DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}
+
+/*
+ * truncate() or ftruncate() of a file of 100 bytes, to the length `len`. It
+ * returns 1 if the result is wrong: see cmd_trunc2().
+ */
+static int trunc2_check(const char *path, int fd, s64 len, bool use_fd)
+{
+    struct stat st;
+    int rc, err;
+    bool ok;
+
+    rc = ftruncate(fd, 100);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = use_fd ? ftruncate(fd, len) : truncate(path, len);
+    err = rc < 0 ? errno : 0;
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (err)
+        ok = err == (len < 0 ? EINVAL : EFBIG) && st.st_size == 100;
+    else
+        ok = len >= 0 && st.st_size == len;
+
+    if (ok)
+        return 0;
+
+    printf("%s to %#llx: %d (%s), size after: %#llx\n",
+           use_fd ? "ftruncate()" : "truncate()", (long long)len,
+           err, strerror(err), (long long)st.st_size);
+    return 1;
+}
+
+/*
+ * The length of truncate() has 64 bits, on any machine. When it's more than the
+ * size that a file can have, which on Tilck depends on KERNEL_64BIT_OFFT and on
+ * Linux on RLIMIT_FSIZE too, the call fails and the file is as before.
+ */
+int cmd_trunc2(int argc, char **argv)
+{
+    static const char file[] = "/tmp/trunc2";
+    static const s64 lens[] = {
+        0x7fffffffLL,                    /* the most in 32 bits             */
+        0x80000000LL,
+        0x10000000aLL,                   /* cut to 32 bits: 10              */
+        0x7fffffffffffffffLL,            /*                 -1              */
+        -1,
+        -0x100000000LL + 10,             /*                 10              */
+        -0x7fffffffffffffffLL - 1,       /*                  0              */
+    };
+
+    int fd, wrong = 0;
+
+    /* On Linux, past RLIMIT_FSIZE there is this signal, besides the error */
+    signal(SIGXFSZ, SIG_IGN);
+
+    fd = open(file, O_CREAT | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+
+    for (int i = 0; i < ARRAY_SIZE(lens); i++) {
+        wrong += trunc2_check(file, fd, lens[i], false);
+        wrong += trunc2_check(file, fd, lens[i], true);
+    }
+
+    close(fd);
+    unlink(file);
+    signal(SIGXFSZ, SIG_DFL);
     return wrong != 0;
 }
 

@@ -693,8 +693,7 @@ int sys_ia32_truncate64(const char *u_path, s64 len)
     if (rc > 0)
         return -ENAMETOOLONG;
 
-    // NOTE: truncating the 64-bit length to a pointer-size integer
-    return vfs_truncate(path, (offt)len);
+    return vfs_truncate(path, len);
 }
 
 int sys_ia32_ftruncate64(int fd, s64 len)
@@ -702,11 +701,13 @@ int sys_ia32_ftruncate64(int fd, s64 len)
     fs_handle h;
     int rc;
 
+    if (len < 0)
+        return -EINVAL;
+
     if (!(h = get_fs_handle(fd)))
         return -EBADF;
 
-    // NOTE: truncating the 64-bit length to a pointer-size integer
-    rc = vfs_ftruncate(h, (offt)len);
+    rc = vfs_ftruncate(h, len);
     put_fs_handle(h);
     return rc;
 }

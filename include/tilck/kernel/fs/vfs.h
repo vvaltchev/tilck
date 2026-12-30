@@ -235,7 +235,7 @@ int vfs_open_exec(const char *path, fs_handle *out);
 int vfs_unlink(const char *path);
 int vfs_mkdir(const char *path, mode_t mode);
 int vfs_rmdir(const char *path);
-int vfs_truncate(const char *path, offt length);
+int vfs_truncate(const char *path, s64 len);
 int vfs_symlink(const char *target, const char *linkpath);
 int vfs_readlink(const char *path, char *buf);
 int vfs_chown(const char *path, int owner, int group, bool reslink);
@@ -244,7 +244,7 @@ int vfs_rename(const char *oldpath, const char *newpath);
 int vfs_link(const char *oldpath, const char *newpath);
 int vfs_utimens(const char *path, const struct k_timespec64 times[2]);
 
-int vfs_ftruncate(fs_handle h, offt length);
+int vfs_ftruncate(fs_handle h, s64 len);
 int vfs_ioctl(fs_handle h, ulong request, void *argp);
 int vfs_fstat64(fs_handle h, struct k_stat64 *statbuf);
 int vfs_getdents64(fs_handle h, struct linux_dirent64 *dirp, u32 bs);
