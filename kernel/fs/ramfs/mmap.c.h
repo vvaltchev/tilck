@@ -139,11 +139,11 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
         return -EACCES;
 
     if (reg) {
-        disable_preemption();
+        preempt_lock_acquire(&i->blocks_lock);
         {
             list_add_tail(&i->mappings_list, &um->inode_node);
         }
-        enable_preemption();
+        preempt_lock_release(&i->blocks_lock);
     }
 
     if (flags & VFS_MM_DONT_MMAP)
@@ -154,7 +154,7 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
         const offt page = (offt)(um->off + (vaddr - um->vaddr));
         bool in_file;
 
-        disable_preemption();
+        preempt_lock_acquire(&i->blocks_lock);
         {
             in_file = page < i->fsize;
 
@@ -164,7 +164,7 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
                 rc = ramfs_map_file_page(pdir, um, TO_PTR(vaddr), b);
             }
         }
-        enable_preemption();
+        preempt_lock_release(&i->blocks_lock);
 
         if (!in_file || rc)
             break; /* past the end of the file, or out of memory */
@@ -179,12 +179,12 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
                                false);
 
         if (reg) {
-            disable_preemption();
+            preempt_lock_acquire(&i->blocks_lock);
             {
                 list_remove(&um->inode_node);
                 list_node_init(&um->inode_node);
             }
-            enable_preemption();
+            preempt_lock_release(&i->blocks_lock);
         }
     }
 
@@ -249,11 +249,13 @@ ramfs_handle_fault(struct user_mapping *um, void *vaddrp, bool p, bool rw)
 {
     bool ret;
     struct process *pi = get_curr_proc();
+    struct ramfs_handle *rh = um->h;
+    struct ramfs_inode *i = rh->inode;
 
-    disable_preemption();
+    preempt_lock_acquire(&i->blocks_lock);
     {
         ret = ramfs_handle_fault_int(pi, um, vaddrp, p, rw);
     }
-    enable_preemption();
+    preempt_lock_release(&i->blocks_lock);
     return ret;
 }

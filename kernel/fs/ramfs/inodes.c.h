@@ -12,6 +12,7 @@ static struct ramfs_inode *ramfs_new_inode(struct ramfs_data *d)
         return NULL;
 
     rwlock_wp_init(&i->rwlock, true);
+    preempt_lock_init(&i->blocks_lock);
     list_init(&i->mappings_list);
 
     i->type = VFS_NONE;

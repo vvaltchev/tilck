@@ -206,16 +206,16 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
      * below. See the top of blocks.c.h for why each change of the tree is made
      * with preemption disabled.
      */
-    disable_preemption();
+    preempt_lock_acquire(&i->blocks_lock);
     {
         i->fsize = len;
         ramfs_unmap_past_eof_mappings(i, len);
     }
-    enable_preemption();
+    preempt_lock_release(&i->blocks_lock);
 
     while (true) {
 
-        disable_preemption();
+        preempt_lock_acquire(&i->blocks_lock);
         {
             b = bintree_get_last_obj(i->blocks_tree_root,
                                      struct ramfs_block,
@@ -231,7 +231,7 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
                 i->blocks_count--;
             }
         }
-        enable_preemption();
+        preempt_lock_release(&i->blocks_lock);
 
         if (!b || b->offset < len)
             break;
@@ -419,7 +419,7 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
          * Find the block, or add it, in one step for the fault handler: a
          * block it adds meanwhile is found here (see the top of blocks.c.h).
          */
-        disable_preemption();
+        preempt_lock_acquire(&inode->blocks_lock);
         {
             block = ramfs_find_block(inode, page);
 
@@ -428,7 +428,7 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
                 new_block = true;
             }
         }
-        enable_preemption();
+        preempt_lock_release(&inode->blocks_lock);
 
         if (!block) {
             no_space = true;

@@ -7,7 +7,11 @@
  * blocks with preemption disabled, but without the inode's lock, which it
  * cannot take. So every change of the tree is made with preemption disabled
  * as well: the handler never meets the tree in the middle of a change (Tilck
- * runs on one CPU).
+ * runs on one CPU). All of them do that with the `blocks_lock` of the inode.
+ *
+ * The same lock guards the list of the mappings of the file, as a change of the
+ * tree changes also what they show. NOTE: who copies or removes a mapping in
+ * process_mm_base.c doesn't acquire it: it has just the preemption disabled.
  *
  * The key of the tree is the offset of the block in the file: it's an offt, so
  * the *_ptr() functions of bintree.h cannot be used here. They compare integers
@@ -99,7 +103,7 @@ ramfs_append_new_block(struct ramfs_inode *inode, struct ramfs_block *block)
 static void
 ramfs_remove_block(struct ramfs_inode *inode, struct ramfs_block *block)
 {
-    disable_preemption();
+    preempt_lock_acquire(&inode->blocks_lock);
     {
         ramfs_hide_block(inode, block);
         bintree_remove(&inode->blocks_tree_root,
@@ -110,7 +114,7 @@ ramfs_remove_block(struct ramfs_inode *inode, struct ramfs_block *block)
 
         inode->blocks_count--;
     }
-    enable_preemption();
+    preempt_lock_release(&inode->blocks_lock);
     ramfs_destroy_block(block);
 }
 
