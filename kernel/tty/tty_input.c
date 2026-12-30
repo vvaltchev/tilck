@@ -240,7 +240,7 @@ bool tty_wants_input(struct tty *t)
 
     ASSERT(t->resume_source != NULL);
 
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         wanted = tty_inbuf_has_room(t, 1, false) || !tty_read_ready_int(t);
         ASSERT(!wanted || !t->source_held); /* otherwise, a call is missing */
@@ -248,7 +248,7 @@ bool tty_wants_input(struct tty *t)
         if (!wanted)
             t->source_held = true;
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
     return wanted;
 }
 
@@ -264,13 +264,13 @@ static void tty_resume_source(struct tty *t)
 
 void tty_inbuf_reset(struct tty *t)
 {
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         ringbuf_reset(&t->input_ringbuf);
         t->line_len = 0;
         tty_resume_source(t);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
 }
 
 /*
@@ -421,12 +421,12 @@ tty_take_back_all(struct tty *t, enum tty_char_type type, bool undo)
 
         if (undo) {
 
-            enable_preemption();
+            preempt_lock_release(&t->tty_lock);
 
             if (is_preemption_enabled() && need_reschedule())
                 schedule();
 
-            disable_preemption();
+            preempt_lock_acquire(&t->tty_lock);
         }
     }
 
@@ -541,14 +541,14 @@ tty_handle_non_printable_key(struct kb_dev *kb, struct tty *t, u32 key)
  */
 void tty_send_reply(struct tty *t, const char *buf, size_t len)
 {
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         if (tty_inbuf_has_room(t, len, false)) {
             for (size_t i = 0; i < len; i++)
                 DEBUG_CHECKED_SUCCESS(tty_inbuf_add(t, (u8)buf[i], 0));
         }
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
 }
 
 static void tty_handle_typed_byte(struct tty *t, u8 c)
@@ -581,11 +581,11 @@ static void tty_handle_typed_byte(struct tty *t, u8 c)
  */
 void tty_send_keyevent(struct tty *t, struct key_event ke)
 {
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         tty_handle_typed_byte(t, (u8)ke.print_char);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
 }
 
 static int
@@ -705,13 +705,13 @@ bool tty_read_ready_int(struct tty *t)
 {
     bool ready;
 
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         ready = t->c_term.c_lflag & ICANON
             ? tty_inbuf_ready(t) > 0
             : tty_inbuf_ready(t) >= MAX(t->c_term.c_cc[VMIN], 1u);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
     return ready;
 }
 
@@ -802,12 +802,13 @@ tty_get_min_read_len(struct tty *t, size_t len)
 {
     size_t min_len = 1;
 
-    disable_preemption(); /* ICANON and VMIN have to be of the same termios */
+    /* ICANON and VMIN have to be of the same termios */
+    preempt_lock_acquire(&t->tty_lock);
     {
         if (!(t->c_term.c_lflag & ICANON))
             min_len = MIN((size_t)t->c_term.c_cc[VMIN], len);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
     return min_len;
 }
 

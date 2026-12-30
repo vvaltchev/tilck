@@ -62,7 +62,7 @@ tty_set_termios(struct tty *t, const struct termios *new_term)
 {
     const tcflag_t flags = OPOST | ONLCR;
 
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         const bool was_canon = !!(t->c_term.c_lflag & ICANON);
 
@@ -70,7 +70,7 @@ tty_set_termios(struct tty *t, const struct termios *new_term)
         tty_inbuf_on_termios_change(t, was_canon);
         t->tintf->set_onlcr(t->tstate, (new_term->c_oflag & flags) == flags);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
 }
 
 void tty_set_raw_mode(struct tty *t)
@@ -82,12 +82,12 @@ void tty_set_raw_mode(struct tty *t)
     raw.c_cflag = CREAD | B38400 | CS8;
     raw.c_lflag = 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         t->mediumraw_mode = false;
         tty_set_termios(t, &raw);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
 }
 
 /*
@@ -96,17 +96,17 @@ void tty_set_raw_mode(struct tty *t)
  */
 static void tty_set_kb_mode(struct tty *t, bool mediumraw)
 {
-    disable_preemption(); /* no key comes in between */
+    preempt_lock_acquire(&t->tty_lock); /* no key comes in between */
     {
         t->mediumraw_mode = mediumraw;
         tty_inbuf_reset(t);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
 }
 
 void tty_set_medium_raw_mode(struct tty *t, bool enabled)
 {
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         if (enabled)
             tty_set_raw_mode(t);
@@ -115,17 +115,17 @@ void tty_set_medium_raw_mode(struct tty *t, bool enabled)
 
         tty_set_kb_mode(t, enabled);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
 }
 
 void tty_reset_termios(struct tty *t)
 {
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         t->mediumraw_mode = false;
         tty_set_termios(t, &default_termios);
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
 }
 
 static int tty_ioctl_tcgets(struct tty *t, void *argp)
@@ -133,11 +133,11 @@ static int tty_ioctl_tcgets(struct tty *t, void *argp)
     struct termios tio;
 
     /* All of it at once: another process can call tcsetattr() in the middle */
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
     {
         tio = t->c_term;
     }
-    enable_preemption();
+    preempt_lock_release(&t->tty_lock);
     return copy_to_user(argp, &tio, sizeof(struct termios));
 }
 
@@ -362,7 +362,8 @@ static int tty_ioctl_TIOCSPGRP(struct tty *t, const int *user_pgrp)
     if (!pgid)
         return -ESRCH; /* the group of the kernel: not one of the user's */
 
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
+    preempt_lock_acquire(&tasks_lock);
     {
         sid = sched_get_session_of_group(pgid);
 
@@ -381,7 +382,8 @@ static int tty_ioctl_TIOCSPGRP(struct tty *t, const int *user_pgrp)
             rc = sid >= 0 || get_process(pgid) ? -EPERM : -ESRCH;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
+    preempt_lock_release(&t->tty_lock);
     return rc;
 }
 

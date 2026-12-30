@@ -96,7 +96,8 @@ int tty_take(struct tty *t, bool steal)
     if (pi->proc_tty)
         return pi->proc_tty == t ? 0 : -EPERM; /* just one for each session */
 
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
+    preempt_lock_acquire(&tasks_lock);
     {
         if (!tty_get_session(t) || steal) {
             tty_release(t);
@@ -106,7 +107,8 @@ int tty_take(struct tty *t, bool steal)
             rc = -EPERM;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
+    preempt_lock_release(&t->tty_lock);
     return rc;
 }
 
@@ -133,17 +135,25 @@ void tty_give_up(void)
     struct process *const pi = get_curr_proc();
     struct tty *const t = pi->proc_tty;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         if (pi->sid == pi->pid) {
-            send_signal_to_group(t->fg_pgid, SIGHUP);
-            send_signal_to_group(t->fg_pgid, SIGCONT);
-            tty_release(t);
+
+            preempt_lock_acquire(&t->tty_lock);
+            {
+                send_signal_to_group(t->fg_pgid, SIGHUP);
+                send_signal_to_group(t->fg_pgid, SIGCONT);
+                tty_release(t);
+            }
+            preempt_lock_release(&t->tty_lock);
+
         } else {
+
+            /* Just our own tie: `t` is not used, and it might be NULL by now */
             pi->proc_tty = NULL;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 }
 
 /*

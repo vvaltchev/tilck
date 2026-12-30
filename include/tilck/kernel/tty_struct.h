@@ -7,6 +7,7 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/kernel/ringbuf.h>
 #include <tilck/kernel/term.h>
+#include <tilck/kernel/sched.h>
 #include <tilck/kernel/sync.h>
 
 #include <termios.h>      // system header
@@ -38,6 +39,16 @@ struct tty {
 
     int minor;
     int fg_pgid;
+
+    /*
+     * It guards the input, the settings (the termios and the mode of the
+     * keyboard) and the foreground group. The functions that change them call
+     * each other, so it's often acquired by who holds it already.
+     *
+     * NOTE: tty_read_int(), TIOCGPGRP and tty_on_process_exit() do not acquire
+     * it: they have just the preemption disabled.
+     */
+    struct preempt_lock tty_lock;
 
     struct ringbuf input_ringbuf;
     struct tty_input_elem *input_buf;    /* the buffer of input_ringbuf */
