@@ -22,7 +22,7 @@ DEF_0(real, experiment_bar, bool)
 DEF_1(real, experiment_foo, int, int)
 DEF_0(real, get_sys_time, u64)
 DEF_2(real, kcond_wait_sig_atomic, bool, struct kcond *, u32)
-DEF_0(real, debug_preempt_lock_acquired, void)
+DEF_1(real, debug_preempt_lock_acquired, void, struct preempt_lock *)
 DEF_1(real, handle_sys_trace_arg, int , const char *);
 DEF_1(real, tracing_get_syscall_name, const char *, u32);
 DEF_4(real, copy_str_from_user, int, void *, const void *, size_t, size_t *);

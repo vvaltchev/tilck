@@ -58,7 +58,7 @@ void set_curr_pdir(void *pdir) { }
 void arch_specific_new_proc_setup(struct process *pi,
                                   struct process *parent)
 {
-    NOT_REACHED();
+    /* nothing to do */
 }
 void arch_specific_free_proc(struct process *pi) { NOT_REACHED(); }
 void fpu_context_begin(void) { }
@@ -79,7 +79,13 @@ int get_irq_num(void *ctx) { return -1; }
 int get_int_num(void *ctx) { return -1; }
 bool irq_is_masked(int irq) { NOT_REACHED(); return false; }
 void dump_stacktrace(void *ebp, void *pdir) { NOT_REACHED(); }
-bool allocate_fpu_regs(void *arch_fields) { NOT_REACHED(); return false; }
+
+/*
+ * With FORK_NO_COW, a new task gets its FPU registers at once. There is no FPU
+ * to save here: the task remains without a buffer, as with FORK_NO_COW=0, and
+ * to free it does nothing.
+ */
+bool allocate_fpu_regs(void *arch_fields) { return true; }
 void reset_fpu_regs(void *arch_fields) { NOT_REACHED(); }
 /*
  * Reachable from init_sched() -> kthread_create(&idle, ...) when the

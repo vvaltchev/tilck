@@ -43,6 +43,10 @@ void kmutex_lock(struct kmutex *m)
     disable_preemption();
     DEBUG_ONLY(check_not_in_irq_handler());
 
+    /* Check the order even if nobody owns the mutex, and before any wait */
+    if (DEBUG_CHECKS && !kmutex_is_curr_task_holding_lock(m))
+        lock_rank_acquire_wait(m->rank);
+
     if (!m->owner_task) {
 
         /* Nobody owns this mutex, just make this task own it */
@@ -115,6 +119,7 @@ bool kmutex_trylock(struct kmutex *m)
 
         /* Nobody owns this mutex, just make this task own it */
         m->owner_task = get_curr_task();
+        lock_rank_acquired_by_try(m->rank);
         success = true;
 
         if (m->flags & KMUTEX_FL_RECURSIVE)
@@ -162,6 +167,7 @@ void kmutex_unlock(struct kmutex *m)
     }
 
     m->owner_task = NULL;
+    lock_rank_release_wait(m->rank);
 
     /* Unlock one task waiting to acquire the mutex 'm' (if any) */
     if (!list_is_empty(&m->wait_list)) {

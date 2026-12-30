@@ -106,8 +106,17 @@ void rwlock_wp_destroy(struct rwlock_wp *rw)
     kmutex_destroy(&rw->m);
 }
 
+/*
+ * About the order of the locks, see lock_rank.h: here the rank is the one of
+ * the rwlock_wp as a whole, checked before any wait. That's also what refuses a
+ * second acquire by a task that holds the lock already, for example two shared
+ * ones: with a writer that comes in between, the task would wait forever. The
+ * mutex `m` has a rank of its own, higher than any lock that can wait.
+ */
 void rwlock_wp_shlock(struct rwlock_wp *rw)
 {
+    lock_rank_acquire_wait(rw->rank);
+
     kmutex_lock(&rw->m);
     {
         /*
@@ -138,6 +147,7 @@ void rwlock_wp_shunlock(struct rwlock_wp *rw)
             kcond_signal_one(&rw->writers_cv);
     }
     kmutex_unlock(&rw->m);
+    lock_rank_release_wait(rw->rank);
 }
 
 static void rwlock_wp_exlock_int(struct rwlock_wp *rw)
@@ -179,6 +189,10 @@ static void rwlock_wp_exlock_int(struct rwlock_wp *rw)
 
 void rwlock_wp_exlock(struct rwlock_wp *rw)
 {
+    /* Only a recursive lock can be acquired again by its holder */
+    if (DEBUG_CHECKS && !(rw->rec && rw->ex_owner == get_curr_task()))
+        lock_rank_acquire_wait(rw->rank);
+
     kmutex_lock(&rw->m);
     {
         rwlock_wp_exlock_int(rw);
@@ -222,4 +236,8 @@ void rwlock_wp_exunlock(struct rwlock_wp *rw)
         rwlock_wp_exunlock_int(rw);
     }
     kmutex_unlock(&rw->m);
+
+    /* We are still the owner if the lock was acquired more than once */
+    if (DEBUG_CHECKS && rw->ex_owner != get_curr_task())
+        lock_rank_release_wait(rw->rank);
 }

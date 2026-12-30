@@ -171,17 +171,28 @@ void enable_preemption(void)
  */
 static u32 preempt_locks_held;
 
-void debug_preempt_lock_acquired(void)
-{
-    if (DEBUG_CHECKS)
-        preempt_locks_held++;
-}
-
-void debug_preempt_lock_released(void)
+/* `l` has just been acquired: for the first time, if its count is 1 */
+void debug_preempt_lock_acquired(struct preempt_lock *l)
 {
     if (DEBUG_CHECKS) {
+
+        preempt_locks_held++;
+
+        if (l->count == 1)
+            lock_rank_acquire_nowait(l->rank);
+    }
+}
+
+/* The opposite: if its count is 0, now `l` is free */
+void debug_preempt_lock_released(struct preempt_lock *l)
+{
+    if (DEBUG_CHECKS) {
+
         ASSERT(preempt_locks_held > 0);
         preempt_locks_held--;
+
+        if (!l->count)
+            lock_rank_release_nowait(l->rank);
     }
 }
 

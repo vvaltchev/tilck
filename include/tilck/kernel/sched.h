@@ -226,6 +226,14 @@ struct task {
      */
     u16 held_handles;
 
+#if DEBUG_CHECKS
+    /*
+     * The ranks of the locks that the task holds, or waits for, among the ones
+     * that can wait. Only the task itself changes them: see lock_rank.c.
+     */
+    u16 held_ranks[LRANK_TASK_SLOTS];
+#endif
+
     /* Kernel thread name, NULL for user tasks */
     const char *kthread_name;
 
@@ -345,6 +353,8 @@ static ALWAYS_INLINE bool is_preemption_enabled(void)
  *
  *    - Who holds it can acquire it again.
  *
+ *    - It has a place in the order of all the locks: see lock_rank.h.
+ *
  *    - Nobody sleeps, or is switched to another task, while holding one: see
  *      switch_to_task().
  *
@@ -366,8 +376,8 @@ struct preempt_lock {
 /* For preempt_lock_release_ex(): do as enable_preemption_nosched() */
 #define PREEMPT_LOCK_NOSCHED                               (1 << 0)
 
-void debug_preempt_lock_acquired(void);
-void debug_preempt_lock_released(void);
+void debug_preempt_lock_acquired(struct preempt_lock *l);
+void debug_preempt_lock_released(struct preempt_lock *l);
 bool debug_is_any_preempt_lock_held(void);
 
 static ALWAYS_INLINE void
@@ -384,7 +394,7 @@ preempt_lock_acquire(struct preempt_lock *l)
     l->count++;
 
     if (DEBUG_CHECKS)
-        debug_preempt_lock_acquired();
+        debug_preempt_lock_acquired(l);
 }
 
 static ALWAYS_INLINE void
@@ -394,7 +404,7 @@ preempt_lock_release_ex(struct preempt_lock *l, u32 flags)
     l->count--;
 
     if (DEBUG_CHECKS)
-        debug_preempt_lock_released();
+        debug_preempt_lock_released(l);
 
     if (flags & PREEMPT_LOCK_NOSCHED)
         enable_preemption_nosched();

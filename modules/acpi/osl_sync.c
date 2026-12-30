@@ -131,6 +131,15 @@ AcpiOsWaitSemaphore(
     if (ticks > INT_MAX)
         return_ACPI_STATUS(AE_BAD_PARAMETER);
 
+    /*
+     * ACPICA uses the semaphores also as its mutexes, but it's not said here
+     * which ones they are, and one task can release what another one acquired:
+     * nobody knows who holds them. What we can check is that who might have to
+     * wait here holds nothing that comes after the locks of ACPICA.
+     */
+    if (ticks > 0)
+        lock_rank_check_wait(LRANK_ACPI);
+
     rc = ksem_wait(s, (int)Units, (int)ticks);
 
     switch (rc) {

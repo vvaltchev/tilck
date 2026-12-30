@@ -1673,13 +1673,13 @@ public:
 
     explicit not_while_drawing(struct preempt_lock *l) : lock(l) { }
 
-    void debug_preempt_lock_acquired() override {
+    void debug_preempt_lock_acquired(struct preempt_lock *l) override {
 
         if (preempt_lock_is_held(&drawing_lock) && lock->count > last_count)
             wrong_acquires++;
 
         last_count = lock->count;
-        KernelSingleton::debug_preempt_lock_acquired();
+        KernelSingleton::debug_preempt_lock_acquired(l);
     }
 };
 
@@ -4717,7 +4717,14 @@ TEST_F(console_test_units, an_echo_does_not_break_a_sequence)
         ASSERT_EQ(expected.size(), 60u);
 
         reset_tty(); /* the keys need some room */
-        unit.func = [&]() { feed_key('k'); }; /* see kb_irq_bottom_half() */
+        unit.func = [&]() {
+
+            /* The key comes after the unit: see kb_irq_bottom_half() */
+            preempt_lock_release(&drawing_lock);
+            feed_key('k');
+            preempt_lock_acquire(&drawing_lock);
+        };
+
         sleepable_write(text.data(), text.size());
         unit.func = nullptr;
         ASSERT_EQ(cells(), expected) << "text: " << text;
@@ -6886,7 +6893,7 @@ public:
     function<void()> other;
     int sections_to_skip = 0;
 
-    void debug_preempt_lock_acquired() override {
+    void debug_preempt_lock_acquired(struct preempt_lock *l) override {
 
         if (other && !debug_is_any_preempt_lock_held()) {
 
@@ -6896,7 +6903,7 @@ public:
                 exchange(other, nullptr)();
         }
 
-        KernelSingleton::debug_preempt_lock_acquired();
+        KernelSingleton::debug_preempt_lock_acquired(l);
     }
 };
 

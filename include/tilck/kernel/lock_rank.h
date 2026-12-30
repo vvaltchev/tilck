@@ -10,7 +10,8 @@
  * the outermost lock to the innermost one. Who creates a lock gives it the rank
  * as an argument of its init function, and the rank never changes after that.
  * When all the code follows one list, tasks cannot wait for each other in a
- * circle: no deadlock is possible. There are three laws:
+ * circle: no deadlock is possible. A debug build panics at the first acquire
+ * against the order, even if nobody had to wait. There are three laws:
  *
  *    1. To acquire a lock, every lock held must have a LOWER rank.
  *
@@ -225,3 +226,46 @@ enum lock_rank {
  */
 #define LRANK_SEVERAL                              LRANK_SIGNALS
 #define LRANK_SEVERAL_UNDER                          LRANK_TASKS
+
+/* How many locks that can wait a task can hold: see struct task */
+#define LRANK_TASK_SLOTS                                       6
+
+/*
+ * What the locks call, in the debug builds: see lock_rank.c. The functions with
+ * `_wait` are for the locks that can wait, held by the current task, the ones
+ * with `_nowait` for the locks that cannot. A lock acquired again by who holds
+ * it calls none of them: see the second law.
+ */
+struct task;
+
+#if DEBUG_CHECKS
+
+    /* Before the wait: checks the order and records the lock as held */
+    void lock_rank_acquire_wait(u16 rank);
+
+    /* For a try that has succeeded: it cannot wait, so there is no check */
+    void lock_rank_acquired_by_try(u16 rank);
+
+    /* When the lock is really released */
+    void lock_rank_release_wait(u16 rank);
+
+    /* Just the check: could the current task acquire such a lock now? */
+    void lock_rank_check_wait(u16 rank);
+
+    void lock_rank_acquire_nowait(u16 rank);
+    void lock_rank_release_nowait(u16 rank);
+
+    /* `ti` is a new task: it holds nothing, even if it's a copy of another */
+    void lock_rank_reset_task(struct task *ti);
+
+#else
+
+    static ALWAYS_INLINE void lock_rank_acquire_wait(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_acquired_by_try(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_release_wait(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_check_wait(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_acquire_nowait(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_release_nowait(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_reset_task(struct task *ti) { }
+
+#endif
