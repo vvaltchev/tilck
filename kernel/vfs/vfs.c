@@ -783,6 +783,22 @@ int vfs_readlink(const char *path, char *buf)
     );
 }
 
+/*
+ * Every file is root's, and it stays so: the only ids that chown() takes are 0
+ * and -1, for each of the two. The latter means to leave the one that is there.
+ */
+static int
+vfs_check_new_owner(struct mnt_fs *fs, int owner, int group)
+{
+    if (!(fs->flags & VFS_FS_RW))
+        return -EROFS;
+
+    if ((owner != 0 && owner != -1) || (group != 0 && group != -1))
+        return -EPERM;
+
+    return 0;
+}
+
 static ALWAYS_INLINE int
 vfs_chown_impl(struct mnt_fs *fs,
                struct vfs_path *p,
@@ -793,10 +809,7 @@ vfs_chown_impl(struct mnt_fs *fs,
     if (!p->fs_path.inode)
         return -ENOENT;
 
-    if (!(fs->flags & VFS_FS_RW))
-        return -EROFS;
-
-    return (owner == 0 && group == 0) ? 0 : -EPERM;
+    return vfs_check_new_owner(fs, owner, group);
 }
 
 int vfs_chown(const char *path, int owner, int group, bool reslink)
@@ -1304,6 +1317,12 @@ int vfs_fchmod(fs_handle h, mode_t mode)
         return -EPERM;
 
     return fsops->chmod(hb->fs, fsops->get_inode(h), mode);
+}
+
+int vfs_fchown(fs_handle h, int owner, int group)
+{
+    struct fs_handle_base *hb = h;
+    return vfs_check_new_owner(hb->fs, owner, group);
 }
 
 int vfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)

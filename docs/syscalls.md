@@ -143,7 +143,8 @@ Notes:
 3. Tilck does not support *by design* multiple users nor any form of
    authentication. Therefore, the following statement is always true:
    UID == GID == EUID == EGID == 0. All the calls like setuid(), seteuid(),
-   setgid(), setegid(), chown() etc. succeed only when UID/GID == 0.
+   setgid(), setegid(), chown() etc. succeed only when UID/GID == 0. For the
+   calls of the chown() family, an id can be -1 too: it is left as it is.
 
 4. Because the lack of thread support, `gettid()` is the same as `getpid()`
 

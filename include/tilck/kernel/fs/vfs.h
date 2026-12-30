@@ -249,6 +249,7 @@ int vfs_ioctl(fs_handle h, ulong request, void *argp);
 int vfs_fstat64(fs_handle h, struct k_stat64 *statbuf);
 int vfs_getdents64(fs_handle h, struct linux_dirent64 *dirp, u32 bs);
 int vfs_fchmod(fs_handle h, mode_t mode);
+int vfs_fchown(fs_handle h, int owner, int group);
 int vfs_futimens(fs_handle h, const struct k_timespec64 times[2]);
 int vfs_fsync(fs_handle h);
 int vfs_fdatasync(fs_handle h);

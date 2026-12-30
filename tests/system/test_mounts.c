@@ -30,13 +30,14 @@ enum mnt_op {
     T_READLINK,         /* readlink(path)                        */
     T_CHOWN,            /* chown(path, 0, 0)                     */
     T_CHOWN_1,          /* chown(path, 1, 1)                     */
+    T_CHOWN_M1,         /* chown(path, -1, -1)                   */
     T_LCHOWN,           /* lchown(path, 0, 0)                    */
 };
 
 static const char *const mnt_op_names[] =
 {
     "mkdir", "rmdir", "unlink", "symlink", "chmod", "truncate", "utimes",
-    "readlink", "chown", "chown_1", "lchown",
+    "readlink", "chown", "chown_1", "chown_m1", "lchown",
 };
 
 struct mnt_case {
@@ -108,6 +109,7 @@ static const struct mnt_case rofs1_cases[] =
     { T_CHOWN,     RO_D,             EROFS     },
     { T_CHOWN,     "/initrd",        EROFS     },
     { T_CHOWN_1,   RO_F,             EROFS     },
+    { T_CHOWN_M1,  RO_F,             EROFS     },
     { T_LCHOWN,    RO_F,             EROFS     },
     { T_UTIMES,    RO_X,             ENOENT    },
     { T_UTIMES,    RO_F,             EROFS     },
@@ -164,6 +166,10 @@ mnt_call(enum mnt_op op, const char *path)
 
         case T_CHOWN_1:
             rc = chown(path, 1, 1);
+            break;
+
+        case T_CHOWN_M1:
+            rc = chown(path, -1, -1);
             break;
 
         case T_LCHOWN:
@@ -255,6 +261,7 @@ static const struct mnt_case mntpt1_cases[] =
     { T_TRUNCATE,  DEV_F,            EINVAL    },
     { T_CHOWN,     "/dev",           0         },
     { T_CHOWN,     DEV_F,            0         },
+    { T_CHOWN_M1,  DEV_F,            0         },
 };
 
 /* On a mount point, and in /dev, whose files are only the kernel's to make */

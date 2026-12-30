@@ -1084,11 +1084,7 @@ int sys_fchown(int fd, uid_t owner, gid_t group)
     if (!hb)
         return -EBADF;
 
-    if (!(hb->fs->flags & VFS_FS_RW))
-        rc = -EROFS;
-    else
-        rc = (owner == 0 && group == 0) ? 0 : -EPERM;
-
+    rc = vfs_fchown(hb, (int)owner, (int)group);
     put_fs_handle(hb);
     return rc;
 }

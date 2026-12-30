@@ -738,3 +738,94 @@ int cmd_perm4(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return failures != 0;
 }
+
+#define CHOWN1_F     "/tmp/chown1"
+#define CHOWN1_L     "/tmp/chown1_link"
+
+static const char *const chown1_calls[] =
+{
+    "chown", "lchown", "fchown", "fchownat", "fchownat(SYMLINK_NOFOLLOW)",
+};
+
+static int
+chown1_call(int call, int fd, uid_t uid, gid_t gid)
+{
+    const int nofollow = AT_SYMLINK_NOFOLLOW;
+
+    switch (call) {
+
+        case 0:
+            return chown(CHOWN1_F, uid, gid);
+
+        case 1:
+            return lchown(CHOWN1_L, uid, gid);
+
+        case 2:
+            return fchown(fd, uid, gid);
+
+        case 3:
+            return fchownat(AT_FDCWD, CHOWN1_F, uid, gid, 0);
+
+        default:
+            return fchownat(AT_FDCWD, CHOWN1_L, uid, gid, nofollow);
+    }
+}
+
+/* Is `res`, an errno or 0, the result for these ids? See cmd_chown1() */
+static bool
+chown1_is_expected(int res, bool good_ids)
+{
+    if (good_ids)
+        return res == 0;
+
+    /* EINVAL: the user namespace has no such id, as in the sandbox */
+    return res == EPERM || (res == EINVAL && !running_on_tilck());
+}
+
+/*
+ * The ids that the owner of a file can give to it: its own, and -1, which means
+ * to leave the one that is there, in any combination. With another id, for the
+ * user or for the group, it's an EPERM.
+ */
+int cmd_chown1(int argc, char **argv)
+{
+    const uid_t uids[] = { getuid(), -1, getuid() + 1 };
+    const gid_t gids[] = { getgid(), -1, getgid() + 1 };
+    int fd, rc, res, failures = 0;
+    struct stat st;
+
+    if (perm_skip())
+        return 0;
+
+    perm_make_file(CHOWN1_F);
+    perm_make_symlink(CHOWN1_F, CHOWN1_L);
+    fd = open(CHOWN1_F, O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    for (int i = 0; i < ARRAY_SIZE(chown1_calls) * 9; i++) {
+
+        const int call = i / 9;
+        const int u = i / 3 % 3;
+        const int g = i % 3;
+
+        rc = chown1_call(call, fd, uids[u], gids[g]);
+        res = rc < 0 ? errno : 0;
+
+        if (chown1_is_expected(res, u < 2 && g < 2))
+            continue;
+
+        printf("%s, ids: %d, %d: %d (%s)\n", chown1_calls[call],
+               (int)uids[u], (int)gids[g], res, strerror(res));
+
+        failures++;
+    }
+
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    failures += st.st_uid != uids[0] || st.st_gid != gids[0];
+
+    close(fd);
+    unlink(CHOWN1_L);
+    unlink(CHOWN1_F);
+    return failures != 0;
+}
