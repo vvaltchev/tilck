@@ -286,6 +286,23 @@ and the study is a piece of design work of its own.
 - **What the frame of a handler holds.** Whether the state of the FPU of the
   interrupted code has to be saved there too was not checked.
 
+**Added by the lock ranking, 2026-12-30** (`lock-ranking.html`). Two more
+points for the study, both about the order of the locks:
+
+- **Two signals' locks held together.** A signal that stops or ends a
+  process tells the parent with the lock of the child still held, so the
+  lock of the parent is taken inside it. The ranking allows several locks of
+  that rank only while the tasks' lock is held; the owner's decision of that
+  day: "keep it allowed with the tasks' lock held, for now". The other way
+  is to tell the parent after the lock of the child is released: then no two
+  signals' locks are ever held together and the exception goes away. It is a
+  change inside the sending of the signals.
+- **The sections that are still plain.** `sigaction()`, the delivery of the
+  signals and a stop change the signals of the current process first, and
+  then need the table of the tasks to tell the parent: the signals' lock and
+  then the tasks' one, against the list. When they take the names of the two
+  locks, they have to take the tasks' lock first, or be cut in two.
+
 ## A draw unit is bounded in bytes, not in work
 
 **Added:** 2026-12-27, from the review of the console that followed the

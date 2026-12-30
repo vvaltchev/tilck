@@ -314,7 +314,7 @@ build refuses an acquire that goes against the list.
 </p>
 <p class="meta">
 <span class="pill warn">proposed, 2026-12-30</span> &nbsp;
-<span class="pill ok">three points decided</span> &nbsp; Nothing here is
+<span class="pill ok">four points decided</span> &nbsp; Nothing here is
 implemented. Read on the tree at <code>d0ce60c37</code> (round 1 of
 <code>preempt_lock</code>). The map of the locks was made by three agents, by
 reading; the order, the rules and the choices are mine.
@@ -370,8 +370,9 @@ The sections with the preemption disabled are in
 </ul>
 <p><b>What you decided:</b> <code>printk()</code> works under any lock; the
 ranks are numbers up to 10000, with room to add one between two; only a
-recursive lock is taken again by its holder. <b>What I still need from
-you:</b> three answers, in <a href="#questions">chapter 7</a>.</p>
+recursive lock is taken again by its holder; several signals' locks
+together stay allowed with the tasks' lock held, for now. <b>What I still
+need from you:</b> two answers, in <a href="#questions">chapter 7</a>.</p>
 </div>
 
 <h2 id="rule">2. The rule</h2>
@@ -508,7 +509,11 @@ process tells the parent: the lock of the child is held, and the lock of the
 parent is taken inside. All of that happens inside the tasks' lock. So the
 rule for this rank is: <b>several signals' locks, only while the tasks' lock
 is held</b>. The tasks' lock is then what keeps two such chains apart, and the
-order among the signals' locks does not matter. Question 1 is about this.</p>
+order among the signals' locks does not matter.</p>
+<p><span class="pill ok">decided</span> It stays allowed, with the tasks'
+lock held, for now. The other way, to tell the parent after the lock of the
+child is released, is in <code>TODO.md</code> for when the signal handling
+is designed again, with the threads.</p>
 </details>
 
 <h2 id="ranks">3. The ranks</h2>
@@ -568,7 +573,7 @@ today.</p>
     <td>Outside <code>SIGNALS</code> for every signal that is sent.</td></tr>
 <tr><td class="num">6100</td><td class="r">SIGNALS</td><td class="n">process.signals_lock</td><td>one in each process</td>
     <td>The signals of a process</td>
-    <td>Several together, only with <code>TASKS</code> held (law 3).</td></tr>
+    <td><span class="pill ok">decided</span> Several together, only with <code>TASKS</code> held (law 3), for now.</td></tr>
 <tr><td class="num">6400</td><td class="r">ASPACE</td><td class="n">mappings_info.aspace_lock</td><td>one in each address space</td>
     <td>The mappings and the heap of a process</td>
     <td>Outside the next two in a page fault. <b>After <code>TASKS</code></b>, as <code>fork()</code> will take them in that order.</td></tr>
@@ -660,7 +665,7 @@ take none.</p>
 </ul>
 </div>
 
-<div class="gd"><div class="gd-head"><span><b>A lock that cannot wait</b></span><span><code>preempt_lock_acquire(), include/tilck/kernel/sched.h</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">struct preempt_lock {</span><span class="l del">    u32 count;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l del">        debug_preempt_lock_acquired();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">struct preempt_lock {</span><span class="l add">    <mark tabindex="0" title="You approved a count of 32 bits. 16 are enough for how many times one task takes the same lock again, and they make room for the rank with no change of size. Question 2.">u16 count</mark>;</span><span class="l add">    <mark tabindex="0" title="Set by preempt_lock_init(), or by the initializer of a static lock. Zero means that nobody gave a rank: the first acquire fails. With the count on 16 bits, the lock is 4 bytes as today.">u16 rank</mark>;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l add">        debug_preempt_lock_acquired(<mark tabindex="0" title="The hook that round 1 added already counts the locks held. It now also gets the lock: when the count is 1 it is a new acquire, and it is checked against the record and written in it. When the count is above 1, the holder took it again: a preempt_lock is recursive, and the ranks are not compared (law 2).">l</mark>);</span><span class="l">}</span></pre></div></div></div>
+<div class="gd"><div class="gd-head"><span><b>A lock that cannot wait</b></span><span><code>preempt_lock_acquire(), include/tilck/kernel/sched.h</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">struct preempt_lock {</span><span class="l del">    u32 count;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l del">        debug_preempt_lock_acquired();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">struct preempt_lock {</span><span class="l add">    <mark tabindex="0" title="You approved a count of 32 bits. 16 are enough for how many times one task takes the same lock again, and they make room for the rank with no change of size. Question 1.">u16 count</mark>;</span><span class="l add">    <mark tabindex="0" title="Set by preempt_lock_init(), or by the initializer of a static lock. Zero means that nobody gave a rank: the first acquire fails. With the count on 16 bits, the lock is 4 bytes as today.">u16 rank</mark>;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l add">        debug_preempt_lock_acquired(<mark tabindex="0" title="The hook that round 1 added already counts the locks held. It now also gets the lock: when the count is 1 it is a new acquire, and it is checked against the record and written in it. When the count is above 1, the holder took it again: a preempt_lock is recursive, and the ranks are not compared (law 2).">l</mark>);</span><span class="l">}</span></pre></div></div></div>
 
 <div class="gd"><div class="gd-head"><span><b>A lock that can wait</b></span><span><code>kmutex_lock(), kernel/kmutex.c</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="Today a mutex taken with the preemption disabled is noticed only here, when it is contended and the task has to sleep: the ASSERT of the scheduler fails. If the mutex is free, it is taken in silence.">enter_sleep_wait_state()</mark>;</span></pre></div><div class="pane new"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l add">    if (DEBUG_CHECKS &amp;&amp; !<mark tabindex="0" title="Law 2: the owner of a recursive mutex takes it again, and its count goes up below. For a mutex that is not recursive, the ASSERT that is there today still fails: the ranks give no way around it.">kmutex_is_curr_task_holding_lock(m)</mark>)</span><span class="l add">        <mark tabindex="0" title="It fails if the task holds a lock of this rank or of a higher one, or if any preempt_lock is held. Then it adds this rank to the list of the task.">debug_rank_acquire</mark>(m-&gt;rank);</span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="The check was made before the wait, free mutex or not. The record says that the task holds the lock from the check on: while it waits it acquires nothing else, so it is the same.">enter_sleep_wait_state()</mark>;</span></pre></div></div></div>
 
@@ -852,20 +857,14 @@ not fit as they are.</p>
     between two without changing the others.</li>
 <li><b>Law 2 is for the recursive locks only</b>, the ones that count their
     acquires. No lock becomes recursive because of the ranks.</li>
+<li><b>Several signals' locks together stay allowed, with the tasks' lock
+    held, for now.</b> To look at again when the signal handling is designed
+    as a whole, with the threads: it is in <code>TODO.md</code>.</li>
 </ul>
 </div>
 
 <dl class="q">
-<dt>1. Several signals' locks together: with the tasks' lock as the condition, or never?</dt>
-<dd>
-<p><b>With the condition (my proposal):</b> it is what the code does, and one
-place changes (change 2).</p>
-<p><b>Never:</b> the parent is told after the lock of the child is released.
-It is cleaner, and it is a change inside the sending of the signals. I would
-decide it with the signals for the threads, not now.</p>
-</dd>
-
-<dt>2. The rank as an argument of every init function, and the count of a <code>preempt_lock</code> on 16 bits?</dt>
+<dt>1. The rank as an argument of every init function, and the count of a <code>preempt_lock</code> on 16 bits?</dt>
 <dd>
 <p>You approved a count of 32 bits, kept in release builds. With 16 bits for
 the count and 16 for the rank, the lock is 4 bytes as today, in every build.
@@ -873,7 +872,7 @@ The alternative is a rank that exists only in debug builds, which makes the
 structures of the two builds differ.</p>
 </dd>
 
-<dt>3. The names?</dt>
+<dt>2. The names?</dt>
 <dd>
 <p><code>enum lock_rank</code>, with values <code>LRANK_FD_TABLE = 500</code>,
 <code>LRANK_TASKS = 5800</code>, ..., in a new header
