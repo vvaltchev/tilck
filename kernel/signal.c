@@ -819,11 +819,11 @@ int sys_kill(int pid, int sig)
          *    permission to send signals, except for process 1 (init)
          */
 
-        disable_preemption();
+        preempt_lock_acquire(&tasks_lock);
         {
             iterate_over_tasks(&kill_each_task, &sig);
         }
-        enable_preemption();
+        preempt_lock_release(&tasks_lock);
         return 0;
     }
 

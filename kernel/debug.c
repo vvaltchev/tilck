@@ -109,7 +109,7 @@ static const char *const wobj_type_str[] = {
  * delegates to debug_dump_pipe_state_for_obj() to print that pipe's
  * state.
  *
- * Runs under disable_preemption(); MUST NOT block. printk is OK because
+ * Runs with tasks_lock held; MUST NOT block. printk is OK because
  * it's preempt-safe.
  */
 static int dump_task_state_cb(void *obj, void *arg)
@@ -222,7 +222,7 @@ static int dump_task_state_cb(void *obj, void *arg)
 
 void debug_dump_all_tasks_state(void)
 {
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         printk("==== Task state dump (curr_tid=%d, switches=%llu) ====\n",
                get_curr_tid(),
@@ -232,7 +232,7 @@ void debug_dump_all_tasks_state(void)
 
         printk("==== End task dump ====\n");
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 }
 
 #endif /* KRN_HANG_DETECTION */

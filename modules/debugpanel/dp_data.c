@@ -164,11 +164,11 @@ tilck_sys_dp_get_tasks(ulong u_buf, ulong max_count, ulong _3, ulong _4)
     ctx.max = max_count;
     ctx.count = 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         iterate_over_tasks(dp_get_tasks_cb, &ctx);
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 
     rc = copy_to_user((void *)u_buf,
                       ctx.kbuf,

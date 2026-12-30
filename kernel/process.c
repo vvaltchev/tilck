@@ -655,7 +655,7 @@ int sys_setsid(void)
     int rc = -EPERM;
     struct process *pi = get_curr_proc();
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
 
     if (!sched_count_proc_in_group(pi->pid)) {
         pi->pgid = pi->pid;
@@ -664,7 +664,7 @@ int sys_setsid(void)
         rc = pi->sid;
     }
 
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return rc;
 }
 
@@ -676,12 +676,12 @@ int sys_getsid(int pid)
     if (!pid)
         return get_curr_proc()->sid;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         if ((pi = get_process(pid)))
             ret = pi->sid;
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return ret;
 }
 
@@ -740,11 +740,11 @@ bool is_proc_group_orphaned(int pgid)
 {
     struct proc_group_visit_ctx ctx = { .pgid = pgid, .has_link = false };
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         iterate_over_tasks(&proc_group_find_link, &ctx);
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return !ctx.has_link;
 }
 
@@ -848,7 +848,7 @@ int sys_setpgid(int pid, int pgid)
     if (pgid < 0)
         return -EINVAL;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         if ((pi = get_process(pid)))
             rc = setpgid_check_target(pi);
@@ -864,7 +864,7 @@ int sys_setpgid(int pid, int pgid)
         if (!rc)
             pi->pgid = pgid;
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return rc;
 }
 
@@ -876,12 +876,12 @@ int sys_getpgid(int pid)
     if (!pid)
         return get_curr_proc()->pgid;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         if ((pi = get_process(pid)))
             ret = pi->pgid;
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return ret;
 }
 
@@ -1111,7 +1111,7 @@ kthread_create2(kthread_func_ptr func, const char *name, int fl, void *arg)
 
     ASSERT(name != NULL);
     kthread_create_init_regs_arch(&r, func);
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
 
     tid = create_new_kernel_tid();
 
@@ -1152,6 +1152,6 @@ kthread_create2(kthread_func_ptr func, const char *name, int fl, void *arg)
     add_task(ti);
 
 end:
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return ret; /* tid or error */
 }

@@ -92,7 +92,7 @@ tilck_sys_dp_task_set_traced(ulong tid, ulong enabled, ulong _3, ulong _4)
     if ((int)tid >= KERNEL_TID_START)
         return -EPERM;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         ti = get_task((int)tid);
 
@@ -101,7 +101,7 @@ tilck_sys_dp_task_set_traced(ulong tid, ulong enabled, ulong _3, ulong _4)
         else
             ti->traced = enabled ? true : false;
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 
     return rc;
 }
@@ -306,11 +306,11 @@ tilck_sys_dp_task_get_traced_tids_and_clear(ulong u_buf, ulong max,
     ctx.max = max;
     ctx.written = 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         iterate_over_tasks(tilck_sys_dp_task_get_traced_tids_and_clear_cb,&ctx);
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 
     if (ctx.written) {
         rc = copy_to_user((void *)u_buf, kbuf, ctx.written * sizeof(s32));

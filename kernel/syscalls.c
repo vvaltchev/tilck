@@ -287,11 +287,11 @@ kernel_shutdown(void)
     __in_kernel_shutdown = true;
     printk("The system is shutting down.\n");
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         iterate_over_tasks(&stop_all_user_tasks, NULL);
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 
     /* Give kernel threads a chance to run and complete their work */
     for (int i = 0; i < 10; i++)

@@ -20,6 +20,7 @@ atomic_int_t __need_resched;                 /* see docs/atomics.md */
 
 struct task *kernel_process;
 struct process *kernel_process_pi;
+struct preempt_lock tasks_lock;              /* see sched.h */
 
 /*
  * Runnable tasks tree.
@@ -218,7 +219,7 @@ get_traced_tasks_count(void)
     struct task *ti;
     int count = 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         bintree_in_order_visit_start(&ctx,
                                      tree_by_tid_root,
@@ -231,7 +232,7 @@ get_traced_tasks_count(void)
                 count++;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return count;
 }
 
@@ -241,7 +242,7 @@ int sched_count_proc_in_group(int pgid)
     struct task *ti;
     int count = 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         bintree_in_order_visit_start(&ctx,
                                      tree_by_tid_root,
@@ -255,7 +256,7 @@ int sched_count_proc_in_group(int pgid)
                 count++;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return count;
 }
 
@@ -265,7 +266,7 @@ int sched_get_session_of_group(int pgid)
     struct task *ti;
     int sid = -ESRCH;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         bintree_in_order_visit_start(&ctx,
                                      tree_by_tid_root,
@@ -281,7 +282,7 @@ int sched_get_session_of_group(int pgid)
             }
         }
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return sid;
 }
 
@@ -1117,7 +1118,7 @@ void add_task(struct task *ti)
 
 void remove_task(struct task *ti)
 {
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         ASSERT_TASK_STATE(atomic_load(&ti->state), TASK_STATE_ZOMBIE);
 
@@ -1131,7 +1132,7 @@ void remove_task(struct task *ti)
 
         free_task(ti);
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 }
 
 /*
@@ -1624,7 +1625,7 @@ int send_signal_to_group(int pgid, int sig)
     int count = 0;
     struct process *curr_pi = get_curr_proc();
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
 
     bintree_in_order_visit_start(&ctx,
                                  tree_by_tid_root,
@@ -1650,7 +1651,7 @@ int send_signal_to_group(int pgid, int sig)
     if (leader)
         send_signal(leader->pid, sig, true); /* kill the leader last */
 
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 
     if (curr_pi->pgid == pgid) {
 
@@ -1670,7 +1671,7 @@ int send_signal_to_session(int sid, int sig)
     int count = 0;
     struct process *curr_pi = get_curr_proc();
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
 
     bintree_in_order_visit_start(&ctx,
                                  tree_by_tid_root,
@@ -1696,7 +1697,7 @@ int send_signal_to_session(int sid, int sig)
     if (leader)
         send_signal(leader->pid, sig, true); /* kill the leader last */
 
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 
     /* kill the current process, as _very_ last */
     if (curr_pi->pgid == sid) {

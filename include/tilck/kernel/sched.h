@@ -614,6 +614,13 @@ NODISCARD int kthread_create2(kthread_func_ptr func,
 #define kthread_create(func, fl, arg)  \
     kthread_create2(func, #func, (fl), (arg))
 
+/*
+ * It guards the table of all the tasks and their family ties: the parent and
+ * the children of each process, its group and its session. See get_task() and
+ * iterate_over_tasks().
+ */
+extern struct preempt_lock tasks_lock;
+
 int iterate_over_tasks(bintree_visit_cb func, void *arg);
 int sched_count_proc_in_group(int pgid);
 int sched_get_session_of_group(int pgid);
