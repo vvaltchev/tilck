@@ -7,10 +7,12 @@
 #include <stdlib.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <time.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <sys/types.h>
 #include <sys/select.h>
+#include <sys/syscall.h>
 
 #include "devshell.h"
 
@@ -501,4 +503,148 @@ int cmd_select6(int argc, char **argv)
     close(pipefd[0]);
     close(pipefd[1]);
     return wrong != 0;
+}
+
+/*
+ * How long `n` calls of select() take, one after the other, each with a timeout
+ * of `usec` and with nothing ready: `fd` is an empty pipe. In microseconds.
+ */
+static long
+select7_wait(int fd, int usec, int n)
+{
+    struct timespec t0, t1;
+    struct timeval tv;
+    fd_set set;
+    int rc;
+
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+
+    for (int i = 0; i < n; i++) {
+        tv = (struct timeval) { .tv_usec = usec };
+        FD_ZERO(&set);
+        FD_SET(fd, &set);
+        rc = select(fd + 1, &set, NULL, NULL, &tv);
+        DEVSHELL_CMD_ASSERT(rc == 0 && !FD_ISSET(fd, &set));
+    }
+
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    return (long)(t1.tv_sec - t0.tv_sec) * 1000000 +
+           (t1.tv_nsec - t0.tv_nsec) / 1000;
+}
+
+/*
+ * select() does not wait with a timeout of zero. With any other one, it does,
+ * and not for less than that: also if it's not a whole number of timer ticks.
+ */
+int cmd_select7(int argc, char **argv)
+{
+    static const int usecs[] = { 1000, 6000 };
+    const int n = 100;
+    int rc, pipefd[2], wrong = 0;
+    long us;
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    /* A tick is of 1 ms or more. Not just once: the host can be busy */
+    for (int i = 0; i < 5; i++) {
+
+        us = select7_wait(pipefd[0], 0, n);
+        printf("%d calls with no time to wait: %ld us\n", n, us);
+
+        if (us < n * 1000 / 2)
+            break;
+    }
+
+    wrong += us >= n * 1000 / 2;
+
+    for (int i = 0; i < ARRAY_SIZE(usecs); i++) {
+
+        us = select7_wait(pipefd[0], usecs[i], 10);
+        printf("10 calls with %d us to wait: %ld us\n", usecs[i], us);
+
+        /* The first call can begin in the middle of a tick */
+        wrong += us < 8 * usecs[i];
+    }
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return wrong != 0;
+}
+
+#if defined(SYS__newselect)
+    #define SELECT_SYSCALL       SYS__newselect
+#elif defined(SYS_select)
+    #define SELECT_SYSCALL       SYS_select
+#endif
+
+/*
+ * The timeouts that the system call takes, and what it writes back there when
+ * nothing is ready in time. The C library is of no use for that: select() has
+ * its own checks of the timeout, and calls the kernel with a copy of it.
+ */
+int cmd_select8(int argc, char **argv)
+{
+#ifdef SELECT_SYSCALL
+
+    static const struct {
+
+        long tv[2];
+        int rc;
+        int err;
+
+    } cases[] = {
+
+        { {  0,       0 },  0, 0      },
+        { {  0,    1000 },  0, 0      },
+        { {  0, 1000000 },  1, 0      },
+        { {  0,      -1 }, -1, EINVAL },
+        { { -1,       0 }, -1, EINVAL },
+        { {  1,   -1000 }, -1, EINVAL },
+    };
+
+    int rc, err, empty[2], ready[2], wrong = 0;
+
+    rc = pipe(empty);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = pipe(ready);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = write(ready[1], "a", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        const int fd = cases[i].rc ? ready[0] : empty[0];
+        const long *const tv = cases[i].tv;
+        long t[2] = { tv[0], tv[1] };
+        bool ok;
+        fd_set set;
+
+        FD_ZERO(&set);
+        FD_SET(fd, &set);
+        rc = syscall(SELECT_SYSCALL, fd + 1, &set, NULL, NULL, t);
+        err = rc < 0 ? errno : 0;
+        ok = rc == cases[i].rc && err == cases[i].err;
+
+        if (!rc)
+            ok = ok && !t[0] && !t[1];                    /* no time left */
+        else if (err)
+            ok = ok && t[0] == tv[0] && t[1] == tv[1];    /* as it was */
+
+        printf("[%s] {%ld, %ld}: rc: %d, errno: %d, after: {%ld, %ld}\n",
+               ok ? "ok" : "WRONG", tv[0], tv[1], rc, err, t[0], t[1]);
+
+        wrong += !ok;
+    }
+
+    close(empty[0]);
+    close(empty[1]);
+    close(ready[0]);
+    close(ready[1]);
+    return wrong != 0;
+
+#else
+    printf("[SKIP]: there is only pselect6() on this architecture\n");
+    return 0;
+#endif
 }

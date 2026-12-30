@@ -2,6 +2,7 @@
 
 #include <tilck_gen_headers/config_userlim.h>
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/utils.h>
 
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/user.h>
@@ -444,11 +445,15 @@ int sys_select(int user_nfds,
         if (copy_from_user(&tv, user_tv, sizeof(tv)))
             return -EFAULT;
 
+        if (tv.tv_sec < 0 || tv.tv_usec < 0)
+            return -EINVAL;
+
+        /* Rounded up, as for pselect6(): only a timeout of zero is no wait */
         ticks = (u64)tv.tv_sec * KRN_TIMER_HZ;
-        ticks += (u64)tv.tv_usec / (1000000 / KRN_TIMER_HZ);
+        ticks += div_round_up64((u64)tv.tv_usec, 1000000 / KRN_TIMER_HZ);
 
         /* NOTE: select() can't sleep for more than UINT32_MAX ticks */
-        ticks = CLAMP(ticks, 1u, UINT32_MAX);
+        ticks = MIN(ticks, UINT32_MAX);
     }
 
     start = get_ticks();
