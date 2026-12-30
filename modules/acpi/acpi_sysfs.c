@@ -673,11 +673,12 @@ register_acpi_obj_in_sysfs(ACPI_HANDLE parent_obj,
 
     if (sysfs_register_obj(NULL, s_parent, name, s_obj) < 0) {
 
-        if (obj) {
+        if (obj)
             AcpiDetachData(obj, &acpi_sysobj_data_dtor);
-            sysfs_destroy_unregistered_obj(s_obj);
-        }
+        else
+            dir_acpi_root = NULL;
 
+        sysfs_destroy_unregistered_obj(s_obj);
         return AE_NO_MEMORY;
     }
 
