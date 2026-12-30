@@ -22,6 +22,14 @@ static struct gdt_entry *gdt = initial_gdt_in_bss;
 static s32 *gdt_refcount = initial_gdt_refcount_in_bss;
 
 /*
+ * Guards the table and the slots of a process (`gdt_entries`): a free entry is
+ * still free when it gets used, and the table does not change while it's copied
+ * to a bigger one. fork(), execve() and exit() change the ref-counts too: they
+ * don't acquire it, but they do that with the preemption disabled.
+ */
+static struct preempt_lock gdt_lock;
+
+/*
  * Tilck doesn't use i386's tasks because they don't exist in many
  * architectures. Therefore, we have just need a two tss entries: one generic
  * and one dedicated for the double-fault handling.
@@ -142,7 +150,7 @@ static NODISCARD int gdt_expand(void)
     void *new_gdt_refcount;
 
     ASSERT(are_interrupts_enabled());
-    disable_preemption();
+    preempt_lock_acquire(&gdt_lock);
     {
         old_gdt_ptr = gdt;
         old_gdt_refcount_ptr = gdt_refcount;
@@ -150,14 +158,14 @@ static NODISCARD int gdt_expand(void)
         new_size = gdt_size * 2;
 
         if (new_size > 64 * KB) {
-            enable_preemption();
+            preempt_lock_release(&gdt_lock);
             return -ENOMEM;
         }
 
         new_gdt = kzalloc_array_obj(struct gdt_entry, new_size);
 
         if (!new_gdt) {
-            enable_preemption();
+            preempt_lock_release(&gdt_lock);
             return -ENOMEM;
         }
 
@@ -165,7 +173,7 @@ static NODISCARD int gdt_expand(void)
 
         if (!new_gdt_refcount) {
             kfree2(new_gdt, new_size);
-            enable_preemption();
+            preempt_lock_release(&gdt_lock);
             return -1;
         }
 
@@ -181,7 +189,7 @@ static NODISCARD int gdt_expand(void)
         }
         enable_interrupts_forced();
     }
-    enable_preemption();
+    preempt_lock_release(&gdt_lock);
 
     if (old_gdt_ptr != initial_gdt_in_bss) {
 
@@ -198,7 +206,7 @@ int gdt_add_entry(struct gdt_entry *e)
 {
     int rc = -1;
 
-    disable_preemption();
+    preempt_lock_acquire(&gdt_lock);
     {
         for (u32 n = 1; n < gdt_size; n++) {
             if (!gdt[n].access) {
@@ -208,7 +216,7 @@ int gdt_add_entry(struct gdt_entry *e)
             }
         }
     }
-    enable_preemption();
+    preempt_lock_release(&gdt_lock);
     return rc;
 }
 
@@ -399,7 +407,7 @@ int sys_set_thread_area(void *arg)
     if (rc != 0)
         return -EFAULT;
 
-    disable_preemption();
+    preempt_lock_acquire(&gdt_lock);
 
     if (!(dc.flags == USER_DESC_FLAGS_EMPTY && !dc.base_addr && !dc.limit)) {
         gdt_set_entry(&e, dc.base_addr, dc.limit, 0, 0);
@@ -482,7 +490,7 @@ int sys_set_thread_area(void *arg)
      */
 
 out:
-    enable_preemption();
+    preempt_lock_release(&gdt_lock);
 
     if (!rc) {
 
