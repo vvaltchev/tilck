@@ -21,8 +21,8 @@ struct locked_file {
 /*
  * Creates the lock object of a file that has none, owned by `subsys`.
  *
- * Preemption is disabled since the caller looked for the object: otherwise, two
- * tasks could both find none and create one each. It is disabled also from the
+ * `pss_tree_lock` is held since the caller looked for the object: otherwise,
+ * two tasks could both find none and create one each. It is held also from the
  * last release of an object to its removal from the tree: otherwise, a task
  * could find and retain an object that is about to be freed. Nothing in these
  * two steps sleeps: the real lock, if the FS has one, is never waited for.
@@ -94,7 +94,7 @@ acquire_subsys_flock(struct mnt_fs *fs,
     struct locked_file *lf;
     int rc = 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&fs->pss_tree_lock);
     {
         lf = bintree_find_ptr(fs->pss_lock_root,
                               i,
@@ -116,7 +116,7 @@ acquire_subsys_flock(struct mnt_fs *fs,
             rc = -ETXTBSY;      /* the lock is owned by another subsystem */
         }
     }
-    enable_preemption();
+    preempt_lock_release(&fs->pss_tree_lock);
     return rc;
 }
 
@@ -169,13 +169,15 @@ destroy_subsys_flock(struct locked_file *lf)
 void
 release_subsys_flock(struct locked_file *lf)
 {
+    struct mnt_fs *const fs = lf->fs; /* `lf` might be freed below */
+
     /* A single step with the destruction: see create_subsys_flock() */
-    disable_preemption();
+    preempt_lock_acquire(&fs->pss_tree_lock);
     {
         if (!release_obj(lf))
             destroy_subsys_flock(lf);
     }
-    enable_preemption();
+    preempt_lock_release(&fs->pss_tree_lock);
 }
 
 int

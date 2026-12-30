@@ -6,6 +6,7 @@
 
 #include <tilck/kernel/list.h>
 #include <tilck/kernel/sync.h>
+#include <tilck/kernel/sched.h>
 #include <tilck/kernel/hal_types.h>
 
 /* Forward declarations */
@@ -76,6 +77,7 @@ struct mnt_fs {
 
     REF_COUNTED_OBJECT;
 
+    struct preempt_lock pss_tree_lock; /* Guards the tree below: see flock.c */
     struct locked_file *pss_lock_root; /* Per SubSystem lock tree root */
     const char *fs_type_name;          /* Statically allocated: do NOT free() */
     u32 device_id;

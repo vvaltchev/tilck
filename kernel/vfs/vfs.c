@@ -1411,6 +1411,7 @@ create_fs_obj(const char *type,
     if (!fs)
         return NULL;
 
+    preempt_lock_init(&fs->pss_tree_lock);
     fs->pss_lock_root = NULL;
     fs->fs_type_name = type;
     fs->fsops = fsops;
