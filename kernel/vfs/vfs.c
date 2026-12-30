@@ -914,35 +914,27 @@ vfs_is_fs_root(struct vfs_path *p)
 }
 
 /*
- * Looks up again the last component of `p` in the directory it was found in
- * and refreshes `p->fs_path` with the result, which must still be the same
- * file: otherwise, fails with -ENOENT. Used after the file system has been
- * unlocked for a while, with just the directory retained: the entry might be
- * gone, or might name another file now.
+ * Looks up again the last component of `p` in the directory it was found in,
+ * and refreshes `p->fs_path` with what it names now. Used after the file system
+ * has been unlocked for a while, with just the directory retained: the entry
+ * might be gone, and then there's no inode, or it might name another file now,
+ * of any type.
  *
- * NOTE: the file might be gone too. Until the new look-up, its inode is just an
- * address, that a new file can have by now. If that one has the same name and
- * the same type, it's as good as the first one: the path leads to it. The type
- * counts because a path with a slash at its end leads only to a directory.
+ * NOTE: as the path leads to the new file, that's as good as the first one. But
+ * nothing that was true for the first one is true for it: whatever the caller
+ * needs from the file, as its type, has to be checked after this.
  */
-static int
+static void
 vfs_lookup_again(struct vfs_path *p)
 {
-    struct fs_path fsp;
     ssize_t len;
 
     /* The root of a file system has no entry with a name to look up */
     if (vfs_is_fs_root(p))
-        return 0;
+        return;
 
     len = (ssize_t)vfs_last_comp_len(p);
-    vfs_get_entry(p->fs, p->fs_path.dir_inode, p->last_comp, len, &fsp);
-
-    if (fsp.inode != p->fs_path.inode || fsp.type != p->fs_path.type)
-        return -ENOENT;
-
-    p->fs_path = fsp;
-    return 0;
+    vfs_get_entry(p->fs, p->fs_path.dir_inode, p->last_comp, len, &p->fs_path);
 }
 
 /* The error of an operation on two paths that resolved to different fs */
@@ -1184,8 +1176,7 @@ vfs_rename_impl(struct mnt_fs *fs,
 {
     int rc;
 
-    if ((rc = vfs_lookup_again(oldp)))
-        return rc;
+    vfs_lookup_again(oldp);
 
     if ((rc = vfs_rename_check_entries(oldp, newp)))
         return rc;
@@ -1310,8 +1301,11 @@ vfs_link_impl(struct mnt_fs *fs,
      * name in the path is the one of the symlink.
      */
     if (oldp->fs_path.type != VFS_DIR) {
-        if ((rc = vfs_lookup_again(oldp)))
-            return rc;
+
+        vfs_lookup_again(oldp);
+
+        if (!oldp->fs_path.inode)
+            return -ENOENT;
     }
 
     return fs->fsops->link(fs, oldp, newp);

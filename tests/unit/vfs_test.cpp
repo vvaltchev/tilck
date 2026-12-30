@@ -620,6 +620,103 @@ TEST_F(vfs_ramfs, link_of_a_directory_just_replaced_by_a_file)
     EXPECT_EQ(vfs_stat64("/b", &st, false), -ENOENT);
 }
 
+/*
+ * Another file takes the name of the old one while rename() or link() is
+ * between its two paths. The name is there the whole time, so they cannot fail:
+ * they work on the new file. The old one goes away.
+ */
+TEST_F(vfs_ramfs, rename_or_link_of_a_file_just_replaced)
+{
+    int (*const funcs[])(const char *, const char *) = {
+        &vfs_rename, &vfs_link,
+    };
+
+    task_after_shunlock task(mnt_fs);
+    char buf[4] = {0};
+    fs_handle h;
+
+    for (const auto &func : funcs) {
+
+        const size_t used_mem = debug_kmalloc_get_used_mem();
+
+        create_file("/a", "old");
+        create_file("/other", "new");
+        task.other = []() { EXPECT_EQ(vfs_rename("/other", "/a"), 0); };
+
+        ASSERT_EQ(func("/a", "/b"), 0);
+        EXPECT_FALSE(task.other);
+
+        ASSERT_EQ(vfs_open("/b", &h, O_RDONLY, 0), 0);
+        EXPECT_EQ(vfs_read(h, buf, 3), 3);
+        EXPECT_STREQ(buf, "new");
+        vfs_close(h);
+
+        EXPECT_EQ(vfs_unlink("/a"), func == &vfs_link ? 0 : -ENOENT);
+        EXPECT_EQ(vfs_unlink("/b"), 0);
+        EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+    }
+}
+
+/*
+ * The same, when the new file is not of the type of the old one. What rename()
+ * and link() can do with a file depends on its type: the new one counts.
+ */
+TEST_F(vfs_ramfs, rename_or_link_of_a_file_just_replaced_by_another_type)
+{
+    const struct {
+        int (*func)(const char *, const char *);
+        bool dir_first;         /* a file takes the place of a directory */
+        const char *oldpath;
+        const char *newpath;
+        int rc;
+    } cases[] = {
+        { &vfs_rename, false, "/a",  "/new",  0        },
+        { &vfs_rename, false, "/a/", "/new",  0        },
+        { &vfs_rename, false, "/a",  "/file", -ENOTDIR },
+        { &vfs_rename, false, "/a",  "/a/x",  -EINVAL  },
+        { &vfs_link,   false, "/a",  "/new",  -EPERM   },
+        { &vfs_rename, true,  "/a",  "/new",  0        },
+        { &vfs_rename, true,  "/a/", "/new",  -ENOTDIR },
+        { &vfs_rename, true,  "/a",  "/dir",  -EISDIR  },
+    };
+
+    const auto remove = [](const char *path) {
+        return vfs_unlink(path) ? vfs_rmdir(path) : 0;
+    };
+
+    const size_t used_mem = debug_kmalloc_get_used_mem();
+    task_after_shunlock task(mnt_fs);
+    struct k_stat64 st;
+
+    for (const auto &c : cases) {
+
+        SCOPED_TRACE(string(c.oldpath) + " -> " + c.newpath);
+
+        create_file("/file", "abc");
+        create_file(c.dir_first ? "/other" : "/a", "abc");
+        ASSERT_EQ(vfs_mkdir("/dir", 0755), 0);
+        ASSERT_EQ(vfs_mkdir(c.dir_first ? "/a" : "/other", 0755), 0);
+
+        task.other = [&]() {
+            EXPECT_EQ(remove("/a"), 0);
+            EXPECT_EQ(vfs_rename("/other", "/a"), 0);
+        };
+
+        EXPECT_EQ(c.func(c.oldpath, c.newpath), c.rc);
+        EXPECT_FALSE(task.other);
+
+        /* The new file has the new name, if that worked, or else the old one */
+        ASSERT_EQ(vfs_stat64(c.rc ? "/a" : "/new", &st, false), 0);
+        EXPECT_EQ(!!S_ISDIR(st.st_mode), !c.dir_first);
+        EXPECT_EQ(remove(c.rc ? "/new" : "/a"), -ENOENT);
+
+        EXPECT_EQ(remove(c.rc ? "/a" : "/new"), 0);
+        EXPECT_EQ(remove("/file"), 0);
+        EXPECT_EQ(remove("/dir"), 0);
+        EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+    }
+}
+
 /* Where, in the close of a file, another task can run: see task_in_a_close */
 enum close_point {
 
