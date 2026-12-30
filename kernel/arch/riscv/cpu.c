@@ -155,11 +155,17 @@ bool allocate_fpu_regs(arch_task_members_t *arch_fields)
     return true;
 }
 
+/*
+ * Guards the FPU registers while the kernel uses them, and `fpu_kernel_regs`,
+ * where the values of the current task wait meanwhile: a task switch does not
+ * save the ones of the kernel.
+ */
+static struct preempt_lock fpu_context_lock;
 static volatile bool in_fpu_context;
 
 void fpu_context_begin(void)
 {
-    disable_preemption();
+    preempt_lock_acquire(&fpu_context_lock);
 
     /* NOTE: nested FPU contexts are NOT allowed (unless we're in panic) */
 
@@ -180,7 +186,7 @@ void fpu_context_end(void)
     hw_fpu_disable();
 
     in_fpu_context = false;
-    enable_preemption();
+    preempt_lock_release(&fpu_context_lock);
 }
 
 void init_fpu_memcpy(void)
