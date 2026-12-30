@@ -969,3 +969,31 @@ int cmd_ppoll2(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
+
+/*
+ * poll() does not wait for less than its timeout, also if that's not a whole
+ * number of timer ticks.
+ */
+int cmd_poll9(int argc, char **argv)
+{
+    const int n = 4, ms = 7;
+    struct timespec t0, t1;
+    long us;
+    int rc;
+
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+
+    for (int i = 0; i < n; i++) {
+        rc = poll(NULL, 0, ms);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    us = (long)(t1.tv_sec - t0.tv_sec) * 1000000 +
+         (t1.tv_nsec - t0.tv_nsec) / 1000;
+
+    printf("%d calls with %d ms to wait: %ld us\n", n, ms, us);
+
+    /* The first call can begin in the middle of a tick */
+    return us < (n - 1) * ms * 1000;
+}

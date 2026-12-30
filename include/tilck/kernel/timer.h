@@ -3,6 +3,8 @@
 #pragma once
 #include <tilck_gen_headers/config_sched.h>
 #include <tilck/common/basic_defs.h>
+#include <tilck/common/utils.h>
+
 #include <tilck/kernel/bintree.h>
 #include <tilck/kernel/list.h>
 
@@ -17,10 +19,11 @@ void kernel_sleep_sig(u64 ticks); /* the same, unless a signal is pending */
 void kernel_sleep_ms(u64 ms);  /* sleep for `ms` milliseconds */
 void delay_us(u32 us);         /* busy-wait for `us` microseconds */
 
+/* Rounded up: who waits for `ms` milliseconds must not wait less than that */
 static ALWAYS_INLINE u64
 ms_to_ticks(u64 ms)
 {
-    return ms / (1000 / KRN_TIMER_HZ);
+    return div_round_up64(ms, 1000 / KRN_TIMER_HZ);
 }
 
 u64 get_ticks(void);

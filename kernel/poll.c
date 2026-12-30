@@ -351,7 +351,7 @@ int sys_poll(struct pollfd *user_fds, nfds_t nfds, int timeout)
     u64 ticks = WAIT_FOREVER;
 
     if (timeout >= 0)
-        ticks = timeout ? MAX(ms_to_ticks((u64)timeout), 1u) : 0;
+        ticks = ms_to_ticks((u64)timeout);
 
     return do_poll(user_fds, nfds, ticks);
 }
