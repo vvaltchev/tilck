@@ -313,9 +313,8 @@ Lock ranking: every lock of the kernel gets a place in one list, and a debug
 build refuses an acquire that goes against the list.
 </p>
 <p class="meta">
-<span class="pill warn">proposed, 2026-12-30</span> &nbsp;
-<span class="pill ok">four points decided</span> &nbsp; Nothing here is
-implemented. Read on the tree at <code>d0ce60c37</code> (round 1 of
+<span class="pill ok">approved, 2026-12-30</span> &nbsp; The implementation
+is in progress. Read on the tree at <code>d0ce60c37</code> (round 1 of
 <code>preempt_lock</code>). The map of the locks was made by three agents, by
 reading; the order, the rules and the choices are mine.
 The sections with the preemption disabled are in
@@ -329,7 +328,7 @@ The sections with the preemption disabled are in
 <li><a href="#check">How it is checked</a></li>
 <li><a href="#first">What has to change first</a></li>
 <li><a href="#later">What the list says about the code to come</a></li>
-<li><a href="#questions">What you decided, and questions for you</a></li>
+<li><a href="#questions">What you decided</a></li>
 <li><a href="#steps">The steps</a></li>
 <li><a href="#map">How the map was made</a></li>
 </ol></nav>
@@ -371,8 +370,9 @@ The sections with the preemption disabled are in
 <p><b>What you decided:</b> <code>printk()</code> works under any lock; the
 ranks are numbers up to 10000, with room to add one between two; only a
 recursive lock is taken again by its holder; several signals' locks
-together stay allowed with the tasks' lock held, for now. <b>What I still
-need from you:</b> two answers, in <a href="#questions">chapter 7</a>.</p>
+together stay allowed with the tasks' lock held, for now; the rank is an
+argument of each init function; the names. All of it is in
+<a href="#questions">chapter 7</a>.</p>
 </div>
 
 <h2 id="rule">2. The rule</h2>
@@ -665,7 +665,7 @@ take none.</p>
 </ul>
 </div>
 
-<div class="gd"><div class="gd-head"><span><b>A lock that cannot wait</b></span><span><code>preempt_lock_acquire(), include/tilck/kernel/sched.h</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">struct preempt_lock {</span><span class="l del">    u32 count;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l del">        debug_preempt_lock_acquired();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">struct preempt_lock {</span><span class="l add">    <mark tabindex="0" title="You approved a count of 32 bits. 16 are enough for how many times one task takes the same lock again, and they make room for the rank with no change of size. Question 1.">u16 count</mark>;</span><span class="l add">    <mark tabindex="0" title="Set by preempt_lock_init(), or by the initializer of a static lock. Zero means that nobody gave a rank: the first acquire fails. With the count on 16 bits, the lock is 4 bytes as today.">u16 rank</mark>;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l add">        debug_preempt_lock_acquired(<mark tabindex="0" title="The hook that round 1 added already counts the locks held. It now also gets the lock: when the count is 1 it is a new acquire, and it is checked against the record and written in it. When the count is above 1, the holder took it again: a preempt_lock is recursive, and the ranks are not compared (law 2).">l</mark>);</span><span class="l">}</span></pre></div></div></div>
+<div class="gd"><div class="gd-head"><span><b>A lock that cannot wait</b></span><span><code>preempt_lock_acquire(), include/tilck/kernel/sched.h</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">struct preempt_lock {</span><span class="l del">    u32 count;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l del">        debug_preempt_lock_acquired();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">struct preempt_lock {</span><span class="l add">    <mark tabindex="0" title="You approved a count of 32 bits. 16 are enough for how many times one task takes the same lock again, and they make room for the rank with no change of size. You agreed.">u16 count</mark>;</span><span class="l add">    <mark tabindex="0" title="Set by preempt_lock_init(), or by the initializer of a static lock. Zero means that nobody gave a rank: the first acquire fails. With the count on 16 bits, the lock is 4 bytes as today.">u16 rank</mark>;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l add">        debug_preempt_lock_acquired(<mark tabindex="0" title="The hook that round 1 added already counts the locks held. It now also gets the lock: when the count is 1 it is a new acquire, and it is checked against the record and written in it. When the count is above 1, the holder took it again: a preempt_lock is recursive, and the ranks are not compared (law 2).">l</mark>);</span><span class="l">}</span></pre></div></div></div>
 
 <div class="gd"><div class="gd-head"><span><b>A lock that can wait</b></span><span><code>kmutex_lock(), kernel/kmutex.c</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="Today a mutex taken with the preemption disabled is noticed only here, when it is contended and the task has to sleep: the ASSERT of the scheduler fails. If the mutex is free, it is taken in silence.">enter_sleep_wait_state()</mark>;</span></pre></div><div class="pane new"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l add">    if (DEBUG_CHECKS &amp;&amp; !<mark tabindex="0" title="Law 2: the owner of a recursive mutex takes it again, and its count goes up below. For a mutex that is not recursive, the ASSERT that is there today still fails: the ranks give no way around it.">kmutex_is_curr_task_holding_lock(m)</mark>)</span><span class="l add">        <mark tabindex="0" title="It fails if the task holds a lock of this rank or of a higher one, or if any preempt_lock is held. Then it adds this rank to the list of the task.">debug_rank_acquire</mark>(m-&gt;rank);</span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="The check was made before the wait, free mutex or not. The record says that the task holds the lock from the check on: while it waits it acquires nothing else, so it is the same.">enter_sleep_wait_state()</mark>;</span></pre></div></div></div>
 
@@ -757,16 +757,16 @@ not have today:</p>
 <details class="more">
 <summary>Details: the costs</summary>
 <ul>
-<li><b>Release build:</b> none in code. 16 bits for the rank in each lock.
+<li><b>Release build:</b> none in code, none in a task. 16 bits for the rank in each lock.
     A <code>preempt_lock</code> stays of 4 bytes, with its count on 16 bits.
     A <code>kmutex</code> stays as it is: its flags use 2 bits of 32. A
     reader-writer lock grows by 4 bytes, and so the structures that have one
     (a ramfs inode, 144 bytes of 256 on i386): none moves to the next size
     of the allocator. <span class="pill muted">to measure</span></li>
-<li><b>The lists:</b> 6 ranks and a count, 14 bytes, in each task: the
-    longest chain of locks that can wait is 4 today. 24 bytes are free in a
-    task on i386 before the limit of 1 KB, and the allocator gives 1 KB
-    anyway. A list that is full fails an ASSERT.</li>
+<li><b>The lists:</b> 6 ranks, 12 bytes, in each task, in debug builds
+    only: a release build keeps the 24 bytes that a task has free on i386
+    before the limit of 1 KB. The longest chain of locks that can wait is 4
+    today. A list that is full fails an ASSERT.</li>
 <li><b>Debug build:</b> a compare and a store at each new acquire; at a
     release, the rank is nearly always the last of the list.</li>
 <li><b>Boot:</b> nothing: a rank is a constant in an initializer.</li>
@@ -843,7 +843,7 @@ not fit as they are.</p>
     that waits.</li>
 </ol>
 
-<h2 id="questions">7. What you decided, and questions for you</h2>
+<h2 id="questions">7. What you decided</h2>
 
 <div class="short">
 <p><b>What you decided</b> (2026-12-30):</p>
@@ -860,35 +860,30 @@ not fit as they are.</p>
 <li><b>Several signals' locks together stay allowed, with the tasks' lock
     held, for now.</b> To look at again when the signal handling is designed
     as a whole, with the threads: it is in <code>TODO.md</code>.</li>
+<li><b>The rank is an argument of every init function</b>, and the count of
+    a <code>preempt_lock</code> goes on 16 bits, with the rank on the other
+    16: the lock stays of 4 bytes in every build.</li>
+<li><b>The names:</b> <code>enum lock_rank</code>, with values
+    <code>LRANK_FD_TABLE = 500</code>, <code>LRANK_TASKS = 5800</code>, ...,
+    in a new header <code>include/tilck/kernel/lock_rank.h</code>.</li>
+<li><b><code>printk()</code> is not for use with the lock of the FPU context
+    held:</b> the drawing itself needs that lock. A context where
+    <code>printk()</code> cannot work is acceptable when there is a strong
+    reason for it.</li>
 </ul>
 </div>
 
-<dl class="q">
-<dt>1. The rank as an argument of every init function, and the count of a <code>preempt_lock</code> on 16 bits?</dt>
-<dd>
-<p>You approved a count of 32 bits, kept in release builds. With 16 bits for
-the count and 16 for the rank, the lock is 4 bytes as today, in every build.
-The alternative is a rank that exists only in debug builds, which makes the
-structures of the two builds differ.</p>
-</dd>
-
-<dt>2. The names?</dt>
-<dd>
-<p><code>enum lock_rank</code>, with values <code>LRANK_FD_TABLE = 500</code>,
-<code>LRANK_TASKS = 5800</code>, ..., in a new header
-<code>include/tilck/kernel/lock_rank.h</code>. The ranks' own names are in the
-table of chapter 3.</p>
-</dd>
-</dl>
 
 <h2 id="steps">8. The steps</h2>
 
 <ol>
 <li><b>The five changes of chapter 5</b>, one commit each. Change 2 is mine;
-    the others can go to an agent.</li>
+    the others are of an agent.</li>
 <li><b>The list, the records and the check</b>, with the rank as an argument
-    of the init functions and a rank for every lock: mine. Unit tests for the
-    three laws and for each case of the table in chapter 4.</li>
+    of the init functions and a rank for every lock: by an agent, as you
+    asked, on a brief with every detail of chapter 4; I review each line.
+    Unit tests for the three laws and for each case of the table in
+    chapter 4.</li>
 <li><b>The three free checks</b> of chapter 4.</li>
 <li><b>All of CI's configurations</b>, before the push: a debug build now
     stops at the first acquire against the list that any test runs.</li>
