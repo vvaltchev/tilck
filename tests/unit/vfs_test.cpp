@@ -598,37 +598,25 @@ TEST_F(vfs_ramfs, rename_or_link_of_a_file_just_unlinked_leaks_nothing)
 
 /*
  * The old path of link() leads to a directory, that goes away in the same
- * moment, and a file takes its name and even the address of its inode. It's not
- * what the path leads to: with a slash at its end, that's only a directory.
+ * moment, and a file takes its name. It's not what the path leads to: with a
+ * slash at its end, that's only a directory, and link() has refused it already.
  */
 TEST_F(vfs_ramfs, link_of_a_directory_just_replaced_by_a_file)
 {
     task_after_shunlock task(mnt_fs);
-    vfs_inode_ptr_t old_inode, new_inode = nullptr;
     struct k_stat64 st;
-    struct fs_path root;
     fs_handle h;
 
-    const auto inode_of_a = [&]() {
-        struct fs_path fsp;
-        vfs_get_entry(mnt_fs, root.inode, "a", 1, &fsp);
-        return fsp.inode;
-    };
-
-    vfs_get_root_entry(mnt_fs, &root);
     ASSERT_EQ(vfs_mkdir("/a", 0755), 0);
-    old_inode = inode_of_a();
 
     task.other = [&]() {
         EXPECT_EQ(vfs_rmdir("/a"), 0);
         EXPECT_EQ(vfs_open("/a", &h, O_CREAT | O_RDWR, 0644), 0);
         vfs_close(h);
-        new_inode = inode_of_a();
     };
 
-    EXPECT_EQ(vfs_link("/a/", "/b"), -ENOENT);
-    ASSERT_FALSE(task.other);
-    EXPECT_EQ(new_inode, old_inode) << "the test needs that";
+    EXPECT_EQ(vfs_link("/a/", "/b"), -EPERM);
+    EXPECT_FALSE(task.other);
     EXPECT_EQ(vfs_stat64("/b", &st, false), -ENOENT);
 }
 

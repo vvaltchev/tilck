@@ -1039,21 +1039,19 @@ vfs_rename_or_link(const char *oldpath,
     }
 
     /*
-     * Great! They *do* belong to the same fs. While it was unlocked, the old
-     * path's entry might have been removed or replaced: look it up again.
-     */
-    rc = vfs_lookup_again(&oldp);
-
-    /*
-     * Now we have to just release one fs retain count and the one of the old
-     * directory as well. Note: we're still holding an exlock on fs.
+     * Great! They *do* belong to the same fs. Now we have to just release one
+     * fs retain count and the one of the old directory as well. Note: we're
+     * still holding an exlock on fs.
      */
     release_obj(fs);
     vfs_release_inode(fs, old_dir);
 
-    /* Finally, we can do the actual operation */
-    if (!rc)
-        rc = func(fs, &oldp, &newp);
+    /*
+     * Finally, we can do the actual operation. While fs was unlocked, the old
+     * path's entry might have been removed or replaced: the operation has to
+     * look it up again, before it uses it.
+     */
+    rc = func(fs, &oldp, &newp);
 
     /* We're done, release fs's exlock and its retain count */
     vfs_smart_fs_unlock(fs, true);
@@ -1186,6 +1184,9 @@ vfs_rename_impl(struct mnt_fs *fs,
 {
     int rc;
 
+    if ((rc = vfs_lookup_again(oldp)))
+        return rc;
+
     if ((rc = vfs_rename_check_entries(oldp, newp)))
         return rc;
 
@@ -1301,6 +1302,17 @@ vfs_link_impl(struct mnt_fs *fs,
 
     if (!fs->fsops->link)
         return -EPERM;
+
+    /*
+     * A directory is not looked up again: the file system refuses it, whatever
+     * happened to it since we found it. And we might not have its name: when a
+     * symlink leads to it, because of a slash at the end of the path, the last
+     * name in the path is the one of the symlink.
+     */
+    if (oldp->fs_path.type != VFS_DIR) {
+        if ((rc = vfs_lookup_again(oldp)))
+            return rc;
+    }
 
     return fs->fsops->link(fs, oldp, newp);
 }

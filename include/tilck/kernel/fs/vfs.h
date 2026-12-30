@@ -178,6 +178,13 @@ struct fs_ops {
      * entries, with vfs_rename_check_types().
      */
     func_rename rename;
+
+    /*
+     * Gives one more name, that is free, to the file of an entry. The file
+     * system checks first the permissions of the new directory, and then that
+     * the file is not a directory. If it is one, there's just its type to look
+     * at: nobody keeps its inode in place.
+     */
     func_link link;
     func_futimens futimens;
     func_rr_inode retain_inode;

@@ -338,6 +338,31 @@ symlink3_test(const char *target)
 }
 
 /*
+ * With a slash at its end, the path of a symlink leads to its target. If that's
+ * a directory, link() refuses it. Here, the parent of that directory has also a
+ * file with the name of the symlink: it has nothing to do with the path.
+ */
+static void
+symlink3_test_slash(void)
+{
+    struct stat st;
+    int rc;
+
+    printf("link() of a symlink to a directory, with a slash at the end\n");
+    rc = symlink("../d", SL3_DIR "/d/f");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = link(SL3_DIR "/d/f/", SL3_DIR "/new");
+    DEVSHELL_CMD_ASSERT(rc < 0 && errno == EPERM);
+
+    rc = lstat(SL3_DIR "/new", &st);
+    DEVSHELL_CMD_ASSERT(rc < 0 && errno == ENOENT);
+
+    rc = unlink(SL3_DIR "/d/f");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
  * link() of a symlink makes another name for the symlink itself, whether its
  * target is a file, a directory or nothing. It passes on Linux too.
  */
@@ -362,6 +387,7 @@ int cmd_symlink3(int argc, char **argv)
     symlink3_test("f");
     symlink3_test("d");
     symlink3_test("nowhere");
+    symlink3_test_slash();
 
     rc = unlink(SL3_DIR "/f");
     DEVSHELL_CMD_ASSERT(rc == 0);

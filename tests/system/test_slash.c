@@ -2,7 +2,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <stdbool.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -66,27 +65,6 @@ struct slash1_case {
 };
 
 static const char *const slash1_after[4] = { "", "/", "//", "/." };
-
-struct slash1_cell {
-    enum slash1_op op;
-    const char *name;
-    const char *after;
-};
-
-/*
- * Cells where Tilck does not give Linux's result, for reasons other than the
- * slashes: they are checked only on Linux.
- */
-static const struct slash1_cell slash1_not_on_tilck[] =
-{
-    /*
-     * After locking, link() looks up the old path's last name again, which
-     * finds the symlink, not the directory the slash had it lead to: ENOENT,
-     * where Linux fails with EPERM, as for any directory.
-     */
-    { T_LINK_OLD,  "sd", "/"   },
-    { T_LINK_OLD,  "sd", "//"  },
-};
 
 static const struct slash1_case slash1_cases[] =
 {
@@ -230,29 +208,6 @@ static const struct slash1_case slash1_cases[] =
     { T_ACCESS,    "sd",  { 0,       0,       0,       0       } },
     { T_ACCESS,    "sx",  { ENOENT,  ENOENT,  ENOENT,  ENOENT  } },
 };
-
-static bool
-slash1_not_checked(const struct slash1_case *c, const char *after)
-{
-    const struct slash1_cell *nc;
-
-    if (!running_on_tilck())
-        return false;
-
-    for (int i = 0; i < ARRAY_SIZE(slash1_not_on_tilck); i++) {
-
-        nc = &slash1_not_on_tilck[i];
-
-        if (nc->op == c->op            &&
-            !strcmp(nc->name, c->name) &&
-            !strcmp(nc->after, after))
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
 
 /* The entries in SL_DIR before each call, and the type of each one */
 static const char *const slash1_names[] =
@@ -479,9 +434,6 @@ int cmd_slash1(int argc, char **argv)
         const struct slash1_case *c = &slash1_cases[i];
 
         for (int j = 0; j < 4; j++) {
-
-            if (slash1_not_checked(c, slash1_after[j]))
-                continue;
 
             snprintf(path, sizeof(path),
                      SL_DIR "/%s%s", c->name, slash1_after[j]);
