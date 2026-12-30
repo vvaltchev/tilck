@@ -494,7 +494,7 @@ sysfs_file_seek(fs_handle h, offt target_off, int whence)
 }
 
 static void
-sysfs_on_close(fs_handle h)
+sysfs_on_release(fs_handle h)
 {
     struct sysfs_handle *sh = h;
     struct sysobj_prop *prop;

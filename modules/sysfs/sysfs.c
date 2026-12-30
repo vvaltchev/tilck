@@ -177,7 +177,7 @@ static const struct fs_ops static_fsops_sysfs =
 {
     .get_inode = sysfs_get_inode,
     .open = sysfs_open,
-    .on_close = sysfs_on_close,
+    .on_release = sysfs_on_release,
     .getdents = sysfs_getdents,
     .unlink = NULL,
     .mkdir = NULL,

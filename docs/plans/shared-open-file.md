@@ -1,8 +1,8 @@
 # The shared open-file object: one handle behind every duplicate of a descriptor
 
-Status on 2026-12-29: the design is decided, in four points, by the owner
-(2026-12-27), and so is the order of the work. The implementation has begun.
-This file is the working plan and the log of the work; the reasoning and the wider context are in
+Status on 2026-12-29: done, all the nine steps. The design was decided, in four
+points, by the owner (2026-12-27), and so was the order of the work. This file
+is the plan and the log of the work; the reasoning and the wider context are in
 `storage-stack-review.html` (proposal P2, defect D-1, question Q2).
 
 How the work is done: as for `io-cursor-plan.md`. Opus agents write the code
@@ -48,14 +48,15 @@ Rules of the design, from the owner:
 - A handle is one heap block of `MAX_FS_HANDLE_SIZE` (128 bytes on 32 bits,
   256 on 64), allocated by `open()`, `pipe()` and the like. Each
   filesystem's handle fits in it and begins with `FS_HANDLE_BASE_FIELDS`:
-  `fs`, `fops`, `fl_flags`, `spec_flags`, `lf`, and the position.
+  the count of its references, `fs`, `fops`, `fl_flags`, `spec_flags`, `lf`, the
+  mutex and the position.
 - `dup()` and `fork()` take a reference to the handle, since step 7. Before,
   they called `vfs_dup()`, which allocated a block, copied the whole handle into
   it, retained the inode, and called the filesystem's `on_dup_cb`. `fork()` did
   that for every open descriptor. If an allocation or a hook failed, it closed
   the copies made so far and returned `-ENOMEM`.
 - `vfs_close()` gives back a reference, since step 4, and with the last one it
-  closes the file: it calls `on_close`, releases the inode, frees the block,
+  closes the file: it calls `on_release`, releases the inode, frees the block,
   releases the file lock object and the filesystem. Each descriptor has a
   reference, each mapping has one since step 6, and so does each system call
   while it runs.
@@ -197,8 +198,25 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
 - `dup2()` over an open descriptor replaces the slot under `fslock` and
   releases the old handle after the lock is given back. So do `close()`,
   `execve()` and the end of a process. Done with step 2.
-- The names: the filesystem's `on_close` becomes the release of an open
-  file.
+- The names: the filesystem's `on_close` is `on_release` now, as it's the
+  release of an open file, and not something that each `close()` does.
+- The end of a process closes its descriptors first, and then removes its
+  mappings. The other order was considered, for a parent that waits for the end
+  of a pipe to know that its child is over, and then runs a program that the
+  child had mapped to write. It can get an `ETXTBSY`. But that's so on Linux
+  too, so there is no reason to promise more. Measured there, 60 times for each
+  row, with a child that also has a file that is slow to close:
+
+  | what the child has | `ETXTBSY` |
+  |---|---:|
+  | a mapping; the pipe on fd 20, the slow file on 21 | 0 |
+  | a mapping; the slow file on fd 21, the pipe on 22 | 60 |
+  | the pipe on fd 20, the slow file on 21, the program on 22 | 0 |
+  | the program on fd 20, the slow file on 21, the pipe on 22 | 60 |
+
+  Inferred from that, and not from the sources of Linux: the files are released
+  in the reverse of the order in which they are dropped, so the last one is the
+  file of a mapping.
 - The largest handle still fits in its block with the mutex (20 bytes on 32
   bits, 32 on 64): it's the one of sysfs on i386, 92 bytes of 128, and the one
   of devfs on 64 bits, 144 of 256. The static assertions check it, now for sysfs
@@ -206,19 +224,22 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
 
 ## Acceptance
 
-Each is a test that fails today:
+Each is a test. All of them failed before, but for the one of the pipes: the
+count per descriptor gave the right end there.
 
 - the shell loop above keeps its three lines; `cmd > f 2>&1` keeps both
-  streams;
+  streams (`openfile4`);
 - after `fork()`, a write of the child moves the parent's position, and the
-  other way round; the same after `dup()`;
+  other way round; the same after `dup()` (`openfile1`);
 - a mapping works after the `close()` of its descriptor, and a shared
-  writable one still reaches the file;
+  writable one still reaches the file (`fmmap24`, `fmmap25`);
 - the reader of a pipe gets the end of file when the last descriptor of the
   write end is closed, and not before, across `fork()` and `dup()`; the
-  writer gets `EPIPE` by the same rule;
-- `fcntl(F_SETFL)` through one duplicate is read through the other;
-- two tasks that write through one handle at the same time lose nothing.
+  writer gets `EPIPE` by the same rule (`openfile3`);
+- `fcntl(F_SETFL)` through one duplicate is read through the other
+  (`openfile2`);
+- two tasks that write through one handle at the same time lose nothing
+  (`openfile5`, and the selftest `open_file`).
 
 Measured before and after: `fork()` of a process with many open
 descriptors, and `read()` and `write()` on a file of ramfs, for the cost of
@@ -228,7 +249,7 @@ the lock.
 
 Decided on 2026-12-29. Each commit builds and passes the tests by itself.
 
-Before anything is shared. `dup()` and `fork()` still copy, and a program sees
+Before anything was shared. `dup()` and `fork()` still copied, and a program saw
 no change but for the fixes in 1 and 6:
 
 1. **Two open defects of sysfs, D-180 and D-181.** A second write on one
@@ -263,7 +284,8 @@ What goes away after it:
    sysfs, the pipe's count per descriptor, the test device whose `dup()`
    fails, the way back of a `fork()` that failed halfway. Done.
 9. **The names and the documents:** `on_close` is the release of an open
-   file; the review closes D-1, D-83, D-180 and D-181.
+   file; the review closes D-1, D-83, D-180 and D-181. Done, but for the
+   review, which is the architect's.
 
 ## Log
 

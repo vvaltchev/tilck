@@ -52,7 +52,7 @@ static int ramfs_unlink(struct vfs_path *p)
     return 0;
 }
 
-static void ramfs_on_close(fs_handle h)
+static void ramfs_on_release(fs_handle h)
 {
     struct ramfs_handle *rh = h;
     struct ramfs_inode *i = rh->inode;
@@ -365,7 +365,7 @@ static const struct fs_ops static_fsops_ramfs =
     .get_inode = ramfs_getinode,
     .can_search = ramfs_can_search,
     .open = ramfs_open,
-    .on_close = ramfs_on_close,
+    .on_release = ramfs_on_release,
     .on_close_last_handle = ramfs_on_close_last_handle,
     .getdents = ramfs_getdents,
     .unlink = ramfs_unlink,

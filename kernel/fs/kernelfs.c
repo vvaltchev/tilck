@@ -28,7 +28,7 @@ kernelfs_get_inode(fs_handle h)
 }
 
 static void
-kernelfs_on_close(fs_handle h)
+kernelfs_on_release(fs_handle h)
 {
     struct kfs_handle *kh = h;
 
@@ -125,7 +125,7 @@ static const struct fs_ops static_fsops_kernelfs =
     .release_inode = kernelfs_release_inode,
 
     /* Implemented here */
-    .on_close = kernelfs_on_close,
+    .on_release = kernelfs_on_release,
     .on_close_last_handle = kernelfs_on_close_last_handle,
     .get_inode = kernelfs_get_inode,
 

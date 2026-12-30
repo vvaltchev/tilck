@@ -81,13 +81,14 @@ Decisions that every area below is designed under.
 
 - Today: ramfs, a read-only FAT32 over the RAM disk, devfs, sysfs; no block
   layer, no page cache, no mounting of devices. The I/O path makes one copy
-  (P1, done).
-- Direction: a shared open-file object, an inode owned by the VFS, a locking
-  model with levels chosen by each filesystem, a page cache with a limited
-  memory of its own that holds both blocks and pages, a block layer, FAT32
-  on a real device, mounting, file locks. From `README.md`: a few
-  filesystems in the kernel (FAT32, maybe ext2), not every kind of block
-  device, FUSE to be considered. A network filesystem may be supported.
+  (P1, done). An open file is one object, shared by the duplicates of its
+  descriptor, by its mappings and by the system calls that use it (P2, done).
+- Direction: an inode owned by the VFS, a locking model with levels chosen
+  by each filesystem, a page cache with a limited memory of its own that
+  holds both blocks and pages, a block layer, FAT32 on a real device,
+  mounting, file locks. From `README.md`: a few filesystems in the kernel
+  (FAT32, maybe ext2), not every kind of block device, FUSE to be
+  considered. A network filesystem may be supported.
 - Direction, added on 2026-12-25: FAT16/32 with create and write, tested on
   Linux through a tool of our own; block devices in memory that are
   created, partitioned, formatted and mounted from Tilck, before any real
@@ -99,7 +100,7 @@ Decisions that every area below is designed under.
   shape of that interface.
   `io-cursor-plan.md` is P1's plan and the log of that work;
   `shared-open-file.md` is P2's: the design, decided on 2026-12-27, and
-  what its tests have to show;
+  the log of that work, done on 2026-12-29;
   `session-handoff.md` says where it stands.
 
 ### Memory management

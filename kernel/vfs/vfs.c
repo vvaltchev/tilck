@@ -45,8 +45,8 @@ static void vfs_release_handle(fs_handle h)
     lf = hb->lf;
     fsops = fs->fsops;
 
-    if (fsops->on_close)
-        fsops->on_close(h);
+    if (fsops->on_release)
+        fsops->on_release(h);
 
     ASSERT(fsops->release_inode);
     ASSERT(fsops->get_inode);

@@ -41,7 +41,7 @@ typedef int (*get_dents_func_cb) (struct vfs_dent64 *, void *);
 /* fs ops */
 typedef vfs_inode_ptr_t (*func_get_inode) (fs_handle);
 
-typedef void    (*func_close)     (fs_handle);
+typedef void    (*func_release)   (fs_handle);
 typedef int     (*func_open)      (struct vfs_path *, fs_handle *, int, mode_t);
 typedef int     (*func_getdents)  (fs_handle, get_dents_func_cb, void *);
 typedef int     (*func_unlink)    (struct vfs_path *p);
@@ -143,8 +143,17 @@ struct fs_ops {
     func_can_search can_search;
 
     func_open open;
-    func_close on_close;
-    func_close on_close_last_handle;
+
+    /*
+     * The end of an open file: the last of its descriptors is closed, its last
+     * mapping is gone, and no system call uses it. So, that's not in each
+     * close(), and it can be somewhere else, as in a munmap() or in a read().
+     * Called in a task, with the preemption enabled: it can sleep.
+     */
+    func_release on_release;
+
+    /* After on_release(), when nothing has a reference to its inode anymore */
+    func_release on_close_last_handle;
     func_getdents getdents;
     func_unlink unlink;
     func_stat stat;
