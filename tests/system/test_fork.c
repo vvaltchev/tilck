@@ -253,15 +253,29 @@ int cmd_fork1(int argc, char **argv)
     return 0;
 }
 
-/* A fork() or a vfork() by a process with a handle that cannot be duplicated */
-static void fork2_fail(bool use_vfork)
+/*
+ * A fork() or a vfork() with no memory for the kernel stack of the child: its
+ * page directory is there already. Returns false if there's no way to make the
+ * allocations of the kernel fail, as in a release build.
+ */
+static bool fork2_fail(bool use_vfork)
 {
-    int pid;
+    int pid, rc;
+
+    if (!DEBUG_CHECKS)
+        return false;
+
+    rc = sysenter_call2(TILCK_CMD_SYSCALL,
+                        TILCK_CMD_CALL_FUNC_0,
+                        "test_fail_next_kernel_stack");
+    if (rc)
+        return false;
 
     if (!(pid = use_vfork ? vfork() : fork()))
-        _exit(1);
+        _exit(0);
 
-    DEVSHELL_CMD_ASSERT(pid == -1 && errno == ENOMEM);
+    DEVSHELL_CMD_ASSERT(pid < 0 && errno == ENOMEM);
+    return true;
 }
 
 static int fork2_open(const char *path)
@@ -283,28 +297,24 @@ static void fork2_write_byte(char *map, int fd, off_t off, char c)
 
 /*
  * The parent of a process that failed to be created still has its mapping of
- * a file of two holes, and a fork() still works, once it can.
+ * a file of two holes, and it can close a file and do a fork().
  */
 static void fork2_child(void *use_vfork)
 {
     const size_t pg = getpagesize();
-    int fd, gap_fd, nodup_fd, rc, pid, wstatus;
+    int fd, other_fd, rc, pid, wstatus;
     char *map;
 
     fd = fork2_open(fork2_file);
     map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
-
-    /* An empty slot between the handles that will be duplicated */
-    gap_fd = dup(fd);
-    nodup_fd = fork2_open("/dev/test_nodup");
-    close(gap_fd);
-    DEVSHELL_CMD_ASSERT(fd < gap_fd && gap_fd < nodup_fd);
+    other_fd = fork2_open("/dev/null");
 
     fork2_fail(use_vfork != NULL);
     fork2_write_byte(map, fd, 0, 'p');
 
-    close(nodup_fd);
+    rc = close(other_fd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
     pid = fork();
     DEVSHELL_CMD_ASSERT(pid >= 0);
 
@@ -341,9 +351,7 @@ static void fork2_check_mem(bool use_vfork)
 {
     const int iters = 20;
     long before, after;
-    int nodup_fd;
 
-    nodup_fd = fork2_open("/dev/test_nodup");
     fork2_fail(use_vfork);
 
     if (fork2_get_used_mem(&before)) {
@@ -359,14 +367,12 @@ static void fork2_check_mem(bool use_vfork)
 
         printf("No kernel symbols: the memory in use is not checked\n");
     }
-
-    close(nodup_fd);
 }
 
 /*
- * A fork() or a vfork() that fails while it duplicates the handles, when the
- * new process already exists, leaves the parent as it was, and no memory in
- * use. With the argument "fail", just does it (see execve1).
+ * A fork() or a vfork() that fails for lack of memory leaves the parent as it
+ * was, and no memory in use. With the argument "fail", just does it (see
+ * execve1).
  */
 int cmd_fork2(int argc, char **argv)
 {
@@ -377,9 +383,12 @@ int cmd_fork2(int argc, char **argv)
         return 0;
     }
 
+    if (!fork2_fail(false)) {
+        printf("The kernel's allocations cannot fail here: test skipped\n");
+        return 0;
+    }
+
     if (argc > 0 && !strcmp(argv[0], "fail")) {
-        fork2_open("/dev/test_nodup");
-        fork2_fail(false);
         fork2_fail(true);
         return 0;
     }

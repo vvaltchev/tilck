@@ -40,8 +40,8 @@ static int get_free_handle_num(struct process *pi)
 /*
  * The slots of the table of the descriptors are filled and emptied by these two
  * functions only, so a handle and the flags of its descriptor are always there
- * together. Two more functions write in the table, one field each, in slots
- * that stay in use: set_fd_flags() and fork_dup_all_handles().
+ * together. One more function writes in the table, the flags of a slot that
+ * stays in use: set_fd_flags(). A fork() copies the table as it is.
  */
 static void
 fill_handle_slot(struct process *pi, int fd, fs_handle h, u8 fd_flags)
@@ -810,13 +810,14 @@ long sys_faccessat(int dfd, const char *u_path, int mode)
 }
 
 /*
- * NOTE: on Tilck, this syscall _can_ return -ENOMEM, while Linux would return
- * -EBADF or -EMFILE in the same case. See the comment below.
+ * The two descriptors have the same open file: its position, its status flags
+ * and its end. Only FD_CLOEXEC is of each one. As this just takes a reference,
+ * there's no memory to allocate, and so no way to fail for the lack of it.
  */
 int sys_dup2(int oldfd, int newfd)
 {
     int rc;
-    fs_handle old_h, new_h;
+    fs_handle h;
     fs_handle replaced_h = NULL;
     struct task *curr = get_curr_task();
 
@@ -828,8 +829,7 @@ int sys_dup2(int oldfd, int newfd)
 
     kmutex_lock(&curr->pi->fslock);
 
-    /* No need for a reference: nobody empties the slot, until we unlock */
-    if (!(old_h = curr->pi->handles[oldfd])) {
+    if (!(h = curr->pi->handles[oldfd])) {
         rc = -EBADF;
         goto out;
     }
@@ -839,36 +839,14 @@ int sys_dup2(int oldfd, int newfd)
         goto out;
     }
 
-    if ((rc = vfs_dup(old_h, &new_h))) {
-
-        /*
-         * if (rc == -ENOMEM)
-         *    rc = -EBADF;
-         *
-         * [BE_NICE] Creating a new file handle means allocating memory, no
-         * matter if that happens every time like in Tilck or it's deferred
-         * using a sort of dynamic array like the Linux kernel does. A memory
-         * allocation can always fail, even when that's highly unlikely. In such
-         * cases, the kernel _must_ return -ENOMEM.
-         *
-         * Unfortunately, according to the POSIX standard dup() and dup2()
-         * cannot fail with -ENOMEM. Just, it's not part of the POSIX interface
-         * and it's not clear to me why. In the Linux kernel, in the
-         * out-of-memory case, dup() returns -EMFILE while dup2()
-         * returns -EBADF.
-         *
-         * Tilck tries to be more honest and returns -ENOMEM.
-         */
-        goto out;
-    }
-
     /*
      * CORNER CASE: In general, the new handle should be available, but the
      * linux kernel allows the user code to pass also an IN-USE handle: in
      * that case the behavior is to just silently close that handle.
      */
     replaced_h = empty_handle_slot(curr->pi, newfd);
-    fill_handle_slot(curr->pi, newfd, new_h, 0); /* the flags are not dup-ed */
+    vfs_retain_handle(h);
+    fill_handle_slot(curr->pi, newfd, h, 0); /* the flags are not dup-ed */
     rc = newfd;
 
 out:
@@ -1313,9 +1291,8 @@ int sys_pipe2(int u_pipefd[2], int flags)
          * cannot fail with -ENOMEM, such memory for pipes must be also
          * allocated in advance, which is very bad practically.
          *
-         * The situation is similar to the case of dup() and dup2() [see the
-         * comment in sys_dup2()] and what the Linux kernel does in case of real
-         * out-of-memory it's simply lying by failing with -ENFILE here.
+         * What the Linux kernel does in case of real out-of-memory it's simply
+         * lying by failing with -ENFILE here.
          *
          * Tilck tries to be more honest even at the price of breaking a little
          * the POSIX standard, by returning -ENOMEM here.

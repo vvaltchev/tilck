@@ -14,8 +14,8 @@ is pushed with the console fixes and the CI containers are rebuilt.
 ## Goal
 
 Two descriptors that come from one `open()`, by `dup()` or by `fork()`,
-share one open file: its position, its status flags, and its end. Today
-each has a copy.
+share one open file: its position, its status flags, and its end. Before
+step 7, each had a copy.
 
 How it was found this time: a shell loop redirected to a file kept only its
 last command's output.
@@ -32,8 +32,8 @@ Rules of the design, from the owner:
 - A difference from Linux that a program can see needs a design reason.
   There is none here: the copies exist because nothing could keep a handle
   alive under two descriptors.
-- Fail upfront or not at all. `dup()` and `fork()` allocate a handle per
-  descriptor today, and can fail halfway.
+- Fail upfront or not at all. `dup()` and `fork()` allocated a handle per
+  descriptor, and could fail halfway.
 - Threads for user programs, with pthreads, come soon: "threads share
   aggressively the file descriptions, so keep that in mind while designing
   all the changes here". Everything below is designed for two threads of
@@ -49,14 +49,16 @@ Rules of the design, from the owner:
   256 on 64), allocated by `open()`, `pipe()` and the like. Each
   filesystem's handle fits in it and begins with `FS_HANDLE_BASE_FIELDS`:
   `fs`, `fops`, `fl_flags`, `spec_flags`, `lf`, and the position.
-- `vfs_dup()` allocates a block, copies the whole handle into it, retains
-  the inode, and calls the filesystem's `on_dup_cb`. `fork()` does that for
-  every open descriptor. If an allocation or a hook fails, it closes the copies
-  made so far and returns `-ENOMEM`.
+- `dup()` and `fork()` take a reference to the handle, since step 7. Before,
+  they called `vfs_dup()`, which allocates a block, copies the whole handle into
+  it, retains the inode, and calls the filesystem's `on_dup_cb`. `fork()` did
+  that for every open descriptor. If an allocation or a hook failed, it closed
+  the copies made so far and returned `-ENOMEM`.
 - `vfs_close()` gives back a reference, since step 4, and with the last one it
   closes the file: it calls `on_close`, releases the inode, frees the block,
-  releases the file lock object and the filesystem. Each descriptor still has a
-  handle of its own, and since step 6 each mapping has a reference to one.
+  releases the file lock object and the filesystem. Each descriptor has a
+  reference, each mapping has one since step 6, and so does each system call
+  while it runs.
 - `get_fs_handle(fd)` returned a pointer with nothing held, with a TODO that
   said it stops being safe with threads. Since step 4, it returns a reference.
 
@@ -252,7 +254,7 @@ The change:
 7. **`dup()` and `fork()` take a reference and copy nothing** (D-1), with the
    acceptance tests above. `fork()` reads the table of its process, so it has to
    hold `fslock` from before it disables the preemption until it has all the
-   references: see the Log, step 4.
+   references: see the Log, step 4. Done.
 
 What goes away after it:
 
@@ -395,3 +397,36 @@ What goes away after it:
   shorter for that. `ETXTBSY` came with it: as on Linux, a file is busy for
   `execve()` as long as somebody has a mapping of it made with a descriptor that
   could write, also with no descriptor anymore.
+- 2026-12-29, step 7: `dup()` and `fork()` take a reference. Nothing uses the
+  copies of a handle anymore: they go with step 8. `fork()` holds `fslock` from
+  before it disables the preemption until each descriptor of the child has its
+  reference, and gives it back before a `vfork()` sleeps. That's the last thing
+  it does, when it cannot fail anymore, so there is no reference to give back on
+  the way out of one that fails. The acceptance tests are `openfile1` to
+  `openfile5`: they pass on Linux too.
+- 2026-12-29, the measure after step 7, done as the ones above: `dc73c4ace`, the
+  commit before the sharing, and the one with it. The `min`, in cycles:
+
+  | | debug | | | release | | |
+  |---|---:|---:|---:|---:|---:|---:|
+  | | before | step 6 | step 7 | before | step 6 | step 7 |
+  | `fork()`, 3 descriptors | 13660 | 13776 | 13256 | 9308 | 9352 | 9072 |
+  | `fork()`, 16 descriptors | 15160 | 17076 | 13346 | 10338 | 10722 | 9134 |
+  | with exit and wait, 3 | 26588 | 27598 | 26438 | 17834 | 18424 | 17998 |
+  | with exit and wait, 16 | 29654 | 33010 | 26748 | 19490 | 20730 | 18062 |
+
+  A descriptor more costs 5 cycles to a `fork()` in a release build, in place of
+  79 before the work. With 16 of them, a `fork()` is 12% faster than before the
+  work, and one with its exit and its wait 7%. With 3, these two are 3% faster
+  and 1% slower. The other calls cost what they did after step 5.
+- 2026-12-29, step 7, what a driver keeps in a handle, now that it's the one of
+  many processes. The ttys have the status flags, and `/dev/tty` also has the
+  terminal that it goes to, set by the `open()`: that's of the open file, and
+  not of the process, on Linux too. The framebuffer has nothing. ramfs, FAT and
+  sysfs have what the step 5 looked at.
+- 2026-12-29, step 7, `O_NONBLOCK` on a terminal is of the shell too now. Who
+  sets it on its standard input is `dp`, the tracer, `termtest` and the `less`
+  of BusyBox, and all of them put it back. A `dp` that gets a `SIGKILL` does
+  not, and the next `cat` fails with `EAGAIN`, as it would on Linux: the shell
+  itself works, as it knows about that. `fbdoom` sets it on a terminal that it
+  opens by itself.

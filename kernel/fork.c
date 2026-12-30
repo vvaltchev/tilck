@@ -11,44 +11,17 @@
 #include <tilck/kernel/fs/flock.h>
 #include <tilck/kernel/test/fork.h>
 
-STATIC int fork_dup_all_handles(struct process *pi)
+/*
+ * The new process got the table of the descriptors, and their flags, with the
+ * copy of its parent's struct process. So, it has the same open files: here,
+ * each of its descriptors gets a reference of its own. That cannot fail.
+ */
+STATIC void fork_retain_all_handles(struct process *pi)
 {
-    ASSERT(!is_preemption_enabled());
-
     for (u32 i = 0; i < KRN_MAX_HANDLES; i++) {
-
-        int rc;
-        fs_handle dup_h = NULL;
-        fs_handle h = pi->handles[i];
-
-        if (!h)
-            continue;
-
-        rc = vfs_dup(h, &dup_h);
-
-        if (rc < 0 || !dup_h) {
-
-            enable_preemption();
-            {
-                for (u32 j = 0; j < i; j++) {
-                    if (pi->handles[j])
-                        vfs_close(pi->handles[j]);
-                }
-            }
-            disable_preemption();
-            return -ENOMEM;
-        }
-
-        /*
-         * Replace the older (parent's) handle with the new one. Only that, as
-         * the slot is in use: the new process got the flags of its descriptors
-         * with the copy of its parent's struct process, and a fork() keeps
-         * them. There is no `fslock` to hold, as nobody else knows of it yet.
-         */
-        pi->handles[i] = dup_h;
+        if (pi->handles[i])
+            vfs_retain_handle(pi->handles[i]);
     }
-
-    return 0;
 }
 
 /*
@@ -64,6 +37,12 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
     struct task *curr = get_curr_task();
     struct process *curr_pi = curr->pi;
 
+    /*
+     * Nobody can change our descriptors, from the copy of their table until the
+     * child has its references. The lock comes first, as we might have to wait
+     * for another thread, that is in the middle of a change.
+     */
+    kmutex_lock(&curr_pi->fslock);
     disable_preemption();
 
     ASSERT(curr != NULL);
@@ -112,9 +91,9 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
     // Make the parent to get child's pid as return value.
     set_return_register(user_regs, (ulong) child->tid);
 
-    if (fork_dup_all_handles(child->pi) < 0)
-        goto oom_case;
-
+    /* We cannot fail anymore. A vfork() must not sleep with the lock held */
+    fork_retain_all_handles(child->pi);
+    kmutex_unlock(&curr_pi->fslock);
     add_task(child);
 
     if (vfork) {
@@ -194,5 +173,6 @@ oom_case:
 
 out:
     enable_preemption();
+    kmutex_unlock(&curr_pi->fslock);
     return rc;
 }

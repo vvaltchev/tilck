@@ -43,6 +43,16 @@ void update_test_kmalloc_used_mem(void)
 }
 
 /*
+ * Makes the next allocation of a kernel stack fail, or of something else that
+ * large. So, the page faults of a program cannot take the failure meant for its
+ * next fork() or vfork().
+ */
+void test_fail_next_kernel_stack(void)
+{
+    debug_kmalloc_inject_fail(0, KERNEL_STACK_SIZE);
+}
+
+/*
  * /dev/test_nodup: a handle of this file cannot be duplicated, as when there is
  * no memory for the new one. A process with one open makes its fork() and
  * vfork() fail at that point, each time and in any build.

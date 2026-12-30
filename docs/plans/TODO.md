@@ -380,7 +380,7 @@ compared it with what POSIX requires. The differences are found one at a
 time, each when a program trips on it, and each turned out to be a defect
 and not a decision. The ones found in December 2026 alone:
 
-- `dup()` and `fork()` give each descriptor its own file position, where
+- `dup()` and `fork()` gave each descriptor its own file position, where
   POSIX has them share one (D-1): a shell loop redirected to a file kept
   only the last command's output.
 - `close()` removed the mappings made through the descriptor, where POSIX
@@ -389,8 +389,7 @@ and not a decision. The ones found in December 2026 alone:
 - A special character of the terminal set to 0 was not disabled: a typed
   NUL ended the line.
 - Ctrl+W and Ctrl+U in canonical mode reached the reader as bytes.
-- `dup()` and `fork()` can fail with `-ENOMEM` where POSIX does not allow
-  it for `dup()`.
+- `dup()` could fail with `-ENOMEM`, where POSIX does not allow it.
 
 The owner's rule is that a difference from Linux needs a design reason, and
 that one without a reason is a defect. The study is the list of them: for
