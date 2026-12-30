@@ -338,8 +338,10 @@ sysfs_create_obj_va(struct sysobj_type *type,
     for (i = 0; i < prop_cnt; i++)
         dyn_prop_data[i] = va_arg(args, void *);
 
-    if (!(obj = sysfs_create_obj_va_arr(type, hooks, dyn_prop_data)))
+    if (!(obj = sysfs_create_obj_va_arr(type, hooks, dyn_prop_data))) {
         kfree_array_obj(dyn_prop_data, void *, prop_cnt); /* No trailing NULL */
+        return NULL;
+    }
 
     /*
      * We have to set prop_data_owned because we (sysfs) allocated the prop_data
@@ -390,8 +392,8 @@ sysfs_create_custom_obj_va(const char *type_name,
     ot->properties = kzalloc_array_obj(struct sysobj_prop *, prop_cnt + 1);
 
     if (!ot->properties) {
-        kfree_obj(ot, struct sysobj);
-        kfree_obj(obj, struct sysobj_type);
+        kfree_obj(ot, struct sysobj_type);
+        kfree_obj(obj, struct sysobj);
         return NULL;
     }
 
@@ -399,8 +401,8 @@ sysfs_create_custom_obj_va(const char *type_name,
 
     if (!dyn_prop_data) {
         kfree_array_obj(ot->properties, struct sysobj_prop *, prop_cnt + 1);
-        kfree_obj(ot, struct sysobj);
-        kfree_obj(obj, struct sysobj_type);
+        kfree_obj(ot, struct sysobj_type);
+        kfree_obj(obj, struct sysobj);
         return NULL;
     }
 

@@ -26,7 +26,7 @@ sysfs_destroy_inode(struct sysfs_data *d, struct sysfs_inode *i)
     ASSERT(get_ref_count(i) == 0);
 
     if (i->type == VFS_SYMLINK)
-        kfree2(i->symlink.path, i->symlink.path_len);
+        kfree2(i->symlink.path, i->symlink.path_len + 1);
 
     kfree_obj(i, struct sysfs_inode);
 }
