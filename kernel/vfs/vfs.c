@@ -915,9 +915,14 @@ vfs_is_fs_root(struct vfs_path *p)
 /*
  * Looks up again the last component of `p` in the directory it was found in
  * and refreshes `p->fs_path` with the result, which must still be the same
- * inode: otherwise, fails with -ENOENT. Used after the file system has been
- * unlocked for a while: the inode itself might have been retained, but not its
- * directory entry, which might be gone or might name another inode now.
+ * file: otherwise, fails with -ENOENT. Used after the file system has been
+ * unlocked for a while, with just the directory retained: the entry might be
+ * gone, or might name another file now.
+ *
+ * NOTE: the file might be gone too. Until the new look-up, its inode is just an
+ * address, that a new file can have by now. If that one has the same name and
+ * the same type, it's as good as the first one: the path leads to it. The type
+ * counts because a path with a slash at its end leads only to a directory.
  */
 static int
 vfs_lookup_again(struct vfs_path *p)
@@ -932,7 +937,7 @@ vfs_lookup_again(struct vfs_path *p)
     len = (ssize_t)vfs_last_comp_len(p);
     vfs_get_entry(p->fs, p->fs_path.dir_inode, p->last_comp, len, &fsp);
 
-    if (fsp.inode != p->fs_path.inode)
+    if (fsp.inode != p->fs_path.inode || fsp.type != p->fs_path.type)
         return -ENOENT;
 
     p->fs_path = fsp;
@@ -980,12 +985,16 @@ vfs_rename_or_link(const char *oldpath,
     }
 
     /*
-     * Everything was fine: now retain the file and its directory, and release
-     * the lock. Retaining the directory keeps it in place for looking up
-     * again the old path's entry, later.
+     * Everything was fine: now retain the directory of the file, and release
+     * the lock. Retaining the directory keeps it in place for looking up again
+     * the old path's entry, later: nobody can remove it.
+     *
+     * The file is not retained, because that would not keep its entry. And if
+     * another task removes its last name in the meanwhile, that task has to
+     * destroy the file too: it does not, if the file is retained, as it leaves
+     * that to the close of the last handle. We don't have one.
      */
     old_dir = oldp.fs_path.dir_inode;
-    vfs_retain_inode_at(&oldp);
     vfs_retain_inode(fs, old_dir);
     vfs_smart_fs_unlock(fs, false);
 
@@ -993,12 +1002,11 @@ vfs_rename_or_link(const char *oldpath,
     if ((rc = vfs_resolve(newpath, &newp, true, VFS_RES_ENTRY)) < 0) {
 
         /*
-         * Oops, something when wrong: release the oldpath's inodes and fs.
+         * Oops, something when wrong: release the oldpath's directory and fs.
          * Note: no need for release anything about the new path since the func
          * already does that in the error cases.
          */
         vfs_release_inode(fs, old_dir);
-        vfs_release_inode_at(&oldp);
         release_obj(fs);
         return rc;
     }
@@ -1016,7 +1024,7 @@ vfs_rename_or_link(const char *oldpath,
          * They do *not* belong to the same fs. It's impossible to continue:
          * the operation tells with which error. Then, we have to release: the
          * exlock and the retain count of the new fs plus the retain count of
-         * old's inodes and its struct mnt_fs.
+         * old's directory and its struct mnt_fs.
          */
 
         rc = xdev_err(&oldp, &newp);
@@ -1025,7 +1033,6 @@ vfs_rename_or_link(const char *oldpath,
         release_obj(newp.fs);
 
         vfs_release_inode(fs, old_dir);
-        vfs_release_inode_at(&oldp);
         release_obj(fs);
         return rc;
     }
@@ -1037,12 +1044,11 @@ vfs_rename_or_link(const char *oldpath,
     rc = vfs_lookup_again(&oldp);
 
     /*
-     * Now we have to just release one fs retain count and the old inodes'
-     * retain counts as well. Note: we're still holding an exlock on fs.
+     * Now we have to just release one fs retain count and the one of the old
+     * directory as well. Note: we're still holding an exlock on fs.
      */
     release_obj(fs);
     vfs_release_inode(fs, old_dir);
-    vfs_release_inode_at(&oldp);
 
     /* Finally, we can do the actual operation */
     if (!rc)

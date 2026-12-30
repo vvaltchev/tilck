@@ -4,8 +4,10 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include <functional>
 #include <iostream>
 #include <random>
+#include <utility>
 
 #include "vfs_test.h"
 
@@ -487,6 +489,134 @@ TEST_F(vfs_ramfs, failed_mkdir_leaks_nothing)
     ASSERT_EQ(failures, 4);
     ASSERT_EQ(vfs_rmdir("/d"), 0);
     ASSERT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+}
+
+/*
+ * Another task runs, once, as soon as `fs` is not locked anymore by who had it
+ * locked in shared mode: that's what rename() and link() do between their two
+ * paths.
+ */
+class task_after_shunlock {
+
+    static task_after_shunlock *instance;
+
+    struct mnt_fs *const fs;
+    const struct fs_ops *const orig_ops;
+    struct fs_ops ops;
+
+    static void shunlock(struct mnt_fs *locked_fs) {
+
+        instance->orig_ops->fs_shunlock(locked_fs);
+
+        if (instance->other)
+            exchange(instance->other, nullptr)();
+    }
+
+public:
+
+    function<void()> other;
+
+    explicit task_after_shunlock(struct mnt_fs *ramfs)
+        : fs(ramfs), orig_ops(fs->fsops), ops(*orig_ops)
+    {
+        instance = this;
+        ops.fs_shunlock = &shunlock;
+        fs->fsops = &ops;
+    }
+
+    ~task_after_shunlock() {
+        fs->fsops = orig_ops;
+        instance = nullptr;
+    }
+};
+
+task_after_shunlock *task_after_shunlock::instance;
+
+/*
+ * The last name of a file goes away while rename() or link() is between its two
+ * paths. The file goes away with it, with its data, whatever happens next.
+ */
+TEST_F(vfs_ramfs, rename_or_link_of_a_file_just_unlinked_leaks_nothing)
+{
+    const struct {
+        int (*func)(const char *, const char *);
+        const char *newpath;
+        int rc;
+    } cases[] = {
+        { &vfs_rename, "/new",         -ENOENT },
+        { &vfs_rename, "/missing/new", -ENOENT },
+        { &vfs_rename, "/mnt/new",     -EXDEV  },
+        { &vfs_link,   "/new",         -ENOENT },
+        { &vfs_link,   "/missing/new", -ENOENT },
+        { &vfs_link,   "/mnt/new",     -EXDEV  },
+    };
+
+    const string data(3 * PAGE_SIZE, 'x');
+    struct mnt_fs *const other_fs = ramfs_create();
+    task_after_shunlock task(mnt_fs);
+    fs_handle h;
+
+    ASSERT_TRUE(other_fs != nullptr);
+    ASSERT_EQ(vfs_mkdir("/mnt", 0755), 0);
+    ASSERT_EQ(mp_add(other_fs, "/mnt"), 0);
+
+    for (const auto &c : cases) {
+
+        const size_t used_mem = debug_kmalloc_get_used_mem();
+
+        ASSERT_EQ(vfs_mkdir("/d", 0755), 0);
+        ASSERT_EQ(vfs_open("/d/f", &h, O_CREAT | O_RDWR, 0644), 0);
+        ASSERT_EQ(vfs_write(h, (void *)data.data(), data.size()),
+                  (ssize_t)data.size());
+        vfs_close(h);
+
+        /* The directory is in use, instead: it's there until the end */
+        task.other = []() {
+            EXPECT_EQ(vfs_unlink("/d/f"), 0);
+            EXPECT_EQ(vfs_rmdir("/d"), -EBUSY);
+        };
+
+        EXPECT_EQ(c.func("/d/f", c.newpath), c.rc) << c.newpath;
+        EXPECT_FALSE(task.other);
+        EXPECT_EQ(vfs_rmdir("/d"), 0);
+        EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem) << c.newpath;
+    }
+}
+
+/*
+ * The old path of link() leads to a directory, that goes away in the same
+ * moment, and a file takes its name and even the address of its inode. It's not
+ * what the path leads to: with a slash at its end, that's only a directory.
+ */
+TEST_F(vfs_ramfs, link_of_a_directory_just_replaced_by_a_file)
+{
+    task_after_shunlock task(mnt_fs);
+    vfs_inode_ptr_t old_inode, new_inode = nullptr;
+    struct k_stat64 st;
+    struct fs_path root;
+    fs_handle h;
+
+    const auto inode_of_a = [&]() {
+        struct fs_path fsp;
+        vfs_get_entry(mnt_fs, root.inode, "a", 1, &fsp);
+        return fsp.inode;
+    };
+
+    vfs_get_root_entry(mnt_fs, &root);
+    ASSERT_EQ(vfs_mkdir("/a", 0755), 0);
+    old_inode = inode_of_a();
+
+    task.other = [&]() {
+        EXPECT_EQ(vfs_rmdir("/a"), 0);
+        EXPECT_EQ(vfs_open("/a", &h, O_CREAT | O_RDWR, 0644), 0);
+        vfs_close(h);
+        new_inode = inode_of_a();
+    };
+
+    EXPECT_EQ(vfs_link("/a/", "/b"), -ENOENT);
+    ASSERT_FALSE(task.other);
+    EXPECT_EQ(new_inode, old_inode) << "the test needs that";
+    EXPECT_EQ(vfs_stat64("/b", &st, false), -ENOENT);
 }
 
 void vfs_ramfs::test_pread_pwrite_seek(bool fseek)
