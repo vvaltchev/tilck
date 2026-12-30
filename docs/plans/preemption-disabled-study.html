@@ -302,7 +302,7 @@ become: the ground for <code>preempt_lock</code>.
 <code>0ed5a4754</code> &middot; made by reading all the 161 calls of
 <code>disable_preemption()</code> in <code>kernel/</code>,
 <code>modules/</code> and <code>include/</code>, and the paths that run like
-that without a call.
+that without a call &middot; 2026-12-30: chapter 12, the design of the lock.
 </p>
 
 <div class="note">
@@ -314,8 +314,9 @@ in the code has a note that appears when the pointer is on it.</p>
 <p><b>The name.</b> <code>preempt_lock</code> was chosen on 2026-12-29: the
 type is <code>struct preempt_lock</code>, taken with
 <code>preempt_lock(&amp;l)</code> and released with
-<code>preempt_unlock(&amp;l)</code>. Nothing else about it is designed yet, and
-nothing here designs it.</p>
+<code>preempt_unlock(&amp;l)</code>. Its design is
+<a href="#lock">chapter 12</a>, added on 2026-12-30:
+<span class="pill warn">proposed</span>, it waits for your approval.</p>
 <p><b>What stands behind a statement.</b> Unless it says otherwise, I read it
 in the code. <span class="pill warn">my inference</span> is a conclusion that
 no comment or test confirms. <span class="pill muted">to measure</span> is a
@@ -336,6 +337,7 @@ question for a clock: nothing was measured, and
     <li><a href="#measure">What has to be measured</a></li>
     <li><a href="#questions">Questions for you</a></li>
     <li><a href="#design">What the design will have to answer</a></li>
+    <li><a href="#lock">The design of <code>preempt_lock</code></a></li>
 </ol>
 </nav>
 
@@ -1445,7 +1447,8 @@ begin from sites that all have a reason.</p></dd>
 <!-- ===================================================================== -->
 <h2 id="design">11. What the design will have to answer</h2>
 
-<p>Only the questions, each with the place in the code that asks it.</p>
+<p>Only the questions, each with the place in the code that asks it.
+<a href="#lock">Chapter 12</a> answers them, one by one, in its details.</p>
 
 <ol>
 <li><b>Can it be taken by who has it already?</b> The terminal does that all
@@ -1491,6 +1494,305 @@ begin from sites that all have a reason.</p></dd>
 <li>x86_64: its paging and its system calls are not written yet.</li>
 </ul>
 </details>
+
+<!-- ===================================================================== -->
+<h2 id="lock">12. The design of <code>preempt_lock</code></h2>
+
+<p><span class="pill warn">proposed on 2026-12-30: waits for your
+approval</span> &nbsp; Nothing of this is in the code yet.</p>
+
+<div class="short">
+<p><b>The short version.</b></p>
+<ul>
+<li>A <code>preempt_lock</code> is an object with a count. To take it
+    disables the preemption and adds 1 to <i>its</i> count. To release it
+    takes 1 away and enables the preemption.</li>
+<li>It behaves like a regular lock in three ways. It cannot be released by
+    who does not hold it. To release one instance does not release another.
+    Who holds it can take it again.</li>
+<li>It differs in one way: <b>it never waits.</b> While one is held no other
+    task runs, so every instance still keeps out everybody. An instance gives
+    a name and a check to a section; it does not make the kernel more
+    preemptable. That is step 3 of your plan, and the name is what makes it
+    possible.</li>
+<li>The cost over today's pair: two plain instructions, and 4 bytes for each
+    instance. <span class="pill muted">to measure</span></li>
+<li>Round 1 replaces the 89 sites and changes no behaviour.</li>
+</ul>
+</div>
+
+<h3>What it is</h3>
+
+<p>One field and three functions. This is the shape, not the final code.</p>
+
+<div class="gd one"><div class="gd-head"><span><b>The lock</b></span><span><code>proposed, in include/tilck/kernel/sync.h, with the other locks</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">struct preempt_lock {</span><span class="l">    <mark tabindex="0" title="How many times this instance is taken now. Zero means free, so an instance that is all zeros needs no initialization: a static one is ready as it is.">u32 count;</mark></span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    <mark tabindex="0" title="First the preemption, then the count: the count changes only with the preemption off. So a plain increment is enough, with no atomic instruction: no other task can run in between, and an interrupt handler that takes the same lock leaves the count as it found it before it returns.">disable_preemption();</mark></span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l">        <mark tabindex="0" title="Debug builds only. It adds 1 to a total of all the locks held now, kept in sched.c. The scheduler checks that the total is 0 before it switches to another task: nobody sleeps with a preempt_lock.">debug_preempt_lock_taken();</mark></span><span class="l">}</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_unlock(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    <mark tabindex="0" title="The rule 'it cannot be released by who does not hold it'. It also catches the release of the wrong instance: that one has a count of 0, whatever the others have.">ASSERT(l-&gt;count &gt; 0);</mark></span><span class="l">    l-&gt;count--;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l">        debug_preempt_lock_released();</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="The same function as today, with all that it does: also the call of the scheduler at the end of the section, in a build with KRN_RESCHED_ENABLE_PREEMPT.">enable_preemption();</mark></span><span class="l">}</span><span class="l"> </span><span class="l">static ALWAYS_INLINE bool</span><span class="l"><mark tabindex="0" title="For the ASSERTs of the functions that need their caller to hold the lock. It needs no owner field: while the count is above 0 the preemption is off, so the one who asks is the one who holds it.">preempt_lock_is_held</mark>(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    return l-&gt;count &gt; 0;</span><span class="l">}</span></pre></div></div></div>
+
+<p>The type and the function have the same name. C allows it, and C++ too
+(the unit tests include the kernel's headers), as for <code>struct stat</code>
+and <code>stat()</code>: the type is always written
+<code>struct preempt_lock</code>, as everywhere in Tilck.</p>
+
+<h3>A site, before and after</h3>
+
+<div class="gd"><div class="gd-head"><span><b>The heap of the high addresses</b> (group 14)</span><span><code>hi_vmem_reserve(), kernel/arch/generic_x86/paging_generic_x86.c</code></span></div><div class="gd-cols"><div>Today</div><div>With the lock</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l gap">nothing says what is guarded</span><span class="l"> </span><span class="l">void *hi_vmem_reserve(size_t size)</span><span class="l">{</span><span class="l">    void *res = NULL;</span><span class="l"> </span><span class="l del">    disable_preemption();</span><span class="l">    {</span><span class="l">        if (LIKELY(hi_vmem_heap != NULL))</span><span class="l">            res = per_heap_kmalloc(hi_vmem_heap, &amp;size, 0);</span><span class="l">    }</span><span class="l del">    enable_preemption();</span><span class="l">    return res;</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l add"><mark tabindex="0" title="One instance for the thing that is guarded, declared next to it. All zeros, so it needs no initialization. The four sites of this group take this one.">static struct preempt_lock hi_vmem_lock;</mark></span><span class="l"> </span><span class="l">void *hi_vmem_reserve(size_t size)</span><span class="l">{</span><span class="l">    void *res = NULL;</span><span class="l"> </span><span class="l add">    preempt_lock(&amp;hi_vmem_lock);</span><span class="l">    {</span><span class="l">        if (LIKELY(hi_vmem_heap != NULL))</span><span class="l">            res = per_heap_kmalloc(hi_vmem_heap, &amp;size, 0);</span><span class="l">    }</span><span class="l add">    <mark tabindex="0" title="The section begins and ends where it did. What is inside does not change, and neither does who is kept out.">preempt_unlock(&amp;hi_vmem_lock);</mark></span><span class="l">    return res;</span><span class="l">}</span></pre></div></div></div>
+
+<h3>The counts, on a timeline</h3>
+
+<svg class="dia" viewBox="0 0 920 236" role="img"
+     aria-label="A task takes the lock A, then the lock B, then A again, and releases them in another order. The count of A goes 1, 2, 1, 0. The count of B goes 1, 0. The global counter goes 1, 2, 3, 2, 1, 0. No other task can run from the first lock to the last unlock.">
+<text x="0" y="12" class="lab">TWO INSTANCES, ONE OF THEM TAKEN TWICE</text>
+<text x="150" y="36" text-anchor="middle" class="mono">lock(A)</text>
+<text x="270" y="36" text-anchor="middle" class="mono">lock(B)</text>
+<text x="390" y="36" text-anchor="middle" class="mono">lock(A)</text>
+<text x="510" y="36" text-anchor="middle" class="mono">unlock(A)</text>
+<text x="630" y="36" text-anchor="middle" class="mono">unlock(B)</text>
+<text x="750" y="36" text-anchor="middle" class="mono">unlock(A)</text>
+<path class="ln dash" d="M150 44 V214"/><path class="ln dash" d="M270 44 V214"/>
+<path class="ln dash" d="M390 44 V214"/><path class="ln dash" d="M510 44 V214"/>
+<path class="ln dash" d="M630 44 V214"/><path class="ln dash" d="M750 44 V214"/>
+
+<text x="0" y="71" class="w600">A.count</text>
+<text x="110" y="71" text-anchor="middle" class="m">0</text>
+<rect class="bx" x="150" y="56" width="240" height="22" rx="3"/>
+<text x="270" y="71" text-anchor="middle">1</text>
+<rect class="sec" x="390" y="56" width="120" height="22" rx="3"/>
+<text x="450" y="71" text-anchor="middle" class="b">2</text>
+<rect class="bx" x="510" y="56" width="240" height="22" rx="3"/>
+<text x="630" y="71" text-anchor="middle">1</text>
+<text x="800" y="71" text-anchor="middle" class="m">0</text>
+
+<text x="0" y="111" class="w600">B.count</text>
+<text x="110" y="111" text-anchor="middle" class="m">0</text>
+<text x="210" y="111" text-anchor="middle" class="m">0</text>
+<rect class="bx" x="270" y="96" width="360" height="22" rx="3"/>
+<text x="450" y="111" text-anchor="middle">1</text>
+<text x="690" y="111" text-anchor="middle" class="m">0</text>
+<text x="800" y="111" text-anchor="middle" class="m">0</text>
+
+<text x="0" y="151" class="w600">the global counter</text>
+<text x="128" y="151" text-anchor="middle" class="m">0</text>
+<rect class="bx" x="150" y="136" width="120" height="22" rx="3"/>
+<text x="210" y="151" text-anchor="middle">1</text>
+<rect class="bx" x="270" y="136" width="120" height="22" rx="3"/>
+<text x="330" y="151" text-anchor="middle">2</text>
+<rect class="bx" x="390" y="136" width="120" height="22" rx="3"/>
+<text x="450" y="151" text-anchor="middle">3</text>
+<rect class="bx" x="510" y="136" width="120" height="22" rx="3"/>
+<text x="570" y="151" text-anchor="middle">2</text>
+<rect class="bx" x="630" y="136" width="120" height="22" rx="3"/>
+<text x="690" y="151" text-anchor="middle">1</text>
+<text x="800" y="151" text-anchor="middle" class="m">0</text>
+
+<text x="0" y="191" class="w600">another task</text>
+<text x="142" y="191" text-anchor="end" class="okt">can run</text>
+<rect class="win" x="150" y="176" width="600" height="22" rx="3"/>
+<text x="450" y="191" text-anchor="middle" class="badt">cannot run: the preemption is off, whichever instance is held</text>
+<text x="800" y="191" text-anchor="middle" class="okt">can run</text>
+<text x="0" y="230" class="m">The order of the releases is free. An unlock(B) before the lock(B), or after the unlock(B), is a failed ASSERT: B.count is 0 there.</text>
+</svg>
+
+<h3>The rules, and who enforces each</h3>
+
+<div class="tbl"><table>
+<tr><th>Rule</th><th>Who enforces it</th></tr>
+<tr><td>It is released only by who holds it.</td>
+    <td>The ASSERT in <code>preempt_unlock()</code>: the count of that
+    instance is above 0.</td></tr>
+<tr><td>An instance releases only itself.</td>
+    <td>The same ASSERT: each instance has its own count. Today
+    <code>enable_preemption()</code> ends whatever section is open.</td></tr>
+<tr><td>Who holds it can take it again.</td>
+    <td>The count. The terminal needs that all the time, and so do the 16
+    sites that are always inside another section
+    (<a href="#what">chapter 6</a>).</td></tr>
+<tr><td>Two instances can be taken in any order.</td>
+    <td>Nothing has to: to take one never waits, so two of them cannot
+    deadlock. An order will be needed the day one of the two becomes a
+    lock that sleeps, and it is written down then.</td></tr>
+<tr><td>Nobody sleeps, or is switched away, with one.</td>
+    <td>A new ASSERT in the scheduler, in debug builds: the total of the
+    locks held is 0 before a switch. Today that mistake shows up later, in
+    the ASSERT of some <code>enable_preemption()</code>, far from its
+    cause.</td></tr>
+<tr><td>The count changes only with the preemption off.</td>
+    <td>The order of the two steps in each function. It is why the count is
+    a plain number and not an atomic one.</td></tr>
+<tr><td>It is no guard against an interrupt handler.</td>
+    <td>Nobody, as today: data that a handler writes needs the interrupts
+    off. A handler may take one, for code that it shares with the tasks; it
+    counts and nothing else.</td></tr>
+<tr><td>An instance is as large as the real lock that it could become.</td>
+    <td>The review. One for a global table; one inside each object (a tty,
+    an inode, a process) when the objects could be locked one by one. That
+    choice costs nothing today and is the one that step 3 needs.</td></tr>
+</table></div>
+
+<details class="more">
+<summary>Details: a regular lock and this one, side by side</summary>
+<div class="tbl"><table>
+<tr><th></th><th><code>kmutex</code></th><th><code>preempt_lock</code></th></tr>
+<tr><td>Somebody else has it</td>
+    <td>the task waits, asleep</td>
+    <td>cannot happen: who holds one is never switched away</td></tr>
+<tr><td>Who has it takes it again</td>
+    <td>only a recursive one</td><td>always: the count</td></tr>
+<tr><td>Released by who does not hold it</td>
+    <td>a failed ASSERT</td><td>a failed ASSERT</td></tr>
+<tr><td>The holder sleeps</td>
+    <td>allowed</td><td>a failed ASSERT</td></tr>
+<tr><td>Who is kept out</td>
+    <td>who wants the same mutex</td>
+    <td>every task, whichever instance it is</td></tr>
+<tr><td>Interrupt handlers</td>
+    <td>cannot take it</td><td>not kept out, as today</td></tr>
+<tr><td>To take it, when free</td>
+    <td>a section with the preemption off, inside</td>
+    <td>today's pair, and two plain instructions</td></tr>
+<tr><td>Size</td>
+    <td>20 bytes on i386, 32 on 64 bits</td><td>4 bytes</td></tr>
+</table></div>
+</details>
+
+<h3>What it costs</h3>
+
+<p>In a release build, <code>l-&gt;count++</code> and
+<code>l-&gt;count--</code>: two instructions on a word that is next to the
+data, or in the kernel's own data for a global instance. The pair of today
+is two atomic instructions with the <code>lock</code> prefix, which cost
+several times more. The ASSERT and the total for the scheduler are not
+there. <span class="pill muted">to measure</span> in round 1, before and after,
+on the allocator and on a test with many system calls.</p>
+
+<p>4 bytes for each instance, in every build. No object may grow into the
+next size of the allocator because of them: round 1 checks each structure
+that gets one.</p>
+
+<details class="more">
+<summary>Details: the answers to the ten questions of chapter 11</summary>
+<div class="tbl"><table>
+<tr><th>#</th><th>The question</th><th>The answer of this design</th></tr>
+<tr><td>1</td><td>Taken by who has it already?</td>
+    <td>Yes, always: the count.</td></tr>
+<tr><td>2</td><td>Can a sleep release it?</td>
+    <td><b>Not in this design.</b> The eight &ldquo;look, then sleep&rdquo;
+    sites of the users (<a href="#what">chapter 6</a>) stay raw. It is the
+    next question to settle, with these locks in the tree.</td></tr>
+<tr><td>3</td><td>Can another function, or another task, end it?</td>
+    <td>No. The sections that end in a switch (an exit, an
+    <code>execve()</code>) stay raw.</td></tr>
+<tr><td>4</td><td>What does an ASSERT ask for?</td>
+    <td>Round 1 does not touch the 95 ASSERTs: &ldquo;the preemption is
+    off&rdquo; stays true. After it, a function that serves one instance can
+    ask for it with <code>preempt_lock_is_held()</code>. The allocator's
+    functions, which serve several heaps, are an open point.</td></tr>
+<tr><td>5</td><td>An order between two of them?</td>
+    <td>None, until one becomes a lock that sleeps.</td></tr>
+<tr><td>6</td><td>What can a debug build check?</td>
+    <td>Now: a release by who does not hold it, and a sleep with a lock
+    held. Later, with the ASSERTs of answer 4: that the data of a lock is
+    used only under it. A check for a handler that takes a lock over a task
+    that holds it is possible too; I left it out, as it may fire on code
+    that is right today.</td></tr>
+<tr><td>7</td><td>The time, for each instance?</td>
+    <td>Not now. The structure can get a field for it in a build made for
+    measures, and <a href="#measure">chapter 9</a> does not need it.</td></tr>
+<tr><td>8</td><td>What does an instance cost?</td>
+    <td>4 bytes in every build: see question 1 below.</td></tr>
+<tr><td>9</td><td>A panic? A fault inside
+    <code>fault_resumable_call()</code>?</td>
+    <td>A panic leaves the counts as they are, and nothing reads them after.
+    A resumable call drops a section in the middle, and a lock taken inside
+    would stay with its count: so a function called that way takes no
+    <code>preempt_lock</code>, outside of a panic. The callers are few: the
+    probes of the CPU at boot, the look-up of a symbol, the dump of the
+    coverage data. Round 1 checks that no site that it changes can be reached
+    from them.</td></tr>
+<tr><td>10</td><td>The stop signals?</td>
+    <td>A <code>preempt_lock</code> does not count as something that a
+    stopped task holds: who has one is never switched away, so it is never
+    stopped with it.</td></tr>
+</table></div>
+</details>
+
+<h3>Round 1: the 89 sites</h3>
+
+<p>An agent replaces them, group by group. The sections begin and end where
+they do today, so the kernel behaves the same: the gain of this round is that
+each section says what it guards, and that the two mistakes above are caught
+where they are made.</p>
+
+<div class="tbl"><table>
+<tr><th>Group</th><th>What it guards</th><th>Sites</th><th>The instance</th></tr>
+<tr><td>5</td><td>The table of the tasks and their family ties</td><td>18</td><td>one, global</td></tr>
+<tr><td>9</td><td>The input and the settings of a terminal</td><td>13</td><td>one in each tty</td></tr>
+<tr><td>13</td><td>The heaps of <code>kmalloc()</code></td><td>10</td><td>one, global</td></tr>
+<tr><td>2</td><td>The address space of a process</td><td>8</td><td>one in each address space</td></tr>
+<tr><td>6</td><td>The blocks of a ramfs file, and who maps them</td><td>8</td><td>one in each inode</td></tr>
+<tr><td>14</td><td>The heap of the kernel's high addresses</td><td>4</td><td>one, global</td></tr>
+<tr><td>22</td><td>The time of the last change of a device file</td><td>4</td><td>one in each inode</td></tr>
+<tr><td>3</td><td>Drawing on a terminal, and <code>printk()</code></td><td>3</td><td>one, global</td></tr>
+<tr><td>10</td><td>The controlling terminal and its foreground group</td><td>3</td><td>the tty's, with the one of the tasks</td></tr>
+<tr><td>15</td><td>The descriptors of the i386 GDT</td><td>3</td><td>one, global</td></tr>
+<tr><td>1</td><td>A process in <code>fork()</code>, <code>execve()</code> or <code>exit()</code></td><td>2</td><td>to choose for each of the two: they guard one of the things above</td></tr>
+<tr><td>4</td><td>The FPU registers, while the kernel uses them</td><td>2</td><td>one, global</td></tr>
+<tr><td>7</td><td>Which terminal is on the screen</td><td>2</td><td>one, global</td></tr>
+<tr><td>11</td><td>The signals of a process</td><td>2</td><td>one in each process</td></tr>
+<tr><td>16</td><td>Who uses a file as a program</td><td>2</td><td>one in each file system</td></tr>
+<tr><td>21</td><td>Who owns the sound card</td><td>2</td><td>one, global</td></tr>
+<tr><td>27</td><td>The list of all the pipes</td><td>2</td><td>one, global, debug only</td></tr>
+<tr><td>8</td><td>The PS/2 keyboard driver</td><td>1</td><td>one, global</td></tr>
+<tr><td></td><td><b>Total</b></td><td><b>89</b></td><td>10 global ones, 6 kinds inside an object</td></tr>
+</table></div>
+
+<p><b>What round 1 does not do.</b></p>
+<ul>
+<li>It does not move, split or shorten any section.</li>
+<li>It leaves raw the other 72 sites: the scheduler and the locks'
+    internals (34), the ones with a question (16), the 4 that could sleep,
+    and the 18 that protect nothing, which are question 7 of
+    <a href="#questions">chapter 10</a>.</li>
+<li>It leaves the 95 ASSERTs as they are.</li>
+<li>A site that guards two things takes both instances.</li>
+<li>One of the 89, <code>do_deferred_kfree()</code>, ends with
+    <code>enable_preemption_nosched()</code>. There is no such form of the
+    unlock in this design, so that site stays raw and is counted apart.</li>
+</ul>
+
+<details class="more">
+<summary>Details: how the work is cut and checked</summary>
+<ul>
+<li>The first commit has the lock, its two ASSERTs and its unit tests: the
+    counts, an instance taken twice, two instances, and the two mistakes
+    that must fail.</li>
+<li>Then one commit for each group, each one complete: it builds in every
+    configuration and passes the tests, so a problem can be found by
+    bisection.</li>
+<li>I review each commit against the list of the group in
+    <a href="#groups">chapter 3</a>: the same sites, the same beginning and
+    end.</li>
+<li>The change is in the preemption, where a mistake is the hardest to
+    find later. So before the push the series runs in all the configurations
+    of the CI on both architectures, the ones with
+    <code>KRN_RESCHED_ENABLE_PREEMPT</code> and the minimal time slice
+    included, and with the interactive tests.</li>
+<li>When it is in, the 89 sites leave the details of chapter 3 and remain
+    in the totals, as you asked.</li>
+</ul>
+</details>
+
+<h3>What I need from you</h3>
+
+<ol>
+<li><b>The count in a release build.</b> I propose to keep it in every
+    build, as written above: the lock is the same object everywhere, a dump
+    after a panic can say which locks were held, and the cost is two plain
+    instructions. The other way is to write it only in debug builds: no
+    cost at all in release, but the 4 bytes stay (an empty structure has a
+    different size in C and in C++), and the lock is then a debug tool more
+    than an object.</li>
+<li><b>The approval of the rest</b>, or what to change: the three functions,
+    the rules, and what round 1 does and does not do.</li>
+</ol>
 
 </main>
 
