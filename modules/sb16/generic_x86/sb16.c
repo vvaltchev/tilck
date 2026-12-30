@@ -48,6 +48,13 @@ static u32 curr_buf_sz;
 /* The task currently owning the sound device */
 static struct task *owner;
 
+/*
+ * Guards `owner` and the callback that clears it when the owner exits: they
+ * change together. The interrupt handler only reads `owner`, and the callback
+ * runs with the preemption disabled: neither of the two acquires this lock.
+ */
+static struct preempt_lock owner_lock;
+
 static int
 sb16_alloc_buf(void)
 {
@@ -305,7 +312,7 @@ static int
 sb16_ioctl_acquire(void)
 {
     int rc = 0;
-    disable_preemption();
+    preempt_lock_acquire(&owner_lock);
     {
         if (owner && get_curr_task() != owner) {
 
@@ -320,7 +327,7 @@ sb16_ioctl_acquire(void)
                 owner = get_curr_task();
         }
     }
-    enable_preemption();
+    preempt_lock_release(&owner_lock);
     return rc;
 }
 
@@ -328,7 +335,7 @@ static int
 sb16_ioctl_release(void)
 {
     int rc = 0;
-    disable_preemption();
+    preempt_lock_acquire(&owner_lock);
     {
         if (get_curr_task() != owner) {
 
@@ -341,7 +348,7 @@ sb16_ioctl_release(void)
             owner = NULL;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&owner_lock);
     return rc;
 }
 
