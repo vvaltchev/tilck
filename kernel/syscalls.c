@@ -356,55 +356,69 @@ int sys_sched_yield(void)
     return 0;
 }
 
+/*
+ * The last part of utime(), utimes() and utimensat(), once they have the times:
+ * as on Linux, their errors come before the ones of the path. With no `times`,
+ * both are the current one.
+ */
+static int
+do_utimens(const char *u_path, const struct k_timespec64 *times)
+{
+    struct k_timespec64 now[2];
+    char *path = get_curr_task()->args_copybuf;
+    int rc;
+
+    rc = copy_str_from_user(path, u_path, MAX_PATH, NULL);
+
+    if (rc < 0)
+        return -EFAULT;
+
+    if (rc > 0)
+        return -ENAMETOOLONG;
+
+    if (!times) {
+        real_time_get_timespec(&now[0]);
+        now[1] = now[0];
+        times = now;
+    }
+
+    return vfs_utimens(path, times);
+}
+
 int sys_utimes(const char *u_path, const struct k_timeval u_times[2])
 {
     struct k_timeval ts[2];
     struct k_timespec64 new_ts[2];
-    char *path = get_curr_task()->args_copybuf;
 
-    if (copy_str_from_user(path, u_path, MAX_PATH, NULL))
+    if (!u_times)
+        return do_utimens(u_path, NULL);
+
+    if (copy_from_user(ts, u_times, sizeof(ts)))
         return -EFAULT;
 
-    if (u_times) {
+    for (int i = 0; i < ARRAY_SIZE(ts); i++) {
 
-        if (copy_from_user(ts, u_times, sizeof(ts)))
-            return -EFAULT;
+        if (!IN_RANGE(ts[i].tv_usec, 0, MILLION))
+            return -EINVAL;
 
-        new_ts[0] = (struct k_timespec64) {
-            .tv_sec = ts[0].tv_sec,
-            .tv_nsec = ((long)ts[0].tv_usec) * 1000,
+        new_ts[i] = (struct k_timespec64) {
+            .tv_sec = ts[i].tv_sec,
+            .tv_nsec = ts[i].tv_usec * 1000,
         };
-
-        new_ts[1] = (struct k_timespec64) {
-            .tv_sec = ts[1].tv_sec,
-            .tv_nsec = ((long)ts[1].tv_usec) * 1000,
-        };
-
-    } else {
-
-        /*
-         * If `u_times` is NULL, the access and modification times of the file
-         * are set to the current time.
-         */
-
-        real_time_get_timespec(&new_ts[0]);
-        new_ts[1] = new_ts[0];
     }
 
-    return vfs_utimens(path, new_ts);
+    return do_utimens(u_path, new_ts);
 }
 
 int sys_utime32(const char *u_path, const struct k_utimbuf *u_times)
 {
     struct k_utimbuf ts;
     struct k_timespec64 new_ts[2];
-    char *path = get_curr_task()->args_copybuf;
 
+    if (!u_times)
+        return do_utimens(u_path, NULL);
 
     if (copy_from_user(&ts, u_times, sizeof(ts)))
-        return -EFAULT;
-
-    if (copy_str_from_user(path, u_path, MAX_PATH, NULL))
         return -EFAULT;
 
     new_ts[0] = (struct k_timespec64) {
@@ -417,7 +431,7 @@ int sys_utime32(const char *u_path, const struct k_utimbuf *u_times)
         .tv_nsec = 0,
     };
 
-    return vfs_utimens(path, new_ts);
+    return do_utimens(u_path, new_ts);
 }
 
 /* UTIME_OMIT stays there: just the file system knows the time to leave */
@@ -450,37 +464,23 @@ long sys_utimensat(int dirfd, const char *u_path,
 
     struct k_user_timespec64 ts[2];
     struct k_timespec64 new_ts[2];
-    char *path = get_curr_task()->args_copybuf;
     int rc;
 
     if (flags || (dirfd != AT_FDCWD))
         return -ENOSYS;
 
-    if (copy_str_from_user(path, u_path, MAX_PATH, NULL))
+    if (!u_times)
+        return do_utimens(u_path, NULL);
+
+    if (copy_from_user(ts, u_times, sizeof(ts)))
         return -EFAULT;
 
-    if (u_times) {
-
-        if (copy_from_user(ts, u_times, sizeof(ts)))
-            return -EFAULT;
-
-        for (int i = 0; i < ARRAY_SIZE(ts); i++) {
-            if ((rc = utimensat_convert_time(&new_ts[i], &ts[i])))
-                return rc;
-        }
-
-    } else {
-
-        /*
-         * If `u_times` is NULL, the access and modification times of the file
-         * are set to the current time.
-         */
-
-        real_time_get_timespec(&new_ts[0]);
-        new_ts[1] = new_ts[0];
+    for (int i = 0; i < ARRAY_SIZE(ts); i++) {
+        if ((rc = utimensat_convert_time(&new_ts[i], &ts[i])))
+            return rc;
     }
 
-    return vfs_utimens(path, new_ts);
+    return do_utimens(u_path, new_ts);
 }
 
 int sys_utimensat_time32(int dirfd, const char *u_path,

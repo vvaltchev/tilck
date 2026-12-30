@@ -213,3 +213,149 @@ int cmd_utimens2(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return wrong != 0;
 }
+
+struct utime1_call {
+    const char *name;
+    int sys_n;
+    bool has_dirfd;
+};
+
+/* The first two are the old ones: riscv64 does not have them */
+static const struct utime1_call utime1_calls[] = {
+
+#ifdef SYS_utime
+    { "utime",     SYS_utime,  false },
+#endif
+
+#ifdef SYS_utimes
+    { "utimes",    SYS_utimes, false },
+#endif
+
+    { "utimensat", UT_SYSCALL, true  },
+};
+
+/*
+ * The system call `c` with `path` and `times`. Returns 1 if the error is not
+ * the expected one, or if the time of UT_FILE is wrong after it: with no error,
+ * it is the current one or, with some `times`, UT_SEC2. With an error, it does
+ * not change.
+ */
+static int
+utime1_check(const struct utime1_call *c,
+             const char *what,
+             const char *path,
+             const void *times,
+             int exp_err)
+{
+    struct stat st;
+    int rc, err;
+    bool ok;
+
+    rc = utimens1_call(UT_SEC, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (c->has_dirfd)
+        rc = syscall(c->sys_n, AT_FDCWD, path, times, 0);
+    else
+        rc = syscall(c->sys_n, path, times);
+
+    err = rc < 0 ? errno : 0;
+    rc = stat(UT_FILE, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (err)
+        ok = st.st_mtime == UT_SEC;
+    else
+        ok = times ? st.st_mtime == UT_SEC2 : st.st_mtime > UT_SEC2;
+
+    if (ok && err == exp_err)
+        return 0;
+
+    printf("%s(), %s: %d (%s), expected: %d (%s), mtime after: %lld\n",
+           c->name, what, err, strerror(err), exp_err, strerror(exp_err),
+           (long long)st.st_mtime);
+    return 1;
+}
+
+static void
+utime1_create_file(void)
+{
+    const int fd = open(UT_FILE, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    close(fd);
+}
+
+/*
+ * What all the calls that set the times of a file do: with no times, both are
+ * the current one. The errors of the times come before the ones of the path.
+ */
+int cmd_utime1(int argc, char **argv)
+{
+    static const char no_file[] = "/tmp/utime1_nothing";
+    static char long_path[8192];
+    const void *const bad = (void *)sizeof(long);
+    int rc, wrong = 0;
+
+    memset(long_path, '/', sizeof(long_path) - 1);
+    utime1_create_file();
+
+    for (int i = 0; i < ARRAY_SIZE(utime1_calls); i++) {
+
+        const struct utime1_call *const c = &utime1_calls[i];
+
+        printf("%s()\n", c->name);
+        wrong += utime1_check(c, "no times", UT_FILE, NULL, 0);
+        wrong += utime1_check(c, "bad times", UT_FILE, bad, EFAULT);
+        wrong += utime1_check(c, "no file", no_file, NULL, ENOENT);
+        wrong += utime1_check(c, "bad path", bad, NULL, EFAULT);
+        wrong += utime1_check(c, "long path", long_path, NULL, ENAMETOOLONG);
+        wrong += utime1_check(c, "both", long_path, bad, EFAULT);
+    }
+
+    rc = unlink(UT_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}
+
+/* The microseconds of utimes() go from 0 to 999999, in both the times */
+int cmd_utime2(int argc, char **argv)
+{
+#ifdef SYS_utimes
+
+    static const struct utime1_call c = { "utimes", SYS_utimes, false };
+    static const long good[] = { 0, 1, 999999 };
+    static const long bad[] = { 1000000, 1500000, -1, -1000000 };
+    long tv[4] = { UT_SEC2, 0, UT_SEC2, 0 };
+    char what[32];
+    int rc, wrong = 0;
+
+    utime1_create_file();
+
+    /* The microseconds of the access time, and then of the other one */
+    for (int i = 1; i < 4; i += 2) {
+
+        for (int j = 0; j < ARRAY_SIZE(good); j++) {
+            tv[i] = good[j];
+            sprintf(what, "tv[%d]: %ld", i, tv[i]);
+            wrong += utime1_check(&c, what, UT_FILE, tv, 0);
+        }
+
+        for (int j = 0; j < ARRAY_SIZE(bad); j++) {
+            tv[i] = bad[j];
+            sprintf(what, "tv[%d]: %ld", i, tv[i]);
+            wrong += utime1_check(&c, what, UT_FILE, tv, EINVAL);
+            wrong += utime1_check(&c, what, "/tmp/utime2/no", tv, EINVAL);
+        }
+
+        tv[i] = 0;
+    }
+
+    rc = unlink(UT_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+
+#else
+    printf("[SKIP]: there is only utimensat() on this architecture\n");
+    return 0;
+#endif
+}
