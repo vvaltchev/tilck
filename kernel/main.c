@@ -285,7 +285,7 @@ mount_initrd(void)
     int rc;
 
     if (system_mmap_get_ramdisk(0, &ramdisk, &ramdisk_size) < 0)
-        panic("system_mmap_get_ramdisk_vaddr(0) failed");
+        panic("Unable to find the initrd RAMDISK");
 
     if (!(ramfs = ramfs_create()))
         panic("Unable to create ramfs");
@@ -307,21 +307,14 @@ mount_initrd(void)
         process_set_cwd2_nolock_raw(pi, &tp);
     }
 
-    if (LIKELY(ramdisk != NULL)) {
+    if (!(initrd = fat_mount_ramdisk(ramdisk, ramdisk_size, 0)))
+        panic("Unable to mount the initrd fat32 RAMDISK");
 
-        if (!(initrd = fat_mount_ramdisk(ramdisk, ramdisk_size, 0)))
-            panic("Unable to mount the initrd fat32 RAMDISK");
+    if ((rc = vfs_mkdir("/initrd", 0777)))
+        panic("vfs_mkdir(\"/initrd\") failed with error: %d", rc);
 
-        if ((rc = vfs_mkdir("/initrd", 0777)))
-            panic("vfs_mkdir(\"/initrd\") failed with error: %d", rc);
-
-        if ((rc = mp_add(initrd, "/initrd")))
-            panic("mp_add() failed with error: %d", rc);
-
-    } else {
-
-        printk("[WARNING] No RAMDISK found.\n");
-    }
+    if ((rc = mp_add(initrd, "/initrd")))
+        panic("mp_add() failed with error: %d", rc);
 }
 
 static void
@@ -339,9 +332,6 @@ run_init_or_selftest(void)
     } else {
 
         long rc;
-
-        if (system_mmap_get_ramdisk(0, NULL, NULL) < 0)
-            panic("No ramdisk and no selftest requested: nothing to do.");
 
         /* Run init or whatever program was passed in the cmdline */
         rc = first_execve(cmd_args[0], cmd_args);
