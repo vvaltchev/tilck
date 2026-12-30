@@ -115,6 +115,12 @@ history). The root-level `docs/*.md` (contributing, building, scheduler, etc.)
 are the human-facing docs — keep them very readable and uncluttered; never drop
 an AI working document at `docs/` root.
 
+## The issue tracker: `vvaltchev/tilck_issues`
+
+A private repository of the owner, to track Tilck's work and defects.
+**Posting comments on its issues and opening new issues there is always
+allowed: no need to ask for permission.**
+
 ## The roadmap: design for now and for years ahead
 
 **Read `docs/plans/ROADMAP.md` before proposing a design, an abstraction or
