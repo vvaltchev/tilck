@@ -60,8 +60,8 @@ enum sysfs_buf_type {
      * once per write()), there is no buffering, no EOF while the file
      * is open, no seek, no mmap. The load() implementation is allowed
      * to block (e.g. via kcond_wait) until data is available, mirroring
-     * POSIX read() semantics on a pipe or socket. seek() returns
-     * -ESPIPE.
+     * POSIX read() semantics on a pipe or socket. seek(), pread() and
+     * pwrite() return -ESPIPE.
      *
      * `get_buf_sz` is ignored and may be NULL.
      *

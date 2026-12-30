@@ -147,11 +147,19 @@ ssize_t vfs_write_io(fs_handle h, struct io_cursor *c)
     return rc ? rc : c->err;
 }
 
-/* The position is the caller's: these two do not need the lock */
+/*
+ * The position is the caller's: these two do not need the lock. They are not
+ * for a file that has no position, as a pipe or a tty: no offset is good there,
+ * not even 0. As on Linux, that comes before the direction the file is open
+ * for.
+ */
 ssize_t vfs_pread_io(fs_handle h, struct io_cursor *c, offt off)
 {
     struct fs_handle_base *hb = h;
     ssize_t rc;
+
+    if (!hb->fops->seek)
+        return -ESPIPE;
 
     if ((rc = vfs_begin_read(hb, c)))
         return rc;
@@ -164,6 +172,9 @@ ssize_t vfs_pwrite_io(fs_handle h, struct io_cursor *c, offt off)
 {
     struct fs_handle_base *hb = h;
     ssize_t rc;
+
+    if (!hb->fops->seek)
+        return -ESPIPE;
 
     if ((rc = vfs_begin_write(hb, c)))
         return rc;

@@ -862,6 +862,8 @@ static off_t fsio_res(off_t rc)
     return rc < 0 ? -errno : rc;
 }
 
+#define CHECK(call, exp)     wrong += fsio10_check(#call, fsio_res(call), (exp))
+
 /*
  * A read() or a write() that would go past the greatest position of a file
  * moves nothing, neither the bytes that are before it. One that ends exactly
@@ -878,8 +880,6 @@ int cmd_fsio13(int argc, char **argv)
     fd = fsio_open();
     max = fsio_get_max_pos(fd);
     printf("The greatest position is %lld\n", (long long)max);
-
-#define CHECK(call, exp)     wrong += fsio10_check(#call, fsio_res(call), (exp))
 
     CHECK(pwrite(fd, buf, 10, max - 5), -EINVAL);
     CHECK(pwrite(fd, buf, 1, max), -EINVAL);
@@ -914,8 +914,136 @@ int cmd_fsio13(int argc, char **argv)
     CHECK(write(fd, buf, 0), 0);
     CHECK(lseek(fd, 0, SEEK_END), max);
 
-#undef CHECK
-
     fsio_close(fd);
+    return wrong != 0;
+}
+
+/* A terminal: the one of the shell on Tilck, one of its own on Linux */
+static int fsio14_open_tty(int flags)
+{
+    static int master = -1;
+
+    if (running_on_tilck())
+        return open("/dev/tty", flags | O_NONBLOCK);
+
+    if (master < 0) {
+        master = posix_openpt(O_RDWR | O_NOCTTY);
+        DEVSHELL_CMD_ASSERT(master >= 0);
+        DEVSHELL_CMD_ASSERT(!unlockpt(master));
+    }
+
+    return open(ptsname(master), flags | O_NONBLOCK | O_NOCTTY);
+}
+
+/*
+ * A file with no position. Only a negative offset comes before that: not the
+ * direction the file is open for, nor the length, nor the buffer.
+ */
+static int fsio14_no_position(const char *name, int fd)
+{
+    char *const bad = (char *)16;
+    char buf[4] = "abc";
+    int wrong = 0;
+
+    printf("%s\n", name);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    CHECK(pread(fd, buf, 4, 0), -ESPIPE);
+    CHECK(pwrite(fd, buf, 4, 0), -ESPIPE);
+    CHECK(pread(fd, buf, 4, 5), -ESPIPE);
+    CHECK(pwrite(fd, buf, 4, 5), -ESPIPE);
+    CHECK(pread(fd, buf, 0, 0), -ESPIPE);
+    CHECK(pwrite(fd, buf, 0, 0), -ESPIPE);
+    CHECK(pread(fd, bad, 4, 0), -ESPIPE);
+    CHECK(pwrite(fd, bad, 4, 0), -ESPIPE);
+    CHECK(pread(fd, bad, 4, -1), -EINVAL);
+    CHECK(pwrite(fd, bad, 4, -1), -EINVAL);
+    CHECK(!!memcmp(buf, "abc", 4), 0);
+    return wrong;
+}
+
+/* A device that is the same at each position: any offset is good */
+static int fsio14_any_position(const char *path, int rd, int wr, int wr_empty)
+{
+    char *const bad = (char *)16;
+    char buf[4] = "abc";
+    int fd, wrong = 0;
+
+    printf("%s\n", path);
+    fd = open(path, O_RDWR);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+
+    CHECK(pwrite(fd, buf, 4, 0), wr);
+    CHECK(pwrite(fd, buf, 4, 5), wr);
+    CHECK(pwrite(fd, buf, 0, 5), wr_empty);
+    CHECK(pwrite(fd, buf, 4, -1), -EINVAL);
+    CHECK(pread(fd, buf, 4, -1), -EINVAL);
+    CHECK(pread(fd, buf, 0, 5), 0);
+    CHECK(pread(fd, bad, 0, 5), 0);
+    CHECK(!!memcmp(buf, "abc", 4), 0);
+    CHECK(pread(fd, buf, 4, 5), rd);
+    CHECK(!!memcmp(buf, rd ? "\0\0\0" : "abc", 4), 0);
+    CHECK(lseek(fd, 0, SEEK_CUR), 0);
+    close(fd);
+
+    fd = open(path, O_RDONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    CHECK(pwrite(fd, buf, 4, 5), -EBADF);
+    CHECK(pwrite(fd, buf, 4, -1), -EINVAL);
+    close(fd);
+
+    fd = open(path, O_WRONLY);
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    CHECK(pread(fd, buf, 4, 5), -EBADF);
+    CHECK(pread(fd, buf, 4, -1), -EINVAL);
+    close(fd);
+
+    /* Not a descriptor anymore */
+    CHECK(pread(fd, buf, 4, 5), -EBADF);
+    CHECK(pwrite(fd, buf, 4, 5), -EBADF);
+    CHECK(pread(fd, buf, 4, -1), -EINVAL);
+    CHECK(pwrite(fd, buf, 4, -1), -EINVAL);
+    return wrong;
+}
+
+/*
+ * pread() and pwrite() on what is not a regular file: a pipe and a terminal
+ * have no position, while the devices that are always empty, or full, or zero,
+ * have all of them.
+ */
+int cmd_fsio14(int argc, char **argv)
+{
+    int p[2], fd, rc, wrong = 0;
+    char c = 0;
+
+    rc = pipe(p);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = write(p[1], "xyz12345", 8);
+    DEVSHELL_CMD_ASSERT(rc == 8);
+
+    wrong += fsio14_no_position("pipe, the end to read", p[0]);
+    wrong += fsio14_no_position("pipe, the end to write", p[1]);
+
+    printf("The bytes in the pipe are still there\n");
+    CHECK(read(p[0], &c, 1), 1);
+    CHECK(c, 'x');
+    close(p[0]);
+    close(p[1]);
+
+    fd = fsio14_open_tty(O_RDWR);
+    wrong += fsio14_no_position("terminal", fd);
+    close(fd);
+
+    fd = fsio14_open_tty(O_RDONLY);
+    wrong += fsio14_no_position("terminal, O_RDONLY", fd);
+    close(fd);
+
+    fd = fsio14_open_tty(O_WRONLY);
+    wrong += fsio14_no_position("terminal, O_WRONLY", fd);
+    close(fd);
+
+    wrong += fsio14_any_position("/dev/null", 0, 4, 0);
+    wrong += fsio14_any_position("/dev/zero", 4, 4, 0);
+    wrong += fsio14_any_position("/dev/full", 4, -ENOSPC, -ENOSPC);
     return wrong != 0;
 }

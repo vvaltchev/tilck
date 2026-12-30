@@ -460,3 +460,11 @@ What goes away after it:
   open, or who closed it and when. The descriptors of a stuck pipe are in its
   dump of the tasks, as before. A handle is always born zeroed, as nobody fills
   it with a copy.
+- 2026-12-29, after step 9, D-209: a file with no seek function has no position,
+  so `pread()` and `pwrite()` on it are an `ESPIPE`, in the VFS, as `lseek()`.
+  `read()` and `write()` are the only ones that get to a pipe, a tty and a
+  stream of sysfs now, always with the position 0, that they assert. The order
+  of the errors is the one measured on Linux: a negative offset (`EINVAL`), a
+  descriptor that is not open (`EBADF`), a file with no position (`ESPIPE`), the
+  direction (`EBADF`), and only then the length and the buffer. `/dev/null`,
+  `/dev/zero` and `/dev/full` take any offset. The test is `fsio14`.

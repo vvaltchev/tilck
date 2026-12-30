@@ -13,16 +13,19 @@
 #define DEV_MINOR_ZERO 5
 #define DEV_MINOR_FULL 7
 
+/*
+ * These devices are the same at each position: they ignore the one they get,
+ * which can be anything in a pread() or a pwrite(), and never move it.
+ */
+
 static ssize_t null_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
-    ASSERT(*pos == 0);
     return 0;
 }
 
 /* The bytes are discarded: there is nothing to copy them to */
 static ssize_t null_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
-    ASSERT(*pos == 0);
     return (ssize_t) c->left;
 }
 
@@ -41,7 +44,6 @@ static const struct file_ops static_ops_null = {
 
 static ssize_t zero_read(fs_handle h, struct io_cursor *c, offt *pos)
 {
-    ASSERT(*pos == 0);
     return (ssize_t) io_write_zero(c, c->left);
 }
 
