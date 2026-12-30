@@ -32,7 +32,10 @@ bool clock_in_resync(void);
 bool clock_in_full_resync(void);
 struct k_timeval k_ts64_to_k_timeval(struct k_timespec64 ts);
 void ticks_to_timespec(u64 ticks, struct k_timespec64 *tp);
-u64 timespec_to_ticks(const struct k_timespec64 *tp);
+int wait_time_to_ticks(const struct k_timespec64 *tp, u64 *ticks);
+void get_wait_time_left(const struct k_timespec64 *tp,
+                        u64 start,
+                        struct k_timespec64 *left);
 void real_time_get_timespec(struct k_timespec64 *tp);
 void monotonic_time_get_timespec(struct k_timespec64 *tp);
 void clock_get_resync_stats(struct clock_resync_stats *s);

@@ -10,12 +10,6 @@
 #include <tilck/kernel/user.h>
 #include <tilck/kernel/errno.h>
 
-/*
- * A time limit longer than this, 136 years, is as good as no limit. Up to here,
- * the nanoseconds fit in the 64 bits that timespec_to_ticks() uses.
- */
-#define PWAIT_MAX_SECS               UINT32_MAX
-
 static int pwait_read_limit(struct pwait *w)
 {
     struct k_timespec32 ts32;
@@ -42,13 +36,7 @@ static int pwait_read_limit(struct pwait *w)
         };
     }
 
-    if (w->limit.tv_sec < 0 || !IN_RANGE(w->limit.tv_nsec, 0, BILLION))
-        return -EINVAL;
-
-    if (w->limit.tv_sec <= PWAIT_MAX_SECS)
-        w->ticks = timespec_to_ticks(&w->limit);
-
-    return 0;
+    return wait_time_to_ticks(&w->limit, &w->ticks);
 }
 
 /*
@@ -59,21 +47,10 @@ static int pwait_read_limit(struct pwait *w)
 static void pwait_write_time_left(struct pwait *w)
 {
     struct k_timespec64 left;
-    struct k_timespec64 elapsed;
     struct k_timespec32 ts32;
     struct k_user_timespec64 ts64;
 
-    ticks_to_timespec(get_ticks() - w->start, &elapsed);
-    left.tv_sec = w->limit.tv_sec - elapsed.tv_sec;
-    left.tv_nsec = w->limit.tv_nsec - elapsed.tv_nsec;
-
-    if (left.tv_nsec < 0) {
-        left.tv_sec--;
-        left.tv_nsec += BILLION;
-    }
-
-    if (left.tv_sec < 0)
-        left = (struct k_timespec64) { 0 };
+    get_wait_time_left(&w->limit, w->start, &left);
 
     if (w->fmt == pwait_time32) {
 

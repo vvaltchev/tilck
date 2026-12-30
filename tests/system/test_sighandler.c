@@ -334,6 +334,51 @@ void sigh_run(const char *what, void (*func)(void), int expected)
     DEVSHELL_CMD_ASSERT(res == expected);
 }
 
+static void sigh_sender_handler(int sig)
+{
+    /* do nothing: the signal is there just to end a wait */
+}
+
+/*
+ * Creates a child that sends SIGUSR1 to this process every 20 ms, for a few
+ * seconds at most: a wait that would last longer ends with EINTR.
+ */
+int sigh_start_sender(void)
+{
+    const int parent_pid = getpid();
+    int pid;
+
+    sigh_install(SIGUSR1, &sigh_sender_handler);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        for (int i = 0; i < 200; i++) {
+            usleep(20 * 1000);
+            kill(parent_pid, SIGUSR1);
+        }
+
+        _exit(0);
+    }
+
+    return pid;
+}
+
+void sigh_stop_sender(int pid)
+{
+    int rc;
+
+    /* From now on, a signal does not end the waitpid() below */
+    sigh_install(SIGUSR1, SIG_IGN);
+
+    rc = kill(pid, SIGKILL);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = waitpid(pid, NULL, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    sigh_install(SIGUSR1, SIG_DFL);
+}
+
 static volatile int sigh_count;
 
 static void sigh_count_handler(int sig)

@@ -15,6 +15,12 @@
 #include <tilck/mods/tracing.h>
 #include <linux/time_compat.h>
 
+/*
+ * A time to wait longer than this, 136 years, is as good as no limit. Up to
+ * here, the nanoseconds fit in the 64 bits that timespec_to_ticks() uses.
+ */
+#define MAX_WAIT_SECS                UINT32_MAX
+
 const char *months3[12] =
 {
     "Jan",
@@ -291,7 +297,8 @@ void ticks_to_timespec(u64 ticks, struct k_timespec64 *tp)
         tp->tv_nsec = (tot % TS_SCALE) / (TS_SCALE / BILLION);
 }
 
-u64 timespec_to_ticks(const struct k_timespec64 *tp)
+static u64
+timespec_to_ticks(const struct k_timespec64 *tp)
 {
     u64 ticks = 0;
     ticks += div_round_up64((u64)tp->tv_sec * TS_SCALE, __tick_duration);
@@ -312,6 +319,39 @@ u64 timespec_to_ticks(const struct k_timespec64 *tp)
     }
 
     return ticks;
+}
+
+/*
+ * The ticks that it takes to wait for `tp`, a time that comes from a program:
+ * rounded up, or WAIT_FOREVER. Fails with -EINVAL if it's not a time to wait.
+ */
+int wait_time_to_ticks(const struct k_timespec64 *tp, u64 *ticks)
+{
+    if (tp->tv_sec < 0 || !IN_RANGE(tp->tv_nsec, 0, BILLION))
+        return -EINVAL;
+
+    *ticks = tp->tv_sec <= MAX_WAIT_SECS ? timespec_to_ticks(tp) : WAIT_FOREVER;
+    return 0;
+}
+
+/* What is left now of `tp`, a time to wait that began at the tick `start` */
+void get_wait_time_left(const struct k_timespec64 *tp,
+                        u64 start,
+                        struct k_timespec64 *left)
+{
+    struct k_timespec64 elapsed;
+
+    ticks_to_timespec(get_ticks() - start, &elapsed);
+    left->tv_sec = tp->tv_sec - elapsed.tv_sec;
+    left->tv_nsec = tp->tv_nsec - elapsed.tv_nsec;
+
+    if (left->tv_nsec < 0) {
+        left->tv_sec--;
+        left->tv_nsec += BILLION;
+    }
+
+    if (left->tv_sec < 0)
+        *left = (struct k_timespec64) { 0 };
 }
 
 void real_time_get_timespec(struct k_timespec64 *tp)

@@ -35,31 +35,24 @@ int sys_madvise(void *addr, size_t len, int advice)
     return 0;
 }
 
+/* Sets `rem`, the time left, just when a signal ends the sleep: -EINTR */
 int
 do_nanosleep(const struct k_timespec64 *req, struct k_timespec64 *rem)
 {
-    u64 ticks_to_sleep;
-    u64 exp_wake_up_ticks;
+    const u64 start = get_ticks();
+    u64 ticks;
+    int rc;
 
-    ticks_to_sleep = timespec_to_ticks(req);
-    exp_wake_up_ticks = get_ticks() + ticks_to_sleep;
-    kernel_sleep_sig(ticks_to_sleep);
+    if ((rc = wait_time_to_ticks(req, &ticks)))
+        return rc;
 
-    /* After wake-up */
-    rem->tv_sec = 0;
-    rem->tv_nsec = 0;
+    kernel_sleep_sig(ticks);
 
-    if (pending_signals()) {
+    if (!pending_signals())
+        return 0;
 
-        u64 ticks = get_ticks();
-
-        if (ticks < exp_wake_up_ticks)
-            ticks_to_timespec(exp_wake_up_ticks - ticks, rem);
-
-        return -EINTR;
-    }
-
-    return 0;
+    get_wait_time_left(req, start, rem);
+    return -EINTR;
 }
 
 int
@@ -82,7 +75,7 @@ sys_nanosleep_time32(const struct k_timespec32 *user_req,
 
     rc = do_nanosleep(&req, &rem);
 
-    if (user_rem) {
+    if (user_rem && rc == -EINTR) {
 
         rem32 = (struct k_timespec32) {
             .tv_sec = (s32) rem.tv_sec,
@@ -108,7 +101,7 @@ long sys_nanosleep(const struct k_timespec64 *u_req,
 
     rc = do_nanosleep(&req, &rem);
 
-    if (u_rem) {
+    if (u_rem && rc == -EINTR) {
         if ((copy_rc = copy_to_user(u_rem, &rem, sizeof(rem))))
             return copy_rc;
     }

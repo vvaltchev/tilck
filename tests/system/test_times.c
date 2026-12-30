@@ -4,6 +4,7 @@
 #include <string.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -45,6 +46,56 @@ int cmd_nanosleep1(int argc, char **argv)
 
     munmap(pages, PAGE_SIZE);
     return 0;
+}
+
+/*
+ * Returns 1 if nanosleep() does not end with `exp_err`, or if the time left is
+ * wrong. That is written just with EINTR: here, right after the beginning.
+ */
+static int
+nanosleep2_check(long sec, long nsec, int exp_err)
+{
+    long ts[2] = { sec, nsec };
+    long left[2] = { -7, -7 };
+    const int rc = syscall(SYS_nanosleep, ts, left);
+    const int err = rc < 0 ? errno : 0;
+    bool ok = err == exp_err;
+
+    /* On Linux, there is a limit of 292 years for a time to wait */
+    if (err == EINTR)
+        ok = ok && left[0] < sec && left[0] >= MIN(sec - 1, 9000000000ll);
+    else
+        ok = ok && left[0] == -7 && left[1] == -7;
+
+    printf("[%s] {%ld, %ld}: %d (%s), time left: {%ld, %ld}\n",
+           ok ? "ok" : "WRONG", sec, nsec, err, strerror(err),
+           left[0], left[1]);
+
+    return !ok;
+}
+
+/* The times that nanosleep() takes, and the time left that it writes back */
+int cmd_nanosleep2(int argc, char **argv)
+{
+    const long billion = 1000 * 1000 * 1000;
+    int pid, wrong = 0;
+
+    wrong += nanosleep2_check(0, 0, 0);
+    wrong += nanosleep2_check(0, 1, 0);
+
+    /* The signals are there also to end a sleep that should not begin */
+    pid = sigh_start_sender();
+
+    wrong += nanosleep2_check(0, -1, EINVAL);
+    wrong += nanosleep2_check(0, billion, EINVAL);
+    wrong += nanosleep2_check(1, -1, EINVAL);
+    wrong += nanosleep2_check(-1, 0, EINVAL);
+
+    /* In nanoseconds, this time does not fit in a long */
+    wrong += nanosleep2_check(ULONG_MAX / billion + 1, 0, EINTR);
+
+    sigh_stop_sender(pid);
+    return wrong != 0;
 }
 
 #define UT_FILE     "/tmp/utimens1"
