@@ -266,6 +266,9 @@ ramfs_inode_truncate_safe(struct ramfs_inode *i, offt len, bool no_perm_check)
             else
                 rc = 0; /* len == i->fsize */
 
+            if (!rc)
+                ramfs_set_modified(i); /* also with the same length */
+
         } else {
             rc = -EACCES;
         }
@@ -397,6 +400,10 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
 
         *pos = inode->fsize;
     }
+
+    /* As on Linux: a write of nothing changes no time, one that fails does */
+    if (c->left > 0)
+        ramfs_set_modified(inode);
 
     while (c->left > 0) {
 

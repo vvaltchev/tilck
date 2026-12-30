@@ -24,6 +24,18 @@ static struct ramfs_inode *ramfs_new_inode(struct ramfs_data *d)
     return i;
 }
 
+/*
+ * The contents of `i` change now: the bytes of a file, or the entries of a
+ * directory. As on Linux, that sets both the times.
+ */
+static void
+ramfs_set_modified(struct ramfs_inode *i)
+{
+    ASSERT(rwlock_wp_holding_exlock(&i->rwlock));
+    real_time_get_timespec(&i->mtime);
+    i->ctime = i->mtime;
+}
+
 static struct ramfs_inode *
 ramfs_create_inode_dir(struct ramfs_data *d,
                        mode_t mode,

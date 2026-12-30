@@ -168,6 +168,9 @@ ramfs_create_inode_file(struct ramfs_data *d, mode_t mode);
 static int
 ramfs_destroy_inode(struct ramfs_data *d, struct ramfs_inode *i);
 
+static void
+ramfs_set_modified(struct ramfs_inode *i);
+
 static int
 ramfs_dir_add_entry(struct ramfs_inode *idir,
                     const char *iname,

@@ -68,7 +68,7 @@ struct utimens1_times {
 };
 
 static int
-utimens1_call(s64 mtime_sec, s64 mtime_nsec)
+utimens_call(const char *path, s64 mtime_sec, s64 mtime_nsec)
 {
     const struct utimens1_times times = {
         .atime_sec = 1100000000,
@@ -77,7 +77,13 @@ utimens1_call(s64 mtime_sec, s64 mtime_nsec)
         .mtime_nsec = mtime_nsec,
     };
 
-    return syscall(UT_SYSCALL, AT_FDCWD, UT_FILE, &times, 0);
+    return syscall(UT_SYSCALL, AT_FDCWD, path, &times, 0);
+}
+
+static int
+utimens1_call(s64 mtime_sec, s64 mtime_nsec)
+{
+    return utimens_call(UT_FILE, mtime_sec, mtime_nsec);
 }
 
 static void
@@ -358,4 +364,153 @@ int cmd_utime2(int argc, char **argv)
     printf("[SKIP]: there is only utimensat() on this architecture\n");
     return 0;
 #endif
+}
+
+#define MT_DIR      "/tmp/mtime"
+#define MT_DIR2     MT_DIR "/dir"
+#define MT_FILE     MT_DIR "/file"
+
+static void
+mtime_set_old(const char *path)
+{
+    const int rc = utimens_call(path, UT_SEC, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * Has `what` changed the modification time of `path`, that was an old one? If
+ * so, the change time has to be the same. Returns 1 if that is not as expected.
+ * After it, the time is the old one again.
+ */
+static int
+mtime_check(const char *what, const char *path, bool exp_changed)
+{
+    struct stat st;
+    bool changed, ok;
+    int rc;
+
+    rc = stat(path, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    changed = st.st_mtim.tv_sec != UT_SEC;
+    ok = changed == exp_changed;
+
+    if (changed) {
+        ok = ok && st.st_mtim.tv_sec > UT_SEC2;
+        ok = ok && st.st_mtim.tv_sec == st.st_ctim.tv_sec;
+        ok = ok && st.st_mtim.tv_nsec == st.st_ctim.tv_nsec;
+    }
+
+    printf("[%s] %s: mtime of %s: %lld.%09ld, ctime: %lld.%09ld\n",
+           ok ? "ok" : "WRONG", what, path,
+           (long long)st.st_mtim.tv_sec, st.st_mtim.tv_nsec,
+           (long long)st.st_ctim.tv_sec, st.st_ctim.tv_nsec);
+
+    mtime_set_old(path);
+    return !ok;
+}
+
+static void
+mtime_open_and_close(const char *path, int flags)
+{
+    const int fd = open(path, flags, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    close(fd);
+}
+
+/* What changes the modification time of a file */
+int cmd_mtime1(int argc, char **argv)
+{
+    int fd, rc, wrong = 0;
+
+    rc = mkdir(MT_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fd = open(MT_FILE, O_CREAT | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    mtime_set_old(MT_FILE);
+
+    rc = write(fd, "hello", 5);
+    DEVSHELL_CMD_ASSERT(rc == 5);
+    wrong += mtime_check("write()", MT_FILE, true);
+
+    rc = write(fd, "hello", 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("write() of nothing", MT_FILE, false);
+
+    rc = ftruncate(fd, 3);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("ftruncate(), shorter", MT_FILE, true);
+
+    rc = truncate(MT_FILE, 100);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("truncate(), longer", MT_FILE, true);
+
+    rc = truncate(MT_FILE, 100);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("truncate(), same length", MT_FILE, true);
+
+    mtime_open_and_close(MT_FILE, O_WRONLY);
+    wrong += mtime_check("open()", MT_FILE, false);
+
+    mtime_open_and_close(MT_FILE, O_WRONLY | O_TRUNC);
+    wrong += mtime_check("open() with O_TRUNC", MT_FILE, true);
+
+    mtime_open_and_close(MT_FILE, O_WRONLY | O_TRUNC);
+    wrong += mtime_check("the same, when empty", MT_FILE, true);
+
+    close(fd);
+    rc = unlink(MT_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(MT_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}
+
+/* What changes the modification time of a directory: just its entries */
+int cmd_mtime2(int argc, char **argv)
+{
+    int rc, wrong = 0;
+
+    rc = mkdir(MT_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    mtime_set_old(MT_DIR);
+
+    rc = mkdir(MT_DIR2, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("mkdir()", MT_DIR, true);
+    mtime_set_old(MT_DIR2);
+
+    mtime_open_and_close(MT_FILE, O_CREAT | O_WRONLY);
+    wrong += mtime_check("a new file", MT_DIR, true);
+    wrong += mtime_check("a new file, next to it", MT_DIR2, false);
+
+    rc = truncate(MT_FILE, 100);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("a change of its file", MT_DIR, false);
+
+    rc = link(MT_FILE, MT_DIR2 "/a");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("link()", MT_DIR2, true);
+
+    rc = rename(MT_DIR2 "/a", MT_DIR2 "/b");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("rename()", MT_DIR2, true);
+
+    rc = unlink(MT_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("unlink()", MT_DIR, true);
+
+    rc = rename(MT_DIR2 "/b", MT_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("rename(), from it", MT_DIR2, true);
+    wrong += mtime_check("rename(), to it", MT_DIR, true);
+
+    rc = rmdir(MT_DIR2);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += mtime_check("rmdir()", MT_DIR, true);
+
+    rc = unlink(MT_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(MT_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
 }

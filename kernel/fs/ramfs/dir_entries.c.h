@@ -28,6 +28,20 @@ ramfs_can_change_dir(const struct ramfs_inode *idir)
     return !!(idir->mode & 0200);
 }
 
+/*
+ * An entry of `idir` was added or removed. Who does that has the exlock of the
+ * file system, but fstat() reads the times with just the lock of the inode.
+ */
+static void
+ramfs_dir_set_modified(struct ramfs_inode *idir)
+{
+    rwlock_wp_exlock(&idir->rwlock);
+    {
+        ramfs_set_modified(idir);
+    }
+    rwlock_wp_exunlock(&idir->rwlock);
+}
+
 static int
 ramfs_dir_add_entry(struct ramfs_inode *idir,
                     const char *iname,
@@ -69,6 +83,7 @@ ramfs_dir_add_entry(struct ramfs_inode *idir,
 
     ie->nlink++;
     idir->num_entries++;
+    ramfs_dir_set_modified(idir);
     return 0;
 }
 
@@ -85,6 +100,7 @@ ramfs_dir_remove_entry(struct ramfs_inode *idir, struct ramfs_entry *e)
 {
     struct ramfs_handle *pos;
     struct ramfs_inode *ie = e->inode;
+
     ASSERT(idir->type == VFS_DIR);
 
     /*
@@ -111,6 +127,7 @@ ramfs_dir_remove_entry(struct ramfs_inode *idir, struct ramfs_entry *e)
     ie->nlink--;
     idir->num_entries--;
     kfree_obj(e, struct ramfs_entry);
+    ramfs_dir_set_modified(idir);
 }
 
 static struct ramfs_entry *
