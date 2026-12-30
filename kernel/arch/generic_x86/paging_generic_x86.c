@@ -19,6 +19,7 @@
 #include "paging_generic_x86.h"
 
 struct kmalloc_heap *hi_vmem_heap;
+static struct preempt_lock hi_vmem_lock;     /* guards hi_vmem_heap */
 
 void invalidate_page(ulong vaddr)
 {
@@ -196,22 +197,22 @@ void *hi_vmem_reserve(size_t size)
 {
     void *res = NULL;
 
-    disable_preemption();
+    preempt_lock_acquire(&hi_vmem_lock);
     {
         if (LIKELY(hi_vmem_heap != NULL))
             res = per_heap_kmalloc(hi_vmem_heap, &size, 0);
     }
-    enable_preemption();
+    preempt_lock_release(&hi_vmem_lock);
     return res;
 }
 
 void hi_vmem_release(void *ptr, size_t size)
 {
-    disable_preemption();
+    preempt_lock_acquire(&hi_vmem_lock);
     {
         per_heap_kfree(hi_vmem_heap, ptr, &size, 0);
     }
-    enable_preemption();
+    preempt_lock_release(&hi_vmem_lock);
 }
 
 int virtual_read(pdir_t *pdir, void *extern_va, void *dest, size_t len)
