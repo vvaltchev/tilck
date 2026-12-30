@@ -315,8 +315,8 @@ in the code has a note that appears when the pointer is on it.</p>
 type is <code>struct preempt_lock</code>, taken with
 <code>preempt_lock(&amp;l)</code> and released with
 <code>preempt_unlock(&amp;l)</code>. Its design is
-<a href="#lock">chapter 12</a>, added on 2026-12-30:
-<span class="pill warn">proposed</span>, it waits for your approval.</p>
+<a href="#lock">chapter 12</a>, added and
+<span class="pill ok">approved</span> on 2026-12-30.</p>
 <p><b>What stands behind a statement.</b> Unless it says otherwise, I read it
 in the code. <span class="pill warn">my inference</span> is a conclusion that
 no comment or test confirms. <span class="pill muted">to measure</span> is a
@@ -1498,8 +1498,10 @@ begin from sites that all have a reason.</p></dd>
 <!-- ===================================================================== -->
 <h2 id="lock">12. The design of <code>preempt_lock</code></h2>
 
-<p><span class="pill warn">proposed on 2026-12-30: waits for your
-approval</span> &nbsp; Nothing of this is in the code yet.</p>
+<p><span class="pill ok">approved on 2026-12-30</span> &nbsp; With two
+decisions of yours: the count is kept in release builds too, and there is a
+<code>preempt_unlock_ex()</code> with a parameter, for the sections that end
+without a call of the scheduler. Round 1 is in progress.</p>
 
 <div class="short">
 <p><b>The short version.</b></p>
@@ -1523,9 +1525,9 @@ approval</span> &nbsp; Nothing of this is in the code yet.</p>
 
 <h3>What it is</h3>
 
-<p>One field and three functions. This is the shape, not the final code.</p>
+<p>One field and four functions. This is the shape, not the final code.</p>
 
-<div class="gd one"><div class="gd-head"><span><b>The lock</b></span><span><code>proposed, in include/tilck/kernel/sync.h, with the other locks</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">struct preempt_lock {</span><span class="l">    <mark tabindex="0" title="How many times this instance is taken now. Zero means free, so an instance that is all zeros needs no initialization: a static one is ready as it is.">u32 count;</mark></span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    <mark tabindex="0" title="First the preemption, then the count: the count changes only with the preemption off. So a plain increment is enough, with no atomic instruction: no other task can run in between, and an interrupt handler that takes the same lock leaves the count as it found it before it returns.">disable_preemption();</mark></span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l">        <mark tabindex="0" title="Debug builds only. It adds 1 to a total of all the locks held now, kept in sched.c. The scheduler checks that the total is 0 before it switches to another task: nobody sleeps with a preempt_lock.">debug_preempt_lock_taken();</mark></span><span class="l">}</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_unlock(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    <mark tabindex="0" title="The rule 'it cannot be released by who does not hold it'. It also catches the release of the wrong instance: that one has a count of 0, whatever the others have.">ASSERT(l-&gt;count &gt; 0);</mark></span><span class="l">    l-&gt;count--;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l">        debug_preempt_lock_released();</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="The same function as today, with all that it does: also the call of the scheduler at the end of the section, in a build with KRN_RESCHED_ENABLE_PREEMPT.">enable_preemption();</mark></span><span class="l">}</span><span class="l"> </span><span class="l">static ALWAYS_INLINE bool</span><span class="l"><mark tabindex="0" title="For the ASSERTs of the functions that need their caller to hold the lock. It needs no owner field: while the count is above 0 the preemption is off, so the one who asks is the one who holds it.">preempt_lock_is_held</mark>(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    return l-&gt;count &gt; 0;</span><span class="l">}</span></pre></div></div></div>
+<div class="gd one"><div class="gd-head"><span><b>The lock</b></span><span><code>include/tilck/kernel/sched.h, next to the functions of the counter</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">struct preempt_lock {</span><span class="l">    <mark tabindex="0" title="How many times this instance is taken now. Zero means free, so an instance that is all zeros needs no initialization: a static one is ready as it is.">u32 count;</mark></span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    <mark tabindex="0" title="First the preemption, then the count: the count changes only with the preemption off. So a plain increment is enough, with no atomic instruction: no other task can run in between, and an interrupt handler that takes the same lock leaves the count as it found it before it returns.">disable_preemption();</mark></span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l">        <mark tabindex="0" title="Debug builds only. It adds 1 to a total of all the locks held now, kept in sched.c. The scheduler checks that the total is 0 before it switches to another task: nobody sleeps with a preempt_lock.">debug_preempt_lock_taken();</mark></span><span class="l">}</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_unlock_ex(struct preempt_lock *l, <mark tabindex="0" title="Your decision of 2026-12-30: one unlock with a parameter, so that all the 89 sites are covered. The flag is a constant at each call, so the compiler removes the test: it costs nothing.">u32 flags</mark>)</span><span class="l">{</span><span class="l">    <mark tabindex="0" title="The rule 'it cannot be released by who does not hold it'. It also catches the release of the wrong instance: that one has a count of 0, whatever the others have.">ASSERT(l-&gt;count &gt; 0);</mark></span><span class="l">    l-&gt;count--;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l">        debug_preempt_lock_released();</span><span class="l"> </span><span class="l">    if (flags &amp; <mark tabindex="0" title="For a section that today ends with enable_preemption_nosched(): it must not call the scheduler at its end, in any build. One of the 89 sites does that, do_deferred_kfree().">PREEMPT_UNLOCK_NOSCHED</mark>)</span><span class="l">        enable_preemption_nosched();</span><span class="l">    else</span><span class="l">        <mark tabindex="0" title="The same function as today, with all that it does: also the call of the scheduler at the end of the section, in a build with KRN_RESCHED_ENABLE_PREEMPT.">enable_preemption();</mark></span><span class="l">}</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_unlock(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    preempt_unlock_ex(l, 0);</span><span class="l">}</span><span class="l"> </span><span class="l">static ALWAYS_INLINE bool</span><span class="l"><mark tabindex="0" title="For the ASSERTs of the functions that need their caller to hold the lock. It needs no owner field: while the count is above 0 the preemption is off, so the one who asks is the one who holds it.">preempt_lock_is_held</mark>(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    return l-&gt;count &gt; 0;</span><span class="l">}</span></pre></div></div></div>
 
 <p>The type and the function have the same name. C allows it, and C++ too
 (the unit tests include the kernel's headers), as for <code>struct stat</code>
@@ -1697,7 +1699,7 @@ that gets one.</p>
     <td>Not now. The structure can get a field for it in a build made for
     measures, and <a href="#measure">chapter 9</a> does not need it.</td></tr>
 <tr><td>8</td><td>What does an instance cost?</td>
-    <td>4 bytes in every build: see question 1 below.</td></tr>
+    <td>4 bytes in every build: your decision, below.</td></tr>
 <tr><td>9</td><td>A panic? A fault inside
     <code>fault_resumable_call()</code>?</td>
     <td>A panic leaves the counts as they are, and nothing reads them after.
@@ -1753,9 +1755,10 @@ where they are made.</p>
     <a href="#questions">chapter 10</a>.</li>
 <li>It leaves the 95 ASSERTs as they are.</li>
 <li>A site that guards two things takes both instances.</li>
-<li>One of the 89, <code>do_deferred_kfree()</code>, ends with
-    <code>enable_preemption_nosched()</code>. There is no such form of the
-    unlock in this design, so that site stays raw and is counted apart.</li>
+<li>It does not change how a section ends: the one of the 89 that ends
+    with <code>enable_preemption_nosched()</code>,
+    <code>do_deferred_kfree()</code>, uses
+    <code>preempt_unlock_ex(&amp;l, PREEMPT_UNLOCK_NOSCHED)</code>.</li>
 </ul>
 
 <details class="more">
@@ -1780,18 +1783,15 @@ where they are made.</p>
 </ul>
 </details>
 
-<h3>What I need from you</h3>
+<h3>What you decided</h3>
 
 <ol>
-<li><b>The count in a release build.</b> I propose to keep it in every
-    build, as written above: the lock is the same object everywhere, a dump
-    after a panic can say which locks were held, and the cost is two plain
-    instructions. The other way is to write it only in debug builds: no
-    cost at all in release, but the 4 bytes stay (an empty structure has a
-    different size in C and in C++), and the lock is then a debug tool more
-    than an object.</li>
-<li><b>The approval of the rest</b>, or what to change: the three functions,
-    the rules, and what round 1 does and does not do.</li>
+<li><b>The count is kept in every build</b>, release included. The lock is
+    the same object everywhere, and the cost is two plain instructions.</li>
+<li><b>One more function, <code>preempt_unlock_ex()</code></b>, with a
+    parameter for the sections that end without a call of the scheduler, so
+    that round 1 covers all the 89 sites.</li>
+<li>The rest is approved as written.</li>
 </ol>
 
 </main>
