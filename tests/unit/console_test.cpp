@@ -6707,10 +6707,12 @@ public:
 };
 
 /*
- * The leader of a session gives up its terminal, but another session steals it
- * right before that. It's too late: the terminal remains of the new session.
+ * The leader of a session makes a request about its terminal, but another
+ * session steals it right before the section that does it. It's too late: the
+ * request fails, and the terminal remains of the new session.
  */
-TEST_F(console_test, tiocnotty_of_a_terminal_just_stolen)
+static void
+check_request_on_stolen_terminal(struct tty *t, ulong request, void *argp)
 {
     const int new_pgid = 20;
     session_leader leader(10, t);
@@ -6725,9 +6727,36 @@ TEST_F(console_test, tiocnotty_of_a_terminal_just_stolen)
         t->fg_pgid = new_pgid;
     };
 
-    EXPECT_EQ(tty_ioctl_int(t, nullptr, TIOCNOTTY, nullptr), -ENOTTY);
+    EXPECT_EQ(tty_ioctl_int(t, nullptr, request, argp), -ENOTTY);
     EXPECT_FALSE(task.other);
     EXPECT_EQ(t->fg_pgid, new_pgid);
+}
+
+TEST_F(console_test, tiocnotty_of_a_terminal_just_stolen)
+{
+    check_request_on_stolen_terminal(t, TIOCNOTTY, nullptr);
+}
+
+/* "User" memory for the argument of a request: see console_ubuf */
+static int user_pgid;
+
+TEST_F(console_test, tiocspgrp_of_a_terminal_just_stolen)
+{
+    if ((ulong)&user_pgid + sizeof(user_pgid) > BASE_VA)
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    user_pgid = 10;
+    check_request_on_stolen_terminal(t, TIOCSPGRP, &user_pgid);
+}
+
+TEST_F(console_test, tiocgpgrp_of_a_terminal_just_stolen)
+{
+    if ((ulong)&user_pgid + sizeof(user_pgid) > BASE_VA)
+        GTEST_SKIP() << "static data above BASE_VA on this host";
+
+    user_pgid = -1;
+    check_request_on_stolen_terminal(t, TIOCGPGRP, &user_pgid);
+    EXPECT_EQ(user_pgid, -1);
 }
 
 /* =============================================================== */

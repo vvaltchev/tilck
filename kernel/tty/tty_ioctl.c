@@ -303,6 +303,10 @@ static int tty_ioctl_KDGKBTYPE(struct tty *t, void *argp)
 /*
  * A process can get and set the foreground process group only of its own
  * controlling terminal. The same is true for the requests about its session.
+ *
+ * With the preemption enabled, the answer can be old already: another session
+ * can steal the terminal, or our leader can exit. Who acts on the foreground
+ * group asks this in the same section, with tasks_lock.
  */
 static bool tty_is_curr_proc_ctty(struct tty *t)
 {
@@ -322,16 +326,21 @@ static int tty_ioctl_TIOCGSID(struct tty *t, int *user_sid)
 /* get foreground process group */
 static int tty_ioctl_TIOCGPGRP(struct tty *t, int *user_pgrp)
 {
+    bool is_ours;
     int pgid;
 
-    if (!tty_is_curr_proc_ctty(t))
-        return -ENOTTY;
-
-    disable_preemption();
+    preempt_lock_acquire(&t->tty_lock);
+    preempt_lock_acquire(&tasks_lock);
     {
+        is_ours = tty_is_curr_proc_ctty(t);
         pgid = t->fg_pgid;
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
+    preempt_lock_release(&t->tty_lock);
+
+    if (!is_ours)
+        return -ENOTTY;
+
     return copy_to_user(user_pgrp, &pgid, sizeof(int));
 }
 
@@ -342,24 +351,24 @@ static int tty_ioctl_TIOCSPGRP(struct tty *t, const int *user_pgrp)
     int rc = 0;
     struct process *pi = get_curr_proc();
 
-    if (!tty_is_curr_proc_ctty(t))
-        return -ENOTTY;
-
     if (copy_from_user(&pgid, user_pgrp, sizeof(int)))
         return -EFAULT;
 
     if (pgid < 0)
         return -EINVAL;
 
-    if (!pgid)
-        return -ESRCH; /* the group of the kernel: not one of the user's */
-
     preempt_lock_acquire(&t->tty_lock);
     preempt_lock_acquire(&tasks_lock);
     {
-        sid = sched_get_session_of_group(pgid);
+        if (!tty_is_curr_proc_ctty(t)) {
 
-        if (sid == pi->sid) {
+            rc = -ENOTTY;
+
+        } else if (!pgid) {
+
+            rc = -ESRCH; /* the group of the kernel: not one of the user's */
+
+        } else if ((sid = sched_get_session_of_group(pgid)) == pi->sid) {
 
             t->fg_pgid = pgid;
 

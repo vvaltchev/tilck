@@ -45,8 +45,8 @@ struct tty {
      * keyboard) and the foreground group. The functions that change them call
      * each other, so it's often acquired by who holds it already.
      *
-     * NOTE: tty_read_int(), TIOCGPGRP and tty_on_process_exit() do not acquire
-     * it: they have just the preemption disabled.
+     * NOTE: tty_read_int() and tty_on_process_exit() do not acquire it: they
+     * have just the preemption disabled.
      */
     struct preempt_lock tty_lock;
 
