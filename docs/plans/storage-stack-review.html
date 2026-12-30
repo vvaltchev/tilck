@@ -1948,6 +1948,20 @@ the bugs of Tilck are: the number is below its ID.
         for <code>select()</code> whatever else is ready
         (<code>431449908</code>); <code>pipe2()</code> with no memory for a
         handle gives ENOMEM (<code>db7ca9c9f</code>).</li>
+    <li>Four more with an issue and no number here, met by the agent of
+        those fixes and fixed later on 2026-12-29: three mistakes with
+        memory in sysfs when an object is not created, and an object that
+        stayed half registered (<code>150526a70</code>,
+        <code>80c8b2593</code>); <code>select()</code> with a timeout of
+        zero waited one tick (<code>a12354bc9</code>);
+        <code>utime(path, NULL)</code> gave EFAULT, and so did a path that
+        is too long (<code>5af562d7d</code>); ramfs changed the time of a
+        file without the lock of its inode (<code>ed8302850</code>). With
+        them, the inode of sysfs takes 64 bytes again on riscv64
+        (<code>cc06b732d</code>), and a 64-bit argument of a path-based
+        function of the VFS, as the length of <code>truncate()</code> was
+        in <span class="id">D-203</span>, is a build error
+        (<code>9c581fa89</code>).</li>
     <li>Five with <a href="#p2">P2</a>, on 2026-12-29:
         <ul>
         <li><span class="id">D-180</span> and <span class="id">D-181</span> (<code>759a78285</code>): in
