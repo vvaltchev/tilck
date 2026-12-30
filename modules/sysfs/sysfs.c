@@ -28,6 +28,14 @@
 void sysfs_create_config_obj(void);
 static struct mnt_fs *sysfs;
 
+/*
+ * Guards the modification time of the inodes: a copy of it has 12 or 16 bytes,
+ * and nobody has to read one half of the old time and one half of the new one.
+ * It's one for all of them, as there is no room for a lock in each inode: see
+ * the STATIC_ASSERT in sysfs_int.h.
+ */
+static struct preempt_lock sysfs_mtime_lock;
+
 /* Do the permission bits allow open() with the flags `fl`? */
 static bool
 sysfs_can_open(const struct sysfs_inode *i, int fl)
@@ -136,11 +144,11 @@ sysfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
      */
     statbuf->st_ctim.tv_sec = (s32)d->wrt_time;
 
-    disable_preemption();
+    preempt_lock_acquire(&sysfs_mtime_lock);
     {
         mtime = inode->mtime; /* not one half of it: see sysfs_futimens() */
     }
-    enable_preemption();
+    preempt_lock_release(&sysfs_mtime_lock);
 
     statbuf->st_mtim = to_stat_timespec(mtime);
     statbuf->st_atim = statbuf->st_mtim;
@@ -169,11 +177,11 @@ sysfs_futimens(struct mnt_fs *fs,
     if (times[1].tv_nsec == UTIME_OMIT)
         return 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&sysfs_mtime_lock);
     {
         inode->mtime = times[1];
     }
-    enable_preemption();
+    preempt_lock_release(&sysfs_mtime_lock);
     return 0;
 }
 

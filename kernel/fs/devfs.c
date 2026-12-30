@@ -21,6 +21,14 @@
 static struct mnt_fs *devfs;
 
 /*
+ * Guards the modification time of the files and of the directory: a copy of it
+ * has 12 or 16 bytes, and nobody has to read one half of the old time and one
+ * half of the new one. It's one for all of them, as a struct devfs_file with a
+ * lock inside would take 128 bytes on i386, and not 64.
+ */
+static struct preempt_lock devfs_mtime_lock;
+
+/*
  * Registered drivers.
  */
 static struct driver_info *drivers[32];
@@ -267,11 +275,11 @@ devfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
      */
     statbuf->st_ctim.tv_sec = (s32)ddata->wrt_time;
 
-    disable_preemption();
+    preempt_lock_acquire(&devfs_mtime_lock);
     {
         mtime = attrs->mtime; /* not one half of it: see devfs_futimens() */
     }
-    enable_preemption();
+    preempt_lock_release(&devfs_mtime_lock);
 
     statbuf->st_mtim = to_stat_timespec(mtime);
     statbuf->st_atim = statbuf->st_mtim;
@@ -298,11 +306,11 @@ devfs_futimens(struct mnt_fs *fs,
     if (times[1].tv_nsec == UTIME_OMIT)
         return 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&devfs_mtime_lock);
     {
         attrs->mtime = times[1];
     }
-    enable_preemption();
+    preempt_lock_release(&devfs_mtime_lock);
     return 0;
 }
 
