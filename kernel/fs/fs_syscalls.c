@@ -1301,7 +1301,7 @@ int sys_pipe2(int u_pipefd[2], int flags)
         goto no_fds;
 
     if (!(read_h = pipe_create_read_handle(p)))
-        goto fault;
+        goto no_mem;
 
     fill_handle_slot(curr->pi, fds[0], read_h, fd_flags);
 
@@ -1309,7 +1309,7 @@ int sys_pipe2(int u_pipefd[2], int flags)
         goto no_fds;
 
     if (!(write_h = pipe_create_write_handle(p)))
-        goto fault;
+        goto no_mem;
 
     fill_handle_slot(curr->pi, fds[1], write_h, fd_flags);
 
@@ -1337,10 +1337,6 @@ err_end:
     }
 
     goto end;
-
-fault:
-    ret = -EFAULT;
-    goto err_end;
 
 no_mem:
     ret = -ENOMEM;
