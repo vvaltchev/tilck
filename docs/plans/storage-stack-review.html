@@ -1962,6 +1962,19 @@ the bugs of Tilck are: the number is below its ID.
         function of the VFS, as the length of <code>truncate()</code> was
         in <span class="id">D-203</span>, is a build error
         (<code>9c581fa89</code>).</li>
+    <li>Six more of the same kind, from the third round of that day. The
+        one that matters: in ramfs a <code>write()</code>, a
+        <code>truncate()</code> or a change of the entries of a directory
+        did not set the modification time, so a file that was just written
+        looked old to <code>make</code> (<code>3898f1094</code>; it costs
+        2 to 5% on a small <code>write()</code>, the price of reading the
+        clock). Then: <code>nanosleep()</code> did not check its time
+        (<code>3ba88d032</code>); <code>poll()</code> rounded its timeout
+        down (<code>e84765384</code>); <code>select()</code> wrote the time
+        left only on success (<code>ca1c7af3d</code>); a sysfs object could
+        not have zero properties (<code>609f048e5</code>); the "acpi"
+        directory of sysfs was left behind when it could not be registered
+        (<code>9e19dc892</code>).</li>
     <li>Five with <a href="#p2">P2</a>, on 2026-12-29:
         <ul>
         <li><span class="id">D-180</span> and <span class="id">D-181</span> (<code>759a78285</code>): in
