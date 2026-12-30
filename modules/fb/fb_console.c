@@ -52,6 +52,10 @@ static u32 cursor_color;
  */
 static int batt_charge_pm = -1;
 
+/* The text of the banner, and of its right side: see fb_alloc_banner_bufs() */
+static char *banner_lbuf;
+static char *banner_rbuf;
+
 static struct video_interface framebuffer_vi;
 
 /*
@@ -296,6 +300,20 @@ static void fb_setup_banner(void)
     fb_offset_y = (20 * font_h) / 10;
 }
 
+/*
+ * The banner is always drawn in a draw unit, where nobody can allocate memory:
+ * see term_aux.h. So, its buffers have to be there before that. Each of them is
+ * for a row of text. Without them, there is no banner.
+ */
+static void fb_alloc_banner_bufs(void)
+{
+    if (!fb_offset_y)
+        return; /* no banner */
+
+    banner_lbuf = kmalloc(fb_term_cols + 1);
+    banner_rbuf = kmalloc(fb_term_cols + 1);
+}
+
 static void fb_banner_update_battery_pm(void)
 {
     ulong charge;
@@ -365,33 +383,12 @@ static u32 fb_banner_right_side(char *buf, size_t buf_sz)
 
 void fb_draw_banner(void)
 {
-    static bool oom;
-    static char *lbuf;
-    static char *rbuf;
+    char *const lbuf = banner_lbuf;
+    char *const rbuf = banner_rbuf;
     u32 llen, rlen, padding = 0;
 
-    if (oom || !fb_offset_y)
+    if (!lbuf || !rbuf)
         return;
-
-    if (!lbuf) {
-
-        lbuf = kmalloc(fb_term_cols + 1);
-
-        if (!lbuf) {
-            oom = true;
-            return;
-        }
-    }
-
-    if (!rbuf) {
-
-        rbuf = kmalloc(fb_term_cols + 1);
-
-        if (!rbuf) {
-            oom = true;
-            return;
-        }
-    }
 
     ASSERT(fb_offset_y >= font_h);
 
@@ -628,6 +625,7 @@ void init_fb_console(void)
                           (u16) fb_term_cols,
                           -1);
 
+    fb_alloc_banner_bufs(); /* now fb_term_cols has its final value */
     printk_flush_ringbuf();
 
     printk("fb_console: screen resolution: %i x %i x %i bpp\n",
