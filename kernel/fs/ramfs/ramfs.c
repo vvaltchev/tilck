@@ -345,14 +345,12 @@ ramfs_link(struct mnt_fs *fs, struct vfs_path *voldp, struct vfs_path *vnewp)
     return ramfs_dir_add_entry_at(vnewp, oldp->inode);
 }
 
+/* The owner of a file can always set its times, whatever its mode is */
 int ramfs_futimens(struct mnt_fs *fs,
                    vfs_inode_ptr_t inode,
                    const struct k_timespec64 times[2])
 {
     struct ramfs_inode *i = inode;
-
-    if ((i->mode & 0200) != 0200)
-        return -EACCES;
 
     if (times[1].tv_nsec != UTIME_OMIT)
         i->mtime = times[1];

@@ -49,6 +49,7 @@ int cmd_nanosleep1(int argc, char **argv)
 
 #define UT_FILE     "/tmp/utimens1"
 #define UT_SEC      1200000000
+#define UT_SEC2     1300000000
 #define UT_NSEC     123456789
 
 /* On a 32-bit machine, the C library uses the system call only after 2038 */
@@ -134,4 +135,81 @@ int cmd_utimens1(int argc, char **argv)
     rc = unlink(UT_FILE);
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
+}
+
+/*
+ * utimensat() of UT_FILE when its mode is `mode`. With no `times`, both are the
+ * current time. Returns 1 if the call fails, or if it sets another time.
+ */
+static int
+utimens2_check(mode_t mode, const struct utimens1_times *times)
+{
+    const s64 nsec = times ? times->mtime_nsec : UTIME_NOW;
+    struct stat st;
+    int rc, res;
+    bool ok;
+
+    /* First, the time to change: the file might be read-only from before */
+    rc = chmod(UT_FILE, 0644);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = utimens1_call(UT_SEC, UT_NSEC);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = chmod(UT_FILE, mode);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = syscall(UT_SYSCALL, AT_FDCWD, UT_FILE, times, 0);
+    res = rc < 0 ? errno : 0;
+    rc = stat(UT_FILE, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    if (nsec == UTIME_NOW)
+        ok = st.st_mtime > UT_SEC2;
+    else
+        ok = st.st_mtime == (nsec == UTIME_OMIT ? UT_SEC : UT_SEC2);
+
+    if (!res && ok)
+        return 0;
+
+    printf("mode: %04o, nsecs: %#lx, %#lx: %d (%s), mtime after: %lld\n",
+           (unsigned)mode,
+           times ? (long)times->atime_nsec : 0,
+           times ? (long)times->mtime_nsec : 0,
+           res, strerror(res), (long long)st.st_mtime);
+    return 1;
+}
+
+/*
+ * The owner of a file sets its times whatever the mode of the file is: to the
+ * ones that it gives, to the current one, or just one of the two.
+ */
+int cmd_utimens2(int argc, char **argv)
+{
+    static const mode_t modes[] = { 0644, 0444, 0200, 0000 };
+    static const s64 nsecs[] = { UT_NSEC, UTIME_NOW, UTIME_OMIT };
+    int fd, rc, wrong = 0;
+
+    fd = open(UT_FILE, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    close(fd);
+
+    for (int i = 0; i < ARRAY_SIZE(modes); i++) {
+
+        wrong += utimens2_check(modes[i], NULL);
+
+        for (int j = 0; j < ARRAY_SIZE(nsecs) * ARRAY_SIZE(nsecs); j++) {
+
+            const struct utimens1_times times = {
+                .atime_sec = UT_SEC2,
+                .atime_nsec = nsecs[j / ARRAY_SIZE(nsecs)],
+                .mtime_sec = UT_SEC2,
+                .mtime_nsec = nsecs[j % ARRAY_SIZE(nsecs)],
+            };
+
+            wrong += utimens2_check(modes[i], &times);
+        }
+    }
+
+    rc = unlink(UT_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
 }
