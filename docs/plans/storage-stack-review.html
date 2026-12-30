@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 42 for discussion &middot; 2026-12-29 &middot; branch
+Draft 43 for discussion &middot; 2026-12-29 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -381,29 +381,31 @@ of 500&nbsp;Hz that they were meant to have:
         names, the times and the root directory are right;
         <code>pread()</code> works. The study, the fixes and what is open are
         in <code>fat-and-block-devices.md</code>.</li>
-    <li>One hundred and eighty of the two hundred and nine
+    <li><a href="#p2"><span class="id">P2</span>, the shared open
+        file</a> (2026-12-29): <code>dup()</code> and <code>fork()</code>
+        share one open file, with its position and its flags; a mapping
+        survives the <code>close()</code> of its descriptor; a system call
+        holds a reference to the file it uses, as the threads will
+        need.</li>
+    <li>One hundred and eighty-seven of the two hundred and nine
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
         measured. Three rounds by four agents in parallel fixed fifty-one
         on 2026-12-23 and twice twenty-three on 2026-12-24; in between, the
         stop of a task was redone as in the classic UNIX kernels (<span class="id">D-81</span>).
         Ten more are closed since, seven of them by the work on job
-        control, and thirteen of the local ones on 2026-12-29.</li>
+        control, and twenty on 2026-12-29, five of them with <span class="id">P2</span>.</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Twenty-seven <a href="#defects">open defects</a>: ten local
-        ones that need no decision, eleven that wait for a proposal, six
-        that wait for you. One is a kernel panic
-        that a program can cause, removing a program that is running
-        (<span class="id">D-86</span>), and one stops a debug build only
-        (<span class="id">D-209</span>).</li>
-    <li>Five decisions that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>), how a ramfs directory numbers its positions
-        (<span class="id">D-155</span>), the UEFI regions of the devices
-        (<span class="id">D-188</span>), a boot without a ramdisk
-        (<span class="id">D-200</span>), and <code>pread()</code> on a file
-        that has no position (<span class="id">D-209</span>).</li>
+    <li>Twenty <a href="#defects">open defects</a>, all filed in
+        <code>tilck_issues</code>: nine local ones that need no decision,
+        eight that wait for a proposal, three that wait for you. One is a
+        kernel panic that a program can cause, removing a program that is
+        running (<span class="id">D-86</span>).</li>
+    <li>Two decisions that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>), and how a ramfs directory numbers its positions
+        (<span class="id">D-155</span>).</li>
     <li>Five entries of <code>docs/plans/TODO.md</code> that come from this
         work: an end-to-end test
         of ACPI events, put off when <span class="id">D-77</span> was fixed;
@@ -414,11 +416,9 @@ of 500&nbsp;Hz that they were meant to have:
         that its later copies need; and a study of where Tilck differs from
         POSIX with no reason, put off on 2026-12-27 during the design of
         <span class="id">P2</span>.</li>
-    <li><a href="#p2"><span class="id">P2</span></a>, the shared open-file
-        object, whose design is decided (2026-12-27) and not built yet, and
-        the part of <a href="#p10"><span class="id">P10</span></a>
-        (the address-space map) that needs nothing else: both independent of
-        everything below.</li>
+    <li>The part of <a href="#p10"><span class="id">P10</span></a>
+        (the address-space map) that needs nothing else: it is independent
+        of everything below.</li>
     <li><a href="#p3"><span class="id">P3</span></a> and
         <a href="#p4"><span class="id">P4</span></a>, the VFS inode and the
         locking model: the largest step, and the one the storage work stands
@@ -530,13 +530,14 @@ filesystem.
 
 <h3>Missing layers</h3>
 <p>
-Five things do not exist yet and each later feature depends on some of them:
-an open-file object shared
-by <code>dup()</code>/<code>fork()</code> (<a href="#p2">P2</a>), a VFS-owned
+Four things do not exist yet and each later feature depends on some of them:
+a VFS-owned
 inode (<a href="#p3">P3</a>), a page cache (<a href="#p5">P5</a>), a block
 layer (<a href="#p6">P6</a>) and mount/umount with a filesystem-type registry
-(<a href="#p8">P8</a>). A sixth was missing when the review was written and
-exists now: the I/O transfer descriptor (<a href="#p1">P1</a>).
+(<a href="#p8">P8</a>). Two more were missing when the review was written and
+exist now: the I/O transfer descriptor (<a href="#p1">P1</a>), and an open
+file shared by <code>dup()</code> and <code>fork()</code>
+(<a href="#p2">P2</a>).
 </p>
 <p>
 One more exists in part: the process address-space map, started in May and
@@ -546,16 +547,15 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up two hundred and nine
-defects. One hundred and eighty are fixed and two were not
-defects. The twenty-seven that are open are listed in
-<a href="#defects">section 8</a>: two wait for the shared open-file object
-(<span class="id">D-1</span>, <span class="id">D-83</span>), three for the inode as the backing object of
+defects. One hundred and eighty-seven are fixed and two were not
+defects. The twenty that are open are listed in
+<a href="#defects">section 8</a>: three wait for the inode as the backing object of
 a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
 fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
-four more for the inode, the locking model and the address-space map
-(<span class="id">D-149</span>, <span class="id">D-157</span>, <span class="id">D-163</span>, <span class="id">D-198</span>), six need a decision
-from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-155</span>, <span class="id">D-188</span>, <span class="id">D-200</span>, <span class="id">D-209</span>), and ten
+three more for the inode and the address-space map
+(<span class="id">D-149</span>, <span class="id">D-163</span>, <span class="id">D-198</span>), three need a decision
+from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-155</span>), and nine
 are local and not fixed yet.
 </p>
 
@@ -703,11 +703,14 @@ and <code>CLAUDE.md</code>; every proposal below was checked against them.</p>
     <td>Per process, <code>KRN_MAX_HANDLES</code> (default 16) pointers.</td>
     <td>Protected by the recursive <code>pi-&gt;fslock</code>.</td></tr>
 <tr><td><code>fs_handle</code></td>
-    <td>One per <em>file descriptor</em>. Fixed 128/256-byte allocation; the
+    <td>One per <em>open file</em>, ref-counted, since
+        <a href="#p2">P2</a>; it was one per file descriptor. Fixed
+        128/256-byte allocation; the
         filesystem's struct &ldquo;inherits&rdquo; <code>FS_HANDLE_BASE_FIELDS</code>.</td>
-    <td>Holds the owner process, the offset, both the status flags and the
-        fd flags. <code>dup()</code> and <code>fork()</code> <code>memcpy</code>
-        it (<code>vfs.c:91</code>).</td></tr>
+    <td>Holds the offset, with its mutex, and the status flags. The
+        descriptors that <code>dup()</code> and <code>fork()</code> make
+        point to the same one. The close-on-exec flag is in the process, next
+        to the pointer.</td></tr>
 <tr><td><code>struct mnt_fs</code></td>
     <td>Ref-counted; one per mounted filesystem.</td>
     <td>The &ldquo;superblock&rdquo;. Carries <code>fsops</code> and the root of
@@ -860,6 +863,8 @@ its upfront walk populates such a page before the filesystem is called.
 <h2 id="f-obj">5. Findings: object model</h2>
 
 <h3><span class="id">F-B1</span> There is no open-file object: descriptors do not share offset or flags</h3>
+<p><span class="pill done">solved</span> by <a href="#p2">P2</a>, on
+2026-12-29. What follows is how it was.</p>
 <details class="more">
 <summary>Details</summary>
 <p>
@@ -1137,6 +1142,11 @@ thread per process and non-blocking filesystems; with user threads one slow
 open blocks every descriptor operation of the process. The usual fix is to
 reserve the slot, drop the lock, open, then install or release the slot.
 </p>
+<p>
+Half of it is solved by <a href="#p2">P2</a>: a <code>close()</code> empties
+the slot under the lock, and closes the file after the lock is given back.
+The <code>open()</code> is as described.
+</p>
 </details>
 
 <h3>What is right and should stay</h3>
@@ -1255,10 +1265,11 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Two hundred and nine defects were found; one hundred and eighty are fixed, and
-two turned out not to be defects. Of the twenty-seven open ones, ten are
-local and need no decision, eleven wait for a proposal, and six wait for
-you.
+Two hundred and nine defects were found; one hundred and eighty-seven are
+fixed, and two turned out not to be defects. Of the twenty open ones, nine are
+local and need no decision, eight wait for a proposal, and three wait for
+you. Each of them has its issue in <code>vvaltchev/tilck_issues</code>, where
+the bugs of Tilck are: the number is below its ID.
 </p>
 <ul>
     <li><b>The round of 2026-12-23,</b> by four agents in parallel, fixed
@@ -1302,11 +1313,17 @@ you.
         their rows: two were kernel panics that any program could cause,
         <span class="id">D-174</span> on i386 and <span class="id">D-178</span>
         on riscv64, and with <span class="id">D-182</span> a descriptor open
-        only for reading could change the size of its file. The other two of
-        the fifteen need a decision of yours: <span class="id">D-188</span>
-        and <span class="id">D-200</span>, whose row was wrong. Nine rows are
+        only for reading could change the size of its file. Nine rows are
         new, met on the way: <span class="id">D-201</span> to
-        <span class="id">D-209</span>.</li>
+        <span class="id">D-209</span>. The same day you decided the other two
+        of the fifteen and one of the new ones: a boot with no initrd is a
+        panic (<span class="id">D-200</span>), <code>pread()</code> does as
+        on Linux (<span class="id">D-209</span>), and the regions of the
+        UEFI devices are left for later, with an issue
+        (<span class="id">D-188</span>). And <a href="#p2">P2</a> closed five
+        more: <span class="id">D-1</span>, <span class="id">D-83</span>,
+        <span class="id">D-157</span>, <span class="id">D-180</span> and
+        <span class="id">D-181</span>.</li>
     <li><b>Without a number here:</b> the defects that the work on job
         control, on the system calls and on the FAT code found and fixed as
         it went. Their lists are in <code>job-control.md</code> (&ldquo;Found
@@ -1321,24 +1338,17 @@ you.
     <li><b>Worth knowing:</b> one open defect is a kernel panic that a
         program can cause: removing a program that is running, which frees
         its inode and its pages while they are in use (<span class="id">D-86</span>).
-        Another one stops a debug build only: a <code>pread()</code> with an
-        offset on a pipe (<span class="id">D-209</span>).
         <span class="id">D-33</span> is a kernel panic when memory runs out in the fault
         of a mapped ramfs file (<a href="#p11">P11</a>).</li>
     <li><b>Waiting for you:</b> <span class="id">D-21</span> and <span class="id">D-48</span> (<span class="id">Q14</span>), which I recommend to decide with the inode and the locking
-        proposals; <span class="id">D-155</span>, how a ramfs directory numbers its
-        positions (I recommend a 64-bit number per entry); and three with
-        their options in their rows: <span class="id">D-188</span> (I
-        recommend to leave it until the kernel needs more than the clock from
-        UEFI), <span class="id">D-200</span> (I recommend the warning for a
-        ramdisk that is missing, and the panic for a damaged one) and
-        <span class="id">D-209</span> (I recommend to do as Linux).</li>
+        proposals; and <span class="id">D-155</span>, how a ramfs directory numbers
+        its positions (I recommend a 64-bit number per entry).</li>
 </ul>
 
 <details class="sec">
-<summary>The twenty-seven open defects, and the list of fixed ones</summary>
+<summary>The twenty open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The one hundred and eighty that are fixed, and where</summary>
+<summary>The one hundred and eighty-seven that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1888,6 +1898,33 @@ you.
             <code>-pk</code> is ignored until there is a terminal. Shown with
             a throwaway panic.</li>
         </ul></li>
+    <li>Two decided by you on 2026-12-29:
+        <ul>
+        <li><span class="id">D-200</span> (<code>07cd49252</code>): Tilck does not boot
+            without an initrd, as the self-tests are started by a program. A
+            missing ramdisk is a panic that says so. The warning and the
+            second check, which could not be reached, are gone.</li>
+        <li><span class="id">D-209</span> (<code>1b40f550c</code>): <code>pread()</code>
+            and <code>pwrite()</code> on a file with no position give ESPIPE;
+            <code>/dev/null</code>, <code>/dev/zero</code> and
+            <code>/dev/full</code> take any offset. As on Linux.</li>
+        </ul></li>
+    <li>Five with <a href="#p2">P2</a>, on 2026-12-29:
+        <ul>
+        <li><span class="id">D-180</span> and <span class="id">D-181</span> (<code>759a78285</code>): in
+            sysfs, a second write on one handle lost the text, and a write
+            past the data kept bytes of the heap. Both were real, in a unit
+            test.</li>
+        <li><span class="id">D-157</span> (<code>d4ec73e8c</code>): <code>lseek()</code> on
+            a directory of ramfs takes the lock that protects its
+            entries.</li>
+        <li><span class="id">D-83</span> (<code>9c95d81c1</code>): the mapping of a file has
+            a reference to it, so it works after the <code>close()</code>.
+            <code>ETXTBSY</code> follows it, as on Linux.</li>
+        <li><span class="id">D-1</span> (<code>913e7189f</code>): <code>dup()</code> and
+            <code>fork()</code> share the open file. A shell loop with its
+            output in a file keeps all of it.</li>
+        </ul></li>
     <li>Without a number, found and fixed on 2026-12-25 in what this review
         covers. The commit messages have the evidence:
         <ul>
@@ -1936,15 +1973,7 @@ did not confirm it myself.
 
 <div class="tbl"><table>
 <tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th><th>Waits for</th></tr>
-<tr><td class="id">D-1</td>
-    <td>Offsets are not shared after <code>fork()</code>/<code>dup()</code>;
-        output of consecutive children overwrites.</td>
-    <td><code>vfs_dup()</code></td>
-    <td><span class="pill bad">ran</span> <code>(ls /; ls /) &gt; f</code> gives
-        one listing</td>
-    <td>the shared open-file object (<span class="id">P2</span>), whose
-        design is decided</td></tr>
-<tr><td class="id">D-8</td>
+<tr><td class="id">D-8<br><a href="https://github.com/vvaltchev/tilck_issues/issues/121">#121</a></td>
     <td>The ramfs block tree and mapping list are read and modified without the
         inode lock by <code>mmap</code> and the fault handler
         (<span class="id">F-C2</span>). Since <code>40d0414ff</code> every
@@ -1958,7 +1987,7 @@ did not confirm it myself.
     <td>a fault handler that can take the inode lock
         (<span class="id">P10</span>), or the search of a read with
         preemption disabled too</td></tr>
-<tr><td class="id">D-21</td>
+<tr><td class="id">D-21<br><a href="https://github.com/vvaltchev/tilck_issues/issues/122">#122</a></td>
     <td>If the old name is unlinked or replaced while <code>rename()</code>
         or <code>link()</code> has the lock dropped, the call fails cleanly,
         but the inode it had retained, with link count zero, is never
@@ -1969,7 +1998,7 @@ did not confirm it myself.
     <td><code>vfs_rename_or_link()</code>, ramfs inode release</td>
     <td><span class="pill muted">reported</span></td>
     <td>a decision: <span class="id">Q14</span></td></tr>
-<tr><td class="id">D-33</td>
+<tr><td class="id">D-33<br><a href="https://github.com/vvaltchev/tilck_issues/issues/120">#120</a></td>
     <td>The fault of a mapped ramfs file panics the kernel when memory runs
         out: when a write needs a block for a page that has none, and when
         mapping any page needs a page table. The two copy-on-write build
@@ -1980,7 +2009,7 @@ did not confirm it myself.
     <td><code>ramfs_handle_fault_int()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>reserved memory (<span class="id">P11</span>)</td></tr>
-<tr><td class="id">D-41</td>
+<tr><td class="id">D-41<br><a href="https://github.com/vvaltchev/tilck_issues/issues/119">#119</a></td>
     <td>The mappings the ELF loader makes of an executable on ramfs are not
         registered with the file: if its blocks go, the process still maps
         them. Removing the file does that (<span class="id">D-86</span>). A
@@ -1990,105 +2019,72 @@ did not confirm it myself.
     <td><code>kernel/elf.c</code>, ramfs</td>
     <td><span class="pill muted">reported</span></td>
     <td>the inode as the backing object (<span class="id">P10</span>)</td></tr>
-<tr><td class="id">D-48</td>
+<tr><td class="id">D-48<br><a href="https://github.com/vvaltchev/tilck_issues/issues/123">#123</a></td>
     <td><code>link("symlink_to_dir/", n)</code> gives <code>ENOENT</code> where Linux gives <code>EPERM</code>, because the old name is looked up again after locking and finds the symlink (the code of <span class="id">D-21</span>). The first half of this defect, the hard link to a symlink, is fixed.</td>
     <td><code>vfs_lookup_again()</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
     <td><span class="id">Q14</span></td></tr>
-<tr><td class="id">D-83</td>
-    <td><code>close(fd)</code> removes a shared mapping of that file; on Linux the mapping outlives the descriptor. A comment suggests it is deliberate. Decided on 2026-12-27: a mapping will hold a reference to its handle, so this no longer waits for the inode (<span class="id">P10</span>).</td>
-    <td><code>kernel/mm/</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td>the shared open-file object (<span class="id">P2</span>)</td></tr>
-<tr><td class="id">D-86</td>
+<tr><td class="id">D-86<br><a href="https://github.com/vvaltchev/tilck_issues/issues/119">#119</a></td>
     <td>Removing a program that is running frees its inode and its pages while they are in use: a running program holds a lock on its file, found by the inode's address, but no reference to the inode. <code>cp /initrd/bin/busybox /tmp; /tmp/busybox sleep 100 &amp; rm /tmp/busybox</code>, then new files are &ldquo;busy&rdquo; or the kernel panics in the copy-on-write handler. Close to <span class="id">D-41</span>.</td>
     <td><code>kernel/elf.c</code>, ramfs</td>
     <td><span class="pill muted">reported</span> as reproduced</td>
     <td>the inode as the backing object (<span class="id">P10</span>), <span class="id">Q14</span></td></tr>
-<tr><td class="id">D-125</td>
+<tr><td class="id">D-125<br><a href="https://github.com/vvaltchev/tilck_issues/issues/124">#124</a></td>
     <td>A mapping of a FAT file shows, after the end of the file in its last page, what the partition has there; Linux and ramfs show zeroes. The page that is mapped is the ramdisk's own.</td>
     <td><code>fat_mmap()</code></td>
     <td><span class="pill muted">reported</span> as reproduced, on an image modified by hand</td>
     <td>the page cache (<span class="id">P5</span>)</td></tr>
-<tr><td class="id">D-149</td>
+<tr><td class="id">D-149<br><a href="https://github.com/vvaltchev/tilck_issues/issues/125">#125</a></td>
     <td><code>rename()</code> between a directory that cannot be written and a mount point (<code>D/f</code> and <code>/dev</code>, either way) gives EISDIR, ENOTDIR or EBUSY; Linux gives EACCES. What is left of <span class="id">D-127</span>: the VFS would have to ask the file system about the directory's write permission.</td>
     <td><code>vfs_rename_impl()</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
     <td>the inode's permissions in the VFS (<span class="id">P3</span>)</td></tr>
-<tr><td class="id">D-157</td>
-    <td><code>ramfs_dir_seek()</code> walks the entries of a directory under the inode's lock, while <code>unlink()</code> removes them under the file system's lock: a preemption during the walk could leave a freed entry in use.</td>
-    <td>ramfs</td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>the locking model (<span class="id">P4</span>), or a local fix</td></tr>
-<tr><td class="id">D-163</td>
+<tr><td class="id">D-163<br><a href="https://github.com/vvaltchev/tilck_issues/issues/127">#127</a></td>
     <td>An anonymous <code>mmap()</code> with <code>PROT_NONE</code>, with <code>PROT_WRITE</code> alone or with <code>PROT_EXEC</code> alone fails with EINVAL; Linux maps all three. What is left of <span class="id">D-135</span>.</td>
     <td><code>sys_mmap_pgoff()</code></td>
     <td><span class="pill muted">reported</span> as measured</td>
     <td>partly the address-space map (<span class="id">P10</span>)</td></tr>
-<tr><td class="id">D-155</td>
+<tr><td class="id">D-155<br><a href="https://github.com/vvaltchev/tilck_issues/issues/126">#126</a></td>
     <td>On ramfs, a position of a directory saved before an earlier entry is removed leads one entry too far when it is sought later; on Linux's tmpfs the positions stay valid. Reproduced in the second round of 2026-12-24 and not fixed, because the fix changes what a position is. Three ways: a number per entry that only grows within its directory (tried by the agent: 5 files, about 10 lines; it costs the space of the number in each entry, taken from the longest name; I recommend it with a 64-bit number, which never wraps); keeping the removed entries while the directory is open (no bound on the memory); or leaving it, as only a program that seeks back after a removal is affected.</td>
     <td><code>ramfs_dir_seek()</code></td>
     <td><span class="pill muted">reported</span> as seen, and reproduced</td>
     <td>your decision</td></tr>
-<tr><td class="id">D-180</td>
-    <td>sysfs: after a second write on the same handle of a buffered property nothing is stored at close; by reading, the handle is added twice to a list, which then points at a freed handle. No property in the tree reaches it today.</td>
-    <td><code>modules/sysfs/</code></td>
-    <td><span class="pill muted">reported</span> as measured, in a unit test</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-181</td>
-    <td>sysfs: a write after a seek past the loaded data, but inside the buffer, leaves bytes of the heap that nobody set in the property. No property in the tree reaches it today.</td>
-    <td><code>modules/sysfs/</code></td>
-    <td><span class="pill muted">reported</span>, read only</td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-188</td>
+<tr><td class="id">D-188<br><a href="https://github.com/vvaltchev/tilck_issues/issues/118">#118</a></td>
     <td>The UEFI bootloader reports as reserved the memory-mapped I/O regions
         that the firmware marks as needed at runtime, so they are not among
         the regions given to <code>SetVirtualAddressMap()</code>. Seen with
         QEMU's 32-bit firmware: its flash, from 0xFFC00000 to 4&nbsp;GB. The
         kernel calls only <code>GetTime()</code>, which works there without
-        that region. Three ways: leave it, until the kernel needs more than
-        the clock (I recommend that); report them, one line, but then the
-        kernel finds a region out of the linear mapping, turns the runtime
+        that region. The other services that touch such a
+        region, the variables first, should fault: by reading, as nobody
+        called them. To report the regions is not enough: the
+        kernel then finds one out of the linear mapping, turns the runtime
         services off and reads the clock from the CMOS, on machines that work
-        today; or map those regions, not cached, out of the linear mapping,
-        and give their addresses to the firmware.</td>
-    <td><code>boot/efi/multiboot.c</code></td>
+        today. They have to be mapped, not cached, out of the linear mapping,
+        before the kernel uses more than the clock.</td>
+    <td><code>boot/efi/multiboot.c</code>, <code>kernel/uefi.c</code></td>
     <td><span class="pill muted">reported</span> as seen</td>
-    <td>your decision</td></tr>
-<tr><td class="id">D-198</td>
+    <td>nothing: left for later on 2026-12-29</td></tr>
+<tr><td class="id">D-198<br><a href="https://github.com/vvaltchev/tilck_issues/issues/128">#128</a></td>
     <td>Looking up a name in a damaged directory of a FAT volume gives ENOENT, not EIO, when the name is not in the part that can be read: the function of a filesystem that looks a name up cannot return an error (<span class="id">F-B4</span>). <code>getdents()</code> does give EIO.</td>
     <td><code>fat_get_entry()</code>, <code>fs_ops</code></td>
     <td><span class="pill warn">read</span></td>
     <td>a lookup that can fail (<span class="id">P3</span>)</td></tr>
-<tr><td class="id">D-200</td>
-    <td>A ramdisk that cannot be mounted, for example a damaged one, is a kernel
-        panic at boot, and so is one that is missing, though this row used to
-        say that it was a warning. It was, until <code>b1cb936da</code>
-        (2020). The warning is still in the code and cannot be reached, and
-        <code>run_init_or_selftest()</code> has a message for a boot with no
-        ramdisk and no selftest, so a selftest without a ramdisk was meant to
-        work. Three ways: keep the panics, with a right message, and remove
-        the warning; the warning again when the ramdisk is missing, and the
-        panic when it is damaged (I recommend that); or a warning for
-        both.</td>
-    <td><code>kernel/main.c</code></td>
-    <td><span class="pill muted">reported</span> as seen: eight boots, on i386 and riscv64</td>
-    <td>your decision</td></tr>
-<tr><td class="id">D-201</td>
+<tr><td class="id">D-201<br><a href="https://github.com/vvaltchev/tilck_issues/issues/129">#129</a></td>
     <td><code>utimes()</code> of a file of ramfs that its owner cannot write
         gives EACCES. On Linux the owner of a file can always set its
         times.</td>
     <td><code>ramfs_futimens()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-202</td>
+<tr><td class="id">D-202<br><a href="https://github.com/vvaltchev/tilck_issues/issues/130">#130</a></td>
     <td><code>chown(path, -1, -1)</code>, which changes nothing, gives EPERM.
         Linux gives 0: -1 means &ldquo;leave it as it is&rdquo;. The same for
         <code>fchown()</code>.</td>
     <td><code>vfs_chown_impl()</code>, <code>sys_fchown()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-203</td>
+<tr><td class="id">D-203<br><a href="https://github.com/vvaltchev/tilck_issues/issues/131">#131</a></td>
     <td>On i386, in a build with <code>KERNEL_64BIT_OFFT=0</code>, not the
         default, <code>truncate()</code> and <code>ftruncate()</code> cut the
         length to 32 bits: 4&nbsp;GB + 10 truncates the file to 10 bytes. It
@@ -2096,14 +2092,14 @@ did not confirm it myself.
     <td><code>sys_ia32_truncate64()</code>, <code>sys_ia32_ftruncate64()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-204</td>
+<tr><td class="id">D-204<br><a href="https://github.com/vvaltchev/tilck_issues/issues/132">#132</a></td>
     <td><code>chmod()</code> and <code>utimes()</code> of the files of sysfs
         fail, as they did in <code>/dev</code>
         (<span class="id">D-182</span>).</td>
     <td><code>modules/sysfs/</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-205</td>
+<tr><td class="id">D-205<br><a href="https://github.com/vvaltchev/tilck_issues/issues/133">#133</a></td>
     <td>On riscv64, a <code>riscv,isa</code> string of 128 characters or more,
         like QEMU's, is kept without its end, so the line
         &ldquo;CPU:&rdquo; of the boot log goes on with what is after it in
@@ -2112,7 +2108,7 @@ did not confirm it myself.
     <td><code>kernel/arch/riscv/cpu_features.c</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-206</td>
+<tr><td class="id">D-206<br><a href="https://github.com/vvaltchev/tilck_issues/issues/134">#134</a></td>
     <td>On riscv64, the search of an extension in <code>riscv,isa</code>
         compares only as many characters as the entry of the string has: an
         entry that is just the beginning of the searched name counts as that
@@ -2120,7 +2116,7 @@ did not confirm it myself.
     <td><code>isa_ext_string_match()</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-207</td>
+<tr><td class="id">D-207<br><a href="https://github.com/vvaltchev/tilck_issues/issues/135">#135</a></td>
     <td>The bootloaders never offer a video mode of 24 bits per pixel. When
         there is none of 32 bits, a second pass looks for them, but it gets
         zero as the number of the modes of the machine, since
@@ -2130,7 +2126,7 @@ did not confirm it myself.
     <td><code>filter_video_modes()</code> in <code>boot/common/gfx.c</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-208</td>
+<tr><td class="id">D-208<br><a href="https://github.com/vvaltchev/tilck_issues/issues/136">#136</a></td>
     <td>ACPI: <code>AcpiOsWritable()</code> compares a virtual address with
         the physical ones of the memory regions, so it never finds one that
         is read-only. And the FACS table can be in a reserved region, as with
@@ -2139,20 +2135,6 @@ did not confirm it myself.
     <td><code>modules/acpi/osl_mm.c</code></td>
     <td><span class="pill warn">read</span></td>
     <td>nothing</td></tr>
-<tr><td class="id">D-209</td>
-    <td><code>pread()</code> and <code>pwrite()</code> on a file with no
-        position. With an offset other than 0, on a pipe, on a terminal, on
-        <code>/dev/null</code> or on <code>/dev/zero</code>, an assertion
-        stops a debug build. On a stream of sysfs the offset is ignored. On
-        Linux, a pipe, a terminal or any other stream gives ESPIPE, also with
-        the offset 0, which works on Tilck today; <code>/dev/null</code> and
-        <code>/dev/zero</code> take any offset. To do the same is a few
-        lines: the VFS already knows which files have a position
-        (<span class="id">P2</span>), and the assertion in the two devices is
-        wrong.</td>
-    <td><code>vfs_pread_io()</code>, <code>vfs_pwrite_io()</code>, <code>modules/null/</code></td>
-    <td><span class="pill muted">reported</span> as seen, on a pipe and the two devices</td>
-    <td>your decision</td></tr>
 </table></div>
 <p>
 Three more things came up that are outside the storage stack: the image does
@@ -2771,11 +2753,11 @@ fresh anonymous memory) returned bytes that a program had written.
 <div class="short">
 <b>In short</b>
 <ul>
-    <li>Today a descriptor <em>is</em> its handle: <code>dup()</code> and <code>fork()</code> copy it, so the copies do not share the offset and the flags, which POSIX requires them to share (<span class="id">D-1</span>).</li>
-    <li>Proposed: the descriptor table holds a pointer and the close-on-exec bit; the handle is reference-counted and shared.</li>
-    <li><code>dup()</code> and <code>fork()</code> can no longer fail and get cheaper; a filesystem's <code>release</code> runs once per open file.</li>
-    <li>Cost: five uses of <code>hb-&gt;pi</code>, three <code>on_dup</code> hooks and thirty lookups of a handle by its descriptor change.</li>
-    <li><b>The design is decided</b> (2026-12-27, below). Not implemented yet. The plan and its record: <code>docs/plans/shared-open-file.md</code>.</li>
+    <li>Before, a descriptor <em>was</em> its handle: <code>dup()</code> and <code>fork()</code> copied it, so the copies did not share the offset and the flags, which POSIX requires them to share (<span class="id">D-1</span>).</li>
+    <li>Now the descriptor table holds a pointer and the close-on-exec bit; the handle is reference-counted and shared.</li>
+    <li><code>dup()</code> cannot fail for lack of memory anymore, and <code>fork()</code> allocates nothing for the descriptors; a filesystem's release runs once per open file.</li>
+    <li>Cost, in a release build on i386: 50 cycles more for a <code>read()</code> or a <code>write()</code> of one byte (about 800 before), 14 for a <code>pread()</code>.</li>
+    <li><span class="pill done">implemented</span> on 2026-12-29, two days after the design was decided (below). The plan and its record: <code>docs/plans/shared-open-file.md</code>.</li>
 </ul>
 </div>
 
@@ -2794,17 +2776,21 @@ decision at a time:</p>
         private part; here the filesystems are few and their handles fit in
         one block, so the private part is inline.</li>
     <li><b>A mapping holds a reference to its handle</b>, so it survives the
-        <code>close()</code> of its descriptor, as POSIX requires. Today
-        <code>close()</code> removes the mappings
-        (<span class="id">D-83</span>). This does not wait for
+        <code>close()</code> of its descriptor, as POSIX requires. Before,
+        <code>close()</code> removed the mappings
+        (<span class="id">D-83</span>). This did not wait for
         <a href="#p10">P10</a>.</li>
     <li><b>One mutex per handle protects all of its mutable state</b>, the
         position included. <code>read</code>, <code>write</code>,
         <code>lseek</code> and <code>getdents</code> take it, on a file that
-        has a position, always and not only when the handle is shared. A call
-        that does not take it (<code>pread</code>, <code>pwrite</code>,
-        <code>fstat</code>, <code>ioctl</code>, <code>mmap</code>) does not
-        write to the handle. An atomic position was considered and dropped:
+        has a position, always and not only when the handle is shared.
+        <b>Corrected while it was built:</b> this said that a call without
+        the lock does not write to the handle. The rule is now that it
+        neither writes nor reads what the lock protects, the position and
+        what goes along with it. The fields that somebody with no descriptor
+        changes have a lock of their file system: where a directory is read,
+        which <code>unlink()</code> moves, and the buffers of sysfs, which
+        <code>sync()</code> stores. An atomic position was considered and dropped:
         what has to be whole is the sequence &ldquo;read the position, do the
         I/O, store it&rdquo;, and a lockless <code>lseek</code> beside locked
         reads and writes gives results that no order of the calls
@@ -2819,15 +2805,19 @@ decision at a time:</p>
 </div>
 
 <details class="sec">
-<summary>The full proposal</summary>
+<summary>The full proposal, as it was written before the work</summary>
 <p>
 Keep the name and the &ldquo;fixed-size struct with a common prefix&rdquo;
-idiom; change who owns what.
+idiom; change who owns what. Two details came out in another way. The
+flags of the descriptors are an array next to the one of the pointers, and not
+a struct of the two: on i386 its padding would double the block of a process.
+And the lock does not protect the buffer of a sysfs file, nor the entry that
+the reading of a ramfs directory has got to: see the decision 3 above.
 </p>
 
 <div class="cols">
 <div>
-<h4>Today</h4>
+<h4>Before</h4>
 <pre><code>pi-&gt;handles[fd] -&gt; fs_handle   (1:1)
 
 fs_handle:
@@ -3658,9 +3648,9 @@ file a text page comes from, and the file cannot enumerate the processes
 running it.
 </p>
 <p>
-The first half goes away before this proposal: with <a href="#p2">P2</a>, as
-decided on 2026-12-27, a mapping holds a reference to its handle, which
-outlives the descriptor and is shared after a <code>fork()</code>.
+The first half is solved, by <a href="#p2">P2</a>: a mapping holds a
+reference to its handle, which outlives the descriptor and is shared after a
+<code>fork()</code>.
 </p>
 </details>
 
@@ -3771,7 +3761,7 @@ No sysfs file, debug-panel screen or tracer view lists a process's mappings.
         plans. A mapping retains its inode, so
         &ldquo;which file&rdquo; is always known. (That it survives
         <code>close()</code> and needs no fix-up on <code>fork()</code>
-        comes earlier, with <a href="#p2">P2</a>.) Device mappings
+        is there already, with <a href="#p2">P2</a>.) Device mappings
         (<code>/dev/fb0</code>) reference the device node's inode and keep
         their own <code>mmap</code>.</li>
     <li><b>Program segments point at the executable's inode.</b> The
@@ -4517,8 +4507,8 @@ independent of each other.
         2026-12-23 and 24, in three rounds, for all but the twenty-four
         that the third round found (<span class="id">D-174</span> to <span class="id">D-197</span>)
         and <span class="id">D-155</span>, which waits for your decision.
-        Twenty-one of the twenty-four are closed since. Ten local ones are
-        left: <span class="id">D-180</span>, <span class="id">D-181</span> and
+        Twenty-three of the twenty-four are closed since. Nine local ones
+        are left, each with its issue: <span class="id">D-188</span> and
         <span class="id">D-201</span> to <span class="id">D-208</span>.</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
@@ -4526,8 +4516,7 @@ independent of each other.
 <tr><td class="id">2</td>
     <td><span class="id">P2</span>: shared handles, the fd table split, a
         reference to the handle held by each mapping and by each system call
-        in progress. The design is decided (2026-12-27); nothing is built
-        yet.</td>
+        in progress. <b>Done on 2026-12-29.</b></td>
     <td>Offset and flags shared across <code>fork</code>/<code>dup</code>;
         a mapping survives <code>close</code>; the full list is in
         <code>shared-open-file.md</code>.</td><td>&mdash;</td></tr>
@@ -4605,7 +4594,7 @@ before any real disk.
 where I have one.</p>
 
 <details class="done">
-<summary>Decided: Q2 (not implemented yet), Q8, Q13, Q15, Q16 and Q19 (implemented), Q10 (soon), Q17 (accepted, first step implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
+<summary>Decided: Q2, Q8, Q13, Q15, Q16 and Q19 (implemented), Q10 (soon), Q17 (accepted, first step implemented), Q18 (kept as it is), and five decisions taken on the way</summary>
 <dl class="q">
 <dt><span class="id">Q2</span> Is changing <code>fs_handle</code> into a shared, ref-counted object acceptable, with <code>fd_flags</code> and <code>pi</code> moving out of it?</dt>
 <dd>Yes (decided on 2026-12-27): the handle itself is the shared object, and
@@ -4699,7 +4688,7 @@ on 2026-12-23, so it can start; it comes before any other new work on
 memory: the
 array moves to generic code as a structure of 8 bytes, the count and the
 kind, with the boot time measured before and after. It is independent of the
-VFS work, so it can run beside the discussion of <span class="id">P2</span>.
+VFS work.
 Every other field arrives with its first user, and the size beyond 8 bytes
 is decided then: the file fields with <span class="id">P5</span>. Why early:
 the stress and the selftest written for <span class="id">D-91</span> test

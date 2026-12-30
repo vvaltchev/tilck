@@ -152,10 +152,11 @@ Still open:
 
 - **A lookup in a damaged directory gives ENOENT, not EIO:** the function
   of a filesystem that looks a name up cannot return an error to the VFS.
-- **A failed mount of the initrd is still a panic** in `main.c`; the line
-  before it says why.
 - The summary sector of FAT32 is not written (its count stays right; the
-  other field is a hint). The root of devfs lists no `.` and `..`.
+  other field is a hint).
+
+Decided: a boot with no initrd, or with one that cannot be mounted, is a
+panic that says why, as on Linux (D-200, 2026-12-29).
 
 ## The limits that are design, not defects
 

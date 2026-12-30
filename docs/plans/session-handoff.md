@@ -1,4 +1,4 @@
-# Handoff: the storage-stack session, as of 2026-12-23
+# Handoff: the storage-stack session, as of 2026-12-29
 
 For a new session that has to pick this work up without the conversation.
 Read it first, then the two documents it points to. Written by the architect
@@ -22,7 +22,7 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   name for the unstable branch: the work goes on there, and is merged
   again when he says so. His condition for a merge: every CI workflow
   green on the head to merge, and the review's HTML up to date.
-- `docs/plans/storage-stack-review.html` (draft 42): the owner's document.
+- `docs/plans/storage-stack-review.html` (draft 43): the owner's document.
   Findings, proposals P1 to P12, open defects, roadmap, open questions.
   Short versions first, details folded; section 10 is a guided tour of the
   code that changed, as side-by-side diffs.
@@ -32,8 +32,14 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - `docs/plans/memory-management-todo.md`: the owner's informal notes on the
   allocator and on memory commitment.
 - `docs/plans/TODO.md`: work that the owner decided to do later, each entry
-  with what it takes to pick it up. One entry so far: an end-to-end test of
-  ACPI events.
+  with what it takes to pick it up.
+- `docs/plans/shared-open-file.md`: P2's design and the log of that work.
+- The defects that are left for later are issues in the owner's private
+  repository `vvaltchev/tilck_issues` (his rule since 2026-12-29: a true
+  bug, even a harmless one, is filed there). The review has the number of
+  the issue next to each open defect. On the same day the owner asked for a
+  trial of GitHub's projects and milestones there, for all the planned work.
+  It's a trial: the documents of this directory stay the source.
 - `scripts/dev/claude/doc_hashes check|remap <files>`: keeps the commit
   hashes those documents cite in step with a rewritten history.
 - Four extra worktrees next to this checkout, for agents working in
@@ -134,81 +140,48 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   yourself implement [it] as it's tricky"); D-136 (`37956e07e`) and D-137
   (`ba9241999`), the two panics with a process that has no controlling
   terminal, by two agents.
-- 143 defects found, 111 fixed, 2 not defects (D-66, D-107), 30 open.
+- The rounds of 2026-12-24 to 2026-12-29: the shared page tables of a
+  fork() on i386, the direct boot on every architecture, the input of the
+  terminal and job control as on Linux, the package manager's rebuilds, the
+  containers of CI, and the local defects up to D-200. The plan's log and
+  section 8 of the review have the details.
+- P2, the shared open file, on 2026-12-29: `docs/plans/shared-open-file.md`.
+  `dup()` and `fork()` share one handle with a count of its references, so
+  the position and the status flags are of the open file. A system call and
+  a mapping have a reference too, and a mutex in the handle protects the
+  position. It closed D-1, D-83, D-157, D-180, D-181 and D-209.
+- 209 defects found, 187 fixed, 2 not defects (D-66, D-107), 20 open.
 
 ## What is waiting for the owner
 
-1. Nothing asked is unanswered. Q18 (the `lock` prefix of the atomics)
-   was decided on 2026-12-23: the prefix stays, +6.0% on fork accepted for
-   now; the way out is two kinds of atomics, an entry of `TODO.md`. The
-   owner's statement behind it: more than one CPU will mean one kernel per
-   CPU (an RT multi-kernel), never SMP; it is in the review's constraints.
-   Under it, F-C1 and F-C6 were re-read (draft 28) and
-   `realtime-roadmap.md` corrected. P4 (the locking model) carries a "to
-   be revised" note: the owner likes a lock per inode, does not like his
-   per-mount model, wants the cost of fine-grained locking evaluated, and
-   expects a smarter proposal; on one CPU a bounded section with
-   preemption off is a correct and cheaper lock for what never sleeps.
-2. The 38 open defects (review, section 8). Twenty-four are local and
-   need no decision (D-174 to D-197): see item 9. Eleven wait for a
-   proposal (D-1, D-87: P2; D-8, D-41, D-83, D-86, D-149: the inode, P3
-   and P10; D-157: P4; D-163: P10; D-33: P11; D-125: P5). Three wait for
-   the owner (D-21, D-48: Q14, to decide with P3 and P4; D-155: how a
-   ramfs directory numbers its positions).
-3. P12's first step (Q17) is done, on 2026-12-24: `c8a2df2df` and
-   `696387bb5`, the per-frame array in generic code, 8 bytes per frame with
-   the count and the kind of owner, and a debug check on who gives a
-   frame back. The other fields come with their first users (P5 first).
-4. The design discussion, next topic P2 (the shared open-file object), then
-   P3 onward; P11 (memory commitment) after the I/O and filesystem work.
-5. A fork() that shares the page tables, on i386: done on 2026-12-24
-   (`5aa2991f2`..`18cef68f8`, five commits by an agent, reviewed and picked).
-   The description and the measurements are in the review (P12) and in
-   `memory-management-todo.md`. Two entries of `TODO.md` come from it: the
-   same on riscv64, and a fork() that reserves upfront the memory that its
-   copies need (the owner's answer on the new failure points). Two defects
-   found on the way are open: D-146 and D-147.
-6. Direct boot (`-kernel` and `-append` on every architecture, runners with
-   two boot modes): done on 2026-12-24, `4f078467e`..`53100c964`, nine commits by an
-   agent, one per step of `direct-boot.md` (its section 13 has what was
-   done and the numbers), plus `ed44a6ef6` (the text of `CLAUDE.md`).
-   `boot-protocols.html` is the picture for the owner. Waiting for the
-   owner: the default test mode passes `-noacpi` (the old runner's line);
-   the licheerv-nano board's entry constant changed without a run on the
-   board. Decided by the owner on 2026-12-24: the toolchain workflows
-   (`ci-tc-*`) pass `--boot loader`, as they build the bootloaders; done,
-   not run (those workflows are never dispatched from here).
-   `build_toolchain --system-tests` still takes the default, so on riscv64
-   it does not boot the U-Boot that it builds.
-7. The architecture tiers the owner set on 2026-12-24 are in `ROADMAP.md`:
-   aarch64 and x86_64 first, riscv64 and i386 second for now.
-8. The round on the 24 local defects (2026-12-24, at the owner's request):
-   23 fixed, one commit each, `4a952186f`..`b2a839d77`, by four
-   Opus agents and the architect (D-130, in the scheduler). The agents met
-   24 more defects, and the first CI run two (D-148 to D-173).
-9. The second round of 2026-12-24, at the owner's request ("spawn opus
-   agents to work on all the new defects"): 23 fixed in 25 commits,
-   `bc1ed1f30`..`0519871a6`, by four Opus agents: 22 of the 23 local
-   ones and D-131. The owner decided D-131 on 2026-12-24: the `-F` goes
-   away from the build, and the configure step refuses a
-   `FATPART_CLUSTER_SIZE` that is not a multiple of 8, because a cluster
-   of the ramdisk must be whole pages for mmap; Tilck's FAT code follows
-   the specification and does not change. His idea of small clusters laid
-   out in runs of a page is in `TODO.md`, discarded for now. Not fixed:
-   D-155 (a ramfs directory position after a removal), which waits for
-   the owner: a number per entry (the agent's prototype is
-   `d155-option-a.patch` in its scratchpad; the architect recommends it
-   with a 64-bit number), keeping the removed entries, or leaving it.
-   Also waiting for the owner, as possible objections: the default of
-   `run_all_tests -t` became `any` (D-154); with 32-bit UEFI and more than
-   896 MB the runtime services are not used (D-160); the type column of
-   the memory map is two characters wide (D-162). The agents met 24 more
-   defects, D-174 to D-197, all local. By the owner's rule they come
-   before P2. The ones to do first: D-174 (on i386 a raw clone() call
-   stops the kernel) and D-177 (on i386 a write to a ramfs file at 4 GB
-   lands at its start). D-190, D-191 and D-195 are in the signal code and
-   are the architect's.
+1. The 20 open defects (review, section 8). Nine are local and need no
+   decision (D-188, and D-201 to D-208). Eight wait for a proposal (D-8,
+   D-33, D-41, D-86, D-125, D-149, D-163, D-198). Three wait for an answer:
+   D-21 and D-48 (Q14, to decide with P3 and P4) and D-155 (how a ramfs
+   directory numbers its positions; the architect recommends a 64-bit number
+   for each entry).
+2. The design discussion: the part of P10 that needs nothing else is next,
+   then P3 onward; P11 (memory commitment) after the I/O and filesystem
+   work. P4 (the locking model) has a "to be revised" note: the owner likes
+   a lock per inode, does not like his per-mount model, wants the cost of
+   fine-grained locking evaluated, and expects a smarter proposal.
+3. Two proposals that he postponed on 2026-12-29, not rejected:
+   `docs/plans/sigstop.html` (four questions) and
+   `docs/plans/syscall-restart.html` (six).
 
+What he decided, and that a new session should know:
+
+- The `lock` prefix of the atomics stays for now, +6.0% on a fork(). More
+  than one CPU will mean one kernel for each CPU, never SMP: the way out is
+  two kinds of atomics, an entry of `TODO.md`.
+- The architecture tiers, in `ROADMAP.md`: aarch64 and x86_64 first, riscv64
+  and i386 second for now. The LicheeRV Nano is second tier: the defects
+  that concern only it are not chased.
+- `ci-tc-*` pass `--boot loader`. `build_toolchain --system-tests` takes the
+  default, so on riscv64 it does not boot the U-Boot that it builds.
+- The clusters of the RAM disk are whole pages (D-131).
+- User threads are coming soon: every design must hold for threads that
+  share descriptors, mappings and signals.
 
 ## Known gaps
 
@@ -226,6 +199,6 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - The path of a real ACPI event (interrupt, method, event enabled again)
   was not run with D-77's commit, and no test raises one:
   `docs/plans/TODO.md`.
-- Tilck's `execve()` takes 32 arguments (`USERAPP_MAX_ARGS_COUNT`): a
-  documented limit, and a difference from Linux that a long command line
-  can hit.
+- A script started by its `#!` line takes 32 arguments at most
+  (`USERAPP_MAX_ARGS_COUNT`): a documented limit, and a difference from
+  Linux.

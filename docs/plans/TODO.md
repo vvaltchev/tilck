@@ -459,6 +459,9 @@ at all.
 **Added:** 2026-12-28, from the third review of the line editing, after the
 erase of the echo became an operation of the terminal.
 
+**The defect** that comes from it, the erase of a typed line, is the issue #137
+of `vvaltchev/tilck_issues`. This entry is for the feature that would fix it.
+
 **What is missing.** The serial terminal says 25 rows and 80 columns to the
 programs, and counts its own column from the bytes that it sends, with that
 width. It cannot know how wide the terminal on the other side is: a window
