@@ -5,6 +5,7 @@
 #include <tilck/kernel/fs/vfs_base.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/list.h>
+#include <tilck/kernel/sched.h>
 
 enum user_mapping_type {
 
@@ -42,6 +43,19 @@ struct mappings_info {
     size_t mmap_heap_size;
     struct list mappings;
     struct user_mapping *brk_region;   /* the USER_MAPPING_HEAP entry (brk) */
+
+    /*
+     * Guards the address space: the list of its mappings and the pages that
+     * they map. It is here and not in struct process, as a vforked child is
+     * another process in the same address space: it has this very same object.
+     *
+     * NOTE: for the moment, most of the code that changes them does not
+     * acquire it and has just the preemption disabled: brk(), mmap(), munmap(),
+     * fork(), execve() and the page fault handler. A file system changes the
+     * pages of a mapped file in every address space that maps it, with its
+     * own lock: see ramfs_show_new_block().
+     */
+    struct preempt_lock aspace_lock;
 };
 
 struct user_mapping *

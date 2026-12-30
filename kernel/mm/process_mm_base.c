@@ -137,10 +137,11 @@ struct user_mapping *process_get_user_mapping(void *vaddrp)
 static int
 user_populate_page(ulong vaddr, bool present, bool write)
 {
+    struct mappings_info *const mi = get_curr_proc()->mi;
     struct user_mapping *um;
     int rc = -EFAULT;
 
-    disable_preemption();
+    preempt_lock_acquire(&mi->aspace_lock);
     {
         um = process_get_user_mapping(TO_PTR(vaddr));
 
@@ -153,7 +154,7 @@ user_populate_page(ulong vaddr, bool present, bool write)
                 rc = -EFAULT;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&mi->aspace_lock);
     return rc;
 }
 
@@ -243,12 +244,12 @@ void remove_all_file_mappings(struct process *pi)
         if (!um->h)
             continue;
 
-        disable_preemption();
+        preempt_lock_acquire(&pi->mi->aspace_lock);
         {
             vfs_munmap(um, um->vaddrp, um->len);
             process_remove_user_mapping(um);
         }
-        enable_preemption();
+        preempt_lock_release(&pi->mi->aspace_lock);
         free_user_mapping(um);
     }
 }
@@ -284,6 +285,7 @@ struct mappings_info *alloc_mappings_info(void)
         return NULL;
 
     list_init(&mi->mappings);
+    preempt_lock_init(&mi->aspace_lock);
     mi->mmap_heap = NULL;
     mi->mmap_heap_size = 0;
     mi->brk_region = NULL;
@@ -322,6 +324,7 @@ duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi)
         goto oom_case;
 
     list_init(&new_mi->mappings);
+    preempt_lock_init(&new_mi->aspace_lock);
     new_mi->mmap_heap = NULL;
     new_mi->mmap_heap_size = 0;
     new_mi->brk_region = NULL;
