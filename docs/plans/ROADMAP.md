@@ -54,6 +54,9 @@ Decisions that every area below is designed under.
 - Direction: a hard real-time class with admission control and analytical
   bounds, and an audit of every section with interrupts or preemption off.
 - Details: `realtime-roadmap.md`. The scheduler as it is: `docs/scheduler.md`.
+  Every section with the preemption off, and what each one guards:
+  `preemption-disabled-study.html`. They will become instances of one lock
+  type, `preempt_lock`, and then real locks where that is possible.
 
 ### More than one CPU
 

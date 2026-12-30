@@ -332,6 +332,16 @@ preemptable." And: "Tilck disables preemption too much."
 label, "like the Linux's "local locks"", and see what can be done to make
 them shorter.
 
+**State, 2026-12-29.** The study is done: `preemption-disabled-study.html`
+(161 calls in 61 files, 28 groups by what they guard, with its questions for
+the owner). His plan after it has three steps: a lock that only disables the
+preemption, but is instantiated and used like a regular lock; almost all of
+today's blocks replaced by instances of it; then, instance by instance, which
+ones can become a real lock that leaves the preemption on. The name is his
+choice of that day: `preempt_lock` (`struct preempt_lock`, taken with
+`preempt_lock(&l)`, released with `preempt_unlock(&l)`). Nothing else about
+the lock is designed yet.
+
 **What is missing.** `disable_preemption()` is called in 160 places of
 `kernel/` and `modules/`, and none of them says what it protects. It is one
 lock for everything: a task that changes a terminal keeps out the ones that
