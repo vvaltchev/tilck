@@ -258,6 +258,12 @@ struct task;
     /* `ti` is a new task: it holds nothing, even if it's a copy of another */
     void lock_rank_reset_task(struct task *ti);
 
+    /* Does the current task hold any lock, of the two kinds? */
+    bool lock_rank_is_any_held(void);
+
+    /* Called after each system call, with its function: panics if it does */
+    void check_no_held_locks(void *syscall_func);
+
 #else
 
     static ALWAYS_INLINE void lock_rank_acquire_wait(u16 rank) { }
@@ -267,5 +273,7 @@ struct task;
     static ALWAYS_INLINE void lock_rank_acquire_nowait(u16 rank) { }
     static ALWAYS_INLINE void lock_rank_release_nowait(u16 rank) { }
     static ALWAYS_INLINE void lock_rank_reset_task(struct task *ti) { }
+    static ALWAYS_INLINE bool lock_rank_is_any_held(void) { return false; }
+    static ALWAYS_INLINE void check_no_held_locks(void *syscall_func) { }
 
 #endif

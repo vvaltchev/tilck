@@ -557,8 +557,10 @@ do_syscall_int(syscall_type fptr, regs_t *r, bool raw_regs)
         r->eax = (u32) fptr2(r, r->ebx,r->ecx,r->edx,r->esi,r->edi,r->ebp);
     }
 
-    if (DEBUG_CHECKS)
+    if (DEBUG_CHECKS) {
         check_no_held_handles(fptr);
+        check_no_held_locks(fptr);
+    }
 }
 
 /*

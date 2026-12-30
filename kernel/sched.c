@@ -924,6 +924,9 @@ void task_stop(struct task *ti)
  * The flag and the state change together, with interrupts disabled: a signal
  * sent by an interrupt handler in between would find a task that is neither
  * about to stop nor stopped, and stop it a second time.
+ *
+ * The task owns no lock here: who needs one would wait for SIGCONT. See
+ * `stop_pending` in struct task.
  */
 void stop_curr_task(void)
 {
@@ -932,6 +935,7 @@ void stop_curr_task(void)
 
     ASSERT(get_preempt_disable_count() == 1);
     ASSERT(!is_kernel_thread(curr));
+    ASSERT(!lock_rank_is_any_held());
 
     while (curr->stop_pending) {
 

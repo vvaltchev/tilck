@@ -54,10 +54,7 @@ struct plock_of : preempt_lock {
     }
 };
 
-/*
- * Each test ends with no lock held, and TearDown() checks that no record is
- * left: the lowest rank can be acquired only if nothing at all is held.
- */
+/* Each test ends with no lock held, and no record of any */
 class lock_rank_test : public Test {
 protected:
 
@@ -69,7 +66,7 @@ protected:
     }
 
     void TearDown() override {
-        lock_rank_check_wait(LRANK_FD_TABLE);
+        EXPECT_FALSE(lock_rank_is_any_held());
     }
 
     /* `func` acquires a lock of rank `r`, and the highest one held is `held` */
@@ -445,6 +442,31 @@ TEST_F(lock_rank_test, in_a_panic)
     preempt_lock_release(&fpu);
 }
 
+/* What is checked at the end of each system call */
+TEST_F(lock_rank_test, a_system_call_that_leaves_a_lock)
+{
+    mutex_of fd_table(LRANK_FD_TABLE);
+    plock_of tasks(LRANK_TASKS);
+    int syscall_func;
+
+    kmutex_lock(&fd_table);
+    {
+        expect_panic("did not release a lock of rank 500", [&]() {
+            check_no_held_locks(&syscall_func);
+        });
+    }
+    kmutex_unlock(&fd_table);
+
+    preempt_lock_acquire(&tasks);
+    {
+        expect_panic("did not release a lock of rank 5800", [&]() {
+            check_no_held_locks(&syscall_func);
+        });
+    }
+    preempt_lock_release(&tasks);
+    check_no_held_locks(&syscall_func);
+}
+
 static int no_op_retain_inode(struct mnt_fs *, vfs_inode_ptr_t)
 {
     return 0;
@@ -482,12 +504,9 @@ TEST_F(lock_rank_test, the_child_of_a_fork_holds_nothing)
         ASSERT_TRUE(child != nullptr);
 
         set_curr_task(child);
-        lock_rank_check_wait(LRANK_FD_TABLE);
+        EXPECT_FALSE(lock_rank_is_any_held());
         set_curr_task(parent);
-
-        expect_refused(500, 500, [&]() {
-            lock_rank_check_wait(LRANK_FD_TABLE);
-        });
+        EXPECT_TRUE(lock_rank_is_any_held());
     }
     kmutex_unlock(&pi->fslock);
 

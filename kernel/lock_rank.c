@@ -3,6 +3,7 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/string_util.h>
 
+#include <tilck/kernel/elf_utils.h>
 #include <tilck/kernel/lock_rank.h>
 #include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/sched.h>
@@ -191,6 +192,36 @@ void lock_rank_release_nowait(u16 rank)
 void lock_rank_reset_task(struct task *ti)
 {
     bzero(ti->held_ranks, sizeof(ti->held_ranks));
+}
+
+/* The rank of the last lock acquired, or LRANK_NONE if none is held */
+static u16 get_innermost_rank_held(void)
+{
+    struct task *const curr = get_curr_task();
+    const u16 rank = get_last_rank(held_nowait, ARRAY_SIZE(held_nowait));
+
+    if (rank != LRANK_NONE)
+        return rank;
+
+    return get_last_rank(curr->held_ranks, ARRAY_SIZE(curr->held_ranks));
+}
+
+bool lock_rank_is_any_held(void)
+{
+    return get_innermost_rank_held() != LRANK_NONE;
+}
+
+void check_no_held_locks(void *syscall_func)
+{
+    const u16 rank = get_innermost_rank_held();
+    const char *name;
+
+    if (LIKELY(rank == LRANK_NONE))
+        return;
+
+    name = find_sym_at_addr((ulong)syscall_func, NULL, NULL);
+    panic("The system call %s [%p] did not release a lock of rank %u",
+          name ? name : "<unknown>", syscall_func, rank);
 }
 
 #endif /* DEBUG_CHECKS */
