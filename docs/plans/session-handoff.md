@@ -18,8 +18,10 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   on 2026-12-23 at `0661de8c0`, on 2026-12-24 at `c0f3e4b94`, after the
   three kernel workflows passed on that head, and on 2026-12-28 at
   `a356ea707`, after all ten workflows (the kernel ones, the package
-  manager and the six toolchain ones) passed on `e32068ae3`, its parent. `exp-work` is the owner's
-  name for the unstable branch: the work goes on there, and is merged
+  manager and the six toolchain ones) passed on `e32068ae3`, its parent.
+  The last time was on 2026-12-29 at `0f28c7fc6`, with P2, after the four
+  workflows that build no toolchain passed on that commit. `exp-work` is the
+  owner's name for the unstable branch: the work goes on there, and is merged
   again when he says so. His condition for a merge: every CI workflow
   green on the head to merge, and the review's HTML up to date.
 - `docs/plans/storage-stack-review.html` (draft 43): the owner's document.
@@ -67,8 +69,8 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   and diagnose failures.
 - A fix goes into the commit that introduced the problem, by a
   non-interactive rebase, and the branch is force-pushed: allowed on
-  `exp-work` until it is merged. Since the merge of 2026-12-28 that means
-  the commits after `a356ea707` only (the architect's reading: what is on
+  `exp-work` until it is merged. Since the merge of 2026-12-29 that means
+  the commits after `0f28c7fc6` only (the architect's reading: what is on
   `master` is not rewritten). A defect older than the branch gets its own
   commit. After a rewrite: `doc_hashes remap`.
 - Each defect is reproduced first by a test that fails without its fix; one
