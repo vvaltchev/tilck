@@ -1786,7 +1786,8 @@ signals' lock of its target inside the tasks' one.</p>
 <summary>Details: what step 3 will meet</summary>
 <ul>
 <li><b>The order of the locks.</b> It is the subject of a study of its
-    own, with a rank for each lock. What round 1 showed first: two pairs of
+    own, with a rank for each lock: <a href="lock-ranking.html">one order
+    for all the locks</a>. What round 1 showed first: two pairs of
     locks are taken in both orders. The tasks' lock and
     the signals' lock: <code>send_signal2()</code> takes the first and then
     the second, <code>tty_wait_for_foreground()</code> the opposite. The

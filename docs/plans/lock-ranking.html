@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tilck: one order for all the locks</title>
+<style>
+:root {
+    --bg: #fbfaf7;
+    --fg: #1d1f21;
+    --muted: #5f6368;
+    --rule: #dcd8cf;
+    --panel: #f2efe8;
+    --code-bg: #efece4;
+    --accent: #a5491f;
+    --link: #1f5fa5;
+    --ok: #2e6b3a;
+    --warn: #9a6a00;
+    --bad: #a12b2b;
+    --add-bg: #dff1e2;
+    --del-bg: #fae3e1;
+    --hl: #ffe27a;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #17181a;
+        --fg: #e3e1dc;
+        --muted: #9a9ca0;
+        --rule: #34363a;
+        --panel: #202225;
+        --code-bg: #23262a;
+        --accent: #e08a5b;
+        --link: #7fb2ea;
+        --ok: #7fc48d;
+        --warn: #d9b35a;
+        --bad: #e58080;
+        --add-bg: #1c3523;
+        --del-bg: #43201f;
+        --hl: #6f5a00;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.6 var(--sans);
+}
+main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem 6rem; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; letter-spacing: -.01em; }
+h2 {
+    font-size: 1.45rem; margin: 3.5rem 0 1rem; padding-top: 1rem;
+    border-top: 2px solid var(--rule);
+}
+h3 { font-size: 1.12rem; margin: 2.2rem 0 .6rem; }
+p, ul, ol, table, pre, .note { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.4rem; }
+li { margin-bottom: .3rem; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre {
+    font-family: var(--mono); font-size: .86em;
+    font-variant-ligatures: none;
+}
+code { background: var(--code-bg); padding: .08em .32em; border-radius: 3px; }
+.lede { font-size: 1.08rem; color: var(--muted); margin-bottom: 1.5rem; }
+.meta { color: var(--muted); font-size: .9rem; margin-bottom: 2rem; }
+.id {
+    font-family: var(--mono); font-size: .82em; font-weight: 600;
+    color: var(--accent); white-space: nowrap;
+}
+.note {
+    background: var(--panel); border-left: 3px solid var(--accent);
+    padding: .8rem 1rem; border-radius: 0 5px 5px 0;
+}
+.note > :last-child { margin-bottom: 0; }
+.tbl { overflow-x: auto; margin-bottom: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 0; }
+th, td {
+    text-align: left; vertical-align: top; padding: .5rem .65rem;
+    border-bottom: 1px solid var(--rule);
+}
+th {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); border-bottom: 2px solid var(--rule); white-space: nowrap;
+}
+td.diff { color: var(--bad); font-weight: 600; }
+td.was { background: var(--del-bg); }
+td.now { background: var(--add-bg); }
+tr.grp td {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); font-weight: 600; padding-top: 1rem;
+}
+.pill {
+    display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .03em;
+    padding: .05rem .45rem; border-radius: 999px; border: 1px solid currentColor;
+    white-space: nowrap;
+}
+.pill.warn { color: var(--warn); }
+.pill.ok { color: var(--ok); }
+.pill.muted { color: var(--muted); }
+details.more {
+    border-left: 3px solid var(--rule); padding: 0 0 0 1rem;
+    margin: 0 0 1rem;
+}
+details.more > summary {
+    cursor: pointer; color: var(--link); font-size: .9rem; padding: .15rem 0;
+}
+details.more[open] > summary { margin-bottom: .7rem; }
+details.more > :last-child { margin-bottom: 0; }
+.short {
+    background: var(--panel); border-radius: 6px; padding: .8rem 1rem;
+    margin: 0 0 1rem;
+}
+.short > :last-child { margin-bottom: 0; }
+.short ul { margin: .35rem 0 .6rem; }
+.cap { color: var(--muted); font-size: .88rem; }
+svg.dia {
+    display: block; width: 100%; height: auto; margin: 0 0 .5rem;
+    font-family: var(--sans);
+}
+svg.dia text { fill: var(--fg); font-size: 12.5px; }
+svg.dia text.m { fill: var(--muted); }
+svg.dia text.b { font-weight: 700; }
+svg.dia .mono { font-family: var(--mono); font-size: 11.5px; }
+svg.dia text.lab {
+    fill: var(--muted); font-size: 11px; font-weight: 700;
+    letter-spacing: .06em;
+}
+svg.dia text.badt { fill: var(--bad); }
+svg.dia text.okt { fill: var(--ok); }
+svg.dia .bx { fill: var(--panel); stroke: var(--rule); }
+svg.dia .sec { fill: var(--add-bg); stroke: var(--ok); }
+svg.dia .win { fill: var(--del-bg); stroke: var(--bad); stroke-dasharray: 5 3; }
+svg.dia .emp { fill: none; stroke: var(--rule); stroke-dasharray: 2 3; }
+svg.dia .arb { fill: none; stroke: var(--bad); stroke-width: 1.6; }
+svg.dia .aro { fill: none; stroke: var(--ok); stroke-width: 1.6; }
+svg.dia .dash { stroke-dasharray: 4 3; }
+.hdb { fill: var(--bad); }
+.hdo { fill: var(--ok); }
+svg.dia .dotb { fill: var(--bad); }
+svg.dia .doto { fill: var(--ok); }
+.gd {
+    border: 1px solid var(--rule); border-radius: 6px; margin-bottom: 1.5rem;
+    margin-top: 1.2rem;
+    background: var(--bg);
+    width: min(92vw, 94rem);
+    margin-left: calc((100% - min(92vw, 94rem)) / 2);
+}
+.gd-head {
+    background: var(--panel); padding: .4rem .8rem; font-size: .8rem;
+    color: var(--muted); display: flex; gap: .4rem 1rem; flex-wrap: wrap;
+    justify-content: space-between; border-radius: 6px 6px 0 0;
+}
+.gd-cols {
+    display: grid; grid-template-columns: 1fr 1fr; font-size: .72rem;
+    text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    border-top: 1px solid var(--rule); font-weight: 600;
+}
+.gd-cols > div { padding: .25rem .8rem; }
+.gd-cols > div + div { border-left: 1px solid var(--rule); }
+.gd-cols code { text-transform: none; letter-spacing: 0; }
+.gd-step { border-top: 1px solid var(--rule); }
+.gd-note {
+    display: flex; gap: .6rem; padding: .55rem .8rem; font-size: .9rem;
+    line-height: 1.45; background: var(--panel);
+}
+.gd-note .n {
+    flex: none; width: 1.45rem; height: 1.45rem; border-radius: 50%;
+    background: var(--accent); color: var(--bg); font-weight: 700;
+    font-size: .78rem; display: flex; align-items: center;
+    justify-content: center;
+}
+.gd-panes { display: grid; grid-template-columns: 1fr 1fr; }
+.pane { min-width: 0; background: var(--code-bg); }
+.pane + .pane { border-left: 1px solid var(--rule); }
+.pane pre {
+    margin: 0; border-radius: 0; padding: .45rem 0; font-size: .76rem;
+    line-height: 1.5; overflow-x: auto; background: none;
+}
+.pane pre .l {
+    display: block; position: relative; padding: 0 .7rem 0 1.5rem;
+    min-width: max-content;
+}
+.pane pre .l.add { background: var(--add-bg); }
+.pane pre .l.del { background: var(--del-bg); }
+.pane pre .l.add::before, .pane pre .l.del::before {
+    position: absolute; left: .5rem; font-weight: 700;
+}
+.pane pre .l.add::before { content: "+"; color: var(--ok); }
+.pane pre .l.del::before { content: "\2212"; color: var(--bad); }
+.pane pre .l.gap { color: var(--muted); font-style: italic; }
+.gd mark, mark.demo {
+    background: var(--hl); color: inherit; border-radius: 2px;
+    padding: 0 .12em; cursor: help; border-bottom: 1px dotted currentColor;
+}
+.gd mark:hover, .gd mark:focus { outline: 2px solid var(--accent); }
+#tip {
+    position: fixed; z-index: 20; max-width: 26rem; background: var(--fg);
+    color: var(--bg); padding: .45rem .65rem; border-radius: 5px;
+    font: .82rem/1.4 var(--sans); box-shadow: 0 3px 12px rgba(0, 0, 0, .3);
+    pointer-events: none;
+}
+#tip[hidden] { display: none; }
+.gd-legend { font-size: .9rem; color: var(--muted); }
+.gd-legend .lg { padding: 0 .35em; border-radius: 2px; white-space: nowrap; }
+.gd-legend .lg.add { background: var(--add-bg); color: var(--fg); }
+.gd-legend .lg.del { background: var(--del-bg); color: var(--fg); }
+.gd-legend mark.demo { color: var(--fg); cursor: default; }
+@media (max-width: 1000px) {
+    .gd { width: auto; margin-left: 0; }
+    .gd-cols { display: none; }
+    .gd-panes { grid-template-columns: 1fr; }
+    .pane + .pane { border-left: 0; border-top: 1px dashed var(--rule); }
+    .pane.old::before, .pane.new::before {
+        display: block; padding: .25rem .8rem 0; font: 600 .7rem var(--sans);
+        text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    }
+    .pane.old::before { content: "Today"; }
+    .pane.new::before { content: "Proposed"; }
+    .pane.new.done::before { content: "Now"; }
+}
+nav.toc {
+    background: var(--panel); padding: 1rem 1.25rem; border-radius: 6px;
+    columns: 2; column-gap: 2rem; font-size: .93rem;
+}
+nav.toc ol { margin: 0; padding-left: 1.3rem; }
+nav.toc li { break-inside: avoid; }
+@media (max-width: 640px) { nav.toc { columns: 1; } }
+dl.q dt { font-weight: 600; margin-top: 1.2rem; }
+dl.q dd { margin: .25rem 0 0 0; }
+dl.q dd p { margin-bottom: .4rem; }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: .8rem; margin: 0 0 1.2rem; }
+.stat { background: var(--panel); border-radius: 6px; padding: .7rem .9rem; }
+.stat b { display: block; font-size: 1.7rem; line-height: 1.15; }
+.stat span { font-size: .85rem; color: var(--muted); }
+@media (max-width: 640px) { .stats { grid-template-columns: 1fr 1fr; } }
+ol.find > li { margin-bottom: .75rem; }
+details.grp {
+    border: 1px solid var(--rule); border-radius: 6px; margin: 0 0 .5rem;
+    padding: 0 .9rem;
+}
+details.grp > summary {
+    cursor: pointer; padding: .5rem 0; display: flex; gap: .3rem .7rem;
+    flex-wrap: wrap; align-items: baseline;
+}
+details.grp > summary .t { font-weight: 600; flex: 1 1 20rem; }
+details.grp > summary .w { color: var(--muted); font-size: .85rem; }
+details.grp[open] > summary { border-bottom: 1px solid var(--rule); margin-bottom: .8rem; }
+.facts { font-size: .92rem; margin: 0 0 1rem; }
+.facts div { display: grid; grid-template-columns: 9.5rem 1fr; gap: .6rem; padding: .15rem 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.inv td { font-size: .84rem; line-height: 1.45; }
+.inv td:first-child { min-width: 11rem; }
+.inv code { font-size: .95em; }
+.inv { width: min(92vw, 94rem); margin-left: calc((100% - min(92vw, 94rem)) / 2); background: var(--bg); }
+details.grp .inv, details.more .inv { width: 100%; margin-left: 0; }
+.cl {
+    display: inline-block; min-width: 1.35rem; text-align: center; font-weight: 700;
+    font-size: .78rem; border-radius: 4px; padding: 0 .3rem; border: 1px solid currentColor;
+}
+.cl.a { color: var(--link); } .cl.b { color: var(--ok); } .cl.c { color: var(--muted); }
+.cl.d { color: var(--fg); } .cl.e { color: var(--warn); }
+.h-U { color: var(--bad); font-weight: 600; } .h-A { color: var(--warn); font-weight: 600; }
+.h-B { color: var(--ok); font-weight: 600; } .h-S { color: var(--muted); font-weight: 600; }
+svg.dia .hot { fill: var(--del-bg); stroke: var(--bad); }
+svg.dia .cold { fill: var(--panel); stroke: var(--muted); }
+svg.dia .ln { stroke: var(--muted); stroke-width: 1.3; fill: none; }
+svg.dia text.w600 { font-weight: 600; }
+.hdm { fill: var(--muted); }
+.gd.one { width: auto; margin-left: 0; }
+.one .gd-panes { grid-template-columns: 1fr; }
+.nw { white-space: nowrap; }
+
+
+.ladder td { font-size: .88rem; line-height: 1.45; }
+.ladder td.n { font-family: var(--mono); font-weight: 600; white-space: nowrap; }
+.ladder td.r { font-family: var(--mono); font-size: .8rem; white-space: nowrap; color: var(--accent); font-weight: 600; }
+.ladder tr.fam td {
+    background: var(--panel); font-weight: 600; font-size: .82rem;
+    text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+}
+.ladder { width: min(92vw, 80rem); margin-left: calc((100% - min(92vw, 80rem)) / 2); background: var(--bg); }
+@media (max-width: 1000px) { .ladder { width: auto; margin-left: 0; } }
+.ladder tr.fam code { text-transform: none; letter-spacing: 0; }
+svg.dia .slp { fill: var(--add-bg); stroke: var(--ok); }
+svg.dia .nsl { fill: var(--panel); stroke: var(--muted); }
+svg.dia .bad { fill: var(--del-bg); stroke: var(--bad); }
+</style>
+</head>
+<body>
+
+<!-- The arrow heads that the diagrams share -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdb"/></marker>
+<marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdo"/></marker>
+<marker id="ahm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdm"/></marker>
+</defs>
+</svg>
+
+<main>
+
+<h1>One order for all the locks</h1>
+<p class="lede">
+Lock ranking: every lock of the kernel gets a place in one list, and a debug
+build refuses an acquire that goes against the list.
+</p>
+<p class="meta">
+<span class="pill warn">proposed, 2026-12-30</span> &nbsp; Nothing here is
+implemented. Read on the tree at <code>d0ce60c37</code> (round 1 of
+<code>preempt_lock</code>). The map of the locks was made by three agents, by
+reading; the order, the rules and the choices are mine.
+The sections with the preemption disabled are in
+<a href="preemption-disabled-study.html">their own study</a>.
+</p>
+
+<nav class="toc"><ol>
+<li><a href="#short">The short version</a></li>
+<li><a href="#rule">The rule</a></li>
+<li><a href="#ranks">The ranks</a></li>
+<li><a href="#check">How it is checked</a></li>
+<li><a href="#first">What has to change first</a></li>
+<li><a href="#later">What the list says about the code to come</a></li>
+<li><a href="#questions">Questions for you</a></li>
+<li><a href="#steps">The steps</a></li>
+<li><a href="#map">How the map was made</a></li>
+</ol></nav>
+
+<h2 id="short">1. The short version</h2>
+
+<div class="stats">
+<div class="stat"><b>29</b><span>locks with a name, and the 18 of ACPICA as one group</span></div>
+<div class="stat"><b>284</b><span>pairs found: &ldquo;A is held when B is taken&rdquo;</span></div>
+<div class="stat"><b>24</b><span>ranks proposed: 10 for the locks that can wait, 14 for the ones that cannot</span></div>
+<div class="stat"><b>5</b><span>places that take two locks against the list, to change first</span></div>
+</div>
+
+<div class="short">
+<p><b>The proposal.</b></p>
+<ul>
+<li>Each lock gets a <b>rank</b> when it is initialized: a place in one list,
+    written in one header. The list goes from the outermost lock to the
+    innermost.</li>
+<li><b>One rule:</b> a lock is acquired only if its rank comes after the rank
+    of every lock that is already held.</li>
+<li>The locks that can wait (<code>kmutex</code>, <code>rwlock</code>) are
+    all in the first part of the list, the ones that cannot
+    (<code>preempt_lock</code>) in the second. So the same rule also says:
+    <b>never wait for a lock with a <code>preempt_lock</code> held</b>.</li>
+<li>A debug build checks the rule at each acquire and stops with the two
+    names. A release build has no code for it and no larger structure.</li>
+</ul>
+<p><b>What the map found.</b></p>
+<ul>
+<li><b>The locks that can wait are already in one order</b>, with no pair
+    taken both ways.</li>
+<li><b>The 17 <code>preempt_lock</code>s are not</b>: four pairs are taken
+    both ways, and one of them was already fixed with TIOCNOTTY. None can
+    deadlock today, because none waits. They have to be in order before any
+    of them becomes a real lock.</li>
+<li>Three defects that are not about the order, filed in the tracker.</li>
+</ul>
+<p><b>What I need from you:</b> four answers, in
+<a href="#questions">chapter 7</a>. The first one decides where
+<code>printk()</code> stands.</p>
+</div>
+
+<h2 id="rule">2. The rule</h2>
+
+<div class="short">
+<ul>
+<li><b>Law 1.</b> A lock has one rank, for its whole life. To acquire a lock,
+    every lock held must have a rank that comes before.</li>
+<li><b>Law 2.</b> The same lock taken again by who holds it is not an
+    acquire: nothing is checked.</li>
+<li><b>Law 3.</b> Two locks of the same rank are never held together. One
+    rank is an exception, with a condition: see below.</li>
+</ul>
+</div>
+
+<svg class="dia" viewBox="0 0 920 300" role="img"
+     aria-label="Three chains of acquires on the list of the ranks. Going down the list is allowed. Going up is refused. Taking a lock that can wait while holding one that cannot is refused.">
+<text x="0" y="12" class="lab">THE LIST, FROM THE OUTERMOST LOCK TO THE INNERMOST</text>
+
+<rect class="slp" x="0" y="26" width="430" height="34" rx="4"/>
+<text x="215" y="48" text-anchor="middle" class="w600">ranks 1 to 10: the locks that can wait</text>
+<rect class="nsl" x="440" y="26" width="480" height="34" rx="4"/>
+<text x="680" y="48" text-anchor="middle" class="w600">ranks 11 to 24: the locks that cannot wait</text>
+
+<text x="0" y="96" class="okt w600">Allowed</text>
+<rect class="bx" x="90" y="80" width="120" height="24" rx="3"/><text x="150" y="97" text-anchor="middle" class="mono">FD_TABLE</text>
+<path class="aro" d="M210 92 H264" marker-end="url(#aho)"/>
+<rect class="bx" x="270" y="80" width="80" height="24" rx="3"/><text x="310" y="97" text-anchor="middle" class="mono">FS</text>
+<path class="aro" d="M350 92 H494" marker-end="url(#aho)"/>
+<rect class="bx" x="500" y="80" width="80" height="24" rx="3"/><text x="540" y="97" text-anchor="middle" class="mono">TTY</text>
+<path class="aro" d="M580 92 H624" marker-end="url(#aho)"/>
+<rect class="bx" x="630" y="80" width="90" height="24" rx="3"/><text x="675" y="97" text-anchor="middle" class="mono">TASKS</text>
+<text x="735" y="97" class="m">open() of a terminal</text>
+
+<text x="0" y="156" class="badt w600">Refused</text>
+<rect class="bx" x="630" y="140" width="90" height="24" rx="3"/><text x="675" y="157" text-anchor="middle" class="mono">TASKS</text>
+<path class="arb" d="M630 152 H586" marker-end="url(#ahb)"/>
+<rect class="bad" x="500" y="140" width="80" height="24" rx="3"/><text x="540" y="157" text-anchor="middle" class="mono">TTY</text>
+<text x="735" y="157" class="m">against the list</text>
+
+<text x="0" y="216" class="badt w600">Refused</text>
+<rect class="bx" x="630" y="200" width="90" height="24" rx="3"/><text x="675" y="217" text-anchor="middle" class="mono">TASKS</text>
+<path class="arb" d="M630 212 H356" marker-end="url(#ahb)"/>
+<rect class="bad" x="270" y="200" width="80" height="24" rx="3"/><text x="310" y="217" text-anchor="middle" class="mono">FS</text>
+<text x="735" y="217" class="m">a wait, with a section open</text>
+
+<text x="0" y="276" class="okt w600">Allowed</text>
+<rect class="bx" x="90" y="260" width="120" height="24" rx="3"/><text x="150" y="277" text-anchor="middle" class="mono">FD_TABLE</text>
+<path class="aro" d="M210 272 H264" marker-end="url(#aho)"/>
+<rect class="bx" x="270" y="260" width="80" height="24" rx="3"/><text x="310" y="277" text-anchor="middle" class="mono">FS</text>
+<path class="aro dash" d="M310 260 C 290 236, 170 236, 150 258" marker-end="url(#aho)"/>
+<text x="365" y="277" class="m">then FD_TABLE again: the same lock, by its holder (law 2)</text>
+</svg>
+<p class="cap">The names are the ranks of <a href="#ranks">chapter 3</a>. The
+second &ldquo;refused&rdquo; is the mistake that the kernel does not see today
+until the lock is contended.</p>
+
+<p><b>Why a list and not a graph.</b> A checker can also learn the order by
+itself, from what it sees at run time, and complain about a cycle. A list is
+simpler and says more: it is written down, in one place, before the code;
+a new lock has to be given a place in it, which is a design decision that
+somebody takes and somebody reviews. The cost is that the order between two
+locks that have nothing to do with each other is a choice too. Each of those
+choices is marked in the table.</p>
+
+<details class="more">
+<summary>Details: what has no rank, and why</summary>
+<ul>
+<li><b>The plain sections with the preemption disabled</b> (79 today) and
+    <b>the sections with the interrupts disabled</b>: they are not locks.
+    Nothing that waits is acquired inside one. A plain section that guards
+    data becomes a <code>preempt_lock</code>, and then it has a rank.</li>
+<li><b>A condition</b> (<code>kcond</code>): it is a wait, not a lock. The
+    mutex that a wait releases and takes again is checked as any other
+    acquire.</li>
+<li><b>A semaphore</b> (<code>ksem</code>): it has no owner, so nobody
+    &ldquo;holds&rdquo; it. Only ACPICA uses it, as its mutexes: see the rank
+    <code>ACPI</code>.</li>
+<li><b><code>rwlock_rp</code></b>: no instance in the kernel, only a
+    selftest.</li>
+<li><b>The lock of a file in use</b> (<code>locked_file</code>,
+    <code>flock.c</code>): it never waits, and it belongs to an open file or
+    to a process, not to a task. The tree that keeps them has a rank.</li>
+<li><b>The locks of the selftests</b>: an explicit value that means
+    &ldquo;not checked&rdquo;, allowed only under <code>tests/</code>. A lock
+    with no rank at all fails at its first acquire, so a forgotten one cannot
+    hide.</li>
+</ul>
+</details>
+
+<details class="more">
+<summary>Details: the exception of law 3</summary>
+<p>No two file systems, inodes, open files, pipes or terminals are ever locked
+together: rename, link and the crossing of a mount point release the first
+file system before they lock the second. So law 3 costs nothing there, and it
+catches the day when somebody locks two inodes.</p>
+<p><b>The signals' lock is the exception.</b> A signal that stops or ends a
+process tells the parent: the lock of the child is held, and the lock of the
+parent is taken inside. All of that happens inside the tasks' lock. So the
+rule for this rank is: <b>several signals' locks, only while the tasks' lock
+is held</b>. The tasks' lock is then what keeps two such chains apart, and the
+order among the signals' locks does not matter. Question 2 is about this.</p>
+</details>
+
+<h2 id="ranks">3. The ranks</h2>
+
+<div class="short">
+<p>The outermost lock first. <b>Bold</b> in the last column: the order of
+this rank with its neighbours is a choice, as no code takes them together
+today.</p>
+</div>
+
+<div class="tbl ladder"><table>
+<tr><th>#</th><th>Rank</th><th>The locks</th><th>How many</th><th>What it guards</th><th>Why here</th></tr>
+
+<tr class="fam"><td colspan="6">The locks that can wait: <code>kmutex</code>, <code>rwlock_wp</code></td></tr>
+<tr><td>1</td><td class="r">FD_TABLE</td><td class="n">process.fslock</td><td>one in each process</td>
+    <td>The table of the descriptors, the current directory</td>
+    <td>Held by <code>open()</code>, <code>chdir()</code>, <code>dup()</code> around everything else. The only lock that its holder really takes again.</td></tr>
+<tr><td>2</td><td class="r">OPEN_FILE</td><td class="n">fs_handle_base.lock</td><td>one in each open file</td>
+    <td>The position in the file</td>
+    <td>Around a whole <code>read()</code> or <code>write()</code>. <b>Never held with rank 1 today.</b></td></tr>
+<tr><td>3</td><td class="r">FS</td><td class="n">ramfs_data.rwlock<br>devfs_data.rwlock<br>sysfs_data.rwlock</td><td>one in each file system</td>
+    <td>The tree of the names</td>
+    <td>A path walk holds it. One rank for all the file systems: two are never locked together.</td></tr>
+<tr><td>4</td><td class="r">MOUNTS</td><td class="n">mp_mutex</td><td>global</td>
+    <td>The table of the mount points</td>
+    <td>Every path walk takes it inside rank 3.</td></tr>
+<tr><td>5</td><td class="r">INODE</td><td class="n">ramfs_inode.rwlock</td><td>one in each inode</td>
+    <td>The contents and the size of a file</td>
+    <td>Inside ranks 1, 2 and 3. <b>No tie with rank 4.</b></td></tr>
+<tr><td>6</td><td class="r">PIPE</td><td class="n">pipe.mutex</td><td>one in each pipe</td>
+    <td>The buffer and the two ends</td>
+    <td><b>Never with another lock that waits.</b> It is the contents of an object, as rank 5.</td></tr>
+<tr><td>7</td><td class="r">TERM_WRITE</td><td class="n">vterm.write_lock<br>sterm.write_lock</td><td>one in each terminal</td>
+    <td>A whole write: two programs do not mix</td>
+    <td><b>Never with another lock that waits.</b> The same level as ranks 5 and 6.</td></tr>
+<tr><td>8</td><td class="r">SYSFS_BUF</td><td class="n">sysfs_data.buf_lock</td><td>one in each sysfs</td>
+    <td>The buffers of the open files of sysfs</td>
+    <td>Inside ranks 1 to 4. The callbacks of the properties run with it held.</td></tr>
+<tr><td>9</td><td class="r">ACPI</td><td class="n">the 18 of ACPICA</td><td>a group</td>
+    <td>The interpreter, the namespace, the tables</td>
+    <td>A read of a battery's file gets here from rank 8. ACPICA has its own order inside: only the entry is checked.</td></tr>
+<tr><td>10</td><td class="r">RWLOCK_STATE</td><td class="n">rwlock_wp.m</td><td>one in each rwlock</td>
+    <td>The counters of a reader-writer lock</td>
+    <td>Taken for a few instructions by every acquire <em>and every release</em> of ranks 3 and 5, so with any of the above held. Nothing is taken inside.</td></tr>
+
+<tr class="fam"><td colspan="6">The locks that cannot wait: <code>preempt_lock</code></td></tr>
+<tr><td>11</td><td class="r">TTY</td><td class="n">tty.tty_lock</td><td>one in each terminal</td>
+    <td>The input, the settings, the session</td>
+    <td>Outside rank 13 in <code>tty_take()</code>, TIOCSPGRP, Ctrl+C and, since its fix, TIOCNOTTY.</td></tr>
+<tr><td>12</td><td class="r">CURR_TTY</td><td class="n">curr_tty_lock</td><td>global</td>
+    <td>Which terminal is on the screen</td>
+    <td><b>No tie with ranks 11 and 13.</b> A request on a terminal that asks &ldquo;am I on the screen?&rdquo; is the likely nesting.</td></tr>
+<tr><td>13</td><td class="r">TASKS</td><td class="n">tasks_lock</td><td>global</td>
+    <td>The table of the tasks, the family ties</td>
+    <td>Outside rank 14 for every signal that is sent.</td></tr>
+<tr><td>14</td><td class="r">SIGNALS</td><td class="n">process.signals_lock</td><td>one in each process</td>
+    <td>The signals of a process</td>
+    <td>Several together, only with rank 13 held (law 3).</td></tr>
+<tr><td>15</td><td class="r">ASPACE</td><td class="n">mappings_info.aspace_lock</td><td>one in each address space</td>
+    <td>The mappings and the heap of a process</td>
+    <td>Outside ranks 16 and 17 in a page fault. <b>After rank 13</b>, as <code>fork()</code> will take them in that order.</td></tr>
+<tr><td>16</td><td class="r">FILE_BLOCKS</td><td class="n">ramfs_inode.blocks_lock</td><td>one in each inode</td>
+    <td>The blocks of a file, and who maps them</td>
+    <td>Inside rank 15, outside rank 17.</td></tr>
+<tr><td>17</td><td class="r">SHARED_PTABLES</td><td class="n">shared_ptables_lock</td><td>global, i386</td>
+    <td>The page tables shared after a fork</td>
+    <td>Inside ranks 15 and 16.</td></tr>
+<tr><td>18</td><td class="r">PSS_TREE</td><td class="n">mnt_fs.pss_tree_lock</td><td>one in each file system</td>
+    <td>The tree of the files in use as a program or for writing</td>
+    <td><b>No tie with ranks 15 to 17.</b></td></tr>
+<tr><td>19</td><td class="r">GDT</td><td class="n">gdt_lock</td><td>global, i386</td>
+    <td>The descriptors of the GDT</td>
+    <td><b>No tie with its neighbours.</b></td></tr>
+<tr><td>20</td><td class="r">HI_VMEM</td><td class="n">hi_vmem_lock</td><td>global</td>
+    <td>The heap of the high addresses</td>
+    <td>Inside rank 13 (the stack of a new task) and inside ACPICA.</td></tr>
+<tr><td>21</td><td class="r">LEAF</td><td class="n">devfs_mtime_lock<br>sysfs_mtime_lock<br>all_pipes_lock<br>owner_lock (sb16)</td><td>global, each</td>
+    <td>One small thing each</td>
+    <td>One rank for the locks that take nothing inside but the last three. A new small lock goes here, and the list does not grow.</td></tr>
+<tr><td>22</td><td class="r">KMALLOC</td><td class="n">kmalloc_lock</td><td>global</td>
+    <td>The heaps</td>
+    <td>Inside nearly all of the above, and in the page fault handler.</td></tr>
+<tr><td>23</td><td class="r">DRAWING</td><td class="n">drawing_lock</td><td>global</td>
+    <td>Drawing on a terminal, and <code>printk()</code></td>
+    <td>So that <code>printk()</code> is right under any lock. <b>Question 1.</b></td></tr>
+<tr><td>24</td><td class="r">FPU_CONTEXT</td><td class="n">fpu_context_lock</td><td>global</td>
+    <td>The FPU registers, while the kernel uses them</td>
+    <td>The frame buffer's copy uses them while drawing. Nothing inside.</td></tr>
+</table></div>
+<p class="cap">What is innermost of all has no rank: the wake-up of a task and
+the sections with the interrupts disabled. They are used under every lock and
+take none.</p>
+
+<details class="more">
+<summary>Details: the chains that the code really follows, the longest ones</summary>
+<ul>
+<li><b><code>open()</code> of an ACPI file in sysfs:</b> FD_TABLE, FS
+    (exclusive), SYSFS_BUF, ACPI, and inside ACPICA the allocator and
+    <code>printk()</code>. The firmware's code may sleep with all of them
+    held.</li>
+<li><b><code>open()</code> of a terminal:</b> FD_TABLE, FS, TTY, TASKS.</li>
+<li><b>A <code>read()</code> of a ramfs file:</b> OPEN_FILE, INODE (shared),
+    then FILE_BLOCKS, SHARED_PTABLES, KMALLOC if a page has to be made.</li>
+<li><b>Ctrl+C:</b> TTY, TASKS, SIGNALS of each process of the group, and of
+    its parent when it ends.</li>
+<li><b>A page fault on a mapped file:</b> ASPACE, FILE_BLOCKS,
+    SHARED_PTABLES, KMALLOC.</li>
+<li><b>A write on a terminal:</b> TERM_WRITE, DRAWING, FPU_CONTEXT.</li>
+</ul>
+</details>
+
+<details class="more">
+<summary>Details: the limits of this list</summary>
+<ul>
+<li>Up to 31 ranks for each of the two families: the record is one bit for
+    each. 10 and 14 are used.</li>
+<li>The numbers are not written anywhere but in the header: a rank is added
+    in the middle by adding a line.</li>
+<li>The order between two locks that are marked as &ldquo;no tie&rdquo; can
+    be turned around later, by moving a line, as long as no code depends on
+    it.</li>
+</ul>
+</details>
+
+<h2 id="check">4. How it is checked</h2>
+
+<div class="short">
+<ul>
+<li><b>Two records of what is held.</b> For the locks that can wait: one word
+    in each task, as such a lock stays held across a switch. For the ones
+    that cannot: one word for the whole kernel, as none is ever held at a
+    switch (the ASSERT of round 1).</li>
+<li><b>The check is in the acquire of each lock type</b>, before anything
+    else: before the wait, for a mutex.</li>
+<li><b>Only with <code>DEBUG_CHECKS</code>.</b> In a release build the code
+    is not there. The rank is one byte in each lock, in every build, in space
+    that is there already: no structure grows.</li>
+<li><b>Off in a panic and inside an interrupt handler.</b></li>
+</ul>
+</div>
+
+<div class="gd"><div class="gd-head"><span><b>A lock that cannot wait</b></span><span><code>preempt_lock_acquire(), include/tilck/kernel/sched.h</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">struct preempt_lock {</span><span class="l del">    u32 count;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l del">        debug_preempt_lock_acquired();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">struct preempt_lock {</span><span class="l add">    <mark tabindex="0" title="You approved a count of 32 bits. 16 are enough for how many times one task takes the same lock again, and they make room for the rank with no change of size. Question 3.">u16 count</mark>;</span><span class="l add">    <mark tabindex="0" title="Set by preempt_lock_init(), or by the initializer of a static lock. Zero means that nobody gave a rank: the first acquire fails.">u8 rank</mark>;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l add">        debug_preempt_lock_acquired(<mark tabindex="0" title="The hook that round 1 added already counts the locks held. It now also gets the lock: when the count is 1 it is a new acquire, and it is checked against the record and written in it. When the count is above 1, the holder took it again (law 2).">l</mark>);</span><span class="l">}</span></pre></div></div></div>
+
+<div class="gd"><div class="gd-head"><span><b>A lock that can wait</b></span><span><code>kmutex_lock(), kernel/kmutex.c</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="Today a mutex taken with the preemption disabled is noticed only here, when it is contended and the task has to sleep: the ASSERT of the scheduler fails. If the mutex is free, it is taken in silence.">enter_sleep_wait_state()</mark>;</span></pre></div><div class="pane new"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l add">    if (DEBUG_CHECKS &amp;&amp; !<mark tabindex="0" title="Law 2: the owner of a recursive mutex takes it again. For a mutex that is not recursive, the ASSERT that is there today still fails.">kmutex_is_curr_task_holding_lock(m)</mark>)</span><span class="l add">        <mark tabindex="0" title="It fails if the task holds a lock of this rank or of a later one, or if any preempt_lock is held. Then it sets the bit of this rank in the record of the task.">debug_rank_acquire</mark>(m-&gt;rank);</span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="The check was made before the wait, free mutex or not. The record says that the task holds the lock from the check on: while it waits it acquires nothing else, so it is the same.">enter_sleep_wait_state()</mark>;</span></pre></div></div></div>
+
+<p><b>How a lock gets its rank:</b> from who creates it, as an argument of
+its init function. It is the one change that touches the callers: 11 places in
+the kernel and its modules, 14 in the tests.</p>
+
+<div class="gd one"><div class="gd-head"><span><b>The rank is given once, where the lock is created</b></span><span><code>proposed</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">kmutex_init(&amp;pi-&gt;fslock, KMUTEX_FL_RECURSIVE, <mark tabindex="0" title="The list is one enum in one header, in the order of the table of chapter 3, with a comment for each rank: what the lock guards and why it is in that place. That header is the documentation of the order.">LRANK_FD_TABLE</mark>);</span><span class="l">rwlock_wp_init(&amp;d-&gt;rwlock, false, LRANK_FS);</span><span class="l">preempt_lock_init(&amp;t-&gt;tty_lock, LRANK_TTY);</span><span class="l"> </span><span class="l">struct preempt_lock tasks_lock = <mark tabindex="0" title="A static preempt_lock needs no initializer today: it is all zeros. With a rank it needs one. Twelve locks.">STATIC_PREEMPT_LOCK(LRANK_TASKS)</mark>;</span></pre></div></div></div>
+
+<p><b>What the record gives for free.</b> Three checks that the kernel does
+not have today:</p>
+<ul>
+<li><b>A system call returns with a lock held:</b> the word of the task must
+    be zero there, next to the check on the handles that exists already.</li>
+<li><b>A task ends, or stops, with a lock held:</b> a rule that is written in
+    the comments of the scheduler, and that nobody checks.</li>
+<li><b>A mutex is taken inside a <code>preempt_lock</code>:</b> noticed at
+    once, not at the first contention. The same for a plain section takes
+    one more ASSERT in <code>kmutex_lock()</code>; no place of the kernel
+    does that today, outside of one selftest.</li>
+</ul>
+
+<details class="more">
+<summary>Details: the cases that make a simple check wrong, and what the design does with each</summary>
+<div class="tbl"><table>
+<tr><th>The case</th><th>What the design does</th></tr>
+<tr><td><b>An interrupt handler runs over a task that holds any lock</b>, and
+    prints.</td>
+    <td>No check and no record inside a handler. A handler takes only the
+    drawing lock, through <code>printk()</code>; what it finds held belongs
+    to somebody else. The alternative, a record of its own for each handler,
+    would check that one lock and cost a hook in the entry of every
+    interrupt.</td></tr>
+<tr><td><b>A panic</b> can begin with any lock held, and it prints.</td>
+    <td>No check after a panic has begun: a failed check would come back to
+    itself.</td></tr>
+<tr><td><b>The release of a mutex gives it to the first waiter</b>, in the
+    context of who releases.</td>
+    <td>A task writes only its own record: it marks the rank before it
+    waits, and clears it when it releases.</td></tr>
+<tr><td><b>A wait on a condition</b> releases its mutex and takes it again,
+    with everything else still held.</td>
+    <td>It goes through <code>kmutex_unlock()</code> and
+    <code>kmutex_lock()</code>, so it is checked as any acquire. It passes
+    when the mutex is the innermost lock held, which is the case for the two
+    users there are: a pipe, and the inside of a reader-writer lock.</td></tr>
+<tr><td><b>The release of a reader-writer lock takes its inner mutex</b>, and
+    can wait for it.</td>
+    <td>The inner mutex has the last rank of its family,
+    <code>RWLOCK_STATE</code>, set by <code>rwlock_wp_init()</code> itself.
+    The rank that the user gives is the one of the reader-writer lock as a
+    whole, checked in its own acquire functions.</td></tr>
+<tr><td><b>A reader-writer lock does not know who its readers are.</b></td>
+    <td>The record of the task does. A second shared acquire of the same
+    lock by the same task is refused: with a writer in between it would be a
+    deadlock.</td></tr>
+<tr><td><b><code>fork()</code> copies the whole task</b> while it holds the
+    lock of the descriptors.</td>
+    <td>The record of the child is cleared where the other fields of that
+    kind are.</td></tr>
+<tr><td><b><code>fork()</code> releases that lock before the end of its
+    section</b>, and ACPICA releases a mutex of a method after others taken
+    later.</td>
+    <td>The record is a set of bits, not a stack: the releases can come in
+    any order.</td></tr>
+<tr><td><b>ACPICA's mutexes are semaphores</b>, 18 of them from one call,
+    and one is released by another task than the one that took it.</td>
+    <td>Nothing is recorded for them. The layer that gives them to ACPICA
+    checks, at each wait, that the task holds nothing that comes after
+    <code>ACPI</code> in the list, and no <code>preempt_lock</code>. What
+    ACPICA takes inside is ordered by ACPICA.</td></tr>
+<tr><td><b>A try</b> (<code>kmutex_trylock()</code>) cannot deadlock.</td>
+    <td>Not checked; recorded if it succeeds. Only the selftests use it.</td></tr>
+<tr><td><b>The boot</b>: no current task at first, and ACPICA is initialized
+    with the preemption disabled.</td>
+    <td>No record without a task. The boot holds no
+    <code>preempt_lock</code> there, so the check on ACPICA passes.</td></tr>
+<tr><td><b>The task changes under the code</b> at the end of a task that
+    exits.</td>
+    <td>Only locks that cannot wait are taken there, and their record is not
+    in the task.</td></tr>
+<tr><td><b>The selftests</b> have locks of their own, and one takes a mutex
+    with the preemption disabled on purpose.</td>
+    <td>The value for &ldquo;not checked&rdquo;.</td></tr>
+</table></div>
+</details>
+
+<details class="more">
+<summary>Details: the costs</summary>
+<ul>
+<li><b>Release build:</b> none in code. One byte for the rank in each lock,
+    in space that is free today: the count of a <code>preempt_lock</code>
+    goes from 32 bits to 16, and the flags of a <code>kmutex</code> use 2
+    bits of 32.</li>
+<li><b>Debug build:</b> a load, a shift, a compare and a store at each new
+    acquire; 4 bytes in each task (24 are free on i386, before the limit of
+    1 KB).</li>
+<li><b>Boot:</b> nothing: a rank is a constant in an initializer.</li>
+</ul>
+</details>
+
+<h2 id="first">5. What has to change first</h2>
+
+<div class="short">
+<p>The check cannot be turned on while the kernel itself breaks the rule.
+<b>Five places do</b>, all among the locks that cannot wait, so none is a
+deadlock today.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>#</th><th>Where</th><th>What it does</th><th>The change</th></tr>
+<tr><td>1</td><td><code>tty_send_reply()</code><br><span class="cap">a program asks the terminal where the cursor is</span></td>
+    <td>The answer is put in the input of the terminal from inside the drawing: DRAWING, then TTY. An echo goes the other way. Every shell and editor does both.</td>
+    <td>The parser keeps the answer, and the terminal's input gets it after the end of the drawing.</td></tr>
+<tr><td>2</td><td><code>tty_wait_for_foreground()</code><br><span class="cap">a background job touches the terminal</span></td>
+    <td>Its own SIGNALS, then TASKS inside to stop its group. Every other signal goes TASKS, then SIGNALS.</td>
+    <td>The tasks' lock first, around the two steps.</td></tr>
+<tr><td>3</td><td><code>term_allocate_alt_buffers()</code><br><span class="cap">the first full-screen program on a terminal</span></td>
+    <td rowspan="3">An allocation from inside the drawing: DRAWING, then KMALLOC. Only if the answer to question 1 is the one I recommend.</td>
+    <td rowspan="3">The memory is allocated before the drawing begins.</td></tr>
+<tr><td>4</td><td><code>fb_draw_banner()</code><br><span class="cap">once</span></td></tr>
+<tr><td>5</td><td><code>init_trace_printk()</code><br><span class="cap">once</span></td></tr>
+</table></div>
+<p class="cap">A sixth, <code>tty_give_up()</code>, took TASKS and then TTY:
+it is in order since the fix of TIOCNOTTY, which is on
+<code>exp-work</code>.</p>
+
+<details class="more">
+<summary>Details: the cycle that these make together</summary>
+<p>Taken one by one they are pairs. Together, before the fix of TIOCNOTTY,
+they closed a ring of four: TTY &rarr; TASKS (Ctrl+C) &rarr; SIGNALS &rarr;
+DRAWING (a signal sent to init is printed) &rarr; TTY (the answer to a
+query). No single path runs all of it. Change 1 breaks it, as it removes the
+only acquire from the drawing lock to a lock that is not innermost.</p>
+</details>
+
+<h2 id="later">6. What the list says about the code to come</h2>
+
+<div class="short">
+<p>The list is also a rule for the 79 sections that are still plain: when one
+of them takes the name of a lock, it takes its place too. Four of them will
+not fit as they are.</p>
+</div>
+
+<ol class="find">
+<li><b>The signals, in the plain sections.</b> <code>sigaction()</code>, the
+    delivery of the signals and a stop change the signals of the current
+    process first, and then need the table of the tasks to tell the parent.
+    That is SIGNALS, then TASKS: against the list. They will have to take the
+    tasks' lock first. It belongs to the design of the signals for the
+    threads, which is mine to write.</li>
+<li><b>A file that is mapped by many processes.</b> A page fault goes from
+    the address space to the blocks of the file. A truncate or a write holds
+    the blocks of the file and changes the page tables of every process that
+    maps it, without their address space's lock. If it took them, that would
+    be the opposite order. Harmless while both are sections with the
+    preemption disabled; it needs a design before either becomes a real
+    lock.</li>
+<li><b><code>sync()</code> and the mount table.</b> Every path walk takes the
+    mount table inside a file system. <code>vfs_sync()</code> holds the mount
+    table while it calls the sync of each file system. Today only sysfs has
+    one, and it does not take its own tree's lock. The first file system that
+    does, a FAT that can write, would deadlock with a path walk. With the
+    ranks, its first test fails with the two names.</li>
+<li><b>The release of an inode is only a counter today</b>, so it is done
+    under the tasks' lock, under the mount table and in plain sections. If
+    one day it destroys the inode, each of those becomes an acquire of a lock
+    that waits.</li>
+</ol>
+
+<h2 id="questions">7. Questions for you</h2>
+
+<dl class="q">
+<dt>1. Where does the drawing lock stand: after the allocator, or before?</dt>
+<dd>
+<p><b>After (my proposal):</b> <code>printk()</code> is right under any lock,
+the allocator's included, and the console puts no limit on what the
+allocator's lock can become later. The price: nothing is allocated while
+drawing, so three allocations move before the drawing (changes 3 to 5).</p>
+<p><b>Before:</b> those three stay. Then a <code>printk()</code> with the
+allocator's lock held is a mistake: the leak detector does it today.</p>
+</dd>
+
+<dt>2. Several signals' locks together: with the tasks' lock as the condition, or never?</dt>
+<dd>
+<p><b>With the condition (my proposal):</b> it is what the code does, and one
+place changes (change 2).</p>
+<p><b>Never:</b> the parent is told after the lock of the child is released.
+It is cleaner, and it is a change inside the sending of the signals. I would
+decide it with the signals for the threads, not now.</p>
+</dd>
+
+<dt>3. The rank as an argument of every init function, and the count of a <code>preempt_lock</code> on 16 bits?</dt>
+<dd>
+<p>You approved a count of 32 bits, kept in release builds. 16 bits keep it
+in every build and leave a byte for the rank without growing any structure.
+The alternative is a field that exists only in debug builds, which makes the
+structures of the two builds differ.</p>
+</dd>
+
+<dt>4. The names?</dt>
+<dd>
+<p><code>enum lock_rank</code>, with values <code>LRANK_FD_TABLE</code>,
+<code>LRANK_TASKS</code>, ..., in a new header
+<code>include/tilck/kernel/lock_rank.h</code>. The ranks' own names are in the
+table of chapter 3.</p>
+</dd>
+</dl>
+
+<h2 id="steps">8. The steps</h2>
+
+<ol>
+<li><b>The five changes of chapter 5</b>, one commit each. Change 2 is mine;
+    the others can go to an agent.</li>
+<li><b>The list, the records and the check</b>, with the rank as an argument
+    of the init functions and a rank for every lock: mine. Unit tests for the
+    three laws and for each case of the table in chapter 4.</li>
+<li><b>The three free checks</b> of chapter 4.</li>
+<li><b>All of CI's configurations</b>, before the push: a debug build now
+    stops at the first acquire against the list that any test runs.</li>
+</ol>
+<p>What the check does not prove: an order that no test runs is not seen. The
+list is what covers that part, for who writes and who reviews.</p>
+
+<h2 id="map">9. How the map was made</h2>
+
+<div class="short">
+<p>Three agents read the tree, each a part, and wrote down every lock and
+every place where one is taken with another held: 284 pairs in all, each with
+its file and line. I merged them, looked for the cycles and derived the
+order. <b>Nothing was run.</b></p>
+</div>
+
+<details class="more">
+<summary>Details: the parts, and what was not read</summary>
+<ul>
+<li><b>The file systems, the storage, the pipes and the open files:</b> 25
+    locks, 101 pairs.</li>
+<li><b>The other locks that can wait, the primitives, ACPICA:</b> 35 locks,
+    114 pairs.</li>
+<li><b>The 17 <code>preempt_lock</code>s, the 79 plain sections, the sections
+    with the interrupts disabled, the handlers:</b> 51 entries, 213
+    pairs.</li>
+<li><b>Not read:</b> the port to x86_64, which does not run yet; the inside
+    of ACPICA beyond where it takes and releases its mutexes, and what a
+    firmware's code does; most of the selftests; the unit tests.</li>
+<li>A pair that goes through a function pointer, or that I believe dead, is
+    marked as likely in the lists. None of the choices above rests on
+    one.</li>
+</ul>
+</details>
+
+<details class="more">
+<summary>Details: the defects found on the way</summary>
+<ul>
+<li><b>The power button</b> runs the whole power off inside the interrupt
+    handler: it takes ACPICA's mutexes there and can try to sleep. Found by
+    two of the agents on their own.</li>
+<li><b>ACPICA's &ldquo;wait forever&rdquo;</b> is taken as 65.5 seconds.</li>
+<li><b><code>rename()</code> and <code>link()</code>:</b> an inode whose last
+    name is unlinked in their window is never freed, with its blocks.</li>
+<li><b>TIOCSPGRP</b>, TIOCGPGRP and the job control check look at the
+    terminal of the process outside their section, as TIOCNOTTY did.</li>
+</ul>
+<p>All four are bugs in the tracker, confirmed by reading and not
+reproduced.</p>
+</details>
+
+</main>
+</body>
+</html>

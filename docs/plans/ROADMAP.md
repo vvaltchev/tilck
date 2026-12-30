@@ -57,6 +57,8 @@ Decisions that every area below is designed under.
   Every section with the preemption off, and what each one guards:
   `preemption-disabled-study.html`. They will become instances of one lock
   type, `preempt_lock`, and then real locks where that is possible.
+  One order for all the locks, checked in debug builds (proposed):
+  `lock-ranking.html`.
 
 ### More than one CPU
 
