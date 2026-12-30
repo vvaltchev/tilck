@@ -813,6 +813,44 @@ tty_get_min_read_len(struct tty *t, size_t len)
 }
 
 /*
+ * One look at the job control of `t` for the current process: 0 if it can go
+ * on, the error that it has to fail with, or 1 if its group was told to stop.
+ *
+ * The caller holds the lock of the terminal and the one of the tasks, in this
+ * order, for the whole look. So, whose terminal this is and which group is in
+ * the foreground cannot change between the questions and the signal: no
+ * process is stopped for a terminal that it has just lost, or because of a
+ * group that is no longer the one in the foreground. And the tasks' lock comes
+ * before the signals' one, as for every signal that is sent.
+ */
+static int
+tty_check_foreground(struct tty *t, int sig)
+{
+    struct process *const pi = get_curr_proc();
+    int rc = 1;
+
+    if (pi->proc_tty != t || pi->pgid == t->fg_pgid)
+        return 0;
+
+    if (!curr_task_takes_signal(sig))
+        return sig == SIGTTIN ? -EIO : 0; /* it cannot be stopped */
+
+    if (is_proc_group_orphaned(pi->pgid))
+        return -EIO; /* nobody would continue it */
+
+    preempt_lock_acquire(&pi->signals_lock);
+    {
+        /* Not with a signal pending: a stop would come before a SIGKILL */
+        if (pending_signals())
+            rc = -EINTR;
+        else
+            send_signal_to_group(pi->pgid, sig);
+    }
+    preempt_lock_release(&pi->signals_lock);
+    return rc;
+}
+
+/*
  * The job control of the terminal: return 0 if the current process can go on
  * with what it wants to do with `t`, or the error that it has to fail with.
  * `sig` says what that is: SIGTTIN for a read, SIGTTOU for a change of the
@@ -831,29 +869,20 @@ tty_get_min_read_len(struct tty *t, size_t len)
  */
 int tty_wait_for_foreground(struct tty *t, int sig)
 {
-    struct process *const pi = get_curr_proc();
-    bool interrupted;
+    int rc;
 
-    while (pi->proc_tty == t && pi->pgid != t->fg_pgid && !in_panic()) {
+    while (!in_panic()) {
 
-        if (!curr_task_takes_signal(sig))
-            return sig == SIGTTIN ? -EIO : 0; /* it cannot be stopped */
-
-        if (is_proc_group_orphaned(pi->pgid))
-            return -EIO; /* nobody would continue it */
-
-        preempt_lock_acquire(&pi->signals_lock);
+        preempt_lock_acquire(&t->tty_lock);
+        preempt_lock_acquire(&tasks_lock);
         {
-            /* Not with a signal pending: a stop would come before a SIGKILL */
-            interrupted = pending_signals();
-
-            if (!interrupted)
-                send_signal_to_group(pi->pgid, sig);
+            rc = tty_check_foreground(t, sig);
         }
-        preempt_lock_release(&pi->signals_lock);
+        preempt_lock_release(&tasks_lock);
+        preempt_lock_release(&t->tty_lock);
 
-        if (interrupted)
-            return -EINTR;
+        if (rc <= 0)
+            return rc;
 
         stop_curr_task_in_wait(); /* nothing to do, if `sig` is handled */
 

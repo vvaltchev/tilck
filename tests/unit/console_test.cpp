@@ -6690,17 +6690,25 @@ public:
 
 /*
  * Another task runs, once, when the current one is about to begin a section
- * with a preempt_lock: that's the last moment when it can.
+ * with a preempt_lock: that's the last moment when it can. A section begins
+ * with the first lock that the task acquires, and `sections_to_skip` is how
+ * many of them come before the one that matters.
  */
 class task_before_a_section : public KernelSingleton {
 public:
 
     function<void()> other;
+    int sections_to_skip = 0;
 
     void debug_preempt_lock_acquired() override {
 
-        if (other)
-            exchange(other, nullptr)();
+        if (other && !debug_is_any_preempt_lock_held()) {
+
+            if (sections_to_skip > 0)
+                sections_to_skip--;
+            else
+                exchange(other, nullptr)();
+        }
 
         KernelSingleton::debug_preempt_lock_acquired();
     }
@@ -6710,9 +6718,15 @@ public:
  * The leader of a session makes a request about its terminal, but another
  * session steals it right before the section that does it. It's too late: the
  * request fails, and the terminal remains of the new session.
+ *
+ * A request that changes the terminal has one more section before that one,
+ * for its job control: `sections_before`.
  */
 static void
-check_request_on_stolen_terminal(struct tty *t, ulong request, void *argp)
+check_request_on_stolen_terminal(struct tty *t,
+                                 ulong request,
+                                 void *argp,
+                                 int sections_before = 0)
 {
     const int new_pgid = 20;
     session_leader leader(10, t);
@@ -6720,6 +6734,8 @@ check_request_on_stolen_terminal(struct tty *t, ulong request, void *argp)
 
     if (!DEBUG_CHECKS)
         GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    task.sections_to_skip = sections_before;
 
     /* What TIOCSCTTY does to the two, with 1 as argument */
     task.other = [&]() {
@@ -6746,7 +6762,7 @@ TEST_F(console_test, tiocspgrp_of_a_terminal_just_stolen)
         GTEST_SKIP() << "static data above BASE_VA on this host";
 
     user_pgid = 10;
-    check_request_on_stolen_terminal(t, TIOCSPGRP, &user_pgid);
+    check_request_on_stolen_terminal(t, TIOCSPGRP, &user_pgid, 1);
 }
 
 TEST_F(console_test, tiocgpgrp_of_a_terminal_just_stolen)
@@ -6757,6 +6773,35 @@ TEST_F(console_test, tiocgpgrp_of_a_terminal_just_stolen)
     user_pgid = -1;
     check_request_on_stolen_terminal(t, TIOCGPGRP, &user_pgid);
     EXPECT_EQ(user_pgid, -1);
+}
+
+/*
+ * A process in the background is about to read from its terminal, but another
+ * session steals the terminal right before that. It's not its terminal any
+ * more: there is no job control for it, and nobody is told to stop.
+ */
+TEST_F(console_test, background_read_of_a_terminal_just_stolen)
+{
+    const int new_pgid = 20;
+    session_leader leader(10, t);
+    task_before_a_section task;
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    /* Another group of the session is in the foreground */
+    t->fg_pgid = 11;
+
+    /* What TIOCSCTTY does to the two, with 1 as argument */
+    task.other = [&]() {
+        leader.pi.proc_tty = nullptr;
+        t->fg_pgid = new_pgid;
+    };
+
+    EXPECT_EQ(tty_wait_for_foreground(t, SIGTTIN), 0);
+    EXPECT_FALSE(task.other);
+    EXPECT_FALSE(leader.pi.proc_tty);
+    EXPECT_EQ(t->fg_pgid, new_pgid);
 }
 
 /* =============================================================== */
