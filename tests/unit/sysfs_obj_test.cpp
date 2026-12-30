@@ -148,3 +148,77 @@ TEST_F(sysfs_obj, failed_symlink_leaks_nothing)
         EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
     }
 }
+
+TEST_F(sysfs_obj, failed_register_obj_leaks_nothing)
+{
+    struct sysobj *const obj = sysfs_create_obj(&type, nullptr, &val, &val);
+    struct k_stat64 st;
+    int failures;
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    ASSERT_TRUE(obj != nullptr);
+
+    failures = fail_each_alloc([&] {
+
+        if (!sysfs_register_obj(fs, root, "obj", obj))
+            return true;
+
+        EXPECT_EQ(vfs_stat64("/obj", &st, true), -ENOENT);
+        return false;
+    });
+
+    /* The inode and the entry of the directory, "a" and "b"; "." and ".." */
+    EXPECT_EQ(failures, 8);
+    EXPECT_EQ(vfs_stat64("/obj/a", &st, true), 0);
+    EXPECT_EQ(vfs_stat64("/obj/b", &st, true), 0);
+}
+
+/*
+ * An object is not registered if its name is in use, or if two properties of it
+ * have the same one. After that, it can be registered with good names.
+ */
+TEST_F(sysfs_obj, register_obj_with_a_name_in_use)
+{
+    struct sysobj *const obj = sysfs_create_obj(&type, nullptr, &val, &val);
+    struct sysobj *const obj2 = sysfs_create_obj(&type, nullptr, &val, &val);
+    struct k_stat64 st;
+    size_t used_mem;
+
+    ASSERT_TRUE(obj != nullptr);
+    ASSERT_TRUE(obj2 != nullptr);
+    ASSERT_EQ(sysfs_register_obj(fs, root, "obj", obj), 0);
+
+    used_mem = debug_kmalloc_get_used_mem();
+    EXPECT_EQ(sysfs_register_obj(fs, root, "obj", obj2), -EEXIST);
+    EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+
+    prop_b.name = prop_a.name;
+    EXPECT_EQ(sysfs_register_obj(fs, root, "obj2", obj2), -EEXIST);
+    EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+    EXPECT_EQ(vfs_stat64("/obj2", &st, true), -ENOENT);
+
+    prop_b.name = "b";
+    EXPECT_EQ(sysfs_register_obj(fs, root, "obj2", obj2), 0);
+    EXPECT_EQ(vfs_stat64("/obj2/b", &st, true), 0);
+}
+
+/* The same for the root object, whose directory is there from the start */
+TEST_F(sysfs_obj, register_root_obj_with_a_name_in_use)
+{
+    struct sysobj *const obj = sysfs_create_obj(&type, nullptr, &val, &val);
+    struct mnt_fs *const fs2 = create_sysfs();
+    size_t used_mem;
+
+    ASSERT_TRUE(obj != nullptr);
+    ASSERT_TRUE(fs2 != nullptr);
+
+    used_mem = debug_kmalloc_get_used_mem();
+    prop_b.name = prop_a.name;
+    EXPECT_EQ(sysfs_register_obj(fs2, nullptr, nullptr, obj), -EEXIST);
+    EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+
+    prop_b.name = "b";
+    EXPECT_EQ(sysfs_register_obj(fs2, nullptr, nullptr, obj), 0);
+}

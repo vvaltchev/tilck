@@ -23,10 +23,21 @@ sysfs_new_inode(struct sysfs_data *d)
 static void
 sysfs_destroy_inode(struct sysfs_data *d, struct sysfs_inode *i)
 {
+    struct sysfs_entry *pos, *temp;
+
     ASSERT(get_ref_count(i) == 0);
 
     if (i->type == VFS_SYMLINK)
         kfree2(i->symlink.path, i->symlink.path_len + 1);
+
+    if (i->type == VFS_DIR) {
+
+        /* Just "." and "..", at most: see sysfs_create_inode_dir() */
+        ASSERT(i->dir.num_entries <= 2);
+
+        list_for_each(pos, temp, &i->dir.entries_list, lnode)
+            sysfs_dir_remove_entry(i, pos);
+    }
 
     kfree_obj(i, struct sysfs_inode);
 }
@@ -47,20 +58,10 @@ sysfs_create_inode_dir(struct sysfs_data *d,
     if (!parent)
         parent = i;    /* root case */
 
-    if (sysfs_dir_add_entry(i, ".", i, NULL) < 0) {
-        kfree_obj(i, struct sysfs_inode);
-        return NULL;
-    }
-
-    if (sysfs_dir_add_entry(i, "..", parent, NULL) < 0) {
-
-        struct sysfs_entry *e =
-            list_first_obj(&i->dir.entries_list,
-                           struct sysfs_entry,
-                           lnode);
-
-        sysfs_dir_remove_entry(i, e);
-        kfree_obj(i, struct sysfs_inode);
+    if (sysfs_dir_add_entry(i, ".", i, NULL) < 0       ||
+        sysfs_dir_add_entry(i, "..", parent, NULL) < 0)
+    {
+        sysfs_destroy_inode(d, i);
         return NULL;
     }
 

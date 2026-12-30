@@ -341,6 +341,9 @@ sysfs_destroy_unregistered_obj(struct sysobj *obj);
  *
  *    4. The contents of `name` are copied into sysfs. The buffer is NOT
  *       required to exist after this call.
+ *
+ *    5. If it fails, `obj` is as it was before: not registered. So, who has
+ *       created it can destroy it: see sysfs_destroy_unregistered_obj().
  */
 
 int

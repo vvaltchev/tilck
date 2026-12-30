@@ -449,8 +449,11 @@ sysfs_create_custom_obj(const char *type_name, struct sysobj_hooks *hooks, ...)
     return ret;
 }
 
+/* Creates a file in the directory `idir` for each property of `obj` */
 static int
-sysfs_create_files_for_obj(struct mnt_fs *fs, struct sysobj *obj)
+sysfs_create_files_for_obj(struct sysfs_data *d,
+                           struct sysfs_inode *idir,
+                           struct sysobj *obj)
 {
     struct sysobj_prop **ptr, *prop;
     struct sysfs_inode *i;
@@ -463,18 +466,38 @@ sysfs_create_files_for_obj(struct mnt_fs *fs, struct sysobj *obj)
     for (ptr = &obj->type->properties[0]; *ptr != NULL; ptr++, idx++) {
 
         prop = *ptr;
-        i = sysfs_create_inode_file(fs->device_data, obj->inode, idx);
+        i = sysfs_create_inode_file(d, idir, idx);
 
         if (!i)
-            return -ENOMEM; /* NOTE: don't rollback everything */
+            return -ENOMEM;
 
-        rc = sysfs_dir_add_entry(obj->inode, prop->name, i, NULL);
+        rc = sysfs_dir_add_entry(idir, prop->name, i, NULL);
 
-        if (rc)
-            return rc; /* NOTE: don't rollback everything */
+        if (rc) {
+            sysfs_destroy_inode(d, i);
+            return rc;
+        }
     }
 
     return 0;
+}
+
+/* The opposite of sysfs_create_files_for_obj(), also after it failed */
+static void
+sysfs_destroy_files_for_obj(struct sysfs_data *d, struct sysfs_inode *idir)
+{
+    struct sysfs_entry *pos, *temp;
+    struct sysfs_inode *i;
+
+    list_for_each(pos, temp, &idir->dir.entries_list, lnode) {
+
+        i = pos->inode;
+
+        if (i->type == VFS_FILE) {
+            sysfs_dir_remove_entry(idir, pos);
+            sysfs_destroy_inode(d, i);
+        }
+    }
 }
 
 void
@@ -502,7 +525,7 @@ sysfs_register_obj(struct mnt_fs *fs,
                    const char *name,
                    struct sysobj *obj)
 {
-    struct sysfs_inode *iobj, *iparent;
+    struct sysfs_inode *iobj, *iparent = NULL;
     struct sysfs_data *d;
     int rc;
 
@@ -533,19 +556,35 @@ sysfs_register_obj(struct mnt_fs *fs,
 
         if (!(iobj = sysfs_create_inode_dir(d, iparent)))
             return -ENOMEM;
-
-        if ((rc = sysfs_dir_add_entry(iparent, name, iobj, &obj->entry))) {
-            sysfs_destroy_inode(d, iobj);
-            return rc;
-        }
-
-        list_add_tail(&parent->children_list, &obj->node);
     }
 
+    /*
+     * The entry in the parent directory is the last thing that can fail: the
+     * object is there with all of its files, or it's not registered at all.
+     */
     iobj->dir.obj = obj;
+    rc = sysfs_create_files_for_obj(d, iobj, obj);
+
+    if (!rc && parent)
+        rc = sysfs_dir_add_entry(iparent, name, iobj, &obj->entry);
+
+    if (rc) {
+
+        sysfs_destroy_files_for_obj(d, iobj);
+        iobj->dir.obj = NULL;
+
+        if (parent)
+            sysfs_destroy_inode(d, iobj);
+
+        return rc;
+    }
+
+    if (parent)
+        list_add_tail(&parent->children_list, &obj->node);
+
     obj->inode = iobj;
     obj->parent = parent;
-    return sysfs_create_files_for_obj(fs, obj);
+    return 0;
 }
 
 struct symlink_tmp {
