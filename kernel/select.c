@@ -19,9 +19,9 @@ struct select_ctx {
     u64 ticks;               /* what to wait: it can be 0 or WAIT_FOREVER */
 
     /*
-     * The handle of each descriptor in the sets, or NULL if it's not open. The
-     * call has a reference to each of them until it ends: what it waits on goes
-     * away with the file.
+     * The handle of each descriptor in the sets, and NULL for all the others.
+     * The call has a reference to each of them until it ends: what it waits on
+     * goes away with the file.
      */
     fs_handle handles[KRN_MAX_HANDLES];
 };
@@ -72,7 +72,11 @@ static const struct select_wait select_waits[] = {
     { 2, &vfs_get_except_cond },
 };
 
-static void
+/*
+ * Fails with -EBADF if a descriptor in the sets is not open, whatever the state
+ * of the other ones is. In any case, the caller has to give back the handles.
+ */
+static int
 select_get_handles(struct select_ctx *c)
 {
     for (int i = 0; i < 3; i++) {
@@ -81,33 +85,34 @@ select_get_handles(struct select_ctx *c)
             continue;
 
         for (int fd = 0; fd < c->nfds; fd++) {
-            if (FD_ISSET(fd, c->sets[i]) && !c->handles[fd])
-                c->handles[fd] = get_fs_handle(fd);
+
+            if (!FD_ISSET(fd, c->sets[i]) || c->handles[fd])
+                continue;
+
+            if (!(c->handles[fd] = get_fs_handle(fd)))
+                return -EBADF;
         }
     }
+
+    return 0;
 }
 
-static int
+static void
 select_count_cond_per_set(struct select_ctx *c,
                           fd_set *set,
                           func_get_rwe_cond gcfunc)
 {
     if (!set)
-        return 0;
+        return;
 
     for (int i = 0; i < c->nfds; i++) {
 
         if (!FD_ISSET(i, set))
             continue;
 
-        if (!c->handles[i])
-            return -EBADF;
-
         if (gcfunc(c->handles[i]))
             c->cond_cnt++;
     }
-
-    return 0;
 }
 
 static void
@@ -154,9 +159,7 @@ select_eval_ready_set(struct select_ctx *c,
         if (!FD_ISSET(i, set))
             continue;
 
-        const fs_handle h = c->handles[i];
-
-        if (h && is_ready(h)) {
+        if (is_ready(c->handles[i])) {
             FD_SET(i, out);
             tot++;
         }
@@ -208,22 +211,15 @@ select_read_user_sets(fd_set *sets[3],
     return 0;
 }
 
-static int
+static void
 select_compute_cond_cnt(struct select_ctx *c)
 {
     const struct select_wait *sw;
-    int rc;
 
     for (int i = 0; i < ARRAY_SIZE(select_waits); i++) {
-
         sw = &select_waits[i];
-        rc = select_count_cond_per_set(c, c->sets[sw->set], sw->get_cond);
-
-        if (rc)
-            return rc;
+        select_count_cond_per_set(c, c->sets[sw->set], sw->get_cond);
     }
-
-    return 0;
 }
 
 /* Copy the already-sampled result sets back to user */
@@ -346,8 +342,7 @@ select_wait_ready(struct select_ctx *c)
 
     if (rc == 0) {
 
-        if ((rc = select_compute_cond_cnt(c)))
-            return rc;
+        select_compute_cond_cnt(c);
 
         if (c->cond_cnt > 0 && c->ticks > 0) {
 
@@ -415,8 +410,9 @@ do_select(int user_nfds,
     if ((rc = select_read_user_sets(ctx.sets, ctx.rsets, ctx.u_sets)))
         return rc;
 
-    select_get_handles(&ctx);
-    rc = select_wait_ready(&ctx);
+    if (!(rc = select_get_handles(&ctx)))
+        rc = select_wait_ready(&ctx);
+
     put_fs_handles(ctx.handles);
 
     if (rc < 0)

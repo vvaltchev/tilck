@@ -424,3 +424,81 @@ int cmd_select5(int argc, char **argv)
     printf(STR_PARENT "select() correctly woke on the 2nd write\n");
     return 0;
 }
+
+/*
+ * select() of `ready`, which has something to read, and of `closed`, which is
+ * not open and is in the set number `set`. Returns 1 if it's not an EBADF, or
+ * if the sets are not as they were.
+ */
+static int
+select6_check(int ready, int closed, int set, struct timeval *tv)
+{
+    struct timeval t = {0};
+    fd_set sets[3], old_sets[3];
+    int rc, err;
+
+    for (int i = 0; i < 3; i++)
+        FD_ZERO(&sets[i]);
+
+    FD_SET(ready, &sets[0]);
+    FD_SET(closed, &sets[set]);
+    memcpy(old_sets, sets, sizeof(sets));
+
+    if (tv)
+        t = *tv; /* select() can change it */
+
+    rc = select(MAX(ready, closed) + 1,
+                &sets[0], &sets[1], &sets[2], tv ? &t : NULL);
+
+    err = rc < 0 ? errno : 0;
+
+    if (err == EBADF && !memcmp(old_sets, sets, sizeof(sets)))
+        return 0;
+
+    printf("ready: %d, closed: %d, in the set %d: rc: %d, errno: %d\n",
+           ready, closed, set, rc, err);
+    return 1;
+}
+
+/*
+ * A descriptor that is not open is an EBADF also when another one is ready, in
+ * any of the sets, and before or after that one. One that is not less than the
+ * first argument is not looked at.
+ */
+int cmd_select6(int argc, char **argv)
+{
+    struct timeval zero = {0};
+    struct timeval some = { .tv_usec = 20 * 1000 };
+    int rc, before, after, pipefd[2], wrong = 0;
+    fd_set set;
+
+    before = dup(0);
+    DEVSHELL_CMD_ASSERT(before > 0);
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    after = dup(0);
+    DEVSHELL_CMD_ASSERT(after > pipefd[0] && before < pipefd[0]);
+    close(before);
+    close(after);
+
+    rc = write(pipefd[1], "a", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+
+    for (int i = 0; i < 3; i++) {
+        wrong += select6_check(pipefd[0], before, i, NULL);
+        wrong += select6_check(pipefd[0], before, i, &zero);
+        wrong += select6_check(pipefd[0], after, i, NULL);
+        wrong += select6_check(pipefd[0], after, i, &zero);
+        wrong += select6_check(pipefd[0], after, i, &some);
+    }
+
+    FD_ZERO(&set);
+    FD_SET(pipefd[0], &set);
+    FD_SET(after, &set);
+    rc = select(after, &set, NULL, NULL, NULL);
+    DEVSHELL_CMD_ASSERT(rc == 1 && FD_ISSET(pipefd[0], &set));
+
+    close(pipefd[0]);
+    close(pipefd[1]);
+    return wrong != 0;
+}
