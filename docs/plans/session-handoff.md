@@ -21,9 +21,10 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   manager and the six toolchain ones) passed on `e32068ae3`, its parent.
   On 2026-12-29 at `0f28c7fc6`, with P2, after the four workflows that
   build no toolchain passed on that commit. Later that day at
-  `a6525b3d5`, with seven local defects fixed, and the last time at
-  `40a085530`, with four more and two small costs, each after the three
-  kernel workflows passed on that commit. `exp-work` is the
+  `a6525b3d5`, with seven local defects fixed, and at `40a085530`, with
+  four more and two small costs. The last time was on 2026-12-30 at
+  `0ed5a4754`, with six more. Each time after the three kernel workflows
+  passed on that commit. `exp-work` is the
   owner's name for the unstable branch: the work goes on there, and is merged
   again when he says so. His condition for a merge: every CI workflow
   green on the head to merge, and the review's HTML up to date.
@@ -72,8 +73,8 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   and diagnose failures.
 - A fix goes into the commit that introduced the problem, by a
   non-interactive rebase, and the branch is force-pushed: allowed on
-  `exp-work` until it is merged. Since the last merge of 2026-12-29 that
-  means the commits after `40a085530` only (the architect's reading: what is on
+  `exp-work` until it is merged. Since the last merge of 2026-12-30 that
+  means the commits after `0ed5a4754` only (the architect's reading: what is on
   `master` is not rewritten). A defect older than the branch gets its own
   commit. After a rewrite: `doc_hashes remap`.
 - Each defect is reproduced first by a test that fails without its fix; one
