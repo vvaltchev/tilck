@@ -30,6 +30,30 @@ static void textmode_set_char_at(u16 row, u16 col, u16 entry)
     video[row * VIDEO_COLS + col] = entry;
 }
 
+/*
+ * Always memcpy32(), even when the FPU could be used: SSE and AVX stores are
+ * fine on a framebuffer but, in a VM, not always here.
+ *
+ * A framebuffer is in a PCI BAR and, for a guest, it's just RAM: with KVM, the
+ * CPU itself runs each store. In text mode, the legacy VGA window (0xA0000 to
+ * 0xBFFFF) is an emulated device instead: QEMU has to see each byte that is
+ * written there. So:
+ *
+ *    - With KVM, each store here stops the guest, and KVM emulates the whole
+ *      instruction in software. Its emulator knows the SSE2 moves (MOVDQA,
+ *      MOVDQU, MOVNTDQ) but, before Linux 6.19, it knew no AVX instruction at
+ *      all. When it cannot emulate an instruction of a kernel, KVM gives up and
+ *      QEMU stops the VM with "KVM internal error. Suberror: 1", where 1 means
+ *      "emulation failure". Since Linux 6.19, the AVX moves work too.
+ *
+ *    - Without KVM, QEMU emulates every instruction by itself, whatever the
+ *      address is: what works on a framebuffer works here too. It supports AVX
+ *      since version 7.2. Before, CPUID did not report it.
+ *
+ * On real hardware, such stores should just work. Intel only warns that, on
+ * uncached memory, the behavior of the SIMD instructions depends on the CPU
+ * (SDM, vol. 3A, "Methods of Caching Available").
+ */
 static void textmode_set_row(u16 row, u16 *data, bool fpu_allowed)
 {
     void *dest_addr;
