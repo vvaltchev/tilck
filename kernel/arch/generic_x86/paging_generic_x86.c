@@ -19,7 +19,9 @@
 #include "paging_generic_x86.h"
 
 struct kmalloc_heap *hi_vmem_heap;
-static struct preempt_lock hi_vmem_lock;     /* guards hi_vmem_heap */
+
+/* guards hi_vmem_heap */
+static struct preempt_lock hi_vmem_lock = STATIC_PREEMPT_LOCK(LRANK_HI_VMEM);
 
 void invalidate_page(ulong vaddr)
 {

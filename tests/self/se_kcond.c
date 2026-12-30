@@ -100,7 +100,7 @@ static void kcond_thread_signal_generator(void *unused)
 void selftest_kcond(void)
 {
     int tids[THREAD_COUNT + 1];
-    kmutex_init(&cond_mutex, 0);
+    kmutex_init(&cond_mutex, 0, LRANK_UNCHECKED);
     kcond_init(&cond);
     atomic_store(&waiters_ready, 0);
 

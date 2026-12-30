@@ -55,7 +55,7 @@ inline struct mnt_fs create_test_fs(const char *name, tfs_entry *root)
     struct mnt_fs fs {
 
         .ref_count        = { .v = 1 },
-        .pss_tree_lock    = { .count = 0 },
+        .pss_tree_lock    = STATIC_PREEMPT_LOCK(LRANK_PSS_TREE),
         .pss_lock_root    = nullptr,
         .fs_type_name     = name,
         .device_id        = 0,

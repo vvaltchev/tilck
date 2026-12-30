@@ -240,7 +240,7 @@ void selftest_mobj_waiter_mutex(void)
 {
     int tid;
 
-    kmutex_init(&mwm_mutex, 0);
+    kmutex_init(&mwm_mutex, 0, LRANK_UNCHECKED);
     kcond_init(&mwm_cond);
     mwm_owned = mwm_recorded = false;
 

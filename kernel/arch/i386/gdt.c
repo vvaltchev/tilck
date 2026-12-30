@@ -27,7 +27,7 @@ static s32 *gdt_refcount = initial_gdt_refcount_in_bss;
  * to a bigger one. fork(), execve() and exit() change the ref-counts too: they
  * don't acquire it, but they do that with the preemption disabled.
  */
-static struct preempt_lock gdt_lock;
+static struct preempt_lock gdt_lock = STATIC_PREEMPT_LOCK(LRANK_GDT);
 
 /*
  * Tilck doesn't use i386's tasks because they don't exist in many

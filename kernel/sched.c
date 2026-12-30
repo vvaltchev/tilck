@@ -20,7 +20,9 @@ atomic_int_t __need_resched;                 /* see docs/atomics.md */
 
 struct task *kernel_process;
 struct process *kernel_process_pi;
-struct preempt_lock tasks_lock;              /* see sched.h */
+
+/* see sched.h */
+struct preempt_lock tasks_lock = STATIC_PREEMPT_LOCK(LRANK_TASKS);
 
 /*
  * Runnable tasks tree.

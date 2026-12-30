@@ -74,7 +74,7 @@ STATIC_ASSERT(sizeof(printk_rbuf) <= 16 * KB);
  * printk() comes in the middle of another drawing, from an interrupt handler or
  * from code called while drawing, it acquires the lock again.
  */
-struct preempt_lock drawing_lock;
+struct preempt_lock drawing_lock = STATIC_PREEMPT_LOCK(LRANK_DRAWING);
 
 static ALWAYS_INLINE u32
 printk_calc_used(const struct ringbuf_stat *cs)

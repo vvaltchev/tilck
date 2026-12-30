@@ -31,7 +31,7 @@ size_t kmalloc_get_heap_struct_size(void)
 STATIC_ASSERT(sizeof(struct block_node) == KMALLOC_METADATA_BLOCK_NODE_SIZE);
 
 /* All the heaps, and their statistics: see <tilck/kernel/kmalloc_debug.h> */
-struct preempt_lock kmalloc_lock;
+struct preempt_lock kmalloc_lock = STATIC_PREEMPT_LOCK(LRANK_KMALLOC);
 
 static const struct block_node s_new_node; // Just zeros.
 

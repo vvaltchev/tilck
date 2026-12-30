@@ -285,7 +285,7 @@ struct mappings_info *alloc_mappings_info(void)
         return NULL;
 
     list_init(&mi->mappings);
-    preempt_lock_init(&mi->aspace_lock);
+    preempt_lock_init(&mi->aspace_lock, LRANK_ASPACE);
     mi->mmap_heap = NULL;
     mi->mmap_heap_size = 0;
     mi->brk_region = NULL;
@@ -324,7 +324,7 @@ duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi)
         goto oom_case;
 
     list_init(&new_mi->mappings);
-    preempt_lock_init(&new_mi->aspace_lock);
+    preempt_lock_init(&new_mi->aspace_lock, LRANK_ASPACE);
     new_mi->mmap_heap = NULL;
     new_mi->mmap_heap_size = 0;
     new_mi->brk_region = NULL;

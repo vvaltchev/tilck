@@ -327,7 +327,7 @@ void selftest_rwlock_wp(void)
 
     atomic_store(&readers_running, 0);
     atomic_store(&writers_running, 0);
-    rwlock_wp_init(&test_rwlwp, false);
+    rwlock_wp_init(&test_rwlwp, false, LRANK_UNCHECKED);
 
     printk("-------- sub-test: join readers and then writers -----------\n");
 

@@ -713,7 +713,7 @@ init_vterm(term *_t,
         t->vi = &no_output_vi;
     }
 
-    kmutex_init(&t->write_lock, 0);
+    kmutex_init(&t->write_lock, 0, LRANK_TERM_WRITE);
 
     if (!in_panic() && intf) {
 

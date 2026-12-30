@@ -82,7 +82,7 @@ void selftest_kmutex(void)
 {
     int local_tids[3];
 
-    kmutex_init(&test_mutex, 0);
+    kmutex_init(&test_mutex, 0, LRANK_UNCHECKED);
     sek_set_vars(sek_set_1);
 
     debug_reset_no_deadlock_set();
@@ -156,7 +156,7 @@ void selftest_kmutex_rec(void)
     int local_tids[3];
 
     printk("kmutex recursive test\n");
-    kmutex_init(&test_mutex, KMUTEX_FL_RECURSIVE);
+    kmutex_init(&test_mutex, KMUTEX_FL_RECURSIVE, LRANK_UNCHECKED);
 
     kmutex_lock(&test_mutex);
     printk("Locked once\n");
@@ -362,8 +362,11 @@ void selftest_kmutex_ord(void)
     idx1 = idx2 = 0;
     ord_test_done = false;
     bzero((void *)ord_th_states, sizeof(ord_th_states));
-    kmutex_init(&test_mutex, KMUTEX_FL_ALLOW_LOCK_WITH_PREEMPT_DISABLED);
-    kmutex_init(&order_mutex, 0);
+    kmutex_init(&test_mutex,
+                KMUTEX_FL_ALLOW_LOCK_WITH_PREEMPT_DISABLED,
+                LRANK_UNCHECKED);
+
+    kmutex_init(&order_mutex, 0, LRANK_UNCHECKED);
 
     for (int i = 0; i < ARRAY_SIZE(tids); i++) {
 

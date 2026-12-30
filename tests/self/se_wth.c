@@ -77,7 +77,7 @@ void selftest_wth(void)
     tot_iters = max_jobs * 10;
 
     kcond_init(&ctx.c);
-    kmutex_init(&ctx.m, 0);
+    kmutex_init(&ctx.m, 0, LRANK_UNCHECKED);
     atomic_store(&g_counter, 0);
 
     ASSERT(is_preemption_enabled());
@@ -523,7 +523,7 @@ void selftest_wth_deferred(void)
     struct se_wth_ctx ctx;
 
     ctx.wth = wth_find_worker(WTH_PRIO_HIGHEST);
-    kmutex_init(&ctx.m, 0);
+    kmutex_init(&ctx.m, 0, LRANK_UNCHECKED);
     atomic_store(&g_counter, 0);
     mutex_released = false;
 

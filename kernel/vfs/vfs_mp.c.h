@@ -2,7 +2,7 @@
 
 #include "vfs_int.h"
 
-static struct kmutex mp_mutex = STATIC_KMUTEX_INIT(mp_mutex, 0);
+static struct kmutex mp_mutex = STATIC_KMUTEX_INIT(mp_mutex, 0, LRANK_MOUNTS);
 static struct mountpoint mps2[MAX_MOUNTPOINTS];
 static struct mnt_fs *mp_root;
 

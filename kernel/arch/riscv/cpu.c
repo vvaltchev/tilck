@@ -160,7 +160,9 @@ bool allocate_fpu_regs(arch_task_members_t *arch_fields)
  * where the values of the current task wait meanwhile: a task switch does not
  * save the ones of the kernel.
  */
-static struct preempt_lock fpu_context_lock;
+static struct preempt_lock fpu_context_lock =
+    STATIC_PREEMPT_LOCK(LRANK_FPU_CONTEXT);
+
 static volatile bool in_fpu_context;
 
 void fpu_context_begin(void)

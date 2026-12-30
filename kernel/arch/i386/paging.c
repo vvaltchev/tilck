@@ -137,7 +137,8 @@ clone_user_ptable(page_table_t *new_pt, page_table_t *orig_pt)
  * NOTE: pdir_destroy() drops its reference to a table, and map_page_int() sets
  * the first one of a new table, without acquiring it.
  */
-static struct preempt_lock shared_ptables_lock;
+static struct preempt_lock shared_ptables_lock =
+    STATIC_PREEMPT_LOCK(LRANK_SHARED_PTABLES);
 
 /*
  * Gives to the i-th entry of `pdir`, which is PTABLE_COW, a page table that no

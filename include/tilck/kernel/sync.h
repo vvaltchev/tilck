@@ -5,6 +5,7 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/atomics.h>
 #include <tilck/kernel/list.h>
+#include <tilck/kernel/lock_rank.h>
 
 struct task;
 
@@ -175,7 +176,8 @@ int ksem_signal(struct ksem *s, int units);
 struct kmutex {
 
     struct task *owner_task;
-    u32 flags;
+    u16 flags;
+    u16 rank;       // See lock_rank.h
     u32 lock_count; // Valid when the mutex is recursive
     struct list wait_list;
 
@@ -185,10 +187,11 @@ struct kmutex {
 #endif
 };
 
-#define STATIC_KMUTEX_INIT(m, fl)                                     \
+#define STATIC_KMUTEX_INIT(m, fl, r)                                  \
     {                                                                 \
         .owner_task = NULL,                                           \
-        .flags = 0,                                                   \
+        .flags = (fl),                                                \
+        .rank = (r),                                                  \
         .lock_count = 0,                                              \
         .wait_list = STATIC_LIST_INIT(m.wait_list),                   \
     }
@@ -205,7 +208,7 @@ struct kmutex {
     #define KMUTEX_FL_ALLOW_LOCK_WITH_PREEMPT_DISABLED      (1 << 1)
 #endif
 
-void kmutex_init(struct kmutex *m, u32 flags);
+void kmutex_init(struct kmutex *m, u16 flags, enum lock_rank rank);
 void kmutex_lock(struct kmutex *m);
 bool kmutex_trylock(struct kmutex *m);
 void kmutex_unlock(struct kmutex *m);

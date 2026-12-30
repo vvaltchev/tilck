@@ -1424,7 +1424,7 @@ create_fs_obj(const char *type,
     if (!fs)
         return NULL;
 
-    preempt_lock_init(&fs->pss_tree_lock);
+    preempt_lock_init(&fs->pss_tree_lock, LRANK_PSS_TREE);
     fs->pss_lock_root = NULL;
     fs->fs_type_name = type;
     fs->fsops = fsops;
@@ -1551,7 +1551,7 @@ fs_handle vfs_create_new_handle(struct mnt_fs *fs, const struct file_ops *fops)
         return NULL;
 
     atomic_store(&hb->ref_count, 1);
-    kmutex_init(&hb->lock, 0);
+    kmutex_init(&hb->lock, 0, LRANK_OPEN_FILE);
     hb->fs = fs;
     hb->fops = fops;
     return hb;

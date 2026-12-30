@@ -423,7 +423,7 @@ struct mnt_fs *ramfs_create(void)
         return NULL;
     }
 
-    rwlock_wp_init(&d->rwlock, false);
+    rwlock_wp_init(&d->rwlock, false, LRANK_FS);
     d->next_inode_num = 1;
     d->root = ramfs_create_inode_dir(d, 0777, NULL);
 

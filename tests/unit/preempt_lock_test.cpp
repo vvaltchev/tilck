@@ -34,7 +34,7 @@ protected:
 
 TEST_F(preempt_lock_test, acquire_and_release)
 {
-    struct preempt_lock l = { 0 };
+    struct preempt_lock l = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
 
     ASSERT_FALSE(preempt_lock_is_held(&l));
 
@@ -57,7 +57,7 @@ TEST_F(preempt_lock_test, init)
     struct preempt_lock l;
 
     memset(&l, 0xff, sizeof(l));
-    preempt_lock_init(&l);
+    preempt_lock_init(&l, LRANK_UNCHECKED);
     ASSERT_FALSE(preempt_lock_is_held(&l));
     ASSERT_EQ(l.count, 0u);
 }
@@ -65,7 +65,7 @@ TEST_F(preempt_lock_test, init)
 /* Who holds it can acquire it again: it is free after as many releases */
 TEST_F(preempt_lock_test, acquired_again_by_its_holder)
 {
-    struct preempt_lock l = { 0 };
+    struct preempt_lock l = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
 
     preempt_lock_acquire(&l);
     preempt_lock_acquire(&l);
@@ -85,8 +85,8 @@ TEST_F(preempt_lock_test, acquired_again_by_its_holder)
 /* Each instance has its own count, and the order of the releases is free */
 TEST_F(preempt_lock_test, two_instances)
 {
-    struct preempt_lock a = { 0 };
-    struct preempt_lock b = { 0 };
+    struct preempt_lock a = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
+    struct preempt_lock b = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
 
     preempt_lock_acquire(&a);
     ASSERT_TRUE(preempt_lock_is_held(&a));
@@ -111,7 +111,7 @@ TEST_F(preempt_lock_test, two_instances)
 /* It ends its section as enable_preemption_nosched() does */
 TEST_F(preempt_lock_test, release_ex_nosched)
 {
-    struct preempt_lock l = { 0 };
+    struct preempt_lock l = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
 
     preempt_lock_acquire(&l);
     ASSERT_EQ(sections(), 1);
@@ -124,8 +124,8 @@ TEST_F(preempt_lock_test, release_ex_nosched)
 /* What switch_to_task() checks: is any lock held, by anybody? */
 TEST_F(preempt_lock_test, any_lock_held)
 {
-    struct preempt_lock a = { 0 };
-    struct preempt_lock b = { 0 };
+    struct preempt_lock a = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
+    struct preempt_lock b = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
 
     if (!DEBUG_CHECKS)
         GTEST_SKIP() << "It needs DEBUG_CHECKS";
@@ -144,7 +144,7 @@ TEST_F(preempt_lock_test, any_lock_held)
 /* It cannot be released by who does not hold it (debug builds) */
 TEST_F(preempt_lock_test, release_when_free)
 {
-    struct preempt_lock l = { 0 };
+    struct preempt_lock l = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
 
     if (!DEBUG_CHECKS)
         GTEST_SKIP() << "It needs DEBUG_CHECKS";
@@ -174,8 +174,8 @@ TEST_F(preempt_lock_test, release_when_free)
 /* An instance does not release another one (debug builds) */
 TEST_F(preempt_lock_test, release_of_another_instance)
 {
-    struct preempt_lock a = { 0 };
-    struct preempt_lock b = { 0 };
+    struct preempt_lock a = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
+    struct preempt_lock b = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
 
     if (!DEBUG_CHECKS)
         GTEST_SKIP() << "It needs DEBUG_CHECKS";

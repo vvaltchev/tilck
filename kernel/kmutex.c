@@ -12,11 +12,12 @@ bool kmutex_is_curr_task_holding_lock(struct kmutex *m)
     return m->owner_task == get_curr_task();
 }
 
-void kmutex_init(struct kmutex *m, u32 flags)
+void kmutex_init(struct kmutex *m, u16 flags, enum lock_rank rank)
 {
     DEBUG_ONLY(check_not_in_irq_handler());
     bzero(m, sizeof(struct kmutex));
     m->flags = flags;
+    m->rank = (u16)rank;
     list_init(&m->wait_list);
 }
 

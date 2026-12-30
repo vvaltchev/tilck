@@ -26,7 +26,7 @@ static struct mnt_fs *devfs;
  * half of the new one. It's one for all of them, as a struct devfs_file with a
  * lock inside would take 128 bytes on i386, and not 64.
  */
-static struct preempt_lock devfs_mtime_lock;
+static struct preempt_lock devfs_mtime_lock = STATIC_PREEMPT_LOCK(LRANK_LEAF);
 
 /*
  * Registered drivers.
@@ -623,7 +623,7 @@ create_devfs(void)
     d->root_dir.type = VFS_DIR;
     d->root_dir.inode = devfs_get_next_inode(d);
     list_init(&d->root_dir.files_list);
-    rwlock_wp_init(&d->rwlock, false);
+    rwlock_wp_init(&d->rwlock, false, LRANK_FS);
     d->wrt_time = (time_t)get_timestamp();
     devfs_init_attrs(d, &d->root_dir.attrs, 0555);
 

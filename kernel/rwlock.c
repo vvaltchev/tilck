@@ -5,7 +5,12 @@
 
 void rwlock_rp_init(struct rwlock_rp *r)
 {
-    kmutex_init(&r->readers_lock, 0);
+    /*
+     * No lock of the kernel is of this type, only one of a selftest: therefore,
+     * there is no rank for it. The first reader holds the mutex while it waits
+     * for the semaphore, that nobody owns.
+     */
+    kmutex_init(&r->readers_lock, 0, LRANK_UNCHECKED);
     ksem_init(&r->writers_sem, 1, 1);
     r->readers_count = 0;
     DEBUG_ONLY(r->ex_owner = NULL);
@@ -78,9 +83,9 @@ void rwlock_rp_exunlock(struct rwlock_rp *r)
  * guarantee back into this code.
  */
 
-void rwlock_wp_init(struct rwlock_wp *rw, bool recursive)
+void rwlock_wp_init(struct rwlock_wp *rw, bool recursive, enum lock_rank rank)
 {
-    kmutex_init(&rw->m, 0);
+    kmutex_init(&rw->m, 0, LRANK_RWLOCK_STATE);
     kcond_init(&rw->readers_cv);
     kcond_init(&rw->writers_cv);
     rw->ex_owner = NULL;
@@ -88,6 +93,7 @@ void rwlock_wp_init(struct rwlock_wp *rw, bool recursive)
     rw->wq = 0;
     rw->rec = recursive;
     rw->rc = 0;
+    rw->rank = (u16)rank;
 }
 
 void rwlock_wp_destroy(struct rwlock_wp *rw)

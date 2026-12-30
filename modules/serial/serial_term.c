@@ -470,7 +470,7 @@ sterm_init(term *_t, u16 serial_port_fwd)
     t->serial_port_fwd = serial_port_fwd;
     t->onlcr = true; /* until there is a tty with its termios */
 
-    kmutex_init(&t->write_lock, 0);
+    kmutex_init(&t->write_lock, 0, LRANK_TERM_WRITE);
 
     t->initialized = true;
     return 0;

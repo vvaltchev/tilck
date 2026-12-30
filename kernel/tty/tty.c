@@ -32,7 +32,10 @@ STATIC_ASSERT(TTY_COUNT <= MAX_TTYS);
 
 struct tty *ttys[128];
 struct tty *__curr_tty;
-struct preempt_lock curr_tty_lock;              /* see tty_int.h */
+
+/* see tty_int.h */
+struct preempt_lock curr_tty_lock = STATIC_PREEMPT_LOCK(LRANK_CURR_TTY);
+
 STATIC struct term_params first_term_i;
 
 static struct keypress_handler_elem tty_keypress_handler_elem =
@@ -127,7 +130,7 @@ static void init_tty_struct(struct tty *t, u16 minor, u16 serial_port_fwd)
     t->serial_port_fwd = serial_port_fwd;
     t->kd_gfx_mode = KD_TEXT;
     t->curr_color = make_color(DEFAULT_FG_COLOR, DEFAULT_BG_COLOR);
-    preempt_lock_init(&t->tty_lock);
+    preempt_lock_init(&t->tty_lock, LRANK_TTY);
     tty_input_init(t);
     tty_reset_termios(t); /* it needs the input: see tty_set_termios() */
 

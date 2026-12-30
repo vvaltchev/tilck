@@ -24,7 +24,9 @@ extern u32 __mem_lower_kb;
 extern u32 __mem_upper_kb;
 
 struct kmalloc_heap *hi_vmem_heap;
-static struct preempt_lock hi_vmem_lock;     /* guards hi_vmem_heap */
+
+/* guards hi_vmem_heap */
+static struct preempt_lock hi_vmem_lock = STATIC_PREEMPT_LOCK(LRANK_HI_VMEM);
 
 void *ioremap(ulong paddr, size_t size)
 {

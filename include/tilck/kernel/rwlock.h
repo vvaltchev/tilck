@@ -50,11 +50,12 @@ struct rwlock_wp {
     struct kcond writers_cv;  /* writers waiting for their turn     */
     int r;                    /* current readers (shlock holders)   */
     int wq;                   /* writers waiting + holder           */
-    bool rec;                 /* is exlock operation recursive      */
-    u16 rc;                   /* recursive locking count            */
+    u16 rec : 1;              /* is exlock operation recursive      */
+    u16 rc : 15;              /* recursive locking count            */
+    u16 rank;                 /* its place among the locks          */
 };
 
-void rwlock_wp_init(struct rwlock_wp *rw, bool recursive);
+void rwlock_wp_init(struct rwlock_wp *rw, bool recursive, enum lock_rank rank);
 void rwlock_wp_destroy(struct rwlock_wp *rw);
 void rwlock_wp_shlock(struct rwlock_wp *rw);
 void rwlock_wp_shunlock(struct rwlock_wp *rw);

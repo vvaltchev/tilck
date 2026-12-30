@@ -350,12 +350,18 @@ static ALWAYS_INLINE bool is_preemption_enabled(void)
  *
  * As the counter, it is no guard against an interrupt handler. The count
  * changes only with the preemption disabled, so it needs no atomic operation:
- * a handler that acquires the same instance leaves the count as it found it. An
- * instance that is all zeros is free: a static one needs no initialization.
+ * a handler that acquires the same instance leaves the count as it found it.
  */
 struct preempt_lock {
-    u32 count;                 /* How many times it is acquired now */
+    u16 count;                 /* How many times it is acquired now */
+    u16 rank;                  /* Its place among the locks: see lock_rank.h */
 };
+
+#define STATIC_PREEMPT_LOCK(r)                                        \
+    {                                                                 \
+        .count = 0,                                                   \
+        .rank = (r),                                                  \
+    }
 
 /* For preempt_lock_release_ex(): do as enable_preemption_nosched() */
 #define PREEMPT_LOCK_NOSCHED                               (1 << 0)
@@ -365,9 +371,10 @@ void debug_preempt_lock_released(void);
 bool debug_is_any_preempt_lock_held(void);
 
 static ALWAYS_INLINE void
-preempt_lock_init(struct preempt_lock *l)
+preempt_lock_init(struct preempt_lock *l, enum lock_rank rank)
 {
     l->count = 0;
+    l->rank = (u16)rank;
 }
 
 static ALWAYS_INLINE void

@@ -34,7 +34,7 @@ static struct mnt_fs *sysfs;
  * It's one for all of them, as there is no room for a lock in each inode: see
  * the STATIC_ASSERT in sysfs_int.h.
  */
-static struct preempt_lock sysfs_mtime_lock;
+static struct preempt_lock sysfs_mtime_lock = STATIC_PREEMPT_LOCK(LRANK_LEAF);
 
 /* Do the permission bits allow open() with the flags `fl`? */
 static bool
@@ -752,8 +752,8 @@ create_sysfs(void)
 
     d->next_inode = 1;
     d->wrt_time = (time_t)get_timestamp();
-    rwlock_wp_init(&d->rwlock, false);
-    kmutex_init(&d->buf_lock, 0);
+    rwlock_wp_init(&d->rwlock, false, LRANK_FS);
+    kmutex_init(&d->buf_lock, 0, LRANK_SYSFS_BUF);
     list_init(&d->dirty_handles);
     d->root = sysfs_create_inode_dir(d, NULL);
 

@@ -53,7 +53,7 @@ static struct task *owner;
  * change together. The interrupt handler only reads `owner`, and the callback
  * runs with the preemption disabled: neither of the two acquires this lock.
  */
-static struct preempt_lock owner_lock;
+static struct preempt_lock owner_lock = STATIC_PREEMPT_LOCK(LRANK_LEAF);
 
 static int
 sb16_alloc_buf(void)

@@ -98,7 +98,7 @@ STATIC_ASSERT(PIPE_ATOMIC_MAX <= PIPE_BUF_SIZE);
  * run preempt-disabled.
  */
 static struct list all_pipes = STATIC_LIST_INIT(all_pipes);
-static struct preempt_lock all_pipes_lock;
+static struct preempt_lock all_pipes_lock = STATIC_PREEMPT_LOCK(LRANK_LEAF);
 #endif /* KRN_HANG_DETECTION */
 
 /*
@@ -723,7 +723,7 @@ struct pipe *create_pipe(void)
     p->on_handle_close = &pipe_on_handle_close;
     p->destory_obj = (void *)&destroy_pipe;
     ringbuf_init(&p->rb, PIPE_BUF_SIZE, 1, p->buf);
-    kmutex_init(&p->mutex, 0);
+    kmutex_init(&p->mutex, 0, LRANK_PIPE);
     kcond_init(&p->writable_cond);
     kcond_init(&p->not_empty_cond);
     kcond_init(&p->err_cond);

@@ -191,7 +191,7 @@ wt_run(enum wt_first_wait first, enum wt_second_wait second, bool by_signal)
     atomic_store(&wt_released, 0);
 
     kcond_init(&wt_cond);
-    kmutex_init(&wt_mutex, 0);
+    kmutex_init(&wt_mutex, 0, LRANK_UNCHECKED);
     ksem_init(&wt_sem, 0, KSEM_NO_MAX);
     kmutex_lock(&wt_mutex);
 
