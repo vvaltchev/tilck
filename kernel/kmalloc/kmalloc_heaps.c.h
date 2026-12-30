@@ -480,7 +480,7 @@ debug_kmalloc_get_used_mem(void)
     struct small_heap_node *pos;
     size_t used = 0;
 
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
     {
         for (int i = 0; i < used_heaps; i++)
             used += heaps[i]->mem_allocated;
@@ -494,6 +494,6 @@ debug_kmalloc_get_used_mem(void)
             used += pos->heap.mem_allocated - SMALL_HEAP_MD_SIZE;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&kmalloc_lock);
     return used;
 }

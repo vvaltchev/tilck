@@ -284,7 +284,7 @@ tilck_sys_dp_get_kmalloc_chunks(ulong u_buf, ulong max_count,
     if (!kbuf)
         return -ENOMEM;
 
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
     {
         debug_kmalloc_chunks_stats_start_read(&ctx);
         while (debug_kmalloc_chunks_stats_next(&ctx, &s, &c)) {
@@ -305,7 +305,7 @@ tilck_sys_dp_get_kmalloc_chunks(ulong u_buf, ulong max_count,
             };
         }
     }
-    enable_preemption();
+    preempt_lock_release(&kmalloc_lock);
 
     rc = copy_to_user((void *)u_buf, kbuf,
                       count * sizeof(struct dp_kmalloc_chunk));
@@ -422,7 +422,7 @@ tilck_sys_dp_get_mem_global_stats(ulong u_out, ulong _2, ulong _3, ulong _4)
     if (user_out_of_range((void *)u_out, sizeof(out)))
         return -EFAULT;
 
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
     {
         for (int i = 0; i < KMALLOC_HEAPS_COUNT; i++) {
 
@@ -449,7 +449,7 @@ tilck_sys_dp_get_mem_global_stats(ulong u_out, ulong _2, ulong _3, ulong _4)
             }
         }
     }
-    enable_preemption();
+    preempt_lock_release(&kmalloc_lock);
 
     if (out.kernel_used >= KMALLOC_FIRST_HEAP_SIZE)
         out.kernel_used -= KMALLOC_FIRST_HEAP_SIZE;

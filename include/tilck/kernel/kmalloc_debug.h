@@ -3,6 +3,14 @@
 #pragma once
 #include <tilck/common/basic_defs.h>
 #include <tilck/kernel/bintree.h>
+#include <tilck/kernel/sched.h>
+
+/*
+ * It guards all the heaps of kmalloc(), with their statistics. kmalloc() and
+ * kfree() acquire it by themselves: it's here for who reads several of the
+ * values below, and needs them to be of the same moment.
+ */
+extern struct preempt_lock kmalloc_lock;
 
 struct debug_kmalloc_heap_info {
 

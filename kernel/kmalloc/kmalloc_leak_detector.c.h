@@ -38,7 +38,7 @@ static void *metadata_copies[KMALLOC_HEAPS_COUNT];
 
 void debug_kmalloc_start_leak_detector(bool save_metadata)
 {
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
 
     bzero(alloc_entries, sizeof(alloc_entries));
     alloc_entries_count = 0;
@@ -72,12 +72,12 @@ void debug_kmalloc_start_leak_detector(bool save_metadata)
 
     leak_detector_enabled = true;
 
-    enable_preemption();
+    preempt_lock_release(&kmalloc_lock);
 }
 
 void debug_kmalloc_stop_leak_detector(bool show_leaks)
 {
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
     leak_detector_enabled = false;
 
     if (!show_leaks)
@@ -132,12 +132,12 @@ end:
         }
     }
 
-    enable_preemption();
+    preempt_lock_release(&kmalloc_lock);
 }
 
 static NO_INLINE void debug_kmalloc_register_alloc(void *vaddr, size_t s)
 {
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
     VERIFY(alloc_entries_count < ARRAY_SIZE(alloc_entries) - 1);
 
 #pragma GCC diagnostic push
@@ -155,18 +155,18 @@ static NO_INLINE void debug_kmalloc_register_alloc(void *vaddr, size_t s)
         .leaked = true,
     };
 
-    enable_preemption();
+    preempt_lock_release(&kmalloc_lock);
 }
 
 static NO_INLINE void debug_kmalloc_register_free(void *vaddr, size_t s)
 {
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
 
     for (u32 i = 0; i < alloc_entries_count; i++) {
         if (alloc_entries[i].vaddr == vaddr) {
             VERIFY(alloc_entries[i].size == s);
             alloc_entries[i].leaked = false;
-            enable_preemption();
+            preempt_lock_release(&kmalloc_lock);
             return;
         }
     }
@@ -174,7 +174,7 @@ static NO_INLINE void debug_kmalloc_register_free(void *vaddr, size_t s)
     panic("free block at %p, allocated (probably) "
           "before the start of the leak detector\n", vaddr);
 
-    enable_preemption(); // in case 'panic' is replaced with a warning.
+    preempt_lock_release(&kmalloc_lock); // in case panic() is just a warning.
 }
 
 #else

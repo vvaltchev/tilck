@@ -123,7 +123,7 @@ void *general_kmalloc(size_t *size, u32 flags)
         kmalloc_inject_skip_count--;
     }
 
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
     {
         const size_t orig_size = *size;
 
@@ -146,7 +146,7 @@ void *general_kmalloc(size_t *size, u32 flags)
             if (~flags & KMALLOC_FL_DONT_ACCOUNT)
                 kmalloc_account_alloc(orig_size);
     }
-    enable_preemption();
+    preempt_lock_release(&kmalloc_lock);
     return res;
 }
 
@@ -169,7 +169,7 @@ void general_kfree(void *ptr, size_t *size, u32 flags)
     if (DEBUG_CHECKS)
         pf_check_kind(LIN_VA_TO_PA(ptr), MAX(*size, 1u), PF_HEAP);
 
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
     {
         if (*size) {
 
@@ -192,7 +192,7 @@ void general_kfree(void *ptr, size_t *size, u32 flags)
                 rc = main_heaps_kfree(ptr, size, flags);
         }
     }
-    enable_preemption();
+    preempt_lock_release(&kmalloc_lock);
 
     if (rc)
         panic("kfree: Heap not found for block: %p\n", ptr);

@@ -30,6 +30,9 @@ size_t kmalloc_get_heap_struct_size(void)
 
 STATIC_ASSERT(sizeof(struct block_node) == KMALLOC_METADATA_BLOCK_NODE_SIZE);
 
+/* All the heaps, and their statistics: see <tilck/kernel/kmalloc_debug.h> */
+struct preempt_lock kmalloc_lock;
+
 static const struct block_node s_new_node; // Just zeros.
 
 /*
@@ -911,12 +914,12 @@ do_deferred_kfree(void *arg)
 {
     struct deferred_kfree_ctx *ctx = arg;
 
-    disable_preemption();
+    preempt_lock_acquire(&kmalloc_lock);
     {
         per_heap_kfree(ctx->h, ctx->ptr, &ctx->user_size, ctx->flags);
         bzero(ctx, sizeof(*ctx));
     }
-    enable_preemption_nosched();
+    preempt_lock_release_ex(&kmalloc_lock, PREEMPT_LOCK_NOSCHED);
 
     if (!is_emerg_deferred_kfree_ctx(ctx))
         kfree_obj(ctx, struct deferred_kfree_ctx);
