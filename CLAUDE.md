@@ -156,9 +156,10 @@ only step that waits for the owner's word is the merge to `master`.
      repository's issue.
    - The agent never pushes, never dispatches CI, never writes to GitHub.
    - The whole section "Test programs never run bare on the host".
-   - On the last commit: CI's configurations on i386 and riscv64, each
-     with `run_all_tests -c`, the unit tests, the x86_64 build and the
-     interactive tests. It reports only what it ran.
+   - What to run on the last commit, chosen by the architect with "How
+     much to test" and written in the brief: from the fast tests with one
+     release build and one riscv64 build, up to all of CI's configurations
+     and the interactive tests. The agent reports only what it ran.
 
 3. **The architect reviews every commit, line by line,** and runs the
    style check on the changed files. What is wrong is fixed in the commit
@@ -172,8 +173,9 @@ only step that waits for the owner's word is the merge to `master`.
    date when the defect has a row there.
 
 5. **Merge to `master` when the owner asks,** and only if both hold: the
-   three kernel workflows are green **on the exact head**, and the review
-   document is up to date. On `exp-work` the workflows are dispatched by
+   three kernel workflows are green **on the exact head**, which is the
+   one hard rule of "How much to test", and the review document is up to
+   date. On `exp-work` the workflows are dispatched by
    hand, by an Opus agent that also reads the failures
    (`scripts/dev/claude/ghci -g kernel`). The package manager's workflow
    starts by itself on a push that touches its files, and then it has to
@@ -232,7 +234,8 @@ make rem         # rebuild image only (drops fatpart + tilck.img)
 # Out-of-tree
 mkdir build-dir && cd build-dir && /abs/path/scripts/cmake_run && make -j
 
-# All configs (slow, useful before push)
+# All configs: many minutes. Too much for each push to a topic branch,
+# and not what lets a commit into master (green CI is): "How much to test"
 ./scripts/adv/gen_other_builds  # builds every scripts/build_generators/* config
 ```
 
@@ -286,6 +289,57 @@ the default does not run any bootloader.
 **Calibrate timeouts to these numbers.** If a run goes 2-3x over,
 something is hung (infinite loop, deadlock, lost wakeup); kill and
 investigate rather than extending the timeout.
+
+### How much to test
+
+**One rule is hard, with no exception: `master` moves only to a commit on
+which every CI workflow is green.** The three kernel workflows on that
+exact commit, and the package manager's one when the push touched its
+files. Everything else in this section is a balance to find each time,
+not a rule to apply.
+
+The tests by what they cost here:
+
+- **Fast**, seconds to a minute: `gtests` (2 s), one test in a VM with
+  `vmrun` (0.3 s), `run_all_tests -c` on the default build (60 s). They
+  run freely, typically for each commit.
+- **In between**, a minute or two each: one release + UBSAN build and one
+  riscv64 build, with the tests of the area. For kernel code they are a
+  rule: see "Cross-config and cross-arch pitfalls".
+- **Slow**, many minutes to tens of minutes: all of CI's configurations
+  on two architectures (`gen_other_builds`), the interactive suite, which
+  needs a build of its own, and for the package manager the full
+  exhaustive lane and mutation.
+
+A change has to be validated before it reaches `master`, and CI will do
+all of it. The question is how much of that to do on this machine first,
+before the push. What it depends on:
+
+- **The change.** How sure are we that it is right, what would a mistake
+  cost, and which test would notice it? One line in the scheduler, in the
+  page fault path or in a section with the preemption disabled can
+  deserve an hour of runs in the stress configurations. A rename, a
+  comment or a new test needs the fast tests.
+- **How CI has been going.** A failure found here costs a minute; one
+  found by CI costs a round of twenty or more, and a mail to the owner.
+  While pushes rarely break CI, the slow tests can be left to it. When
+  they start to break it, the balance moves here: CI's own
+  configurations, and the interactive tests when the change can alter
+  what a terminal shows, until the pushes are clean again.
+- **The machine and the hour.** In a cloud session the machine has no
+  other use, and a local run is faster than a round of CI: test more
+  there. On the owner's machine a long run takes it from him, and it
+  weighs more late in the day than in the morning: say what it costs
+  before starting it, and prefer CI when it would keep the machine busy
+  for long.
+
+Two things are waste on any machine: to run again what CI has verified
+on an identical tree, and to run a slow test for the numbers.
+
+**A new test case is paid for by every later run**, so it has to catch
+something that the others don't. The regression test of a fixed defect
+does: it failed before the fix. Keep it to the case that failed, with no
+sleep in it.
 
 ### Calling kernel `static` functions from gtests: the `STATIC` pattern
 
@@ -502,9 +556,17 @@ and loop over the numbers with the line above, one boot per case.
 
 ## Test programs never run bare on the host
 
-**A program that I or an agent wrote or changed never runs directly on
-this machine. No exception for "just once", "five seconds" or "it only
-reads".** On 2026-12-25 a stress test for job control, run bare to see
+**A program that I or an agent wrote or changed runs in a VM or in the
+sandbox, every time: also "just once", for five seconds, or when it only
+reads.** The global `CLAUDE.md` says to protect the machine in proportion
+to the risk, and this is that same judgment where the protection is
+free: here it is one command, and a run in a VM takes 0.3 s. When safety
+costs nothing there is no trade-off to make, so nobody has to decide
+whether a given probe deserves it. The trade-off comes back only where
+the tools cannot run something ("A refusal is not a thing to get around",
+below), and there the global file's questions decide.
+
+On 2026-12-25 a stress test for job control, run bare to see
 what Linux does, got -1 from a `fork()` that failed and passed it to
 `kill()`. `kill(-1, SIGKILL)` signals every process of the user: the
 desktop, the tmux server and every Claude session died.
@@ -585,9 +647,14 @@ runs in a VM, as any other test.
 3. **Run it with `sandbox probe`**, with the default limits. A higher
    limit (`-t`, `-p`, `-m`) needs a reason that can be said in a line,
    and never goes in to make a failure go away.
-4. **A refusal is final.** If the sandbox refuses to start, `selftest`
-   fails, or the lint complains, stop and report: never run the program
-   another way, never edit the tool to let it through.
+4. **A refusal is not a thing to get around.** If the lint complains,
+   the probe is what changes, never the tool. If the sandbox does not
+   start, `selftest` fails, or the program needs what the sandbox does
+   not give (root, `/dev/kvm`, higher limits than can be justified), the
+   protection is no longer free and the global file's questions apply:
+   what could a bug in this program do? If it could reach the owner's
+   session or his data, it runs in a VM or it does not run: stop and
+   report. It never falls back to the bare host.
 
 A probe written before these rules (the scratch directories of older
 sessions have many) is new code: it passes the lint and a full reading
@@ -1079,8 +1146,16 @@ the cols_80 ladder above.)
 ## Cross-config and cross-arch pitfalls
 
 Default local build (`gcc` + `DEBUG_CHECKS=1` + `KRN_HANG_DETECTION=0`
-+ i386) hides bugs that CI catches. Before declaring done, run one
-release + UBSAN config and one riscv64 build:
++ i386) hides bugs that CI catches: an `ASSERT` that expands to nothing,
+code under a flag that is off, a cast that only a strict architecture
+refuses, a type that is wider on 64 bits. **A change to the C code of the
+kernel is built in one release + UBSAN config and in one riscv64 config
+before it is pushed**: they find most of those bugs a round of CI
+earlier, for a minute or two each. Once is enough, when the series is
+ready; sooner for a change in code that these configurations compile
+differently. The rule is for kernel code only: a change that these builds
+cannot see (documents, the test runners, the package manager) does not
+need them.
 
 ```bash
 CMAKE_ARGS='-DKERNEL_UBSAN=1 -DKRN_HANG_DETECTION=1 -DKRN_MINIMAL_TIME_SLICE=1' \
