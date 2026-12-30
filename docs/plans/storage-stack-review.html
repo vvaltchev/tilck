@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 43 for discussion &middot; 2026-12-29 &middot; branch
+Draft 44 for discussion &middot; 2026-12-29 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -387,20 +387,20 @@ of 500&nbsp;Hz that they were meant to have:
         survives the <code>close()</code> of its descriptor; a system call
         holds a reference to the file it uses, as the threads will
         need.</li>
-    <li>One hundred and eighty-seven of the two hundred and nine
+    <li>One hundred and ninety-one of the two hundred and nine
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
         measured. Three rounds by four agents in parallel fixed fifty-one
         on 2026-12-23 and twice twenty-three on 2026-12-24; in between, the
         stop of a task was redone as in the classic UNIX kernels (<span class="id">D-81</span>).
         Ten more are closed since, seven of them by the work on job
-        control, and twenty on 2026-12-29, five of them with <span class="id">P2</span>.</li>
+        control, and twenty-four on 2026-12-29, five of them with <span class="id">P2</span>.</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Twenty <a href="#defects">open defects</a>, all filed in
-        <code>tilck_issues</code>: nine local ones that need no decision,
+    <li>Sixteen <a href="#defects">open defects</a>, all filed in
+        <code>tilck_issues</code>: five local ones that need no decision,
         eight that wait for a proposal, three that wait for you. One is a
         kernel panic that a program can cause, removing a program that is
         running (<span class="id">D-86</span>).</li>
@@ -547,8 +547,8 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up two hundred and nine
-defects. One hundred and eighty-seven are fixed and two were not
-defects. The twenty that are open are listed in
+defects. One hundred and ninety-one are fixed and two were not
+defects. The sixteen that are open are listed in
 <a href="#defects">section 8</a>: three wait for the inode as the backing object of
 a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
@@ -1265,8 +1265,8 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Two hundred and nine defects were found; one hundred and eighty-seven are
-fixed, and two turned out not to be defects. Of the twenty open ones, nine are
+Two hundred and nine defects were found; one hundred and ninety-one are
+fixed, and two turned out not to be defects. Of the sixteen open ones, five are
 local and need no decision, eight wait for a proposal, and three wait for
 you. Each of them has its issue in <code>vvaltchev/tilck_issues</code>, where
 the bugs of Tilck are: the number is below its ID.
@@ -1324,6 +1324,15 @@ the bugs of Tilck are: the number is below its ID.
         more: <span class="id">D-1</span>, <span class="id">D-83</span>,
         <span class="id">D-157</span>, <span class="id">D-180</span> and
         <span class="id">D-181</span>.</li>
+    <li><b>Later on 2026-12-29,</b> another agent fixed four of the nine
+        new local ones, one commit each: <span class="id">D-201</span> to
+        <span class="id">D-204</span>. One was worse than its row: with
+        <span class="id">D-203</span>, <code>truncate()</code> cut the length
+        to 32 bits in the default build of i386 too. The same agent fixed
+        three defects that <a href="#p2">P2</a> had met, which have an issue
+        and no number here: what <code>fcntl(F_GETFL)</code> returns, a
+        closed descriptor in <code>select()</code>, and the error of
+        <code>pipe2()</code> with no memory.</li>
     <li><b>Without a number here:</b> the defects that the work on job
         control, on the system calls and on the FAT code found and fixed as
         it went. Their lists are in <code>job-control.md</code> (&ldquo;Found
@@ -1346,9 +1355,9 @@ the bugs of Tilck are: the number is below its ID.
 </ul>
 
 <details class="sec">
-<summary>The twenty open defects, and the list of fixed ones</summary>
+<summary>The sixteen open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The one hundred and eighty-seven that are fixed, and where</summary>
+<summary>The one hundred and ninety-one that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -1909,6 +1918,36 @@ the bugs of Tilck are: the number is below its ID.
             <code>/dev/null</code>, <code>/dev/zero</code> and
             <code>/dev/full</code> take any offset. As on Linux.</li>
         </ul></li>
+    <li>Four local ones on 2026-12-29, by one agent, each with a test that
+        failed before:
+        <ul>
+        <li><span class="id">D-201</span> (<code>0bdbfe9d6</code>): the check on
+            the mode in <code>ramfs_futimens()</code> is gone. On Linux the
+            owner of a file sets its times with any mode, and on Tilck every
+            process is the owner.</li>
+        <li><span class="id">D-202</span> (<code>e5421e8a1</code>): each id of
+            <code>chown()</code>, <code>lchown()</code>, <code>fchown()</code>
+            and <code>fchownat()</code> can be 0 or -1. On a read-only
+            filesystem it is still EROFS, as on Linux.</li>
+        <li><span class="id">D-203</span> (<code>20d93d11d</code>): the VFS takes
+            a length of 64 bits, and one that does not fit gives EFBIG with
+            the file as it was, as on Linux. It was worse than its row:
+            <code>truncate()</code>, not <code>ftruncate()</code>, cut the
+            length in the default build too, as the arguments of the
+            path-based functions of the VFS go through a wrapper that takes
+            <code>ulong</code>s.</li>
+        <li><span class="id">D-204</span> (<code>636c1a805</code>): each inode of
+            sysfs has its permission bits and its modification time, as in
+            devfs, and <code>open()</code> checks the bits. A property with no
+            function to write it stays read-only with any mode.</li>
+        </ul></li>
+    <li>Three with an issue and no number here, met during
+        <a href="#p2">P2</a> and fixed on 2026-12-29:
+        <code>fcntl(F_GETFL)</code> returns only the flags of the open file
+        (<code>968989c89</code>); a descriptor that is not open is an EBADF
+        for <code>select()</code> whatever else is ready
+        (<code>431449908</code>); <code>pipe2()</code> with no memory for a
+        handle gives ENOMEM (<code>db7ca9c9f</code>).</li>
     <li>Five with <a href="#p2">P2</a>, on 2026-12-29:
         <ul>
         <li><span class="id">D-180</span> and <span class="id">D-181</span> (<code>759a78285</code>): in
@@ -2070,35 +2109,6 @@ did not confirm it myself.
     <td><code>fat_get_entry()</code>, <code>fs_ops</code></td>
     <td><span class="pill warn">read</span></td>
     <td>a lookup that can fail (<span class="id">P3</span>)</td></tr>
-<tr><td class="id">D-201<br><a href="https://github.com/vvaltchev/tilck_issues/issues/129">#129</a></td>
-    <td><code>utimes()</code> of a file of ramfs that its owner cannot write
-        gives EACCES. On Linux the owner of a file can always set its
-        times.</td>
-    <td><code>ramfs_futimens()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-202<br><a href="https://github.com/vvaltchev/tilck_issues/issues/130">#130</a></td>
-    <td><code>chown(path, -1, -1)</code>, which changes nothing, gives EPERM.
-        Linux gives 0: -1 means &ldquo;leave it as it is&rdquo;. The same for
-        <code>fchown()</code>.</td>
-    <td><code>vfs_chown_impl()</code>, <code>sys_fchown()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-203<br><a href="https://github.com/vvaltchev/tilck_issues/issues/131">#131</a></td>
-    <td>On i386, in a build with <code>KERNEL_64BIT_OFFT=0</code>, not the
-        default, <code>truncate()</code> and <code>ftruncate()</code> cut the
-        length to 32 bits: 4&nbsp;GB + 10 truncates the file to 10 bytes. It
-        has to be an error.</td>
-    <td><code>sys_ia32_truncate64()</code>, <code>sys_ia32_ftruncate64()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing</td></tr>
-<tr><td class="id">D-204<br><a href="https://github.com/vvaltchev/tilck_issues/issues/132">#132</a></td>
-    <td><code>chmod()</code> and <code>utimes()</code> of the files of sysfs
-        fail, as they did in <code>/dev</code>
-        (<span class="id">D-182</span>).</td>
-    <td><code>modules/sysfs/</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>nothing</td></tr>
 <tr><td class="id">D-205<br><a href="https://github.com/vvaltchev/tilck_issues/issues/133">#133</a></td>
     <td>On riscv64, a <code>riscv,isa</code> string of 128 characters or more,
         like QEMU's, is kept without its end, so the line
@@ -4507,9 +4517,9 @@ independent of each other.
         2026-12-23 and 24, in three rounds, for all but the twenty-four
         that the third round found (<span class="id">D-174</span> to <span class="id">D-197</span>)
         and <span class="id">D-155</span>, which waits for your decision.
-        Twenty-three of the twenty-four are closed since. Nine local ones
+        Twenty-three of the twenty-four are closed since. Five local ones
         are left, each with its issue: <span class="id">D-188</span> and
-        <span class="id">D-201</span> to <span class="id">D-208</span>.</td>
+        <span class="id">D-205</span> to <span class="id">D-208</span>.</td>
     <td>One system test per defect that user space can trigger, failing
         before its fix.</td>
     <td>&mdash;</td></tr>
