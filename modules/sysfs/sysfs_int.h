@@ -17,7 +17,7 @@ struct sysfs_inode;
     SYSFS_ENTRY_SIZE                                                  \
     - sizeof(struct bintree_node)                                     \
     - sizeof(struct list_node)                                        \
-    - sizeof(struct ramfs_inode *)                                    \
+    - sizeof(struct sysfs_inode *)                                    \
     - sizeof(u8)                                                      \
 )
 
@@ -55,7 +55,7 @@ struct sysfs_inode {
         struct {
 
             offt num_entries;
-            struct ramfs_entry *entries_tree_root;
+            struct sysfs_entry *entries_tree_root;
             struct list entries_list;
 
         } dir;

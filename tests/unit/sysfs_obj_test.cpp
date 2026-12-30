@@ -222,3 +222,33 @@ TEST_F(sysfs_obj, register_root_obj_with_a_name_in_use)
     prop_b.name = "b";
     EXPECT_EQ(sysfs_register_obj(fs2, nullptr, nullptr, obj), 0);
 }
+
+/* An object can have no properties: it's a directory with no files */
+TEST_F(sysfs_obj, obj_with_no_properties)
+{
+    struct sysobj_prop *no_props[] = { nullptr };
+    struct sysobj_type empty_type = { "empty", no_props };
+    struct sysobj *obj, *custom;
+    struct k_stat64 st;
+    size_t used_mem;
+
+    obj = sysfs_create_obj(&empty_type, nullptr);
+    custom = sysfs_create_custom_obj("custom", nullptr, nullptr);
+    ASSERT_TRUE(obj != nullptr);
+    ASSERT_TRUE(custom != nullptr);
+
+    EXPECT_EQ(sysfs_register_obj(fs, root, "obj", obj), 0);
+    EXPECT_EQ(sysfs_register_obj(fs, root, "custom", custom), 0);
+    EXPECT_EQ(vfs_stat64("/obj", &st, true), 0);
+    EXPECT_EQ(vfs_stat64("/custom", &st, true), 0);
+
+    /* The two that are destroyed leave nothing allocated */
+    used_mem = debug_kmalloc_get_used_mem();
+    obj = sysfs_create_obj(&empty_type, nullptr);
+    custom = sysfs_create_custom_obj("custom", nullptr, nullptr);
+    ASSERT_TRUE(obj != nullptr);
+    ASSERT_TRUE(custom != nullptr);
+    sysfs_destroy_unregistered_obj(obj);
+    sysfs_destroy_unregistered_obj(custom);
+    EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+}

@@ -325,21 +325,21 @@ sysfs_create_obj_va(struct sysobj_type *type,
                     struct sysobj_hooks *hooks,
                     va_list args)
 {
-    void **dyn_prop_data;
+    void **dyn_prop_data = NULL;
     struct sysobj *obj;
     u32 i, prop_cnt;
 
     prop_cnt = sysobj_type_get_prop_count(type);
-    dyn_prop_data = kzalloc_array_obj(void *, prop_cnt);  /* No trailing NULL */
 
-    if (!dyn_prop_data)
+    /* No trailing NULL in this array. With no properties, there is no array */
+    if (prop_cnt && !(dyn_prop_data = kzalloc_array_obj(void *, prop_cnt)))
         return NULL;
 
     for (i = 0; i < prop_cnt; i++)
         dyn_prop_data[i] = va_arg(args, void *);
 
     if (!(obj = sysfs_create_obj_va_arr(type, hooks, dyn_prop_data))) {
-        kfree_array_obj(dyn_prop_data, void *, prop_cnt); /* No trailing NULL */
+        kfree_array_obj(dyn_prop_data, void *, prop_cnt);
         return NULL;
     }
 
@@ -372,7 +372,7 @@ sysfs_create_custom_obj_va(const char *type_name,
 {
     struct sysobj_type *ot;
     struct sysobj *obj;
-    void **dyn_prop_data;
+    void **dyn_prop_data = NULL;
     const u32 prop_cnt = args_cnt / 2;
 
     if (args_cnt % 2) {
@@ -397,9 +397,8 @@ sysfs_create_custom_obj_va(const char *type_name,
         return NULL;
     }
 
-    dyn_prop_data = kzalloc_array_obj(void *, prop_cnt); /* No trailing NULL */
-
-    if (!dyn_prop_data) {
+    /* No trailing NULL in this array. With no properties, there is no array */
+    if (prop_cnt && !(dyn_prop_data = kzalloc_array_obj(void *, prop_cnt))) {
         kfree_array_obj(ot->properties, struct sysobj_prop *, prop_cnt + 1);
         kfree_obj(ot, struct sysobj_type);
         kfree_obj(obj, struct sysobj);
