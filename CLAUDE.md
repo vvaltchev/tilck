@@ -121,6 +121,68 @@ A private repository of the owner, to track Tilck's work and defects.
 **Posting comments on its issues and opening new issues there is always
 allowed: no need to ask for permission.**
 
+## The workflow for a defect: issue, agent, review, push, merge, close
+
+This is the owner's standing order for every defect that is not fixed in
+the commit at hand, whoever finds it: the architect (the main session), an
+agent, a review, CI. **Follow it without asking again at each step.** The
+only step that waits for the owner's word is the merge to `master`.
+
+1. **Confirm and file.** Read the code and confirm the defect, then open
+   an issue in `vvaltchev/tilck_issues` with the label `bug`, in the
+   project of its area, with the status "Decided": what is wrong, what
+   Linux does, **Where:** (function, file) and **Evidence:** (reproduced,
+   measured on both systems, or "by reading"). A true bug is never left as
+   a TODO or as a line of a report. What is not a bug (a cost, a missing
+   feature) gets the label `future`, or goes to `docs/plans/TODO.md`.
+
+2. **An Opus agent fixes it** (`model: opus`, effort `xhigh`), several
+   defects per agent, in one of the worktrees (`../tilck2` to
+   `../tilck5`) on a local branch at the head of `exp-work`: never in the
+   main checkout. A change to the scheduler, to the signals, or to a
+   locking or preemption design is the architect's to write. The brief
+   says, for each defect:
+   - Check it first. If it is not a defect, change nothing and say why.
+   - Measure what Linux does, in the sandbox, before fixing: Tilck
+     behaves as Linux unless there is a design reason.
+   - One commit per defect, self-contained, with a test that **fails
+     before the fix and passes after** wherever a program can trigger the
+     defect; a system test passes on Linux too.
+   - Look at the siblings: every other place with the same mistake.
+   - Nothing beside the defect. What looks wrong nearby is one line of the
+     report, and it gets an issue of its own (step 1) and the next round.
+   - No number of a private issue in a commit message or in the code: on
+     GitHub, `#129` in a commit of `tilck` would link to another
+     repository's issue.
+   - The agent never pushes, never dispatches CI, never writes to GitHub.
+   - The whole section "Test programs never run bare on the host".
+   - On the last commit: CI's configurations on i386 and riscv64, each
+     with `run_all_tests -c`, the unit tests, the x86_64 build and the
+     interactive tests. It reports only what it ran.
+
+3. **The architect reviews every commit, line by line,** and runs the
+   style check on the changed files. What is wrong is fixed in the commit
+   that introduced it, not in a commit on top.
+
+4. **Push to `exp-work`.** It is the unstable topic branch: no need to
+   ask. A commit that is not on `master` yet can still be fixed in place,
+   with a force-push; what is on `master` is never rewritten. Comment on
+   each issue with the commit that fixes it, and bring
+   `docs/plans/storage-stack-review.html` and `session-handoff.md` up to
+   date when the defect has a row there.
+
+5. **Merge to `master` when the owner asks,** and only if both hold: the
+   three kernel workflows are green **on the exact head**, and the review
+   document is up to date. On `exp-work` the workflows are dispatched by
+   hand, by an Opus agent that also reads the failures
+   (`scripts/dev/claude/ghci -g kernel`). The package manager's workflow
+   starts by itself on a push that touches its files, and then it has to
+   be green too. Fast-forward only, then push. If anything is red, an
+   agent fixes it first.
+
+6. **After the merge, close the issues,** each with a comment that names
+   its fix commit.
+
 ## The roadmap: design for now and for years ahead
 
 **Read `docs/plans/ROADMAP.md` before proposing a design, an abstraction or
