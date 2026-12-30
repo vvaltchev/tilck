@@ -379,12 +379,26 @@ __vfs_path_funcs_wrapper(const char *path,
     return rc;
 }
 
+/*
+ * An argument for `func`, that the wrapper takes as an ulong. A larger one does
+ * not compile, as it would lose its high half: give a pointer to it instead, as
+ * vfs_truncate() does. The `+ 0` is for the parameters declared as arrays, that
+ * are pointers: a compiler warns about the sizeof() of one of them.
+ */
+#define VFS_FUNC_ARG(a)                                               \
+    ({                                                                \
+        STATIC_ASSERT(sizeof((a) + 0) <= sizeof(ulong));              \
+        (ulong)(a);                                                   \
+    })
+
 #define vfs_path_funcs_wrapper(path, exlock, res, func, a1, a2, a3)   \
     __vfs_path_funcs_wrapper(path,                                    \
                              exlock,                                  \
                              res,                                     \
                              (vfs_func_impl)(void *)func,             \
-                             (ulong)a1, (ulong)a2, (ulong)a3)
+                             VFS_FUNC_ARG(a1),                        \
+                             VFS_FUNC_ARG(a2),                        \
+                             VFS_FUNC_ARG(a3))
 
 static ALWAYS_INLINE int
 vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
