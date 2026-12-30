@@ -15,6 +15,7 @@
 #include <sys/syscall.h>
 
 #include "devshell.h"
+#include "test_common.h"
 
 void regular_poll_or_select_on_pipe_child(int rfd, int wfd);
 void rearm_poll_or_select_on_pipe_child(int rfd, int wfd);
@@ -641,6 +642,79 @@ int cmd_select8(int argc, char **argv)
     close(empty[1]);
     close(ready[0]);
     close(ready[1]);
+    return wrong != 0;
+
+#else
+    printf("[SKIP]: there is only pselect6() on this architecture\n");
+    return 0;
+#endif
+}
+
+#ifdef SELECT_SYSCALL
+
+/*
+ * select() of `fd`, or of nothing if it's -1, with the timeout `tv`. Returns 1
+ * if it does not end with `exp_err`. As in select8, not with the C library.
+ */
+static int
+select9_check(const char *what, int fd, const long *tv, int exp_err)
+{
+    fd_set set;
+    int rc, err;
+
+    FD_ZERO(&set);
+
+    if (fd >= 0)
+        FD_SET(fd, &set);
+
+    rc = syscall(SELECT_SYSCALL, fd + 1, &set, NULL, NULL, tv);
+    err = rc < 0 ? errno : 0;
+
+    printf("[%s] %s: rc: %d, errno: %d, expected: %d, after: {%ld, %ld}\n",
+           err == exp_err ? "ok" : "WRONG",
+           what, rc, err, exp_err, tv[0], tv[1]);
+
+    return err != exp_err;
+}
+
+#endif
+
+/*
+ * The time left is written in the timeout also when a signal ends the wait. If
+ * the timeout is in read-only memory, select() returns the same without it.
+ */
+int cmd_select9(int argc, char **argv)
+{
+#ifdef SELECT_SYSCALL
+
+    static const long ro_short[2] = { 0, 5000 };
+    static const long ro_long[2] = { 1, 0 };
+    int rc, pid, pipefd[2], wrong = 0;
+
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    wrong += select9_check("read-only", -1, ro_short, 0);
+    pid = sigh_start_sender();
+
+    for (int i = 0; i < 2; i++) {
+
+        long tv[2] = { 1, 0 };
+
+        if (i == 0)
+            wrong += select9_check("no files", -1, tv, EINTR);
+        else
+            wrong += select9_check("a file", pipefd[0], tv, EINTR);
+
+        if (tv[0] != 0 || !IN_RANGE(tv[1], 1, 1000000)) {
+            printf("[WRONG] the time left: it was of 1 second\n");
+            wrong++;
+        }
+    }
+
+    wrong += select9_check("read-only, a signal", -1, ro_long, EINTR);
+    sigh_stop_sender(pid);
+    close(pipefd[0]);
+    close(pipefd[1]);
     return wrong != 0;
 
 #else

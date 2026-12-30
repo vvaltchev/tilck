@@ -438,7 +438,7 @@ int sys_select(int user_nfds,
     u64 ticks = WAIT_FOREVER;
     u64 start, elapsed, left;
     struct k_timeval tv;
-    int rc, copy_rc;
+    int rc;
 
     if (user_tv) {
 
@@ -460,7 +460,7 @@ int sys_select(int user_nfds,
     rc = do_select(user_nfds, user_rfds, user_wfds, user_efds, ticks);
     elapsed = get_ticks() - start;
 
-    if (user_tv && rc >= 0 && elapsed > 0) {
+    if (user_tv && elapsed > 0) {
 
         left = elapsed < ticks ? ticks - elapsed : 0;
 
@@ -469,8 +469,8 @@ int sys_select(int user_nfds,
             .tv_usec = (long)(left % KRN_TIMER_HZ) * (1000000 / KRN_TIMER_HZ),
         };
 
-        if ((copy_rc = copy_to_user(user_tv, &tv, sizeof(tv))))
-            return copy_rc;
+        /* If that's not possible, ignore it: see pwait_write_time_left() */
+        copy_to_user(user_tv, &tv, sizeof(tv));
     }
 
     return rc;
