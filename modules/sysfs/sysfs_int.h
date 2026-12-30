@@ -36,7 +36,7 @@ struct sysfs_inode {
     REF_COUNTED_OBJECT;
 
     enum vfs_entry_type type;
-    tilck_ino_t ino;
+    u32 ino;                         /* see `next_inode` in sysfs_data */
 
     /* What chmod() and utimes() change */
     mode_t perms;                    /* the permission bits */
@@ -57,7 +57,6 @@ struct sysfs_inode {
             offt num_entries;
             struct ramfs_entry *entries_tree_root;
             struct list entries_list;
-            struct sysobj *obj;
 
         } dir;
 
@@ -70,12 +69,20 @@ struct sysfs_inode {
     };
 };
 
+/*
+ * The blocks of kmalloc() have the size of a power of two: past 64 bytes, each
+ * inode would take 128. There are many of them, as each property has one, and
+ * they stay there forever.
+ */
+STATIC_ASSERT(sizeof(struct sysfs_inode) <= 64);
+
 struct sysfs_data {
 
     struct sysfs_inode *root;
+    struct sysobj *root_obj;         /* NULL until it's registered */
 
     struct rwlock_wp rwlock;
-    tilck_ino_t next_inode;
+    u32 next_inode;                  /* counts the inodes ever created */
     time_t wrt_time;
 
     /*

@@ -466,7 +466,7 @@ sysfs_create_files_for_obj(struct sysfs_data *d,
     for (ptr = &obj->type->properties[0]; *ptr != NULL; ptr++, idx++) {
 
         prop = *ptr;
-        i = sysfs_create_inode_file(d, idir, idx);
+        i = sysfs_create_inode_file(d, obj, idx);
 
         if (!i)
             return -ENOMEM;
@@ -539,7 +539,7 @@ sysfs_register_obj(struct mnt_fs *fs,
 
     if (!parent) {
 
-        if (d->root->dir.obj)
+        if (d->root_obj)
             return -EEXIST;
 
         if (name)
@@ -562,7 +562,6 @@ sysfs_register_obj(struct mnt_fs *fs,
      * The entry in the parent directory is the last thing that can fail: the
      * object is there with all of its files, or it's not registered at all.
      */
-    iobj->dir.obj = obj;
     rc = sysfs_create_files_for_obj(d, iobj, obj);
 
     if (!rc && parent)
@@ -571,7 +570,6 @@ sysfs_register_obj(struct mnt_fs *fs,
     if (rc) {
 
         sysfs_destroy_files_for_obj(d, iobj);
-        iobj->dir.obj = NULL;
 
         if (parent)
             sysfs_destroy_inode(d, iobj);
@@ -581,6 +579,8 @@ sysfs_register_obj(struct mnt_fs *fs,
 
     if (parent)
         list_add_tail(&parent->children_list, &obj->node);
+    else
+        d->root_obj = obj;
 
     obj->inode = iobj;
     obj->parent = parent;

@@ -80,13 +80,10 @@ sysfs_get_prop_perms(const struct sysobj_prop_type *pt)
 
 static struct sysfs_inode *
 sysfs_create_inode_file(struct sysfs_data *d,
-                        struct sysfs_inode *parent,
+                        struct sysobj *obj,
                         int prop_idx)
 {
-    ASSERT(parent->type == VFS_DIR);
-
     struct sysfs_inode *i = sysfs_new_inode(d);
-    struct sysobj *obj = parent->dir.obj;
     void **prop_data_arr = obj->prop_data;
 
     if (!i)
