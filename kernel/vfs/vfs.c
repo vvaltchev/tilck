@@ -430,7 +430,7 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
         struct fs_handle_base *hb = *out;
 
         /* open() succeeded, the FS is already retained */
-        hb->fl_flags = flags;
+        hb->fl_flags = flags & OPEN_FILE_FL;
 
         if (type == VFS_FILE && (fs->flags & VFS_FS_RW)) {
             if (flags & (O_WRONLY | O_RDWR)) {

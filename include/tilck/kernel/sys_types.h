@@ -313,6 +313,23 @@ struct k_stat64 {
     O_NONBLOCK                                                        \
 )
 
+/*
+ * The flags of open() that are of the open file: its handle has them, and
+ * fcntl(F_GETFL) returns them. The others are for the opening only (O_CREAT,
+ * O_EXCL, O_NOCTTY, O_TRUNC) or of the descriptor (O_CLOEXEC). The two sets are
+ * the ones of Linux.
+ */
+#define OPEN_FILE_FL (                                                \
+    FCNTL_CHANGEABLE_FL   |                                           \
+    O_ACCMODE             |                                           \
+    O_DIRECTORY           |                                           \
+    O_DSYNC               |                                           \
+    O_LARGEFILE           |                                           \
+    O_NOFOLLOW            |                                           \
+    O_PATH                |                                           \
+    O_SYNC                                                            \
+)
+
 #if defined(__i386__)
 
 /*

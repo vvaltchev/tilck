@@ -2171,3 +2171,61 @@ int cmd_opendir2(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(failures == 0);
     return 0;
 }
+
+#define GETFL1_FILE   "/tmp/getfl1"
+
+/* open() with the flags `fl`: returns 1 if F_GETFL doesn't give `exp` then */
+static int
+getfl1_check(const char *path, int fl, int exp)
+{
+    int fd, res;
+
+    fd = open(path, fl, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    res = fcntl(fd, F_GETFL);
+    close(fd);
+
+    exp |= O_LARGEFILE; /* the C library adds it to the flags of any open() */
+
+    if (res == exp)
+        return 0;
+
+    printf("open(\"%s\", %#o): F_GETFL: %#o, expected: %#o\n",
+           path, fl, res, exp);
+    return 1;
+}
+
+/*
+ * F_GETFL returns the flags of the open file, and not the ones that were just
+ * for the opening, nor the one that is of the descriptor, nor unknown ones.
+ */
+int cmd_getfl1(int argc, char **argv)
+{
+    static const int kept[] = {
+        O_RDONLY, O_WRONLY, O_RDWR, O_APPEND, O_NONBLOCK, O_DSYNC, O_SYNC,
+        O_DIRECT, O_NOFOLLOW, O_NOATIME,
+    };
+
+    static const int dropped[] = {
+        O_CREAT | O_EXCL, O_CREAT, O_EXCL, O_NOCTTY, O_TRUNC, O_CLOEXEC,
+        1 << 23, 1 << 30,
+    };
+
+    const int many = O_NOCTTY | O_CLOEXEC;
+    int rc, wrong = 0;
+
+    /* The first of them creates the file */
+    for (int i = 0; i < ARRAY_SIZE(dropped); i++)
+        wrong += getfl1_check(GETFL1_FILE, O_RDWR | dropped[i], O_RDWR);
+
+    for (int i = 0; i < ARRAY_SIZE(kept); i++)
+        wrong += getfl1_check(GETFL1_FILE, kept[i], kept[i]);
+
+    wrong += getfl1_check("/tmp", O_DIRECTORY | O_CLOEXEC, O_DIRECTORY);
+    wrong += getfl1_check("/dev/null", O_WRONLY | many, O_WRONLY);
+    wrong += getfl1_check("/dev/null", O_NONBLOCK | many, O_NONBLOCK);
+
+    rc = unlink(GETFL1_FILE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return wrong != 0;
+}
