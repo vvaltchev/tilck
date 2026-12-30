@@ -72,6 +72,18 @@ struct process {
     int *set_child_tid;                    /* NOTE: this is an user pointer */
 
     struct kmutex fslock;                  /* protects the handles and `cwd` */
+
+    /*
+     * It guards the signals of the process: the handlers and, in its task, what
+     * is pending, the mask and the stop.
+     *
+     * NOTE: for the moment, only who sends a signal to one process acquires
+     * it. The rest of the code that changes them has just the preemption
+     * disabled: sigaction(), sigprocmask(), process_signals(), execve(), the
+     * exit and the signals sent to a whole group.
+     */
+    struct preempt_lock signals_lock;
+
     mode_t umask;
 
     struct vfs_path cwd;                   /* CWD as a struct vfs_path */

@@ -841,7 +841,7 @@ int tty_wait_for_foreground(struct tty *t, int sig)
         if (is_proc_group_orphaned(pi->pgid))
             return -EIO; /* nobody would continue it */
 
-        disable_preemption();
+        preempt_lock_acquire(&pi->signals_lock);
         {
             /* Not with a signal pending: a stop would come before a SIGKILL */
             interrupted = pending_signals();
@@ -849,7 +849,7 @@ int tty_wait_for_foreground(struct tty *t, int sig)
             if (!interrupted)
                 send_signal_to_group(pi->pgid, sig);
         }
-        enable_preemption();
+        preempt_lock_release(&pi->signals_lock);
 
         if (interrupted)
             return -EINTR;

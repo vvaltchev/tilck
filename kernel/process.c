@@ -225,6 +225,7 @@ void init_process_lists(struct process *pi)
 {
     list_init(&pi->children);
     kmutex_init(&pi->fslock, KMUTEX_FL_RECURSIVE);
+    preempt_lock_init(&pi->signals_lock);
 }
 
 struct task *

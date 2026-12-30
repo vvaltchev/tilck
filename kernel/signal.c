@@ -696,7 +696,7 @@ int send_signal2(int pid, int tid, int signum, int flags)
     struct task *ti;
     int rc = -ESRCH;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
 
     if (!(ti = get_task(tid)))
         goto err_end;
@@ -717,14 +717,18 @@ int send_signal2(int pid, int tid, int signum, int flags)
     if (atomic_load(&ti->state) == TASK_STATE_ZOMBIE)
         goto end; /* do nothing */
 
-    /* TODO: update this code when thread support is added */
-    do_send_signal(ti, signum, flags);
+    preempt_lock_acquire(&ti->pi->signals_lock);
+    {
+        /* TODO: update this code when thread support is added */
+        do_send_signal(ti, signum, flags);
+    }
+    preempt_lock_release(&ti->pi->signals_lock);
 
 end:
     rc = 0;
 
 err_end:
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return rc;
 }
 
