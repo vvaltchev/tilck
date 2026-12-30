@@ -55,3 +55,9 @@ extern const struct termios default_termios;
 extern struct tty *ttys[128]; /* tty0 is not a real tty */
 extern int tty_worker_thread;
 extern struct tty *__curr_tty;
+
+/*
+ * It guards which terminal is on the screen, that is __curr_tty, and the mode
+ * of each one, text or graphics: the two together say who draws there.
+ */
+extern struct preempt_lock curr_tty_lock;

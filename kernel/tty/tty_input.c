@@ -617,7 +617,7 @@ tty_keypress_handler_int(struct tty *t,
 int set_curr_tty(struct tty *t)
 {
     int res = -EPERM;
-    disable_preemption();
+    preempt_lock_acquire(&curr_tty_lock);
     {
         if (__curr_tty->kd_gfx_mode == KD_TEXT) {
 
@@ -629,7 +629,7 @@ int set_curr_tty(struct tty *t)
             res = 0;
         }
     }
-    enable_preemption();
+    preempt_lock_release(&curr_tty_lock);
     return res;
 }
 

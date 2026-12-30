@@ -202,7 +202,8 @@ void tty_setup_for_panic(struct tty *t)
  */
 static void tty_set_kd_gfx_mode(struct tty *t, u32 mode)
 {
-    disable_preemption(); /* ALT + Fn changes the terminal on the screen */
+    /* ALT + Fn changes the terminal on the screen */
+    preempt_lock_acquire(&curr_tty_lock);
     {
         if (t->kd_gfx_mode != mode) {
 
@@ -216,7 +217,7 @@ static void tty_set_kd_gfx_mode(struct tty *t, u32 mode)
             }
         }
     }
-    enable_preemption();
+    preempt_lock_release(&curr_tty_lock);
 }
 
 void tty_restore_kd_text_mode(struct tty *t)
