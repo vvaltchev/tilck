@@ -75,5 +75,11 @@ struct vterm {
 
     term_filter filter;
     void *filter_ctx;
+
+    /*
+     * What the filter has to do after the unit that is being drawn, if any: see
+     * a_after_unit. As soon as it's set, the unit ends.
+     */
+    term_filter_late_func late_func;
 };
 

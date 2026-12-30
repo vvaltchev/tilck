@@ -536,8 +536,9 @@ tty_handle_non_printable_key(struct kb_dev *kb, struct tty *t, u32 key)
 /*
  * The terminal's reply to a query from a program (the cursor position, the
  * device attributes): it goes in the input as if typed, but without the special
- * controls and without echo. It comes from the escape parser, while drawing, so
- * it never waits: when there is no room for the whole reply, it's dropped.
+ * controls and without echo. It comes from the escape parser, right after the
+ * draw unit with the query, so it never waits: when there is no room for the
+ * whole reply, it's dropped.
  */
 void tty_send_reply(struct tty *t, const char *buf, size_t len)
 {

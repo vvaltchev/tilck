@@ -44,6 +44,7 @@ static const struct actions_table_item actions_table[] = {
     [a_simple_del_chars]     = ENTRY(del_chars_in_line, 1),
     [a_simple_erase_chars]   = ENTRY(erase_chars_in_line, 1),
     [a_set_tab_stops]        = ENTRY(set_tab_stops, 2),
+    [a_after_unit]           = ENTRY(after_unit, 5),
 };
 
 #undef ENTRY
@@ -70,6 +71,9 @@ static void term_execute_action(struct vterm *t, struct term_action *a)
         case 4:
             CALL_ACTION_FUNC_2(it->func, t, a->arg16_1, a->arg16_2);
             break;
+        case 5:
+            CALL_ACTION_FUNC_1(it->func, t, a->func);
+            break;
         default:
             NOT_REACHED();
     }
@@ -85,10 +89,25 @@ static void term_execute_action(struct vterm *t, struct term_action *a)
 
 STATIC_ASSERT(VTERM_UNIT_MAX <= TERM_UNIT_MAX_LEN);
 
-static void
+static size_t
 vterm_draw_text(term *t, const char *buf, size_t len, u8 *color, bool last)
 {
-    term_draw_text(t, buf, (u32)len, color, last);
+    return term_draw_text(t, buf, (u32)len, color, last);
+}
+
+/* To be called after each unit where the filter runs: see term_aux.h */
+static void
+vterm_after_unit(term *_t)
+{
+    struct vterm *const t = _t;
+    const term_filter_late_func func = t->late_func;
+
+    ASSERT(in_panic() || !is_preemption_enabled());
+
+    if (func) {
+        t->late_func = NULL;
+        func(t->filter_ctx);
+    }
 }
 
 static size_t
@@ -105,6 +124,7 @@ vterm_write(term *_t,
                                &t->write_lock,
                                VTERM_UNIT_MAX,
                                &vterm_draw_text,
+                               &vterm_after_unit,
                                c,
                                color,
                                interruptible);
@@ -122,6 +142,7 @@ vterm_echo(term *t, const char *buf, size_t len, const u8 *color_ref)
         res = term_draw_echo(t, buf, (u32)len, &color);
     }
     term_unit_end();
+    vterm_after_unit(t);
     return res;
 }
 

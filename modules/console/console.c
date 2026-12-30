@@ -394,6 +394,19 @@ tty_csi_T_handler(u32 *params,
     );
 }
 
+/*
+ * The terminal's reply to a query goes in the input of the tty. That needs the
+ * lock of the tty, which cannot be acquired while drawing. So, the parser keeps
+ * the reply in `ctx->reply`, and this function sends it after the unit: see
+ * a_after_unit. As the unit ends before the next byte is parsed, there is never
+ * more than one reply to keep.
+ */
+static void tty_send_kept_reply(void *ctx_arg)
+{
+    struct twfilter_ctx *const ctx = ctx_arg;
+    tty_send_reply(ctx->t, ctx->reply, strlen(ctx->reply));
+}
+
 static void
 tty_csi_n_handler(u32 *params,
                   int pc,
@@ -403,24 +416,23 @@ tty_csi_n_handler(u32 *params,
                   struct twfilter_ctx *ctx)
 {
     struct tty *const t = ctx->t;
-    char dsr[16] = {0};
 
     if (params[0] == 6) {
 
         /* CPR (Cursor Position Report) */
 
-        snprintk(dsr, sizeof(dsr), "\033[%u;%uR",
+        snprintk(ctx->reply, sizeof(ctx->reply), "\033[%u;%uR",
                  vterm_get_curr_row(t->tstate) + 1,
                  vterm_get_curr_col(t->tstate) + 1);
+
+        term_make_action_after_unit(a, &tty_send_kept_reply);
 
     } else if (params[0] == 5) {
 
         /* DSR (Device Status Report) */
-        snprintk(dsr, sizeof(dsr), "\033[0n");
+        snprintk(ctx->reply, sizeof(ctx->reply), "\033[0n");
+        term_make_action_after_unit(a, &tty_send_kept_reply);
     }
-
-    if (dsr[0])
-        tty_send_reply(t, dsr, strlen(dsr));
 }
 
 static void
@@ -615,10 +627,12 @@ tty_csi_c_handler(u32 *params,
                   struct term_action *a,
                   struct twfilter_ctx *ctx)
 {
-    static const char buf[] = "\033[?6c"; /* meaning: I'm a VT102 */
+    if (params[0] == 0) {
 
-    if (params[0] == 0)
-        tty_send_reply(ctx->t, buf, sizeof(buf) - 1);
+        /* meaning: I'm a VT102 */
+        snprintk(ctx->reply, sizeof(ctx->reply), "\033[?6c");
+        term_make_action_after_unit(a, &tty_send_kept_reply);
+    }
 }
 
 static void

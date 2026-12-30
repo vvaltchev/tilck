@@ -31,6 +31,7 @@ enum term_action_type {
     a_simple_del_chars,
     a_simple_erase_chars,
     a_set_tab_stops,
+    a_after_unit,                 // [4]
 };
 
 /*
@@ -50,6 +51,12 @@ enum term_action_type {
  *
  *    [3] set modes: (arg1: any number of `enum term_mode`, arg2: on or off).
  *          A sequence can change more than one, but it makes just one action.
+ *
+ *    [4] after unit: (func: a function of the filter). The filter runs while
+ *          drawing, where no lock can be acquired: see term_aux.h. What needs
+ *          one is in `func`. The unit ends here, before the next byte goes to
+ *          the filter, and then the terminal calls `func` with the context of
+ *          the filter.
  */
 
 enum term_mode {
@@ -84,6 +91,8 @@ enum term_del_type {
 #define TERM_ACTION_ARG_BITS                             12
 #define TERM_ACTION_ARG_MAX    U32_BITMASK(TERM_ACTION_ARG_BITS)
 
+typedef void (*term_filter_late_func)(void *filter_ctx);
+
 struct term_action {
 
     union {
@@ -112,6 +121,12 @@ struct term_action {
 
             u16 arg16_1;
             u16 arg16_2;
+        };
+
+        struct {
+            u32 type5  :  8;
+            u32 unused5: 24;
+            term_filter_late_func func;
         };
     };
 };
@@ -297,6 +312,15 @@ term_make_action_simple_erase_chars(struct term_action *a, u16 num)
     *a = (struct term_action) {
         .type1 = a_simple_erase_chars,
         .arg = num,
+    };
+}
+
+static ALWAYS_INLINE void
+term_make_action_after_unit(struct term_action *a, term_filter_late_func func)
+{
+    *a = (struct term_action) {
+        .type5 = a_after_unit,
+        .func = func,
     };
 }
 

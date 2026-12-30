@@ -143,12 +143,44 @@ static bool term_write_is_interrupted(void)
     return pending_signals() || get_curr_task()->stop_pending;
 }
 
+static void term_leave_unit(term *t, term_after_unit_func after_unit)
+{
+    term_unit_end();
+
+    if (after_unit)
+        after_unit(t);
+}
+
+/*
+ * Draws `len` bytes in the unit of the caller. That's one unit, unless the
+ * terminal has something to do in the middle of them: see term_draw_func.
+ */
+static void
+term_draw_in_unit(term *t,
+                  term_draw_func draw,
+                  term_after_unit_func after_unit,
+                  const char *buf,
+                  size_t len,
+                  u8 *color,
+                  bool last)
+{
+    size_t n;
+
+    while ((n = draw(t, buf, len, color, last)) < len) {
+        term_leave_unit(t, after_unit);
+        term_unit_begin();
+        buf += n;
+        len -= n;
+    }
+}
+
 /*
  * A write on a terminal. A caller that can sleep holds the terminal's write
  * mutex for the whole write, and draws it unit by unit: two such writes never
  * interleave, while printk(), the scrolling and the echo of what is typed,
  * which do not take the mutex, land between two units. So, who types never
- * waits for a program. A caller that cannot sleep draws its write as one unit.
+ * waits for a program. A caller that cannot sleep draws its write as one unit,
+ * unless the terminal ends it earlier: see term_draw_func.
  *
  * The color is read when the write has got its turn: the one before it can have
  * left another color on the terminal.
@@ -169,6 +201,7 @@ term_write_in_units(term *t,
                     struct kmutex *write_lock,
                     size_t unit_max,
                     term_draw_func draw,
+                    term_after_unit_func after_unit,
                     struct io_cursor *c,
                     const u8 *color_ref,
                     bool interruptible)
@@ -190,11 +223,12 @@ term_write_in_units(term *t,
         term_unit_begin();
         {
             while ((n = io_copy_from(c, chunk, sizeof(chunk))) > 0) {
-                draw(t, chunk, n, &color, !c->left);
+                term_draw_in_unit(t, draw, after_unit,
+                                  chunk, n, &color, !c->left);
                 tot += n;
             }
         }
-        term_unit_end();
+        term_leave_unit(t, after_unit);
         return tot;
     }
 
@@ -212,11 +246,17 @@ term_write_in_units(term *t,
             n = term_unit_len(chunk, have, unit_max);
             last = n == have && (!c->left || c->err);
 
-            term_unit_begin();
+            /* The unit and what comes after it: nobody else runs in between */
+            disable_preemption();
             {
-                draw(t, chunk, n, &color, last);
+                term_unit_begin();
+                {
+                    term_draw_in_unit(t, draw, after_unit,
+                                      chunk, n, &color, last);
+                }
+                term_leave_unit(t, after_unit);
             }
-            term_unit_end();
+            enable_preemption();
 
             tot += n;
             have -= n;

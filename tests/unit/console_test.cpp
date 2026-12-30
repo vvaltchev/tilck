@@ -1653,6 +1653,107 @@ TEST_F(console_test_reply_path, reply_is_dropped_when_input_is_full)
     ASSERT_EQ(ringbuf_get_elems(rb), 6u);
 }
 
+/*
+ * The lock of the drawing comes after all the other ones, except the FPU's. So,
+ * nobody acquires `lock` while drawing. This looks at each acquire of any lock:
+ * the first one of a drawing is its own, and then the count of `lock` must not
+ * grow up to the end of it.
+ */
+class not_while_drawing : public KernelSingleton {
+
+    struct preempt_lock *const lock;
+    u32 last_count = 0;
+
+public:
+
+    int wrong_acquires = 0;
+
+    explicit not_while_drawing(struct preempt_lock *l) : lock(l) { }
+
+    void debug_preempt_lock_acquired() override {
+
+        if (preempt_lock_is_held(&drawing_lock) && lock->count > last_count)
+            wrong_acquires++;
+
+        last_count = lock->count;
+        KernelSingleton::debug_preempt_lock_acquired();
+    }
+};
+
+/*
+ * A query can be anywhere in a text, together with other ones. All the replies
+ * go in the input, in the order of the queries, and each one is sent when the
+ * draw unit with its query has ended.
+ */
+TEST_F(console_test_reply_path, replies_are_sent_after_the_drawing)
+{
+    string many_queries, many_replies;
+
+    for (int i = 0; i < 50; i++) {
+        many_queries += i % 2 ? "\033[6n" : "\033[c";
+        many_replies += i % 2 ? "\033[1;1R" : "\033[?6c";
+    }
+
+    const struct {
+        string text;
+        string on_screen;
+        string replies;
+    } cases[] = {
+        { "\033[6n", "", "\033[1;1R" },
+        { "ab\033[5n", "ab", "\033[0n" },
+        {
+            "ab\033[6n\033[ccd\033[5n\033[6ne",
+            "abcde",
+            "\033[1;3R\033[?6c\033[0n\033[1;5R"
+        },
+        { "\033[4095;4095H\033[6n\033[H", "", "\033[5;20R" },
+        { many_queries + "x", "x", many_replies },
+    };
+
+    not_while_drawing tty_lock(&t->tty_lock);
+
+    for (const auto &c : cases) {
+        for (bool can_sleep : { false, true }) {
+
+            char buf[512] = {0};
+
+            console_write("\033c");
+
+            if (can_sleep)
+                force_enable_preemption();
+
+            EXPECT_EQ(console_write(c.text.data(), c.text.size()),
+                      c.text.size());
+
+            if (can_sleep)
+                disable_preemption();
+
+            drain_tty_input(buf, sizeof(buf) - 1);
+            EXPECT_EQ(string(buf), c.replies);
+            EXPECT_EQ(cursor_row, 0);
+            EXPECT_EQ(cursor_col, c.on_screen.size());
+
+            for (size_t i = 0; i < c.on_screen.size(); i++) {
+                EXPECT_EQ(vgaentry_get_char(test_video_framebuffer[0][i]),
+                          c.on_screen[i]);
+            }
+        }
+    }
+
+    /* The same for a query that is typed, with the echo as it is */
+    console_write("\033c");
+    set_lflags(ICANON | ECHOCTL, false);
+    set_lflags(ECHO, true);
+
+    for (char c : string("\033[6n"))
+        feed_key((u8)c);
+
+    char buf[32] = {0};
+    drain_tty_input(buf, sizeof(buf) - 1);
+    EXPECT_STREQ(buf, "\033[6\033[1;1Rn");
+    EXPECT_EQ(tty_lock.wrong_acquires, 0);
+}
+
 /* =============================================================== */
 /* Cluster 11: state-machine edge cases                            */
 /* =============================================================== */

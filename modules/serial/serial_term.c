@@ -197,11 +197,12 @@ sterm_send_text(struct sterm *t, const char *buf, size_t len, bool onlcr)
     }
 }
 
-static void
+static size_t
 sterm_draw(term *_t, const char *buf, size_t len, u8 *color, bool last)
 {
     struct sterm *const t = _t;
     sterm_send_text(t, buf, len, t->onlcr);
+    return len;
 }
 
 static size_t
@@ -216,6 +217,7 @@ sterm_write(term *_t,
                                &t->write_lock,
                                STERM_UNIT_MAX,
                                &sterm_draw,
+                               NULL,
                                c,
                                color,
                                interruptible);

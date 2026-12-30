@@ -20,6 +20,7 @@ struct twfilter_ctx {
 
     char param_bytes[64];    /* zero-terminated */
     char tmpbuf[16];
+    char reply[16];          /* zero-terminated: see tty_send_kept_reply() */
 
     u16 sub_params;          /* bit N: the param N is a part of the previous */
     u8 pbc;                  /* param bytes count */

@@ -108,19 +108,25 @@ term_filter_byte(struct vterm *const t,
  * filter's last change is left there for the next unit of the same write.
  * Only the last unit of a write updates the visible cursor: any drawing
  * between two units (printk(), the echo) updates it itself.
+ *
+ * Returns the bytes drawn: it stops where the unit has to end, see
+ * a_after_unit. That can be before the first of them, as this text may not be
+ * the first one of its unit.
  */
-static void
+static u32
 term_draw_text(struct vterm *const t,
                const char *buf,
                u32 len,
                u8 *color,
                bool last)
 {
+    u32 n;
+
     ts_scroll_to_bottom(t);
 
-    for (u32 i = 0; i < len; i++) {
+    for (n = 0; n < len && !t->late_func; n++) {
 
-        char c = buf[i];
+        char c = buf[n];
         struct term_action a = { .type1 = a_none };
 
         if (LIKELY(term_filter_byte(t, &c, color, &a)))
@@ -130,10 +136,12 @@ term_draw_text(struct vterm *const t,
             term_execute_action(t, &a);
     }
 
-    if (last && t->cursor_enabled) {
+    if (last && n == len && t->cursor_enabled) {
         t->vi->enable_cursor();
         ts_draw_cursor(t);
     }
+
+    return n;
 }
 
 /* Direct write without any filter nor move_cursor/flush */
@@ -626,3 +634,13 @@ term_action_set_scroll_region(struct vterm *const t, u16 start, u16 end)
 }
 
 DEFINE_TERM_ACTION_2(set_scroll_region, u16, u16)
+
+/* Nothing to do in the unit: see vterm_after_unit() */
+static void
+term_action_after_unit(struct vterm *const t, term_filter_late_func func)
+{
+    ASSERT(!t->late_func);
+    t->late_func = func;
+}
+
+DEFINE_TERM_ACTION_1(after_unit, term_filter_late_func)
