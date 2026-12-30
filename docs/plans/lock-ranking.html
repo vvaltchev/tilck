@@ -287,6 +287,7 @@ svg.dia text.w600 { font-weight: 600; }
 }
 .ladder { width: min(92vw, 80rem); margin-left: calc((100% - min(92vw, 80rem)) / 2); background: var(--bg); }
 @media (max-width: 1000px) { .ladder { width: auto; margin-left: 0; } }
+.ladder td.num { font-family: var(--mono); font-weight: 600; white-space: nowrap; text-align: right; }
 .ladder tr.fam code { text-transform: none; letter-spacing: 0; }
 svg.dia .slp { fill: var(--add-bg); stroke: var(--ok); }
 svg.dia .nsl { fill: var(--panel); stroke: var(--muted); }
@@ -312,7 +313,8 @@ Lock ranking: every lock of the kernel gets a place in one list, and a debug
 build refuses an acquire that goes against the list.
 </p>
 <p class="meta">
-<span class="pill warn">proposed, 2026-12-30</span> &nbsp; Nothing here is
+<span class="pill warn">proposed, 2026-12-30</span> &nbsp;
+<span class="pill ok">three points decided</span> &nbsp; Nothing here is
 implemented. Read on the tree at <code>d0ce60c37</code> (round 1 of
 <code>preempt_lock</code>). The map of the locks was made by three agents, by
 reading; the order, the rules and the choices are mine.
@@ -327,7 +329,7 @@ The sections with the preemption disabled are in
 <li><a href="#check">How it is checked</a></li>
 <li><a href="#first">What has to change first</a></li>
 <li><a href="#later">What the list says about the code to come</a></li>
-<li><a href="#questions">Questions for you</a></li>
+<li><a href="#questions">What you decided, and questions for you</a></li>
 <li><a href="#steps">The steps</a></li>
 <li><a href="#map">How the map was made</a></li>
 </ol></nav>
@@ -337,7 +339,7 @@ The sections with the preemption disabled are in
 <div class="stats">
 <div class="stat"><b>29</b><span>locks with a name, and the 18 of ACPICA as one group</span></div>
 <div class="stat"><b>284</b><span>pairs found: &ldquo;A is held when B is taken&rdquo;</span></div>
-<div class="stat"><b>24</b><span>ranks proposed: 10 for the locks that can wait, 14 for the ones that cannot</span></div>
+<div class="stat"><b>24</b><span>ranks proposed, numbered up to 10000 with room between them</span></div>
 <div class="stat"><b>5</b><span>places that take two locks against the list, to change first</span></div>
 </div>
 
@@ -347,14 +349,14 @@ The sections with the preemption disabled are in
 <li>Each lock gets a <b>rank</b> when it is initialized: a place in one list,
     written in one header. The list goes from the outermost lock to the
     innermost.</li>
-<li><b>One rule:</b> a lock is acquired only if its rank comes after the rank
-    of every lock that is already held.</li>
+<li><b>One rule:</b> a lock is acquired only if its rank is higher than the
+    rank of every lock that is already held.</li>
 <li>The locks that can wait (<code>kmutex</code>, <code>rwlock</code>) are
     all in the first part of the list, the ones that cannot
     (<code>preempt_lock</code>) in the second. So the same rule also says:
     <b>never wait for a lock with a <code>preempt_lock</code> held</b>.</li>
 <li>A debug build checks the rule at each acquire and stops with the two
-    names. A release build has no code for it and no larger structure.</li>
+    ranks. A release build has no code for it.</li>
 </ul>
 <p><b>What the map found.</b></p>
 <ul>
@@ -366,9 +368,10 @@ The sections with the preemption disabled are in
     of them becomes a real lock.</li>
 <li>Three defects that are not about the order, filed in the tracker.</li>
 </ul>
-<p><b>What I need from you:</b> four answers, in
-<a href="#questions">chapter 7</a>. The first one decides where
-<code>printk()</code> stands.</p>
+<p><b>What you decided:</b> <code>printk()</code> works under any lock; the
+ranks are numbers up to 10000, with room to add one between two; only a
+recursive lock is taken again by its holder. <b>What I still need from
+you:</b> three answers, in <a href="#questions">chapter 7</a>.</p>
 </div>
 
 <h2 id="rule">2. The rule</h2>
@@ -376,9 +379,11 @@ The sections with the preemption disabled are in
 <div class="short">
 <ul>
 <li><b>Law 1.</b> A lock has one rank, for its whole life. To acquire a lock,
-    every lock held must have a rank that comes before.</li>
-<li><b>Law 2.</b> The same lock taken again by who holds it is not an
-    acquire: nothing is checked.</li>
+    every lock held must have a lower rank.</li>
+<li><b>Law 2.</b> A <em>recursive</em> lock that its holder takes again is
+    not compared with the ranks held: its order was checked the first time,
+    and the holder of a lock never waits for it. A lock that is not
+    recursive, taken again by its holder, is a mistake, as it is today.</li>
 <li><b>Law 3.</b> Two locks of the same rank are never held together. One
     rank is an exception, with a condition: see below.</li>
 </ul>
@@ -389,9 +394,9 @@ The sections with the preemption disabled are in
 <text x="0" y="12" class="lab">THE LIST, FROM THE OUTERMOST LOCK TO THE INNERMOST</text>
 
 <rect class="slp" x="0" y="26" width="430" height="34" rx="4"/>
-<text x="215" y="48" text-anchor="middle" class="w600">ranks 1 to 10: the locks that can wait</text>
+<text x="215" y="48" text-anchor="middle" class="w600">ranks below 5000: the locks that can wait</text>
 <rect class="nsl" x="440" y="26" width="480" height="34" rx="4"/>
-<text x="680" y="48" text-anchor="middle" class="w600">ranks 11 to 24: the locks that cannot wait</text>
+<text x="680" y="48" text-anchor="middle" class="w600">ranks 5000 to 10000: the locks that cannot wait</text>
 
 <text x="0" y="96" class="okt w600">Allowed</text>
 <rect class="bx" x="90" y="80" width="120" height="24" rx="3"/><text x="150" y="97" text-anchor="middle" class="mono">FD_TABLE</text>
@@ -420,7 +425,7 @@ The sections with the preemption disabled are in
 <path class="aro" d="M210 272 H264" marker-end="url(#aho)"/>
 <rect class="bx" x="270" y="260" width="80" height="24" rx="3"/><text x="310" y="277" text-anchor="middle" class="mono">FS</text>
 <path class="aro dash" d="M310 260 C 290 236, 170 236, 150 258" marker-end="url(#aho)"/>
-<text x="365" y="277" class="m">then FD_TABLE again: the same lock, by its holder (law 2)</text>
+<text x="365" y="277" class="m">then FD_TABLE again: a recursive lock, by its holder (law 2)</text>
 </svg>
 <p class="cap">The names are the ranks of <a href="#ranks">chapter 3</a>. The
 second &ldquo;refused&rdquo; is the mistake that the kernel does not see today
@@ -433,6 +438,39 @@ a new lock has to be given a place in it, which is a design decision that
 somebody takes and somebody reviews. The cost is that the order between two
 locks that have nothing to do with each other is a choice too. Each of those
 choices is marked in the table.</p>
+
+<details class="more">
+<summary>Details: law 2, and which locks are recursive</summary>
+<p><span class="pill ok">decided</span> Law 2 gives nothing to a lock that
+it did not have. A lock can be taken again by its holder only if its type
+says so and <b>counts</b> the acquires, as today:</p>
+<div class="tbl"><table>
+<tr><th>The lock</th><th>Recursive?</th><th>Its count</th><th>A second acquire by the holder</th></tr>
+<tr><td>Every <code>preempt_lock</code></td><td>Yes, all of them: it is in the design that you approved</td>
+    <td><code>count</code>, in each instance</td><td>The count goes up. The ranks are not compared.</td></tr>
+<tr><td><code>process.fslock</code></td><td>Yes: <code>KMUTEX_FL_RECURSIVE</code></td>
+    <td><code>lock_count</code></td><td>The same.</td></tr>
+<tr><td><code>ramfs_inode.rwlock</code>, exclusive side</td><td>Yes, by its init; no path uses it today</td>
+    <td><code>rc</code></td><td>The same. The flag can go, if you prefer the strict form.</td></tr>
+<tr><td>Every other <code>kmutex</code></td><td>No</td><td>&mdash;</td>
+    <td>The ASSERT of <code>kmutex_lock()</code> fails, as today.</td></tr>
+<tr><td>Every other reader-writer lock, and the shared side of all of them</td><td>No</td><td>&mdash;</td>
+    <td>Today: the task waits for itself forever, and nothing says so. With the ranks: refused by law 3, as a lock of that rank is held already.</td></tr>
+</table></div>
+<p><b>Why the ranks are not compared for a recursive lock.</b> Take the lock
+of the descriptors (rank 500), then the lock of a file system (rank 1500),
+then the first one again, as <code>open()</code> does with a relative path.
+By the numbers that is 500 after 1500. But the task holds that lock already:
+it cannot wait for it, so no deadlock can come from this acquire. The order
+that matters, 500 before 1500, was checked when the lock was really
+acquired.</p>
+<p><b>How the check knows</b> that it is the holder who asks: from the lock's
+own state, never from a guess. For a <code>kmutex</code> the owner is the
+current task and the flag is set. For a reader-writer lock the exclusive
+owner is the current task and it is recursive. For a
+<code>preempt_lock</code> the count is above zero: such a lock is never held
+at a switch, so a count above zero means that who runs now holds it.</p>
+</details>
 
 <details class="more">
 <summary>Details: what has no rank, and why</summary>
@@ -470,95 +508,97 @@ process tells the parent: the lock of the child is held, and the lock of the
 parent is taken inside. All of that happens inside the tasks' lock. So the
 rule for this rank is: <b>several signals' locks, only while the tasks' lock
 is held</b>. The tasks' lock is then what keeps two such chains apart, and the
-order among the signals' locks does not matter. Question 2 is about this.</p>
+order among the signals' locks does not matter. Question 1 is about this.</p>
 </details>
 
 <h2 id="ranks">3. The ranks</h2>
 
 <div class="short">
-<p>The outermost lock first. <b>Bold</b> in the last column: the order of
-this rank with its neighbours is a choice, as no code takes them together
+<p>The outermost lock first. <span class="pill ok">decided</span> The
+numbers go up to 10000 and leave room: a new rank takes a number between two
+others, and no other rank changes. <b>Bold</b> in the last column: the order
+of this rank with its neighbours is a choice, as no code takes them together
 today.</p>
 </div>
 
 <div class="tbl ladder"><table>
-<tr><th>#</th><th>Rank</th><th>The locks</th><th>How many</th><th>What it guards</th><th>Why here</th></tr>
+<tr><th>Number</th><th>Rank</th><th>The locks</th><th>How many</th><th>What it guards</th><th>Why here</th></tr>
 
-<tr class="fam"><td colspan="6">The locks that can wait: <code>kmutex</code>, <code>rwlock_wp</code></td></tr>
-<tr><td>1</td><td class="r">FD_TABLE</td><td class="n">process.fslock</td><td>one in each process</td>
+<tr class="fam"><td colspan="6">Below 5000, the locks that can wait: <code>kmutex</code>, <code>rwlock_wp</code></td></tr>
+<tr><td class="num">500</td><td class="r">FD_TABLE</td><td class="n">process.fslock</td><td>one in each process</td>
     <td>The table of the descriptors, the current directory</td>
     <td>Held by <code>open()</code>, <code>chdir()</code>, <code>dup()</code> around everything else. The only lock that its holder really takes again.</td></tr>
-<tr><td>2</td><td class="r">OPEN_FILE</td><td class="n">fs_handle_base.lock</td><td>one in each open file</td>
+<tr><td class="num">1000</td><td class="r">OPEN_FILE</td><td class="n">fs_handle_base.lock</td><td>one in each open file</td>
     <td>The position in the file</td>
-    <td>Around a whole <code>read()</code> or <code>write()</code>. <b>Never held with rank 1 today.</b></td></tr>
-<tr><td>3</td><td class="r">FS</td><td class="n">ramfs_data.rwlock<br>devfs_data.rwlock<br>sysfs_data.rwlock</td><td>one in each file system</td>
+    <td>Around a whole <code>read()</code> or <code>write()</code>. <b>Never held with <code>FD_TABLE</code> today.</b></td></tr>
+<tr><td class="num">1500</td><td class="r">FS</td><td class="n">ramfs_data.rwlock<br>devfs_data.rwlock<br>sysfs_data.rwlock</td><td>one in each file system</td>
     <td>The tree of the names</td>
     <td>A path walk holds it. One rank for all the file systems: two are never locked together.</td></tr>
-<tr><td>4</td><td class="r">MOUNTS</td><td class="n">mp_mutex</td><td>global</td>
+<tr><td class="num">2000</td><td class="r">MOUNTS</td><td class="n">mp_mutex</td><td>global</td>
     <td>The table of the mount points</td>
-    <td>Every path walk takes it inside rank 3.</td></tr>
-<tr><td>5</td><td class="r">INODE</td><td class="n">ramfs_inode.rwlock</td><td>one in each inode</td>
+    <td>Every path walk takes it inside <code>FS</code>.</td></tr>
+<tr><td class="num">2500</td><td class="r">INODE</td><td class="n">ramfs_inode.rwlock</td><td>one in each inode</td>
     <td>The contents and the size of a file</td>
-    <td>Inside ranks 1, 2 and 3. <b>No tie with rank 4.</b></td></tr>
-<tr><td>6</td><td class="r">PIPE</td><td class="n">pipe.mutex</td><td>one in each pipe</td>
+    <td>Inside the three above <code>MOUNTS</code>. <b>No tie with <code>MOUNTS</code>.</b></td></tr>
+<tr><td class="num">3000</td><td class="r">PIPE</td><td class="n">pipe.mutex</td><td>one in each pipe</td>
     <td>The buffer and the two ends</td>
-    <td><b>Never with another lock that waits.</b> It is the contents of an object, as rank 5.</td></tr>
-<tr><td>7</td><td class="r">TERM_WRITE</td><td class="n">vterm.write_lock<br>sterm.write_lock</td><td>one in each terminal</td>
+    <td><b>Never with another lock that waits.</b> It is the contents of an object, as <code>INODE</code>.</td></tr>
+<tr><td class="num">3500</td><td class="r">TERM_WRITE</td><td class="n">vterm.write_lock<br>sterm.write_lock</td><td>one in each terminal</td>
     <td>A whole write: two programs do not mix</td>
-    <td><b>Never with another lock that waits.</b> The same level as ranks 5 and 6.</td></tr>
-<tr><td>8</td><td class="r">SYSFS_BUF</td><td class="n">sysfs_data.buf_lock</td><td>one in each sysfs</td>
+    <td><b>Never with another lock that waits.</b> The same level as the two above.</td></tr>
+<tr><td class="num">4000</td><td class="r">SYSFS_BUF</td><td class="n">sysfs_data.buf_lock</td><td>one in each sysfs</td>
     <td>The buffers of the open files of sysfs</td>
-    <td>Inside ranks 1 to 4. The callbacks of the properties run with it held.</td></tr>
-<tr><td>9</td><td class="r">ACPI</td><td class="n">the 18 of ACPICA</td><td>a group</td>
+    <td>Inside the first four. The callbacks of the properties run with it held.</td></tr>
+<tr><td class="num">4500</td><td class="r">ACPI</td><td class="n">the 18 of ACPICA</td><td>a group</td>
     <td>The interpreter, the namespace, the tables</td>
-    <td>A read of a battery's file gets here from rank 8. ACPICA has its own order inside: only the entry is checked.</td></tr>
-<tr><td>10</td><td class="r">RWLOCK_STATE</td><td class="n">rwlock_wp.m</td><td>one in each rwlock</td>
+    <td>A read of a battery's file gets here from <code>SYSFS_BUF</code>. ACPICA has its own order inside: only the entry is checked.</td></tr>
+<tr><td class="num">4900</td><td class="r">RWLOCK_STATE</td><td class="n">rwlock_wp.m</td><td>one in each rwlock</td>
     <td>The counters of a reader-writer lock</td>
-    <td>Taken for a few instructions by every acquire <em>and every release</em> of ranks 3 and 5, so with any of the above held. Nothing is taken inside.</td></tr>
+    <td>Taken for a few instructions by every acquire <em>and every release</em> of <code>FS</code> and <code>INODE</code>, so with any of the above held. Nothing is taken inside.</td></tr>
 
-<tr class="fam"><td colspan="6">The locks that cannot wait: <code>preempt_lock</code></td></tr>
-<tr><td>11</td><td class="r">TTY</td><td class="n">tty.tty_lock</td><td>one in each terminal</td>
+<tr class="fam"><td colspan="6">From 5000, the locks that cannot wait: <code>preempt_lock</code></td></tr>
+<tr><td class="num">5200</td><td class="r">TTY</td><td class="n">tty.tty_lock</td><td>one in each terminal</td>
     <td>The input, the settings, the session</td>
-    <td>Outside rank 13 in <code>tty_take()</code>, TIOCSPGRP, Ctrl+C and, since its fix, TIOCNOTTY.</td></tr>
-<tr><td>12</td><td class="r">CURR_TTY</td><td class="n">curr_tty_lock</td><td>global</td>
+    <td>Outside <code>TASKS</code> in <code>tty_take()</code>, TIOCSPGRP, Ctrl+C and, since its fix, TIOCNOTTY.</td></tr>
+<tr><td class="num">5500</td><td class="r">CURR_TTY</td><td class="n">curr_tty_lock</td><td>global</td>
     <td>Which terminal is on the screen</td>
-    <td><b>No tie with ranks 11 and 13.</b> A request on a terminal that asks &ldquo;am I on the screen?&rdquo; is the likely nesting.</td></tr>
-<tr><td>13</td><td class="r">TASKS</td><td class="n">tasks_lock</td><td>global</td>
+    <td><b>No tie with its two neighbours.</b> A request on a terminal that asks &ldquo;am I on the screen?&rdquo; is the likely nesting.</td></tr>
+<tr><td class="num">5800</td><td class="r">TASKS</td><td class="n">tasks_lock</td><td>global</td>
     <td>The table of the tasks, the family ties</td>
-    <td>Outside rank 14 for every signal that is sent.</td></tr>
-<tr><td>14</td><td class="r">SIGNALS</td><td class="n">process.signals_lock</td><td>one in each process</td>
+    <td>Outside <code>SIGNALS</code> for every signal that is sent.</td></tr>
+<tr><td class="num">6100</td><td class="r">SIGNALS</td><td class="n">process.signals_lock</td><td>one in each process</td>
     <td>The signals of a process</td>
-    <td>Several together, only with rank 13 held (law 3).</td></tr>
-<tr><td>15</td><td class="r">ASPACE</td><td class="n">mappings_info.aspace_lock</td><td>one in each address space</td>
+    <td>Several together, only with <code>TASKS</code> held (law 3).</td></tr>
+<tr><td class="num">6400</td><td class="r">ASPACE</td><td class="n">mappings_info.aspace_lock</td><td>one in each address space</td>
     <td>The mappings and the heap of a process</td>
-    <td>Outside ranks 16 and 17 in a page fault. <b>After rank 13</b>, as <code>fork()</code> will take them in that order.</td></tr>
-<tr><td>16</td><td class="r">FILE_BLOCKS</td><td class="n">ramfs_inode.blocks_lock</td><td>one in each inode</td>
+    <td>Outside the next two in a page fault. <b>After <code>TASKS</code></b>, as <code>fork()</code> will take them in that order.</td></tr>
+<tr><td class="num">6700</td><td class="r">FILE_BLOCKS</td><td class="n">ramfs_inode.blocks_lock</td><td>one in each inode</td>
     <td>The blocks of a file, and who maps them</td>
-    <td>Inside rank 15, outside rank 17.</td></tr>
-<tr><td>17</td><td class="r">SHARED_PTABLES</td><td class="n">shared_ptables_lock</td><td>global, i386</td>
+    <td>Inside <code>ASPACE</code>, outside <code>SHARED_PTABLES</code>.</td></tr>
+<tr><td class="num">7000</td><td class="r">SHARED_PTABLES</td><td class="n">shared_ptables_lock</td><td>global, i386</td>
     <td>The page tables shared after a fork</td>
-    <td>Inside ranks 15 and 16.</td></tr>
-<tr><td>18</td><td class="r">PSS_TREE</td><td class="n">mnt_fs.pss_tree_lock</td><td>one in each file system</td>
+    <td>Inside the two above.</td></tr>
+<tr><td class="num">7300</td><td class="r">PSS_TREE</td><td class="n">mnt_fs.pss_tree_lock</td><td>one in each file system</td>
     <td>The tree of the files in use as a program or for writing</td>
-    <td><b>No tie with ranks 15 to 17.</b></td></tr>
-<tr><td>19</td><td class="r">GDT</td><td class="n">gdt_lock</td><td>global, i386</td>
+    <td><b>No tie with the three above.</b></td></tr>
+<tr><td class="num">7600</td><td class="r">GDT</td><td class="n">gdt_lock</td><td>global, i386</td>
     <td>The descriptors of the GDT</td>
     <td><b>No tie with its neighbours.</b></td></tr>
-<tr><td>20</td><td class="r">HI_VMEM</td><td class="n">hi_vmem_lock</td><td>global</td>
+<tr><td class="num">7900</td><td class="r">HI_VMEM</td><td class="n">hi_vmem_lock</td><td>global</td>
     <td>The heap of the high addresses</td>
-    <td>Inside rank 13 (the stack of a new task) and inside ACPICA.</td></tr>
-<tr><td>21</td><td class="r">LEAF</td><td class="n">devfs_mtime_lock<br>sysfs_mtime_lock<br>all_pipes_lock<br>owner_lock (sb16)</td><td>global, each</td>
+    <td>Inside <code>TASKS</code> (the stack of a new task) and inside ACPICA.</td></tr>
+<tr><td class="num">8500</td><td class="r">LEAF</td><td class="n">devfs_mtime_lock<br>sysfs_mtime_lock<br>all_pipes_lock<br>owner_lock (sb16)</td><td>global, each</td>
     <td>One small thing each</td>
     <td>One rank for the locks that take nothing inside but the last three. A new small lock goes here, and the list does not grow.</td></tr>
-<tr><td>22</td><td class="r">KMALLOC</td><td class="n">kmalloc_lock</td><td>global</td>
+<tr><td class="num">9000</td><td class="r">KMALLOC</td><td class="n">kmalloc_lock</td><td>global</td>
     <td>The heaps</td>
     <td>Inside nearly all of the above, and in the page fault handler.</td></tr>
-<tr><td>23</td><td class="r">DRAWING</td><td class="n">drawing_lock</td><td>global</td>
+<tr><td class="num">9500</td><td class="r">DRAWING</td><td class="n">drawing_lock</td><td>global</td>
     <td>Drawing on a terminal, and <code>printk()</code></td>
-    <td>So that <code>printk()</code> is right under any lock. <b>Question 1.</b></td></tr>
-<tr><td>24</td><td class="r">FPU_CONTEXT</td><td class="n">fpu_context_lock</td><td>global</td>
+    <td><span class="pill ok">decided</span> So that <code>printk()</code> works under any lock. Nothing is allocated while drawing.</td></tr>
+<tr><td class="num">10000</td><td class="r">FPU_CONTEXT</td><td class="n">fpu_context_lock</td><td>global</td>
     <td>The FPU registers, while the kernel uses them</td>
-    <td>The frame buffer's copy uses them while drawing. Nothing inside.</td></tr>
+    <td>The frame buffer's copy uses them while drawing. Nothing inside, and nothing prints with it held: the one lock under which <code>printk()</code> is not for use.</td></tr>
 </table></div>
 <p class="cap">What is innermost of all has no rank: the wake-up of a task and
 the sections with the interrupts disabled. They are used under every lock and
@@ -583,15 +623,21 @@ take none.</p>
 </details>
 
 <details class="more">
-<summary>Details: the limits of this list</summary>
+<summary>Details: the numbers</summary>
 <ul>
-<li>Up to 31 ranks for each of the two families: the record is one bit for
-    each. 10 and 14 are used.</li>
-<li>The numbers are not written anywhere but in the header: a rank is added
-    in the middle by adding a line.</li>
+<li>The numbers are written in the header, one for each rank, and a failed
+    check prints them. They fit in 16 bits.</li>
+<li><b>5000 is the border</b> between the locks that can wait and the ones
+    that cannot: the check on &ldquo;never wait with a
+    <code>preempt_lock</code> held&rdquo; is the same comparison as all the
+    others.</li>
+<li>The steps are of 500 in the first part and of 300 in the second, with
+    more room where new locks are expected: before
+    <code>RWLOCK_STATE</code>, which has to stay the last of its part, and
+    around <code>LEAF</code> and the allocator.</li>
 <li>The order between two locks that are marked as &ldquo;no tie&rdquo; can
-    be turned around later, by moving a line, as long as no code depends on
-    it.</li>
+    be turned around later, by exchanging two numbers, as long as no code
+    depends on it.</li>
 </ul>
 </details>
 
@@ -599,22 +645,24 @@ take none.</p>
 
 <div class="short">
 <ul>
-<li><b>Two records of what is held.</b> For the locks that can wait: one word
-    in each task, as such a lock stays held across a switch. For the ones
-    that cannot: one word for the whole kernel, as none is ever held at a
-    switch (the ASSERT of round 1).</li>
+<li><b>Two records of what is held</b>, each a short list of ranks, in the
+    order of the acquires. For the locks that can wait: one list in each
+    task, as such a lock stays held across a switch. For the ones that
+    cannot: one list for the whole kernel, as none is ever held at a switch
+    (the ASSERT of round 1).</li>
+<li><b>The check is one comparison:</b> the new rank against the last of the
+    list, which is the highest.</li>
 <li><b>The check is in the acquire of each lock type</b>, before anything
     else: before the wait, for a mutex.</li>
 <li><b>Only with <code>DEBUG_CHECKS</code>.</b> In a release build the code
-    is not there. The rank is one byte in each lock, in every build, in space
-    that is there already: no structure grows.</li>
+    is not there. The rank is 16 bits in each lock, in every build.</li>
 <li><b>Off in a panic and inside an interrupt handler.</b></li>
 </ul>
 </div>
 
-<div class="gd"><div class="gd-head"><span><b>A lock that cannot wait</b></span><span><code>preempt_lock_acquire(), include/tilck/kernel/sched.h</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">struct preempt_lock {</span><span class="l del">    u32 count;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l del">        debug_preempt_lock_acquired();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">struct preempt_lock {</span><span class="l add">    <mark tabindex="0" title="You approved a count of 32 bits. 16 are enough for how many times one task takes the same lock again, and they make room for the rank with no change of size. Question 3.">u16 count</mark>;</span><span class="l add">    <mark tabindex="0" title="Set by preempt_lock_init(), or by the initializer of a static lock. Zero means that nobody gave a rank: the first acquire fails.">u8 rank</mark>;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l add">        debug_preempt_lock_acquired(<mark tabindex="0" title="The hook that round 1 added already counts the locks held. It now also gets the lock: when the count is 1 it is a new acquire, and it is checked against the record and written in it. When the count is above 1, the holder took it again (law 2).">l</mark>);</span><span class="l">}</span></pre></div></div></div>
+<div class="gd"><div class="gd-head"><span><b>A lock that cannot wait</b></span><span><code>preempt_lock_acquire(), include/tilck/kernel/sched.h</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">struct preempt_lock {</span><span class="l del">    u32 count;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l del">        debug_preempt_lock_acquired();</span><span class="l">}</span></pre></div><div class="pane new"><pre><span class="l">struct preempt_lock {</span><span class="l add">    <mark tabindex="0" title="You approved a count of 32 bits. 16 are enough for how many times one task takes the same lock again, and they make room for the rank with no change of size. Question 2.">u16 count</mark>;</span><span class="l add">    <mark tabindex="0" title="Set by preempt_lock_init(), or by the initializer of a static lock. Zero means that nobody gave a rank: the first acquire fails. With the count on 16 bits, the lock is 4 bytes as today.">u16 rank</mark>;</span><span class="l">};</span><span class="l"> </span><span class="l">static ALWAYS_INLINE void</span><span class="l">preempt_lock_acquire(struct preempt_lock *l)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    l-&gt;count++;</span><span class="l"> </span><span class="l">    if (DEBUG_CHECKS)</span><span class="l add">        debug_preempt_lock_acquired(<mark tabindex="0" title="The hook that round 1 added already counts the locks held. It now also gets the lock: when the count is 1 it is a new acquire, and it is checked against the record and written in it. When the count is above 1, the holder took it again: a preempt_lock is recursive, and the ranks are not compared (law 2).">l</mark>);</span><span class="l">}</span></pre></div></div></div>
 
-<div class="gd"><div class="gd-head"><span><b>A lock that can wait</b></span><span><code>kmutex_lock(), kernel/kmutex.c</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="Today a mutex taken with the preemption disabled is noticed only here, when it is contended and the task has to sleep: the ASSERT of the scheduler fails. If the mutex is free, it is taken in silence.">enter_sleep_wait_state()</mark>;</span></pre></div><div class="pane new"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l add">    if (DEBUG_CHECKS &amp;&amp; !<mark tabindex="0" title="Law 2: the owner of a recursive mutex takes it again. For a mutex that is not recursive, the ASSERT that is there today still fails.">kmutex_is_curr_task_holding_lock(m)</mark>)</span><span class="l add">        <mark tabindex="0" title="It fails if the task holds a lock of this rank or of a later one, or if any preempt_lock is held. Then it sets the bit of this rank in the record of the task.">debug_rank_acquire</mark>(m-&gt;rank);</span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="The check was made before the wait, free mutex or not. The record says that the task holds the lock from the check on: while it waits it acquires nothing else, so it is the same.">enter_sleep_wait_state()</mark>;</span></pre></div></div></div>
+<div class="gd"><div class="gd-head"><span><b>A lock that can wait</b></span><span><code>kmutex_lock(), kernel/kmutex.c</code></span></div><div class="gd-cols"><div>Today</div><div>Proposed</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="Today a mutex taken with the preemption disabled is noticed only here, when it is contended and the task has to sleep: the ASSERT of the scheduler fails. If the mutex is free, it is taken in silence.">enter_sleep_wait_state()</mark>;</span></pre></div><div class="pane new"><pre><span class="l">void kmutex_lock(struct kmutex *m)</span><span class="l">{</span><span class="l">    disable_preemption();</span><span class="l">    DEBUG_ONLY(check_not_in_irq_handler());</span><span class="l"> </span><span class="l add">    if (DEBUG_CHECKS &amp;&amp; !<mark tabindex="0" title="Law 2: the owner of a recursive mutex takes it again, and its count goes up below. For a mutex that is not recursive, the ASSERT that is there today still fails: the ranks give no way around it.">kmutex_is_curr_task_holding_lock(m)</mark>)</span><span class="l add">        <mark tabindex="0" title="It fails if the task holds a lock of this rank or of a higher one, or if any preempt_lock is held. Then it adds this rank to the list of the task.">debug_rank_acquire</mark>(m-&gt;rank);</span><span class="l"> </span><span class="l">    if (!m-&gt;owner_task) {</span><span class="l"> </span><span class="l">        /* Nobody owns this mutex ... */</span><span class="l">        m-&gt;owner_task = get_curr_task();</span><span class="l gap">        ...</span><span class="l">        return;</span><span class="l">    }</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" title="The check was made before the wait, free mutex or not. The record says that the task holds the lock from the check on: while it waits it acquires nothing else, so it is the same.">enter_sleep_wait_state()</mark>;</span></pre></div></div></div>
 
 <p><b>How a lock gets its rank:</b> from who creates it, as an argument of
 its init function. It is the one change that touches the callers: 11 places in
@@ -625,8 +673,8 @@ the kernel and its modules, 14 in the tests.</p>
 <p><b>What the record gives for free.</b> Three checks that the kernel does
 not have today:</p>
 <ul>
-<li><b>A system call returns with a lock held:</b> the word of the task must
-    be zero there, next to the check on the handles that exists already.</li>
+<li><b>A system call returns with a lock held:</b> the list of the task must
+    be empty there, next to the check on the handles that exists already.</li>
 <li><b>A task ends, or stops, with a lock held:</b> a rule that is written in
     the comments of the scheduler, and that nobody checks.</li>
 <li><b>A mutex is taken inside a <code>preempt_lock</code>:</b> noticed at
@@ -651,8 +699,8 @@ not have today:</p>
     itself.</td></tr>
 <tr><td><b>The release of a mutex gives it to the first waiter</b>, in the
     context of who releases.</td>
-    <td>A task writes only its own record: it marks the rank before it
-    waits, and clears it when it releases.</td></tr>
+    <td>A task writes only its own record: it adds the rank before it
+    waits, and takes it out when it releases.</td></tr>
 <tr><td><b>A wait on a condition</b> releases its mutex and takes it again,
     with everything else still held.</td>
     <td>It goes through <code>kmutex_unlock()</code> and
@@ -676,8 +724,8 @@ not have today:</p>
 <tr><td><b><code>fork()</code> releases that lock before the end of its
     section</b>, and ACPICA releases a mutex of a method after others taken
     later.</td>
-    <td>The record is a set of bits, not a stack: the releases can come in
-    any order.</td></tr>
+    <td>A rank can be taken out of the middle of the list: the releases can
+    come in any order.</td></tr>
 <tr><td><b>ACPICA's mutexes are semaphores</b>, 18 of them from one call,
     and one is released by another task than the one that took it.</td>
     <td>Nothing is recorded for them. The layer that gives them to ACPICA
@@ -685,7 +733,8 @@ not have today:</p>
     <code>ACPI</code> in the list, and no <code>preempt_lock</code>. What
     ACPICA takes inside is ordered by ACPICA.</td></tr>
 <tr><td><b>A try</b> (<code>kmutex_trylock()</code>) cannot deadlock.</td>
-    <td>Not checked; recorded if it succeeds. Only the selftests use it.</td></tr>
+    <td>Not checked; if it succeeds, its rank goes in its place in the list.
+    Only the selftests use it.</td></tr>
 <tr><td><b>The boot</b>: no current task at first, and ACPICA is initialized
     with the preemption disabled.</td>
     <td>No record without a task. The boot holds no
@@ -703,13 +752,18 @@ not have today:</p>
 <details class="more">
 <summary>Details: the costs</summary>
 <ul>
-<li><b>Release build:</b> none in code. One byte for the rank in each lock,
-    in space that is free today: the count of a <code>preempt_lock</code>
-    goes from 32 bits to 16, and the flags of a <code>kmutex</code> use 2
-    bits of 32.</li>
-<li><b>Debug build:</b> a load, a shift, a compare and a store at each new
-    acquire; 4 bytes in each task (24 are free on i386, before the limit of
-    1 KB).</li>
+<li><b>Release build:</b> none in code. 16 bits for the rank in each lock.
+    A <code>preempt_lock</code> stays of 4 bytes, with its count on 16 bits.
+    A <code>kmutex</code> stays as it is: its flags use 2 bits of 32. A
+    reader-writer lock grows by 4 bytes, and so the structures that have one
+    (a ramfs inode, 144 bytes of 256 on i386): none moves to the next size
+    of the allocator. <span class="pill muted">to measure</span></li>
+<li><b>The lists:</b> 6 ranks and a count, 14 bytes, in each task: the
+    longest chain of locks that can wait is 4 today. 24 bytes are free in a
+    task on i386 before the limit of 1 KB, and the allocator gives 1 KB
+    anyway. A list that is full fails an ASSERT.</li>
+<li><b>Debug build:</b> a compare and a store at each new acquire; at a
+    release, the rank is nearly always the last of the list.</li>
 <li><b>Boot:</b> nothing: a rank is a constant in an initializer.</li>
 </ul>
 </details>
@@ -731,14 +785,15 @@ deadlock today.</p>
     <td>Its own SIGNALS, then TASKS inside to stop its group. Every other signal goes TASKS, then SIGNALS.</td>
     <td>The tasks' lock first, around the two steps.</td></tr>
 <tr><td>3</td><td><code>term_allocate_alt_buffers()</code><br><span class="cap">the first full-screen program on a terminal</span></td>
-    <td rowspan="3">An allocation from inside the drawing: DRAWING, then KMALLOC. Only if the answer to question 1 is the one I recommend.</td>
+    <td rowspan="3">An allocation from inside the drawing: DRAWING, then KMALLOC. Against the list since you decided that <code>printk()</code> works under any lock.</td>
     <td rowspan="3">The memory is allocated before the drawing begins.</td></tr>
 <tr><td>4</td><td><code>fb_draw_banner()</code><br><span class="cap">once</span></td></tr>
 <tr><td>5</td><td><code>init_trace_printk()</code><br><span class="cap">once</span></td></tr>
 </table></div>
 <p class="cap">A sixth, <code>tty_give_up()</code>, took TASKS and then TTY:
 it is in order since the fix of TIOCNOTTY, which is on
-<code>exp-work</code>.</p>
+<code>exp-work</code>. The leak detector of the allocator prints with the
+allocator's lock held: with this list it is in order as it is.</p>
 
 <details class="more">
 <summary>Details: the cycle that these make together</summary>
@@ -776,27 +831,32 @@ not fit as they are.</p>
     table while it calls the sync of each file system. Today only sysfs has
     one, and it does not take its own tree's lock. The first file system that
     does, a FAT that can write, would deadlock with a path walk. With the
-    ranks, its first test fails with the two names.</li>
+    ranks, its first test fails with the two ranks.</li>
 <li><b>The release of an inode is only a counter today</b>, so it is done
     under the tasks' lock, under the mount table and in plain sections. If
     one day it destroys the inode, each of those becomes an acquire of a lock
     that waits.</li>
 </ol>
 
-<h2 id="questions">7. Questions for you</h2>
+<h2 id="questions">7. What you decided, and questions for you</h2>
+
+<div class="short">
+<p><b>What you decided</b> (2026-12-30):</p>
+<ul>
+<li><b><code>printk()</code> works under any lock</b>, the ones that cannot
+    wait included, and in an interrupt handler. So the drawing lock comes
+    after the allocator's, and nothing is allocated while drawing. The leak
+    detector does not count: it was a proof of concept, to be designed
+    again.</li>
+<li><b>The ranks are numbers up to 10000</b>, with room to put a new one
+    between two without changing the others.</li>
+<li><b>Law 2 is for the recursive locks only</b>, the ones that count their
+    acquires. No lock becomes recursive because of the ranks.</li>
+</ul>
+</div>
 
 <dl class="q">
-<dt>1. Where does the drawing lock stand: after the allocator, or before?</dt>
-<dd>
-<p><b>After (my proposal):</b> <code>printk()</code> is right under any lock,
-the allocator's included, and the console puts no limit on what the
-allocator's lock can become later. The price: nothing is allocated while
-drawing, so three allocations move before the drawing (changes 3 to 5).</p>
-<p><b>Before:</b> those three stay. Then a <code>printk()</code> with the
-allocator's lock held is a mistake: the leak detector does it today.</p>
-</dd>
-
-<dt>2. Several signals' locks together: with the tasks' lock as the condition, or never?</dt>
+<dt>1. Several signals' locks together: with the tasks' lock as the condition, or never?</dt>
 <dd>
 <p><b>With the condition (my proposal):</b> it is what the code does, and one
 place changes (change 2).</p>
@@ -805,18 +865,18 @@ It is cleaner, and it is a change inside the sending of the signals. I would
 decide it with the signals for the threads, not now.</p>
 </dd>
 
-<dt>3. The rank as an argument of every init function, and the count of a <code>preempt_lock</code> on 16 bits?</dt>
+<dt>2. The rank as an argument of every init function, and the count of a <code>preempt_lock</code> on 16 bits?</dt>
 <dd>
-<p>You approved a count of 32 bits, kept in release builds. 16 bits keep it
-in every build and leave a byte for the rank without growing any structure.
-The alternative is a field that exists only in debug builds, which makes the
+<p>You approved a count of 32 bits, kept in release builds. With 16 bits for
+the count and 16 for the rank, the lock is 4 bytes as today, in every build.
+The alternative is a rank that exists only in debug builds, which makes the
 structures of the two builds differ.</p>
 </dd>
 
-<dt>4. The names?</dt>
+<dt>3. The names?</dt>
 <dd>
-<p><code>enum lock_rank</code>, with values <code>LRANK_FD_TABLE</code>,
-<code>LRANK_TASKS</code>, ..., in a new header
+<p><code>enum lock_rank</code>, with values <code>LRANK_FD_TABLE = 500</code>,
+<code>LRANK_TASKS = 5800</code>, ..., in a new header
 <code>include/tilck/kernel/lock_rank.h</code>. The ranks' own names are in the
 table of chapter 3.</p>
 </dd>
