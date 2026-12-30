@@ -10,10 +10,12 @@
 #include <utility>
 
 #include "vfs_test.h"
+#include "mocking.h"
 
 extern "C" {
     #include <tilck/kernel/kmalloc.h>
     #include <tilck/kernel/kmalloc_debug.h>
+    #include <tilck/kernel/process_int.h>
 }
 
 using namespace std;
@@ -274,8 +276,19 @@ protected:
     }
 
     /* Custom test helper functions */
+    void create_file(const char *path, const string &text);
     void test_pread_pwrite_seek(bool fseek);
 };
+
+void vfs_ramfs::create_file(const char *path, const string &text)
+{
+    const ssize_t len = (ssize_t)text.size();
+    fs_handle h;
+
+    ASSERT_EQ(vfs_open(path, &h, O_CREAT | O_RDWR, 0644), 0);
+    ASSERT_EQ(vfs_write(h, (void *)text.data(), text.size()), len);
+    vfs_close(h);
+}
 
 TEST_F(vfs_ramfs, create_and_unlink_file)
 {
@@ -617,6 +630,141 @@ TEST_F(vfs_ramfs, link_of_a_directory_just_replaced_by_a_file)
     ASSERT_FALSE(task.other);
     EXPECT_EQ(new_inode, old_inode) << "the test needs that";
     EXPECT_EQ(vfs_stat64("/b", &st, false), -ENOENT);
+}
+
+/* Where, in the close of a file, another task can run: see task_in_a_close */
+enum close_point {
+
+    CLOSE_FIRST_LOCK,     /* the close is about to take its first lock      */
+    CLOSE_INODE_RELEASED, /* it has released the inode, with no lock at all */
+    CLOSE_HANDLE_FREE,    /* it's done with the inode, and frees the handle */
+};
+
+/*
+ * Another task runs, once, in the middle of the close of `h`, at the given
+ * point. If the close doesn't have that point, the task doesn't run. It's
+ * another thread of the same process: what the task that closes holds, or is
+ * about to acquire, is not its own.
+ */
+class task_in_a_close : public KernelSingleton {
+
+    static task_in_a_close *instance;
+
+    struct mnt_fs *const fs;
+    const struct fs_ops *const orig_ops;
+    struct fs_ops ops;
+    const fs_handle h;
+    const close_point point;
+
+    void at(close_point curr) {
+
+        struct task *const closing = get_curr_task();
+        struct task ti;
+
+        if (!other || curr != point)
+            return;
+
+        memset((void *)&ti, 0, sizeof(ti));
+        ti.tid = closing->tid + 1;
+        ti.pi = closing->pi;
+        ti.misc_buf = closing->misc_buf; /* the close does not use it */
+
+        set_curr_task(&ti);
+        exchange(other, nullptr)();
+        set_curr_task(closing);
+    }
+
+    static int release_inode(struct mnt_fs *inode_fs, vfs_inode_ptr_t i) {
+        const int rc = instance->orig_ops->release_inode(inode_fs, i);
+        instance->at(CLOSE_INODE_RELEASED);
+        return rc;
+    }
+
+public:
+
+    function<void()> other;
+
+    task_in_a_close(struct mnt_fs *ramfs, fs_handle handle, close_point p)
+        : fs(ramfs), orig_ops(fs->fsops), ops(*orig_ops), h(handle), point(p)
+    {
+        instance = this;
+        ops.release_inode = &release_inode;
+        fs->fsops = &ops;
+    }
+
+    ~task_in_a_close() {
+        fs->fsops = orig_ops;
+        instance = nullptr;
+    }
+
+    void kmutex_lock(struct kmutex *m) override {
+        at(CLOSE_FIRST_LOCK);
+        KernelSingleton::kmutex_lock(m);
+    }
+
+    void general_kfree(void *ptr, size_t *size, u32 flags) override {
+
+        if (ptr == h)
+            at(CLOSE_HANDLE_FREE);
+
+        KernelSingleton::general_kfree(ptr, size, flags);
+    }
+};
+
+task_in_a_close *task_in_a_close::instance;
+
+/*
+ * A file loses its last name while the last of its handles is being closed. At
+ * any point that happens, just one of the two tasks destroys the inode. The
+ * same is true for a directory, but nobody can remove it while it's open.
+ */
+TEST_F(vfs_ramfs, last_close_and_last_name_removed_at_the_same_time)
+{
+    const struct {
+        const char *what;
+        int open_flags;
+        int (*remove)();
+    } cases[] = {
+        { "unlink", O_CREAT | O_RDWR, []() { return vfs_unlink("/a"); }       },
+        { "rename", O_CREAT | O_RDWR, []() { return vfs_rename("/b", "/a"); } },
+        { "rmdir",  O_RDONLY,         []() { return vfs_rmdir("/a"); }        },
+    };
+
+    for (const auto &c : cases) {
+        for (int p = CLOSE_FIRST_LOCK; p <= CLOSE_HANDLE_FREE; p++) {
+
+            SCOPED_TRACE(string(c.what) + " at point " + to_string(p));
+
+            const bool is_dir = !(c.open_flags & O_CREAT);
+            const size_t used_mem = debug_kmalloc_get_used_mem();
+            fs_handle h;
+            int rc = 1;
+
+            create_file("/b", "abc");
+
+            if (is_dir)
+                ASSERT_EQ(vfs_mkdir("/a", 0755), 0);
+            else
+                create_file("/a", "abc");
+
+            ASSERT_EQ(vfs_open("/a", &h, c.open_flags, 0644), 0);
+
+            {
+                task_in_a_close task(mnt_fs, h, (close_point)p);
+                task.other = [&]() { rc = c.remove(); };
+                vfs_close(h);
+            }
+
+            /* The other task did not run, or the directory was still open */
+            if (rc == 1 || (is_dir && rc == -EBUSY))
+                rc = c.remove();
+
+            /* Just one of the two is left: rename() gave "/b" the other name */
+            EXPECT_EQ(rc, 0);
+            EXPECT_NE(!vfs_unlink("/a"), !vfs_unlink("/b"));
+            EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+        }
+    }
 }
 
 void vfs_ramfs::test_pread_pwrite_seek(bool fseek)

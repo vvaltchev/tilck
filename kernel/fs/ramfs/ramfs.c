@@ -36,7 +36,10 @@ static int ramfs_unlink(struct vfs_path *p)
     /* Remove the dir entry */
     ramfs_dir_remove_entry(idir, rp->dir_entry);
 
-    /* Trucate and delete the inode, if it's not used */
+    /*
+     * Truncate and delete the inode, if it's not used. Otherwise, the close of
+     * its last handle does that: see ramfs_release_handle_inode().
+     */
     if (!i->nlink && !get_ref_count(i)) {
 
         if (i->type == VFS_FILE) {
@@ -71,21 +74,35 @@ static void ramfs_on_release(fs_handle h)
     }
 }
 
-static void ramfs_on_close_last_handle(fs_handle h)
+/*
+ * The inode goes away with the last thing that leads to it: its last name, in
+ * ramfs_unlink(), or its last open file, here. The names change only with the
+ * exlock of the file system. So, with the shared one, nobody can remove the
+ * last name between the release of our reference and the look at the names.
+ * Who does that comes either before, and leaves the inode to us because of our
+ * reference, or after, and the inode is not ours to touch anymore.
+ *
+ * NOTE: who resolves a path retains the inodes in it too, but a file only with
+ * that lock held, and because a name leads there: it never has to destroy it.
+ */
+static void ramfs_release_handle_inode(fs_handle h)
 {
     struct ramfs_handle *rh = h;
     struct ramfs_inode *i = rh->inode;
+    bool unreachable;
 
-    if (!i->nlink) {
+    ramfs_shlock(rh->fs);
+    {
+        unreachable = !release_obj(i) && !i->nlink;
+    }
+    ramfs_shunlock(rh->fs);
+
+    if (unreachable) {
 
         /*
-         * !get_ref_count(i) => no handle referring to this inode
-         * !i->nlink         => no dir entry referring to this inode
-         *
-         * It means the last link (dir entry) pointing to this inode has been
-         * removed while the current task was keeping opened a handle to this
-         * inode. Now, nobody can get to this inode anymore. We have to destroy
-         * it.
+         * No handle and no dir entry refer to this inode: its last name has
+         * been removed while the current task was keeping it open. Now, nobody
+         * can get to it anymore. We have to destroy it, and we need no lock.
          */
 
         if (i->type == VFS_FILE)
@@ -94,7 +111,6 @@ static void ramfs_on_close_last_handle(fs_handle h)
         ramfs_destroy_inode(rh->fs->device_data, i);
     }
 }
-
 
 /*
  * This function is supposed to be called ONLY by ramfs_create() in its error
@@ -369,7 +385,7 @@ static const struct fs_ops static_fsops_ramfs =
     .can_search = ramfs_can_search,
     .open = ramfs_open,
     .on_release = ramfs_on_release,
-    .on_close_last_handle = ramfs_on_close_last_handle,
+    .release_handle_inode = ramfs_release_handle_inode,
     .getdents = ramfs_getdents,
     .unlink = ramfs_unlink,
     .mkdir = ramfs_mkdir,

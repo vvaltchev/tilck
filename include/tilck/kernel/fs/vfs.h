@@ -152,8 +152,15 @@ struct fs_ops {
      */
     func_release on_release;
 
-    /* After on_release(), when nothing has a reference to its inode anymore */
-    func_release on_close_last_handle;
+    /*
+     * After on_release(), the open file gives back its reference to the inode.
+     * If nothing leads to the inode anymore, it's destroyed here: for who can
+     * destroy it in another way, as unlink() does, the two have to be one step.
+     * So, a file system that has names takes its lock here. release_inode()
+     * cannot do that, as it's called also with that lock held, or where nobody
+     * can wait for one: it just counts. If NULL, that's enough.
+     */
+    func_release release_handle_inode;
     func_getdents getdents;
     func_unlink unlink;
     func_stat stat;

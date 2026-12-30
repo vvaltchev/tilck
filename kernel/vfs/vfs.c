@@ -50,10 +50,11 @@ static void vfs_release_handle(fs_handle h)
 
     ASSERT(fsops->release_inode);
     ASSERT(fsops->get_inode);
-    if (fsops->release_inode(fs, fsops->get_inode(h)) == 0) {
-        if (fsops->on_close_last_handle)
-            fsops->on_close_last_handle(h);
-    }
+
+    if (fsops->release_handle_inode)
+        fsops->release_handle_inode(h);
+    else
+        fsops->release_inode(fs, fsops->get_inode(h));
 
     vfs_free_handle(h);
 

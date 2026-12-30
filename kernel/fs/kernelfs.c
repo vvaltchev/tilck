@@ -37,10 +37,13 @@ kernelfs_on_release(fs_handle h)
 }
 
 static void
-kernelfs_on_close_last_handle(fs_handle h)
+kernelfs_release_handle_inode(fs_handle h)
 {
-    struct kfs_handle *kh = h;
-    kh->kobj->destory_obj(kh->kobj);
+    struct kobj_base *kobj = ((struct kfs_handle *)h)->kobj;
+
+    /* It has no name: only its open files lead to it, and that was the last */
+    if (!release_obj(kobj))
+        kobj->destory_obj(kobj);
 }
 
 int
@@ -126,7 +129,7 @@ static const struct fs_ops static_fsops_kernelfs =
 
     /* Implemented here */
     .on_release = kernelfs_on_release,
-    .on_close_last_handle = kernelfs_on_close_last_handle,
+    .release_handle_inode = kernelfs_release_handle_inode,
     .get_inode = kernelfs_get_inode,
 
     .fs_exlock = no_lock,
