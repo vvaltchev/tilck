@@ -28,6 +28,18 @@
 void sysfs_create_config_obj(void);
 static struct mnt_fs *sysfs;
 
+/* Do the permission bits allow open() with the flags `fl`? */
+static bool
+sysfs_can_open(const struct sysfs_inode *i, int fl)
+{
+    const int acc = fl & O_ACCMODE;
+    const mode_t to_read = acc != O_WRONLY ? 0400 : 0;
+    const mode_t to_write = acc != O_RDONLY ? 0200 : 0;
+    const mode_t needed = to_read | to_write;
+
+    return (i->perms & needed) == needed;
+}
+
 static int
 sysfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
 {
@@ -36,14 +48,18 @@ sysfs_open(struct vfs_path *p, fs_handle *out, int fl, mode_t mod)
 
     if (sp->inode) {
 
+        if ((fl & O_CREAT) && (fl & O_EXCL))
+            return -EEXIST;
+
+        if (!sysfs_can_open(sp->inode, fl))
+            return -EACCES;
+
         if (sp->type == VFS_DIR)
             return sysfs_open_dir(p->fs, sp->inode, out);
 
         ASSERT(sp->type == VFS_FILE);
 
-        if ((fl & O_CREAT) && (fl & O_EXCL))
-            return -EEXIST;
-
+        /* The bits are not enough: chmod() gives no function to a property */
         pt = sp->inode->file.prop->type;
 
         if (~fl & O_WRONLY)
@@ -73,9 +89,9 @@ sysfs_get_inode(fs_handle h)
 static int
 sysfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 {
-    const struct sysobj_prop_type *pt;
     struct sysfs_inode *inode = i;
     struct sysfs_data *d = fs->device_data;
+    struct k_timespec64 mtime;
 
     bzero(statbuf, sizeof(struct k_stat64));
 
@@ -83,30 +99,19 @@ sysfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
 
         case VFS_FILE:
 
-            pt = inode->file.prop->type;
-            statbuf->st_mode = S_IFREG;
+            statbuf->st_mode = inode->perms | S_IFREG;
             statbuf->st_size =
                 (typeof(statbuf->st_size)) sysfs_get_file_size(inode);
-
-            if (pt) {
-
-                if (pt->load)
-                    statbuf->st_mode |= 0400;
-
-                if (pt->store)
-                    statbuf->st_mode |= 0200;
-            }
-
             break;
 
         case VFS_DIR:
-            statbuf->st_mode = 0555 | S_IFDIR;
+            statbuf->st_mode = inode->perms | S_IFDIR;
             statbuf->st_size = (typeof(statbuf->st_size))
                 (inode->dir.num_entries * (offt) sizeof(struct sysfs_entry));
             break;
 
         case VFS_SYMLINK:
-            statbuf->st_mode = 0777 | S_IFLNK;
+            statbuf->st_mode = inode->perms | S_IFLNK;
             statbuf->st_size =
                 (typeof(statbuf->st_size)) inode->symlink.path_len;
             break;
@@ -130,10 +135,55 @@ sysfs_stat(struct mnt_fs *fs, vfs_inode_ptr_t i, struct k_stat64 *statbuf)
      * doesn't trip on what's a deliberate truncation.
      */
     statbuf->st_ctim.tv_sec = (s32)d->wrt_time;
-    statbuf->st_mtim = statbuf->st_ctim;
-    statbuf->st_atim = statbuf->st_mtim;
 
+    disable_preemption();
+    {
+        mtime = inode->mtime; /* not one half of it: see sysfs_futimens() */
+    }
+    enable_preemption();
+
+    statbuf->st_mtim = to_stat_timespec(mtime);
+    statbuf->st_atim = statbuf->st_mtim;
     return 0;
+}
+
+static int
+sysfs_chmod(struct mnt_fs *fs, vfs_inode_ptr_t i, mode_t mode)
+{
+    struct sysfs_inode *inode = i;
+
+    if (mode & 07000)
+        return -EPERM; /* the special bits are not supported, as in ramfs */
+
+    inode->perms = mode & 0777;
+    return 0;
+}
+
+static int
+sysfs_futimens(struct mnt_fs *fs,
+               vfs_inode_ptr_t i,
+               const struct k_timespec64 times[2])
+{
+    struct sysfs_inode *inode = i;
+
+    if (times[1].tv_nsec == UTIME_OMIT)
+        return 0;
+
+    disable_preemption();
+    {
+        inode->mtime = times[1];
+    }
+    enable_preemption();
+    return 0;
+}
+
+static bool
+sysfs_can_search(struct mnt_fs *fs, vfs_inode_ptr_t dir_inode)
+{
+    const struct sysfs_inode *const idir = dir_inode;
+
+    ASSERT(idir->type == VFS_DIR);
+    return !!(idir->perms & 0100);
 }
 
 /* NOTE: `buf` is guaranteed to have room for at least MAX_PATH chars */
@@ -176,6 +226,7 @@ sysfs_syncfs(struct mnt_fs *fs)
 static const struct fs_ops static_fsops_sysfs =
 {
     .get_inode = sysfs_get_inode,
+    .can_search = sysfs_can_search,
     .open = sysfs_open,
     .on_release = sysfs_on_release,
     .getdents = sysfs_getdents,
@@ -186,10 +237,11 @@ static const struct fs_ops static_fsops_sysfs =
     .stat = sysfs_stat,
     .symlink = NULL,
     .readlink = sysfs_readlink,
-    .chmod = NULL,
+    .chmod = sysfs_chmod,
     .get_entry = sysfs_get_entry,
     .rename = NULL,
     .link = NULL,
+    .futimens = sysfs_futimens,
     .retain_inode = sysfs_retain_inode,
     .release_inode = sysfs_release_inode,
     .syncfs = sysfs_syncfs,

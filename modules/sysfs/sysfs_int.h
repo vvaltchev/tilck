@@ -38,6 +38,10 @@ struct sysfs_inode {
     enum vfs_entry_type type;
     tilck_ino_t ino;
 
+    /* What chmod() and utimes() change */
+    mode_t perms;                    /* the permission bits */
+    struct k_timespec64 mtime;
+
     union {
 
         struct {

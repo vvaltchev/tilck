@@ -229,6 +229,18 @@ protected:
         ASSERT_EQ(sysfs_register_obj(fs, root, "t", obj), 0);
     }
 
+    /* The result of an open() with the flags `fl`: the handle is closed */
+    int open_result(const char *path, int fl) {
+
+        fs_handle h = nullptr;
+        const int rc = vfs_open(path, &h, fl, 0);
+
+        if (!rc)
+            vfs_close(h);
+
+        return rc;
+    }
+
     /* The file in one read(), which must find all of it, then EOF */
     string read_once(const char *path) {
 
@@ -682,4 +694,49 @@ TEST_F(sysfs_io, bool_store)
 
     write_once("/t/bool", "2\n");
     EXPECT_FALSE(bool_val);
+}
+
+/*
+ * A file has the permission bits for what its property can do, until a chmod().
+ * An open() needs both: the bits, and a property that can do that.
+ */
+TEST_F(sysfs_io, open_needs_the_permission_bits)
+{
+    static const struct {
+        const char *path;
+        mode_t initial;
+        bool has_store;
+    } files[] = {
+        { "/t/ulong", 0600, true  },
+        { "/t/imm",   0400, false },
+    };
+
+    for (const auto &f : files) {
+
+        struct k_stat64 st;
+        ASSERT_EQ(vfs_stat64(f.path, &st, true), 0) << f.path;
+        EXPECT_EQ(st.st_mode, S_IFREG | f.initial) << f.path;
+
+        for (mode_t mode : { 0000, 0200, 0400, 0600 }) {
+
+            const bool can_read = mode & 0400;
+            const bool can_write = (mode & 0200) && f.has_store;
+
+            ASSERT_EQ(vfs_chmod(f.path, mode), 0) << f.path;
+            ASSERT_EQ(vfs_stat64(f.path, &st, true), 0) << f.path;
+            EXPECT_EQ(st.st_mode, S_IFREG | mode) << f.path;
+
+            EXPECT_EQ(open_result(f.path, O_RDONLY),
+                      can_read ? 0 : -EACCES) << f.path << " " << mode;
+
+            EXPECT_EQ(open_result(f.path, O_WRONLY),
+                      can_write ? 0 : -EACCES) << f.path << " " << mode;
+
+            EXPECT_EQ(open_result(f.path, O_RDWR),
+                      can_read && can_write ? 0 : -EACCES)
+                << f.path << " " << mode;
+        }
+
+        EXPECT_EQ(vfs_chmod(f.path, 04600), -EPERM) << f.path;
+    }
 }

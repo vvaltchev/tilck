@@ -16,6 +16,7 @@ sysfs_new_inode(struct sysfs_data *d)
         return NULL;
 
     i->ino = d->next_inode++;
+    i->mtime.tv_sec = d->wrt_time;
     return i;
 }
 
@@ -40,6 +41,7 @@ sysfs_create_inode_dir(struct sysfs_data *d,
         return NULL;
 
     i->type = VFS_DIR;
+    i->perms = 0555;
     list_init(&i->dir.entries_list);
 
     if (!parent)
@@ -65,6 +67,16 @@ sysfs_create_inode_dir(struct sysfs_data *d,
     return i;
 }
 
+/* The permission bits that the file of a property has, until a chmod() */
+static mode_t
+sysfs_get_prop_perms(const struct sysobj_prop_type *pt)
+{
+    const mode_t to_read = pt && pt->load ? 0400 : 0;
+    const mode_t to_write = pt && pt->store ? 0200 : 0;
+
+    return to_read | to_write;
+}
+
 static struct sysfs_inode *
 sysfs_create_inode_file(struct sysfs_data *d,
                         struct sysfs_inode *parent,
@@ -85,6 +97,7 @@ sysfs_create_inode_file(struct sysfs_data *d,
     if (obj->type) {
         i->file.prop = obj->type->properties[prop_idx];
         i->file.prop_data = prop_data_arr[prop_idx];
+        i->perms = sysfs_get_prop_perms(i->file.prop->type);
     }
 
     return i;
@@ -111,6 +124,7 @@ sysfs_create_inode_symlink(struct sysfs_data *d,
 
     memcpy(path, target, pl + 1);
     i->type = VFS_SYMLINK;
+    i->perms = 0777;
     i->symlink.path_len = (u32)pl;
     i->symlink.path = path;
     return i;

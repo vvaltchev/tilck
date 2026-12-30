@@ -276,7 +276,7 @@ int cmd_mntpt1(int argc, char **argv)
 }
 
 /* chmod() to `perms`, and then what stat() says. Returns 1 if it's wrong */
-static int devattr1_chmod(const char *path, mode_t perms)
+static int attr_chmod(const char *path, mode_t perms)
 {
     struct stat st;
     int rc, res;
@@ -294,7 +294,7 @@ static int devattr1_chmod(const char *path, mode_t perms)
 }
 
 /* utimes() to `mtime`, and then what stat() says. Returns 1 if it's wrong */
-static int devattr1_utimes(const char *path, time_t mtime)
+static int attr_utimes(const char *path, time_t mtime)
 {
     const struct timeval tv[2] = { { .tv_sec = mtime }, { .tv_sec = mtime } };
     struct stat st;
@@ -312,10 +312,10 @@ static int devattr1_utimes(const char *path, time_t mtime)
     return 1;
 }
 
-/* An open() of /dev/null: returns 1 if its result is not `exp`, an errno */
-static int devattr1_open(int fl, int exp)
+/* An open() of `path`: returns 1 if its result is not `exp`, an errno */
+static int attr_open(const char *path, int fl, int exp)
 {
-    const int fd = open(DEV_F, fl);
+    const int fd = open(path, fl);
     const int res = fd < 0 ? errno : 0;
 
     if (fd >= 0)
@@ -325,60 +325,77 @@ static int devattr1_open(int fl, int exp)
         return 0;
 
     printf("open(\"%s\", %d): %d (%s), expected %d (%s)\n",
-           DEV_F, fl, res, strerror(res), exp, strerror(exp));
+           path, fl, res, strerror(res), exp, strerror(exp));
     return 1;
 }
 
 /*
- * chmod() and utimes() of /dev and of a file there, by their owner. The mode
- * counts: on Tilck, for root too. Everything is as before at the end.
+ * chmod() and utimes() of `dir` and of `file`, which is there, by their owner.
+ * The mode counts: on Tilck, for root too. An open() of `file` just for writing
+ * gives `exp_w` when the mode allows it. Everything is as before at the end.
  */
-int cmd_devattr1(int argc, char **argv)
+static int attr_check(const char *dir, const char *file, int exp_w)
 {
-    static const char *const paths[] = { "/dev", DEV_F };
+    const char *const paths[] = { dir, file };
     int rc, fd, wrong = 0;
     struct stat st[2];
 
+    for (int i = 0; i < 2; i++) {
+        rc = stat(paths[i], &st[i]);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        wrong += attr_chmod(paths[i], 0500);
+        wrong += attr_utimes(paths[i], 1000);
+    }
+
+    /* A file that can only be read */
+    wrong += attr_chmod(file, 0444);
+    wrong += attr_open(file, O_RDONLY, 0);
+    wrong += attr_open(file, O_WRONLY, EACCES);
+    wrong += attr_open(file, O_RDWR, EACCES);
+    wrong += access(file, W_OK) != -1;
+
+    /* A file that can only be written */
+    wrong += attr_chmod(file, 0222);
+    wrong += attr_open(file, O_RDONLY, EACCES);
+    wrong += attr_open(file, O_WRONLY, exp_w);
+    wrong += attr_open(file, O_RDWR, EACCES);
+    wrong += access(file, R_OK) != -1;
+
+    /* A directory that cannot be searched, and one that cannot be read */
+    fd = open(dir, O_RDONLY | O_DIRECTORY);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    wrong += attr_chmod(dir, 0400);
+    wrong += access(file, F_OK) != -1;
+    wrong += attr_chmod(dir, 0100);
+    wrong += attr_open(dir, O_RDONLY | O_DIRECTORY, EACCES);
+    wrong += fchmod(fd, st[0].st_mode) != 0;
+    close(fd);
+
+    for (int i = 0; i < 2; i++) {
+        wrong += attr_chmod(paths[i], st[i].st_mode & 0777);
+        wrong += attr_utimes(paths[i], st[i].st_mtime);
+    }
+
+    return wrong != 0;
+}
+
+int cmd_devattr1(int argc, char **argv)
+{
     if (!running_on_tilck()) {
         not_on_tilck_message();
         return 0;
     }
 
-    for (int i = 0; i < 2; i++) {
-        rc = stat(paths[i], &st[i]);
-        DEVSHELL_CMD_ASSERT(rc == 0);
-        wrong += devattr1_chmod(paths[i], 0500);
-        wrong += devattr1_utimes(paths[i], 1000);
+    return attr_check("/dev", DEV_F, 0);
+}
+
+/* The property can only be read: with any mode, it cannot be written */
+int cmd_sysattr1(int argc, char **argv)
+{
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
     }
 
-    /* A file that can only be read */
-    wrong += devattr1_chmod(DEV_F, 0444);
-    wrong += devattr1_open(O_RDONLY, 0);
-    wrong += devattr1_open(O_WRONLY, EACCES);
-    wrong += devattr1_open(O_RDWR, EACCES);
-    wrong += access(DEV_F, W_OK) != -1;
-
-    /* A file that can only be written */
-    wrong += devattr1_chmod(DEV_F, 0222);
-    wrong += devattr1_open(O_RDONLY, EACCES);
-    wrong += devattr1_open(O_WRONLY, 0);
-    wrong += devattr1_open(O_RDWR, EACCES);
-    wrong += access(DEV_F, R_OK) != -1;
-
-    /* A directory that cannot be searched, and one that cannot be read */
-    fd = open("/dev", O_RDONLY | O_DIRECTORY);
-    DEVSHELL_CMD_ASSERT(fd >= 0);
-    wrong += devattr1_chmod("/dev", 0400);
-    wrong += devattr1_open(O_WRONLY, EACCES);
-    wrong += devattr1_chmod("/dev", 0100);
-    wrong += open("/dev", O_RDONLY | O_DIRECTORY) != -1;
-    wrong += fchmod(fd, st[0].st_mode) != 0;
-    close(fd);
-
-    for (int i = 0; i < 2; i++) {
-        wrong += devattr1_chmod(paths[i], st[i].st_mode & 0777);
-        wrong += devattr1_utimes(paths[i], st[i].st_mtime);
-    }
-
-    return wrong != 0;
+    return attr_check("/syst/kernel", "/syst/kernel/timer_hz", EACCES);
 }
