@@ -46,10 +46,14 @@ char *strncpy(char *dest, const char *src, size_t n);
 char *strcat(char *dest, const char *src);
 char *strncat(char *dest, const char *src, size_t n);
 
+#endif
+
+/*
+ * These two are in <ctype.h>, which is not included here in any build of the
+ * kernel, the one for the unit tests included.
+ */
 int isxdigit(int c);
 int isspace(int c);
-
-#endif
 
 EXTERN inline bool isalpha_lower(int c) {
     return IN_RANGE_INC(c, 'a', 'z');
