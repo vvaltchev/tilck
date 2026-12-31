@@ -105,11 +105,7 @@ void *sys_brk(void *new_brk)
     if (new_brk == pi->brk)
         return pi->brk;
 
-    /*
-     * Disable preemption to avoid any threads to mess-up with the address space
-     * of the current process (i.e. they might call brk(), mmap() etc.)
-     */
-
+    kmutex_lock(&pi->mi->layout_lock);
     disable_preemption();
     {
         struct user_mapping *br = pi->mi->brk_region;
@@ -121,6 +117,7 @@ void *sys_brk(void *new_brk)
         br->len = (ulong)pi->brk - br->vaddr;
     }
     enable_preemption();
+    kmutex_unlock(&pi->mi->layout_lock);
     return pi->brk;
 }
 
@@ -294,19 +291,19 @@ mmap_check_file(const struct fs_handle_base *handle,
     return 0;
 }
 
-/* Maps the file `handle`, or anonymous memory if that's NULL */
+/* The caller has layout_lock, and has checked the file */
 static long
-do_mmap(struct fs_handle_base *handle, size_t len, int prot, size_t pgoffset)
+do_mmap_int(struct fs_handle_base *handle,
+            size_t len,
+            int prot,
+            size_t pgoffset)
 {
     size_t actual_len = pow2_round_up_at(len, PAGE_SIZE);
     int rc;
     struct user_mapping *um = NULL;
     struct process *pi = get_curr_proc();
 
-    if (handle) {
-        if ((rc = mmap_check_file(handle, actual_len, prot, pgoffset)))
-            return rc;
-    }
+    ASSERT(kmutex_is_curr_task_holding_lock(&pi->mi->layout_lock));
 
     if (!pi->mi->mmap_heap) {
         if ((rc = create_process_mmap_heap(pi)))
@@ -373,6 +370,27 @@ do_mmap(struct fs_handle_base *handle, size_t len, int prot, size_t pgoffset)
     }
 
     return (long)um->vaddr;
+}
+
+/* Maps the file `handle`, or anonymous memory if that's NULL */
+static long
+do_mmap(struct fs_handle_base *handle, size_t len, int prot, size_t pgoffset)
+{
+    struct mappings_info *const mi = get_curr_proc()->mi;
+    const size_t actual_len = pow2_round_up_at(len, PAGE_SIZE);
+    long rc;
+
+    if (handle) {
+        if ((rc = mmap_check_file(handle, actual_len, prot, pgoffset)))
+            return rc;
+    }
+
+    kmutex_lock(&mi->layout_lock);
+    {
+        rc = do_mmap_int(handle, len, prot, pgoffset);
+    }
+    kmutex_unlock(&mi->layout_lock);
+    return rc;
 }
 
 long
@@ -590,37 +608,49 @@ munmap_int(struct process *pi, void *vaddrp, size_t len, struct list *removed)
     return 0;
 }
 
+/* Is [vaddr, vaddr + len) inside the mmap area, as large as it is now? */
+static bool
+is_in_mmap_area(struct mappings_info *mi, ulong vaddr, size_t len)
+{
+    const ulong area_end = USER_MMAP_BEGIN + mi->mmap_heap_size;
+
+    if (!mi->mmap_heap)
+        return false;
+
+    if (!IN_RANGE(vaddr, USER_MMAP_BEGIN, area_end))
+        return false;
+
+    /* The range must not reach past the end of the mmap area either */
+    return len <= area_end - vaddr;
+}
+
 int sys_munmap(void *vaddrp, size_t len)
 {
-    int rc;
+    int rc = -EINVAL;
     ulong vaddr = (ulong) vaddrp;
     struct task *curr = get_curr_task();
     struct process *pi = curr->pi;
+    struct mappings_info *const mi = pi->mi;
     struct list removed;
 
-    if (!len || !pi->mi->mmap_heap)
-        return -EINVAL;
-
-    if (!IS_PAGE_ALIGNED(vaddr))
-        return -EINVAL;
-
-    if (!IN_RANGE(vaddr,
-                  USER_MMAP_BEGIN,
-                  USER_MMAP_BEGIN + pi->mi->mmap_heap_size))
-    {
-        return -EINVAL;
-    }
-
-    /* The range must not reach past the end of the mmap area either */
-    if (len > USER_MMAP_BEGIN + pi->mi->mmap_heap_size - vaddr)
+    if (!len || !IS_PAGE_ALIGNED(vaddr))
         return -EINVAL;
 
     list_init(&removed);
-    disable_preemption();
+    kmutex_lock(&mi->layout_lock);
     {
-        rc = munmap_int(pi, vaddrp, len, &removed);
+        if (is_in_mmap_area(mi, vaddr, len)) {
+
+            disable_preemption();
+            {
+                rc = munmap_int(pi, vaddrp, len, &removed);
+            }
+            enable_preemption();
+        }
     }
-    enable_preemption();
+    kmutex_unlock(&mi->layout_lock);
+
+    /* That might close some files: not with the lock held */
     free_user_mappings(&removed);
     return rc;
 }

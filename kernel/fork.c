@@ -5,6 +5,7 @@
 
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/process_int.h>
+#include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
@@ -38,10 +39,12 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
 
     /*
      * Nobody can change our descriptors, from the copy of their table until the
-     * child has its references. The lock comes first, as we might have to wait
-     * for another thread, that is in the middle of a change.
+     * child has its references, nor our address space, until the child has its
+     * copy. The locks come first, as we might have to wait for another thread,
+     * that is in the middle of a change.
      */
     kmutex_lock(&curr_pi->fslock);
+    kmutex_lock(&curr_pi->mi->layout_lock);
     disable_preemption();
 
     ASSERT(curr != NULL);
@@ -90,8 +93,9 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
     // Make the parent to get child's pid as return value.
     set_return_register(user_regs, (ulong) child->tid);
 
-    /* We cannot fail anymore. A vfork() must not sleep with the lock held */
+    /* We cannot fail anymore. A vfork() must not sleep with the locks held */
     fork_retain_all_handles(child->pi);
+    kmutex_unlock(&curr_pi->mi->layout_lock);
     kmutex_unlock(&curr_pi->fslock);
     add_task(child);
 
@@ -155,6 +159,7 @@ oom_case:
 
 out:
     enable_preemption();
+    kmutex_unlock(&curr_pi->mi->layout_lock);
     kmutex_unlock(&curr_pi->fslock);
     return rc;
 }

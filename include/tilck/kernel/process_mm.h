@@ -6,6 +6,7 @@
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/list.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/sync.h>
 
 enum user_mapping_type {
 
@@ -45,16 +46,30 @@ struct mappings_info {
     struct user_mapping *brk_region;   /* the USER_MAPPING_HEAP entry (brk) */
 
     /*
-     * Guards the address space: the list of its mappings and the pages that
-     * they map. It is here and not in struct process, as a vforked child is
-     * another process in the same address space: it has this very same object.
+     * The two locks of an address space. They are here and not in struct
+     * process, as a vforked child is another process in the same address space:
+     * it has this very same object.
      *
-     * NOTE: for the moment, most of the code that changes them does not
-     * acquire it and has just the preemption disabled: brk(), mmap(), munmap(),
-     * fork(), execve() and the page fault handler. A file system changes the
-     * pages of a mapped file in every address space that maps it, with its
-     * own lock: see ramfs_show_new_block().
+     * layout_lock is for who changes the address space: brk(), mmap(), munmap()
+     * and fork(), which has to copy it. It makes them happen one at a time, for
+     * all their length, and they can be preempted while they hold it. It guards
+     * the mmap heap and the break, which nobody else uses. execve() and the end
+     * of a process do not acquire it: they are the last users of the address
+     * space that they throw away.
+     *
+     * aspace_lock is for one step of such a change: one page mapped, or one
+     * mapping added to the list. It guards the list of the mappings and the
+     * pages that they map from who cannot wait: the handler of the page
+     * faults. Who has layout_lock acquires it inside; who cannot wait, or is
+     * the last user of the address space, acquires it alone.
+     *
+     * NOTE: for the moment, most of the code does not acquire aspace_lock and
+     * has just the preemption disabled, for more than one step: brk(), mmap(),
+     * munmap(), fork(), execve() and the page fault handler. A file system
+     * changes the pages of a mapped file in every address space that maps it,
+     * with its own lock: see ramfs_show_new_block().
      */
+    struct kmutex layout_lock;
     struct preempt_lock aspace_lock;
 };
 

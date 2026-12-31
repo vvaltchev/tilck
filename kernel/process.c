@@ -302,7 +302,7 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     ti->timer_ready = false;
     ti->wstatus = 0;
     ti->stop_pending = false; /* a stop sent to the parent is the parent's */
-    lock_rank_reset_task(ti); /* the parent holds its `fslock`, not the child */
+    lock_rank_reset_task(ti); /* the parent holds its locks, not the child */
 
     /*
      * From fork(2):

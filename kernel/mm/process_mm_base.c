@@ -285,6 +285,7 @@ struct mappings_info *alloc_mappings_info(void)
         return NULL;
 
     list_init(&mi->mappings);
+    kmutex_init(&mi->layout_lock, 0, LRANK_ASPACE_LAYOUT);
     preempt_lock_init(&mi->aspace_lock, LRANK_ASPACE);
     mi->mmap_heap = NULL;
     mi->mmap_heap_size = 0;
@@ -311,6 +312,7 @@ void free_mappings_info(struct mappings_info *mi)
         list_remove(&um->inode_node);
 
     free_user_mappings(&mi->mappings);
+    kmutex_destroy(&mi->layout_lock);
     kfree_obj(mi, struct mappings_info);
 }
 
@@ -324,6 +326,7 @@ duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi)
         goto oom_case;
 
     list_init(&new_mi->mappings);
+    kmutex_init(&new_mi->layout_lock, 0, LRANK_ASPACE_LAYOUT);
     preempt_lock_init(&new_mi->aspace_lock, LRANK_ASPACE);
     new_mi->mmap_heap = NULL;
     new_mi->mmap_heap_size = 0;
