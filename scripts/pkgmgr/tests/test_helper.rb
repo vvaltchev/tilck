@@ -312,7 +312,8 @@ module TestHelper
       broken = Laws.check(argv, before, after, answer: answer)
       assert broken.empty?,
              "the command line broke a law:\n" +
-             broken.map(&:to_s).join("\n\n")
+             broken.map(&:to_s).join("\n\n") +
+             "\n\nit exited with #{rc} and said:\n#{out}"
     end
 
     return [rc, out]

@@ -189,8 +189,14 @@ class TestFreedoomIsBuiltByItsRecipe < Minitest::Test
     "freedoom-0.12.1/freedoom2.wad" => "the other game\n",
   }.freeze
 
+  # The suite can run before the system's packages are installed.
+  def needs_unzip
+    skip "no unzip here" if `which unzip 2>/dev/null`.empty?
+  end
+
   # The real thing, end to end: unzip(1), gzip(1), and what is left.
   def test_the_install_is_the_wad_compressed_and_no_more
+    needs_unzip
     with_the_zip(UPSTREAM) do |pkg, dir|
       rc, out = run_cli("-s", "freedoom", "-q")
       assert_equal 0, rc, out
@@ -209,6 +215,7 @@ class TestFreedoomIsBuiltByItsRecipe < Minitest::Test
   # An interrupted build has compressed the wad already, or thrown it
   # away: what it left is not a source to build from.
   def test_what_an_interrupted_build_left_is_extracted_again
+    needs_unzip
     with_the_zip(UPSTREAM) do |_, dir|
       left = TC_STAGING / "freedoom" / "0.12.1"
       FileUtils.mkdir_p(left)

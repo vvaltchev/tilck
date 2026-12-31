@@ -38,6 +38,27 @@ class TestHarnessCapabilities < Minitest::Test
 end
 
 #
+# A command line that breaks a law often does because something failed, and
+# what failed is in what it printed.
+#
+class TestABrokenLawSaysWhatWasPrinted < Minitest::Test
+
+  include TestHelper
+
+  def test_the_message_has_the_output_and_the_exit_code
+    with_fake_tc do
+      Laws.stub(:check, ["L0  a law"]) do
+        err = assert_raises(Minitest::Assertion) {
+          run_cli("-s", "no_such_package", "-q")
+        }
+        assert_match(/L0  a law\n\nit exited with 1 and said:\n.*no_such_pa/m,
+                     err.message)
+      end
+    end
+  end
+end
+
+#
 # A fake toolchain is on a host of its own (FAKE_HOST), whichever machine
 # runs the suite. It was on the machine's: and on the first that had no host
 # stacks, 92 tests failed for that alone.
