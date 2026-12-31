@@ -1529,7 +1529,9 @@ externals (no real downloads, builds, or network access):
     displace a default, and pins that conflict
 
 Key testing patterns:
-  * `with_fake_tc` — creates a temp toolchain directory, pins ARCH to i386
+  * `with_fake_tc` — creates a temp toolchain directory, pins ARCH to i386 and
+    the host to x86_64 Linux, where the host stacks run: a test gives the same
+    answer on every machine
   * `with_stubbed_externals` — replaces Cache/run_command/with_cc with test doubles
   * `with_mock_git` — replaces git commands with configurable mock
   * `TestHTTPServer` — in-process HTTP server for download tests (supports Range, redirects, errors)

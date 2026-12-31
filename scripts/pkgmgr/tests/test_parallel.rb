@@ -125,7 +125,7 @@ class TestParallelPackageManagers < Minitest::Test
       }, same_logs.join("\n----\n")
       assert same_logs.any? { |o| o.include?("Waiting for another") }
 
-      pkgs = tc / "linux-x86_64" / "any" / "any" / "pkgs"
+      pkgs = tc / HOST_OS_ARCH / "any" / "any" / "pkgs"
       by = File.read(pkgs / "same" / "1.0" / "built-by")
       assert_match(/\A\d+\n\z/, by)
       assert_equal 1, Dir.children(pkgs / "same").length

@@ -38,6 +38,29 @@ class TestHarnessCapabilities < Minitest::Test
 end
 
 #
+# A fake toolchain is on a host of its own (FAKE_HOST), whichever machine
+# runs the suite. It was on the machine's: and on the first that had no host
+# stacks, 92 tests failed for that alone.
+#
+class TestAFakeToolchainHasItsHost < Minitest::Test
+
+  include TestHelper
+
+  def test_it_is_the_same_on_every_machine
+    elsewhere = { HOST_OS: "macos", HOST_ARCH: ALL_HOST_ARCHS["aarch64"],
+                  HOST_OS_ARCH: "macos-aarch64" }
+    with_context(**elsewhere) do
+      with_fake_tc do
+        assert_equal "linux-x86_64", scope.host.machine
+        assert_equal scope.host.machine, HOST_OS_ARCH
+        refute_nil scope.host.abi, "a stack can be asked about"
+      end
+      assert_equal "macos-aarch64", scope.host.machine
+    end
+  end
+end
+
+#
 # A test gets nothing from the one before it (ManagerState). Which one that
 # is changes with every run, so the two are run here, one after the other:
 # as the suite runs them, and of a class that the suite does not know.

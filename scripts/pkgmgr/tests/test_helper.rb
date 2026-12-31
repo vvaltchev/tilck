@@ -408,6 +408,24 @@ module TestHelper
   FAKE_ARCH = ALL_ARCHS["i386"]
   FAKE_GCC_VER = Ver("13.3.0")
 
+  # ...and a fixed host, for the same reason: the one where every package
+  # runs, the host stacks too. On any other there is no stack, and no ABI
+  # to ask about (host_abi.rb), so a test with a stack in its world would
+  # fail there for what the machine is. The distro and the compiler are only
+  # names in a path: they stay the machine's.
+  FAKE_HOST = {
+    HOST_OS: "linux",
+    HOST_ARCH: ALL_HOST_ARCHS["x86_64"],
+    HOST_OS_ARCH: "linux-x86_64",
+  }.freeze
+
+  def with_fake_host = with_context(**FAKE_HOST) { yield }
+
+  # For a class that has no fake toolchain, and asks about the stack.
+  module OnTheFakeHost
+    def run = with_fake_host { super }
+  end
+
   # The pkgs/ directory of a tier, named the way tests used to name
   # the old HOST_DIR* constants. Everything derives from TC now, so
   # these are conveniences rather than configuration.
@@ -560,6 +578,7 @@ module TestHelper
         TC: tc,
         TC_CACHE: tc / "cache",
         TC_STAGING: tc / "staging",
+        **FAKE_HOST,
       ) do
         yield tc
       end

@@ -115,11 +115,16 @@ class TestHostABI < Minitest::Test
 
   include TestHelper
 
-  def test_this_host_has_a_row_and_the_scope_reads_it
-    abi = Host.env.abi
-    refute_nil abi, "no ABI row for #{Host.env.machine}"
-    assert_equal Host.env.machine, abi.machine
-    assert_same abi, scope.host.abi
+  # Every host that the compiler of the stacks runs on has a row, under
+  # its own name, and the scope reads the one of its host.
+  def test_a_host_with_stacks_has_a_row_and_the_scope_reads_it
+    gcc = HostGccPackage.new
+    for os, arch in gcc.host_os_list.product(gcc.host_arch_list) do
+      assert_equal "#{os}-#{arch}", HostABI.for("#{os}-#{arch}")&.machine
+    end
+    with_fake_host do
+      assert_same HostABI.for("linux-x86_64"), scope.host.abi
+    end
   end
 
   def test_the_x86_64_row_is_what_the_constants_said

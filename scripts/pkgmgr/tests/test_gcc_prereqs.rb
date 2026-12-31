@@ -125,6 +125,7 @@ end
 class TestGccPrereqsAreCompiledAsGnu17 < Minitest::Test
 
   include TestHelper
+  include OnTheFakeHost
 
   def setup
     reset_pkgmgr!

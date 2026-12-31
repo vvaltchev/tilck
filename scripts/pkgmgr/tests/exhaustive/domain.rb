@@ -580,10 +580,11 @@ module Exhaustive
   # default version IS the stack in effect, and which of its versions
   # counts as pinned follows. Built under whatever stack the process
   # happened to be in, the tables held 233 worlds for `stack` in one
-  # run and 165 in another, by test order alone.
+  # run and 165 in another, by test order alone. And on the lane's host, the
+  # one of a fake toolchain: the places of a host package name it.
   def tables_for(shape)
     @tables ||= {}
-    @tables[shape] ||= Exhaustive.harness.with_host_stack(STACK_A) {
+    @tables[shape] ||= in_the_lanes_context {
       pkgs = SHAPES.fetch(shape).call
       narrow = NARROW.include?(shape)
       places = !narrow || PLACES_TOO.include?(shape)
@@ -598,6 +599,11 @@ module Exhaustive
                  argv_lines(pkgs, recorded: RECORDED.include?(shape))
                    .map { |argv, answer| Line.new(argv, answer) })
     }
+  end
+
+  def in_the_lanes_context(&block)
+    h = Exhaustive.harness
+    return h.with_fake_host { h.with_host_stack(STACK_A, &block) }
   end
 
   def forget_tables!

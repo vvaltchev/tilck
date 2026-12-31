@@ -18,6 +18,7 @@ require_relative '../host_gcc'
 
 class TestHostGccVersionDecisions < Minitest::Test
   include TestHelper
+  include OnTheFakeHost
 
   def setup
     reset_pkgmgr!
@@ -174,6 +175,7 @@ end
 class TestHostGccRecipe < Minitest::Test
 
   include TestHelper
+  include OnTheFakeHost
   include Recipe::DSL
 
   def setup
