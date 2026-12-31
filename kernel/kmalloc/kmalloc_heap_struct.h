@@ -38,9 +38,9 @@ struct kmalloc_heap {
     /*
      * Explicit stack used by per_heap_kmalloc()
      *
-     * NOTE: this stack is per-heap because some kmalloc heaps might use
-     * kmalloc itself as valloc/vfree funcs [see process_mm.c]. In such cases,
-     * is unsafe to keep just one global alloc_stack.
+     * NOTE: this stack is per-heap because the valloc/vfree funcs of a heap
+     * might use kmalloc itself. In such cases, is unsafe to keep just one
+     * global alloc_stack.
      */
     struct explicit_stack_elem2 alloc_stack[KMALLOC_ALLOC_STACK_SIZE];
 };

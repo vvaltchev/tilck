@@ -124,13 +124,22 @@ void *sys_brk(void *new_brk)
     return pi->brk;
 }
 
+/*
+ * The mmap heap of a process
+ * ----------------------------
+ *
+ * It's a kmalloc heap, used just for its bookkeeping: it gives out the
+ * addresses of the mappings, in [USER_MMAP_BEGIN, +mmap_heap_size), and takes
+ * them back. It never maps nor un-maps a page: mmap() and munmap() do that, as
+ * it depends on what is mapped. Therefore, all its allocations are made with
+ * KMALLOC_FL_NO_ACTUAL_ALLOC and are freed with KFREE_FL_NO_ACTUAL_FREE.
+ */
 static int
 create_process_mmap_heap(struct process *pi)
 {
     struct mappings_info *mi = pi->mi;
     struct kmalloc_heap *mmap_heap;
-    void *valloc_func = &user_map_zero_page;
-    void *vfree_func = &user_unmap_zero_page;
+    bool success;
 
     ASSERT(mi);
     ASSERT(!mi->mmap_heap);
@@ -141,12 +150,7 @@ create_process_mmap_heap(struct process *pi)
     mi->mmap_heap = mmap_heap;
     mi->mmap_heap_size = USER_MMAP_MIN_SZ;
 
-    if (MMAP_NO_COW) {
-        valloc_func = &user_valloc_and_map;
-        vfree_func = &user_vfree_and_unmap;
-    }
-
-    bool success =
+    success =
         kmalloc_create_heap(mmap_heap,
                             USER_MMAP_BEGIN,
                             mi->mmap_heap_size,
@@ -154,8 +158,8 @@ create_process_mmap_heap(struct process *pi)
                             PAGE_SIZE,            /* alloc block size */
                             false,                /* linear mapping */
                             NULL,                 /* metadata_nodes */
-                            valloc_func,
-                            vfree_func);
+                            NULL,                 /* valloc */
+                            NULL);                /* vfree */
 
     if (!success) {
         kfree2(mi->mmap_heap, kmalloc_get_heap_struct_size());
@@ -167,27 +171,62 @@ create_process_mmap_heap(struct process *pi)
     return 0;
 }
 
+/* Gives [ptr, ptr + actual_len) back to the mmap heap: just the addresses */
 static inline void
-mmap_err_case_free(struct process *pi, void *ptr, size_t actual_len)
+mmap_free_addresses(struct process *pi, void *ptr, size_t actual_len)
 {
+    DEBUG_ONLY(const size_t len = actual_len);
+
     per_heap_kfree(pi->mi->mmap_heap,
                    ptr,
                    &actual_len,
                    KFREE_FL_ALLOW_SPLIT |
                    KFREE_FL_MULTI_STEP  |
                    KFREE_FL_NO_ACTUAL_FREE);
+
+    ASSERT(actual_len == len);
 }
 
+/*
+ * The pages of an anonymous mapping: all of them show the zero page, and each
+ * one is copied at its first write. With MMAP_NO_COW, they are pages of its own
+ * from the start.
+ */
+static bool
+mmap_map_anon_pages(struct user_mapping *um)
+{
+    const size_t count = um->len >> PAGE_SHIFT;
+
+    if (MMAP_NO_COW)
+        return user_valloc_and_map(um->vaddr, count);
+
+    return user_map_zero_page(um->vaddr, count);
+}
+
+static void
+mmap_unmap_anon_pages(ulong vaddr, size_t len)
+{
+    if (MMAP_NO_COW)
+        user_vfree_and_unmap(vaddr, len >> PAGE_SHIFT);
+    else
+        user_unmap_zero_page(vaddr, len >> PAGE_SHIFT);
+}
+
+/*
+ * Takes addresses for `*actual_len_ref` bytes from the mmap heap, which grows
+ * if it has to, and creates the mapping for them. No page is mapped here.
+ */
 static struct user_mapping *
 mmap_on_user_heap(struct process *pi,
                   size_t *actual_len_ref,
                   fs_handle handle,
-                  u32 per_heap_kmalloc_flags,
                   size_t off,
                   int prot)
 {
     void *res;
     struct user_mapping *um;
+    const u32 kmalloc_flags =
+        KMALLOC_FL_MULTI_STEP | KMALLOC_FL_NO_ACTUAL_ALLOC | PAGE_SIZE;
 
     while (true) {
 
@@ -195,9 +234,7 @@ mmap_on_user_heap(struct process *pi,
         struct kmalloc_heap *h = pi->mi->mmap_heap;
         size_t heap_sz = pi->mi->mmap_heap_size;
 
-        res = per_heap_kmalloc(h,
-                               actual_len_ref,
-                               per_heap_kmalloc_flags);
+        res = per_heap_kmalloc(h, actual_len_ref, kmalloc_flags);
 
         if (LIKELY(res != NULL))
             break;        /* great! */
@@ -219,7 +256,7 @@ mmap_on_user_heap(struct process *pi,
     um = process_add_user_mapping(handle, res, *actual_len_ref, off, prot);
 
     if (!um) {
-        mmap_err_case_free(pi, res, *actual_len_ref);
+        mmap_free_addresses(pi, res, *actual_len_ref);
         return NULL;
     }
 
@@ -263,16 +300,12 @@ do_mmap(struct fs_handle_base *handle, size_t len, int prot, size_t pgoffset)
 {
     size_t actual_len = pow2_round_up_at(len, PAGE_SIZE);
     int rc;
-    u32 per_heap_kmalloc_flags = KMALLOC_FL_MULTI_STEP | PAGE_SIZE;
     struct user_mapping *um = NULL;
     struct process *pi = get_curr_proc();
 
     if (handle) {
-
         if ((rc = mmap_check_file(handle, actual_len, prot, pgoffset)))
             return rc;
-
-        per_heap_kmalloc_flags |= KMALLOC_FL_NO_ACTUAL_ALLOC;
     }
 
     if (!pi->mi->mmap_heap) {
@@ -285,7 +318,6 @@ do_mmap(struct fs_handle_base *handle, size_t len, int prot, size_t pgoffset)
         um = mmap_on_user_heap(pi,
                                &actual_len,
                                handle,
-                               per_heap_kmalloc_flags,
                                pgoffset << PAGE_SHIFT,
                                prot);
     }
@@ -296,34 +328,45 @@ do_mmap(struct fs_handle_base *handle, size_t len, int prot, size_t pgoffset)
 
     ASSERT(actual_len == pow2_round_up_at(len, PAGE_SIZE));
 
+    /* The mapping is there, with its addresses: now, its pages */
     if (handle) {
 
-        if ((rc = vfs_mmap(um, pi->pdir, 0))) {
-
-            /*
-             * Everything was apparently OK and the allocation in the user
-             * virtual address space succeeded, but for some reason the actual
-             * mapping of the device to the user vaddr failed.
-             */
-
-            disable_preemption();
-            {
-                mmap_err_case_free(pi, um->vaddrp, actual_len);
-                process_remove_user_mapping(um);
-            }
-            enable_preemption();
-            free_user_mapping(um);
-            return rc;
-        }
+        rc = vfs_mmap(um, pi->pdir, 0);
 
     } else {
+
+        disable_preemption();
+        {
+            rc = mmap_map_anon_pages(um) ? 0 : -ENOMEM;
+        }
+        enable_preemption();
+    }
+
+    if (rc) {
+
+        /*
+         * The pages could not be mapped: the file refused, or there is no
+         * memory. None is mapped now: forget the mapping and its addresses.
+         */
+
+        disable_preemption();
+        {
+            mmap_free_addresses(pi, um->vaddrp, actual_len);
+            process_remove_user_mapping(um);
+        }
+        enable_preemption();
+        free_user_mapping(um);
+        return rc;
+    }
+
+    if (!handle) {
 
         if (MMAP_NO_COW)
             bzero(um->vaddrp, actual_len);
 
         if (!(prot & PROT_WRITE)) {
 
-            /* The mmap heap has mapped its pages as writable, or CoW */
+            /* The pages were mapped as writable, or CoW */
             for (size_t i = 0; i < actual_len; i += PAGE_SIZE)
                 set_page_rw(pi->pdir, um->vaddrp + i, false);
         }
@@ -408,7 +451,6 @@ munmap_mapping_part(struct process *pi,
 {
     size_t actual_len = len;
     int rc;
-    u32 kfree_flags = KFREE_FL_ALLOW_SPLIT | KFREE_FL_MULTI_STEP;
     struct user_mapping *um2 = NULL;
     void *vaddrp = TO_PTR(vaddr);
 
@@ -464,7 +506,6 @@ munmap_mapping_part(struct process *pi,
 
     if (um->h) {
 
-        kfree_flags |= KFREE_FL_NO_ACTUAL_FREE;
         rc = vfs_munmap(um, vaddrp, actual_len);
 
         /*
@@ -481,6 +522,10 @@ munmap_mapping_part(struct process *pi,
             rc = vfs_mmap(um2, pi->pdir, VFS_MM_DONT_MMAP);
             ASSERT(rc == 0);
         }
+
+    } else {
+
+        mmap_unmap_anon_pages(vaddr, actual_len);
     }
 
     if (whole_chunk) {
@@ -488,12 +533,7 @@ munmap_mapping_part(struct process *pi,
         list_add_tail(removed, &um->pi_node);
     }
 
-    per_heap_kfree(pi->mi->mmap_heap,
-                   vaddrp,
-                   &actual_len,
-                   kfree_flags);
-
-    ASSERT(actual_len == pow2_round_up_at(len, PAGE_SIZE));
+    mmap_free_addresses(pi, vaddrp, actual_len);
     return 0;
 }
 
