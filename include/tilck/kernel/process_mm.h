@@ -63,11 +63,11 @@ struct mappings_info {
      * faults. Who has layout_lock acquires it inside; who cannot wait, or is
      * the last user of the address space, acquires it alone.
      *
-     * NOTE: for the moment, most of the code does not acquire aspace_lock and
-     * has just the preemption disabled, for more than one step: mmap(),
-     * munmap(), fork(), execve() and the page fault handler. A file system
-     * changes the pages of a mapped file in every address space that maps it,
-     * with its own lock: see ramfs_show_new_block().
+     * NOTE: for the moment, some of the code does not acquire aspace_lock and
+     * has just the preemption disabled, for more than one step: munmap(),
+     * fork(), execve() and the page fault handler. A file system changes the
+     * pages of a mapped file in every address space that maps it, with its own
+     * lock: see ramfs_show_new_block().
      */
     struct kmutex layout_lock;
     struct preempt_lock aspace_lock;

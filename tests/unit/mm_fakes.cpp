@@ -33,6 +33,7 @@ extern bool suppress_printk;
 void *base_va = nullptr;
 static unordered_map<ulong, ulong> mappings;
 static unordered_set<ulong> rw_mappings;    /* the writable ones of them */
+static unordered_set<ulong> cow_mappings;   /* the copy-on-write ones */
 static int map_page_limit = -1;
 
 static const size_t test_mem_size = 256 * MB;
@@ -43,6 +44,7 @@ void initialize_test_kernel_heap()
         bzero(base_va, test_mem_size);
         mappings.clear();
         rw_mappings.clear();
+        cow_mappings.clear();
         return;
     }
 
@@ -94,6 +96,7 @@ int map_page(pdir_t *, void *vaddr, ulong paddr, u32 pg_flags)
 
     mappings[(ulong)vaddr] = paddr;
     rw_mappings.erase((ulong)vaddr);
+    cow_mappings.erase((ulong)vaddr);
 
     if (pg_flags & PAGING_FL_RW)
         rw_mappings.insert((ulong)vaddr);
@@ -125,10 +128,54 @@ map_pages(pdir_t *pdir,
     return page_count;
 }
 
+/* Each page goes through map_page(): so, its limit holds here too */
+size_t
+map_zero_pages(pdir_t *pdir, void *vaddrp, size_t page_count, u32 pg_flags)
+{
+    const ulong zero_pa = KERNEL_VA_TO_PA(&zero_page);
+
+    for (size_t i = 0; i < page_count; i++) {
+
+        char *const va = (char *)vaddrp + (i << PAGE_SHIFT);
+
+        if (map_page(pdir, va, zero_pa, pg_flags & ~PAGING_FL_RW))
+            return i;
+
+        /* A writable one is copied at its first write */
+        if (pg_flags & PAGING_FL_RW)
+            cow_mappings.insert((ulong)va);
+    }
+
+    return page_count;
+}
+
+void set_page_rw(pdir_t *pdir, void *vaddrp, bool rw)
+{
+    ASSERT(is_mapped(pdir, vaddrp));
+
+    rw_mappings.erase((ulong)vaddrp);
+    cow_mappings.erase((ulong)vaddrp);
+
+    if (rw)
+        rw_mappings.insert((ulong)vaddrp);
+}
+
+enum page_state get_page_state(pdir_t *pdir, void *vaddrp)
+{
+    if (!is_mapped(pdir, vaddrp))
+        return PAGE_STATE_ABSENT;
+
+    if (cow_mappings.find((ulong)vaddrp & PAGE_MASK) != cow_mappings.end())
+        return PAGE_STATE_COW;
+
+    return is_rw_mapped(pdir, vaddrp) ? PAGE_STATE_RW : PAGE_STATE_RO;
+}
+
 void unmap_page(pdir_t *, void *vaddrp, bool free_pageframe)
 {
     mappings[(ulong)vaddrp] = INVALID_PADDR;
     rw_mappings.erase((ulong)vaddrp);
+    cow_mappings.erase((ulong)vaddrp);
 }
 
 int unmap_page_permissive(pdir_t *, void *vaddrp, bool free_pageframe)

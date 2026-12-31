@@ -223,33 +223,74 @@ mmap_free_addresses(struct process *pi, void *ptr, size_t actual_len)
 }
 
 /*
+ * Un-maps the pages of anonymous memory in [vaddr, vaddr + len): each one in a
+ * section of its own, as mmap_map_anon_pages() maps them.
+ */
+static void
+mmap_unmap_anon_pages(struct mappings_info *mi, ulong vaddr, size_t len)
+{
+    for (ulong va = vaddr; va < vaddr + len; va += PAGE_SIZE) {
+
+        preempt_lock_acquire(&mi->aspace_lock);
+        {
+            if (MMAP_NO_COW)
+                user_vfree_and_unmap(va, 1);
+            else
+                user_unmap_zero_page(va, 1);
+        }
+        preempt_lock_release(&mi->aspace_lock);
+    }
+}
+
+/*
  * The pages of an anonymous mapping: all of them show the zero page, and each
  * one is copied at its first write. With MMAP_NO_COW, they are pages of its own
  * from the start.
+ *
+ * The preemption is disabled for one page at a time: between two pages, anybody
+ * can run. If the memory is over, no page is left mapped.
  */
-static bool
-mmap_map_anon_pages(struct user_mapping *um)
+static int
+mmap_map_anon_pages(struct mappings_info *mi, struct user_mapping *um)
 {
-    const size_t count = um->len >> PAGE_SHIFT;
+    const ulong end = um->vaddr + um->len;
+    bool success = true;
+    ulong va;
 
-    if (MMAP_NO_COW)
-        return user_valloc_and_map(um->vaddr, count);
+    for (va = um->vaddr; va < end; va += PAGE_SIZE) {
 
-    return user_map_zero_page(um->vaddr, count);
-}
+        preempt_lock_acquire(&mi->aspace_lock);
+        {
+            if (MMAP_NO_COW)
+                success = user_valloc_and_map(va, 1);
+            else
+                success = user_map_zero_page(va, 1);
+        }
+        preempt_lock_release(&mi->aspace_lock);
 
-static void
-mmap_unmap_anon_pages(ulong vaddr, size_t len)
-{
-    if (MMAP_NO_COW)
-        user_vfree_and_unmap(vaddr, len >> PAGE_SHIFT);
-    else
-        user_unmap_zero_page(vaddr, len >> PAGE_SHIFT);
+        if (!success)
+            break;
+    }
+
+    if (success)
+        return 0;
+
+    mmap_unmap_anon_pages(mi, um->vaddr, va - um->vaddr);
+    return -ENOMEM;
 }
 
 /*
  * Takes addresses for `*actual_len_ref` bytes from the mmap heap, which grows
  * if it has to, and creates the mapping for them. No page is mapped here.
+ *
+ * To take the addresses and to add the mapping that has them is one step, with
+ * aspace_lock: who looks at the list never finds addresses in use and no
+ * mapping. The heap grows between two such steps, with the preemption enabled:
+ * its bookkeeping, that has to be copied, is up to 512 KB.
+ *
+ * NOTE: that step is not short for a large mapping. per_heap_kmalloc() marks
+ * some nodes of the heap's tree for each page that it gives out, and it needs
+ * the preemption disabled, while here layout_lock would be enough.
  */
 static struct user_mapping *
 mmap_on_user_heap(struct process *pi,
@@ -258,21 +299,39 @@ mmap_on_user_heap(struct process *pi,
                   size_t off,
                   int prot)
 {
+    struct mappings_info *const mi = pi->mi;
+    struct user_mapping *um = NULL;
     void *res;
-    struct user_mapping *um;
     const u32 kmalloc_flags =
         KMALLOC_FL_MULTI_STEP | KMALLOC_FL_NO_ACTUAL_ALLOC | PAGE_SIZE;
 
     while (true) {
 
         struct kmalloc_heap *new_heap;
-        struct kmalloc_heap *h = pi->mi->mmap_heap;
-        size_t heap_sz = pi->mi->mmap_heap_size;
+        struct kmalloc_heap *h = mi->mmap_heap;
+        size_t heap_sz = mi->mmap_heap_size;
 
-        res = per_heap_kmalloc(h, actual_len_ref, kmalloc_flags);
+        preempt_lock_acquire(&mi->aspace_lock);
+        {
+            res = per_heap_kmalloc(h, actual_len_ref, kmalloc_flags);
+
+            if (LIKELY(res != NULL)) {
+
+                /* NOTE: `handle` is NULL for anonymous memory: that's OK */
+                um = process_add_user_mapping(handle,
+                                              res,
+                                              *actual_len_ref,
+                                              off,
+                                              prot);
+
+                if (!um)
+                    mmap_free_addresses(pi, res, *actual_len_ref);
+            }
+        }
+        preempt_lock_release(&mi->aspace_lock);
 
         if (LIKELY(res != NULL))
-            break;        /* great! */
+            return um;   /* the mapping, or NULL: no memory for its struct */
 
         if (heap_sz == USER_MMAP_MAX_SZ)
             return NULL; /* cannot expand the heap more than that */
@@ -282,20 +341,10 @@ mmap_on_user_heap(struct process *pi,
         if (!new_heap)
             return NULL; /* no enough memory */
 
-        pi->mi->mmap_heap_size = heap_sz * 2;
-        pi->mi->mmap_heap = new_heap;
+        mi->mmap_heap_size = heap_sz * 2;
+        mi->mmap_heap = new_heap;
         kmalloc_destroy_heap(h);
     }
-
-    /* NOTE: here `handle` might be NULL (zero-map case) and that's OK */
-    um = process_add_user_mapping(handle, res, *actual_len_ref, off, prot);
-
-    if (!um) {
-        mmap_free_addresses(pi, res, *actual_len_ref);
-        return NULL;
-    }
-
-    return um;
 }
 
 /* Can the file be mapped like that? */
@@ -340,42 +389,35 @@ do_mmap_int(struct fs_handle_base *handle,
     int rc;
     struct user_mapping *um = NULL;
     struct process *pi = get_curr_proc();
+    struct mappings_info *const mi = pi->mi;
 
-    ASSERT(kmutex_is_curr_task_holding_lock(&pi->mi->layout_lock));
+    ASSERT(kmutex_is_curr_task_holding_lock(&mi->layout_lock));
 
-    if (!pi->mi->mmap_heap) {
+    if (!mi->mmap_heap) {
         if ((rc = create_process_mmap_heap(pi)))
             return rc;
     }
 
-    disable_preemption();
-    {
-        um = mmap_on_user_heap(pi,
-                               &actual_len,
-                               handle,
-                               pgoffset << PAGE_SHIFT,
-                               prot);
-    }
-    enable_preemption();
+    um = mmap_on_user_heap(pi,
+                           &actual_len,
+                           handle,
+                           pgoffset << PAGE_SHIFT,
+                           prot);
 
     if (!um)
         return -ENOMEM;
 
     ASSERT(actual_len == pow2_round_up_at(len, PAGE_SIZE));
 
-    /* The mapping is there, with its addresses: now, its pages */
-    if (handle) {
-
+    /*
+     * The mapping is there, with its addresses: now, its pages. The ones of
+     * anonymous memory are mapped one at a time, each in a section of its own,
+     * as ramfs_mmap() does for the ones of a file.
+     */
+    if (handle)
         rc = vfs_mmap(um, pi->pdir, 0);
-
-    } else {
-
-        disable_preemption();
-        {
-            rc = mmap_map_anon_pages(um) ? 0 : -ENOMEM;
-        }
-        enable_preemption();
-    }
+    else
+        rc = mmap_map_anon_pages(mi, um);
 
     if (rc) {
 
@@ -384,12 +426,12 @@ do_mmap_int(struct fs_handle_base *handle,
          * memory. None is mapped now: forget the mapping and its addresses.
          */
 
-        disable_preemption();
+        preempt_lock_acquire(&mi->aspace_lock);
         {
             mmap_free_addresses(pi, um->vaddrp, actual_len);
             process_remove_user_mapping(um);
         }
-        enable_preemption();
+        preempt_lock_release(&mi->aspace_lock);
         free_user_mapping(um);
         return rc;
     }
@@ -402,8 +444,14 @@ do_mmap_int(struct fs_handle_base *handle,
         if (!(prot & PROT_WRITE)) {
 
             /* The pages were mapped as writable, or CoW */
-            for (size_t i = 0; i < actual_len; i += PAGE_SIZE)
-                set_page_rw(pi->pdir, um->vaddrp + i, false);
+            for (size_t i = 0; i < actual_len; i += PAGE_SIZE) {
+
+                preempt_lock_acquire(&mi->aspace_lock);
+                {
+                    set_page_rw(pi->pdir, um->vaddrp + i, false);
+                }
+                preempt_lock_release(&mi->aspace_lock);
+            }
         }
     }
 
@@ -581,7 +629,7 @@ munmap_mapping_part(struct process *pi,
 
     } else {
 
-        mmap_unmap_anon_pages(vaddr, actual_len);
+        mmap_unmap_anon_pages(pi->mi, vaddr, actual_len);
     }
 
     if (whole_chunk) {
