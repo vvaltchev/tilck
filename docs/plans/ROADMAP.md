@@ -58,6 +58,8 @@ Decisions that every area below is designed under.
   `preemption-disabled-study.html`. They will become instances of one lock
   type, `preempt_lock`, and then real locks where that is possible.
   One order for all the locks, checked in debug builds: `lock-ranking.html`.
+  The first sections that became real locks (the tracer's filter, `brk()`,
+  `mmap()`), commit by commit: `sleeping-locks-review.html`.
 
 ### More than one CPU
 

@@ -1092,6 +1092,13 @@ everything that reaches it from the left can sleep.</b> So:</p>
 </ul>
 
 <h3>The 4 that could sleep, and their conditions</h3>
+<p><b>Done on 2026-12-30:</b> the four are two mutexes now, and
+<code>brk()</code> and <code>mmap()</code> disable the preemption for one page
+at a time. The changes, commit by commit, with what was tested and what an
+independent review found: <a href="sleeping-locks-review.html">the first
+locks that can sleep</a>. The rows of these four sites in
+<a href="#g-as">group 2</a> and in <a href="#g-tracer">group 19</a> describe
+the code as it was before.</p>
 <ul>
 <li><b><code>set_traced_syscalls()</code>.</b> I checked all the users: one
     writer, called by one command and once at boot; the readers take no lock

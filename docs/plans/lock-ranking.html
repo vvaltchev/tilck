@@ -339,9 +339,9 @@ The sections with the preemption disabled are in
 <h2 id="short">1. The short version</h2>
 
 <div class="stats">
-<div class="stat"><b>29</b><span>locks with a name, and the 18 of ACPICA as one group</span></div>
+<div class="stat"><b>32</b><span>locks with a name, and the 18 of ACPICA as one group</span></div>
 <div class="stat"><b>284</b><span>pairs found: &ldquo;A is held when B is taken&rdquo;</span></div>
-<div class="stat"><b>24</b><span>ranks, numbered up to 10000 with room between them</span></div>
+<div class="stat"><b>26</b><span>ranks, numbered up to 10000 with room between them</span></div>
 <div class="stat"><b>5</b><span>places that took two locks against the list: all changed</span></div>
 </div>
 
@@ -536,6 +536,9 @@ today.</p>
 <tr><td class="num">500</td><td class="r">FD_TABLE</td><td class="n">process.fslock</td><td>one in each process</td>
     <td>The table of the descriptors, the current directory</td>
     <td>Held by <code>open()</code>, <code>chdir()</code>, <code>dup()</code> around everything else. The only lock that its holder really takes again.</td></tr>
+<tr><td class="num">750</td><td class="r">ASPACE_LAYOUT</td><td class="n">mappings_info.layout_lock</td><td>one in each address space</td>
+    <td>One change of the address space at a time: the mmap heap, the break</td>
+    <td>Around a whole <code>brk()</code>, <code>mmap()</code> or <code>munmap()</code>; <code>fork()</code> takes it inside <code>FD_TABLE</code>. A file maps its pages with it held, so it comes before the locks of the file systems. Added on 2026-12-30: <a href="sleeping-locks-review.html">the review</a>.</td></tr>
 <tr><td class="num">1000</td><td class="r">OPEN_FILE</td><td class="n">fs_handle_base.lock</td><td>one in each open file</td>
     <td>The position in the file</td>
     <td>Around a whole <code>read()</code> or <code>write()</code>. <b>Never held with <code>FD_TABLE</code> today.</b></td></tr>
@@ -560,6 +563,9 @@ today.</p>
 <tr><td class="num">4500</td><td class="r">ACPI</td><td class="n">the 18 of ACPICA</td><td>a group</td>
     <td>The interpreter, the namespace, the tables</td>
     <td>A read of a battery's file gets here from <code>SYSFS_BUF</code>. ACPICA has its own order inside: only the entry is checked.</td></tr>
+<tr><td class="num">4700</td><td class="r">LEAF_MUTEX</td><td class="n">traced_syscalls_set_lock</td><td>global</td>
+    <td>One small thing each</td>
+    <td>One rank for the mutexes that take no other lock that can wait inside, as <code>LEAF</code> is for the locks that cannot wait. Added on 2026-12-30.</td></tr>
 <tr><td class="num">4900</td><td class="r">RWLOCK_STATE</td><td class="n">rwlock_wp.m</td><td>one in each rwlock</td>
     <td>The counters of a reader-writer lock</td>
     <td>Taken for a few instructions by every acquire <em>and every release</em> of <code>FS</code> and <code>INODE</code>, so with any of the above held. Nothing is taken inside.</td></tr>
@@ -595,7 +601,7 @@ today.</p>
 <tr><td class="num">7900</td><td class="r">HI_VMEM</td><td class="n">hi_vmem_lock</td><td>global</td>
     <td>The heap of the high addresses</td>
     <td>Inside <code>TASKS</code> (the stack of a new task) and inside ACPICA.</td></tr>
-<tr><td class="num">8500</td><td class="r">LEAF</td><td class="n">devfs_mtime_lock<br>sysfs_mtime_lock<br>all_pipes_lock<br>owner_lock (sb16)</td><td>global, each</td>
+<tr><td class="num">8500</td><td class="r">LEAF</td><td class="n">devfs_mtime_lock<br>sysfs_mtime_lock<br>all_pipes_lock<br>owner_lock (sb16)<br>traced_syscalls_lock</td><td>global, each</td>
     <td>One small thing each</td>
     <td>One rank for the locks that take nothing inside but the last three. A new small lock goes here, and the list does not grow.</td></tr>
 <tr><td class="num">9000</td><td class="r">KMALLOC</td><td class="n">kmalloc_lock</td><td>global</td>
