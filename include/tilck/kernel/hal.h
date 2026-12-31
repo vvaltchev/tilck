@@ -73,22 +73,11 @@
         #define X86_PC_COM1_COM3_IRQ 4
 
         /*
-         * IRQ-state stubs for tests live in the cross-arch
-         * UNIT_TEST_ENVIRONMENT block below (after the arch
+         * IRQ-state and page-directory stubs for tests live in the
+         * cross-arch UNIT_TEST_ENVIRONMENT block below (after the arch
          * dispatch). They apply equally to gtests built for x86_64
          * and aarch64 hosts, and to any future host architecture.
          */
-
-        static ALWAYS_INLINE void __set_curr_pdir(ulong paddr)
-        {
-            /* STUB function: do nothing */
-        }
-
-        static ALWAYS_INLINE ulong __get_curr_pdir()
-        {
-            NOT_IMPLEMENTED();
-            __builtin_unreachable();
-        }
 
         static ALWAYS_INLINE void set_return_register(regs_t *r, ulong value)
         {
@@ -249,6 +238,23 @@
     static ALWAYS_INLINE void enable_interrupts_and_halt(void)
     {
         enable_interrupts_forced(); /* no interrupt will come: don't halt */
+    }
+
+    /*
+     * The current page directory: just a value, as the CPU of the host
+     * doesn't let a program see its own. It starts at 0, the beginning of
+     * the linear mapping, and the fake page tables ignore it.
+     */
+    extern ulong __tilck_test_curr_pdir;
+
+    static ALWAYS_INLINE ulong __get_curr_pdir()
+    {
+        return __tilck_test_curr_pdir;
+    }
+
+    static ALWAYS_INLINE void __set_curr_pdir(ulong paddr)
+    {
+        __tilck_test_curr_pdir = paddr;
     }
 #endif
 

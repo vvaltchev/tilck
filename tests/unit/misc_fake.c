@@ -44,6 +44,9 @@ bool mock_kmalloc = false; /* see the comments above __wrap_general_kmalloc() */
  */
 int __tilck_test_irqs_disabled;
 
+/* The current page directory for the test stubs in hal.h: a paddr */
+ulong __tilck_test_curr_pdir;
+
 void *__real_general_kmalloc(size_t *size, u32 flags);
 void __real_general_kfree(void *ptr, size_t *size, u32 flags);
 

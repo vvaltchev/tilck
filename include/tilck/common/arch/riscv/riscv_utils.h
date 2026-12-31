@@ -168,6 +168,9 @@ static ALWAYS_INLINE bool hw_is_fpu_enabled(void)
     return !!(csr_read(CSR_SSTATUS) & SR_FS);
 }
 
+/* As the IRQ-state primitives above, hal.h has the ones for the tests */
+#ifndef UNIT_TEST_ENVIRONMENT
+
 static ALWAYS_INLINE void __set_curr_pdir(ulong paddr)
 {
     csr_write(CSR_SATP, (paddr >> PAGE_SHIFT) | SATP_MODE);
@@ -178,6 +181,8 @@ static ALWAYS_INLINE ulong __get_curr_pdir()
 {
     return (csr_read(CSR_SATP) & SATP_PPN) << PAGE_SHIFT;
 }
+
+#endif /* !UNIT_TEST_ENVIRONMENT */
 
 /*
  * Invalidates the TLB entry used for resolving the page containing 'vaddr'.

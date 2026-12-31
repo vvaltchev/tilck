@@ -374,6 +374,9 @@ static ALWAYS_INLINE bool hw_is_fpu_enabled(void)
     return !(read_cr0() & CR0_TS);
 }
 
+/* As the IRQ-state primitives above, hal.h has the ones for the tests */
+#ifndef UNIT_TEST_ENVIRONMENT
+
 static ALWAYS_INLINE ulong __get_curr_pdir()
 {
     return read_cr3();
@@ -383,5 +386,7 @@ static ALWAYS_INLINE void __set_curr_pdir(ulong paddr)
 {
     write_cr3(paddr);
 }
+
+#endif /* !UNIT_TEST_ENVIRONMENT */
 
 void i8042_reboot(void);
