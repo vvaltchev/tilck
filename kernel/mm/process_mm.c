@@ -25,68 +25,109 @@
 
 char page_size_buf[PAGE_SIZE] ALIGNED_AT(PAGE_SIZE);
 
+/*
+ * The break of a process
+ * ------------------------
+ *
+ * brk() moves it with layout_lock held, so nobody else changes the address
+ * space meanwhile, and it disables the preemption just for one page at a time,
+ * with aspace_lock: see struct mappings_info. Between two pages, anybody can
+ * run. The pages between the old break and the new one are of nobody else:
+ * only brk() maps and un-maps them.
+ */
+
+/* The break and the length of its region change together */
 static void
-brk_syscall_int(struct process *pi, void *new_brk)
+brk_set(struct process *pi, void *brk)
 {
-    void *vaddr;
+    struct mappings_info *const mi = pi->mi;
+    struct user_mapping *const br = mi->brk_region;
 
-    ASSERT(!is_preemption_enabled());
+    ASSERT(br != NULL);
 
-    if (new_brk < pi->brk) {
+    preempt_lock_acquire(&mi->aspace_lock);
+    {
+        pi->brk = brk;
+        br->len = (ulong)brk - br->vaddr;
+    }
+    preempt_lock_release(&mi->aspace_lock);
+}
 
-        /* we have to free pages */
+static void
+brk_shrink(struct process *pi, void *new_brk)
+{
+    struct mappings_info *const mi = pi->mi;
+    void *const old_brk = pi->brk;
 
-        if (make_ptables_private(pi->pdir, new_brk, pi->brk - new_brk))
-            return; /* out of memory: the break doesn't move */
+    /*
+     * That can fail, while to un-map a page cannot: it comes first. The page
+     * tables remain private until we are done, as only a fork() of this
+     * address space can share them again, and it needs our lock.
+     */
+    if (make_ptables_private(pi->pdir, new_brk, (size_t)(old_brk - new_brk)))
+        return; /* out of memory: the break doesn't move */
 
-        for (void *p = new_brk; p < pi->brk; p += PAGE_SIZE) {
+    /* First the region gets shorter, then the pages that it left go away */
+    brk_set(pi, new_brk);
+
+    for (void *p = new_brk; p < old_brk; p += PAGE_SIZE) {
+
+        preempt_lock_acquire(&mi->aspace_lock);
+        {
             unmap_page(pi->pdir, p, true);
         }
-
-        pi->brk = new_brk;
-        return;
+        preempt_lock_release(&mi->aspace_lock);
     }
+}
 
-    vaddr = pi->brk;
+static void
+brk_grow(struct process *pi, void *new_brk)
+{
+    struct mappings_info *const mi = pi->mi;
+    void *vaddr, *kernel_vaddr;
+    ulong paddr;
+    int rc;
 
-    while (vaddr < new_brk) {
+    /* Just a look: nobody else maps a page there, see above */
+    for (vaddr = pi->brk; vaddr < new_brk; vaddr += PAGE_SIZE) {
 
         if (is_mapped(pi->pdir, vaddr))
             return; // error: vaddr is already mapped!
-
-        vaddr += PAGE_SIZE;
     }
 
     /* OK, everything looks good here */
 
-    vaddr = pi->brk;
+    for (vaddr = pi->brk; vaddr < new_brk; vaddr += PAGE_SIZE) {
 
-    while (vaddr < new_brk) {
-
-        void *kernel_vaddr = kzmalloc(PAGE_SIZE);
-
-        if (!kernel_vaddr)
+        if (!(kernel_vaddr = kzmalloc(PAGE_SIZE)))
             break; /* we've allocated as much as possible */
 
-        const ulong paddr = LIN_VA_TO_PA(kernel_vaddr);
+        paddr = LIN_VA_TO_PA(kernel_vaddr);
 
-        if (map_page(pi->pdir, vaddr, paddr, PAGING_FL_RWUS) != 0) {
+        preempt_lock_acquire(&mi->aspace_lock);
+        {
+            rc = map_page(pi->pdir, vaddr, paddr, PAGING_FL_RWUS);
+
+            if (!rc)
+                pf_set_kind(paddr, PF_USER);
+        }
+        preempt_lock_release(&mi->aspace_lock);
+
+        if (rc) {
             kfree2(kernel_vaddr, PAGE_SIZE);
             break;
         }
-
-        pf_set_kind(paddr, PF_USER);
-        vaddr += PAGE_SIZE;
     }
 
-    /* We're done. */
-    pi->brk = vaddr;
+    /* The region grows when its new pages are there, up to where they are */
+    brk_set(pi, vaddr);
 }
 
 void *sys_brk(void *new_brk)
 {
     struct task *ti = get_curr_task();
     struct process *pi = ti->pi;
+    void *res;
 
     if (!new_brk)
         return pi->brk;
@@ -106,19 +147,16 @@ void *sys_brk(void *new_brk)
         return pi->brk;
 
     kmutex_lock(&pi->mi->layout_lock);
-    disable_preemption();
     {
-        struct user_mapping *br = pi->mi->brk_region;
+        if (new_brk < pi->brk)
+            brk_shrink(pi, new_brk);
+        else
+            brk_grow(pi, new_brk);
 
-        ASSERT(br != NULL);
-        brk_syscall_int(pi, new_brk);
-
-        /* Keep the brk region mapping's length in sync with the new break */
-        br->len = (ulong)pi->brk - br->vaddr;
+        res = pi->brk;
     }
-    enable_preemption();
     kmutex_unlock(&pi->mi->layout_lock);
-    return pi->brk;
+    return res;
 }
 
 /*

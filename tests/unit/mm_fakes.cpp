@@ -161,10 +161,12 @@ bool is_mapped(pdir_t *, void *vaddrp)
 {
     ulong vaddr = (ulong)vaddrp & PAGE_MASK;
 
-    if (vaddr + PAGE_SIZE < LINEAR_MAPPING_END)
+    /* The linear mapping of the kernel: all of it is always there */
+    if (vaddr >= BASE_VA && vaddr + PAGE_SIZE < LINEAR_MAPPING_END)
         return true;
 
-    return mappings.find(vaddr) != mappings.end();
+    const auto it = mappings.find(vaddr);
+    return it != mappings.end() && it->second != INVALID_PADDR;
 }
 
 ulong get_mapping(pdir_t *, void *vaddrp)

@@ -64,7 +64,7 @@ struct mappings_info {
      * the last user of the address space, acquires it alone.
      *
      * NOTE: for the moment, most of the code does not acquire aspace_lock and
-     * has just the preemption disabled, for more than one step: brk(), mmap(),
+     * has just the preemption disabled, for more than one step: mmap(),
      * munmap(), fork(), execve() and the page fault handler. A file system
      * changes the pages of a mapped file in every address space that maps it,
      * with its own lock: see ramfs_show_new_block().
