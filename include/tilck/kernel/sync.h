@@ -241,4 +241,3 @@ void kcond_signal_all(struct kcond *c);
 bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks);
 bool kcond_wait_sig(struct kcond *c, struct kmutex *m, u32 timeout_ticks);
 bool kcond_wait_sig_atomic(struct kcond *c, u32 timeout_ticks);
-bool kcond_is_anyone_waiting(struct kcond *c);
