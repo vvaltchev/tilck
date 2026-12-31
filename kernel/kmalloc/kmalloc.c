@@ -11,6 +11,7 @@
 
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/kmalloc_debug.h>
+#include <tilck/kernel/hal.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
@@ -505,7 +506,7 @@ per_heap_kmalloc_unsafe(struct kmalloc_heap *h, size_t *size, u32 flags)
 
     ASSERT(original_desired_size != 0);
     ASSERT(!do_split || sub_blocks_min_size >= h->min_block_size);
-    ASSERT(!is_preemption_enabled());
+    ASSERT(!is_preemption_enabled() || !are_interrupts_enabled());
 
     DEBUG_kmalloc_begin;
 
@@ -661,6 +662,12 @@ per_heap_kmalloc_unsafe(struct kmalloc_heap *h, size_t *size, u32 flags)
 }
 
 
+/*
+ * The caller keeps the other tasks out of the heap: it has the preemption
+ * disabled, or the interrupts. An interrupt handler can still get here while
+ * a task is in the same heap, if the interrupts are enabled: `in_use` is for
+ * that.
+ */
 void *
 per_heap_kmalloc(struct kmalloc_heap *h, size_t *size, u32 flags)
 {
@@ -817,7 +824,7 @@ per_heap_kfree_unsafe(struct kmalloc_heap *h,
     const bool multi_step_free = !!(flags & KFREE_FL_MULTI_STEP);
     const bool do_actual_free = !(flags & KFREE_FL_NO_ACTUAL_FREE);
 
-    ASSERT(!is_preemption_enabled());
+    ASSERT(!is_preemption_enabled() || !are_interrupts_enabled());
     ASSERT(vaddr >= h->vaddr);
     ASSERT(ptr);
 

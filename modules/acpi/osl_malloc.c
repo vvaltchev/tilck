@@ -24,19 +24,22 @@ static struct kmalloc_heap *acpi_heap;
 static ulong acpi_heap_va;
 static ulong acpi_heap_last_obj_addr;
 
+/*
+ * ACPICA's own heap, for its small objects. ACPICA allocates and frees also in
+ * its interrupt handler, so what protects the heap is that the interrupts are
+ * disabled: neither a task nor a handler can run in the middle. The heap is
+ * used by the two functions below only, and to disable the interrupts is the
+ * job of their callers: AcpiOsAllocate() and AcpiOsFree().
+ */
 static void *
 acpi_osl_do_alloc(size_t sz)
 {
     void *vaddr = NULL;
 
-    if (sz <= ACPI_HEAP_MAX_OBJ_SIZE) {
+    ASSERT(!are_interrupts_enabled());
 
-        disable_preemption();
-        {
-            vaddr = per_heap_kmalloc(acpi_heap, &sz, 0);
-        }
-        enable_preemption_nosched();
-    }
+    if (sz <= ACPI_HEAP_MAX_OBJ_SIZE)
+        vaddr = per_heap_kmalloc(acpi_heap, &sz, 0);
 
     if (!vaddr)
         vaddr = kmalloc(sz);
@@ -50,17 +53,12 @@ acpi_osl_do_free(void *ptr)
     ulong va = (ulong)ptr;
     size_t sz = 0;
 
-    if (IN_RANGE_INC(va, acpi_heap_va, acpi_heap_last_obj_addr)) {
+    ASSERT(!are_interrupts_enabled());
 
-        disable_preemption();
-        {
-            per_heap_kfree(acpi_heap, ptr, &sz, 0);
-        }
-        enable_preemption_nosched();
-
-    } else {
+    if (IN_RANGE_INC(va, acpi_heap_va, acpi_heap_last_obj_addr))
+        per_heap_kfree(acpi_heap, ptr, &sz, 0);
+    else
         kfree(ptr);
-    }
 }
 
 void *
