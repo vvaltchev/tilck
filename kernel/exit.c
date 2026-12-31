@@ -120,6 +120,7 @@ register_on_task_exit_cb(void (*cb)(struct task *))
     struct on_task_exit_cb *obj;
 
     ASSERT(!in_irq());
+    ASSERT(!is_kernel_thread(ti)); /* its callbacks would never be called */
 
     if (!(obj = kalloc_obj(struct on_task_exit_cb)))
         return -ENOMEM;

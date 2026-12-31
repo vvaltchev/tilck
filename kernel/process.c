@@ -215,6 +215,12 @@ void init_task_lists(struct task *ti)
     list_init(&ti->on_exit);
     bzero(&ti->wobj, sizeof(struct wait_obj));
 
+    /*
+     * A new task has no temporary allocations. The child of a fork() starts as
+     * a copy of its parent: the ones of the parent, if any, are not its own.
+     */
+    ti->kallocs_tree_root = NULL;
+
     ktimer_init(&ti->primary_timer,
                 task_primary_timer_fire,
                 NULL,
@@ -258,13 +264,6 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     pi->mi = NULL;
     pi->elf = NULL;
     pi->cwd.fs = NULL;
-
-    /*
-     * The temporary allocations of the parent would be copied as its own by
-     * the child, which would free them at its exit. There are none: they don't
-     * outlive the system call that makes them, and this is another one.
-     */
-    ASSERT(!ti->kallocs_tree_root);
 
     if (MOD_debugpanel) {
 
@@ -463,6 +462,7 @@ void free_task(struct task *ti)
  * frees for itself only, and it is the task itself that ends in
  * terminate_process(): no other task has a pointer to the tree or to one of
  * its objects, and a task that is not running does not change its tree. The
+ * child of a fork() starts with an empty tree: see init_task_lists(). The
  * two functions below never leave in the tree an object that is half made, nor
  * one whose memory is free: an object gets in as the last step, and gets out
  * as the first one. An interrupt handler runs over a task that might be in the
