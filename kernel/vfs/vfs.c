@@ -95,7 +95,7 @@ vfs_begin_read(struct fs_handle_base *hb, struct io_cursor *c)
     if (!hb->fops->read)
         return -EBADF;
 
-    if ((hb->fl_flags & O_WRONLY) && !(hb->fl_flags & O_RDWR))
+    if ((vfs_get_fl_flags(hb) & O_ACCMODE) == O_WRONLY)
         return -EBADF; /* file not opened for reading */
 
     return c->user ? io_cursor_prepare(c, true) : 0;
@@ -110,7 +110,7 @@ vfs_begin_write(struct fs_handle_base *hb, struct io_cursor *c)
     if (!hb->fops->write)
         return -EBADF;
 
-    if (!(hb->fl_flags & (O_WRONLY | O_RDWR)))
+    if (!(vfs_get_fl_flags(hb) & (O_WRONLY | O_RDWR)))
         return -EBADF; /* file not opened for writing */
 
     return c->user ? io_cursor_prepare(c, false) : 0;
@@ -287,7 +287,7 @@ int vfs_ftruncate(fs_handle h, s64 len)
     const struct fs_ops *fsops = hb->fs->fsops;
 
     /* Not open for writing, as any directory, or not a regular file */
-    if (!(hb->fl_flags & (O_WRONLY | O_RDWR)) || !fsops->truncate)
+    if (!(vfs_get_fl_flags(hb) & (O_WRONLY | O_RDWR)) || !fsops->truncate)
         return -EINVAL;
 
     if (len > OFFT_MAX)
@@ -445,7 +445,7 @@ vfs_open_impl(struct mnt_fs *fs, struct vfs_path *p,
         struct fs_handle_base *hb = *out;
 
         /* open() succeeded, the FS is already retained */
-        hb->fl_flags = flags & OPEN_FILE_FL;
+        vfs_init_fl_flags(hb, flags & OPEN_FILE_FL);
 
         if (type == VFS_FILE && (fs->flags & VFS_FS_RW)) {
             if (flags & (O_WRONLY | O_RDWR)) {

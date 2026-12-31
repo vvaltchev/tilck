@@ -294,7 +294,7 @@ static ssize_t pipe_read(fs_handle h, struct io_cursor *c, offt *pos)
             break;
         }
 
-        if (kh->fl_flags & O_NONBLOCK) {
+        if (vfs_get_fl_flags(kh) & O_NONBLOCK) {
             rc = -EAGAIN;
             break;
         }
@@ -362,7 +362,7 @@ static ssize_t pipe_write(fs_handle h, struct io_cursor *c, offt *pos)
 {
     struct kfs_handle *kh = h;
     struct pipe *p = (void *)kh->kobj;
-    const bool nonblock = !!(kh->fl_flags & O_NONBLOCK);
+    const bool nonblock = !!(vfs_get_fl_flags(kh) & O_NONBLOCK);
     const bool whole = c->left <= PIPE_ATOMIC_MAX;
     struct pipe_writer w;
     size_t written = 0;
@@ -673,7 +673,7 @@ static void pipe_on_handle_close(fs_handle h)
     struct kfs_handle *kh = h;
     struct pipe *p = (void *)kh->kobj;
     struct pipe_end *const end =
-        (kh->fl_flags & O_WRONLY) ? &p->write_end : &p->read_end;
+        (vfs_get_fl_flags(kh) & O_WRONLY) ? &p->write_end : &p->read_end;
 
     /*
      * Take p->mutex around BOTH the change of the end and the wakeup

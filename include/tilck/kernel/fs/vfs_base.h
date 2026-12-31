@@ -8,6 +8,7 @@
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/hal_types.h>
+#include <tilck/kernel/sys_types.h>
 
 /* Forward declarations */
 struct user_mapping;
@@ -112,7 +113,9 @@ struct mnt_fs {
  *    directory's handle is. In sysfs, sync() stores the buffers of the files.
  *
  *  - The ones that are a single word, where an operation has to look just once:
- *    `fl_flags`, that fcntl() changes, and `text_len` in sysfs.
+ *    `fl_flags`, that fcntl() changes, and `text_len` in sysfs. Nobody reads
+ *    or writes `fl_flags` directly, and its type does not allow it: see
+ *    vfs_get_fl_flags().
  *
  * A file has a position if it has a seek function. The others are streams, as
  * pipes and ttys: a read() there can wait forever, so they never take `lock`.
@@ -125,7 +128,7 @@ struct mnt_fs {
     REF_COUNTED_OBJECT;                                               \
     struct mnt_fs *fs;                                                \
     const struct file_ops *fops;                                      \
-    int fl_flags;                                                     \
+    atomic_int_t fl_flags;                                            \
     u16 spec_flags;                                                   \
     struct locked_file *lf;                                           \
     struct kmutex lock;                                               \
@@ -191,4 +194,53 @@ is_mmap_supported(fs_handle h)
 {
     struct fs_handle_base *hb = (struct fs_handle_base *)h;
     return !!(hb->spec_flags & VFS_SPFL_MMAP_SUPPORTED);
+}
+
+/*
+ * The flags of an open file, as O_APPEND and O_NONBLOCK: `fl_flags`.
+ *
+ * Any number of tasks use one open file at the same time, and no lock protects
+ * its flags: fcntl() must not wait behind a read() that sleeps, and every
+ * read() and write() looks at them. The three functions below are the only
+ * code that touches the field:
+ *
+ *  - An operation looks at the flags once, with vfs_get_fl_flags(), and goes
+ *    on with what it has seen. A change that comes during the operation counts
+ *    from the next one, or from the next turn of a wait.
+ *
+ *  - After the open, the flags change with vfs_change_fl_flags() only: just
+ *    the bits that fcntl() may change, and in one step, so that a change made
+ *    by another task at the same time is not lost. It never waits, and it can
+ *    be called in any context.
+ *
+ *  - vfs_init_fl_flags() is for who creates the handle, before anybody else
+ *    can see it.
+ */
+static ALWAYS_INLINE int
+vfs_get_fl_flags(fs_handle h)
+{
+    struct fs_handle_base *hb = (struct fs_handle_base *)h;
+    return atomic_load(&hb->fl_flags);
+}
+
+static ALWAYS_INLINE void
+vfs_init_fl_flags(fs_handle h, int flags)
+{
+    struct fs_handle_base *hb = (struct fs_handle_base *)h;
+    atomic_store(&hb->fl_flags, flags);
+}
+
+/* Makes the bits of `mask` as they are in `value`, and leaves the others */
+static inline void
+vfs_change_fl_flags(fs_handle h, int mask, int value)
+{
+    struct fs_handle_base *hb = (struct fs_handle_base *)h;
+    int old_flags = atomic_load(&hb->fl_flags);
+    int new_flags;
+
+    ASSERT(!(mask & ~FCNTL_CHANGEABLE_FL));
+
+    do {
+        new_flags = (old_flags & ~mask) | (value & mask);
+    } while (!atomic_cas_strong(&hb->fl_flags, &old_flags, new_flags));
 }

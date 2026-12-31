@@ -1001,16 +1001,15 @@ static int do_fcntl(struct fs_handle_base *hb, int fd, int cmd, int arg)
                 return -EINVAL;
 
             /*
-             * No need for the lock of the handle: the bits that are kept never
-             * change, and the store is a single one. A read() that is waiting
-             * must not delay this, and it looks at the flags just once.
+             * No need for the lock of the handle: the change is one step, and
+             * the bits that fcntl() cannot change are kept. A read() that is
+             * waiting must not delay this, and it looks at the flags just once.
              */
-            const int unchangeable = hb->fl_flags & ~FCNTL_CHANGEABLE_FL;
-            hb->fl_flags = (arg & FCNTL_CHANGEABLE_FL) | unchangeable;
+            vfs_change_fl_flags(hb, FCNTL_CHANGEABLE_FL, arg);
             break;
 
         case F_GETFL:
-            return hb->fl_flags;
+            return vfs_get_fl_flags(hb);
 
         case F_GETLK:
         case F_SETLK:

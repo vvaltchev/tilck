@@ -349,12 +349,12 @@ mmap_on_user_heap(struct process *pi,
 
 /* Can the file be mapped like that? */
 static int
-mmap_check_file(const struct fs_handle_base *handle,
+mmap_check_file(struct fs_handle_base *handle,
                 size_t actual_len,
                 int prot,
                 size_t pgoffset)
 {
-    const int fl = handle->fl_flags;
+    const int fl = vfs_get_fl_flags(handle);
 
     if ((prot & (PROT_READ | PROT_WRITE)) == 0)
         return -EINVAL; /* nor read nor write prot */

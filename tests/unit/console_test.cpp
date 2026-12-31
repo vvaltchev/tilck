@@ -2498,8 +2498,8 @@ public:
     void SetUp() override {
         console_test::SetUp();
         t->c_term.c_lflag &= ~(tcflag_t)ECHO;
-        h1.fl_flags = O_NONBLOCK;
-        h2.fl_flags = O_NONBLOCK;
+        vfs_change_fl_flags(&h1, O_NONBLOCK, O_NONBLOCK);
+        vfs_change_fl_flags(&h2, O_NONBLOCK, O_NONBLOCK);
     }
 
     void type(const string &s) {
@@ -2665,7 +2665,7 @@ TEST_F(console_test_read, vmin)
         set_cc(VMIN, c.vmin);
         type(c.typed);
         EXPECT_EQ(tty_read_ready_int(t), c.ready) << ctx;
-        h1.fl_flags = c.flags;
+        vfs_change_fl_flags(&h1, O_NONBLOCK, c.flags);
 
         for (const string &s : c.reads)
             EXPECT_EQ(read_tty(&h1, c.n), s) << ctx;
@@ -2704,10 +2704,10 @@ TEST_F(console_test_read, nonblock_is_set_while_a_read_waits)
 
         set_lflags(ICANON, false);
         set_cc(VMIN, 4);
-        h1.fl_flags = 0;
+        vfs_change_fl_flags(&h1, O_NONBLOCK, 0);
 
         w.meanwhile = [&]() {
-            h1.fl_flags = O_NONBLOCK;
+            vfs_change_fl_flags(&h1, O_NONBLOCK, O_NONBLOCK);
             type(s);
         };
 
@@ -2725,7 +2725,7 @@ TEST_F(console_test_read, one_byte_at_a_time)
 {
     string all;
 
-    h1.fl_flags = 0;
+    vfs_change_fl_flags(&h1, O_NONBLOCK, 0);
     type("hello");
     EXPECT_FALSE(tty_read_ready_int(t));
     type("\nabc\n");

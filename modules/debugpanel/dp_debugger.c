@@ -66,16 +66,7 @@ dp_write_raw(const char *fmt, ...)
 static void
 handle_set_blocking(fs_handle h, bool blocking)
 {
-    struct fs_handle_base *hb = h;
-
-    disable_preemption();
-    {
-        if (blocking)
-            hb->fl_flags &= ~O_NONBLOCK;
-        else
-            hb->fl_flags |= O_NONBLOCK;
-    }
-    enable_preemption();
+    vfs_change_fl_flags(h, O_NONBLOCK, blocking ? 0 : O_NONBLOCK);
 }
 
 struct debugger_cmd {

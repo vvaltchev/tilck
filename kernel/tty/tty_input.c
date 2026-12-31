@@ -960,7 +960,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
          * Linux, that counts from the next turn also when somebody else sets it
          * on this open file during the wait.
          */
-        nonblock = !!(h->fl_flags & O_NONBLOCK);
+        nonblock = !!(vfs_get_fl_flags(h) & O_NONBLOCK);
 
         if (nonblock)
             min_len = MIN(min_len, 1u);

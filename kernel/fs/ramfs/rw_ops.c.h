@@ -393,7 +393,7 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
     if (ramfs_ends_past_max_pos(c, *pos))
         return -EINVAL;
 
-    if (rh->fl_flags & O_APPEND) {
+    if (vfs_get_fl_flags(rh) & O_APPEND) {
 
         if (ramfs_ends_past_max_pos(c, inode->fsize))
             return -EFBIG;
