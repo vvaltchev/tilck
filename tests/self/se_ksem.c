@@ -43,7 +43,6 @@ static void ksem_test_wait_thread(void *arg)
 
     printk("ksem wait thread %d, wait: %d\n", get_curr_tid(), ctx->units);
 
-    atomic_store(&ctx->state, BLOCKED);
     rc = ksem_wait(&test_sem, ctx->units, KSEM_WAIT_FOREVER);
 
     if (rc != 0) {
@@ -54,24 +53,36 @@ static void ksem_test_wait_thread(void *arg)
     atomic_store(&ctx->state, DONE);
 }
 
-static void wait_for_all_blocked(void)
+/*
+ * Create a waiter and return when it is asleep in ksem_wait().
+ *
+ * ksem_signal() serves the waiters in the order of the semaphore's wait list,
+ * which is the order of their arrival, and the checks in selftest_ksem() depend
+ * on it. When many threads are ready, the scheduler decides which one arrives
+ * first: so, the waiters are created one at a time, each one only when the one
+ * before it is already in the list.
+ */
+static void
+ksem_test_create_waiter(struct sem_test_data *ctx)
 {
-    while (true) {
+    struct task *task;
 
-        bool all_blocked = true;
-
-        for (u32 i = 0; i < ARRAY_SIZE(sem_test_waiters); i++) {
-            if (atomic_load(&sem_test_waiters[i].state) != BLOCKED) {
-                all_blocked = false;
-                break;
-            }
-        }
-
-        if (all_blocked)
-            break;
-
-        kernel_yield();
+    disable_preemption();
+    {
+        ctx->tid = kthread_create(ksem_test_wait_thread, 0, ctx);
+        VERIFY(ctx->tid > 0);
     }
+    enable_preemption();
+    yield_until_last();
+
+    disable_preemption();
+    {
+        task = get_task(ctx->tid);
+        VERIFY(task != NULL);
+        VERIFY(atomic_load(&task->state) == TASK_STATE_SLEEPING);
+    }
+    enable_preemption();
+    atomic_store(&ctx->state, BLOCKED);
 }
 
 static void
@@ -103,21 +114,13 @@ out:
 
 void selftest_ksem(void)
 {
-    int tid, rc;
+    int rc;
     ksem_init(&test_sem, 0, 1000);
 
     printk("Running the wait threads...\n");
-    disable_preemption();
-    {
-        for (u32 i = 0; i < ARRAY_SIZE(sem_test_waiters); i++) {
-            tid = kthread_create(ksem_test_wait_thread,0,&sem_test_waiters[i]);
-            VERIFY(tid > 0);
-            sem_test_waiters[i].tid = tid;
-        }
-    }
-    printk("Waiting for them to block...\n");
-    enable_preemption();
-    wait_for_all_blocked();
+
+    for (u32 i = 0; i < ARRAY_SIZE(sem_test_waiters); i++)
+        ksem_test_create_waiter(&sem_test_waiters[i]);
 
     VERIFY(atomic_load(&sem_test_waiters[0].state) == BLOCKED);
     VERIFY(atomic_load(&sem_test_waiters[1].state) == BLOCKED);
