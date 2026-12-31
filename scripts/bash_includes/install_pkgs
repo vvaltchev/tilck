@@ -9,6 +9,47 @@
 #
 # ---------------------------------------------------------------
 
+function is_root {
+    [[ "$EUID" -eq 0 ]]
+}
+
+# Nobody is there to answer the questions of a package manager.
+function is_unattended {
+    [ "$RUNNING_IN_CI" == 1 ] || ! [ -t 0 ]
+}
+
+# Run as root the command $1 of the distro's package manager, or exit.
+# Unattended, nobody can type a password either: so, only with a sudo that
+# doesn't ask for one.
+function run_pkg_manager {
+
+    local cmd=
+
+    if is_root; then
+        cmd="$1"
+    elif is_unattended; then
+        if sudo -n true &> /dev/null; then
+            cmd="sudo -n $1"
+        fi
+    elif which sudo &> /dev/null; then
+        cmd="sudo $1"
+    else
+        cmd="su -c \"$1\""
+    fi
+
+    if [ -z "$cmd" ]; then
+        echo
+        echo "ERROR: only root can install packages, and there is no terminal"
+        echo "       to ask for a password. Run this script in a terminal, or"
+        echo "       this command as root:"
+        echo
+        echo "          $1"
+        exit 1
+    fi
+
+    run_command "$cmd" || exit 1
+}
+
 function install_debian_family {
 
     local os_rel="/etc/os-release"
@@ -123,18 +164,10 @@ function install_debian_family {
         echo ${#to_install[@]} packages need to be installed
         tmp="${to_install[@]}"
 
-        if [ "$RUNNING_IN_CI" == 1 ] || ! [ -t 0 ]; then
-            run_command "apt install -y $tmp" || exit 1
+        if is_unattended; then
+            run_pkg_manager "apt install -y $tmp"
         else
-            if ! [[ "$EUID" -eq 0 ]]; then
-                if ! which sudo &> /dev/null; then
-                    run_command "su -c \"apt install $tmp\"" || exit 1
-                else
-                    run_command "sudo apt install $tmp" || exit 1
-                fi
-            else
-                run_command "apt install $tmp" || exit 1
-            fi
+            run_pkg_manager "apt install $tmp"
         fi
 
     else
@@ -227,18 +260,10 @@ function install_fedora {
         echo ${#to_install[@]} packages need to be installed
         tmp="${to_install[@]}"
 
-        if [ "$RUNNING_IN_CI" == 1 ] || ! [ -t 0 ]; then
-            run_command "dnf install -y $tmp" || exit 1
+        if is_unattended; then
+            run_pkg_manager "dnf install -y $tmp"
         else
-            if ! [[ "$EUID" -eq 0 ]]; then
-                if which sudo &> /dev/null; then
-                    run_command "sudo dnf install $tmp" || exit 1
-                else
-                    run_command "su -c \"dnf install $tmp\"" || exit 1
-                fi
-            else
-                run_command "dnf install $tmp" || exit 1
-            fi
+            run_pkg_manager "dnf install $tmp"
         fi
 
     else
@@ -318,18 +343,10 @@ function install_arch {
         echo ${#to_install[@]} packages need to be installed
         tmp="${to_install[@]}"
 
-        if [ "$RUNNING_IN_CI" == 1 ] || ! [ -t 0 ]; then
-            run_command "pacman -S --noconfirm $tmp" || exit 1
+        if is_unattended; then
+            run_pkg_manager "pacman -S --noconfirm $tmp"
         else
-            if ! [[ "$EUID" -eq 0 ]]; then
-                if which sudo &> /dev/null; then
-                    run_command "sudo pacman -S --needed $tmp" || exit 1
-                else
-                    run_command "su -c \"pacman -S --needed $tmp\"" || exit 1
-                fi
-            else
-                run_command "pacman -S --needed $tmp" || exit 1
-            fi
+            run_pkg_manager "pacman -S --needed $tmp"
         fi
 
     else
