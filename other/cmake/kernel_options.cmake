@@ -179,8 +179,12 @@ tilck_option(KRN_MAX_HANDLES
 tilck_option(KRN_RESCHED_ENABLE_PREEMPT
     TYPE     BOOL
     CATEGORY "Kernel Misc"
-    DEFAULT  OFF
-    HELP     "Check need_resched in enable_preemption()"
+    DEFAULT  ON
+    HELP     "Call the scheduler in enable_preemption(), if needed"
+             "When the preemption gets enabled again and a reschedule"
+             "has been requested in the meanwhile, call the scheduler"
+             "at once. With the option off, the request waits for the"
+             "next interrupt: up to one tick of the timer."
 )
 
 tilck_option(KRN_MINIMAL_TIME_SLICE
