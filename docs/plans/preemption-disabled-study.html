@@ -279,6 +279,23 @@ svg.dia text.w600 { font-weight: 600; }
 .one .gd-panes { grid-template-columns: 1fr; }
 .nw { white-space: nowrap; }
 
+.ans { margin-top: .5rem; }
+/* c7: a site with its code and what there is to say */
+.gd.site .gd-panes { grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); }
+.pane.say {
+    background: var(--panel); padding: .6rem .95rem; font-size: .9rem;
+    line-height: 1.45;
+}
+.pane.say p { margin: 0 0 .6rem; }
+.pane.say p:last-child { margin: 0; }
+.pane.say .k {
+    display: block; font-size: .68rem; text-transform: uppercase;
+    letter-spacing: .06em; color: var(--muted); font-weight: 600;
+}
+@media (max-width: 62rem) {
+    .gd.site .gd-panes { grid-template-columns: 1fr; }
+}
+
 /* rv: the diffs side by side of chapter 6 */
 .rvf {
     border: 1px solid var(--rule); border-radius: 6px; margin: 1.2rem 0 1.5rem;
@@ -462,6 +479,11 @@ runs its handler. When the handler is done, the interrupt switches to another
 task only if the counter was 0. If it was not, it leaves a note, and
 <b>nobody looks at that note until the next interrupt</b>.</p>
 </div>
+<p><span class="pill ok">changed on 2026-12-30</span> &nbsp; That is how the
+study found it. <b>The end of a section looks at the note now, in the default
+build too</b>: <code>KRN_RESCHED_ENABLE_PREEMPT</code> is on by default. Two
+ends still do not look, the way back from a system call and from a fault:
+<a href="#how">chapter 2</a>.</p>
 
 <svg class="dia" viewBox="0 0 920 232" role="img"
      aria-label="What happens at an interrupt. The handler runs with the counter raised by one. If nobody has to run, the CPU goes back to the interrupted code. If somebody has to run and the counter was 0, the scheduler switches task. If the counter was above 0, the request stays and the interrupted code goes on until the next interrupt.">
@@ -493,8 +515,8 @@ task only if the counter was 0. If it was not, it leaves a note, and
 <text x="695" y="190" text-anchor="middle">It is looked at again at the next interrupt: up to 4 ms later</text>
 </svg>
 <p class="cap">4 ms is one tick of the timer, at the default 250 per second.
-The end of the section does not look at the request, unless the kernel is
-built with <code>KRN_RESCHED_ENABLE_PREEMPT</code>.</p>
+The picture is the build with <code>KRN_RESCHED_ENABLE_PREEMPT</code> off,
+which was the default until 2026-12-30.</p>
 
 <h3>The totals</h3>
 <p><span class="pill ok">after round 1, 2026-12-30</span> &nbsp; <b>82 of the
@@ -523,8 +545,9 @@ of a lock and 78 are raw. And every lock has a rank, checked in debug builds:
 <tr><td><span class="cl b" title="a real lock that can sleep">b</span> a real lock that can sleep</td><td>0 left</td>
     <td><b>4 done on 2026-12-30</b>: three on the address space and the tracer's
     list. The diffs are in <a href="#sleep4">chapter 6</a></td></tr>
-<tr><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> nothing</td><td>18</td>
-    <td>they protect nothing, or something else does it already</td></tr>
+<tr><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> nothing</td><td>17 left</td>
+    <td>they protect nothing, or something else does it already. Each one
+    with its code in <a href="#nothing">chapter 7</a></td></tr>
 <tr><td><span class="cl d" title="it stays raw: scheduler, switch, or the locks themselves">d</span> it stays raw</td><td>34</td>
     <td>the scheduler, the switch, the entries of the kernel, the
     implementation of the locks</td></tr>
@@ -554,7 +577,8 @@ of a lock and 78 are raw. And every lock has a rank, checked in debug builds:
     during a section is served at the next interrupt, not at the end of the
     section. So a section of 1 &micro;s can cost up to 4 ms, and making it
     shorter changes nothing. An option for that exists: off by default, on in
-    most of the CI's jobs. <a href="#how">Chapter 2</a>.</li>
+    most of the CI's jobs. <a href="#how">Chapter 2</a>.
+    <span class="pill ok">on by default since 2026-12-30</span></li>
 <li><b>Every page fault runs in one section, from its entry to its end.</b>
     In the list it is one line, <code>fault_entry()</code>, but it is the
     reason for many of the others: the handler cannot wait, so whatever it
@@ -589,14 +613,17 @@ of a lock and 78 are raw. And every lock has a rank, checked in debug builds:
 </ol>
 
 <h3>What I need from you</h3>
+<p><span class="pill ok">answered on 2026-12-30</span> &nbsp; Six of the seven
+questions of <a href="#questions">chapter 10</a>. What is open now:</p>
 <ul>
-<li>Should the end of a section look at the request, by default? It comes
-    before everything else, as it changes what every other step is worth.</li>
-<li>May a page fault wait, for the regular processes?</li>
 <li>Which time is short enough? A number tells which of the 91 open
     sections matter.</li>
+<li>The questions of the 23 sites that are not clear: four of them are for
+    you, in <a href="#qe">chapter 10</a>. The first: may a sleep give up a
+    <code>preempt_lock</code>?</li>
+<li>The 17 sections that protect nothing: is what
+    <a href="#nothing">chapter 7</a> would do with each one fine?</li>
 </ul>
-<p>The others are in <a href="#questions">chapter 10</a>.</p>
 
 <!-- ===================================================================== -->
 <h2 id="how">2. How the mechanism works</h2>
@@ -620,17 +647,58 @@ has to run in place of the current task.</p>
 <tr><td>Three explicit places: the idle task, a long write on a terminal
     between two units, the erase of a long line</td>
     <td>Call it, if there is a request.</td></tr>
-<tr><td><code>enable_preemption()</code></td>
-    <td><b>Nothing</b>, in the default build. With
-    <code>KRN_RESCHED_ENABLE_PREEMPT</code>: calls it, when the counter gets
-    to 0.</td></tr>
+<tr><td><code>enable_preemption()</code>, and so the release of a
+    <code>preempt_lock</code></td>
+    <td>Calls it, when the counter gets to 0 and the interrupts are enabled.
+    <span class="pill ok">by default since 2026-12-30</span> Before, only
+    with <code>KRN_RESCHED_ENABLE_PREEMPT</code>, and the default build did
+    <b>nothing</b>.</td></tr>
 <tr><td>The return from a system call or from a page fault</td>
-    <td><b>Nothing</b>, in any build. With the option there is hardly
-    anything left for it, as every wake-up ends with an
-    <code>enable_preemption()</code>.</td></tr>
+    <td><b>Nothing</b>, in any build. <span class="pill warn">open</span>
+    See below.</td></tr>
 </table></div>
 
-<div class="gd one"><div class="gd-head"><span><b>The end of a section</b></span><span><code>enable_preemption(), kernel/sched.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">void enable_preemption(void)</span><span class="l">{</span><span class="l">    int oldval = atomic_fetch_sub(&amp;__disable_preempt, 1);</span><span class="l"> </span><span class="l">    ASSERT(oldval &gt; 0);</span><span class="l"> </span><span class="l">    if (<mark tabindex="0" title="A build option. It is OFF by default, and ON in the two CI workflows of i386 and riscv64: so what CI tests and what runs by default are different here.">KRN_RESCHED_ENABLE_PREEMPT</mark>) {</span><span class="l">        if (oldval == 1 &amp;&amp; need_reschedule() &amp;&amp; are_interrupts_enabled())</span><span class="l">            <mark tabindex="0" title="Without the option, this line does not exist: a task that was woken up during the section waits for the next interrupt.">schedule()</mark>;</span><span class="l">    }</span><span class="l">}</span></pre></div></div></div>
+<h3 id="q1check">The check of 2026-12-30: which ends look, and which do not</h3>
+<p>You asked whether <code>enable_preemption()</code> really is a preemption
+point. It is, with three conditions, all in the code below: this call takes
+the counter to 0, a request is there, and the interrupts are enabled. Who
+raises the request: the timer, when the slice of the current task is over,
+and whoever wakes up a task that has to run before the current one
+(<code>task_end_sleep()</code>, the workers).</p>
+<div class="tbl"><table>
+<tr><th>The end of a section</th><th>Does it look?</th></tr>
+<tr><td><code>enable_preemption()</code>: the raw sites</td>
+    <td><b>Yes.</b> An inner one of two nested sections does not, and that is
+    right: the outer one will.</td></tr>
+<tr><td><code>preempt_lock_release()</code>: all the sites but one</td>
+    <td><b>Yes</b>: it is <code>enable_preemption()</code>.</td></tr>
+<tr><td><code>do_deferred_kfree()</code>, the one release with
+    <code>PREEMPT_LOCK_NOSCHED</code></td>
+    <td>No, as before round 1. It runs in a worker, which goes to the
+    scheduler as soon as it has no more jobs.</td></tr>
+<tr><td>A section that ends with the interrupts disabled</td>
+    <td>No: the scheduler cannot be called there. The request waits for the
+    next interrupt. Nobody looks when the interrupts are enabled again.</td></tr>
+<tr><td>The end of an interrupt, the scheduler&rsquo;s own way back</td>
+    <td>They are the ones that serve the request.</td></tr>
+<tr><td><b>The way back from a system call</b>, <code>syscall_entry()</code></td>
+    <td><b>No.</b> The last steps of every system call, with the signals, are
+    a section that ends with <code>enable_preemption_nosched()</code>. For
+    the system calls that run all in one section, that is the whole
+    call.</td></tr>
+<tr><td><b>The way back from a fault</b>, <code>fault_entry()</code></td>
+    <td><b>No</b>, in the same way. A page fault is all one section, so a
+    wake-up that comes during a page fault still waits for the next
+    tick.</td></tr>
+</table></div>
+<div class="gd one"><div class="gd-head"><span><b>The two ends that do not look</b></span><span><code>fault_entry(), kernel/interrupts.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">    <mark tabindex="0" title="The whole handler of a fault runs with the preemption disabled: a wake-up that comes from here on only leaves the request.">disable_preemption()</mark>;</span><span class="l">    enable_interrupts_forced();</span><span class="l"> </span><span class="l">    handle_fault(r);</span><span class="l gap">&#8942;</span><span class="l">    if (!in_syscall(get_curr_task()))</span><span class="l">        process_signals(get_curr_task(), sig_in_fault, r);</span><span class="l"> </span><span class="l">    /*</span><span class="l">     * As in syscall_entry(), nobody can preempt us between the check above and</span><span class="l">     * the return to user space: a stop signal sent there would be missed.</span><span class="l">     */</span><span class="l">    <mark tabindex="0" title="With the interrupts disabled the scheduler cannot be called: so the look at the request has to come before this line, and before the signals are processed.">disable_interrupts_forced()</mark>;</span><span class="l">    <mark tabindex="0" title="The section ends here, and nobody looks at the request. The task goes back to user mode, and the task that was woken up waits for the next interrupt.">enable_preemption_nosched()</mark>;</span></pre></div></div></div>
+<p>What it would take: one look at the request on the way back to user mode,
+before the signals are processed, as they have to be the last thing. It is a
+change in the hottest path of the kernel, next to a check that must not be
+missed, so it is not done: it is a proposal, to decide together with the
+design of the page fault that can wait.</p>
+
+<div class="gd one"><div class="gd-head"><span><b>The end of a section</b></span><span><code>enable_preemption(), kernel/sched.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">void enable_preemption(void)</span><span class="l">{</span><span class="l">    int oldval = atomic_fetch_sub(&amp;__disable_preempt, 1);</span><span class="l"> </span><span class="l">    ASSERT(oldval &gt; 0);</span><span class="l"> </span><span class="l">    if (<mark tabindex="0" title="A build option. It was OFF by default, and ON in the two CI workflows of i386 and riscv64: what CI tested and what ran by default were different here. ON by default since 2026-12-30.">KRN_RESCHED_ENABLE_PREEMPT</mark>) {</span><span class="l">        if (oldval == 1 &amp;&amp; need_reschedule() &amp;&amp; are_interrupts_enabled())</span><span class="l">            <mark tabindex="0" title="Without the option, this line does not exist: a task that was woken up during the section waits for the next interrupt.">schedule()</mark>;</span><span class="l">    }</span><span class="l">}</span></pre></div></div></div>
 
 <svg class="dia" viewBox="0 0 920 268" role="img"
      aria-label="A section of a few microseconds against the ticks of the timer. By default, a wake-up that comes during the section is served at the next tick. With the option, it is served at the end of the section.">
@@ -642,7 +710,7 @@ has to run in place of the current task.</p>
 <path class="arb" d="M250 30 V52" marker-end="url(#ahb)"/>
 <text x="258" y="40" class="badt">a device interrupt wakes up B</text>
 
-<text x="0" y="72" class="w600">By default</text>
+<text x="0" y="72" class="w600">With the option off: the default until 2026-12-30</text>
 <text x="0" y="98" class="m">task A</text>
 <rect class="bx" x="140" y="84" width="380" height="20" rx="3"/>
 <rect class="hot" x="230" y="84" width="50" height="20" rx="3"/>
@@ -653,7 +721,7 @@ has to run in place of the current task.</p>
 <rect class="sec" x="520" y="112" width="240" height="20" rx="3"/>
 <text x="640" y="126" text-anchor="middle" class="okt">B runs</text>
 
-<text x="0" y="168" class="w600">With the option</text>
+<text x="0" y="168" class="w600">With the option on: the default now</text>
 <text x="0" y="194" class="m">task A</text>
 <rect class="bx" x="140" y="180" width="140" height="20" rx="3"/>
 <rect class="hot" x="230" y="180" width="50" height="20" rx="3"/>
@@ -666,8 +734,8 @@ has to run in place of the current task.</p>
 visible. The same happens when it is task A that wakes up B, from inside a
 section or not.</p>
 
-<p>So today the wait is the length of the section, and then up to one tick
-more. For every section shorter than a tick, which should be nearly all of
+<p>So, with the option off, the wait is the length of the section, and then
+up to one tick more. For every section shorter than a tick, which should be nearly all of
 them <span class="pill muted">to measure</span>, <b>the length is hidden by
 the tick</b>.</p>
 
@@ -1373,50 +1441,50 @@ the same instance.</p>
 
 <!-- ===================================================================== -->
 <h2 id="nothing">7. The sections that protect nothing</h2>
-
 <div class="short">
-<p>18 sites. They fall in five kinds. None of them costs much time: what
-they cost is that a reader looks for a reason that is not there.</p>
+<p>17 sites, after <code>TIOCGPGRP</code>. They fall in five kinds. None of them costs much time: what they cost is that a reader looks for a reason that is not there. Each one is below with its code: the notes on the highlights say what the section does not protect.</p>
 </div>
-
-<ul>
-<li><b>Data of the current task only</b> (4): the callbacks at exit, the
-    temporary allocations.</li>
-<li><b>One load</b> (2): the foreground group in <code>TIOCGPGRP</code>, the
-    test in <code>kcond_is_anyone_waiting()</code>.</li>
-<li><b>The writer is an interrupt</b> (2): the CPU time in
-    <code>times()</code> and in the CPU clocks of
-    <code>clock_gettime()</code>. The guard has to be another one.</li>
-<li><b>Nobody else is there</b> (7): the four of the riscv drivers at boot,
-    the two of the debugger in a panic, the measure of the CPU's speed in the
-    highest worker.</li>
-<li><b>Another section is around already</b> (3): ACPICA's two, with the
-    interrupts off, and the tracer's.</li>
-</ul>
-
-<details class="more">
-<summary>The 18 sites</summary>
-<div class="tbl inv"><table><tr><th>Where</th><th>Protects</th><th>From whom</th><th>How long</th><th>Inside</th><th>Could become</th></tr>
-<tr><td><code>trace_signal_delivered_int</code><br><span class="cap">modules/<wbr>tracing/<wbr>tracing.c:449-453</span></td><td>nothing: the task is used after the end of the section</td><td>the end of that task</td><td><span class="h-S">short</span><br>a look-up</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> Its three callers are in a section already, and that is what makes it right. See the surprises.</td></tr>
-<tr><td><code>tty_ioctl_TIOCGPGRP</code><br><span class="cap">kernel/<wbr>tty/<wbr>tty_ioctl.c:338-342</span></td><td>nothing: it reads one int</td><td>&mdash;</td><td><span class="h-S">short</span><br>one int</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> A load of one int is one step on every architecture that Tilck has. <b>Not raw any more:</b> it had to ask whose terminal it is in the same section, which was a defect; now it takes <code>tty_lock</code> and <code>tasks_lock</code>.</td></tr>
-<tr><td><code>task_cpu_get_timespec</code><br><span class="cap">kernel/<wbr>datetime.c:380-384</span></td><td>a 64-bit counter of the current task</td><td>its only writer is the timer interrupt, which this does not stop</td><td><span class="h-S">short</span><br>one division</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> It needs the interrupts off, or nothing.</td></tr>
-<tr><td><code>sys_times</code><br><span class="cap">kernel/<wbr>syscalls.c:155-166</span></td><td>as above</td><td>as above</td><td><span class="h-S">short</span><br>two loads</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> As above. <code>sys_getrusage()</code> reads the same counters with the interrupts off.</td></tr>
-<tr><td><code>do_bogomips_loop</code><br><span class="cap">kernel/<wbr>timer.c:531-536</span></td><td>nothing: it counts the turns of a loop between two interrupts</td><td>&mdash;</td><td><span class="h-B">bounded</span><br>a tenth of a second, once, at boot</td><td>a busy loop</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> It runs in the worker with the highest priority: no task would take its place anyway.</td></tr>
-<tr><td><code>acpi_osl_do_alloc</code><br><span class="cap">modules/<wbr>acpi/<wbr>osl_malloc.c:34-38</span></td><td>the heap of ACPICA</td><td>nobody: the only caller has the interrupts off</td><td><span class="h-A">open: allocator</span><br>a search in a heap of 128 KB</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> It is there because the allocator asserts it.</td></tr>
-<tr><td><code>acpi_osl_do_free</code><br><span class="cap">modules/<wbr>acpi/<wbr>osl_malloc.c:55-59</span></td><td>as above</td><td>as above</td><td><span class="h-A">open: allocator</span><br>one free</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> As above.</td></tr>
-<tr><td><code>kcond_is_anyone_waiting</code><br><span class="cap">kernel/<wbr>kcond.c:20-24</span></td><td>nothing: the answer can be old as soon as the section ends</td><td>&mdash;</td><td><span class="h-S">short</span><br>one comparison</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> Nobody calls the function.</td></tr>
-<tr><td><code>register_on_task_exit_cb</code><br><span class="cap">kernel/<wbr>exit.c:110-125</span></td><td>a list of the current task</td><td>nobody: only the task itself uses it, also with threads</td><td><span class="h-A">open: allocator</span><br>one small allocation</td><td>allocator</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> Private to the task.</td></tr>
-<tr><td><code>unregister_on_task_exit_cb</code><br><span class="cap">kernel/<wbr>exit.c:136-146</span></td><td>as above</td><td>as above</td><td><span class="h-S">short</span><br>its own callbacks</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> Private to the task.</td></tr>
-<tr><td><code>task_temp_kernel_alloc</code><br><span class="cap">kernel/<wbr>process.c:453-480</span></td><td>a tree of the current task</td><td>as above</td><td><span class="h-A">open: allocator</span><br>two allocations</td><td>allocator</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> Private to the task.</td></tr>
-<tr><td><code>task_temp_kernel_free</code><br><span class="cap">kernel/<wbr>process.c:492-512</span></td><td>as above</td><td>as above</td><td><span class="h-A">open: allocator</span><br>two frees</td><td>allocator</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> Private to the task.</td></tr>
-<tr><td><code>irqchip_alloc_irq</code><br><span class="cap">modules/<wbr>riscv_irq/<wbr>riscv/<wbr>fdt_irqchip.c:208-242</span></td><td>the list of the interrupt controllers and their maps</td><td>nobody: the drivers start one after the other, at boot</td><td><span class="h-B">bounded</span><br>the controllers of the machine</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> By reading: I found no other caller.</td></tr>
-<tr><td><code>irqchip_free_irq</code><br><span class="cap">modules/<wbr>riscv_irq/<wbr>riscv/<wbr>fdt_irqchip.c:250-266</span></td><td>as above</td><td>nobody calls it</td><td><span class="h-B">bounded</span><br>as above</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> As above.</td></tr>
-<tr><td><code>irqchip_register_irq_domain</code><br><span class="cap">modules/<wbr>riscv_irq/<wbr>riscv/<wbr>fdt_irqchip.c:286-288</span></td><td>as above</td><td>nobody, as above</td><td><span class="h-S">short</span><br>one list insert</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> It runs before the first task.</td></tr>
-<tr><td><code>fdt_serial_register</code><br><span class="cap">modules/<wbr>serial/<wbr>riscv/<wbr>fdt_serial.c:185-187</span></td><td>a list that nobody reads</td><td>&mdash;</td><td><span class="h-S">short</span><br>one list insert</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> <code>serials</code> has no other use in the file.</td></tr>
-<tr><td><code>handle_set_blocking</code><br><span class="cap">modules/<wbr>debugpanel/<wbr>dp_debugger.c:71-78</span></td><td>nothing: there are no other tasks in panic</td><td>&mdash;</td><td><span class="h-S">short</span><br>one flag</td><td>nothing else</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> In panic the scheduler does not run.</td></tr>
-<tr><td><code>dp_mini_debugger_tool</code><br><span class="cap">modules/<wbr>debugpanel/<wbr>dp_debugger.c:375-379</span></td><td>nothing, as above</td><td>&mdash;</td><td><span class="h-A">open: allocator</span><br>one handle</td><td>allocator</td><td><span class="cl c" title="nothing: it protects nothing, or something else does">c</span> As above.</td></tr>
+<div class="tbl"><table>
+<tr><th>Kind</th><th>Sites</th><th>What I would do</th></tr>
+<tr><td><a href="#n1">Data of the current task only</a></td><td>4</td><td>remove the 4 sections</td></tr>
+<tr><td><a href="#n5">One load</a></td><td>1</td><td>delete the function, which nobody calls</td></tr>
+<tr><td><a href="#n6">The writer is an interrupt</a></td><td>2</td><td>another guard: the interrupts disabled for two loads</td></tr>
+<tr><td><a href="#n8">Nobody else is there</a></td><td>7</td><td>remove 6; leave the measure of the CPU&rsquo;s speed as it is</td></tr>
+<tr><td><a href="#n15">Another section is around already</a></td><td>3</td><td>remove the tracer&rsquo;s; ACPICA&rsquo;s two wait for the allocator&rsquo;s ASSERTs</td></tr>
 </table></div>
-</details>
+<p>In all: 11 sections go, 1 function is deleted, 2 get another guard, and 3 stay for now. Nothing of this is done yet: it waits for your word.</p>
+
+<h3>Data of the current task only (4)</h3>
+<p>The list and the tree below belong to one task, and only that task touches them while it runs. With the threads to come nothing changes: they are in <code>struct task</code>, one for each thread, not in the process.</p>
+<div class="gd site" id="n1"><div class="gd-head"><span><b>1. <code>register_on_task_exit_cb()</code></b></span><span><code>kernel/exit.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">register_on_task_exit_cb(void (*cb)(struct task *))</span><span class="l">{</span><span class="l">    int rc = 0;</span><span class="l">    struct task *ti = get_curr_task();</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="Nobody else can be here: the list is of the current task, and the section keeps out the other tasks.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        struct on_task_exit_cb *obj = <mark tabindex="0" title="The allocator takes its own lock, kmalloc_lock. With this section around it, its search runs inside one section more.">kalloc_obj(struct on_task_exit_cb)</mark>;</span><span class="l"> </span><span class="l">        if (obj) {</span><span class="l"> </span><span class="l">            list_node_init(&amp;obj-&gt;node);</span><span class="l">            list_add_tail(<mark tabindex="0" title="ti is get_curr_task(). The other two users of this list are unregister_on_task_exit_cb() and the exit of the task itself, which runs the callbacks.">&amp;ti-&gt;on_exit</mark>, &amp;obj-&gt;node);</span><span class="l">            obj-&gt;cb = cb;</span><span class="l"> </span><span class="l">        } else {</span><span class="l"> </span><span class="l">            rc = -ENOMEM;</span><span class="l">        }</span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l">    return rc;</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The list of the functions to call when the task ends.</p><p><span class="k">Why it does not</span>Only the task itself adds to its list, removes from it and, in its own exit, walks it. No other task and no interrupt handler reads <code>ti-&gt;on_exit</code>.</p><p><span class="k">What I would do</span>Remove the section. The only user is the driver of the sound card.</p></div></div></div>
+<div class="gd site" id="n2"><div class="gd-head"><span><b>2. <code>unregister_on_task_exit_cb()</code></b></span><span><code>kernel/exit.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">unregister_on_task_exit_cb(void (*cb)(struct task *))</span><span class="l">{</span><span class="l">    struct task *ti = get_curr_task();</span><span class="l">    struct on_task_exit_cb *pos, *tmp;</span><span class="l">    int rc = -ENOENT;</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="As in register_on_task_exit_cb(): the list is of the current task.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        list_for_each(pos, tmp, &amp;ti-&gt;on_exit, node) {</span><span class="l">            if (pos-&gt;cb == cb) {</span><span class="l">                <mark tabindex="0" title="Beside the point of this chapter: the callback is taken off the list and never freed. Each release of the sound card loses one. It is in the list of the defects.">list_remove(&amp;pos-&gt;node);</mark></span><span class="l">                rc = 0;</span><span class="l">                break;</span><span class="l">            }</span><span class="l">        }</span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l">    return rc;</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The same list.</p><p><span class="k">Why it does not</span>The same reason.</p><p><span class="k">What I would do</span>Remove the section.</p><p><span class="k">Beside it</span>The object that is taken off the list is not freed: a leak, already in the list of the defects.</p></div></div></div>
+<div class="gd site" id="n3"><div class="gd-head"><span><b>3. <code>task_temp_kernel_alloc()</code></b></span><span><code>kernel/process.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">void *task_temp_kernel_alloc(size_t size)</span><span class="l">{</span><span class="l">    void *ptr = NULL;</span><span class="l">    struct task *curr = get_curr_task();</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="The tree is of the current task. The allocator has its own lock.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        ptr = <mark tabindex="0" title="It takes kmalloc_lock by itself. Here it runs in one more section, and so does the second allocation below.">kmalloc(size);</mark></span><span class="l"> </span><span class="l">        if (ptr) {</span><span class="l"> </span><span class="l">            struct kernel_alloc *alloc = kzalloc_obj(struct kernel_alloc);</span><span class="l"> </span><span class="l">            if (alloc) {</span><span class="l"> </span><span class="l">                bintree_node_init(&amp;alloc-&gt;node);</span><span class="l">                alloc-&gt;vaddr = ptr;</span><span class="l">                alloc-&gt;size = size;</span><span class="l"> </span><span class="l">                bintree_insert_ptr(<mark tabindex="0" title="A tree of the current task: the memory that the kernel has allocated for it for a short time. The only other user is the code that frees what is left when the task is dead, and a dead task does not run.">&amp;curr-&gt;kallocs_tree_root</mark>,</span><span class="l">                                   alloc,</span><span class="l">                                   struct kernel_alloc,</span><span class="l">                                   node,</span><span class="l">                                   vaddr);</span><span class="l"> </span><span class="l">            } else {</span><span class="l"> </span><span class="l">                kfree2(ptr, size);</span><span class="l">                ptr = NULL;</span><span class="l">            }</span><span class="l">        }</span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l">    return ptr;</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The tree of the temporary allocations of the task, and the two allocations as one step.</p><p><span class="k">Why it does not</span>Only the task itself uses its tree while it is alive. And nothing needs the two allocations to be one step: if the task is switched away between them, nobody can see the first one.</p><p><span class="k">What I would do</span>Remove the section. The two calls to the allocator are then two short sections of its lock, not one long one.</p></div></div></div>
+<div class="gd site" id="n4"><div class="gd-head"><span><b>4. <code>task_temp_kernel_free()</code></b></span><span><code>kernel/process.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">void task_temp_kernel_free(void *ptr)</span><span class="l">{</span><span class="l">    struct kernel_alloc *alloc;</span><span class="l">    struct task *curr = get_curr_task();</span><span class="l"> </span><span class="l">    if (!ptr)</span><span class="l">        return;</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="As in task_temp_kernel_alloc().">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        alloc = bintree_find_ptr(curr-&gt;kallocs_tree_root,</span><span class="l">                                 ptr,</span><span class="l">                                 struct kernel_alloc,</span><span class="l">                                 node,</span><span class="l">                                 vaddr);</span><span class="l"> </span><span class="l">        ASSERT(alloc != NULL);</span><span class="l"> </span><span class="l">        <mark tabindex="0" title="The allocator takes its own lock.">kfree2(alloc-&gt;vaddr, alloc-&gt;size);</mark></span><span class="l"> </span><span class="l">        bintree_remove_ptr(&amp;curr-&gt;kallocs_tree_root,</span><span class="l">                           alloc,</span><span class="l">                           struct kernel_alloc,</span><span class="l">                           node,</span><span class="l">                           vaddr);</span><span class="l"> </span><span class="l">        kfree_obj(alloc, struct kernel_alloc);</span><span class="l">    }</span><span class="l">    enable_preemption();</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The same tree.</p><p><span class="k">Why it does not</span>The same reason.</p><p><span class="k">What I would do</span>Remove the section.</p></div></div></div>
+
+<h3>One load (1)</h3>
+<p>They were two. The other one, <code>TIOCGPGRP</code>, went with the fix of its defect: it has to ask whose terminal it is, and it takes <code>tty_lock</code> and <code>tasks_lock</code> for that now.</p>
+<div class="gd site" id="n5"><div class="gd-head"><span><b>5. <code>kcond_is_anyone_waiting()</code></b></span><span><code>kernel/kcond.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">bool kcond_is_anyone_waiting(struct kcond *c)</span><span class="l">{</span><span class="l">    bool ret;</span><span class="l">    <mark tabindex="0" title="The answer is one comparison of two pointers.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        <mark tabindex="0" title="True or false at this instant. As soon as the section ends, a task can start to wait or be woken up: whoever needs the answer to stay true has to hold something for longer than this call.">ret = !list_is_empty(&amp;c-&gt;wait_list);</mark></span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l">    return ret;</span><span class="l">}</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The list of the waiters of a condition, while it is looked at.</p><p><span class="k">Why it does not</span>The answer can be old when the caller gets it. A caller that needs it to stay true must be in a section of its own, and then this one adds nothing.</p><p><span class="k">What I would do</span>Delete the function: nobody calls it.</p></div></div></div>
+
+<h3>The writer is an interrupt (2)</h3>
+<p>These two sections keep out the other tasks, and the only writer of the data is the timer&rsquo;s interrupt handler, which no section stops. So they are not only useless: the guard that is needed is missing.</p>
+<div class="gd site" id="n6"><div class="gd-head"><span><b>6. <code>sys_times()</code></b></span><span><code>kernel/syscalls.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">ulong sys_times(struct tms *user_buf)</span><span class="l">{</span><span class="l">    struct tms buf;</span><span class="l">    struct task *curr = get_curr_task();</span><span class="l">    int rc;</span><span class="l"> </span><span class="l">    // TODO (threads): when threads are supported, update sys_times()</span><span class="l">    // TODO: consider supporting tms_cutime and tms_cstime in sys_times()</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="An interrupt comes with the preemption off as well. The only writer of the two counters is sched_account_ticks(), called by the timer interrupt.">disable_preemption();</mark></span><span class="l">    {</span><span class="l"> </span><span class="l">        buf = (struct tms) {</span><span class="l">            .tms_utime = (clock_t) <mark tabindex="0" title="A counter of 64 bits. i386 reads it in two halves, and the timer interrupt can add 1 between the two. The upper half changes once in about 200 days of CPU time, so nobody has likely ever seen it.">curr-&gt;ticks.total,</mark></span><span class="l">            .tms_stime = (clock_t) curr-&gt;ticks.total_kernel,</span><span class="l">            .tms_cutime = 0,</span><span class="l">            .tms_cstime = 0,</span><span class="l">        };</span><span class="l"> </span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l"> </span><span class="l">    if ((rc = copy_to_user(user_buf, &amp;buf, sizeof(buf))) != 0)</span><span class="l">        return (ulong) rc;</span><span class="l"> </span><span class="l">    return (ulong) get_ticks();</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The two counters of the CPU time of the task, read together.</p><p><span class="k">Why it does not</span>Their writer is the timer interrupt. Another task never writes them.</p><p><span class="k">What I would do</span>Read them as <code>sys_getrusage()</code> does, with the interrupts disabled for the two loads: one small function for the three readers.</p><p><span class="k">Beside it</span><code>times()</code> gives the whole time as user time; <code>getrusage()</code> and <code>wait4()</code> take the kernel&rsquo;s part away from it.</p></div></div></div>
+<div class="gd site" id="n7"><div class="gd-head"><span><b>7. <code>task_cpu_get_timespec()</code></b></span><span><code>kernel/datetime.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">task_cpu_get_timespec(struct k_timespec64 *tp)</span><span class="l">{</span><span class="l">    struct task *ti = get_curr_task();</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="As in sys_times(): the writer is an interrupt.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        ticks_to_timespec(<mark tabindex="0" title="The same counter of 64 bits, read in two halves on i386.">ti-&gt;ticks.total</mark>, tp);</span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l">}</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The CPU time of the task, for the CPU clocks of <code>clock_gettime()</code>.</p><p><span class="k">Why it does not</span>The same reason.</p><p><span class="k">What I would do</span>The same function as for <code>sys_times()</code>.</p></div></div></div>
+
+<h3>Nobody else is there (7)</h3>
+<p>Four are in the drivers of riscv64, which start one after the other at boot. Two are in the mini debugger. One is a measure.</p>
+<div class="gd site" id="n8"><div class="gd-head"><span><b>8. <code>irqchip_alloc_irq()</code></b></span><span><code>modules/riscv_irq/riscv/fdt_irqchip.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">int irqchip_alloc_irq(void *fdt, int node, int hwirq_index)</span><span class="l gap">&#8942;</span><span class="l">    <mark tabindex="0" title="The callers are the initialization of the interrupt controller and of the serial port: the boot runs them one after the other.">disable_preemption();</mark></span><span class="l"> </span><span class="l">    /* Find the corresponding irq domain */</span><span class="l">    list_for_each(domain, tmp, <mark tabindex="0" title="The list of the interrupt controllers. It is filled at boot, and after that it is only read.">&amp;irq_domains</mark>, node) {</span><span class="l"> </span><span class="l">        if (domain-&gt;fdt_node != irq_param.intc_node)</span><span class="l gap">&#8942;</span><span class="l">        irq = irqchip_get_free_irq(domain, hwirq);</span><span class="l">        if (irq &lt; 0) {</span><span class="l">            enable_preemption();</span><span class="l">            return -EINVAL;</span><span class="l">        }</span><span class="l"> </span><span class="l">        if (domain-&gt;ops-&gt;hwirq_set_type)</span><span class="l">            domain-&gt;ops-&gt;hwirq_set_type(hwirq, type, domain-&gt;priv);</span><span class="l"> </span><span class="l">        <mark tabindex="0" title="The map of one controller: written here, at boot.">domain-&gt;irq_map[hwirq] = irq;</mark></span><span class="l">        break;</span><span class="l">    }</span><span class="l"> </span><span class="l">    enable_preemption();</span><span class="l">    return irq;</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The list of the interrupt controllers and the map of each one.</p><p><span class="k">Why it does not</span>By reading: its two callers are the initialization of the PLIC and of the serial port, both run by the boot, one after the other.</p><p><span class="k">What I would do</span>Remove the section. It has four exits, each with its own <code>enable_preemption()</code>.</p></div></div></div>
+<div class="gd site" id="n9"><div class="gd-head"><span><b>9. <code>irqchip_free_irq()</code></b></span><span><code>modules/riscv_irq/riscv/fdt_irqchip.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">void irqchip_free_irq(int irq)</span><span class="l">{</span><span class="l">    struct irq_domain *domain, *tmp;</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="Nobody calls this function.">disable_preemption();</mark></span><span class="l"> </span><span class="l">    list_for_each(domain, tmp, &amp;irq_domains, node) {</span><span class="l"> </span><span class="l">        for (u32 i = 0; i &lt; domain-&gt;irq_map_size; i++) {</span><span class="l"> </span><span class="l">            if (domain-&gt;irq_map[i] == irq) {</span><span class="l"> </span><span class="l">                domain-&gt;irq_map[i] = 0;</span><span class="l">                irqchip_put_irq(irq);</span><span class="l">                enable_preemption();</span><span class="l">                return;</span><span class="l">            }</span><span class="l">        }</span><span class="l">    }</span><span class="l"> </span><span class="l">    enable_preemption();</span><span class="l">}</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The same list and maps.</p><p><span class="k">Why it does not</span>The function has no caller.</p><p><span class="k">What I would do</span>Delete the function, or remove its section: your call.</p></div></div></div>
+<div class="gd site" id="n10"><div class="gd-head"><span><b>10. <code>irqchip_register_irq_domain()</code></b></span><span><code>modules/riscv_irq/riscv/fdt_irqchip.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">irqchip_register_irq_domain(void *priv,</span><span class="l gap">&#8942;</span><span class="l">    domain-&gt;priv = priv;</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="One insert in the list, at boot.">disable_preemption();</mark></span><span class="l">    list_add_tail(&amp;irq_domains, &amp;domain-&gt;node);</span><span class="l">    enable_preemption();</span><span class="l">    return domain;</span><span class="l">}</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The list of the interrupt controllers.</p><p><span class="k">Why it does not</span>Called by the initialization of the two controllers, at boot.</p><p><span class="k">What I would do</span>Remove the section.</p></div></div></div>
+<div class="gd site" id="n11"><div class="gd-head"><span><b>11. <code>fdt_serial_register()</code></b></span><span><code>modules/serial/riscv/fdt_serial.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">int fdt_serial_register(void *priv,</span><span class="l gap">&#8942;</span><span class="l">    irq_install_handler(irq, &amp;serial-&gt;irq_node);</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="One insert in a list that nobody reads.">disable_preemption();</mark></span><span class="l">    list_add_tail(<mark tabindex="0" title="In the whole file the list has its definition and this insert: nothing walks it.">&amp;serials</mark>, &amp;serial-&gt;node);</span><span class="l">    enable_preemption();</span><span class="l"> </span><span class="l">    init_done = true;</span><span class="l">    return 0;</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The list of the serial ports.</p><p><span class="k">Why it does not</span>Nothing reads the list, and the function runs at boot.</p><p><span class="k">What I would do</span>Remove the section.</p><p><span class="k">Beside it</span>The list itself has no use.</p></div></div></div>
+<div class="gd site" id="n12"><div class="gd-head"><span><b>12. <code>handle_set_blocking()</code></b></span><span><code>modules/debugpanel/dp_debugger.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">handle_set_blocking(fs_handle h, bool blocking)</span><span class="l">{</span><span class="l">    struct fs_handle_base *hb = h;</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="The handle was created by the caller a few lines before, and nobody else has it.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        if (blocking)</span><span class="l">            <mark tabindex="0" title="A flag of a handle that only this code has.">hb-&gt;fl_flags &amp;= ~O_NONBLOCK;</mark></span><span class="l">        else</span><span class="l">            hb-&gt;fl_flags |= O_NONBLOCK;</span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l">}</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The flags of an open file.</p><p><span class="k">Why it does not</span>The handle is the mini debugger&rsquo;s own: no descriptor table has it. And in a panic no other task runs.</p><p><span class="k">What I would do</span>Remove the section.</p></div></div></div>
+<div class="gd site" id="n13"><div class="gd-head"><span><b>13. <code>dp_mini_debugger_tool()</code></b></span><span><code>modules/debugpanel/dp_debugger.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">dp_mini_debugger_tool(void)</span><span class="l gap">&#8942;</span><span class="l">    <mark tabindex="0" title="In a panic the scheduler does not switch task. Out of a panic, the call below takes the locks that it needs.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        <mark tabindex="0" title="It opens the terminal’s file as any open() does. An open() from a program has no such section around it.">devfs_kernel_create_handle_for(t-&gt;devfile, &amp;h);</mark></span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l"> </span><span class="l">    if (!h) {</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The creation of a handle for the terminal.</p><p><span class="k">Why it does not</span>An <code>open()</code> of the same file by a program does the same with no section.</p><p><span class="k">What I would do</span>Remove the section.</p><p><span class="k">Beside it</span>The study said &ldquo;in a panic there are no other tasks&rdquo;. That is one of the two ways in: the debugger is also a command of <code>sys_tilck_cmd()</code>, which a program can call when there is no panic.</p></div></div></div>
+<div class="gd site" id="n14"><div class="gd-head"><span><b>14. <code>do_bogomips_loop()</code></b></span><span><code>kernel/timer.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">static void do_bogomips_loop(void *arg)</span><span class="l">{</span><span class="l">    void asm_do_bogomips_loop(void);</span><span class="l">    struct bogo_measure_ctx *ctx = arg;</span><span class="l"> </span><span class="l">    ASSERT(is_preemption_enabled());</span><span class="l">    <mark tabindex="0" title="It is not a guard: it says that the measure must not be cut by a task switch.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        ctx-&gt;started = true;</span><span class="l">        <mark tabindex="0" title="A busy loop that counts its turns between two interrupts of the timer: a tenth of a second, once, at boot.">asm_do_bogomips_loop();</mark></span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l">    printk(&quot;Tilck bogoMips: %u.%03u\n&quot;, loops_per_us, loops_per_ms % 1000);</span><span class="l">}</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>Nothing: it counts how many turns of a loop fit in one tick.</p><p><span class="k">Why it does not</span>It runs in the worker with the highest priority, and a worker leaves the CPU only to a worker with a higher one.</p><p><span class="k">What I would do</span>Leave it, and count it with the ones that stay raw: it states what the measure needs, and it protects no data that a lock could own.</p></div></div></div>
+
+<h3>Another section is around already (3)</h3>
+<p>Here the section is right to be there, but it is not the one that protects: a stronger one is around it.</p>
+<div class="gd site" id="n15"><div class="gd-head"><span><b>15. <code>acpi_osl_do_alloc()</code></b></span><span><code>modules/acpi/osl_malloc.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">acpi_osl_do_alloc(size_t sz)</span><span class="l">{</span><span class="l">    void *vaddr = NULL;</span><span class="l"> </span><span class="l">    if (sz &lt;= ACPI_HEAP_MAX_OBJ_SIZE) {</span><span class="l"> </span><span class="l">        <mark tabindex="0" title="The only caller, AcpiOsAllocate(), has the interrupts disabled: no task and no handler can run in between.">disable_preemption();</mark></span><span class="l">        {</span><span class="l">            vaddr = <mark tabindex="0" title="This function asserts that the preemption is disabled. That ASSERT is the reason for the section.">per_heap_kmalloc(acpi_heap, &amp;sz, 0);</mark></span><span class="l">        }</span><span class="l">        enable_preemption_nosched();</span><span class="l">    }</span><span class="l"> </span><span class="l">    if (!vaddr)</span><span class="l">        vaddr = kmalloc(sz);</span><span class="l"> </span><span class="l">    return vaddr;</span><span class="l gap">&#8942;</span><span class="l">    <mark tabindex="0" title="The caller. This is what keeps everybody out of ACPICA’s heap.">disable_interrupts(&amp;var);</mark></span><span class="l">    {</span><span class="l">        vaddr = acpi_osl_do_alloc(sz);</span><span class="l">    }</span><span class="l">    enable_interrupts(&amp;var);</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The heap of ACPICA.</p><p><span class="k">Why it does not</span>Its only caller has the interrupts disabled, shown below the gap.</p><p><span class="k">What I would do</span>Nothing now. It goes when the ASSERTs of the allocator ask for a lock and not for &ldquo;the preemption is off&rdquo;: question 4 of chapter 11.</p></div></div></div>
+<div class="gd site" id="n16"><div class="gd-head"><span><b>16. <code>acpi_osl_do_free()</code></b></span><span><code>modules/acpi/osl_malloc.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">acpi_osl_do_free(void *ptr)</span><span class="l">{</span><span class="l">    ulong va = (ulong)ptr;</span><span class="l">    size_t sz = 0;</span><span class="l"> </span><span class="l">    if (IN_RANGE_INC(va, acpi_heap_va, acpi_heap_last_obj_addr)) {</span><span class="l"> </span><span class="l">        <mark tabindex="0" title="As in acpi_osl_do_alloc(): the caller, AcpiOsFree(), has the interrupts disabled.">disable_preemption();</mark></span><span class="l">        {</span><span class="l">            per_heap_kfree(acpi_heap, ptr, &amp;sz, 0);</span><span class="l">        }</span><span class="l">        enable_preemption_nosched();</span><span class="l"> </span><span class="l">    } else {</span><span class="l">        kfree(ptr);</span><span class="l">    }</span><span class="l">}</span><span class="l gap">&#8942;</span><span class="l">    disable_interrupts(&amp;var);</span><span class="l">    {</span><span class="l">        vaddr = acpi_osl_do_alloc(sz);</span><span class="l">    }</span><span class="l">    enable_interrupts(&amp;var);</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The same heap.</p><p><span class="k">Why it does not</span>The same reason.</p><p><span class="k">What I would do</span>The same.</p></div></div></div>
+<div class="gd site" id="n17"><div class="gd-head"><span><b>17. <code>trace_signal_delivered_int()</code></b></span><span><code>modules/tracing/tracing.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">trace_signal_delivered_int(int target_tid, int signum)</span><span class="l">{</span><span class="l">    struct task *ti;</span><span class="l">    struct trace_event e;</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="The look-up is in a section, and the use of its result is not.">disable_preemption();</mark></span><span class="l">    {</span><span class="l">        ti = get_task(target_tid);</span><span class="l">    }</span><span class="l">    enable_preemption();</span><span class="l"> </span><span class="l">    if (!ti)</span><span class="l">        return;</span><span class="l"> </span><span class="l">    if (!<mark tabindex="0" title="If the preemption were on here, the task could be gone by now. It is not on: the three callers, all in kernel/signal.c, are in a section of their own.">ti-&gt;traced</mark>)</span><span class="l">        return; /* the task is not traced */</span></pre></div><div class="pane say"><p><span class="k">What it looks like it protects</span>The task, from the look-up in the table to its use.</p><p><span class="k">Why it does not</span>The section ends before the task is used. What makes the code right is the section of the callers, and this one hides it.</p><p><span class="k">What I would do</span>Remove the section, and assert in its place what the callers hold. A new caller with the preemption on then fails at once, instead of using a task that may be gone.</p></div></div></div>
 
 <!-- ===================================================================== -->
 <h2 id="surprises">8. Surprises: possible defects</h2>
@@ -1535,36 +1603,136 @@ locks the same thing gives a table by instance, and the audit of
 <dt>1. Should the end of a section call the scheduler, by default?</dt>
 <dd><p>Without it, step 3 of your plan cannot be seen by any program: a wake-up
 waits for the tick in any case. The option exists and the CI runs with it.
-I would settle this first.</p></dd>
+I would settle this first.</p>
+<p class="ans"><span class="pill ok">your answer, 2026-12-30</span> &nbsp; <b>Yes.</b> The release of a <code>preempt_lock</code> has to be
+a preemption point. <b>Done:</b> <code>KRN_RESCHED_ENABLE_PREEMPT</code> is
+on by default. The check that you asked for is in
+<a href="#q1check">chapter 2</a>: it found two ends that still do not look,
+the way back from a system call and from a fault.</p></dd>
 
 <dt>2. May a page fault wait, for a regular process?</dt>
 <dd><p>Only for the page of a mapped file, never for a copy-on-write page. It
 decides whether the blocks of a file can ever have only a lock that
 sleeps. The page cache will ask the same question, as it has to read a
-block from a device.</p></dd>
+block from a device.</p>
+<p class="ans"><span class="pill ok">your answer, 2026-12-30</span> &nbsp; <b>Yes.</b> The page fault of a regular process may sleep, and
+take more than one level of locks that sleep. Which ranks they get is for me
+to propose: it is the next design, and the long sections of
+<code>fork()</code>, <code>munmap()</code> and the exit wait for it.</p></dd>
 
 <dt>3. How short is short enough?</dt>
 <dd><p>With a target of 1 ms, I would guess that ten sites matter; with
 50 &micro;s, the allocator as well. The number gives the order of the work, and
-the measures of <a href="#measure">chapter 9</a> replace my guess.</p></dd>
+the measures of <a href="#measure">chapter 9</a> replace my guess.</p>
+<p class="ans"><span class="pill warn">open</span></p></dd>
 
 <dt>4. May an exit free its memory before the process is a ZOMBIE?</dt>
 <dd><p>It is the longest section that every program has. The steps in between
-need a careful look, and they touch the design for SIGSTOP as well.</p></dd>
+need a careful look, and they touch the design for SIGSTOP as well.</p>
+<p class="ans"><span class="pill ok">your answer, 2026-12-30</span> &nbsp; <b>Yes, if the solution is rock solid.</b> The ZOMBIE state is
+there to need fewer special cases. The proposal has to hold with the signals,
+with SIGSTOP and with the threads to come. It is owed.</p></dd>
 
 <dt>5. Is a <code>printk()</code> allowed to be cut in units?</dt>
 <dd><p>Two messages could then mix, if one comes from an interrupt. Today a
-message is whole, and costs up to 22 ms on a serial line.</p></dd>
+message is whole, and costs up to 22 ms on a serial line.</p>
+<p class="ans"><span class="pill ok">your answer, 2026-12-30</span> &nbsp; <b>Only when a real-time process has to run.</b> With no
+real-time process in the system, a message stays whole. With one or more, it
+is cut. A switch to force either way is for debugging, to test both
+paths.</p></dd>
 
 <dt>6. What is the place of the workers?</dt>
 <dd><p>Their jobs run before every ordinary task, with no limit of time. If
-that stays, the sections inside them are not worth much work.</p></dd>
+that stays, the sections inside them are not worth much work.</p>
+<p class="ans"><span class="pill ok">your answer, 2026-12-30</span> &nbsp; <b>They are the bottom halves of the interrupts.</b> Not for a
+lot of work, but they can sleep, and they can take much longer than an
+interrupt handler.</p></dd>
 
 <dt>7. The 18 sections that protect nothing: now, or together with the
 rest?</dt>
 <dd><p>They can go one by one, before any new lock. Then the replacement would
-begin from sites that all have a reason.</p></dd>
+begin from sites that all have a reason.</p>
+<p class="ans"><span class="pill ok">your answer, 2026-12-30</span> &nbsp; <b>Show each one, with its code.</b> Done:
+<a href="#nothing">chapter 7</a>. Nothing is removed yet.</p></dd>
 </dl>
+
+<h3 id="qe">The questions of the 23 sites that are not clear</h3>
+<p>Each of the 23 has a question in its row. Put together they are six, and
+only four need you: the other two I can settle by reading the code, and I say
+here what I expect to find.</p>
+
+<div class="tbl"><table>
+<tr><th>#</th><th>The question</th><th>Sites</th><th>Who settles it</th></tr>
+<tr><td>E1</td>
+    <td><b>May a sleep give up a <code>preempt_lock</code>, and take it
+    again when the task wakes up?</b> These sites look at something and, if
+    there is nothing, sleep: in one step, or the wake-up could come in
+    between and be lost. Today the sleep itself ends the section, inside the
+    scheduler. A lock cannot be released by &ldquo;somebody else&rdquo;, so
+    it needs a call of its own: it gives up the lock and sleeps, as
+    <code>kcond_wait()</code> does with a mutex, and returns with the lock
+    held.</td>
+    <td>7: <code>kthread_join()</code> (2), <code>sys_wait4()</code>,
+    <code>tty_read_int()</code>, <code>sys_pause()</code>,
+    <code>poll_wait_on_cond()</code>, <code>select_wait_on_cond()</code></td>
+    <td><b>You.</b> I would say yes: without it these seven stay raw for
+    ever, and three of them are on the table of the tasks.</td></tr>
+<tr><td>E2</td>
+    <td><b>A stop in the middle of a section: now, or with the new
+    signals?</b> With a stop signal pending, these two call
+    <code>stop_curr_task()</code>, which goes to the scheduler from inside
+    the section. The call of E1 does not fit: the function that stops does
+    not know which lock its caller holds.</td>
+    <td>2: <code>terminate_process()</code>, its first section;
+    <code>sys_rt_sigaction()</code></td>
+    <td><b>You.</b> I would leave the two raw until the signals are
+    redesigned, with the TODO that is there already.</td></tr>
+<tr><td>E3</td>
+    <td><b>In which order do the long sections of the life of a process
+    go?</b> Each one needs a design, not an answer: which of the five things
+    of <code>fork()</code> need the same section, whether
+    <code>execve()</code> can free the old page directory after its section,
+    how much of an exit can come before ZOMBIE, and whether
+    <code>munmap()</code> removes the mapping or its pages first. Your
+    answers on the page fault and on the exit open all four.</td>
+    <td>4: <code>do_fork()</code>, <code>do_execve_int()</code>,
+    <code>terminate_process()</code>, its last section;
+    <code>sys_munmap()</code></td>
+    <td><b>You, for the order only.</b> I would start from the page fault
+    that can wait: what guards an address space from its faults decides the
+    other four.</td></tr>
+<tr><td>E4</td>
+    <td><b>Does the code that nobody uses go away?</b>
+    <code>virtual_write()</code> has one user, <code>push_on_stack2()</code>,
+    which has no caller. The deferred timers and
+    <code>clock_get_second_drift()</code> are used only by a selftest. If the
+    deferred timers stay, their callback runs in a worker, which can sleep
+    by your answer: the section around it promises nothing that a callback
+    needs.</td>
+    <td>4: <code>virtual_write()</code> on x86 and on riscv,
+    <code>run_pending_ktimers()</code>,
+    <code>clock_get_second_drift()</code></td>
+    <td><b>You:</b> to delete code is your call. The same goes for the two
+    functions with no caller of <a href="#nothing">chapter 7</a>.</td></tr>
+<tr><td>E5</td>
+    <td>Does the reader of another process&rsquo;s memory need a section at
+    all? <code>virtual_read()</code> is used by the backtrace and by the mini
+    debugger only.</td>
+    <td>2: <code>virtual_read()</code> on x86 and on riscv</td>
+    <td>Me, by reading its callers. I expect: no section.</td></tr>
+<tr><td>E6</td>
+    <td>What does the keyboard need, and ACPICA&rsquo;s busy wait? The
+    serial port gives its bytes to the terminal with the same code as the
+    keyboard, and with no section: the locks of the terminal do the work.
+    The list of the key handlers belongs to the driver, so its section moves
+    into the driver, out of <code>init_tty()</code>. ACPICA asks for a wait
+    that does not sleep, of at least that time: not for nobody else to
+    run.</td>
+    <td>4: <code>kb_irq_bottom_half()</code>, <code>init_kb()</code>,
+    <code>init_tty()</code>, <code>AcpiOsStall()</code></td>
+    <td>Me, by reading each callee. I expect: three sections go, one moves
+    into the driver.</td></tr>
+</table></div>
 
 <!-- ===================================================================== -->
 <h2 id="design">11. What the design will have to answer</h2>
