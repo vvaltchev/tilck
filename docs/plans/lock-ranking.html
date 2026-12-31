@@ -313,9 +313,12 @@ Lock ranking: every lock of the kernel gets a place in one list, and a debug
 build refuses an acquire that goes against the list.
 </p>
 <p class="meta">
-<span class="pill ok">approved, 2026-12-30</span> &nbsp; The implementation
-is in progress. Read on the tree at <code>d0ce60c37</code> (round 1 of
-<code>preempt_lock</code>). The map of the locks was made by three agents, by
+<span class="pill ok">approved and implemented, 2026-12-30</span> &nbsp; On
+<code>exp-work</code>: the list is
+<code>include/tilck/kernel/lock_rank.h</code>, the check is
+<code>kernel/lock_rank.c</code> (commits <code>a66f2a59d</code>,
+<code>330af41e8</code>, <code>06ffde0d5</code>). The design was read on the
+tree at <code>d0ce60c37</code> (round 1 of <code>preempt_lock</code>). The map of the locks was made by three agents, by
 reading; the order, the rules and the choices are mine.
 The sections with the preemption disabled are in
 <a href="preemption-disabled-study.html">their own study</a>.
@@ -326,7 +329,7 @@ The sections with the preemption disabled are in
 <li><a href="#rule">The rule</a></li>
 <li><a href="#ranks">The ranks</a></li>
 <li><a href="#check">How it is checked</a></li>
-<li><a href="#first">What has to change first</a></li>
+<li><a href="#first">What had to change first</a></li>
 <li><a href="#later">What the list says about the code to come</a></li>
 <li><a href="#questions">What you decided</a></li>
 <li><a href="#steps">The steps</a></li>
@@ -338,12 +341,12 @@ The sections with the preemption disabled are in
 <div class="stats">
 <div class="stat"><b>29</b><span>locks with a name, and the 18 of ACPICA as one group</span></div>
 <div class="stat"><b>284</b><span>pairs found: &ldquo;A is held when B is taken&rdquo;</span></div>
-<div class="stat"><b>24</b><span>ranks proposed, numbered up to 10000 with room between them</span></div>
-<div class="stat"><b>5</b><span>places that take two locks against the list, to change first</span></div>
+<div class="stat"><b>24</b><span>ranks, numbered up to 10000 with room between them</span></div>
+<div class="stat"><b>5</b><span>places that took two locks against the list: all changed</span></div>
 </div>
 
 <div class="short">
-<p><b>The proposal.</b></p>
+<p><b>The design.</b></p>
 <ul>
 <li>Each lock gets a <b>rank</b> when it is initialized: a place in one list,
     written in one header. The list goes from the outermost lock to the
@@ -361,10 +364,10 @@ The sections with the preemption disabled are in
 <ul>
 <li><b>The locks that can wait are already in one order</b>, with no pair
     taken both ways.</li>
-<li><b>The 17 <code>preempt_lock</code>s are not</b>: four pairs are taken
-    both ways, and one of them was already fixed with TIOCNOTTY. None can
-    deadlock today, because none waits. They have to be in order before any
-    of them becomes a real lock.</li>
+<li><b>The 17 <code>preempt_lock</code>s were not</b>: four pairs were
+    taken both ways. None could deadlock, because none waits, but they had to
+    be in order before any of them becomes a real lock. All are in order
+    now: <a href="#first">chapter 5</a>.</li>
 <li>Three defects that are not about the order, filed in the tracker.</li>
 </ul>
 <p><b>What you decided:</b> <code>printk()</code> works under any lock; the
@@ -760,45 +763,60 @@ not have today:</p>
 <li><b>Release build:</b> none in code, none in a task. 16 bits for the rank in each lock.
     A <code>preempt_lock</code> stays of 4 bytes, with its count on 16 bits.
     A <code>kmutex</code> stays as it is: its flags use 2 bits of 32. A
-    reader-writer lock grows by 4 bytes, and so the structures that have one
-    (a ramfs inode, 144 bytes of 256 on i386): none moves to the next size
-    of the allocator. <span class="pill muted">to measure</span></li>
+    reader-writer lock stays as it is too (52 bytes on i386, 88 on riscv64):
+    its flag &ldquo;recursive&rdquo; and its count of acquires share 16 bits
+    (1 and 15), which leaves 16 for the rank. With 4 bytes more, the data of
+    a ramfs would have gone from 64 bytes to 68, so to a block of 128.
+    <span class="pill ok">measured</span></li>
 <li><b>The lists:</b> 6 ranks, 12 bytes, in each task, in debug builds
     only: a release build keeps the 24 bytes that a task has free on i386
     before the limit of 1 KB. The longest chain of locks that can wait is 4
-    today. A list that is full fails an ASSERT.</li>
+    today. A list that is full fails an ASSERT. Measured, in a debug build
+    on i386: a task with its process goes from 1000 bytes to 1016, in the
+    same block of 1 KB; the task of a kernel thread was exactly 256 bytes,
+    so it goes to a block of 512. In debug builds only.</li>
 <li><b>Debug build:</b> a compare and a store at each new acquire; at a
     release, the rank is nearly always the last of the list.</li>
 <li><b>Boot:</b> nothing: a rank is a constant in an initializer.</li>
 </ul>
 </details>
 
-<h2 id="first">5. What has to change first</h2>
+<h2 id="first">5. What had to change first</h2>
 
 <div class="short">
 <p>The check cannot be turned on while the kernel itself breaks the rule.
-<b>Five places do</b>, all among the locks that cannot wait, so none is a
-deadlock today.</p>
+<b>Five places did</b>, all among the locks that cannot wait, so none was a
+deadlock. <span class="pill ok">all five changed</span>, one commit each,
+before the commit that turns the check on.</p>
 </div>
 
 <div class="tbl"><table>
-<tr><th>#</th><th>Where</th><th>What it does</th><th>The change</th></tr>
+<tr><th>#</th><th>Where</th><th>What it did</th><th>The change</th></tr>
 <tr><td>1</td><td><code>tty_send_reply()</code><br><span class="cap">a program asks the terminal where the cursor is</span></td>
     <td>The answer is put in the input of the terminal from inside the drawing: DRAWING, then TTY. An echo goes the other way. Every shell and editor does both.</td>
-    <td>The parser keeps the answer, and the terminal's input gets it after the end of the drawing.</td></tr>
+    <td>The parser keeps the answer and ends the draw unit there; the terminal's input gets it right after. <code>bddb35325</code></td></tr>
 <tr><td>2</td><td><code>tty_wait_for_foreground()</code><br><span class="cap">a background job touches the terminal</span></td>
     <td>Its own SIGNALS, then TASKS inside to stop its group. Every other signal goes TASKS, then SIGNALS.</td>
-    <td>The tasks' lock first, around the two steps.</td></tr>
+    <td>The terminal's lock and the tasks' lock first, around the whole check. <code>edb629500</code></td></tr>
 <tr><td>3</td><td><code>term_allocate_alt_buffers()</code><br><span class="cap">the first full-screen program on a terminal</span></td>
     <td rowspan="3">An allocation from inside the drawing: DRAWING, then KMALLOC. Against the list since you decided that <code>printk()</code> works under any lock.</td>
-    <td rowspan="3">The memory is allocated before the drawing begins.</td></tr>
-<tr><td>4</td><td><code>fb_draw_banner()</code><br><span class="cap">once</span></td></tr>
-<tr><td>5</td><td><code>init_trace_printk()</code><br><span class="cap">once</span></td></tr>
+    <td>The draw unit ends at that sequence, the memory is allocated, and the switch comes in the next unit. Still only at the first use. <code>35a468fe5</code></td></tr>
+<tr><td>4</td><td><code>fb_draw_banner()</code><br><span class="cap">once</span></td>
+    <td>Allocated when the frame buffer console is initialized. <code>b6f61010f</code></td></tr>
+<tr><td>5</td><td><code>init_trace_printk()</code><br><span class="cap">once</span></td>
+    <td>Allocated by <code>init_console()</code>, before there is a terminal. <code>4cd1967e1</code></td></tr>
 </table></div>
 <p class="cap">A sixth, <code>tty_give_up()</code>, took TASKS and then TTY:
-it is in order since the fix of TIOCNOTTY, which is on
-<code>exp-work</code>. The leak detector of the allocator prints with the
-allocator's lock held: with this list it is in order as it is.</p>
+it is in order since the fix of TIOCNOTTY. The leak detector of the
+allocator prints with the allocator's lock held: with this list it is in
+order as it is.</p>
+<p><b>What the check found beyond these five: nothing.</b> With the check
+only noting each break, the selftests, the system tests in both boot modes,
+the interactive tests and a session on the text console were run on i386 and
+riscv64, with the options that shake the order of things: the breaks seen
+were these and no other. <b>Not covered by any test:</b> the banner (the
+test builds have none; it was checked by booting with the frame buffer),
+sb16, e1000, and the error paths that no test runs.</p>
 
 <details class="more">
 <summary>Details: the cycle that these make together</summary>
@@ -877,16 +895,22 @@ not fit as they are.</p>
 <h2 id="steps">8. The steps</h2>
 
 <ol>
-<li><b>The five changes of chapter 5</b>, one commit each. Change 2 is mine;
-    the others are of an agent.</li>
-<li><b>The list, the records and the check</b>, with the rank as an argument
-    of the init functions and a rank for every lock: by an agent, as you
-    asked, on a brief with every detail of chapter 4; I review each line.
-    Unit tests for the three laws and for each case of the table in
-    chapter 4.</li>
-<li><b>The three free checks</b> of chapter 4.</li>
-<li><b>All of CI's configurations</b>, before the push: a debug build now
-    stops at the first acquire against the list that any test runs.</li>
+<li><span class="pill ok">done</span> <b>The five changes of chapter
+    5</b>, one commit each. Change 2 is mine; the others are of an
+    agent.</li>
+<li><span class="pill ok">done</span> <b>The list, the records and the
+    check</b>, with the rank as an argument of the init functions and a rank
+    for every lock: by an agent, as you asked; I reviewed each line. 16 unit
+    tests, in <code>lock_rank_test.cpp</code>, for the three laws and for
+    each case of the table in chapter 4.</li>
+<li><span class="pill ok">done</span> <b>The three free checks</b> of
+    chapter 4: at the return of a system call, at the end of a task, and
+    when a task stops.</li>
+<li><b>All of CI's configurations</b>: a debug build now stops at the first
+    acquire against the list that any test runs. Run so far: the unit tests
+    and the whole suite in a VM on the default build (in both boot modes),
+    on an i386 debug build with the stress options, on a release build with
+    UBSAN, and on riscv64. The rest is CI's, before the merge.</li>
 </ol>
 <p>What the check does not prove: an order that no test runs is not seen. The
 list is what covers that part, for who writes and who reviews.</p>

@@ -399,12 +399,12 @@ of 500&nbsp;Hz that they were meant to have:
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Sixteen <a href="#defects">open defects</a>, all filed in
+    <li>Fourteen <a href="#defects">open defects</a>, all filed in
         <code>tilck_issues</code>: five local ones that need no decision,
-        eight that wait for a proposal, three that wait for you. One is a
+        eight that wait for a proposal, one that waits for you. One is a
         kernel panic that a program can cause, removing a program that is
         running (<span class="id">D-86</span>).</li>
-    <li>Two decisions that defects wait for: <span class="id">Q14</span> (<span class="id">D-21</span>, <span class="id">D-48</span>), and how a ramfs directory numbers its positions
+    <li>One decision that a defect waits for: how a ramfs directory numbers its positions
         (<span class="id">D-155</span>).</li>
     <li>Five entries of <code>docs/plans/TODO.md</code> that come from this
         work: an end-to-end test
@@ -547,15 +547,15 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up two hundred and nine
-defects. One hundred and ninety-one are fixed and two were not
-defects. The sixteen that are open are listed in
+defects. One hundred and ninety-three are fixed and two were not
+defects. The fourteen that are open are listed in
 <a href="#defects">section 8</a>: three wait for the inode as the backing object of
 a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-86</span>), one
 for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
 fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
 three more for the inode and the address-space map
-(<span class="id">D-149</span>, <span class="id">D-163</span>, <span class="id">D-198</span>), three need a decision
-from you (<span class="id">D-21</span>, <span class="id">D-48</span>, <span class="id">D-155</span>), and nine
+(<span class="id">D-149</span>, <span class="id">D-163</span>, <span class="id">D-198</span>), one needs a decision
+from you (<span class="id">D-155</span>), and five
 are local and not fixed yet.
 </p>
 
@@ -1059,9 +1059,9 @@ path under an exclusive lock. The <code>dir_entry</code> pointer of the first
 lookup does not survive that window, so the old name is now looked up a second
 time under the exclusive lock, and the call fails with <code>ENOENT</code>
 unless it still names the same inode. That is correct, but it is a repair of
-the shape rather than a good shape: three lookups for two names, and an inode
-retained across the window that nobody destroys if its last link goes away
-meanwhile (<span class="id">D-21</span>). The generic rules of rename (same
+the shape rather than a good shape: three lookups for two names. (The inode
+that was retained across the window, and that nobody destroyed if its last
+link went away meanwhile, is fixed: <span class="id">D-21</span>.) The generic rules of rename (same
 inode, directory onto file, <code>.</code> and <code>..</code>, a filesystem
 root, a directory into its own subtree) are checked in the VFS today.
 </p>
@@ -1265,9 +1265,9 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Two hundred and nine defects were found; one hundred and ninety-one are
-fixed, and two turned out not to be defects. Of the sixteen open ones, five are
-local and need no decision, eight wait for a proposal, and three wait for
+Two hundred and nine defects were found; one hundred and ninety-three are
+fixed, and two turned out not to be defects. Of the fourteen open ones, five are
+local and need no decision, eight wait for a proposal, and one waits for
 you. Each of them has its issue in <code>vvaltchev/tilck_issues</code>, where
 the bugs of Tilck are: the number is below its ID.
 </p>
@@ -1349,13 +1349,12 @@ the bugs of Tilck are: the number is below its ID.
         its inode and its pages while they are in use (<span class="id">D-86</span>).
         <span class="id">D-33</span> is a kernel panic when memory runs out in the fault
         of a mapped ramfs file (<a href="#p11">P11</a>).</li>
-    <li><b>Waiting for you:</b> <span class="id">D-21</span> and <span class="id">D-48</span> (<span class="id">Q14</span>), which I recommend to decide with the inode and the locking
-        proposals; and <span class="id">D-155</span>, how a ramfs directory numbers
+    <li><b>Waiting for you:</b> <span class="id">D-155</span>, how a ramfs directory numbers
         its positions (I recommend a 64-bit number per entry).</li>
 </ul>
 
 <details class="sec">
-<summary>The sixteen open defects, and the list of fixed ones</summary>
+<summary>The fourteen open defects, and the list of fixed ones</summary>
 <details class="done">
 <summary>The one hundred and ninety-one that are fixed, and where</summary>
 <ul>
@@ -1463,7 +1462,20 @@ the bugs of Tilck are: the number is below its ID.
             measured were wrong before.</li>
         <li><span class="id">D-48</span>, first half
             (<code>6d961804c</code>): ramfs makes a hard link to a
-            symlink.</li>
+            symlink. Second half, on 2026-12-30
+            (<code>1ce3312cc</code>): <code>link("symlink_to_dir/", n)</code>
+            gives <code>EPERM</code>, as <code>link()</code> does not look up
+            a directory again.</li>
+        <li><span class="id">D-21</span>, on 2026-12-30, in three commits.
+            <code>rename()</code> and <code>link()</code> keep only the
+            directory between their two locks, so the file is destroyed by
+            who removes its last name (<code>29e97ed5b</code>); they go on
+            with the file that the old name has at the end, instead of
+            failing with <code>ENOENT</code> when it was replaced
+            (<code>9804f816b</code>); and the last <code>close()</code>
+            drops its reference and looks at the names in one step, under
+            the shared lock of the file system
+            (<code>72bc4d537</code>).</li>
         <li><span class="id">D-43</span> (<code>b3a7973ea</code>):
             <code>fcntl(F_DUPFD)</code> validates its argument. It was worse
             than recorded: <code>fcntl(0, F_DUPFD, -(1&lt;&lt;28))</code>
@@ -2053,17 +2065,6 @@ did not confirm it myself.
     <td>a fault handler that can take the inode lock
         (<span class="id">P10</span>), or the search of a read with
         preemption disabled too</td></tr>
-<tr><td class="id">D-21<br><a href="https://github.com/vvaltchev/tilck_issues/issues/122">#122</a></td>
-    <td>If the old name is unlinked or replaced while <code>rename()</code>
-        or <code>link()</code> has the lock dropped, the call fails cleanly,
-        but the inode it had retained, with link count zero, is never
-        destroyed. The same weakness exists at <code>close()</code>:
-        <code>ramfs_on_close_last_handle()</code> reads the link count after
-        an unlocked release, so an unlink in between can destroy the inode
-        first.</td>
-    <td><code>vfs_rename_or_link()</code>, ramfs inode release</td>
-    <td><span class="pill muted">reported</span></td>
-    <td>a decision: <span class="id">Q14</span></td></tr>
 <tr><td class="id">D-33<br><a href="https://github.com/vvaltchev/tilck_issues/issues/120">#120</a></td>
     <td>The fault of a mapped ramfs file panics the kernel when memory runs
         out: when a write needs a block for a page that has none, and when
@@ -2085,11 +2086,6 @@ did not confirm it myself.
     <td><code>kernel/elf.c</code>, ramfs</td>
     <td><span class="pill muted">reported</span></td>
     <td>the inode as the backing object (<span class="id">P10</span>)</td></tr>
-<tr><td class="id">D-48<br><a href="https://github.com/vvaltchev/tilck_issues/issues/123">#123</a></td>
-    <td><code>link("symlink_to_dir/", n)</code> gives <code>ENOENT</code> where Linux gives <code>EPERM</code>, because the old name is looked up again after locking and finds the symlink (the code of <span class="id">D-21</span>). The first half of this defect, the hard link to a symlink, is fixed.</td>
-    <td><code>vfs_lookup_again()</code></td>
-    <td><span class="pill muted">reported</span> as measured</td>
-    <td><span class="id">Q14</span></td></tr>
 <tr><td class="id">D-86<br><a href="https://github.com/vvaltchev/tilck_issues/issues/119">#119</a></td>
     <td>Removing a program that is running frees its inode and its pages while they are in use: a running program holds a lock on its file, found by the inode's address, but no reference to the inode. <code>cp /initrd/bin/busybox /tmp; /tmp/busybox sleep 100 &amp; rm /tmp/busybox</code>, then new files are &ldquo;busy&rdquo; or the kernel panics in the copy-on-write handler. Close to <span class="id">D-41</span>.</td>
     <td><code>kernel/elf.c</code>, ramfs</td>
@@ -4845,7 +4841,17 @@ deciding the locking contract of <code>release_inode</code>: the decrement and
 the link-count test must be serialized with <code>unlink</code>, so either
 every release takes the filesystem lock (shared; a cost on each last close) or
 callers must never hold it. Recommended: decide it with P3 and P4 rather than
-ahead of them, unless you want the close-time race closed now.</dd>
+ahead of them, unless you want the close-time race closed now.
+<p><span class="pill done">closed for now</span> on 2026-12-30: you asked for
+the fixes. Nothing but an open file keeps a reference to a file that can
+lose its names any more (<code>rename()</code> and <code>link()</code> keep
+only the directory), so the only release that can be the last one is the
+close. The close has an operation of its own, <code>release_handle_inode()</code>,
+where ramfs drops the reference and looks at the names under the shared lock
+of the file system: a cost on each last close of a ramfs file.
+<code>release_inode()</code> stays a plain counter, as it is called with that
+lock held and where nobody can wait. The <code>inactive()</code> hook of P3 is
+still the place for all of this when the inode gets its design.</p></dd>
 
 </dl>
 

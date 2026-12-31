@@ -87,8 +87,8 @@ Who runs where today: the keyboard's handlers run in its worker thread with
 the preemption disabled from the first scancode to the echo
 (`modules/kb8042/generic_x86/kb.c`); the serial ports' bottom half runs in
 one worker thread for the four ports, with the preemption enabled; a reply of
-the terminal is pushed from inside a draw unit of whoever writes, with the
-preemption disabled; a reader is a task in `read()`; `tcsetattr()` is one
+the terminal is pushed right after the draw unit with its query, by whoever
+writes, with the preemption disabled; a reader is a task in `read()`; `tcsetattr()` is one
 section. On riscv64 the console is the serial one: every system test there
 goes through the serial path.
 
