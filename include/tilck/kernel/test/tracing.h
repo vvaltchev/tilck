@@ -10,4 +10,5 @@ STATIC bool save_param_buffer(void *, long, char *, size_t);
 STATIC bool dump_param_buffer(ulong, char *, long, long, char *, size_t);
 
 extern bool *traced_syscalls;
+extern bool *new_traced_syscalls;
 extern char *traced_syscalls_str;

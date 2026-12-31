@@ -56,6 +56,32 @@ static const struct syscall_info **syscalls_info;
 static s8 (*params_slots)[MAX_SYSCALLS][6];
 static s8 *syscalls_fmts;
 
+/*
+ * The list of the system calls to trace
+ * ---------------------------------------
+ *
+ * It has three forms: the table `traced_syscalls`, that every system call looks
+ * at with no lock (see tracing_is_enabled_on_sys()), its string and its count.
+ *
+ * To make the list from a string takes long: each of its elements is compared
+ * with the names of all the system calls. So, set_traced_syscalls() makes it
+ * aside, in `new_traced_syscalls`, with the preemption enabled, and then the
+ * new list replaces the three forms in one short step. Who looks at the list
+ * finds the old one or the new one, never a part of each.
+ *
+ * traced_syscalls_set_lock: one task at a time sets the list. It guards the
+ * table where the new list is made.
+ *
+ * traced_syscalls_lock: the step that replaces the list, and the copy of its
+ * string. A system call needs no lock for its one look at the table.
+ */
+static struct kmutex traced_syscalls_set_lock =
+    STATIC_KMUTEX_INIT(traced_syscalls_set_lock, 0, LRANK_LEAF_MUTEX);
+
+static struct preempt_lock traced_syscalls_lock =
+    STATIC_PREEMPT_LOCK(LRANK_LEAF);
+
+STATIC bool *new_traced_syscalls;
 STATIC char *traced_syscalls_str;
 static int traced_syscalls_count;
 
@@ -731,7 +757,11 @@ debug_tracing_dump_syscalls_fmt(void)
 void
 get_traced_syscalls_str(char *buf, size_t len)
 {
-    memcpy(buf, traced_syscalls_str, MIN(len, TRACED_SYSCALLS_STR_LEN));
+    preempt_lock_acquire(&traced_syscalls_lock);
+    {
+        memcpy(buf, traced_syscalls_str, MIN(len, TRACED_SYSCALLS_STR_LEN));
+    }
+    preempt_lock_release(&traced_syscalls_lock);
 }
 
 int
@@ -805,21 +835,21 @@ handle_sys_trace_arg(const char *arg)
     while ((n = bintree_in_order_visit_next(&ctx))) {
 
         if (simple_wildcard_match(n->name + 4, arg))
-            traced_syscalls[n->sys_n] = match_sign;
+            new_traced_syscalls[n->sys_n] = match_sign;
     }
 
     return 0;
 }
 
+/* Makes the list that `str` describes, in `new_traced_syscalls` */
 STATIC int
 set_traced_syscalls_int(const char *str)
 {
     char *p, buf[32];
     int rc;
-    const size_t len = strlen(str);
     const char *s = str;
 
-    if (len >= TRACED_SYSCALLS_STR_LEN)
+    if (strlen(str) >= TRACED_SYSCALLS_STR_LEN)
         return -ENAMETOOLONG;
 
     for (p = buf; *s; s++) {
@@ -848,35 +878,42 @@ set_traced_syscalls_int(const char *str)
             return rc;
     }
 
-    traced_syscalls_count = 0;
-
-    for (int i = 0; i < MAX_SYSCALLS; i++)
-        if (traced_syscalls[i])
-            traced_syscalls_count++;
-
-    memcpy(traced_syscalls_str, str, len + 1);
     return 0;
 }
 
+/* The new list replaces the old one, in its three forms */
 static void
-reset_traced_syscalls(void)
+replace_traced_syscalls(const char *str)
 {
+    const size_t len = strlen(str);
+    int count = 0;
+
     for (int i = 0; i < MAX_SYSCALLS; i++)
-        traced_syscalls[i] = false;
+        count += new_traced_syscalls[i];
+
+    preempt_lock_acquire(&traced_syscalls_lock);
+    {
+        memcpy(traced_syscalls, new_traced_syscalls, MAX_SYSCALLS);
+        memcpy(traced_syscalls_str, str, len + 1);
+        traced_syscalls_count = count;
+    }
+    preempt_lock_release(&traced_syscalls_lock);
 }
 
 int
 set_traced_syscalls(const char *s)
 {
     int rc;
-    disable_preemption();
-    {
-        reset_traced_syscalls();
 
-        if ((rc = set_traced_syscalls_int(s)))
-            reset_traced_syscalls();
+    kmutex_lock(&traced_syscalls_set_lock);
+    {
+        bzero(new_traced_syscalls, MAX_SYSCALLS);
+
+        /* The long part. A string that is not valid changes nothing */
+        if (!(rc = set_traced_syscalls_int(s)))
+            replace_traced_syscalls(s);
     }
-    enable_preemption();
+    kmutex_unlock(&traced_syscalls_set_lock);
     return rc;
 }
 
@@ -1419,6 +1456,9 @@ init_tracing(void)
 
     if (!(traced_syscalls = kmalloc(MAX_SYSCALLS)))
         tracing_init_oom_panic("traced_syscalls");
+
+    if (!(new_traced_syscalls = kmalloc(MAX_SYSCALLS)))
+        tracing_init_oom_panic("new_traced_syscalls");
 
     if (!(traced_syscalls_str = kmalloc(TRACED_SYSCALLS_STR_LEN)))
         tracing_init_oom_panic("traced_syscalls_str");

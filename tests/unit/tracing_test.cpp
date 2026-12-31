@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <cstdlib>
+#include <string>
+#include <tuple>
+#include <vector>
+
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 #include "mocking.h"
@@ -7,13 +12,31 @@
 using namespace testing;
 
 extern "C" {
+    #include <tilck/kernel/sched.h>
     #include <tilck/kernel/test/tracing.h>
     #include <tilck/kernel/test/tracing_events.h>
 }
 
-
+/* The buffers are the ones that init_tracing() allocates in the kernel */
 class tracing_mock : public KernelSingleton {
 public:
+
+    bool table[MAX_SYSCALLS] = {};
+    bool new_table[MAX_SYSCALLS] = {};
+    char str[TRACED_SYSCALLS_STR_LEN] = {};
+
+    tracing_mock() {
+        traced_syscalls = table;
+        new_traced_syscalls = new_table;
+        traced_syscalls_str = str;
+    }
+
+    ~tracing_mock() {
+        traced_syscalls = nullptr;
+        new_traced_syscalls = nullptr;
+        traced_syscalls_str = nullptr;
+    }
+
     MOCK_METHOD(int, handle_sys_trace_arg, (const char *arg), (override));
 };
 
@@ -62,12 +85,9 @@ TEST(set_traced_syscalls_int, basic)
 {
     tracing_mock mock;
     char tracing_str[TRACED_SYSCALLS_STR_LEN+1];
-    bool traced_syscalls_mock[MAX_SYSCALLS] = {1};
 
     memset((void *) tracing_str, 'a', TRACED_SYSCALLS_STR_LEN);
     tracing_str[TRACED_SYSCALLS_STR_LEN] = '\0';
-    traced_syscalls = traced_syscalls_mock;
-    traced_syscalls_str = tracing_str;
 
     ASSERT_EQ(set_traced_syscalls_int(tracing_str), -ENAMETOOLONG);
 
@@ -89,9 +109,109 @@ TEST(set_traced_syscalls_int, basic)
     EXPECT_CALL(mock, handle_sys_trace_arg(_))
         .WillRepeatedly(Return(0));
     ASSERT_EQ(set_traced_syscalls_int("a, b, c"), 0);
+}
 
-    traced_syscalls = NULL;
-    traced_syscalls_str = NULL;
+/* The list of the system calls to trace: its string, its table, its count */
+typedef std::tuple<std::string, std::vector<int>, int> traced_list;
+
+/* The list that the rest of the kernel sees now */
+static traced_list live_list()
+{
+    char str[TRACED_SYSCALLS_STR_LEN];
+    std::vector<int> table;
+
+    for (int i = 0; i < MAX_SYSCALLS; i++)
+        if (tracing_is_enabled_on_sys(i))
+            table.push_back(i);
+
+    get_traced_syscalls_str(str, sizeof(str));
+    return traced_list(str, table, get_traced_syscalls_count());
+}
+
+/* In these tests a pattern is just the number of a system call */
+static int add_sys_number(const char *arg)
+{
+    new_traced_syscalls[atoi(arg)] = true;
+    return 0;
+}
+
+/*
+ * The list is made again with a mutex held, not with the preemption disabled:
+ * the patterns are compared with the names of all the system calls.
+ */
+TEST(set_traced_syscalls, the_list_is_made_with_the_preemption_enabled)
+{
+    tracing_mock mock;
+    bool preemption_enabled = false;
+    const int saved_count = get_preempt_disable_count();
+
+    force_enable_preemption();         /* a task's context */
+
+    EXPECT_CALL(mock, handle_sys_trace_arg(_))
+        .WillOnce(Invoke([&](const char *) {
+            preemption_enabled = is_preemption_enabled();
+            return 0;
+        }));
+
+    ASSERT_EQ(set_traced_syscalls("abc"), 0);
+    ASSERT_TRUE(preemption_enabled);
+    ASSERT_TRUE(is_preemption_enabled());
+
+    while (get_preempt_disable_count() < saved_count)
+        disable_preemption();
+}
+
+/* Who looks at the list while the new one is made finds the old one, whole */
+TEST(set_traced_syscalls, the_old_list_stays_until_the_new_one_is_ready)
+{
+    tracing_mock mock;
+    const traced_list old_list("3,4,5", {3, 4, 5}, 3);
+    const traced_list new_list("5,6", {5, 6}, 2);
+
+    EXPECT_CALL(mock, handle_sys_trace_arg(_))
+        .WillRepeatedly(Invoke(add_sys_number));
+
+    ASSERT_EQ(set_traced_syscalls("3,4,5"), 0);
+    ASSERT_EQ(live_list(), old_list);
+
+    EXPECT_CALL(mock, handle_sys_trace_arg(_))
+        .Times(2)
+        .WillRepeatedly(Invoke([&](const char *arg) {
+            add_sys_number(arg);
+            EXPECT_EQ(live_list(), old_list);
+            return 0;
+        }));
+
+    ASSERT_EQ(set_traced_syscalls("5,6"), 0);
+    EXPECT_EQ(live_list(), new_list);
+}
+
+/* The old list stays, also when a part of the string is valid */
+TEST(set_traced_syscalls, a_string_that_is_not_valid_changes_nothing)
+{
+    tracing_mock mock;
+    const traced_list old_list("3,4,5", {3, 4, 5}, 3);
+    const std::string long_element = "6,7," + std::string(33, 'a');
+    std::string long_str;
+
+    EXPECT_CALL(mock, handle_sys_trace_arg(_))
+        .WillRepeatedly(Invoke(add_sys_number));
+
+    while (long_str.size() < TRACED_SYSCALLS_STR_LEN)
+        long_str += "8,";
+
+    ASSERT_EQ(set_traced_syscalls("3,4,5"), 0);
+
+    EXPECT_EQ(set_traced_syscalls(long_element.c_str()), -ENAMETOOLONG);
+    EXPECT_EQ(live_list(), old_list);
+
+    EXPECT_EQ(set_traced_syscalls(long_str.c_str()), -ENAMETOOLONG);
+    EXPECT_EQ(live_list(), old_list);
+
+    /* One character less, and it's valid. Nothing is left of the 6 and the 7 */
+    long_str.pop_back();
+    EXPECT_EQ(set_traced_syscalls(long_str.c_str()), 0);
+    EXPECT_EQ(live_list(), traced_list(long_str, {8}, 1));
 }
 
 /*

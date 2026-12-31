@@ -110,6 +110,13 @@ enum lock_rank {
     LRANK_ACPI            = 4500,
 
     /*
+     * traced_syscalls_set_lock: one small thing. It's the rank of all the
+     * mutexes that need no other lock that can wait inside, as LRANK_LEAF is
+     * for the locks that cannot wait. A new small mutex comes here.
+     */
+    LRANK_LEAF_MUTEX      = 4700,
+
+    /*
      * rwlock_wp.m: the state of a rwlock_wp. Both to acquire and to release
      * such a lock take it, for a few instructions, with any of the above held.
      * As nothing is acquired inside, it has to be the last one that can wait.
