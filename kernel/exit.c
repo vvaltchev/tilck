@@ -96,6 +96,18 @@ handle_children_of_dying_process(struct task *ti)
     }
 }
 
+/*
+ * The callbacks that a task wants at its exit: the list is ti->on_exit.
+ *
+ * No lock protects it, because nothing is shared. The three functions below
+ * are the only code that knows this type, and each of them works on the list
+ * of the current task: a task adds a callback to its own list, removes one from
+ * it and, in terminate_process(), calls them all. No pointer to the list or to
+ * one of its objects gets out of here, so no other task can reach them, and a
+ * task that is not running does not change its list. An interrupt handler runs
+ * over a task that might be in the middle of one of these functions: it must
+ * not call them.
+ */
 struct on_task_exit_cb {
     struct list_node node;
     void (*cb)(struct task *);
@@ -104,26 +116,19 @@ struct on_task_exit_cb {
 int
 register_on_task_exit_cb(void (*cb)(struct task *))
 {
-    int rc = 0;
     struct task *ti = get_curr_task();
+    struct on_task_exit_cb *obj;
 
-    disable_preemption();
-    {
-        struct on_task_exit_cb *obj = kalloc_obj(struct on_task_exit_cb);
+    ASSERT(!in_irq());
 
-        if (obj) {
+    if (!(obj = kalloc_obj(struct on_task_exit_cb)))
+        return -ENOMEM;
 
-            list_node_init(&obj->node);
-            list_add_tail(&ti->on_exit, &obj->node);
-            obj->cb = cb;
+    list_node_init(&obj->node);
+    obj->cb = cb;
 
-        } else {
-
-            rc = -ENOMEM;
-        }
-    }
-    enable_preemption();
-    return rc;
+    list_add_tail(&ti->on_exit, &obj->node);
+    return 0;
 }
 
 int
@@ -131,20 +136,17 @@ unregister_on_task_exit_cb(void (*cb)(struct task *))
 {
     struct task *ti = get_curr_task();
     struct on_task_exit_cb *pos, *tmp;
-    int rc = -ENOENT;
 
-    disable_preemption();
-    {
-        list_for_each(pos, tmp, &ti->on_exit, node) {
-            if (pos->cb == cb) {
-                list_remove(&pos->node);
-                rc = 0;
-                break;
-            }
+    ASSERT(!in_irq());
+
+    list_for_each(pos, tmp, &ti->on_exit, node) {
+        if (pos->cb == cb) {
+            list_remove(&pos->node);
+            return 0;
         }
     }
-    enable_preemption();
-    return rc;
+
+    return -ENOENT;
 }
 
 static void

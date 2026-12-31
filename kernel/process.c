@@ -259,6 +259,13 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     pi->elf = NULL;
     pi->cwd.fs = NULL;
 
+    /*
+     * The temporary allocations of the parent would be copied as its own by
+     * the child, which would free them at its exit. There are none: they don't
+     * outlive the system call that makes them, and this is another one.
+     */
+    ASSERT(!ti->kallocs_tree_root);
+
     if (MOD_debugpanel) {
 
         if (UNLIKELY(!(pi->debug_cmdline = kzmalloc(PROCESS_CMDLINE_BUF_SIZE))))
@@ -447,71 +454,75 @@ void free_task(struct task *ti)
         kfree_obj(ti, struct task);
 }
 
+/*
+ * Memory that the kernel needs for the current task until the end of a system
+ * call, and that has to be freed also when the task ends in the middle of it:
+ * terminate_process() frees what is left in ti->kallocs_tree_root.
+ *
+ * No lock protects that tree, because nothing is shared. A task allocates and
+ * frees for itself only, and it is the task itself that ends in
+ * terminate_process(): no other task has a pointer to the tree or to one of
+ * its objects, and a task that is not running does not change its tree. The
+ * two functions below never leave in the tree an object that is half made, nor
+ * one whose memory is free: an object gets in as the last step, and gets out
+ * as the first one. An interrupt handler runs over a task that might be in the
+ * middle of one of them: it must not call them.
+ */
 void *task_temp_kernel_alloc(size_t size)
 {
-    void *ptr = NULL;
     struct task *curr = get_curr_task();
+    struct kernel_alloc *alloc;
+    void *ptr;
 
-    disable_preemption();
-    {
-        ptr = kmalloc(size);
+    ASSERT(!in_irq());
 
-        if (ptr) {
+    if (!(ptr = kmalloc(size)))
+        return NULL;
 
-            struct kernel_alloc *alloc = kzalloc_obj(struct kernel_alloc);
-
-            if (alloc) {
-
-                bintree_node_init(&alloc->node);
-                alloc->vaddr = ptr;
-                alloc->size = size;
-
-                bintree_insert_ptr(&curr->kallocs_tree_root,
-                                   alloc,
-                                   struct kernel_alloc,
-                                   node,
-                                   vaddr);
-
-            } else {
-
-                kfree2(ptr, size);
-                ptr = NULL;
-            }
-        }
+    if (!(alloc = kzalloc_obj(struct kernel_alloc))) {
+        kfree2(ptr, size);
+        return NULL;
     }
-    enable_preemption();
+
+    bintree_node_init(&alloc->node);
+    alloc->vaddr = ptr;
+    alloc->size = size;
+
+    bintree_insert_ptr(&curr->kallocs_tree_root,
+                       alloc,
+                       struct kernel_alloc,
+                       node,
+                       vaddr);
+
     return ptr;
 }
 
 void task_temp_kernel_free(void *ptr)
 {
-    struct kernel_alloc *alloc;
     struct task *curr = get_curr_task();
+    struct kernel_alloc *alloc;
+
+    ASSERT(!in_irq());
 
     if (!ptr)
         return;
 
-    disable_preemption();
-    {
-        alloc = bintree_find_ptr(curr->kallocs_tree_root,
-                                 ptr,
-                                 struct kernel_alloc,
-                                 node,
-                                 vaddr);
+    alloc = bintree_find_ptr(curr->kallocs_tree_root,
+                             ptr,
+                             struct kernel_alloc,
+                             node,
+                             vaddr);
 
-        ASSERT(alloc != NULL);
+    ASSERT(alloc != NULL);
 
-        kfree2(alloc->vaddr, alloc->size);
+    bintree_remove_ptr(&curr->kallocs_tree_root,
+                       alloc,
+                       struct kernel_alloc,
+                       node,
+                       vaddr);
 
-        bintree_remove_ptr(&curr->kallocs_tree_root,
-                           alloc,
-                           struct kernel_alloc,
-                           node,
-                           vaddr);
-
-        kfree_obj(alloc, struct kernel_alloc);
-    }
-    enable_preemption();
+    kfree2(alloc->vaddr, alloc->size);
+    kfree_obj(alloc, struct kernel_alloc);
 }
 
 void set_kernel_process_pdir(pdir_t *pdir)

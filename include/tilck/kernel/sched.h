@@ -194,10 +194,16 @@ struct task {
      */
     struct ktimer primary_timer;
 
-    /* List of callbacks to call on exit */
+    /*
+     * List of callbacks to call on exit. Only the task itself touches it, with
+     * no lock: see register_on_task_exit_cb().
+     */
     struct list on_exit;
 
-    /* Temp kernel allocations for user requests */
+    /*
+     * Temp kernel allocations for user requests. Only the task itself touches
+     * the tree, with no lock: see task_temp_kernel_alloc().
+     */
     struct kernel_alloc *kallocs_tree_root;
 
     /* This task is sleeping because of its vfork-ed child: see do_fork() */
