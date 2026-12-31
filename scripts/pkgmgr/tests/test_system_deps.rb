@@ -1113,6 +1113,26 @@ class TestCargoInstaller < Minitest::Test
     assert_equal "rsync", SystemDeps::RSYNC.pkgs[:pkg]
   end
 
+  # Merging translations is not optional in the loaders' meson.build: with
+  # no msgfmt on the host it does not configure. The library's half never
+  # looks for it.
+  def test_the_glycin_loaders_declare_msgfmt
+    keys = HostGlycinLoadersPackage.new.system_deps.map(&:key)
+    assert_equal [:rustc, :cargo, :msgfmt], keys
+    assert_equal [:rustc, :cargo],
+                 HostLibglycinPackage.new.system_deps.map(&:key)
+  end
+
+  # Checked by running it: Debian's gettext-base has a `gettext` command
+  # and no msgfmt. With a name for every package manager that we drive.
+  def test_msgfmt_is_a_command_with_a_name_everywhere
+    dep = SystemDeps::MSGFMT
+    assert_equal "msgfmt", dep.command
+    assert_equal SystemPkgs::BACKENDS.keys.sort, dep.pkgs.keys.sort
+    assert_equal "gettext", dep.pkgs[:apt]
+    assert_equal "gettext-tools", dep.pkgs[:pkg]
+  end
+
   # The one that Fedora has in a package that nothing brings in. With a
   # name for each distro where a GCC of ours is built: one with no name is
   # a check that cannot be made, and says so at every build.

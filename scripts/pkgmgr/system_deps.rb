@@ -374,6 +374,18 @@ module SystemDeps
                                             "autoreconf)",
                        pkgs: "libtool")
 
+  # meson's i18n.merge_file runs GNU gettext's msgfmt and does not
+  # configure without it, unlike i18n.gettext, which only warns. A
+  # command, and not the `gettext` one: Debian has that in gettext-base,
+  # which comes with the system and has no msgfmt in it.
+  MSGFMT = SysDep.new(
+    key: :msgfmt,
+    what: "msgfmt, GNU gettext's compiler of translations",
+    command: "msgfmt",
+    pkgs: { apt: "gettext", dnf: "gettext", pacman: "gettext",
+            pkg: "gettext-tools", brew: "gettext" },
+  )
+
   # libstdc++.a, for a program that is to have the host's C++ runtime
   # inside: Fedora has it in a package of its own, and nothing that a
   # compiler needs brings that one in. Elsewhere it comes with the C++

@@ -215,6 +215,11 @@ class HostGlycinLoadersPackage < GlycinPackage
 
   def pkg_dirname = "glycin-loaders"
 
+  # Plus msgfmt: glycin-loaders/meson.build merges the translations of
+  # each loader's .conf file with no option to turn it off, and asks for
+  # the program even when there are none to merge. See build_steps.
+  def system_deps(ver = nil) = super + [SystemDeps::MSGFMT]
+
   def expected_files(ver = nil) = [
     ["install/usr/libexec/glycin-loaders/2+/glycin-image-rs", false],
     ["install/usr/libexec/glycin-loaders/2+/glycin-svg", false],
