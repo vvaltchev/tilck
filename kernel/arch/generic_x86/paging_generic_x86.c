@@ -76,7 +76,6 @@ map_framebuffer(pdir_t *pdir,
                 ulong size,
                 bool user_mmap)
 {
-    int selected_mtrr;
     ulong pow2size;
     size_t count;
 
@@ -168,25 +167,22 @@ map_framebuffer(pdir_t *pdir,
      * PAT is not available: we have to use MTRRs in order to make the paddr
      * region be of type WC (write-combining).
      */
-    selected_mtrr = get_free_mtrr();
     pow2size = roundup_next_power_of_2(size);
 
-    if (selected_mtrr < 0) {
+    if (pow2_round_up_at(paddr, pow2size) != paddr) {
         /*
          * Show the error, but still don't fail because the framebuffer can work
          * even without setting its memory region to be WC.
          */
-        printk("ERROR: No MTRR available for framebuffer");
-        return (void *)vaddr;
-    }
-
-    if (pow2_round_up_at(paddr, pow2size) != paddr) {
-        /* As above, show the error, but DO NOT fail */
         printk("ERROR: paddr (%p) not aligned at power-of-two", TO_PTR(paddr));
         return (void *)vaddr;
     }
 
-    set_mtrr((u32)selected_mtrr, paddr, pow2size, MEM_TYPE_WC);
+    if (set_free_mtrr(paddr, pow2size, MEM_TYPE_WC) < 0) {
+        /* As above, show the error, but DO NOT fail */
+        printk("ERROR: No MTRR available for framebuffer");
+    }
+
     return (void *)vaddr;
 }
 

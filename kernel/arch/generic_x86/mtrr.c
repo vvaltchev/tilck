@@ -5,10 +5,19 @@
 #include <tilck/common/arch/generic_x86/cpu_features.h>
 
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/paging.h>
 
 #define MTRR_DEF_TYPE_MTRR_ENABLED (1u << 11)
 #define MTRR_PHYS_MASK_VALID       (1u << 11)
+
+/*
+ * Guards the MTRRs: the registers that say how each range of memory is cached.
+ * No interrupt handler uses them, but all the code that runs depends on them.
+ * During a change the caches are off and no MTRR has effect: so, as the Intel
+ * manual says, nothing else can run until the end.
+ */
+static struct irq_lock mtrr_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
 
 static void enable_mtrr_int(void)
 {
@@ -26,12 +35,12 @@ static void disable_mtrr_int(void)
 
 void enable_mtrr(void)
 {
-    u64 mtrr_dt = rdmsr(MSR_IA32_MTRR_DEF_TYPE);
-
-    if (!(mtrr_dt & MTRR_DEF_TYPE_MTRR_ENABLED)) {
-        enable_mtrr_int();
+    irq_lock_acquire(&mtrr_lock);
+    {
+        if (!(rdmsr(MSR_IA32_MTRR_DEF_TYPE) & MTRR_DEF_TYPE_MTRR_ENABLED))
+            enable_mtrr_int();
     }
-
+    irq_lock_release(&mtrr_lock);
     printk("CPU: MTRR enabled\n");
 }
 
@@ -43,10 +52,12 @@ u32 get_var_mttrs_count(void)
     return rdmsr(MSR_IA32_MTRRCAP) & 255;
 }
 
-int get_free_mtrr(void)
+static int get_free_mtrr(void)
 {
     u32 selected = 0;
     u32 var_mtrr_count = get_var_mttrs_count();
+
+    ASSERT(irq_lock_is_held(&mtrr_lock));
 
     for (u32 i = 0; i < var_mtrr_count; i++, selected++) {
 
@@ -84,7 +95,6 @@ static void cache_enable(ulong *saved_cr0)
 
 struct mtrr_change_ctx {
 
-    ulong eflags;
     ulong cr4;
     ulong cr0;
 };
@@ -95,7 +105,7 @@ struct mtrr_change_ctx {
  */
 static void pre_mtrr_change(struct mtrr_change_ctx *ctx)
 {
-    disable_interrupts(&ctx->eflags);
+    irq_lock_acquire(&mtrr_lock);
 
     /* Save CR4 */
     ctx->cr4 = read_cr4();
@@ -130,7 +140,7 @@ static void post_mtrr_change(struct mtrr_change_ctx *ctx)
     /* Restore CR4 */
     write_cr4(ctx->cr4);
 
-    enable_interrupts(&ctx->eflags);
+    irq_lock_release(&mtrr_lock);
 }
 
 void set_mtrr(u32 num, u64 paddr, u32 pow2size, u8 mem_type)
@@ -156,6 +166,25 @@ void set_mtrr(u32 num, u64 paddr, u32 pow2size, u8 mem_type)
         wrmsr(MSR_MTRRphysBase0 + 2 * num + 1, physMaskVal);
     }
     post_mtrr_change(&ctx);
+}
+
+/*
+ * As set_mtrr(), for the first MTRR that is free. Returns its number, or -1 if
+ * all of them are in use.
+ */
+int set_free_mtrr(u64 paddr, u32 pow2size, u8 mem_type)
+{
+    int num;
+
+    irq_lock_acquire(&mtrr_lock);
+    {
+        num = get_free_mtrr();
+
+        if (num >= 0)
+            set_mtrr((u32)num, paddr, pow2size, mem_type);
+    }
+    irq_lock_release(&mtrr_lock);
+    return num;
 }
 
 void reset_mtrr(u32 num)
