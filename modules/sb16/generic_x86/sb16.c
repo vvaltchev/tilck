@@ -77,6 +77,22 @@ sb16_set_producer_sleeping(bool value)
     irq_lock_release(&sb16_lock);
 }
 
+/*
+ * For the owner, when it has to wait for the card: it sleeps until the next
+ * interrupt, or for 100 ms, and then the caller looks again. If a signal is
+ * pending, this fails with -EINTR. In any case, when this returns nobody waits
+ * for the card anymore: an interrupt that comes later has no sleep to end.
+ */
+static int
+sb16_wait_for_irq(void)
+{
+    sb16_set_producer_sleeping(true);
+    kernel_sleep_ms(100);
+    sb16_set_producer_sleeping(false);
+
+    return pending_signals() ? -EINTR : 0;
+}
+
 static int
 sb16_alloc_buf(void)
 {
@@ -222,6 +238,7 @@ sb16_write(fs_handle h, struct io_cursor *c, offt *pos)
     bool must_sleep;
     u8 next_slot;
     u8 *dest_buf;
+    int rc;
 
     if (get_curr_task() != owner) {
         /* The current task, does not own the resource */
@@ -262,13 +279,8 @@ sb16_write(fs_handle h, struct io_cursor *c, offt *pos)
 
             SB16_DBG("write() requires to sleep (waiting for slot)\n");
 
-            sb16_set_producer_sleeping(true);
-            kernel_sleep_ms(100);
-
-            if (pending_signals())
-                return -EINTR;
-
-            sb16_set_producer_sleeping(false);
+            if ((rc = sb16_wait_for_irq()))
+                return rc;
         }
 
     } while (must_sleep);
@@ -412,6 +424,8 @@ sb16_ioctl_get_info(struct tilck_sound_card_info *user_info)
 static int
 sb16_ioctl_wait_for_completion(void)
 {
+    int rc;
+
     if (get_curr_task() != owner) {
         /* The current task does not own the resource */
         return -EPERM;
@@ -419,13 +433,8 @@ sb16_ioctl_wait_for_completion(void)
 
     while (sb16_playing) {
 
-        sb16_set_producer_sleeping(true);
-        kernel_sleep_ms(100);
-
-        if (pending_signals())
-            return -EINTR;
-
-        sb16_set_producer_sleeping(false);
+        if ((rc = sb16_wait_for_irq()))
+            return rc;
     }
 
     return 0;
