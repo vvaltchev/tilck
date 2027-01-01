@@ -85,7 +85,6 @@ void hw_timer_setup(u32 interval, struct hw_timer_info *out)
     out->frac_denom    = 1;       /* any non-zero value works */
 
     irq = irqchip_get_free_irq(root_domain, IRQ_S_TIMER);
-    root_domain->irq_map[IRQ_S_TIMER] = irq;
     irq_install_handler(irq, &riscv_timer_irq_node);
 
     sbi_set_timer(rdtime() + riscv_timebase / riscv_hz);

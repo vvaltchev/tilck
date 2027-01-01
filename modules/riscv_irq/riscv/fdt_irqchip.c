@@ -8,9 +8,9 @@
 #include <tilck/kernel/modules.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/kmalloc.h>
-#include <tilck/kernel/sched.h>
 #include <tilck/mods/irqchip.h>
 #include <3rd_party/fdt_helper.h>
 #include <libfdt.h>
@@ -33,23 +33,42 @@ u32 unhandled_irq_count[MAX_IRQ_NUM];
 static struct list drv_list = STATIC_LIST_INIT(drv_list);
 static struct list irq_domains = STATIC_LIST_INIT(irq_domains);
 
+/*
+ * Guards the description of the interrupts: irq_datas, irq_bitmap, the list of
+ * the domains and the `irq_map` of each of them, which is irq_datas in the
+ * opposite direction. It guards also the registers that mask an interrupt. The
+ * handlers use all of that too: to mask an interrupt, or to count the ones that
+ * nobody has handled.
+ *
+ * To know which interrupt has arrived, a handler looks at just one entry of an
+ * `irq_map`. That's a single word, so there it does not need the lock.
+ */
+struct irq_lock irq_datas_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
+
+/* Gives a number to the interrupt `hwirq` of `domain`, or returns an error */
 int irqchip_get_free_irq(struct irq_domain *domain, int hwirq)
 {
-    for (int i = 0; i < ARRAY_SIZE(irq_bitmap); i++) {
+    int irq = -EINVAL;
 
-        if (~irq_bitmap[i]) {
-            ulong idx = get_first_zero_bit_index_l(irq_bitmap[i]);
-            int irq = (int)(i * NBITS + idx);
+    irq_lock_acquire(&irq_datas_lock);
+    {
+        for (int i = 0; i < ARRAY_SIZE(irq_bitmap); i++) {
 
-            irq_bitmap[i] |= 1 << idx;
-            irq_datas[irq].hwirq = hwirq;
-            irq_datas[irq].domain = domain;
-            irq_datas[irq].present = true;
-            return irq;
+            if (~irq_bitmap[i]) {
+                ulong idx = get_first_zero_bit_index_l(irq_bitmap[i]);
+                irq = (int)(i * NBITS + idx);
+
+                irq_bitmap[i] |= 1 << idx;
+                irq_datas[irq].hwirq = hwirq;
+                irq_datas[irq].domain = domain;
+                irq_datas[irq].present = true;
+                domain->irq_map[hwirq] = irq;
+                break;
+            }
         }
     }
-
-    return -EINVAL;
+    irq_lock_release(&irq_datas_lock);
+    return irq;
 }
 
 void irqchip_put_irq(int irq)
@@ -60,8 +79,12 @@ void irqchip_put_irq(int irq)
     slot = irq / NBITS;
     index = irq % NBITS;
 
-    irq_bitmap[slot] &= ~(1 << index);
-    irq_datas[irq].present = false;
+    irq_lock_acquire(&irq_datas_lock);
+    {
+        irq_bitmap[slot] &= ~(1 << index);
+        irq_datas[irq].present = false;
+    }
+    irq_lock_release(&irq_datas_lock);
 }
 
 enum irq_action generic_irq_handler(u8 irq)
@@ -83,8 +106,13 @@ enum irq_action generic_irq_handler(u8 irq)
     }
 
     if (hret == IRQ_NOT_HANDLED) {
-        irq_datas[irq].unhandled_count++;
-        unhandled_irq_count[irq]++;
+
+        irq_lock_acquire(&irq_datas_lock);
+        {
+            irq_datas[irq].unhandled_count++;
+            unhandled_irq_count[irq]++;
+        }
+        irq_lock_release(&irq_datas_lock);
     }
 
     return hret;
@@ -211,65 +239,52 @@ int irqchip_alloc_irq(void *fdt, int node, int hwirq_index)
     if (rc)
         return 0;
 
-    disable_preemption();
+    irq_lock_acquire(&irq_datas_lock);
+    {
+        /* Find the corresponding irq domain */
+        list_for_each(domain, tmp, &irq_domains, node) {
 
-    /* Find the corresponding irq domain */
-    list_for_each(domain, tmp, &irq_domains, node) {
+            if (domain->fdt_node != irq_param.intc_node)
+                continue;
 
-        if (domain->fdt_node != irq_param.intc_node)
-            continue;
+            if (domain->ops->xlate_irq_param) {
+                rc = domain->ops->xlate_irq_param(&irq_param, &hwirq,
+                                                  &type, domain->priv);
+            } else {
+                rc = default_xlate_irq_param(&irq_param, &hwirq,
+                                             &type, NULL);
+            }
 
-        if (domain->ops->xlate_irq_param) {
-            rc = domain->ops->xlate_irq_param(&irq_param, &hwirq,
-                                              &type, domain->priv);
-        } else {
-            rc = default_xlate_irq_param(&irq_param, &hwirq,
-                                         &type, NULL);
+            if (rc)
+                break;
+
+            irq = irqchip_get_free_irq(domain, hwirq);
+            if (irq < 0)
+                break;
+
+            if (domain->ops->hwirq_set_type)
+                domain->ops->hwirq_set_type(hwirq, type, domain->priv);
+
+            break;
         }
-
-        if (rc) {
-            enable_preemption();
-            return 0;
-        }
-
-        irq = irqchip_get_free_irq(domain, hwirq);
-        if (irq < 0) {
-            enable_preemption();
-            return -EINVAL;
-        }
-
-        if (domain->ops->hwirq_set_type)
-            domain->ops->hwirq_set_type(hwirq, type, domain->priv);
-
-        domain->irq_map[hwirq] = irq;
-        break;
     }
-
-    enable_preemption();
+    irq_lock_release(&irq_datas_lock);
     return irq;
 }
 
 void irqchip_free_irq(int irq)
 {
-    struct irq_domain *domain, *tmp;
+    struct irq_data *const data = &irq_datas[irq];
+    ASSERT(irq > 0 && irq < MAX_IRQ_NUM);
 
-    disable_preemption();
-
-    list_for_each(domain, tmp, &irq_domains, node) {
-
-        for (u32 i = 0; i < domain->irq_map_size; i++) {
-
-            if (domain->irq_map[i] == irq) {
-
-                domain->irq_map[i] = 0;
-                irqchip_put_irq(irq);
-                enable_preemption();
-                return;
-            }
+    irq_lock_acquire(&irq_datas_lock);
+    {
+        if (data->present) {
+            data->domain->irq_map[data->hwirq] = 0;
+            irqchip_put_irq(irq);
         }
     }
-
-    enable_preemption();
+    irq_lock_release(&irq_datas_lock);
 }
 
 struct irq_domain *
@@ -289,9 +304,11 @@ irqchip_register_irq_domain(void *priv,
     domain->ops = ops;
     domain->priv = priv;
 
-    disable_preemption();
-    list_add_tail(&irq_domains, &domain->node);
-    enable_preemption();
+    irq_lock_acquire(&irq_datas_lock);
+    {
+        list_add_tail(&irq_domains, &domain->node);
+    }
+    irq_lock_release(&irq_datas_lock);
     return domain;
 }
 

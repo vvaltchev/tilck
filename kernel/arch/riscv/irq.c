@@ -31,54 +31,57 @@ static struct irq_lock irq_handlers_lock = STATIC_IRQ_LOCK(LRANK_IRQ_HANDLERS);
 
 void irq_set_mask(int irq)
 {
-    ulong var;
     u32 hwirq;
     struct irq_domain *domain;
 
     ASSERT(IN_RANGE_INC(irq, 0, MAX_IRQ_NUM - 1));
 
-    disable_interrupts(&var);
-    if (irq_datas[irq].present) {
-        domain = irq_datas[irq].domain;
-        hwirq = irq_datas[irq].hwirq;
-        domain->ops->hwirq_set_mask(hwirq, domain->priv);
+    irq_lock_acquire(&irq_datas_lock);
+    {
+        if (irq_datas[irq].present) {
+            domain = irq_datas[irq].domain;
+            hwirq = irq_datas[irq].hwirq;
+            domain->ops->hwirq_set_mask(hwirq, domain->priv);
+        }
     }
-    enable_interrupts(&var);
+    irq_lock_release(&irq_datas_lock);
 }
 
 void irq_clear_mask(int irq)
 {
-    ulong var;
     u32 hwirq;
     struct irq_domain *domain;
 
     ASSERT(IN_RANGE_INC(irq, 0, MAX_IRQ_NUM - 1));
 
-    disable_interrupts(&var);
-    if (irq_datas[irq].present) {
-        domain = irq_datas[irq].domain;
-        hwirq = irq_datas[irq].hwirq;
-        domain->ops->hwirq_clear_mask(hwirq, domain->priv);
+    irq_lock_acquire(&irq_datas_lock);
+    {
+        if (irq_datas[irq].present) {
+            domain = irq_datas[irq].domain;
+            hwirq = irq_datas[irq].hwirq;
+            domain->ops->hwirq_clear_mask(hwirq, domain->priv);
+        }
     }
-    enable_interrupts(&var);
+    irq_lock_release(&irq_datas_lock);
 }
 
 bool irq_is_masked(int irq)
 {
     u32 hwirq;
     struct irq_domain *domain;
-    ulong var;
     bool ret = false;
 
     ASSERT(IN_RANGE_INC(irq, 0, MAX_IRQ_NUM - 1));
 
-    disable_interrupts(&var);
-    if (irq_datas[irq].present) {
-        domain = irq_datas[irq].domain;
-        hwirq = irq_datas[irq].hwirq;
-        ret = domain->ops->hwirq_is_masked(hwirq, domain->priv);
+    irq_lock_acquire(&irq_datas_lock);
+    {
+        if (irq_datas[irq].present) {
+            domain = irq_datas[irq].domain;
+            hwirq = irq_datas[irq].hwirq;
+            ret = domain->ops->hwirq_is_masked(hwirq, domain->priv);
+        }
     }
-    enable_interrupts(&var);
+    irq_lock_release(&irq_datas_lock);
     return ret;
 }
 

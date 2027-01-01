@@ -28,6 +28,10 @@ struct fdt_irqchip {
     int (*init)(void *fdt, int node, const struct fdt_match *match);
 };
 
+/*
+ * They are called with irq_datas_lock held. So, they have to be short, and they
+ * can neither wait nor allocate memory.
+ */
 struct fdt_irqchip_ops {
     void (*hwirq_set_mask)(int hwirq, void *priv);
     void (*hwirq_clear_mask)(int hwirq, void *priv);
@@ -53,6 +57,10 @@ struct irq_data {
     u32 unhandled_count;
     struct irq_domain *domain;
 };
+
+/* Guards the interrupts and their domains: see fdt_irqchip.c */
+struct irq_lock;
+extern struct irq_lock irq_datas_lock;
 
 #define REGISTER_FDT_IRQCHIP(__name, __id_table, __init)              \
                                                                       \
