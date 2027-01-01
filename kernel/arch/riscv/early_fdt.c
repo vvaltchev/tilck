@@ -323,8 +323,7 @@ static int fdt_parse_reserved_memory(void *fdt)
 
     /* Additionally process fdt header /memreserve/ fields */
     for (n = 0; ; n++) {
-        fdt_get_mem_rsv(fdt, n, &base, &size);
-        if (!size)
+        if (fdt_get_mem_rsv(fdt, n, &base, &size) < 0 || !size)
             break;
 
         add_multiboot_mmap(base, size, MULTIBOOT_MEMORY_RESERVED);

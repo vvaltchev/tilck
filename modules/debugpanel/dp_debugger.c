@@ -363,9 +363,7 @@ dp_mini_debugger_tool(void)
         return -1;
     }
 
-    devfs_kernel_create_handle_for(t->devfile, &h);
-
-    if (!h) {
+    if (devfs_kernel_create_handle_for(t->devfile, &h)) {
         printk("ERROR: cannot open the current TTY\n");
         return -1;
     }

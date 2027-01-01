@@ -83,7 +83,10 @@ plic_find_hart_irq_index(void *fdt, int node, int irq_cnt, int hartid)
         if (rc)
             return -EINVAL;
 
-        default_xlate_irq_param(&irq_param, &hwirq, &type, NULL);
+        rc = default_xlate_irq_param(&irq_param, &hwirq, &type, NULL);
+        if (rc)
+            return -EINVAL;
+
         intc_node = irq_param.intc_node;
 
         cpu_node = fdt_parent_offset(fdt, intc_node);

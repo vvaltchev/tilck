@@ -1,8 +1,11 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/mod_debugpanel.h>
+
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/string_util.h>
+#include <tilck/common/syscalls.h>
 
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/self_tests.h>
@@ -18,6 +21,7 @@
 #include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/fs/devfs.h>
+#include <tilck/kernel/syscalls.h>
 
 #include <sys/mman.h>      // system header
 
@@ -116,6 +120,44 @@ void selftest_devfs_open_oom(void)
 }
 
 REGISTER_SELF_TEST(devfs_open_oom, se_short, &selftest_devfs_open_oom)
+
+/* The stack of a new task has just zeros: leave there something else */
+static void NO_INLINE leave_garbage_on_the_stack(void)
+{
+    char buf[1024];
+    char *volatile ptr = buf;      /* or the compiler would drop the memset() */
+
+    memset(ptr, 0xaa, sizeof(buf));
+}
+
+/*
+ * The mini debugger opens the current terminal: if that fails, it says so and
+ * ends, whatever there is on the stack. With the preemption disabled, no other
+ * task takes the failure of kmalloc() that is meant for it.
+ */
+void selftest_debugger_oom(void)
+{
+    int rc;
+
+    if (!DEBUG_CHECKS || !MOD_debugpanel) {
+        printk("debugger_oom: needs DEBUG_CHECKS=1 and MOD_debugpanel=1\n");
+        se_regular_end();
+        return;
+    }
+
+    leave_garbage_on_the_stack();
+    disable_preemption();
+    {
+        debug_kmalloc_inject_fail(0, 0 /* min_size */);
+        rc = sys_tilck_cmd(TILCK_CMD_DEBUGGER_TOOL, 0, 0, 0, 0);
+    }
+    enable_preemption();
+
+    VERIFY(rc == -1);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(debugger_oom, se_short, &selftest_debugger_oom)
 
 /*
  * /dev/slowmap: a device for the system tests `slowmap*`, in test_fmmap.c. It
