@@ -16,6 +16,7 @@ extern "C" {
     #include <tilck/kernel/paging.h>
     #include <tilck/kernel/syscalls.h>
     #include <tilck/kernel/fs/vfs.h>
+    #include <kernel/kmalloc/kmalloc_heap_struct.h> // kmalloc private header
     #include <sys/mman.h>
 
     void set_map_page_limit(int pages);
@@ -208,6 +209,16 @@ public:
         return (ulong)sys_mmap(nullptr, len, prot, flags, -1, 0);
     }
 
+    /* munmap(), that leaves no lock in any case */
+    int munmap_range(ulong va, size_t len) {
+
+        const int rc = sys_munmap((void *)va, len);
+
+        EXPECT_TRUE(is_preemption_enabled());
+        EXPECT_FALSE(layout_locked());
+        return rc;
+    }
+
     void expect_pages(ulong va, int count, enum page_state state) {
 
         for (int i = 0; i < count; i++) {
@@ -319,6 +330,146 @@ TEST_F(process_mm_mmap, munmap_in_the_middle_of_a_mapping)
     expect_pages(area + 4 * pg, 4, PAGE_STATE_COW);
 
     ASSERT_EQ(mmap_anon(2 * pg), area + 2 * pg);
+}
+
+/*
+ * munmap() un-maps each page in a section of its own. For each mapping, there
+ * is one more for its addresses, one for its bounds, if it gets shorter, and
+ * one for the bounds of its first half, if it has to be split in two.
+ */
+TEST_F(process_mm_mmap, munmap_unmaps_one_page_for_each_section)
+{
+    /* Two mappings, [0, 8) and [10, 18), with a gap in the middle */
+    const struct {
+        int first, end;                    /* the pages to un-map */
+        int sections;
+        vector<pair<int, int>> left;       /* the first page and the length */
+    } cases[] = {
+        { 0, 8,  8 + 1,      { { 10, 8 }                     } }, /* one */
+        { 0, 3,  3 + 2,      { { 3, 5 }, { 10, 8 }           } }, /* begin */
+        { 5, 8,  3 + 2,      { { 0, 5 }, { 10, 8 }           } }, /* end */
+        { 2, 5,  3 + 3,      { { 0, 2 }, { 5, 3 }, { 10, 8 } } }, /* inside */
+        { 5, 13, 2 * (3+2),  { { 0, 5 }, { 13, 5 }           } }, /* of both */
+        { 0, 18, 2 * (8+1),  {                               } }, /* both */
+    };
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    for (const auto &c : cases) {
+
+        vector<pair<ulong, size_t>> left;
+        sections_counter counter;
+
+        SCOPED_TRACE("[" + to_string(c.first) + ", " + to_string(c.end) + ")");
+        ASSERT_EQ(mmap_anon(18 * pg), area);
+        ASSERT_EQ(munmap_range(area + 8 * pg, 2 * pg), 0);
+
+        counter.lock = &pi.mi->aspace_lock;
+        ASSERT_EQ(munmap_range(area + c.first * pg, (c.end - c.first) * pg), 0);
+        EXPECT_EQ(counter.sections, c.sections);
+        EXPECT_EQ(counter.inside_another, 0);
+
+        for (const auto &[first, count] : c.left) {
+            left.emplace_back(area + first * pg, count * pg);
+            expect_pages(area + first * pg, count, PAGE_STATE_COW);
+        }
+
+        EXPECT_THAT(mmaps(), UnorderedElementsAreArray(left));
+        expect_pages(area + c.first * pg, c.end - c.first, PAGE_STATE_ABSENT);
+
+        if (!c.left.empty()) {
+            ASSERT_EQ(munmap_range(area, 18 * pg), 0);
+        }
+    }
+}
+
+/*
+ * The addresses go back to the mmap heap 64 pages at a time, also when nothing
+ * is aligned. Then, the heap is the same as if they went back all together.
+ */
+TEST_F(process_mm_mmap, munmap_gives_back_few_addresses_for_each_section)
+{
+    const int pages = 302;
+    const struct {
+        int first, count;                  /* strictly inside the mapping */
+        int steps;
+    } cases[] = {
+        { 1,   64,  1 },
+        { 1,   65,  2 },
+        { 64,  128, 2 },
+        { 3,   190, 3 },
+        { 127, 173, 3 },
+        { 1,   300, 5 },
+    };
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    for (const auto &c : cases) {
+
+        const ulong va = area + c.first * pg;
+        size_t len = c.count * pg;
+        struct kmalloc_heap *h, *exp;
+        sections_counter counter;
+
+        SCOPED_TRACE(to_string(c.count) + " from " + to_string(c.first));
+        ASSERT_EQ(mmap_anon(pages * pg), area);
+        exp = kmalloc_heap_dup(pi.mi->mmap_heap);
+        ASSERT_NE(exp, nullptr);
+
+        disable_preemption();
+        {
+            per_heap_kfree(exp,
+                           (void *)va,
+                           &len,
+                           KFREE_FL_ALLOW_SPLIT |
+                           KFREE_FL_MULTI_STEP  |
+                           KFREE_FL_NO_ACTUAL_FREE);
+        }
+        enable_preemption();
+
+        /* The pages, the bounds of the two halves, and the addresses */
+        counter.lock = &pi.mi->aspace_lock;
+        ASSERT_EQ(munmap_range(va, len), 0);
+        EXPECT_EQ(counter.sections, c.count + 2 + c.steps);
+        EXPECT_EQ(counter.inside_another, 0);
+
+        h = pi.mi->mmap_heap;
+        EXPECT_EQ(h->mem_allocated, exp->mem_allocated);
+        ASSERT_EQ(h->metadata_size, exp->metadata_size);
+        EXPECT_FALSE(memcmp(h->metadata_nodes,
+                            exp->metadata_nodes,
+                            h->metadata_size));
+
+        kmalloc_destroy_heap(exp);
+        kfree2(exp, kmalloc_get_heap_struct_size());
+        ASSERT_EQ(munmap_range(area, pages * pg), 0);
+    }
+}
+
+/* Each way to fail: nothing has changed, and nothing is locked */
+TEST_F(process_mm_mmap, munmap_errors)
+{
+    ASSERT_EQ(mmap_anon(8 * pg), area);
+
+    EXPECT_EQ(munmap_range(area, 0), -EINVAL);
+    EXPECT_EQ(munmap_range(area + 1, pg), -EINVAL);
+    EXPECT_EQ(munmap_range(area - pg, pg), -EINVAL);
+
+    /* No memory for the private page tables, then for the second half */
+    set_map_page_limit(0);
+    EXPECT_EQ(munmap_range(area, 8 * pg), -ENOMEM);
+    set_map_page_limit(-1);
+
+    if (DEBUG_CHECKS) {
+        debug_kmalloc_inject_fail(0, 0 /* min_size */);
+        EXPECT_EQ(munmap_range(area + 2 * pg, 2 * pg), -ENOMEM);
+    }
+
+    EXPECT_THAT(mmaps(), ElementsAre(Pair(area, 8 * pg)));
+    expect_pages(area, 8, PAGE_STATE_COW);
+    ASSERT_EQ(mmap_anon(8 * pg), area + 8 * pg);
 }
 
 /*

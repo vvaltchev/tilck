@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <functional>
+#include <memory>
 #include <vector>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -9,9 +11,12 @@
 #include "user_io_test.h"
 
 extern "C" {
+    #include <tilck_gen_headers/config_mm.h>
     #include <tilck/common/page_size.h>
     #include <tilck/kernel/paging.h>
+    #include <tilck/kernel/process_int.h>
     #include <tilck/kernel/process_mm.h>
+    #include <tilck/kernel/syscalls.h>
 }
 
 using namespace std;
@@ -513,5 +518,290 @@ TEST_F(ramfs_mmap, new_block_is_shown_with_the_lock_of_each_address_space)
                                 section { 1, { pa,      zero_pa } }));
 
         EXPECT_FALSE(watcher.two_held);
+    }
+}
+
+/*
+ * Calls `at_point` at the beginning and at the end of each piece of code that
+ * runs with the preemption enabled, with how many times that has happened
+ * before: what it does there is what the other tasks could do. The beginning is
+ * when the preemption gets enabled, and the end is when a lock disables it. It
+ * counts the sections of the lock of a file as well.
+ */
+class preemption_points : public KernelSingleton {
+
+    bool others_run = false;
+
+    void run_others() {
+
+        if (is_preemption_enabled() && !others_run) {
+            others_run = true;
+            at_point(count++);
+            others_run = false;
+        }
+    }
+
+public:
+
+    function<void(int)> at_point;
+    int count = 0;
+    int file_sections = 0;
+
+    void enable_preemption() override {
+        KernelSingleton::enable_preemption();
+        run_others();
+    }
+
+    void debug_preempt_lock_acquired(struct preempt_lock *l) override {
+
+        if (l->rank == LRANK_FILE_BLOCKS && !others_run)
+            file_sections++;
+
+        /* As if `l` was not acquired yet */
+        l->count--;
+        enable_preemption_nosched();
+        run_others();
+        disable_preemption();
+        l->count++;
+
+        KernelSingleton::debug_preempt_lock_acquired(l);
+    }
+};
+
+/*
+ * A process that maps the file with mmap(), the current one, and another one
+ * that changes the file while the first un-maps it. The file has a block, then
+ * a hole, and so on. The last pages of the mapping are after its end.
+ */
+class ramfs_unmap : public ramfs_mmap {
+
+protected:
+
+    static constexpr size_t file_pages = 8;
+    static constexpr size_t map_pages = 10;
+    const ulong area = USER_MMAP_BEGIN;
+
+    struct process pi = {};
+    struct task ti = {};
+    struct task *other = nullptr;
+    unique_ptr<ramfs_mapper> reader;       /* it always maps all the file */
+    int saved_count = 0;
+
+    /* What the other process does: each one changes what some pages show */
+    const vector<pair<const char *, function<void()>>> changes = {
+        { "cut",  [this] { set_file_pages(4); } },
+        { "grow", [this] { set_file_pages(map_pages); } },
+        { "fill", [this] {
+            for (size_t n = 1; n < file_pages; n += 2)
+                kwrite(n * PAGE_SIZE, 'f', 1);
+        } },
+    };
+
+    void SetUp() override {
+
+        ramfs_mmap::SetUp();
+
+        if (IsSkipped())
+            return;
+
+        reader = make_unique<ramfs_mapper>(h, 64 * MB, map_pages, PROT_READ);
+        ti.tid = pi.pid = 100;
+        ti.pi = &pi;
+        pi.handles[0] = h;
+        other = get_curr_task();
+        set_curr_task(&ti);
+        saved_count = get_preempt_disable_count();
+        force_enable_preemption();         /* a task's context */
+    }
+
+    void TearDown() override {
+
+        if (reader) {
+
+            while (get_preempt_disable_count() < saved_count)
+                disable_preemption();
+
+            set_curr_task(other);
+            reader.reset();
+        }
+
+        ramfs_mmap::TearDown();
+    }
+
+    void *va(size_t n) {
+        return (void *)(area + n * PAGE_SIZE);
+    }
+
+    /* The physical page that the process sees at the n-th page, or 0 */
+    ulong shown(size_t n) {
+        ulong pa;
+        return get_mapping2(nullptr, va(n), &pa) ? 0 : pa;
+    }
+
+    size_t shown_pages() {
+
+        size_t res = 0;
+
+        for (size_t n = 0; n < map_pages; n++)
+            res += shown(n) != 0;
+
+        return res;
+    }
+
+    /* The one that the file has there now, or 0 after its end */
+    ulong in_file(size_t n) {
+        return reader->fault(n, false) ? reader->shown(n) : 0;
+    }
+
+    void start() {
+
+        set_file_pages(0);
+        set_file_pages(file_pages);
+
+        for (size_t n = 0; n < file_pages; n += 2)
+            kwrite(n * PAGE_SIZE, 'b', 1);
+
+        pi.mi = alloc_mappings_info();
+        ASSERT_NE(pi.mi, nullptr);
+        ASSERT_EQ((ulong)sys_mmap(nullptr,
+                                  map_pages * PAGE_SIZE,
+                                  rw_prot,
+                                  MAP_SHARED,
+                                  0,
+                                  0), area);
+    }
+
+    /*
+     * Runs `change` as the other process. After that, each page of the mapping
+     * is the one that the file has, or it's not there. No page appears: who
+     * un-maps them has been there already, or never will.
+     */
+    void change_file(const function<void()> &change) {
+
+        bool was_shown[map_pages];
+
+        for (size_t n = 0; n < map_pages; n++)
+            was_shown[n] = shown(n) != 0;
+
+        set_curr_task(other);
+        change();
+        set_curr_task(&ti);
+
+        for (size_t n = 0; n < map_pages; n++) {
+            if (shown(n)) {
+                EXPECT_TRUE(was_shown[n]) << "page " << n;
+                EXPECT_EQ(shown(n), in_file(n)) << "page " << n;
+            }
+        }
+    }
+
+    /*
+     * Runs `unmap`, which takes away the pages in [first, end), once for each
+     * point where it can be preempted, with `change` there. Then, once more
+     * with no change: in that case, it has `file_sections` sections of the lock
+     * of the file.
+     */
+    void
+    change_at_each_point(size_t first,
+                         size_t end,
+                         int file_sections,
+                         const function<void()> &change,
+                         const function<void()> &unmap)
+    {
+        bool changed = true;
+
+        for (int stop = 0; changed; stop++) {
+
+            SCOPED_TRACE("The other one runs at the point " + to_string(stop));
+            changed = false;
+            ASSERT_NO_FATAL_FAILURE(start());
+
+            {
+                preemption_points points;
+                size_t left = shown_pages();
+
+                points.at_point = [&](int count) {
+
+                    /* At most one page since the last time */
+                    EXPECT_LE(left - shown_pages(), 1u);
+
+                    if (count == stop) {
+                        changed = true;
+                        change_file(change);
+                    }
+
+                    left = shown_pages();
+                };
+
+                unmap();
+
+                if (DEBUG_CHECKS && !changed) {
+                    EXPECT_EQ(points.file_sections, file_sections);
+                }
+            }
+
+            EXPECT_TRUE(is_preemption_enabled());
+            EXPECT_EQ(pi.mi->layout_lock.owner_task, nullptr);
+
+            /* What is left works, and the file knows it */
+            for (size_t n = 0; n < map_pages; n++) {
+
+                const bool unmapped = n >= first && n < end;
+                const int no_page = unmapped ? -EFAULT : -ENXIO;
+                const ulong exp = unmapped ? 0 : in_file(n);
+
+                EXPECT_TRUE(!shown(n) || shown(n) == exp) << "page " << n;
+                EXPECT_EQ(user_load_file_page((ulong)va(n), false),
+                          exp ? 0 : no_page) << "page " << n;
+                EXPECT_EQ(shown(n), exp) << "page " << n;
+            }
+
+            change_file([this] { set_file_pages(0); });
+            remove_all_file_mappings(&pi);
+            free_mappings_info(pi.mi);
+        }
+    }
+};
+
+/*
+ * munmap() can be preempted after each page, and before and after it changes
+ * what the file looks at. In each of those points another process changes the
+ * file, and no page is left behind.
+ */
+TEST_F(ramfs_unmap, file_changes_during_munmap)
+{
+    const struct {
+        size_t first, end;
+        int file_sections;
+    } parts[] = {
+        { 0, map_pages, 1 },           /* all: the file forgets the mapping */
+        { 0, 6,         0 },           /* the beginning */
+        { 3, map_pages, 0 },           /* the end */
+        { 2, 7,         1 },           /* inside: the file gets another one */
+    };
+
+    for (const auto &p : parts) {
+        for (const auto &[name, change] : changes) {
+
+            SCOPED_TRACE(string(name) + " during munmap() of [" +
+                         to_string(p.first) + ", " + to_string(p.end) + ")");
+
+            change_at_each_point(p.first, p.end, p.file_sections, change, [&] {
+                const size_t len = (p.end - p.first) * PAGE_SIZE;
+                EXPECT_EQ(sys_munmap(va(p.first), len), 0);
+            });
+        }
+    }
+}
+
+/* The same for a process that ends with the file still mapped */
+TEST_F(ramfs_unmap, file_changes_during_the_end_of_a_process)
+{
+    for (const auto &[name, change] : changes) {
+
+        SCOPED_TRACE(name);
+        change_at_each_point(0, map_pages, 1, change, [this] {
+            remove_all_file_mappings(&pi);
+        });
     }
 }

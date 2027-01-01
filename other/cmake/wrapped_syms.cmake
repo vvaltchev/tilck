@@ -13,6 +13,7 @@ set(
     kmutex_lock
     kmutex_unlock
     kcond_wait_sig_atomic
+    enable_preemption
     debug_preempt_lock_acquired
     fat_ramdisk_prepare_for_mmap
     wth_create_thread_for
