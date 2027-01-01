@@ -250,8 +250,8 @@ enum lock_rank {
     LRANK_ACPI_IRQ        = 11000,
 
     /*
-     * acpi_heap_lock: the heap for the small objects of ACPICA. FREE with its
-     * next neighbours.
+     * acpi_heap_lock: the heap of ACPICA, and the list of what it frees where
+     * kfree() cannot be used. FREE with its next neighbours.
      */
     LRANK_ACPI_HEAP       = 11300,
 
