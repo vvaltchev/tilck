@@ -64,6 +64,12 @@ bool timer_handle_nested_irq(void);
  *      cannot sleep: a callback that has to gives a job to a worker
  *      thread, with wth_enqueue_anywhere().
  *
+ * To arm a timer that is armed already moves it to the new time, wherever
+ * it waits. That's true also for a deferred one that has expired and waits
+ * for the worker: its callback runs once, at the new time. Just an interrupt
+ * handler can arm it when the worker has already taken it, to run its
+ * callback: then, that one runs now and at the new time.
+ *
  * Cancellation: ktimer_cancel() returns true if the timer was armed and
  * its callback had not started: now it will not run. False means that
  * there was nothing to cancel: the timer was never armed, it was cancelled

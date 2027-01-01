@@ -513,6 +513,24 @@ static void test_wth_deferred_timer(struct ktimer *t, void *unused)
 }
 
 /*
+ * Make a deferred timer expire while the worker that has to run its callback is
+ * sleeping inside a job, until the caller releases the mutex. At the return of
+ * this function, the timer waits for the worker.
+ */
+static void
+test_wth_expire_during_job(struct se_wth_ctx *ctx, struct ktimer *timer)
+{
+    atomic_store(&g_counter, 0);
+    mutex_released = false;
+
+    VERIFY(wth_enqueue_on(ctx->wth, &test_wth_mutex_job, ctx));
+    kernel_sleep(1); /* let the job wait for the mutex */
+    ktimer_arm(timer, 2);
+    kernel_sleep(5);
+    VERIFY(atomic_load(&g_counter) == 0);
+}
+
+/*
  * A deferred timer expires while the worker that has to run its callback is
  * sleeping inside a job: it must not end that sleep. The callback runs after
  * the job.
@@ -524,9 +542,6 @@ void selftest_wth_deferred(void)
 
     ctx.wth = wth_find_worker(WTH_PRIO_HIGHEST);
     kmutex_init(&ctx.m, 0, LRANK_UNCHECKED);
-    atomic_store(&g_counter, 0);
-    mutex_released = false;
-
     ktimer_init(&timer,
                 &test_wth_deferred_timer,
                 NULL,
@@ -534,11 +549,7 @@ void selftest_wth_deferred(void)
 
     kmutex_lock(&ctx.m);
     {
-        VERIFY(wth_enqueue_on(ctx.wth, &test_wth_mutex_job, &ctx));
-        kernel_sleep(1); /* let the job wait for the mutex */
-        ktimer_arm(&timer, 2);
-        kernel_sleep(5);
-        VERIFY(atomic_load(&g_counter) == 0);
+        test_wth_expire_during_job(&ctx, &timer);
         mutex_released = true;
     }
     kmutex_unlock(&ctx.m);
@@ -551,3 +562,57 @@ void selftest_wth_deferred(void)
 }
 
 REGISTER_SELF_TEST(wth_deferred, se_short, &selftest_wth_deferred)
+
+/*
+ * Arm again a deferred timer that has expired and waits for the worker: that
+ * has to replace the run that was about to come, as for a timer that has not
+ * expired yet.
+ */
+void selftest_wth_rearm(void)
+{
+    static struct ktimer timer;
+    struct se_wth_ctx ctx;
+
+    ctx.wth = wth_find_worker(WTH_PRIO_HIGHEST);
+    kmutex_init(&ctx.m, 0, LRANK_UNCHECKED);
+    ktimer_init(&timer,
+                &test_wth_deferred_timer,
+                NULL,
+                KTIMER_MODE_DEFERRED);
+
+    /* Far in the future, and then cancelled: the callback never runs */
+    kmutex_lock(&ctx.m);
+    {
+        test_wth_expire_during_job(&ctx, &timer);
+        ktimer_arm(&timer, 3600 * KRN_TIMER_HZ);
+        VERIFY(atomic_load(&g_counter) == 0);
+        VERIFY(ktimer_cancel(&timer));
+        mutex_released = true;
+    }
+    kmutex_unlock(&ctx.m);
+    wth_wait_for_completion(ctx.wth);
+    VERIFY(atomic_load(&g_counter) == 0);
+
+    /* It expires again before the worker looks at it: the callback runs once */
+    kmutex_lock(&ctx.m);
+    {
+        test_wth_expire_during_job(&ctx, &timer);
+        ktimer_arm(&timer, 2);
+        kernel_sleep(5);
+        VERIFY(atomic_load(&g_counter) == 0);
+        mutex_released = true;
+    }
+    kmutex_unlock(&ctx.m);
+    wth_wait_for_completion(ctx.wth);
+    VERIFY(atomic_load(&g_counter) == 1);
+
+    /* The worker is still able to run a job */
+    VERIFY(wth_enqueue_on(ctx.wth, &test_wth_func, NULL));
+    wth_wait_for_completion(ctx.wth);
+    VERIFY(atomic_load(&g_counter) == 2);
+
+    kmutex_destroy(&ctx.m);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(wth_rearm, se_short, &selftest_wth_rearm)

@@ -134,21 +134,52 @@ bool ktimer_is_armed(struct ktimer *t)
     return armed;
 }
 
+/*
+ * Take the timer out of the place where it waits: the tree, until its time
+ * comes, or the deferred-fire list, after that. It's never in both. Return
+ * false if it's in neither of them: it's not armed.
+ */
+static bool
+ktimer_disarm(struct ktimer *t)
+{
+    ASSERT(irq_lock_is_held(&timers_lock));
+
+    if (t->wakeup_at_tick > 0) {
+        bintree_remove(&timer_tree_root,
+                       t,
+                       ktimer_cmp,
+                       struct ktimer,
+                       tree_node);
+        bintree_node_init(&t->tree_node);
+        t->wakeup_at_tick = 0; /* not before: the order of the tree uses it */
+
+        if (earliest_timer == t) {
+            earliest_timer = bintree_get_first_obj(timer_tree_root,
+                                                   struct ktimer,
+                                                   tree_node);
+        }
+
+        return true;
+    }
+
+    if (t->mode == KTIMER_MODE_DEFERRED         &&
+        list_is_node_in_list(&t->deferred_node))
+    {
+        list_remove(&t->deferred_node);
+        list_node_init(&t->deferred_node);
+        return true;
+    }
+
+    return false;
+}
+
 void ktimer_arm(struct ktimer *t, u64 ticks)
 {
     ASSERT(ticks > 0);
 
     irq_lock_acquire(&timers_lock);
     {
-        if (t->wakeup_at_tick > 0) {
-            bintree_remove(&timer_tree_root,
-                           t,
-                           ktimer_cmp,
-                           struct ktimer,
-                           tree_node);
-            bintree_node_init(&t->tree_node);
-        }
-
+        ktimer_disarm(t); /* if it's armed already, it moves: see timer.h */
         t->wakeup_at_tick = get_ticks() + ticks;
 
         bintree_insert(&timer_tree_root,
@@ -166,38 +197,11 @@ void ktimer_arm(struct ktimer *t, u64 ticks)
 
 bool ktimer_cancel(struct ktimer *t)
 {
-    bool cancelled = false;
+    bool cancelled;
 
     irq_lock_acquire(&timers_lock);
     {
-        if (t->wakeup_at_tick > 0) {
-
-            /* In the AVL tree, not yet expired. */
-            bintree_remove(&timer_tree_root,
-                           t,
-                           ktimer_cmp,
-                           struct ktimer,
-                           tree_node);
-            bintree_node_init(&t->tree_node);
-
-            if (earliest_timer == t) {
-                earliest_timer = bintree_get_first_obj(timer_tree_root,
-                                                       struct ktimer,
-                                                       tree_node);
-            }
-
-            t->wakeup_at_tick = 0;
-            cancelled = true;
-
-        } else if (t->mode == KTIMER_MODE_DEFERRED         &&
-                   list_is_node_in_list(&t->deferred_node))
-        {
-            /* Expired, queued on the deferred-fire list, not yet run. */
-            list_remove(&t->deferred_node);
-            list_node_init(&t->deferred_node);
-            cancelled = true;
-        }
-        /* else: it's not armed, and timer.h says what that means */
+        cancelled = ktimer_disarm(t);
     }
     irq_lock_release(&timers_lock);
     return cancelled;
