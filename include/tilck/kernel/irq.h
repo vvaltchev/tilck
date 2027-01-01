@@ -23,6 +23,13 @@ struct irq_handler_node {
 
 void init_irq_handling();
 
+/*
+ * The handlers of an interrupt are called one after the other, and other
+ * interrupts can arrive in the meanwhile. Therefore, a handler cannot install
+ * another one, and can uninstall only itself. The tasks can do both, at any
+ * time: no handler is running then. So, after irq_uninstall_handler() a task
+ * can free the node.
+ */
 void irq_install_handler(u8 irq, struct irq_handler_node *n);
 void irq_uninstall_handler(u8 irq, struct irq_handler_node *n);
 

@@ -7,6 +7,7 @@
 
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/worker_thread.h>
@@ -33,6 +34,15 @@ struct list irq_handlers_lists[16] = {
     STATIC_LIST_INIT(irq_handlers_lists[15]),
 };
 
+/*
+ * Guards irq_handlers_lists: who handles each interrupt. The tasks add and
+ * remove the handlers, and a handler can remove itself, as
+ * measure_bogomips_irq_handler() does. The last one that goes away masks the
+ * interrupt, with the lock held. To call the handlers, arch_irq_handling() goes
+ * through a list without the lock: see there.
+ */
+static struct irq_lock irq_handlers_lock = STATIC_IRQ_LOCK(LRANK_IRQ_HANDLERS);
+
 u32 unhandled_irq_count[256];
 u32 spur_irq_count;
 
@@ -41,27 +51,26 @@ void idt_set_entry(u8 num, void *handler, u16 sel, u8 flags);
 /* This installs a custom IRQ handler for the given IRQ */
 void irq_install_handler(u8 irq, struct irq_handler_node *n)
 {
-    ulong var;
-    disable_interrupts(&var);
+    ASSERT(!in_irq()); /* see the rule in irq.h */
+    irq_lock_acquire(&irq_handlers_lock);
     {
         list_add_tail(&irq_handlers_lists[irq], &n->node);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&irq_handlers_lock);
     irq_clear_mask(irq);
 }
 
 /* This clears the handler for a given IRQ */
 void irq_uninstall_handler(u8 irq, struct irq_handler_node *n)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&irq_handlers_lock);
     {
         list_remove(&n->node);
 
         if (list_is_empty(&irq_handlers_lists[irq]))
             irq_set_mask(irq);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&irq_handlers_lock);
 }
 
 static inline void handle_irq_set_mask_and_eoi(int irq)
@@ -130,6 +139,13 @@ void arch_irq_handling(regs_t *r)
 
     enable_interrupts_forced();
     {
+        /*
+         * The handlers run with the interrupts enabled, so irq_handlers_lock
+         * cannot be held here. No task runs until the end of the loop and, by
+         * the rule in irq.h, a handler can change the lists only by removing
+         * itself. That's fine, as list_remove() leaves the `next` of the
+         * element as it was.
+         */
         list_for_each_ro(pos, &irq_handlers_lists[irq], node) {
 
             hret = pos->handler(pos->context);
