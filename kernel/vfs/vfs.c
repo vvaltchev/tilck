@@ -34,7 +34,6 @@ static u32 next_device_id;
 static void vfs_release_handle(fs_handle h)
 {
     struct mnt_fs *fs;
-    struct locked_file *lf;
     const struct fs_ops *fsops;
     struct fs_handle_base *hb = h;
 
@@ -43,11 +42,18 @@ static void vfs_release_handle(fs_handle h)
     ASSERT(!kmutex_is_curr_task_holding_lock(&get_curr_proc()->fslock));
 
     fs = hb->fs;
-    lf = hb->lf;
     fsops = fs->fsops;
 
     if (fsops->on_release)
         fsops->on_release(h);
+
+    /*
+     * The lock goes before the inode: it finds the file by the address of its
+     * inode, and that one might be destroyed below. After that, the same
+     * address can be the one of a new file, which is not locked.
+     */
+    if (hb->lf)
+        release_subsys_flock(hb->lf);
 
     ASSERT(fsops->release_inode);
     ASSERT(fsops->get_inode);
@@ -58,10 +64,6 @@ static void vfs_release_handle(fs_handle h)
         fsops->release_inode(fs, fsops->get_inode(h));
 
     vfs_free_handle(h);
-
-    if (lf)
-        release_subsys_flock(lf);
-
     release_obj(fs);
 
     /* the minimum ref-count that a mounted fs can have is 1 */

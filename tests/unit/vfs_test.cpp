@@ -16,6 +16,7 @@ extern "C" {
     #include <tilck/kernel/kmalloc.h>
     #include <tilck/kernel/kmalloc_debug.h>
     #include <tilck/kernel/process_int.h>
+    #include <tilck/kernel/fs/flock.h>
 }
 
 using namespace std;
@@ -849,6 +850,56 @@ TEST_F(vfs_ramfs, last_close_and_last_name_removed_at_the_same_time)
             EXPECT_NE(!vfs_unlink("/a"), !vfs_unlink("/b"));
             EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
         }
+    }
+}
+
+/* Can the file be run as a program? Returns 0 or the error that execve() has */
+static int try_run(const char *path)
+{
+    struct locked_file *lf;
+    fs_handle h;
+    int rc;
+
+    EXPECT_EQ(vfs_open_exec(path, &h), 0);
+
+    if (!(rc = acquire_subsys_flock_h(h, SUBSYS_PROCMGNT, &lf)))
+        release_subsys_flock(lf);
+
+    vfs_close(h);
+    return rc;
+}
+
+/*
+ * A file is removed while it's open to write, and then it's closed. At any
+ * point of that, another task makes a new file, which can have the memory of
+ * the old inode. Nobody is writing to the new one, so it can be run.
+ */
+TEST_F(vfs_ramfs, new_file_is_not_busy_while_a_removed_one_is_closed)
+{
+    for (int p = CLOSE_FIRST_LOCK; p <= CLOSE_HANDLE_FREE; p++) {
+
+        SCOPED_TRACE("at point " + to_string(p));
+        fs_handle h;
+
+        ASSERT_EQ(vfs_open("/a", &h, O_CREAT | O_RDWR, 0755), 0);
+        ASSERT_EQ(vfs_unlink("/a"), 0);
+
+        {
+            task_in_a_close task(mnt_fs, h, (close_point)p);
+
+            task.other = [&]() {
+                create_file("/b", "abc");
+                EXPECT_EQ(vfs_chmod("/b", 0755), 0);
+                EXPECT_EQ(try_run("/b"), 0);
+            };
+
+            vfs_close(h);
+
+            if (task.other)
+                continue;                  /* the close has no such point */
+        }
+
+        EXPECT_EQ(vfs_unlink("/b"), 0);
     }
 }
 
