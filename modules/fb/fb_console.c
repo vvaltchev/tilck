@@ -500,13 +500,18 @@ static void async_pre_render_scanlines(void *unused)
         return;
     }
 
-    disable_interrupts_forced();
+    /*
+     * These are the functions that draw, and nobody draws in the middle of a
+     * draw unit but the unit itself. Not even a printk() in an interrupt
+     * handler: its text is drawn at the end of the unit, by the new functions.
+     */
+    term_unit_begin();
     {
         use_optimized = true;
         framebuffer_vi.set_char_at = fb_set_char_at_optimized;
         framebuffer_vi.set_row = fb_set_row_optimized;
     }
-    enable_interrupts_forced();
+    term_unit_end();
 }
 
 static void fb_use_optimized_funcs_if_possible(void)
