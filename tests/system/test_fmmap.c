@@ -16,6 +16,8 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <setjmp.h>
+#include <sched.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
@@ -1241,6 +1243,142 @@ int cmd_fmmap25(int argc, char **argv)
     fm_write_byte(maps[1], saved);
     DEVSHELL_CMD_ASSERT(fm_read_byte(maps[1]) == saved);
     munmap(maps[1], pg);
+    return 0;
+}
+
+/*
+ * Two processes on one file: in each round, a child cuts it, makes it as long
+ * as before and fills the holes, while its parent uses the pages of a mapping.
+ * The first pages are never cut.
+ */
+#define FMMAP26_PAGES          8
+#define FMMAP26_KEPT           2
+#define FMMAP26_ROUNDS       100
+
+static sigjmp_buf fmmap26_env;
+
+static void fmmap26_sigbus(int sig)
+{
+    siglongjmp(fmmap26_env, 1);
+}
+
+/* What fills the n-th page in a round: it's never 0, and it tells the page */
+static char fmmap26_fill(int n, int round)
+{
+    return n + FMMAP26_PAGES * (1 + round % 8);
+}
+
+/* After each step, it's the turn of the parent: it uses all the pages once */
+static void fmmap26_child(int fd)
+{
+    const size_t pg = getpagesize();
+    static char buf[4096];
+    int rc;
+
+    DEVSHELL_CMD_ASSERT(pg <= sizeof(buf));
+
+    for (int r = 1; r <= FMMAP26_ROUNDS; r++) {
+
+        rc = ftruncate(fd, FMMAP26_KEPT * pg);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        sched_yield();
+
+        rc = ftruncate(fd, FMMAP26_PAGES * pg);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        sched_yield();
+
+        for (int n = FMMAP26_KEPT; n < FMMAP26_PAGES; n++) {
+            memset(buf, fmmap26_fill(n, r), pg);
+            rc = pwrite(fd, buf, pg, n * pg);
+            DEVSHELL_CMD_ASSERT(rc == (int)pg);
+            sched_yield();
+        }
+    }
+}
+
+/*
+ * Reads a byte of the n-th page, after a write next to it, if `write` is true.
+ * Returns -1 if that is a SIGBUS.
+ */
+static int fmmap26_use_page(char *map, int n, bool write)
+{
+    char *const p = map + n * getpagesize() + 100;
+
+    if (sigsetjmp(fmmap26_env, 1))
+        return -1;
+
+    if (write)
+        fm_write_byte(p + 1, 'w');
+
+    return fm_read_byte(p);
+}
+
+/*
+ * A page that the child cuts shows its own bytes, of any round, or the zeros of
+ * a hole, or it's a SIGBUS. The others don't change. At the end, all the pages
+ * show what the file has.
+ */
+int cmd_fmmap26(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    int turns = 0, sigbus = 0, zeros = 0;
+    int fd, pid, rc, wstatus, val;
+    char *map, fill[FMMAP26_PAGES];
+    bool ok;
+
+    for (int n = 0; n < FMMAP26_PAGES; n++)
+        fill[n] = fmmap26_fill(n, 0);
+
+    fd = fm_create(fm_file, fill, FMMAP26_PAGES);
+    map = mmap(NULL,
+               FMMAP26_PAGES * pg,
+               PROT_READ | PROT_WRITE,
+               MAP_SHARED,
+               fd,
+               0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    signal(SIGBUS, fmmap26_sigbus);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        fmmap26_child(fd);
+        exit(0);
+    }
+
+    while (!(rc = waitpid(pid, &wstatus, WNOHANG))) {
+
+        for (int n = 0; n < FMMAP26_PAGES; n++) {
+
+            val = fmmap26_use_page(map, n, (turns + n) % 2);
+            sigbus += val < 0;
+            zeros += val == 0;
+
+            if (n < FMMAP26_KEPT)
+                ok = val == fill[n];
+            else
+                ok = val <= 0 || val % FMMAP26_PAGES == n;
+
+            if (!ok)
+                printf("Page %d, turn %d: %d\n", n, turns, val);
+
+            DEVSHELL_CMD_ASSERT(ok);
+        }
+
+        turns++;
+        sched_yield();
+    }
+
+    DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
+    printf("Turns: %d, SIGBUS: %d, zeros: %d\n", turns, sigbus, zeros);
+
+    for (int n = FMMAP26_KEPT; n < FMMAP26_PAGES; n++) {
+        val = fmmap26_use_page(map, n, false);
+        DEVSHELL_CMD_ASSERT(val == fmmap26_fill(n, FMMAP26_ROUNDS));
+    }
+
+    fm_remove(fd, fm_file);
     return 0;
 }
 
