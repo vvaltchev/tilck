@@ -20,6 +20,20 @@ static int ramfs_munmap(struct user_mapping *um, void *vaddrp, size_t len)
     return generic_fs_munmap(um, vaddrp, len);
 }
 
+/* From now on, a change of the file doesn't look at this mapping */
+static void ramfs_unregister_mapping(struct user_mapping *um)
+{
+    struct ramfs_handle *rh = um->h;
+    struct ramfs_inode *i = rh->inode;
+
+    preempt_lock_acquire(&i->blocks_lock);
+    {
+        list_remove(&um->inode_node);
+        list_node_init(&um->inode_node);
+    }
+    preempt_lock_release(&i->blocks_lock);
+}
+
 /*
  * Maps at `vaddr` the page of the file that the mapping `um` shows there: the
  * block `b`, writable if the mapping is, or the zero page, read-only, for a
@@ -198,14 +212,8 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
                               um->vaddr,
                               (vaddr - um->vaddr) >> PAGE_SHIFT);
 
-        if (reg) {
-            preempt_lock_acquire(&i->blocks_lock);
-            {
-                list_remove(&um->inode_node);
-                list_node_init(&um->inode_node);
-            }
-            preempt_lock_release(&i->blocks_lock);
-        }
+        if (reg)
+            ramfs_unregister_mapping(um);
     }
 
     return rc;

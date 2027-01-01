@@ -96,6 +96,19 @@ typedef int            (*func_munmap)       (struct user_mapping *,
                                              size_t);
 
 /*
+ * For a file that keeps a list of its mappings, linked by their `inode_node`:
+ * takes one away from there. It's the opposite of what mmap() does when it
+ * registers one. The mapping might not be in the list: then, it does nothing.
+ *
+ * It's called when nobody can use the pages of the mapping anymore, before the
+ * mapping is freed, and it must not sleep: the preemption can be disabled. No
+ * lock of an address space is held, but its layout_lock.
+ *
+ * NOTE: fork() adds the copy of a mapping to the same list by itself.
+ */
+typedef void           (*func_unregister_mapping)(struct user_mapping *);
+
+/*
  * Makes the page of a mapping at a virtual address usable for an access, which
  * is a write if the last parameter is true: the mapping allows that access.
  * Returns false if the file has nothing to show there.
@@ -223,6 +236,7 @@ struct file_ops {
     func_seek seek;                    /* if NULL -> -ESPIPE */
     func_mmap mmap;                    /* if NULL -> -ENODEV */
     func_munmap munmap;                /* if NULL -> -ENODEV */
+    func_unregister_mapping unregister_mapping;  /* if NULL -> nothing */
     func_fsync sync;                   /* if NULL -> -EROFS or 0 */
     func_fsync datasync;               /* if NULL -> -EROFS or 0 */
     func_handle_fault handle_fault;    /* if NULL -> false     */

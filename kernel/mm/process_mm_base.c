@@ -68,15 +68,17 @@ process_add_user_mapping(fs_handle h,
 }
 
 /*
- * Takes a mapping away from its process and from its file. Nobody else can find
- * it after that: the caller has to free it, with the preemption enabled.
+ * Takes a mapping away from its file and from its process, when its pages are
+ * not there anymore. Nobody else can find it after that: the caller has to free
+ * it, with the preemption enabled. It has layout_lock, or it's the last user of
+ * the address space.
  */
 void process_remove_user_mapping(struct user_mapping *um)
 {
-    ASSERT(!is_preemption_enabled());
+    if (um->h)
+        vfs_unregister_mapping(um);
 
     list_remove(&um->pi_node);
-    list_remove(&um->inode_node);
 }
 
 /*
@@ -252,9 +254,9 @@ void remove_all_user_mappings(struct process *pi)
 }
 
 /*
- * Removes the mappings of files of a process that is ending, one at a time: the
- * preemption is disabled only while the pages of one are un-mapped. Nobody else
- * changes the list, as the other tasks reach a mapping only from its file.
+ * Removes the mappings of files of a process that is ending, one at a time, and
+ * the pages of each one in the same way. Nobody else changes the list, as the
+ * other tasks reach a mapping only from its file.
  */
 void remove_all_file_mappings(struct process *pi)
 {
@@ -267,12 +269,8 @@ void remove_all_file_mappings(struct process *pi)
         if (!um->h)
             continue;
 
-        preempt_lock_acquire(&pi->mi->aspace_lock);
-        {
-            vfs_munmap(um, um->vaddrp, um->len);
-            process_remove_user_mapping(um);
-        }
-        preempt_lock_release(&pi->mi->aspace_lock);
+        vfs_munmap(um, um->vaddrp, um->len);
+        process_remove_user_mapping(um);
         free_user_mapping(um);
     }
 }
@@ -295,8 +293,7 @@ void unmap_all_file_mappings(struct process *pi)
             continue;
 
         vfs_munmap(um, um->vaddrp, um->len);
-        list_remove(&um->inode_node);
-        list_node_init(&um->inode_node);
+        vfs_unregister_mapping(um);
     }
 }
 
@@ -331,8 +328,10 @@ void free_mappings_info(struct mappings_info *mi)
         kfree2(mi->mmap_heap, kmalloc_get_heap_struct_size());
     }
 
-    list_for_each_ro(um, &mi->mappings, pi_node)
-        list_remove(&um->inode_node);
+    list_for_each_ro(um, &mi->mappings, pi_node) {
+        if (um->h)
+            vfs_unregister_mapping(um);
+    }
 
     free_user_mappings(&mi->mappings);
     kmutex_destroy(&mi->layout_lock);

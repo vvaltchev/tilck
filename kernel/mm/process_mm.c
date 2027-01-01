@@ -428,9 +428,9 @@ do_mmap_int(struct fs_handle_base *handle,
         preempt_lock_acquire(&mi->aspace_lock);
         {
             mmap_free_addresses(pi, um->vaddrp, actual_len);
-            process_remove_user_mapping(um);
         }
         preempt_lock_release(&mi->aspace_lock);
+        process_remove_user_mapping(um);
         free_user_mapping(um);
         return rc;
     }

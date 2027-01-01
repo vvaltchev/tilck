@@ -1387,6 +1387,15 @@ int vfs_munmap(struct user_mapping *um, void *vaddr, size_t len)
     return fops->munmap(um, vaddr, len);
 }
 
+void vfs_unregister_mapping(struct user_mapping *um)
+{
+    struct fs_handle_base *hb = um->h;
+    const struct file_ops *fops = hb->fops;
+
+    if (fops->unregister_mapping)
+        fops->unregister_mapping(um);
+}
+
 bool vfs_handle_fault(struct user_mapping *um, void *va, bool rw)
 {
     struct fs_handle_base *hb = um->h;

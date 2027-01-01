@@ -10,6 +10,7 @@ static const struct file_ops static_ops_ramfs =
     .ioctl = ramfs_ioctl,
     .mmap = ramfs_mmap,
     .munmap = ramfs_munmap,
+    .unregister_mapping = ramfs_unregister_mapping,
     .handle_fault = ramfs_handle_fault,
 };
 

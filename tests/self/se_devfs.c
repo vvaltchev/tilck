@@ -210,9 +210,16 @@ slowmap_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 static int
 slowmap_munmap(struct user_mapping *um, void *vaddrp, size_t len)
 {
-    const size_t count = len >> PAGE_SHIFT;
+    /* As generic_fs_munmap(), but the pages are ours: they have to be freed */
+    for (size_t off = 0; off < len; off += PAGE_SIZE) {
 
-    unmap_pages_permissive(um->pi->pdir, vaddrp, count, true /* do_free */);
+        preempt_lock_acquire(&um->mi->aspace_lock);
+        {
+            unmap_page_permissive(um->pi->pdir, vaddrp + off, true);
+        }
+        preempt_lock_release(&um->mi->aspace_lock);
+    }
+
     return 0;
 }
 

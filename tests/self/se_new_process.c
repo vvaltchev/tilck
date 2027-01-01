@@ -37,12 +37,23 @@ struct parent_state {
  * open file.
  */
 static struct list file_mappings = STATIC_LIST_INIT(file_mappings);
-static fs_handle mapped_file;
+
+static void mapped_file_unregister(struct user_mapping *um)
+{
+    list_remove(&um->inode_node);
+    list_node_init(&um->inode_node);
+}
+
+/* An open file that does just that: nobody reads it, nor maps it */
+static const struct file_ops mapped_file_ops = {
+    .unregister_mapping = mapped_file_unregister,
+};
+
+static struct fs_handle_base mapped_file = { .fops = &mapped_file_ops };
 
 static int get_mapped_file_refs(void)
 {
-    struct fs_handle_base *const hb = mapped_file;
-    return get_ref_count(hb);
+    return get_ref_count(&mapped_file);
 }
 
 static void get_parent_state(struct process *pi, struct parent_state *s)
@@ -177,7 +188,7 @@ static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
          * at the count of the open file.
          */
         um[i] = new_user_mapping(pi->mi, USER_MAPPING_MMAP,
-                                 pi, mapped_file, NULL, PAGE_SIZE, 0, 0);
+                                 pi, &mapped_file, NULL, PAGE_SIZE, 0, 0);
         VERIFY(um[i] != NULL);
         list_add_tail(&file_mappings, &um[i]->inode_node);
     }
@@ -213,9 +224,7 @@ void selftest_new_process_oom(void)
         return;
     }
 
-    /* Any file is fine */
-    VERIFY(vfs_open("/dev/null", &mapped_file, O_RDONLY, 0) == 0);
-
+    retain_obj(&mapped_file);        /* our reference: nobody closes it */
     disable_preemption();
     disable_interrupts(&var);
     {
@@ -223,7 +232,7 @@ void selftest_new_process_oom(void)
     }
     enable_interrupts(&var);
     enable_preemption();
-    vfs_close(mapped_file);
+    release_obj(&mapped_file);
 
     printk("fork(): %u failures\n", fork);
     printk("vfork(): %u failures\n", vfork);
