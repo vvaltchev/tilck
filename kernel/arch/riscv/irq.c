@@ -7,6 +7,7 @@
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/worker_thread.h>
@@ -18,6 +19,15 @@ extern struct irq_data irq_datas[MAX_IRQ_NUM];
 extern ulong irq_bitmap[MAX_IRQ_NUM / (sizeof(ulong) * 8)];
 
 struct list irq_handlers_lists[MAX_IRQ_NUM];
+
+/*
+ * Guards irq_handlers_lists: who handles each interrupt. The tasks add and
+ * remove the handlers, and a handler can remove itself, as
+ * measure_bogomips_irq_handler() does. The last one that goes away masks the
+ * interrupt, with the lock held. To call the handlers, generic_irq_handler()
+ * goes through a list without the lock: see there.
+ */
+static struct irq_lock irq_handlers_lock = STATIC_IRQ_LOCK(LRANK_IRQ_HANDLERS);
 
 void irq_set_mask(int irq)
 {
@@ -75,27 +85,26 @@ bool irq_is_masked(int irq)
 /* This installs a custom IRQ handler for the given IRQ */
 void irq_install_handler(u8 irq, struct irq_handler_node *n)
 {
-    ulong var;
-    disable_interrupts(&var);
+    ASSERT(!in_irq()); /* see the rule in irq.h */
+    irq_lock_acquire(&irq_handlers_lock);
     {
         list_add_tail(&irq_handlers_lists[irq], &n->node);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&irq_handlers_lock);
     irq_clear_mask(irq);
 }
 
 /* This clears the handler for a given IRQ */
 void irq_uninstall_handler(u8 irq, struct irq_handler_node *n)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&irq_handlers_lock);
     {
         list_remove(&n->node);
 
         if (list_is_empty(&irq_handlers_lists[irq]))
             irq_set_mask(irq);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&irq_handlers_lock);
 }
 
 int get_irq_num(regs_t *context)

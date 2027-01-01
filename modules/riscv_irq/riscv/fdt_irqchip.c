@@ -69,6 +69,12 @@ enum irq_action generic_irq_handler(u8 irq)
     struct irq_handler_node *pos;
     enum irq_action hret = IRQ_NOT_HANDLED;
 
+    /*
+     * A handler can enable the interrupts, so irq_handlers_lock (see irq.c)
+     * cannot be held here. No task runs until the end of the loop and, by the
+     * rule in irq.h, a handler can change the lists only by removing itself.
+     * That's fine, as list_remove() leaves the `next` of the element as it was.
+     */
     list_for_each_ro(pos, &irq_handlers_lists[irq], node) {
 
         hret = pos->handler(pos->context);
