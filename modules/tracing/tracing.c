@@ -19,6 +19,7 @@
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/interrupts.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/errno.h>
 
 #include <tilck/mods/tracing.h>
@@ -47,6 +48,13 @@ struct symbol_node {
 static struct kcond tracing_cond;
 static struct ringbuf tracing_rb;
 static void *tracing_buf;
+
+/*
+ * Guards `tracing_rb`, the events that nobody has read yet. What printk()
+ * prints is an event too, so the interrupt handlers write there as the tasks
+ * do. Only tasks read. For the same reason, no printk() with this lock held.
+ */
+static struct irq_lock tracing_rb_lock = STATIC_IRQ_LOCK(LRANK_TRACING);
 
 static u32 syms_count;
 static struct symbol_node *syms_buf;
@@ -294,21 +302,23 @@ trace_syscall_exit_save_params(const struct syscall_info *si,
 static void
 enqueue_trace_event(struct trace_event *e)
 {
-    ulong var;
     bool success;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&tracing_rb_lock);
     {
         success = ringbuf_write_elem(&tracing_rb, e);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&tracing_rb_lock);
 
-    if (success && !in_irq()) {
+    if (success && !in_irq() && !is_any_irq_lock_held()) {
         /*
-         * Signal the condition only we succeeded in writing the event to our
-         * ring buffer and we're not inside an IRQ handler. Not signaling a few
-         * events is not a problem because by the reader cannot be stuck forever
-         * and it *must* give up and retry periodically.
+         * Signal the condition only if we succeeded in writing the event to our
+         * ring buffer, we're not inside an IRQ handler and our caller holds no
+         * irq_lock. The last one can happen because printk() works with any
+         * lock held: to wake up the reader there would change the state of a
+         * task in the middle of somebody else's work on the same things. Not
+         * signaling a few events is not a problem because the reader cannot be
+         * stuck forever: it *must* give up and retry periodically.
          */
         kcond_signal_one(&tracing_cond);
     }
@@ -522,12 +532,12 @@ bool read_trace_event_noblock(struct trace_event *e)
 
     /* We must NOT consume trace events from IRQ handlers, of course */
     ASSERT(!in_irq());
-    ASSERT(are_interrupts_enabled());
-    disable_interrupts_forced();
+
+    irq_lock_acquire(&tracing_rb_lock);
     {
         success = ringbuf_read_elem(&tracing_rb, e);
     }
-    enable_interrupts_forced();
+    irq_lock_release(&tracing_rb_lock);
     return success;
 }
 
@@ -920,14 +930,13 @@ set_traced_syscalls(const char *s)
 int
 tracing_get_in_buffer_events_count(void)
 {
-    ulong var;
     int rc;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&tracing_rb_lock);
     {
         rc = (int)ringbuf_get_elems(&tracing_rb); // integer narrowing
     }
-    enable_interrupts(&var);
+    irq_lock_release(&tracing_rb_lock);
     return rc;
 }
 
@@ -1423,17 +1432,25 @@ alloc_trace_printk_buf(void)
 void
 init_trace_printk(void)
 {
-    if (__trace_printk_initialized)
-        return;
+    /*
+     * Who comes second finds it done, also a printk() in an interrupt handler:
+     * otherwise, the events already in the buffer would be lost.
+     */
+    irq_lock_acquire(&tracing_rb_lock);
+    {
+        if (!__trace_printk_initialized) {
 
-    ASSERT(tracing_buf != NULL);
-    ringbuf_init(&tracing_rb,
-                 TRACE_BUF_SIZE / sizeof(struct trace_event),
-                 sizeof(struct trace_event),
-                 tracing_buf);
+            ASSERT(tracing_buf != NULL);
+            ringbuf_init(&tracing_rb,
+                         TRACE_BUF_SIZE / sizeof(struct trace_event),
+                         sizeof(struct trace_event),
+                         tracing_buf);
 
-    kcond_init(&tracing_cond);
-    __trace_printk_initialized = true;
+            kcond_init(&tracing_cond);
+            __trace_printk_initialized = true;
+        }
+    }
+    irq_lock_release(&tracing_rb_lock);
 }
 
 void
