@@ -594,15 +594,15 @@ today.</p>
 <tr><td class="num">6100</td><td class="r">SIGNALS</td><td class="n">process.signals_lock</td><td>one in each process</td>
     <td>The signals of a process</td>
     <td><span class="pill ok">decided</span> Several together, only with <code>TASKS</code> held (law 3), for now.</td></tr>
-<tr><td class="num">6400</td><td class="r">ASPACE</td><td class="n">mappings_info.aspace_lock</td><td>one in each address space</td>
-    <td>The mappings and the heap of a process</td>
-    <td>Outside the next two in a page fault. <b>After <code>TASKS</code></b>, as <code>fork()</code> will take them in that order.</td></tr>
-<tr><td class="num">6700</td><td class="r">FILE_BLOCKS</td><td class="n">ramfs_inode.blocks_lock</td><td>one in each inode</td>
+<tr><td class="num">6400</td><td class="r">FILE_BLOCKS</td><td class="n">ramfs_inode.blocks_lock</td><td>one in each inode</td>
     <td>The blocks of a file, and who maps them</td>
-    <td>Inside <code>ASPACE</code>, outside <code>SHARED_PTABLES</code>.</td></tr>
+    <td>Outside <code>ASPACE</code>, since 2027-01-01: before, it was the opposite. <b>No tie with the ones above.</b></td></tr>
+<tr><td class="num">6700</td><td class="r">ASPACE</td><td class="n">mappings_info.aspace_lock</td><td>one in each address space</td>
+    <td>The page tables, and the bounds of each mapping</td>
+    <td>Inside the lock of a file, which changes the pages of every address space that maps it, one after the other.</td></tr>
 <tr><td class="num">7000</td><td class="r">SHARED_PTABLES</td><td class="n">shared_ptables_lock</td><td>global, i386</td>
     <td>The page tables shared after a fork</td>
-    <td>Inside the two above.</td></tr>
+    <td>Inside <code>ASPACE</code>, or alone.</td></tr>
 <tr><td class="num">7300</td><td class="r">PSS_TREE</td><td class="n">mnt_fs.pss_tree_lock</td><td>one in each file system</td>
     <td>The tree of the files in use as a program or for writing</td>
     <td><b>No tie with the three above.</b></td></tr>
@@ -641,8 +641,8 @@ take none.</p>
     then FILE_BLOCKS, SHARED_PTABLES, KMALLOC if a page has to be made.</li>
 <li><b>Ctrl+C:</b> TTY, TASKS, SIGNALS of each process of the group, and of
     its parent when it ends.</li>
-<li><b>A page fault on a mapped file:</b> ASPACE, FILE_BLOCKS,
-    SHARED_PTABLES, KMALLOC.</li>
+<li><b>A page fault on a mapped file:</b> ASPACE_LAYOUT, which can wait, and then
+    FILE_BLOCKS, ASPACE, KMALLOC. Since 2027-01-01.</li>
 <li><b>A write on a terminal:</b> TERM_WRITE, DRAWING, FPU_CONTEXT.</li>
 </ul>
 </details>
@@ -859,7 +859,10 @@ not fit as they are.</p>
     That is SIGNALS, then TASKS: against the list. They will have to take the
     tasks' lock first. It belongs to the design of the signals for the
     threads, which is mine to write.</li>
-<li><b>A file that is mapped by many processes.</b> A page fault goes from
+<li><b>A file that is mapped by many processes.</b>
+    <span class="pill ok">done on 2027-01-01</span> The order is the file first, now: a
+    page fault of a file has the mutex of the address space, and not
+    <code>aspace_lock</code>, so nothing needs the opposite. How it was: a page fault goes from
     the address space to the blocks of the file. A truncate or a write holds
     the blocks of the file and changes the page tables of every process that
     maps it, without their address space's lock. If it took them, that would

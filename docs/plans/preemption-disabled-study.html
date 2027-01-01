@@ -599,7 +599,8 @@ not obvious had a second review, just for its corner cases.</p>
     to its end.</b> In the list it is one line, <code>fault_entry()</code>, but
     it is the reason for many of the others: the handler cannot wait, so
     whatever it touches needs a guard that does not sleep.
-    <a href="#paths">Chapter 4</a>.</li>
+    <a href="#paths">Chapter 4</a>. <span class="pill ok">done on 2027-01-01</span> The page of a mapped file is
+    handled with the preemption on now, and can wait.</li>
 <li><b>An exit frees all the memory of the process in one preemption-disabled
     section.</b> What keeps it there is an order between two steps, not somebody
     to keep out. <a href="#worst">Chapter 5</a>.</li>
@@ -705,16 +706,17 @@ and whoever wakes up a task that has to run before the current one
     <code>enable_preemption_nosched()</code>. For the system calls that run all
     in one preemption-disabled section, that is the whole call.</td></tr>
 <tr><td><b>The way back from a fault</b>, <code>fault_entry()</code></td>
-    <td><b>No</b>, in the same way. A page fault is all one preemption-disabled
-    section, so a wake-up that comes during a page fault still waits for the
-    next tick.</td></tr>
+    <td><b>No</b>, in the same way. A page to copy on write is all one
+    preemption-disabled section, so a wake-up that comes during it still waits for
+    the next tick. For the page of a mapped file, since 2027-01-01, only the last
+    steps are like that.</td></tr>
 </table></div>
 <div class="gd one"><div class="gd-head"><span><b>The two ends that do not look</b></span><span><code>fault_entry(), kernel/interrupts.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">    <mark tabindex="0" title="The whole handler of a fault runs with the preemption disabled: a wake-up that comes from here on only leaves the request.">disable_preemption()</mark>;</span><span class="l">    enable_interrupts_forced();</span><span class="l"> </span><span class="l">    handle_fault(r);</span><span class="l gap">&#8942;</span><span class="l">    if (!in_syscall(get_curr_task()))</span><span class="l">        process_signals(get_curr_task(), sig_in_fault, r);</span><span class="l"> </span><span class="l">    /*</span><span class="l">     * As in syscall_entry(), nobody can preempt us between the check above and</span><span class="l">     * the return to user space: a stop signal sent there would be missed.</span><span class="l">     */</span><span class="l">    <mark tabindex="0" title="With the interrupts disabled the scheduler cannot be called: so the look at the request has to come before this line, and before the signals are processed.">disable_interrupts_forced()</mark>;</span><span class="l">    <mark tabindex="0" title="The preemption-disabled section ends here, and nobody looks at the request. The task goes back to user mode, and the task that was woken up waits for the next interrupt.">enable_preemption_nosched()</mark>;</span></pre></div></div></div>
 <p>What it would take: one look at the request on the way back to user mode,
 before the signals are processed, as they have to be the last thing. It is a
 change in the hottest path of the kernel, next to a check that must not be
-missed, so it is not done: it is a proposal, to decide together with the
-design of the page fault that can wait.</p>
+missed, so it is not done. <span class="pill warn">open</span> The page fault that
+can wait, of 2027-01-01, did not need it.</p>
 
 <div class="gd one"><div class="gd-head"><span><b>The end of a preemption-disabled section</b></span><span><code>enable_preemption(), kernel/sched.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">void enable_preemption(void)</span><span class="l">{</span><span class="l">    int oldval = atomic_fetch_sub(&amp;__disable_preempt, 1);</span><span class="l"> </span><span class="l">    ASSERT(oldval &gt; 0);</span><span class="l"> </span><span class="l">    if (<mark tabindex="0" title="A build option. It was OFF by default, and ON in the two CI workflows of i386 and riscv64: what CI tested and what ran by default were different here. ON by default since 2026-12-30.">KRN_RESCHED_ENABLE_PREEMPT</mark>) {</span><span class="l">        if (oldval == 1 &amp;&amp; need_reschedule() &amp;&amp; are_interrupts_enabled())</span><span class="l">            <mark tabindex="0" title="Without the option, this line does not exist: a task that was woken up during the preemption-disabled section waits for the next interrupt.">schedule()</mark>;</span><span class="l">    }</span><span class="l">}</span></pre></div></div></div>
 
@@ -1038,7 +1040,67 @@ below.</p>
 of where it is called from. The page fault is the one that matters.</p>
 </div>
 
-<h3>The page fault</h3>
+<h3 id="pfault">The page fault</h3>
+<div class="short">
+<p><span class="pill ok">done on 2027-01-01</span> &nbsp; There are two kinds of page faults, and since 2027-01-01 they
+are handled in two ways.</p>
+</div>
+<div class="tbl"><table>
+<tr><th></th><th>A page to copy on write</th><th>The page of a mapped file</th></tr>
+<tr><td><b>Where it comes from</b></td><td>Anywhere, also a copy of the kernel in the
+    middle of a task switch</td><td>User mode only, where a task holds no lock</td></tr>
+<tr><td><b>What it needs</b></td><td>The page tables</td><td>The list of the mappings, and
+    the file</td></tr>
+<tr><td><b>Can it wait?</b></td><td><b>Never.</b> As before, all of it is one
+    preemption-disabled section</td><td><b>Yes</b>, like a system call: the preemption is
+    on, and a file can sleep in it</td></tr>
+<tr><td><b>Its locks</b></td><td>None of the address space</td><td><code>layout_lock</code>, the
+    <code>kmutex</code> of the address space, for all of it. The file acquires its own
+    ones inside</td></tr>
+</table></div>
+<ul>
+<li><b>What is better now:</b> the search of the mapping, in a list as long as the
+    program wants, can be preempted. And a file system that reads a disk in a page fault is
+    possible: none does yet.</li>
+<li><b>What it costs:</b> while a file waits in a fault, the other threads of the same
+    process wait too, if they call <code>mmap()</code> or <code>brk()</code>, or if they
+    have a fault on a file. Linux avoids that: it gives up the lock and starts again. It is
+    left out until somebody needs it.</li>
+<li><b>A real-time process</b> is not touched by this: by its rules it never has a page
+    fault that waits.</li>
+</ul>
+<p>Who guards what, in an address space:</p>
+<div class="tbl"><table>
+<tr><th>The lock</th><th>What it guards</th><th>For how long</th></tr>
+<tr><td><code>layout_lock</code>, a <code>kmutex</code></td><td>The list of the mappings, the
+    heap of the addresses, the break</td><td>A whole <code>mmap()</code>,
+    <code>munmap()</code>, <code>brk()</code>, <code>fork()</code> or fault of a file</td></tr>
+<tr><td><code>aspace_lock</code>, a <code>preempt_lock</code></td><td>The page tables, and the
+    bounds of each mapping</td><td>One page</td></tr>
+</table></div>
+<p class="cap">Not true yet for the four that are left: <code>munmap()</code>,
+<code>fork()</code>, <code>execve()</code> and the end of an exit disable the preemption for
+all of their work. They are the next ones.</p>
+<details class="more">
+<summary>Details: the code, before and now</summary>
+<div class="gd"><div class="gd-head"><span><b>The handler of a page fault, i386</b></span><span><code>kernel/arch/i386/paging.c</code></span></div><div class="gd-cols"><div>Before</div><div>Now</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">    um = <mark tabindex="0" title="A walk of the list of the mappings, with the preemption disabled. Every mmap() makes it longer.">process_get_user_mapping</mark>((void *)vaddr);</span><span class="l gap">&#8942;</span><span class="l">    if (um &amp;&amp; um-&gt;h) {</span><span class="l gap">&#8942;</span><span class="l">            if (make_ptables_private(get_curr_pdir(), (void *)vaddr, 1))</span><span class="l">                return handle_cow_out_of_mem(r);</span><span class="l"> </span><span class="l">            if (vfs_handle_fault(um, (void *)<mark tabindex="0" title="p: was the page there, when the CPU faulted? True only if nothing ran in the meanwhile.">vaddr, p, rw</mark>))</span><span class="l">                return;</span><span class="l"> </span><span class="l">            sig = SIGBUS;</span></pre></div><div class="pane new"><pre><span class="l">    <mark tabindex="0" title="Only for a fault that comes from user mode: an ASSERT checks it. The address of the fault, which another fault would overwrite, was read before.">user_fault_enable_preemption</mark>(r);</span><span class="l">    {</span><span class="l">        rc = <mark tabindex="0" title="The same function for i386, for riscv64, and for a read() or a write() that prepares the memory of its caller.">user_load_file_page</mark>(vaddr, rw);</span><span class="l">    }</span><span class="l">    user_fault_disable_preemption(r);</span><span class="l"> </span><span class="l">    if (!rc)</span><span class="l">        return;</span><span class="l"> </span><span class="l">    if (rc == -ENOMEM)</span><span class="l">        return handle_cow_out_of_mem(r);</span></pre></div></div></div>
+<div class="gd one"><div class="gd-head"><span><b>The work, for who faults and for who prepares a copy</b></span><span><code>kernel/mm/process_mm_base.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">    <mark tabindex="0" title="It can sleep here, if another thread is in the middle of an mmap(), for example.">kmutex_lock</mark>(&amp;mi-&gt;layout_lock);</span><span class="l">    {</span><span class="l">        um = <mark tabindex="0" title="Looked up after the wait: what was true at the time of the fault might not be true anymore.">process_get_user_mapping</mark>(TO_PTR(vaddr));</span><span class="l gap">&#8942;</span><span class="l">        if (um &amp;&amp; um-&gt;h &amp;&amp; ((um-&gt;prot &amp; PROT_WRITE) || !write)) {</span><span class="l gap">&#8942;</span><span class="l">            rc = make_ptables_private(get_curr_pdir(), TO_PTR(vaddr), 1);</span><span class="l"> </span><span class="l">            if (!rc &amp;&amp; !<mark tabindex="0" title="The file can sleep in it. The mapping cannot go away, as munmap() needs the same lock.">vfs_handle_fault</mark>(um, TO_PTR(vaddr), write))</span><span class="l">                rc = <mark tabindex="0" title="The file has nothing there, as past its end: a SIGBUS for the program.">-ENXIO</mark>;</span><span class="l">        }</span><span class="l">    }</span><span class="l">    kmutex_unlock(&amp;mi-&gt;layout_lock);</span></pre></div></div></div>
+<div class="gd"><div class="gd-head"><span><b>ramfs: what it does with the page that it finds</b></span><span><code>kernel/fs/ramfs/mmap.c.h</code></span></div><div class="gd-cols"><div>Before</div><div>Now</div></div><div class="gd-panes"><div class="pane old"><pre><span class="l">    if (p) {</span><span class="l gap">&#8942;</span><span class="l">        ASSERT(rw);</span><span class="l">        <mark tabindex="0" title="It fails an ASSERT if the page is not there: a truncate by another process, between the fault and this line, would be enough.">unmap_page</mark>(pi-&gt;pdir, page_vaddr, false);</span><span class="l">    }</span></pre></div><div class="pane new"><pre><span class="l">    preempt_lock_acquire(&amp;um-&gt;mi-&gt;<mark tabindex="0" title="Inside the lock of the file: the order of the two is the opposite of before.">aspace_lock</mark>);</span><span class="l">    {</span><span class="l">        <mark tabindex="0" title="Whatever the page shows now, or nothing, it goes away.">unmap_page_permissive</mark>(pdir, page_vaddr, false);</span><span class="l">        rc = <mark tabindex="0" title="What the file has there at this moment. The two lines are one step.">ramfs_map_file_page</mark>(pdir, um, page_vaddr, block);</span><span class="l">    }</span><span class="l">    preempt_lock_release(&amp;um-&gt;mi-&gt;aspace_lock);</span></pre></div></div></div>
+<p>Three things had to change with it:</p>
+<ul>
+<li><b>The order of two locks.</b> A change of a file changes the pages of every process
+    that maps it. So the lock of the file comes first, and then one address space at a
+    time: see <a href="lock-ranking.html#later">the page about the ranks</a>.</li>
+<li><b>The kernel stack, on i386.</b> A task that slept in a fault went back to user mode
+    with the CPU looking for its kernel stack in the middle of it. Some faults in a row
+    would have gone deeper each time. Now it is always the top.</li>
+<li><b>The pages of FAT, sysfs and the framebuffer</b> are mapped with
+    <code>aspace_lock</code> too. Today nothing breaks without it. With threads, a page
+    could have ended in the address space of another process.</li>
+</ul>
+</details>
+<details class="more">
+<summary>Details: how it was, and why it could change</summary>
 <div class="gd one"><div class="gd-head"><span><b>The entry of a page fault</b></span><span><code>fault_entry(), kernel/interrupts.c</code></span></div><div class="gd-panes"><div class="pane"><pre><span class="l">    get_curr_task()-&gt;running_in_kernel++;</span><span class="l">    push_nested_interrupt(regs_intnum(r));</span><span class="l">    <mark tabindex="0" title="The counter goes up here and comes down only after the fault is handled. A system call does the same, but turns the preemption on again right away, in do_syscall(). A fault never does.">disable_preemption()</mark>;</span><span class="l">    enable_interrupts_forced();</span><span class="l"> </span><span class="l">    <mark tabindex="0" title="Copy-on-write, the page of a mapped file, the signal for a bad address: all of it in the preemption-disabled section of the entry.">handle_fault(r)</mark>;</span></pre></div></div></div>
 
 <p>The longest thing that a fault does: it allocates a page, copies or zeroes
@@ -1065,11 +1127,10 @@ different:</p>
     taken, as the comment above it says. So <b>both could wait for the lock
     of the inode</b> <span class="pill warn">my inference</span>.</li>
 </ul>
-<p>If they did, the tree of the blocks would have one guard, the lock of the
-inode, and not two. The list of the mappings of the file would still need its
-preemption-disabled sections: <code>fork()</code>, <code>munmap()</code>,
-<code>execve()</code> and the exit change it inside theirs. A real-time process
-is not touched by this: by its rules it never has a page fault that waits.</p>
+<p>That is how it is now. The tree of the blocks of ramfs still has two guards, the lock of
+the inode and <code>blocks_lock</code>: now that its fault can wait, it could acquire the
+first one, and then the second would be just for who maps the file. It is not done.</p>
+</details>
 
 <h3>The system calls that run all in one preemption-disabled section</h3>
 <p>Nine entries of the i386 table and six of the riscv64 one have
