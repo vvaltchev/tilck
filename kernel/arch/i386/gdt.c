@@ -6,6 +6,7 @@
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/errno.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/user.h>
@@ -22,12 +23,31 @@ static struct gdt_entry *gdt = initial_gdt_in_bss;
 static s32 *gdt_refcount = initial_gdt_refcount_in_bss;
 
 /*
- * Guards the table and the slots of a process (`gdt_entries`): a free entry is
- * still free when it gets used, and the table does not change while it's copied
- * to a bigger one. fork(), execve() and exit() change the ref-counts too: they
- * don't acquire it, but they do that with the preemption disabled.
+ * The GDT has two locks, because both our code and the CPU read it.
+ *
+ * gdt_lock is for our code, and it's held for a whole operation: to look for a
+ * free entry and use it, to copy the table to a bigger one, or to change the
+ * slots of a process (`gdt_entries`). Only the tasks change the GDT, so nothing
+ * changes there in the meanwhile. fork(), execve() and exit() do not acquire it
+ * to add or drop a reference to an entry, but they do that with the preemption
+ * disabled.
  */
 static struct preempt_lock gdt_lock = STATIC_PREEMPT_LOCK(LRANK_GDT);
+
+/*
+ * This one is for the CPU, and it's held just for the change itself, also by
+ * who holds gdt_lock. It guards `gdt`, `gdt_size`, `gdt_refcount` and all the
+ * entries.
+ *
+ * The CPU reads an entry whenever it loads a segment register. At an interrupt,
+ * it does that for the segments of the kernel and, when the handler returns,
+ * for the ones of the interrupted code: see kernel_entry_common and
+ * kernel_exit_common. It must not find there an entry half written, as that
+ * takes more than one step, nor a table with the size of another one. If the
+ * interrupted code is in the kernel, its segments are always the same two, but
+ * who changes an entry does not have to rely on that.
+ */
+static struct irq_lock gdt_table_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
 
 /*
  * Tilck doesn't use i386's tasks because they don't exist in many
@@ -87,8 +107,7 @@ gdt_set_entry(struct gdt_entry *e,
 static void
 set_entry_num(u32 n, struct gdt_entry *e)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&gdt_table_lock);
     {
         ASSERT(n < gdt_size);
         ASSERT(gdt_refcount[n] >= 0);
@@ -96,13 +115,12 @@ set_entry_num(u32 n, struct gdt_entry *e)
         gdt[n] = *e;
         gdt_refcount[n]++;
     }
-    enable_interrupts(&var);
+    irq_lock_release(&gdt_table_lock);
 }
 
 void gdt_clear_entry(u32 n)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&gdt_table_lock);
     {
         ASSERT(n < gdt_size);
         ASSERT(gdt_refcount[n] > 0);
@@ -111,13 +129,12 @@ void gdt_clear_entry(u32 n)
             bzero(&gdt[n], sizeof(struct gdt_entry));
         }
     }
-    enable_interrupts(&var);
+    irq_lock_release(&gdt_table_lock);
 }
 
 void gdt_entry_inc_ref_count(u32 n)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&gdt_table_lock);
     {
         ASSERT(n < gdt_size);
         ASSERT(gdt_refcount[n] > 0);
@@ -125,7 +142,7 @@ void gdt_entry_inc_ref_count(u32 n)
 
         gdt_refcount[n]++;
     }
-    enable_interrupts(&var);
+    irq_lock_release(&gdt_table_lock);
 }
 
 static void
@@ -180,14 +197,14 @@ static NODISCARD int gdt_expand(void)
         memcpy(new_gdt, gdt, sizeof(struct gdt_entry) * gdt_size);
         memcpy(new_gdt_refcount, gdt_refcount, sizeof(s32) * gdt_size);
 
-        disable_interrupts_forced();
+        irq_lock_acquire(&gdt_table_lock);
         {
             gdt = new_gdt;
             gdt_size = new_size;
             gdt_refcount = new_gdt_refcount;
             load_gdt(new_gdt, new_size);
         }
-        enable_interrupts_forced();
+        irq_lock_release(&gdt_table_lock);
     }
     preempt_lock_release(&gdt_lock);
 
