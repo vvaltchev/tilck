@@ -28,7 +28,17 @@ int console_irq;
 static struct list drv_list = STATIC_LIST_INIT(drv_list);
 static struct list serials = STATIC_LIST_INIT(serials);
 static struct fdt_serial_dev *x86port2uart[4];
+static int serials_count;
 static bool init_done = false;
+
+/*
+ * It guards the ports: `serials`, `x86port2uart`, `serials_count` and, for the
+ * first one, `console_irq`. Who registers a port changes all of them in one
+ * step, as two drivers can do that at the same time. Who uses a port, also in
+ * an interrupt handler, needs no lock because it reads just one pointer of the
+ * table: a port is ready before it goes there, and then it stays forever.
+ */
+static struct preempt_lock serials_lock = STATIC_PREEMPT_LOCK(LRANK_LEAF);
 
 static struct fdt_serial_dev *get_fdt_serial_by_port(u16 port)
 {
@@ -146,46 +156,52 @@ int fdt_serial_register(void *priv,
                         int irq, irq_handler_t handler)
 {
     struct fdt_serial_dev *serial;
-    static int cnt = 0;
+    int rc = 0;
 
     serial = kzmalloc(sizeof(*serial));
     if (!serial)
         return -ENOMEM;
-
-    ++cnt;
-    if (cnt == 1) {
-        serial->x86_port = X86_PC_COM1;
-        serial->x86_irq = X86_PC_COM1_COM3_IRQ;
-        x86port2uart[0] = serial;
-        console_irq = irq;
-    } else if (cnt == 2) {
-        serial->x86_port = X86_PC_COM2;
-        serial->x86_irq = X86_PC_COM2_COM4_IRQ;
-        x86port2uart[1] = serial;
-    } else if (cnt == 3) {
-        serial->x86_port = X86_PC_COM3;
-        serial->x86_irq = X86_PC_COM1_COM3_IRQ;
-        x86port2uart[2] = serial;
-    } else if (cnt == 4) {
-        serial->x86_port = X86_PC_COM4;
-        serial->x86_irq = X86_PC_COM2_COM4_IRQ;
-        x86port2uart[3] = serial;
-    } else {
-        return -ENODEV;
-    }
 
     serial->priv = priv;
     serial->ops = ops;
     serial->irq_node.handler = handler;
     serial->irq_node.context = serial;
     list_node_init(&serial->irq_node.node);
+    list_node_init(&serial->node);
 
+    preempt_lock_acquire(&serials_lock);
+    {
+        if (serials_count == 0) {
+            serial->x86_port = X86_PC_COM1;
+            serial->x86_irq = X86_PC_COM1_COM3_IRQ;
+            console_irq = irq;
+        } else if (serials_count == 1) {
+            serial->x86_port = X86_PC_COM2;
+            serial->x86_irq = X86_PC_COM2_COM4_IRQ;
+        } else if (serials_count == 2) {
+            serial->x86_port = X86_PC_COM3;
+            serial->x86_irq = X86_PC_COM1_COM3_IRQ;
+        } else if (serials_count == 3) {
+            serial->x86_port = X86_PC_COM4;
+            serial->x86_irq = X86_PC_COM2_COM4_IRQ;
+        } else {
+            rc = -ENODEV;
+        }
+
+        if (!rc) {
+            x86port2uart[serials_count++] = serial;
+            list_add_tail(&serials, &serial->node);
+        }
+    }
+    preempt_lock_release(&serials_lock);
+
+    if (rc) {
+        kfree2(serial, sizeof(*serial));
+        return rc;
+    }
+
+    /* From here on its interrupts can come: all that they need is ready */
     irq_install_handler(irq, &serial->irq_node);
-
-    disable_preemption();
-    list_add_tail(&serials, &serial->node);
-    enable_preemption();
-
     init_done = true;
     return 0;
 }
