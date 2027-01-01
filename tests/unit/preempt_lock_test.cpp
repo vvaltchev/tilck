@@ -191,3 +191,30 @@ TEST_F(preempt_lock_test, release_of_another_instance)
     }
     preempt_lock_release(&a);
 }
+
+/* Who sleeps gives up the lock: it must have acquired it just once */
+TEST_F(preempt_lock_test, sleep_with_the_lock_not_held_once)
+{
+    struct preempt_lock l = STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    expect_panic("l->count == 1", [&]() {
+        preempt_lock_sleep(&l);
+    });
+
+    /* Twice: after one release, somebody else still needs the lock */
+    preempt_lock_acquire(&l);
+    preempt_lock_acquire(&l);
+    {
+        expect_panic("l->count == 1", [&]() {
+            preempt_lock_sleep(&l);
+        });
+
+        /* The child process died: here the lock is still held, twice */
+        ASSERT_EQ(l.count, 2u);
+    }
+    preempt_lock_release(&l);
+    preempt_lock_release(&l);
+}
