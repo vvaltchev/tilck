@@ -197,8 +197,9 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
 {
     struct task *curr = get_curr_task();
     struct task *chtask = NULL;
-    int chtask_tid = -1;
-    int rc;
+    u64 user_ticks, kernel_ticks;
+    int chtask_tid, rc;
+    s32 wstatus;
     u16 wobj_extra = NO_EXTRA;
 
     if ((u32)options & ~WAIT4_OPTIONS)
@@ -211,20 +212,19 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
         wobj_extra |= WEXTRA_TASK_CONTINUED;
 
     ASSERT(are_interrupts_enabled());
+    preempt_lock_acquire(&tasks_lock);
 
     while (true) {
 
         struct list *wait_list = NULL;
         u32 child_count = 0;
 
-        disable_preemption();
-
         if (tid > 0) {
 
             struct task *waited_task = get_task(tid);
 
             if (!waited_task || !task_is_parent(curr, waited_task)) {
-                enable_preemption();
+                preempt_lock_release(&tasks_lock);
                 return -ECHILD;
             }
 
@@ -241,53 +241,61 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
                                                    &child_count);
         }
 
-        if (chtask) {
-            chtask_tid = chtask->tid;
-            break; /* note: leave the preemption disabled */
-        }
+        if (chtask)
+            break;
 
         /* No chtask has been found */
 
         if (!child_count) {
             /* No children to wait for */
-            enable_preemption();
+            preempt_lock_release(&tasks_lock);
             return -ECHILD;
         }
 
         if (options & WNOHANG) {
             /* With WNOHANG we must not hang until a child changes state */
-            enable_preemption();
+            preempt_lock_release(&tasks_lock);
             return 0;
         }
 
         /*
          * Not with a signal pending: if it came before this point, who sent
-         * it could not wake us up, and nobody would do it later. The check is
-         * in the same critical section as the sleep: see kcond_wait_sig().
+         * it could not wake us up, and nobody would do it later. The check and
+         * the sleep are one step: see kcond_wait_sig().
          *
          * It's also the only check: after a wake-up, no matter why, we look at
          * the children again first. A change of theirs has to be reported even
          * if a signal is pending: often, that is their SIGCHLD.
          */
         if (pending_signals()) {
-            enable_preemption();
+            preempt_lock_release(&tasks_lock);
             return -EINTR;
         }
 
         /* Hang until a child changes state */
         prepare_to_wait_on(WOBJ_TASK, TO_PTR(tid), wobj_extra, wait_list);
-        enter_sleep_wait_state();
+        preempt_lock_sleep(&tasks_lock);
 
     } // while (true)
 
     /*
-     * The only way to get here is a positive branch in `if (chtask)`: this mean
-     * that we have a valid `chtask` and that preemption is disabled.
+     * Take the child, with all that we have to say about it. The copies to the
+     * memory of the caller come after the release, as they can have a page
+     * fault. If one of them fails, the child has been reported anyway.
      */
-    ASSERT(!is_preemption_enabled());
+    chtask_tid = chtask->tid;
+    wstatus = chtask->wstatus;
+    task_get_cpu_ticks(chtask, &user_ticks, &kernel_ticks);
+
+    if (atomic_load(&chtask->state) == TASK_STATE_ZOMBIE)
+        remove_task(chtask);
+    else
+        chtask->wstatus = 0; /* reported: see the comment in struct task */
+
+    preempt_lock_release(&tasks_lock);
 
     if (user_wstatus) {
-        rc = copy_to_user(user_wstatus, &chtask->wstatus, sizeof(s32));
+        rc = copy_to_user(user_wstatus, &wstatus, sizeof(s32));
         if (rc < 0)
             chtask_tid = rc;
     }
@@ -296,9 +304,7 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
 
         struct k_rusage ru = {0};
         struct k_timespec64 tp;
-        u64 user_ticks, kernel_ticks;
 
-        task_get_cpu_ticks(chtask, &user_ticks, &kernel_ticks);
         ticks_to_timespec(user_ticks, &tp);
 
         ru.ru_utime.tv_sec = (long) tp.tv_sec;
@@ -313,12 +319,6 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
             chtask_tid = rc;
     }
 
-    if (atomic_load(&chtask->state) == TASK_STATE_ZOMBIE)
-        remove_task(chtask);
-    else
-        chtask->wstatus = 0; /* reported: see the comment in struct task */
-
-    enable_preemption();
     return chtask_tid;
 }
 
