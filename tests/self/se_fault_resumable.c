@@ -5,6 +5,7 @@
 #include <tilck/common/utils.h>
 
 #include <tilck/kernel/fault_resumable.h>
+#include <tilck/kernel/sched.h>
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/self_tests.h>
 #include <tilck/kernel/hal.h>
@@ -100,6 +101,7 @@ static void nested_faulting_code(int level)
 
 void selftest_fault_res(void)
 {
+    const u32 in_kernel = get_curr_task()->running_in_kernel;
     u32 r;
 
     printk("fault_resumable with just printk()\n");
@@ -128,6 +130,9 @@ void selftest_fault_res(void)
                              1); // arg1: level
     printk("[level 0]: call returned %u\n", r);
     VERIFY(r == 0);
+
+    /* Each fault left the count of the faults in progress as it found it */
+    VERIFY(get_curr_task()->running_in_kernel == in_kernel);
     se_regular_end();
 }
 

@@ -91,7 +91,10 @@ void handle_resumable_fault(regs_t *r)
 {
     struct task *curr = get_curr_task();
 
-    pop_nested_interrupt(); // the fault
+    /* We don't go back to fault_entry(): undo what it did for the fault */
+    pop_nested_interrupt();
+    curr->running_in_kernel--;
+
     disable_interrupts_forced();
     set_return_register(curr->fault_resume_regs, 1u << regs_intnum(r));
     context_switch(curr->fault_resume_regs);
