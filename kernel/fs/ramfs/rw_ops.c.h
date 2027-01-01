@@ -167,16 +167,20 @@ static void ramfs_unmap_past_eof_mappings(struct ramfs_inode *i, offt len)
 
     list_for_each_ro(um, &i->mappings_list, inode_node) {
 
-        if (um->off + um->len <= rlen)
-            continue;
+        preempt_lock_acquire(&um->mi->aspace_lock);
 
-        const ulong voff = rlen >= um->off ? (ulong)(rlen - um->off) : 0;
-        const ulong vend = um->vaddr + um->len;
+        if (um->off + um->len > rlen) {
 
-        for (va = um->vaddr + voff; va < vend; va += PAGE_SIZE) {
-            unmap_page_permissive(um->pi->pdir, (void *)va, false);
-            invalidate_page(va);
+            const ulong voff = rlen >= um->off ? (ulong)(rlen - um->off) : 0;
+            const ulong vend = um->vaddr + um->len;
+
+            for (va = um->vaddr + voff; va < vend; va += PAGE_SIZE) {
+                unmap_page_permissive(um->pi->pdir, (void *)va, false);
+                invalidate_page(va);
+            }
         }
+
+        preempt_lock_release(&um->mi->aspace_lock);
     }
 }
 
@@ -204,7 +208,7 @@ static int ramfs_inode_truncate(struct ramfs_inode *i, offt len)
      * The new end first: from now on, the fault handler of a mapping finds
      * nothing past it, neither the pages unmapped here nor the blocks that go
      * below. See the top of blocks.c.h for why each change of the tree is made
-     * with preemption disabled.
+     * with blocks_lock.
      */
     preempt_lock_acquire(&i->blocks_lock);
     {

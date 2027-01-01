@@ -64,7 +64,9 @@ struct mappings_info {
      * back to its parent, which sleeps until then.
      *
      * aspace_lock is for one step of such a change: one page mapped, or the
-     * bounds of one mapping. It guards the pages of the address space.
+     * bounds of one mapping. It guards the pages of the address space, also
+     * from the other processes: a file changes its pages in every address space
+     * that maps it. That's why it comes after the locks of the file.
      *
      * The fault of a page to copy on write acquires neither of them. It comes
      * from anywhere in the kernel, where nobody can wait, and not always in the
@@ -74,9 +76,7 @@ struct mappings_info {
      *
      * NOTE: for the moment, some of the code does not acquire aspace_lock and
      * has just the preemption disabled, for more than one step: munmap(),
-     * fork(), execve() and the end of a process. A file system changes the pages
-     * of a mapped file in every address space that maps it, with its own lock:
-     * see ramfs_show_new_block().
+     * fork(), execve() and the end of a process.
      */
     struct kmutex layout_lock;
     struct preempt_lock aspace_lock;

@@ -191,22 +191,23 @@ enum lock_rank {
     LRANK_SIGNALS         = 6100,
 
     /*
-     * mappings_info.aspace_lock: the pages of an address space, one step at a
-     * time. FREE with the ones above: it comes after LRANK_TASKS because that's
-     * the order that fork() needs.
+     * ramfs_inode.blocks_lock: the blocks of a file, and who maps them. FREE
+     * with the ones above.
      */
-    LRANK_ASPACE          = 6400,
+    LRANK_FILE_BLOCKS     = 6400,
 
     /*
-     * ramfs_inode.blocks_lock: the blocks of a file, and who maps them. FREE
-     * with LRANK_ASPACE.
+     * mappings_info.aspace_lock: the pages of an address space, one step at a
+     * time. It comes after the lock of the file, because a change of the file
+     * changes the pages of every address space that maps it, one after the
+     * other.
      */
-    LRANK_FILE_BLOCKS     = 6700,
+    LRANK_ASPACE          = 6700,
 
     /*
      * shared_ptables_lock (i386): the page tables that two processes share
-     * after a fork(). To change a page table acquires it, with any of the two
-     * above held.
+     * after a fork(). To change a page table acquires it, with LRANK_ASPACE
+     * held or not.
      */
     LRANK_SHARED_PTABLES  = 7000,
 

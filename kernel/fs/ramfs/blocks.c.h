@@ -4,14 +4,16 @@
 
 /*
  * The fault handler of a mapping of a file (mmap.c.h) works on the tree of its
- * blocks with preemption disabled, but without the inode's lock, which it
- * cannot take. So every change of the tree is made with preemption disabled
- * as well: the handler never meets the tree in the middle of a change (Tilck
- * runs on one CPU). All of them do that with the `blocks_lock` of the inode.
+ * blocks without the inode's `rwlock`. So every change of the tree is made with
+ * another lock as well, the `blocks_lock` of the inode: the handler never meets
+ * the tree in the middle of a change.
  *
  * The same lock guards the list of the mappings of the file, as a change of the
- * tree changes also what they show. NOTE: who copies or removes a mapping in
- * process_mm_base.c doesn't acquire it: it has just the preemption disabled.
+ * tree changes also what they show: the pages of each one, in its own address
+ * space, are changed with the lock of that address space, acquired inside.
+ *
+ * NOTE: who copies or removes a mapping in process_mm_base.c does not acquire
+ * `blocks_lock`: it has just the preemption disabled.
  *
  * The key of the tree is the offset of the block in the file: it's an offt, so
  * the *_ptr() functions of bintree.h cannot be used here. They compare integers

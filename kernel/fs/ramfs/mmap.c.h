@@ -24,7 +24,8 @@ static int ramfs_munmap(struct user_mapping *um, void *vaddrp, size_t len)
  * Maps at `vaddr` the page of the file that the mapping `um` shows there: the
  * block `b`, writable if the mapping is, or the zero page, read-only, for a
  * hole. Both are shared pages, never copied on write: a write to the zero page
- * faults into ramfs_handle_fault(), which gives the hole its block.
+ * faults into ramfs_handle_fault(), which gives the hole its block. The caller
+ * has the lock of the address space of `um`.
  */
 static int
 ramfs_map_file_page(pdir_t *pdir,
@@ -33,6 +34,8 @@ ramfs_map_file_page(pdir_t *pdir,
                     struct ramfs_block *b)
 {
     u32 pg_flags = PAGING_FL_US | PAGING_FL_SHARED;
+
+    ASSERT(preempt_lock_is_held(&um->mi->aspace_lock));
 
     if (!b)
         return map_page(pdir, vaddr, KERNEL_VA_TO_PA(&zero_page), pg_flags);
@@ -45,13 +48,16 @@ ramfs_map_file_page(pdir_t *pdir,
 
 /*
  * Tells if the mapping `um` shows the physical page `paddr` as the page of the
- * file at `off`, and at which address: `*vaddr`.
+ * file at `off`, and at which address: `*vaddr`. The caller has the lock of the
+ * address space of `um`, until it has finished with that page.
  */
 static bool
 ramfs_um_shows(struct user_mapping *um, offt off, ulong paddr, void **vaddr)
 {
     const offt um_off = (offt)um->off;
     ulong curr;
+
+    ASSERT(preempt_lock_is_held(&um->mi->aspace_lock));
 
     if (off < um_off || off - um_off >= (offt)um->len)
         return false;
@@ -76,8 +82,13 @@ ramfs_hide_block(struct ramfs_inode *i, struct ramfs_block *b)
     ASSERT(!is_preemption_enabled());
 
     list_for_each_ro(um, &i->mappings_list, inode_node) {
-        if (ramfs_um_shows(um, b->offset, paddr, &vaddr))
-            unmap_page(um->pi->pdir, vaddr, false);
+
+        preempt_lock_acquire(&um->mi->aspace_lock);
+        {
+            if (ramfs_um_shows(um, b->offset, paddr, &vaddr))
+                unmap_page(um->pi->pdir, vaddr, false);
+        }
+        preempt_lock_release(&um->mi->aspace_lock);
     }
 }
 
@@ -99,16 +110,20 @@ ramfs_show_new_block(struct ramfs_inode *i, struct ramfs_block *b)
 
     list_for_each_ro(um, &i->mappings_list, inode_node) {
 
-        if (!ramfs_um_shows(um, b->offset, zero_paddr, &vaddr))
-            continue;
+        preempt_lock_acquire(&um->mi->aspace_lock);
+        {
+            if (ramfs_um_shows(um, b->offset, zero_paddr, &vaddr)) {
 
-        /*
-         * The page table is there, as the zero page was: mapping `b` needs no
-         * memory and cannot fail. If it did, the page would just be absent,
-         * and its next access would map `b`.
-         */
-        unmap_page(um->pi->pdir, vaddr, false);
-        ramfs_map_file_page(um->pi->pdir, um, vaddr, b);
+                /*
+                 * The page table is there, as the zero page was: mapping `b`
+                 * needs no memory and cannot fail. If it did, the page would
+                 * just be absent, and its next access would map `b`.
+                 */
+                unmap_page(um->pi->pdir, vaddr, false);
+                ramfs_map_file_page(um->pi->pdir, um, vaddr, b);
+            }
+        }
+        preempt_lock_release(&um->mi->aspace_lock);
     }
 }
 
@@ -117,10 +132,10 @@ ramfs_show_new_block(struct ramfs_inode *i, struct ramfs_block *b)
  * says, and registers `um` in the list of the mappings of the file, unless
  * `flags` say otherwise. The mapping is registered first, so that a hole that
  * gets a block while the pages are mapped shows the block here as well (see
- * ramfs_show_new_block()), and each page is mapped in its own step, with
- * preemption disabled, for the same reason as in the fault handler (see the
- * top of blocks.c.h). A hole is mapped here too, not left to the fault
- * handler, as it could not serve an unregistered mapping (the ELF loader's).
+ * ramfs_show_new_block()), and each page is mapped in its own step: the file
+ * doesn't change between the look at the block and the page that shows it. A
+ * hole is mapped here too, not left to the fault handler, as it could not serve
+ * an unregistered mapping (the ELF loader's).
  */
 static int
 ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
@@ -161,7 +176,12 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
             if (in_file) {
 
                 b = ramfs_find_block(i, page);
-                rc = ramfs_map_file_page(pdir, um, TO_PTR(vaddr), b);
+
+                preempt_lock_acquire(&um->mi->aspace_lock);
+                {
+                    rc = ramfs_map_file_page(pdir, um, TO_PTR(vaddr), b);
+                }
+                preempt_lock_release(&um->mi->aspace_lock);
             }
         }
         preempt_lock_release(&i->blocks_lock);
@@ -173,10 +193,14 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     if (rc) {
 
         /* Un-map the pages mapped so far, and forget the mapping */
-        unmap_pages_permissive(pdir,
-                               TO_PTR(um->vaddr),
-                               (vaddr - um->vaddr) >> PAGE_SHIFT,
-                               false);
+        for (ulong va = um->vaddr; va < vaddr; va += PAGE_SIZE) {
+
+            preempt_lock_acquire(&um->mi->aspace_lock);
+            {
+                unmap_page_permissive(pdir, TO_PTR(va), false);
+            }
+            preempt_lock_release(&um->mi->aspace_lock);
+        }
 
         if (reg) {
             preempt_lock_acquire(&i->blocks_lock);
@@ -199,6 +223,7 @@ ramfs_handle_fault_int(struct user_mapping *um, void *page_vaddr, bool rw)
     pdir_t *const pdir = um->pi->pdir;
     const offt page = (offt)(um->off + ((ulong)page_vaddr - um->vaddr));
     struct ramfs_block *block;
+    int rc;
 
     ASSERT(!rw || (um->prot & PROT_WRITE));
 
@@ -225,9 +250,14 @@ ramfs_handle_fault_int(struct user_mapping *um, void *page_vaddr, bool rw)
      * or even the right page: since the access that faulted, other tasks might
      * have done the same for this page, or have changed the file.
      */
-    unmap_page_permissive(pdir, page_vaddr, false);
+    preempt_lock_acquire(&um->mi->aspace_lock);
+    {
+        unmap_page_permissive(pdir, page_vaddr, false);
+        rc = ramfs_map_file_page(pdir, um, page_vaddr, block);
+    }
+    preempt_lock_release(&um->mi->aspace_lock);
 
-    if (ramfs_map_file_page(pdir, um, page_vaddr, block))
+    if (rc)
         panic("Out-of-memory: unable to map a ramfs_block. No OOM killer");
 
     return true;
