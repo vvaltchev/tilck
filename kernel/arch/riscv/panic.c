@@ -16,6 +16,7 @@
 #include <tilck/kernel/process_int.h>
 #include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/worker_thread.h>
@@ -142,12 +143,11 @@ NORETURN void panic(const char *fmt, ...)
         kopt_panic_kb = false;
     }
 
-    if (!kopt_panic_kb) {
+    /* No interrupts: we're in a panic state */
+    disable_interrupts_forced();
+    irq_locks_reset();
 
-        /* No interrupts: we're in a panic state */
-        disable_interrupts_forced();
-
-    } else {
+    if (kopt_panic_kb) {
 
         /*
          * While it's a good idea to disable ALL the interrupts during panic(),
@@ -158,7 +158,6 @@ NORETURN void panic(const char *fmt, ...)
          * Therefore, let's mask all the IRQs except the IRQ for the PS/2
          * keyboard.
          */
-        disable_interrupts_forced();
 
         for (int irq = 16; irq < MAX_IRQ_NUM; irq++) {
 

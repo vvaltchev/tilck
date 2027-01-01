@@ -4,6 +4,7 @@
 #include <tilck/common/string_util.h>
 
 #include <tilck/kernel/elf_utils.h>
+#include <tilck/kernel/hal.h>
 #include <tilck/kernel/lock_rank.h>
 #include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/sched.h>
@@ -16,9 +17,13 @@
  * first law, that's from the lowest rank to the highest one: so, to check a new
  * acquire is to compare its rank with the last one of the list. There is:
  *
- *    - One list for the whole kernel, for the locks that cannot wait. No task
- *      is switched to another one while it holds a preempt_lock, so everything
- *      in the list is held by who runs now.
+ *    - One list for the whole kernel, for the preempt_locks. No task is
+ *      switched to another one while it holds such a lock, so everything in the
+ *      list is held by who runs now.
+ *
+ *    - Another one, for the irq_locks. Nothing interrupts who holds such a
+ *      lock, so an interrupt handler always begins with this list empty: that's
+ *      why what a handler acquires is checked too, in this case.
  *
  *    - One list in each task, for the locks that can wait: a task holds them
  *      also while it does not run. Only the task itself changes its list. Who
@@ -34,24 +39,33 @@
 
 #if DEBUG_CHECKS
 
-/* The locks that cannot wait held now, by anybody */
+/* The preempt_locks held now, by anybody */
 static u16 held_nowait[8];
+
+/* The irq_locks held now. Who changes the list has the interrupts disabled */
+static u16 held_irq[8];
 
 /*
  * Neither checked nor recorded:
- *
- *    - What an interrupt handler acquires. It runs over any lock that the
- *      current task holds, and printk() acquires one. But, nothing can wait
- *      there, and all is released before the task goes on.
  *
  *    - Everything, from a panic on. It can come with any lock held, and it has
  *      to print: a check that fails would lead to another panic.
  *
  *    - The locks of the tests that have to break the laws.
  */
+static bool is_never_checked(u16 rank)
+{
+    return in_panic() || rank == LRANK_UNCHECKED;
+}
+
+/*
+ * The same for what an interrupt handler acquires, except for the irq_locks. It
+ * runs over any lock that the current task holds, and printk() acquires one.
+ * But, nothing can wait there, and all is released before the task goes on.
+ */
 static bool is_out_of_ranking(u16 rank)
 {
-    return in_panic() || in_irq() || rank == LRANK_UNCHECKED;
+    return is_never_checked(rank) || in_irq();
 }
 
 static int count_ranks(const u16 *list, int slots)
@@ -120,6 +134,9 @@ static void check_order(const u16 *list, int slots, u16 rank)
             return;
     }
 
+    if (rank == last && rank == LRANK_ACPI_IRQ)
+        return;
+
     panic("Lock ranking: acquiring rank %u with rank %u held", rank, last);
 }
 
@@ -132,8 +149,14 @@ static void check_kind_wait(u16 rank)
 
 static void check_kind_nowait(u16 rank)
 {
-    if (rank < LRANK_BORDER)
-        panic("Lock ranking: %u is no rank for a lock that cannot wait", rank);
+    if (rank < LRANK_BORDER || rank >= LRANK_IRQ_BORDER)
+        panic("Lock ranking: %u is no rank for a preempt_lock", rank);
+}
+
+static void check_kind_irq(u16 rank)
+{
+    if (rank < LRANK_IRQ_BORDER)
+        panic("Lock ranking: %u is no rank for an irq_lock", rank);
 }
 
 void lock_rank_check_wait(u16 rank)
@@ -144,6 +167,7 @@ void lock_rank_check_wait(u16 rank)
         return;
 
     check_kind_wait(rank);
+    check_order(held_irq, ARRAY_SIZE(held_irq), rank);
     check_order(held_nowait, ARRAY_SIZE(held_nowait), rank);
     check_order(curr->held_ranks, ARRAY_SIZE(curr->held_ranks), rank);
 }
@@ -175,10 +199,18 @@ void lock_rank_release_wait(u16 rank)
 
 void lock_rank_acquire_nowait(u16 rank)
 {
-    if (is_out_of_ranking(rank))
+    if (is_never_checked(rank))
         return;
 
     check_kind_nowait(rank);
+
+    /* With an irq_lock held, only printk() can acquire a preempt_lock */
+    if (rank < LRANK_DRAWING)
+        check_order(held_irq, ARRAY_SIZE(held_irq), rank);
+
+    if (is_out_of_ranking(rank))
+        return;
+
     check_order(held_nowait, ARRAY_SIZE(held_nowait), rank);
     add_rank(held_nowait, ARRAY_SIZE(held_nowait), rank);
 }
@@ -187,6 +219,31 @@ void lock_rank_release_nowait(u16 rank)
 {
     if (!is_out_of_ranking(rank))
         remove_rank(held_nowait, ARRAY_SIZE(held_nowait), rank);
+}
+
+void lock_rank_acquire_irq(u16 rank)
+{
+    ASSERT(!are_interrupts_enabled());
+
+    if (is_never_checked(rank))
+        return;
+
+    check_kind_irq(rank);
+    check_order(held_irq, ARRAY_SIZE(held_irq), rank);
+    add_rank(held_irq, ARRAY_SIZE(held_irq), rank);
+}
+
+void lock_rank_release_irq(u16 rank)
+{
+    ASSERT(!are_interrupts_enabled());
+
+    if (!is_never_checked(rank))
+        remove_rank(held_irq, ARRAY_SIZE(held_irq), rank);
+}
+
+void lock_rank_reset_irq(void)
+{
+    bzero(held_irq, sizeof(held_irq));
 }
 
 void lock_rank_reset_task(struct task *ti)
@@ -198,7 +255,10 @@ void lock_rank_reset_task(struct task *ti)
 static u16 get_innermost_rank_held(void)
 {
     struct task *const curr = get_curr_task();
-    const u16 rank = get_last_rank(held_nowait, ARRAY_SIZE(held_nowait));
+    u16 rank = get_last_rank(held_irq, ARRAY_SIZE(held_irq));
+
+    if (rank == LRANK_NONE)
+        rank = get_last_rank(held_nowait, ARRAY_SIZE(held_nowait));
 
     if (rank != LRANK_NONE)
         return rank;

@@ -230,14 +230,18 @@ static ALWAYS_INLINE void set_eflags(ulong f)
  */
 #ifndef UNIT_TEST_ENVIRONMENT
 
+/*
+ * The two below are barriers for the compiler: what is read or written with the
+ * interrupts disabled must not move to the other side of them.
+ */
 static ALWAYS_INLINE void enable_interrupts_forced(void)
 {
-    asmVolatile("sti");
+    asmVolatile("sti" : : : "memory");
 }
 
 static ALWAYS_INLINE void disable_interrupts_forced(void)
 {
-    asmVolatile("cli");
+    asmVolatile("cli" : : : "memory");
 }
 
 static ALWAYS_INLINE bool are_interrupts_enabled(void)

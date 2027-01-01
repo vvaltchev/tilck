@@ -10,6 +10,7 @@
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/hal.h>
 
 void handle_syscall(regs_t *);
@@ -201,6 +202,9 @@ void irq_entry(regs_t *r)
 
     /* We expect here that the CPU disabled the interrupts */
     ASSERT(!are_interrupts_enabled());
+
+    /* Otherwise, somebody has enabled them while holding an irq_lock */
+    ASSERT(!is_any_irq_lock_held());
 
     /* Disable the preemption */
     disable_preemption();

@@ -200,9 +200,9 @@
      * Kernel critical sections that bracket work with
      * disable_interrupts() / enable_interrupts() bump the counter,
      * so code that ASSERTs `!are_interrupts_enabled()` inside the
-     * scope works too. `var` is saved/restored just to mirror the
-     * production save-and-restore-EFLAGS shape; tests don't care
-     * about its value.
+     * scope works too. As in production, enable_interrupts() puts
+     * back the state saved in `var`: an irq_lock relies on that, as
+     * only the last release calls it.
      *
      * The storage lives in tests/unit/misc_fake.c.
      */
@@ -215,14 +215,13 @@
 
     static ALWAYS_INLINE void disable_interrupts(ulong *var)
     {
-        if (var)
-            *var = (ulong) __tilck_test_irqs_disabled;
+        *var = (ulong) __tilck_test_irqs_disabled;
         __tilck_test_irqs_disabled++;
     }
 
     static ALWAYS_INLINE void enable_interrupts(ulong *var)
     {
-        __tilck_test_irqs_disabled--;
+        __tilck_test_irqs_disabled = (int) *var;
     }
 
     static ALWAYS_INLINE void disable_interrupts_forced(void)

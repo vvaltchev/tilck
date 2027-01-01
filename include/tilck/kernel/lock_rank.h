@@ -18,24 +18,37 @@
  *    2. A lock that counts its acquires can be acquired again by who holds it,
  *       no matter what else is held: the holder never waits for it, and its
  *       order was checked the first time. Such locks are: every preempt_lock,
- *       a kmutex with KMUTEX_FL_RECURSIVE and, just for the exclusive side, a
- *       recursive rwlock_wp. For any other lock, that is a mistake.
+ *       every irq_lock, a kmutex with KMUTEX_FL_RECURSIVE and, just for the
+ *       exclusive side, a recursive rwlock_wp. For any other lock, that is a
+ *       mistake.
  *
- *    3. Two locks of the same rank are never held together. There is one
- *       exception: see LRANK_SEVERAL, below the list.
+ *    3. Two locks of the same rank are never held together. There are two
+ *       exceptions: see LRANK_SEVERAL, below the list, and LRANK_ACPI_IRQ.
  *
- * The ranks below LRANK_BORDER are for the locks that can wait: kmutex and
- * rwlock_wp. The ones from there on are for the locks that cannot, as they just
- * disable the preemption: preempt_lock. Therefore, the first law says one more
- * thing: never acquire a lock that can wait while holding a preempt_lock.
+ * There are three kinds of locks, each with its part of the list:
  *
- * What is not a lock has no rank: a section with just the preemption or the
- * interrupts disabled, a kcond and a ksem, as nobody holds it.
+ *    - Below LRANK_BORDER: the locks that can wait, kmutex and rwlock_wp.
+ *
+ *    - From there on: the locks that cannot, as they just disable the
+ *      preemption: preempt_lock.
+ *
+ *    - From LRANK_IRQ_BORDER on: the locks that disable the interrupts as well:
+ *      irq_lock.
+ *
+ * Therefore, the first law says two more things: never acquire a lock that can
+ * wait while holding one that cannot, and never acquire a preempt_lock while
+ * holding an irq_lock. In the second case, printk() is the exception, because
+ * it has to work with any lock held: so, the two locks used while drawing,
+ * LRANK_DRAWING and LRANK_FPU_CONTEXT, can be acquired with an irq_lock held.
+ *
+ * What is not a lock has no rank: a piece of code with just the preemption or
+ * the interrupts disabled, a kcond and a ksem, as nobody holds it.
  *
  * To add a lock, look first for the rank that it can share. If nothing but the
- * allocator and printk() is used while it's held, that's LRANK_LEAF. Otherwise,
- * it needs a new rank, with a number between the ones of its neighbours: there
- * is room between them, and the other ranks do not change.
+ * allocator and printk() is used while it's held, that's LRANK_LEAF, or
+ * LRANK_IRQ_LEAF for an irq_lock, that cannot use the allocator. Otherwise, it
+ * needs a new rank, with a number between the ones of its neighbours: there is
+ * room between them, and the other ranks do not change.
  *
  * FREE, in the comments below, marks an order that is a choice: today, no code
  * holds that lock together with the neighbours that are named. As long as
@@ -221,9 +234,70 @@ enum lock_rank {
     /*
      * fpu_context_lock: the FPU registers, while the kernel uses them. The
      * frame buffer copies its lines with them, while drawing. Nothing comes
-     * inside: it's the only lock under which printk() cannot be used.
+     * inside: it's the only preempt_lock under which printk() cannot be used.
      */
     LRANK_FPU_CONTEXT     = 10000,
+
+    /*
+     * ----------- The locks that keep the interrupt handlers out -----------
+     */
+
+    /*
+     * The spinlocks of ACPICA. It holds them around calls to our functions: the
+     * one that runs a job, for example. Their order is up to ACPICA, and all of
+     * them have this rank: this is the second exception to the third law.
+     */
+    LRANK_ACPI_IRQ        = 11000,
+
+    /*
+     * acpi_heap_lock: the heap for the small objects of ACPICA. FREE with its
+     * next neighbours.
+     */
+    LRANK_ACPI_HEAP       = 11300,
+
+    /*
+     * irq_handlers_lock: who handles each interrupt. The last handler that goes
+     * away masks the interrupt, with LRANK_IRQ_LEAF.
+     */
+    LRANK_IRQ_HANDLERS    = 11600,
+
+    /*
+     * wth_sleep_lock: a worker thread that has no jobs goes to sleep. It looks
+     * at the timers inside, changes its state and wakes up who waits for it.
+     */
+    LRANK_WTH_SLEEP       = 12000,
+
+    /*
+     * timers_lock: the tree of the timers. The one that ends the sleep of a
+     * task does it with this lock held.
+     */
+    LRANK_TIMERS          = 12500,
+
+    /*
+     * sched_lock: the state of the tasks, the tree of the ones that are ready
+     * to run and the time that each has used.
+     */
+    LRANK_SCHED           = 13000,
+
+    /*
+     * The registers of the interrupt controllers, the entries of the GDT and
+     * the like: one small thing each, often a device. It's the rank of all the
+     * irq_locks that need nothing inside but the next two. A new one comes
+     * here.
+     */
+    LRANK_IRQ_LEAF        = 14000,
+
+    /*
+     * tracing_rb_lock: the buffer of the traced events. What printk() prints
+     * goes there too: so, printk() cannot be used while it's held.
+     */
+    LRANK_TRACING         = 14500,
+
+    /*
+     * time_lock: the clock. The time is read everywhere, so nothing comes
+     * inside. Not even printk(), which puts the time in front of a message.
+     */
+    LRANK_TIME            = 15000,
 
     /*
      * Out of the list: not checked, and nobody knows that it's held. It's ONLY
@@ -234,6 +308,9 @@ enum lock_rank {
 
 /* From here on, the locks that cannot wait. It's not a rank */
 #define LRANK_BORDER                                        5000
+
+/* From here on, the locks that disable the interrupts. It's not a rank */
+#define LRANK_IRQ_BORDER                                   10500
 
 /*
  * The exception to the third law: several locks of the rank LRANK_SEVERAL can
@@ -250,8 +327,9 @@ enum lock_rank {
 /*
  * What the locks call, in the debug builds: see lock_rank.c. The functions with
  * `_wait` are for the locks that can wait, held by the current task, the ones
- * with `_nowait` for the locks that cannot. A lock acquired again by who holds
- * it calls none of them: see the second law.
+ * with `_nowait` for the preempt_locks and the ones with `_irq` for the
+ * irq_locks. A lock acquired again by who holds it calls none of them: see the
+ * second law.
  */
 struct task;
 
@@ -272,10 +350,16 @@ struct task;
     void lock_rank_acquire_nowait(u16 rank);
     void lock_rank_release_nowait(u16 rank);
 
+    void lock_rank_acquire_irq(u16 rank);
+    void lock_rank_release_irq(u16 rank);
+
+    /* No irq_lock is held anymore: see irq_locks_reset() */
+    void lock_rank_reset_irq(void);
+
     /* `ti` is a new task: it holds nothing, even if it's a copy of another */
     void lock_rank_reset_task(struct task *ti);
 
-    /* Does the current task hold any lock, of the two kinds? */
+    /* Does the current task hold any lock, of the three kinds? */
     bool lock_rank_is_any_held(void);
 
     /* Called after each system call, with its function: panics if it does */
@@ -289,6 +373,9 @@ struct task;
     static ALWAYS_INLINE void lock_rank_check_wait(u16 rank) { }
     static ALWAYS_INLINE void lock_rank_acquire_nowait(u16 rank) { }
     static ALWAYS_INLINE void lock_rank_release_nowait(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_acquire_irq(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_release_irq(u16 rank) { }
+    static ALWAYS_INLINE void lock_rank_reset_irq(void) { }
     static ALWAYS_INLINE void lock_rank_reset_task(struct task *ti) { }
     static ALWAYS_INLINE bool lock_rank_is_any_held(void) { return false; }
     static ALWAYS_INLINE void check_no_held_locks(void *syscall_func) { }

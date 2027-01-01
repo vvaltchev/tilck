@@ -17,6 +17,7 @@
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/vdso.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 
 #if KRN_HANG_DETECTION
 /*
@@ -377,8 +378,9 @@ switch_to_task(struct task *ti)
 
     ASSERT(!is_preemption_enabled());
 
-    /* A preempt_lock is a section that only its holder ends: see sched.h */
+    /* Nobody else can release them: see sched.h and irq_lock.h */
     ASSERT(!debug_is_any_preempt_lock_held());
+    ASSERT(!is_any_irq_lock_held());
     switch_to_task_safety_checks(curr, ti);
 
     /* Do as much as possible work before disabling the interrupts */

@@ -336,7 +336,7 @@ TEST_F(lock_rank_test, not_a_rank_for_the_lock)
     rwlock_of rw_leaf(LRANK_LEAF);
     plock_of l_pipe(LRANK_PIPE);
 
-    expect_panic("0 is no rank for a lock that cannot wait", [&]() {
+    expect_panic("0 is no rank for a preempt_lock", [&]() {
         preempt_lock_acquire(&zeros);
     });
     expect_panic("0 is no rank for a lock that can wait", [&]() {
@@ -351,7 +351,7 @@ TEST_F(lock_rank_test, not_a_rank_for_the_lock)
     expect_panic("8500 is no rank for a lock that can wait", [&]() {
         rwlock_wp_shlock(&rw_leaf);
     });
-    expect_panic("3000 is no rank for a lock that cannot wait", [&]() {
+    expect_panic("3000 is no rank for a preempt_lock", [&]() {
         preempt_lock_acquire(&l_pipe);
     });
 }
