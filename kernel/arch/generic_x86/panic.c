@@ -117,17 +117,16 @@ stop_all_other_tasks(void *task, void *unused)
      *     for a worker thread, whose wake-up is not that one: it is
      *     left as it is, as it always was here.
      *
-     * Interrupts are forced off in the caller, so we can use the
-     * unsafe variant. Worker threads (managed separately) and the
-     * other already-not-runnable states are left as-is.
+     * Worker threads (managed separately) and the other
+     * already-not-runnable states are left as-is.
      */
     const enum task_state s =
         (enum task_state) atomic_load(&ti->state);
 
     if (s == TASK_STATE_RUNNABLE)
-        task_change_state_unsafe(ti, TASK_STATE_STOPPED);
+        task_change_state(ti, TASK_STATE_STOPPED);
     else if (s == TASK_STATE_SLEEPING && !is_worker_thread(ti))
-        task_change_state_unsafe(ti, TASK_STATE_STOPPED);
+        task_change_state(ti, TASK_STATE_STOPPED);
 
     return 0;
 }

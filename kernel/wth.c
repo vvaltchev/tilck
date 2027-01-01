@@ -236,7 +236,7 @@ void wth_run(void *arg)
                 (t != worker_threads[0] || !ktimer_has_pending_deferred());
 
             if (sleep_ok) {
-                task_change_state_unsafe(t->task, TASK_STATE_SLEEPING);
+                task_change_state(t->task, TASK_STATE_SLEEPING);
                 t->waiting_for_jobs = true;
 
                 /*
@@ -291,7 +291,7 @@ void wth_run(void *arg)
                        state == TASK_STATE_RUNNING);
 
                 if (state == TASK_STATE_RUNNABLE)
-                    task_change_state_unsafe(t->task, TASK_STATE_RUNNING);
+                    task_change_state(t->task, TASK_STATE_RUNNING);
             }
             enable_interrupts_forced();
         }

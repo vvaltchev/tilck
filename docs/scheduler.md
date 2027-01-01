@@ -326,14 +326,14 @@ the runnable tree (state == RUNNABLE), because it's the tree key.
 `wake_vruntime_handoff()` is therefore gated:
 
 ```c
-disable_interrupts(&var);
+irq_lock_acquire(&sched_lock);
 {
     if (atomic_load(&ti->state) != TASK_STATE_SLEEPING)
         goto out;          /* idempotent: no-op while RUNNABLE/RUNNING */
     /* ... raise vruntime, refresh slice/deadline ... */
 }
 out:
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 ```
 
 A double-wake (e.g. a kcond signaler racing the timer-driven wake on
@@ -371,12 +371,12 @@ A few gotchas worth knowing because they cost real debugging time:
   removes. The runnable tree is the only one in the file that sees a
   node come and go on every state transition, so this guard is here
   and nowhere else.
-- **All tree mutations run with interrupts disabled.** `add_task()`
-  uses `disable_interrupts()`, not just `disable_preemption()`,
-  because an IRQ-driven `tick_all_timers()` may insert into the same
-  tree concurrently with `add_task()`'s insert, and AVL rotations
-  briefly leave links inconsistent.
-- **The selection walk also disables interrupts.** Same reason:
+- **All tree mutations run with `sched_lock` held.** It's an
+  `irq_lock`, and not a `preempt_lock`, because an IRQ-driven
+  `tick_all_timers()` may insert into the same tree concurrently with
+  `add_task()`'s insert, and AVL rotations briefly leave links
+  inconsistent.
+- **The selection walk also holds `sched_lock`.** Same reason:
   `bintree_get_first_obj()` descends through `LEFT_OF()` chains;
   catching a rotation mid-flight reads a stale pointer.
 
@@ -400,9 +400,9 @@ atomic_store(&ti->state, new_state);
 task_add_to_state_list(ti);        /* uses NEW state */
 ```
 
-`task_change_state()` wraps the above in `disable_interrupts()`.
-`task_change_state_idempotent()` skips the call if state already
-matches.
+`task_change_state()` acquires `sched_lock` and does the above.
+`task_change_state_idempotent()` does it only if the state is not the
+new one already.
 
 ## Idle and the empty-tree path
 

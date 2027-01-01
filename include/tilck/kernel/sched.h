@@ -144,10 +144,11 @@ struct task {
     bool was_stopped;
 
     /*
-     * Updated from interrupt context (see wth.c) and from regular
-     * code, so the load/store must be indivisible. Stored as int
-     * (enum task_state's underlying type); the wrapper API handles
-     * atomicity + the no-fold-no-hoist volatile cast in one place.
+     * It changes with sched_lock held, except when a worker thread is
+     * woken up (see wth_wakeup()), and it's read also without the lock:
+     * so, the load/store must be indivisible. Stored as int (enum
+     * task_state's underlying type); the wrapper API handles atomicity
+     * + the no-fold-no-hoist volatile cast in one place.
      * See docs/atomics.md.
      */
     atomic_int_t state;
@@ -267,6 +268,10 @@ extern struct task *idle_task;
 
 extern struct task *runnable_tree_root;
 extern const char *const task_state_str[6];
+
+/* It guards the state of the tasks and the tree above: see kernel/sched.c */
+struct irq_lock;
+extern struct irq_lock sched_lock;
 
 #define KTH_ALLOC_BUFS                       (1 << 0)
 #define KTH_WORKER_THREAD                    (1 << 1)

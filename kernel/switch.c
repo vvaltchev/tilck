@@ -401,12 +401,12 @@ switch_to_task(struct task *ti)
     }
 
     if (UNLIKELY(zombie)) {
-        ulong var;
-        disable_interrupts(&var);
+
+        irq_lock_acquire(&sched_lock);
         {
             set_curr_task(kernel_process);
         }
-        enable_interrupts(&var);
+        irq_lock_release(&sched_lock);
         free_mem_for_zombie_task(curr);
     }
 

@@ -8,6 +8,7 @@
 #include <tilck/kernel/list.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/worker_thread.h>
 #include <tilck/kernel/timer.h>
 #include <tilck/kernel/errno.h>
@@ -23,6 +24,19 @@ struct process *kernel_process_pi;
 
 /* see sched.h */
 struct preempt_lock tasks_lock = STATIC_PREEMPT_LOCK(LRANK_TASKS);
+
+/*
+ * It guards the state of the tasks, with `stop_pending` and `was_stopped`, and
+ * what goes with it: which task is the current one, the tree of the runnable
+ * ones, their number and the sum of their vruntimes. The handlers of the timer
+ * and of the devices wake up tasks, and that inserts a task in the tree: in the
+ * middle of another change, they would follow links that are half-updated. So,
+ * it's not enough to keep the other tasks out, by disabling the preemption.
+ *
+ * Who needs just one value, like the state of a task or the number of the
+ * runnable ones, can read it without the lock.
+ */
+struct irq_lock sched_lock = STATIC_IRQ_LOCK(LRANK_SCHED);
 
 /*
  * Runnable tasks tree.
@@ -626,7 +640,6 @@ void process_set_tty(struct process *pi, void *t)
 void init_sched(void)
 {
     int tid;
-    ulong var;
 
     ASSERT(kernel_process_pi->pid == 0);
     ASSERT(kernel_process_pi->parent_pid == 0);
@@ -645,10 +658,9 @@ void init_sched(void)
      * task_remove_from_state_list() didn't fire and idle was inserted
      * into the runnable tree. Pull it back out now that idle_task is
      * set — from this point forward those guards keep idle out for
-     * good. Disable interrupts around the bintree_remove for the
-     * same IRQ-vs-tree-mutation reason that add_task() does.
+     * good.
      */
-    disable_interrupts(&var);
+    irq_lock_acquire(&sched_lock);
     {
         DEBUG_ONLY_UNSAFE(struct task *removed =)
             bintree_remove(&runnable_tree_root,
@@ -669,7 +681,7 @@ void init_sched(void)
         atomic_fetch_sub(&sum_vruntime_in_tree,
                          atomic_load(&idle_task->ticks.vruntime));
     }
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 }
 
 void set_current_task_in_kernel(void)
@@ -840,14 +852,13 @@ static void task_remove_from_state_list(struct task *ti)
 }
 
 /*
- * Variant of task_change_state() for callers that already run with
- * interrupts disabled. Skips the EFLAGS save/restore — useful inside an
- * existing disable_interrupts_forced() region (e.g. wth_run()'s sleep
- * prep) — but still enforces the same invariants the safe wrapper does.
+ * Variant of task_change_state() for callers that already hold sched_lock,
+ * because what they do with the state is more than to change it. It enforces
+ * the same invariants.
  */
 void task_change_state_unsafe(struct task *ti, enum task_state new_state)
 {
-    ASSERT(!are_interrupts_enabled());
+    ASSERT(irq_lock_is_held(&sched_lock));
     ASSERT(atomic_load(&ti->state) != (int) new_state);
     ASSERT(atomic_load(&ti->state) != TASK_STATE_ZOMBIE);
 
@@ -858,23 +869,21 @@ void task_change_state_unsafe(struct task *ti, enum task_state new_state)
 
 void task_change_state(struct task *ti, enum task_state new_state)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&sched_lock);
     {
         task_change_state_unsafe(ti, new_state);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 }
 
 void task_change_state_idempotent(struct task *ti, enum task_state new_state)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&sched_lock);
     {
         if (atomic_load(&ti->state) != (int) new_state)
             task_change_state_unsafe(ti, new_state);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 }
 
 /*
@@ -892,13 +901,10 @@ void task_change_state_idempotent(struct task *ti, enum task_state new_state)
  *
  *  - STOPPED: already stopped, nothing to do.
  *  - Dying, or a ZOMBIE already: it will never stop, nothing to do.
- *
- * Interrupts are disabled because the timer IRQ wakes up tasks.
  */
 void task_stop(struct task *ti)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&sched_lock);
     {
         const int state = atomic_load(&ti->state);
 
@@ -912,7 +918,7 @@ void task_stop(struct task *ti)
                 task_change_state_unsafe(ti, TASK_STATE_STOPPED);
         }
     }
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 }
 
 /*
@@ -921,9 +927,9 @@ void task_stop(struct task *ti)
  * once, and returns when SIGCONT or SIGKILL comes, with the preemption disabled
  * as well.
  *
- * The flag and the state change together, with interrupts disabled: a signal
- * sent by an interrupt handler in between would find a task that is neither
- * about to stop nor stopped, and stop it a second time.
+ * The flag and the state change together, with sched_lock held: in between, the
+ * task is neither about to stop nor stopped, and who found it like that would
+ * stop it a second time.
  *
  * The task owns no lock here: who needs one would wait for SIGCONT. See
  * `stop_pending` in struct task.
@@ -931,7 +937,6 @@ void task_stop(struct task *ti)
 void stop_curr_task(void)
 {
     struct task *const curr = get_curr_task();
-    ulong var;
 
     ASSERT(get_preempt_disable_count() == 1);
     ASSERT(!is_kernel_thread(curr));
@@ -941,12 +946,12 @@ void stop_curr_task(void)
 
         ASSERT(!is_sigkill_pending(curr) || in_kernel_shutdown());
 
-        disable_interrupts(&var);
+        irq_lock_acquire(&sched_lock);
         {
             curr->stop_pending = false;
             task_change_state_unsafe(curr, TASK_STATE_STOPPED);
         }
-        enable_interrupts(&var);
+        irq_lock_release(&sched_lock);
 
         schedule_preempt_disabled();
         disable_preemption();
@@ -978,15 +983,14 @@ void stop_curr_task_in_wait(void)
  */
 void task_continue(struct task *ti)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&sched_lock);
     {
         ti->stop_pending = false;
 
         if (atomic_load(&ti->state) == TASK_STATE_STOPPED)
             task_change_state_unsafe(ti, TASK_STATE_RUNNABLE);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 }
 
 /*
@@ -1076,9 +1080,8 @@ void sched_judge_resched_for(struct task *next)
 void task_end_sleep(struct task *ti)
 {
     bool runnable = false;
-    ulong var;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&sched_lock);
     {
         if (atomic_load(&ti->state) == TASK_STATE_SLEEPING) {
             wake_vruntime_handoff(ti);
@@ -1086,7 +1089,7 @@ void task_end_sleep(struct task *ti)
             runnable = true;
         }
     }
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 
     if (runnable && task_runs_before_curr(ti))
         sched_set_need_resched();
@@ -1099,30 +1102,30 @@ void task_end_sleep(struct task *ti)
  * stop as soon as it can, in the kernel or on its way out of it: see
  * ti->stop_pending. Used by waitpid() and the debugpanel task dump where the
  * user-facing notion of "stopped" should include both flavors. Only the task
- * itself goes from one to the other, with interrupts disabled.
+ * itself goes from one to the other: see stop_curr_task().
  */
 bool is_task_stopped(struct task *ti)
 {
-    return ti->stop_pending || atomic_load(&ti->state) == TASK_STATE_STOPPED;
+    bool stopped;
+
+    irq_lock_acquire(&sched_lock);
+    {
+        stopped = ti->stop_pending ||
+                  atomic_load(&ti->state) == TASK_STATE_STOPPED;
+    }
+    irq_lock_release(&sched_lock);
+    return stopped;
 }
 
 void add_task(struct task *ti)
 {
-    ulong var;
-
-    /*
-     * IRQ-safe wrapper: task_add_to_state_list() touches the AVL
-     * runnable_tree_root, and an IRQ-driven tick_all_timers() may
-     * also mutate that tree via task_change_state(). Without
-     * disable_interrupts(), an IRQ landing mid-rotation here would
-     * see a half-updated tree and could insert against stale links.
-     * disable_preemption() alone (the old guard from the list-based
-     * scheduler) is not strong enough now that the runnable container
-     * is a tree.
-     */
-    disable_interrupts(&var);
+    preempt_lock_acquire(&tasks_lock);
     {
-        task_add_to_state_list(ti);
+        irq_lock_acquire(&sched_lock);
+        {
+            task_add_to_state_list(ti);
+        }
+        irq_lock_release(&sched_lock);
 
         bintree_insert_ptr(&tree_by_tid_root,
                            ti,
@@ -1130,7 +1133,7 @@ void add_task(struct task *ti)
                            tree_by_tid_node,
                            tid);
     }
-    enable_interrupts(&var);
+    preempt_lock_release(&tasks_lock);
 }
 
 void remove_task(struct task *ti)
@@ -1139,7 +1142,11 @@ void remove_task(struct task *ti)
     {
         ASSERT_TASK_STATE(atomic_load(&ti->state), TASK_STATE_ZOMBIE);
 
-        task_remove_from_state_list(ti);
+        irq_lock_acquire(&sched_lock);
+        {
+            task_remove_from_state_list(ti);
+        }
+        irq_lock_release(&sched_lock);
 
         bintree_remove_ptr(&tree_by_tid_root,
                            ti,
@@ -1182,11 +1189,17 @@ static u32 sched_compute_slice(void)
  */
 STATIC u64 sched_compute_avg_vruntime(void)
 {
-    const u32 nr_running = (u32)get_runnable_tasks_count() + 1;
     struct task *curr = get_curr_task();
-    const u64 curr_v = atomic_load(&curr->ticks.vruntime);
-    const u64 sum = atomic_load(&sum_vruntime_in_tree);
+    u32 nr_running;
+    u64 curr_v, sum;
 
+    irq_lock_acquire(&sched_lock);
+    {
+        nr_running = (u32)get_runnable_tasks_count() + 1;
+        curr_v = atomic_load(&curr->ticks.vruntime);
+        sum = atomic_load(&sum_vruntime_in_tree);
+    }
+    irq_lock_release(&sched_lock);
     return (sum + curr_v) / nr_running;
 }
 
@@ -1265,19 +1278,17 @@ void sched_start_quantum(struct task *ti)
  */
 void wake_vruntime_handoff(struct task *ti)
 {
-    ulong var;
-
     /*
      * Tree invariant: a task's vruntime is the tree key when it's in
      * the runnable tree, so we must NOT mutate it while ti is in the
      * tree (state == RUNNABLE). Restrict the raise to "ti is still
-     * SLEEPING", under IRQ-disabled so the state can't flip between
+     * SLEEPING", under sched_lock so the state can't flip between
      * the check and the store. In case of a double-wake (wake_up()
      * called on an already-RUNNABLE task because a peer wake won the
      * wait_obj reset first), task_end_sleep() does not even call this
      * function; if it did, that would correctly be a no-op.
      */
-    disable_interrupts(&var);
+    irq_lock_acquire(&sched_lock);
     {
         if (atomic_load(&ti->state) != TASK_STATE_SLEEPING)
             goto out;
@@ -1299,7 +1310,7 @@ void wake_vruntime_handoff(struct task *ti)
         sched_refresh_slice_deadline(ti);
     }
 out:
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 }
 
 void sched_account_ticks(void)
@@ -1433,7 +1444,6 @@ STATIC struct task *
 sched_do_select_runnable_task(enum task_state curr_state, bool resched)
 {
     struct task *selected;
-    ulong var;
     struct task *curr = get_curr_task();
 
     /*
@@ -1469,20 +1479,17 @@ sched_do_select_runnable_task(enum task_state curr_state, bool resched)
      * baseline -- worth picking up only if/when per-task weights or
      * slices land. See docs/scheduler.md.
      *
-     * Disable interrupts around the descent: do_schedule() may run
-     * with IRQs on (irq_resched() re-enables them before calling us),
-     * and tree mutations from IRQ context (tick_all_timers waking a
-     * sleeper -> task_change_state -> bintree_insert) include AVL
-     * rotations that briefly leave links inconsistent. Reading
-     * LEFT_OF mid-rotation would dereference a stale pointer.
+     * The descent needs the lock as well: do_schedule() runs with the
+     * interrupts enabled (irq_resched() re-enables them before calling
+     * it), and a handler that wakes up a task changes the tree.
      */
-    disable_interrupts(&var);
+    irq_lock_acquire(&sched_lock);
     {
         selected = bintree_get_first_obj(runnable_tree_root,
                                          struct task,
                                          runnable_tree_node);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 
     if (selected) {
         ASSERT_TASK_STATE(atomic_load(&selected->state), TASK_STATE_RUNNABLE);
