@@ -2678,15 +2678,18 @@ public:
 
     function<void()> meanwhile;
 
-    bool kcond_wait_sig_atomic(struct kcond *c, u32 timeout_ticks) override {
+    bool kcond_wait_sig_atomic(struct kcond *c,
+                               struct preempt_lock *l,
+                               u32 timeout_ticks) override {
 
         if (!meanwhile) {
             ADD_FAILURE() << "the read() waits again";
             abort();
         }
 
+        preempt_lock_release(l);
         exchange(meanwhile, nullptr)();
-        enable_preemption();
+        preempt_lock_acquire(l);
         return true;
     }
 };

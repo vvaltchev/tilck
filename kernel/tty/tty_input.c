@@ -170,15 +170,15 @@ static inline bool tty_is_line_delim_char(struct tty *t, u8 c)
  * see tty_inbuf_on_termios_change(). Without ICANON, nobody looks at the marks.
  *
  * Any number of tasks can read, while a worker thread handles what is typed. No
- * interrupt handler does that. So, all of this changes in sections with the
- * preemption disabled, that never sleep. A key is one of them, from the look at
- * the termios to the store of its byte: see tty_send_keyevent().
+ * interrupt handler does that. So, all of this is guarded by `tty_lock`. A key
+ * is one step, from the look at the termios to the store of its byte: see
+ * tty_send_keyevent().
  *
  * Whatever can give something to read, a byte that is written or a change of
- * the termios, wakes up all the tasks that wait for it, in the same section:
+ * the termios, wakes up all the tasks that wait for it, with the lock held:
  * the readers and who is in poll() or select(). Each of them looks again. They
  * are a few, and so nobody has to pass a wake-up on. A reader looks and goes to
- * sleep in one section too: see tty_read_int().
+ * sleep in one step too: see tty_read_int().
  */
 
 /* How many bytes are there for the readers */
@@ -952,13 +952,14 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
      * has nothing that a flush, or another reader, could miss.
      *
      * The task looks at all that can end its wait, and then goes to sleep, in
-     * one section with the preemption disabled. So, nothing can come between
-     * the two, and whatever comes later wakes it up: some input, a change of
-     * the termios, a signal, or SIGCONT after a stop. No timeout is needed.
+     * one step: kcond_wait_sig_atomic() gives up the lock while it sleeps. So,
+     * nothing can come between the two, and whatever comes later wakes it up:
+     * some input, a change of the termios, a signal, or SIGCONT after a stop.
+     * No timeout is needed.
      */
-    while (true) {
+    preempt_lock_acquire(&t->tty_lock);
 
-        disable_preemption();
+    while (true) {
 
         if (UNLIKELY(curr->stop_pending || curr->was_stopped)) {
 
@@ -967,7 +968,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
              * stop_curr_task_in_wait(). The task does not stop here if SIGCONT
              * has come already, but the rest is the same.
              */
-            enable_preemption();
+            preempt_lock_release(&t->tty_lock);
             stop_curr_task_in_wait();
             curr->was_stopped = false;
 
@@ -975,6 +976,7 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
             if ((rc = tty_wait_for_foreground(t, SIGTTIN)))
                 return rc;
 
+            preempt_lock_acquire(&t->tty_lock);
             continue;
         }
 
@@ -988,22 +990,26 @@ tty_read_int(struct tty *t, struct devfs_handle *h, struct io_cursor *c)
         if (nonblock)
             min_len = MIN(min_len, 1u);
 
-        if (tty_inbuf_take(t, buf, len, min_len, &count)) {
-            enable_preemption();
+        if (tty_inbuf_take(t, buf, len, min_len, &count))
+            break;
+
+        if (nonblock) {
+            rc = -EAGAIN;
             break;
         }
 
-        if (nonblock) {
-            enable_preemption();
-            return -EAGAIN;
+        kcond_wait_sig_atomic(&t->input_cond, &t->tty_lock, KCOND_WAIT_FOREVER);
+
+        if (pending_signals()) {
+            rc = -EINTR;
+            break;
         }
-
-        /* It returns with the preemption enabled */
-        kcond_wait_sig_atomic(&t->input_cond, KCOND_WAIT_FOREVER);
-
-        if (pending_signals())
-            return -EINTR;
     }
+
+    preempt_lock_release(&t->tty_lock);
+
+    if (rc)
+        return rc;
 
     /*
      * The caller's memory was checked before the wait: see io_cursor_prepare().

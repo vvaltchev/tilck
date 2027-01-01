@@ -122,6 +122,10 @@ REGISTER_SELF_TEST(kcond, se_short, &selftest_kcond)
 
 static atomic_int_t atomic_test_event;
 
+/* The test creates a thread with this lock held */
+static struct preempt_lock atomic_test_lock =
+    STATIC_PREEMPT_LOCK(LRANK_UNCHECKED);
+
 static void kcond_atomic_thread(void *unused)
 {
     atomic_store(&atomic_test_event, 1);
@@ -142,16 +146,18 @@ void selftest_kcond_atomic(void)
     for (int i = 0; i < 100; i++) {
 
         atomic_store(&atomic_test_event, 0);
-        disable_preemption();
+        preempt_lock_acquire(&atomic_test_lock);
 
         tid = kthread_create(&kcond_atomic_thread, 0, NULL);
         VERIFY(tid > 0);
         sched_set_need_resched();
         VERIFY(!atomic_load(&atomic_test_event));
 
-        if (!kcond_wait_sig_atomic(&cond, KRN_TIMER_HZ))
+        if (!kcond_wait_sig_atomic(&cond, &atomic_test_lock, KRN_TIMER_HZ))
             panic("[iteration %d]: the signal is lost", i);
 
+        VERIFY(preempt_lock_is_held(&atomic_test_lock));
+        preempt_lock_release(&atomic_test_lock);
         VERIFY(is_preemption_enabled());
         VERIFY(atomic_load(&atomic_test_event));
         kthread_join(tid, true);

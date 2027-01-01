@@ -7,6 +7,8 @@
 #include <tilck/kernel/list.h>
 #include <tilck/kernel/lock_rank.h>
 
+struct preempt_lock;      /* see sched.h */
+
 struct task;
 
 enum wo_type {
@@ -240,4 +242,6 @@ void kcond_signal_one(struct kcond *c);
 void kcond_signal_all(struct kcond *c);
 bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks);
 bool kcond_wait_sig(struct kcond *c, struct kmutex *m, u32 timeout_ticks);
-bool kcond_wait_sig_atomic(struct kcond *c, u32 timeout_ticks);
+bool kcond_wait_sig_atomic(struct kcond *c,
+                           struct preempt_lock *l,
+                           u32 timeout_ticks);

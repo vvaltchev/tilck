@@ -377,26 +377,27 @@ new VMIN of 0 it would return 0 with no input, which is the end of the file for
 its program. Until there is enough, nothing is taken: the bytes stay in the
 terminal, for another reader or for a flush.
 
-How it sleeps: the look and the sleep are one section.
+How it sleeps: the look and the sleep are one step.
 
 ```c
-disable_preemption();
+preempt_lock_acquire(&t->tty_lock);
 
-if (tty_inbuf_take(t, buf, len, min_len, &count)) {
-    enable_preemption();
-    break;
+while (true) {
+
+    if (tty_inbuf_take(t, buf, len, min_len, &count))
+        break;
+
+    /* O_NONBLOCK: leave the loop, to return -EAGAIN */
+
+    kcond_wait_sig_atomic(&t->input_cond, &t->tty_lock, KCOND_WAIT_FOREVER);
 }
 
-/* O_NONBLOCK: enable the preemption and return -EAGAIN */
-
-kcond_wait_sig_atomic(&t->input_cond, KCOND_WAIT_FOREVER);
-/* it returns with the preemption enabled */
+preempt_lock_release(&t->tty_lock);
 ```
 
-Who commits does it with the preemption disabled too, so no wake-up can come
-between the look and the sleep. `kcond_wait_sig_atomic()` is new: the
-existing wait, entered with the preemption disabled already. `waitpid()` and
-`poll()` sleep this way today, by hand.
+Who commits holds the lock too, so no wake-up can come between the look and
+the sleep: `kcond_wait_sig_atomic()` gives up the lock only while the task
+sleeps, and returns with it held.
 
 What wakes it: each commit wakes all the waiters. They are a handful, and
 each one checks again. So a reader and a task in `poll()` are both woken, and

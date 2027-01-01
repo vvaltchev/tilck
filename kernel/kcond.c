@@ -66,18 +66,26 @@ static void kcond_wait_in_panic(bool sig)
 }
 
 /*
- * The wait itself. It's called with the preemption disabled, just once, and
- * returns with it enabled. In panic, it returns always true: there is no timer.
+ * The wait itself. The caller has at most one of the two locks. With `l`, that
+ * one is held, just once, and it's held again at the end. Without it, this is
+ * called with the preemption disabled, just once, and returns with it enabled.
+ * In panic, it returns always true: there is no timer.
  */
 static ALWAYS_INLINE bool
-kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
+kcond_wait_int(struct kcond *c,
+               struct kmutex *m,
+               struct preempt_lock *l,
+               u32 timeout_ticks,
+               bool sig)
 {
     struct task *curr = get_curr_task();
     bool ret;
 
     DEBUG_ONLY(check_not_in_irq_handler());
     ASSERT(!is_preemption_enabled());
+    ASSERT(!m || !l);
     ASSERT(!m || kmutex_is_curr_task_holding_lock(m));
+    ASSERT(!l || preempt_lock_is_held(l));
 
     /*
      * On a recursive mutex held more than once, the single kmutex_unlock(m)
@@ -90,8 +98,16 @@ kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
     if (UNLIKELY(in_panic())) {
 
         /* The mutex, if any, stays locked: there is nobody else to take it */
-        enable_preemption();
+        if (l)
+            preempt_lock_release(l);
+        else
+            enable_preemption();
+
         kcond_wait_in_panic(sig);
+
+        if (l)
+            preempt_lock_acquire(l);
+
         return true;
     }
 
@@ -103,7 +119,9 @@ kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
          * would wake us up for it later. For the caller, this is a wake-up as
          * any other: it checks the signals after it.
          */
-        enable_preemption();
+        if (!l)
+            enable_preemption();
+
         return true;
     }
 
@@ -117,7 +135,10 @@ kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
     }
 
     /* Go to sleep until a signal is fired or timeout happens */
-    enter_sleep_wait_state();
+    if (l)
+        preempt_lock_sleep(l);
+    else
+        enter_sleep_wait_state();
 
     /* ------------------- We've been woken up ------------------- */
 
@@ -145,14 +166,14 @@ kcond_wait_int(struct kcond *c, struct kmutex *m, u32 timeout_ticks, bool sig)
 bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
 {
     disable_preemption();
-    return kcond_wait_int(c, m, timeout_ticks, false);
+    return kcond_wait_int(c, m, NULL, timeout_ticks, false);
 }
 
 /*
  * As kcond_wait(), for a wait that a signal sent to the current task has to
  * end: it does not sleep at all if such a signal is pending already. The check
- * and the sleep are in one critical section, where no other task can send a
- * signal: checking with pending_signals() before calling kcond_wait() is not
+ * and the sleep are one step, and no other task can send a signal in the
+ * middle: checking with pending_signals() before calling kcond_wait() is not
  * the same, as the signal can come between the two.
  *
  * After it, the caller checks pending_signals() as after kcond_wait().
@@ -160,21 +181,24 @@ bool kcond_wait(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
 bool kcond_wait_sig(struct kcond *c, struct kmutex *m, u32 timeout_ticks)
 {
     disable_preemption();
-    return kcond_wait_int(c, m, timeout_ticks, true);
+    return kcond_wait_int(c, m, NULL, timeout_ticks, true);
 }
 
 /*
- * As kcond_wait_sig(), for a caller without a mutex. It disables the
- * preemption, looks at what it waits for, and calls this function in the same
- * section. Who changes that signals the condition after the change. So, no
- * signal is lost: either the change comes before the look, that sees it, or
- * the change and the signal come both when the caller sleeps already.
+ * As kcond_wait_sig(), for what is guarded by a preempt_lock and not by a
+ * mutex. The caller acquires `l`, just once, looks at what it waits for, and
+ * calls this function, that gives up the lock and sleeps, in one step. Who
+ * changes that signals the condition after the change. So, no signal is lost:
+ * either the change comes before the look, that sees it, or the change and the
+ * signal come both when the caller sleeps already.
  *
- * It returns with the preemption enabled.
+ * It returns with `l` held, and the caller looks again.
  */
-bool kcond_wait_sig_atomic(struct kcond *c, u32 timeout_ticks)
+bool kcond_wait_sig_atomic(struct kcond *c,
+                           struct preempt_lock *l,
+                           u32 timeout_ticks)
 {
-    return kcond_wait_int(c, NULL, timeout_ticks, true);
+    return kcond_wait_int(c, NULL, l, timeout_ticks, true);
 }
 
 static void

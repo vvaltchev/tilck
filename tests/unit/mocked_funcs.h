@@ -21,7 +21,8 @@ DEF_1(wrap, kmalloc_get_first_heap, void *, size_t *)
 DEF_0(real, experiment_bar, bool)
 DEF_1(real, experiment_foo, int, int)
 DEF_0(real, get_sys_time, u64)
-DEF_2(real, kcond_wait_sig_atomic, bool, struct kcond *, u32)
+DEF_3(real, kcond_wait_sig_atomic, bool,
+      struct kcond *, struct preempt_lock *, u32)
 DEF_1(real, debug_preempt_lock_acquired, void, struct preempt_lock *)
 DEF_1(real, handle_sys_trace_arg, int , const char *);
 DEF_1(real, tracing_get_syscall_name, const char *, u32);
