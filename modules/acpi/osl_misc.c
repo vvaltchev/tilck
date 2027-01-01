@@ -91,20 +91,21 @@ AcpiOsSleep(UINT64 Milliseconds)
     kernel_sleep_ms(Milliseconds);
 }
 
+/*
+ * A busy wait of at least that time, that does not give up the CPU by itself:
+ * to do that, there's AcpiOsSleep(). If something else runs in the meanwhile,
+ * the wait is longer, and that's allowed: ACPICA counts on no upper limit.
+ */
 void
 AcpiOsStall(UINT32 Microseconds)
 {
-    disable_preemption();
-    {
-        UINT32 n = Microseconds / 100000;
-        UINT32 rem = Microseconds % 100000;
+    const UINT32 n = Microseconds / 100000;
+    const UINT32 rem = Microseconds % 100000;
 
-        for (UINT32 i = 0; i < n; i++)
-            delay_us(100000);
+    for (UINT32 i = 0; i < n; i++)
+        delay_us(100000);
 
-        delay_us(rem);
-    }
-    enable_preemption_nosched();
+    delay_us(rem);
 }
 
 UINT64
