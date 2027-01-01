@@ -459,10 +459,16 @@ set(PKGMGR_ENV
     CXX=${CMAKE_CXX_COMPILER}
 )
 
+# ...and about what this build uses. Most of the host's packages are there to
+# build QEMU: our GCCs, a C library, GTK. No build of Tilck links or runs any
+# of them, so it does not stop when one is stale, and says nothing of it. The
+# few that it does use say so themselves (Package#needed_by_tilck?), and what
+# is not the host's is always asked about.
 execute_process(
     COMMAND
         ${CMAKE_COMMAND} -E env ${PKGMGR_ENV}
             ${PKGMGR_RUBY} ${PKGMGR_MAIN} -q --check-for-updates
+                                             --needed-by-tilck
     RESULT_VARIABLE _upgrade_rc
     OUTPUT_VARIABLE _upgrade_out
     OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -490,14 +496,15 @@ if (_upgrade_rc EQUAL 2)
     # NEEDS_INSTALL: a package an installed one was built against is
     #                gone -> -s <pkg>, or the plain default install
     #
-    # The remedy is about the same target as the question: --rebuild from
-    # an i386 shell looks at no install of riscv64.
+    # The remedy is about the same target as the question, and about the same
+    # packages: --rebuild from an i386 shell looks at no install of riscv64,
+    # and without --needed-by-tilck it builds again each GCC that is stale.
     string(REPLACE ";" " " _upgrade_env "${PKGMGR_ENV}")
     message(FATAL_ERROR
         "\nSome installed toolchain packages are out of date:\n"
         "   ${_upgrade_out}\n\n"
-        "For NEEDS_UPGRADE run: ${BTC_SCRIPT_REL} --upgrade\n"
-        "For NEEDS_REBUILD run: ${BTC_SCRIPT_REL} --rebuild\n"
+        "For NEEDS_UPGRADE run: ${BTC_SCRIPT_REL} --upgrade --needed-by-tilck\n"
+        "For NEEDS_REBUILD run: ${BTC_SCRIPT_REL} --rebuild --needed-by-tilck\n"
         "For NEEDS_INSTALL run: ${BTC_SCRIPT_REL} -s <pkg>\n\n"
         "each with what this build is configured for in the environment:\n"
         "   ${_upgrade_env}\n")
@@ -515,6 +522,7 @@ execute_process(
     COMMAND
         ${CMAKE_COMMAND} -E env ${PKGMGR_ENV}
             ${PKGMGR_RUBY} ${PKGMGR_MAIN} -q --list-inputs
+                                             --needed-by-tilck
     RESULT_VARIABLE _inputs_rc
     OUTPUT_VARIABLE _inputs_out
     OUTPUT_STRIP_TRAILING_WHITESPACE

@@ -284,6 +284,12 @@ module Planner
     return stack.nil? || own.nil? || own == stack
   end
 
+  # ...and with --needed-by-tilck (`needed`), only those of the packages that a
+  # build of Tilck uses. It is how CMake asks. It asked as a person does who
+  # looks at the whole toolchain, and no build could be configured while the GCC
+  # of a host stack was stale, which is there to build a QEMU.
+  def asked_about?(pkg, needed) = !needed || pkg.needed_by_tilck?
+
   # --- upgrades, staleness, rebuilds ---------------------------------------
 
   # Packages with an install at the scope's coordinates that was made
@@ -299,9 +305,10 @@ module Planner
 
   # --upgrade: the upgradable packages at their new defaults, claimed
   # by nobody -- the new version is the user's exactly as much as the
-  # old was, and inherits its mark.
-  def plan_upgrade(registry, world, scope)
-    names = upgradable(registry, world, scope).map(&:name)
+  # old was, and inherits its mark. `needed`: asked_about?.
+  def plan_upgrade(registry, world, scope, needed: false)
+    names = upgradable(registry, world, scope)
+              .select { |p| asked_about?(p, needed) }.map(&:name)
     return plan_install(registry, world, names.map { |n| [n, nil] }, scope,
                         claimed: [], upgrades: names)
   end
@@ -371,19 +378,21 @@ module Planner
   # does not say of itself is not guessed, and does not stop the run: it
   # is built as a new one would be in its place, in its stack.
   #
-  # `stack`: of_stack?.
-  def plan_rebuild(registry, world, targets, stack: nil)
+  # `stack`: of_stack?. `needed`: asked_about?.
+  def plan_rebuild(registry, world, targets, stack: nil, needed: false)
 
     # Each once, and with the first target it is of: a host tool for one
     # board is built for that board, which its coordinates do not say.
     stale = targets.flat_map { |t|
       stale_installs(registry, world, t, stack: stack)
+        .select { |pkg, _| asked_about?(pkg, needed) }
         .map { |pkg, inst| [pkg, inst, t] }
     }.uniq { |_, inst, _| inst }
 
     if stale.empty?
       where = targets.map(&:target).join(", ")
       where += " and the #{Coords.stack_name(stack)} stack" if stack
+      where += " that a build of Tilck uses" if needed
       return Plan.new(actions: [], scope: targets.first, bound: {},
                       notes: ["Every install for #{where} was built from " \
                               "the sources we have"])
@@ -473,12 +482,16 @@ module Planner
   # built against and that is gone -- a stack's compiler removed with
   # its distro env, the case a tree that reads "not installed" for a
   # missing package could never say -- needs installing again (-s).
-  # 0 when nothing is needed, 2 otherwise. `stack`: of_stack?.
-  def check_updates(registry, world, targets, stack: nil)
+  # 0 when nothing is needed, 2 otherwise. `stack`: of_stack?. `needed`:
+  # asked_about?.
+  def check_updates(registry, world, targets, stack: nil, needed: false)
     needs = targets.map { |t|
       needs_of_target(registry, world, t, stack: stack)
     }.transpose
-    names = needs.map { |of_each| of_each.flatten.uniq.sort.join(" ") }
+    names = needs.map { |of_each|
+      of_each.flatten.uniq.sort
+             .select { |n| asked_about?(registry.get(n), needed) }.join(" ")
+    }
     lines = %w[UPGRADE REBUILD INSTALL].zip(names)
                                        .reject { |_, n| n.empty? }
                                        .map { |what, n| "NEEDS_#{what} #{n}" }
@@ -1086,7 +1099,7 @@ module Planner
   # nothing and return the world as it was: what they print is main's.
   def step(registry, world, req, scope)
     if (why = board_refusal(req, scope) || host_packages_refusal(req) ||
-              force_refusal(req))
+              force_refusal(req) || needed_refusal(req))
       return Outcome.refused(world, why)
     end
     case req.mode
@@ -1103,7 +1116,7 @@ module Planner
     when :configure     then step_configure(registry, world, req, scope)
     when :check_updates
       rc, lines = check_updates(registry, world, targets_of(req, scope),
-                                stack: req.stack)
+                                stack: req.stack, needed: req.needed)
       Outcome.ok(world, notes: lines).with(rc: rc)
     when :list, :installable, :inputs, :layout, :context, :other
       Outcome.ok(world)
@@ -1236,6 +1249,16 @@ module Planner
     end
     return "-f means nothing in this mode: it is for -s, -u, " \
            "--mark-manual and --mark-auto"
+  end
+
+  # The modes that --needed-by-tilck narrows: the check, what decides its
+  # answer, and the two remedies. In any other it would be ignored.
+  NARROWED = %i[check_updates inputs rebuild upgrade].freeze
+
+  def needed_refusal(req)
+    return nil if !req.needed || NARROWED.include?(req.mode)
+    return "--needed-by-tilck is for --check-for-updates, --list-inputs, " \
+           "--rebuild and --upgrade"
   end
 
   # --with-host-packages widens ALL and nothing else: given with a
@@ -1404,7 +1427,7 @@ module Planner
     acts = []
     after = world
     for t in targets do
-      plan = plan_upgrade(registry, after, t)
+      plan = plan_upgrade(registry, after, t, needed: req.needed)
       return Outcome.refused(req.dry ? world : after, plan.message,
                              acts: acts) if plan.is_a?(Refusal)
       next if plan.empty?
@@ -1413,15 +1436,16 @@ module Planner
       acts << Act.make(plan, roots: names, upgrades: names, **label)
       after = plan.apply(registry, after)
     end
-    notes = acts.empty? ? ["All packages installed for " \
-                           "#{targets.map(&:target).join(", ")} are up to " \
+    where = targets.map(&:target).join(", ")
+    where += " that a build of Tilck uses" if req.needed
+    notes = acts.empty? ? ["All packages installed for #{where} are up to " \
                            "date"] : []
     return Outcome.ok(req.dry ? world : after, acts: acts, notes: notes)
   end
 
   def step_rebuild(registry, world, req, scope)
     plan = plan_rebuild(registry, world, targets_of(req, scope),
-                        stack: req.stack)
+                        stack: req.stack, needed: req.needed)
     return Outcome.refused(world, plan.message) if plan.is_a?(Refusal)
     world = plan.apply(registry, world) if !req.dry
     return Outcome.ok(world, acts: [Act.make(plan)])

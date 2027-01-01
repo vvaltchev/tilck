@@ -29,6 +29,8 @@
 #            world too -- the packages that exist only to build our
 #            own compiler and the QEMU built with it. Without it, ALL
 #            is Tilck's packages and the host tools they need.
+#   needed   --needed-by-tilck: of the host's packages, only those that a
+#            build of Tilck uses (Package#needed_by_tilck?).
 #   answer   :rebuild | :remove | :nothing | nil: what the user said to
 #            the question of -u, about the installs that were built
 #            against what it removes (Planner.step_uninstall). Not a part
@@ -39,13 +41,14 @@
 require_relative 'version'
 
 Request = Data.define(:mode, :targets, :force, :dry, :arch, :board, :cc,
-                      :stack, :contrib, :host_packages, :answer) do
+                      :stack, :contrib, :host_packages, :needed,
+                      :answer) do
   def self.make(mode, targets: [], force: false, dry: false, arch: nil,
                 board: nil, cc: nil, stack: nil, contrib: false,
-                host_packages: false, answer: nil)
+                host_packages: false, needed: false, answer: nil)
     new(mode: mode, targets: targets, force: force, dry: dry, arch: arch,
         board: board, cc: cc, stack: stack, contrib: contrib,
-        host_packages: host_packages, answer: answer)
+        host_packages: host_packages, needed: needed, answer: answer)
   end
 
   # "name[:ver]" as typed, to a target: ALL on either side is :all,

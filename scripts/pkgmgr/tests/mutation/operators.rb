@@ -55,12 +55,14 @@
 #       not looked for
 #   O25 a build in the place of an install  Replace.new(install: i,
 #       that does not know of it              build: b) -> b
-#   O26 a stack that was named, and not     f(w, stack: s) ->
-#       passed on                             f(w, stack: nil)
+#   O26 a stack that was named, and not     f(w, stack: s, needed: n) ->
+#       passed on                             f(w, stack: nil, needed: n)
 #   O27 what is asked only where it is      add_sources(d) { x } ->
 #       lacking, asked in any case            (v = x; add_sources(d) { v })
 #   O28 what is installed not told to who   resolve_target(r, n, v,
 #       looks for a version there             world: w) -> world: nil
+#   O29 that only what a build uses is      f(w, stack: s, needed: n) ->
+#       asked about, and not passed on        f(w, stack: s, needed: false)
 #
 # Two operators retired with the shapes they made: "a scope not
 # opened" (with_target_coords narrowed, board_for and target_arch
@@ -108,9 +110,12 @@ module Mutation
   FREES = %i[take_out keep rm_rf remove_tree discard unsay
              clear_place].freeze
 
-  # The questions that -H narrows to one host stack.
-  OF_ONE_STACK = %i[stale_installs plan_rebuild check_updates needs_of_target
-                    missing_dependencies].freeze
+  # The questions that -H narrows to one host stack, and --needed-by-tilck to
+  # what a build uses. What each of the two says when it is not passed on.
+  NARROWED = %i[stale_installs plan_rebuild plan_upgrade check_updates
+                needs_of_target missing_dependencies].freeze
+  NOT_NARROWED = { "stack" => ["O26", "nil"],
+                   "needed" => ["O29", "false"] }.freeze
 
   # Who takes a version that is installed for one, if told what is.
   OF_WHAT_IS_THERE = %i[resolve_target resolve_version].freeze
@@ -227,6 +232,15 @@ module Mutation
       return b.is_a?(RubyTree::Node) ? b : nil
     else nil
     end
+  end
+
+  # The arguments of a call that have a name, {name => node}.
+  def named_args(tree, args)
+    last = args.last
+    return {} if !last.is_a?(RubyTree::Node) || last.type != :bare_assoc_hash
+    return last.children[0].nodes.to_h { |a|
+      [tree.text(a.children[0]).delete_suffix(":"), a]
+    }
   end
 
   def add(out, file, tree, range, op, to)
@@ -368,10 +382,14 @@ module Mutation
         add(out, file, tree, unit.range, "O25", as)
       end
 
-      # O26: --rebuild took -H and rebuilt every stack.
-      if OF_ONE_STACK.include?(name) && !args.empty? &&
-         tree.text(args.last).start_with?("stack:")
-        add(out, file, tree, args.last.range, "O26", "stack: nil")
+      # O26: --rebuild took -H and rebuilt every stack. O29: a stale GCC that
+      # no build of Tilck uses stopped them all.
+      if NARROWED.include?(name)
+        given = named_args(tree, args)
+        NOT_NARROWED.each { |arg, (op, all)|
+          next if !given.key?(arg)
+          add(out, file, tree, given[arg].range, op, "#{arg}: #{all}")
+        }
       end
 
       # O28: -u refused the name of an old version that is there.

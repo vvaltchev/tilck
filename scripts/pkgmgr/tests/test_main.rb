@@ -218,6 +218,8 @@ class TestRequestOf < Minitest::Test
     refute request.contrib
     assert request("-s", "ALL", "--with-host-packages").host_packages
     refute request("-s", "ALL").host_packages
+    assert_equal true, request("--rebuild", "--needed-by-tilck").needed
+    assert_equal false, request("--rebuild").needed
   end
 
   def quietly

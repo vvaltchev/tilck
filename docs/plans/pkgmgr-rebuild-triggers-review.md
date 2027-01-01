@@ -126,6 +126,16 @@ compared (2 or older; today's is 5), is stale too.
     change.
   - C. As B, and a flag for who wants the strict reading:
     `--rebuild --against-host`.
+- **2027-01-01: the rule stays, and a build of Tilck does not pay for it.** An
+  update of glibc made the 14 installs stale again, and no build could be
+  configured until all of them were built again, six GCCs among them, while a
+  build uses four of the 14 (ncurses, mtools, elfhack, and mconf for the
+  menus). The owner: "Stale qemu host stacks and their dependencies do not
+  affect Tilck's build". So each host package has a flag now that says whether
+  a build uses it (`needed_by_tilck`), and CMake asks with
+  `--needed-by-tilck`, which leaves the others out. Without the option the
+  check, `--rebuild` and `-l` are as before. See "What a build of Tilck uses of
+  the host's packages" in `docs/package_manager.md`.
 
 ### R3. What was looked at and is fine
 

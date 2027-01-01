@@ -74,6 +74,7 @@ module Bridge
       host_arch: pkg.host_arch_list,
       world_root: pkg.host_world_root?,
       meta: pkg.metapackage?,
+      needed: pkg.on_host && pkg.needed_by_tilck?,
     )
   end
 

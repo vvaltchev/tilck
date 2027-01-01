@@ -823,7 +823,9 @@ Key concepts:
 - **Build identity**: each install records what it was built FROM in
   `.build_inputs` (recipe digest + patch digests).
   `--check-for-updates` reports `ok` / `changed` / `unknown`, and
-  CMake refuses to build when anything is stale. A recipe is only a
+  CMake refuses to build when something that a build of Tilck uses is
+  stale: all the target packages, and the few host ones that say
+  `needed_by_tilck: true`. A recipe is only a
   recipe AT some coordinates — a build step naming
   `#{default_arch.gcc_tc}-linux-ar` differs per arch — so records are
   written and checked per install, and the digest must depend on the

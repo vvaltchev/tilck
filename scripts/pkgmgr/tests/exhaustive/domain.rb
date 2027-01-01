@@ -105,6 +105,10 @@ module Exhaustive
   # name => a block returning fresh packages. Fresh per case: the
   # registry is reset between cases and a package must carry nothing
   # over.
+  #
+  # Of the host packages, some are needed by a build of Tilck. So there are
+  # worlds with one that is and one that is not, and either can need the
+  # other.
   SHAPES = {
     "target"       => -> { [Pkg.new("t")] },
     "target_2v"    => -> { [Pkg.new("t", versions: %w[2.0.0 1.0.0])] },
@@ -121,9 +125,10 @@ module Exhaustive
 
     "noarch"       => -> { [Pkg.new("n", arch_list: nil)] },
     "portable"     => -> { [host("host_p", :portable)] },
-    "distro"       => -> { [host("host_d", :distro)] },
+    "distro"       => -> { [host("host_d", :distro, needed_by_tilck: true)] },
     "compiler"     => -> { [host("host_c", :compiler)] },
-    "stack"        => -> { [stack_pkg("host_s"), FakeHostGcc.new] },
+    "stack"        => -> { [stack_pkg("host_s", needed_by_tilck: true),
+                            FakeHostGcc.new] },
     # What an install of one host stack needs is in that stack, and an
     # install of the same in the other stack is no help.
     "two_stacks"   => -> { [stack_pkg("host_s",
@@ -136,7 +141,7 @@ module Exhaustive
     # The relation the real stack compiler has with its glibc: the
     # compiler lives in the distro's env and needs a package that
     # lives in the stack the compiler itself defines.
-    "stack_cc_dep" => -> { [host("host_libc", :stack),
+    "stack_cc_dep" => -> { [host("host_libc", :stack, needed_by_tilck: true),
                             FakeHostGcc.new(dep_list: [Dep("host_libc",
                                                            true)])] },
     "stack_pin"    => -> { [stack_pkg("host_s",
@@ -153,7 +158,8 @@ module Exhaustive
                             Pkg.new("gcc-i386-musl", on_host: true,
                                     is_compiler: true, host_tier: :portable,
                                     arch_list: ALL_HOST_ARCHS.values,
-                                    target_arch: I386)] },
+                                    target_arch: I386,
+                                    needed_by_tilck: true)] },
     # The host world, in small: a root (host_q, as host_qemu is) and
     # what only it needs (host_only); a target package beside them.
     # ALL is the target and nothing of the world; with the flag, the
@@ -193,7 +199,7 @@ module Exhaustive
                             Pkg.new("b", dep_list: [Dep("d", false)]),
                             Pkg.new("c", dep_list: [Dep("d", false)]),
                             Pkg.new("d")] },
-    "conflict"     => -> { [host("host_a", :distro,
+    "conflict"     => -> { [host("host_a", :distro, needed_by_tilck: true,
                                  dep_list: [Dep("host_x", true,
                                                 ver: Ver("1.0.0"))]),
                             host("host_b", :distro,
@@ -528,6 +534,22 @@ module Exhaustive
     if pkgs.any? { |p| p.is_a?(FakeHostGcc) || p.host_tier == :stack }
       lines += %w[--upgrade --rebuild --check-for-updates]
                  .map { |mode| "#{mode} -H #{STACK_B}" }
+      lines << "--rebuild -H #{STACK_B} --needed-by-tilck"
+    end
+
+    # ...and about what a build of Tilck uses, which is a question for the
+    # host's packages. In the other modes it is refused: once, as -f is.
+    if pkgs.any?(&:on_host)
+      lines += ["--upgrade", "--upgrade -d", "--rebuild", "--rebuild -d",
+                "--check-for-updates", "--check-for-updates -a ALL"]
+                 .map { |line| "#{line} --needed-by-tilck" }
+    end
+    if pkgs.length == 1 && pkgs.first.noarch?
+      n = pkgs.first.name
+      lines += ["", "-d", "-s #{n}", "-u #{n}", "-C #{n}", "--mark-auto #{n}",
+                "--autoremove", "--clean", "-l", "--list-installable",
+                "--print-layout", "--list-inputs", "--check-for-updates"]
+                 .map { |line| "#{line} --needed-by-tilck".strip }
     end
 
     # Two names in one line are one request.

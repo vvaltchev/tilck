@@ -533,6 +533,74 @@ class TestModel < Minitest::Test
     end
   end
 
+  # An update of the host's glibc made fourteen host installs stale, six GCCs
+  # among them, and no build of Tilck could be configured until all had been
+  # built again. A build uses a few small tools of the host, and it is about
+  # those, and about what is not the host's, that CMake asks.
+  def test_what_no_build_uses_stops_no_build
+    r = reg(Model::Shape.make("host_gcc", :stack_cc, versions: [A, B]),
+            Model::Shape.make("host_lib", :stack, default_ver: "2.0.0",
+                              deps: [["host_dep", nil]]),
+            Model::Shape.make("host_dep", :stack),
+            Model::Shape.make("host_tool", :distro, needed: true),
+            Model::Shape.make("src", :noarch),
+            Model::Shape.make("t", :target, arch_list: %w[i386]))
+    gcc = [A, B].map { |v| k("host_gcc", v, distro, record: :changed) }
+    lib = [["2.0.0", A], ["1.0.0", B]].map { |v, s|
+      k("host_lib", v, stack(s))
+    }
+    w = Model.world(*gcc, *lib)
+    said = ->(w, flags = "") {
+      o = go(r, w, "--check-for-updates #{flags}", inv)
+      [o.rc, o.out]
+    }
+    assert_equal [2, "NEEDS_REBUILD host_gcc\nNEEDS_INSTALL host_dep"],
+                 said.(w)
+    assert_equal [0, ""], said.(w, "--needed-by-tilck")
+
+    used = [k("host_tool", "1.0.0", distro, record: :changed),
+            k("src", "1.0.0", Coords.new("noarch", nil, nil),
+              record: :changed),
+            k("t", "1.0.0", tgt(I386), record: :broken)]
+    w |= used
+    assert_equal [2, "NEEDS_REBUILD host_tool src t"],
+                 said.(w, "--needed-by-tilck")
+
+    # ...and the remedy is about the same, with nothing else touched.
+    after = go(r, w, "--rebuild --needed-by-tilck", inv).world
+    assert_equal w - used + used.map { |x| x.with(record: :ok) }, after
+    assert_equal [0, ""], said.(after, "--needed-by-tilck")
+    assert_equal said.(Model.world(*gcc, *lib)), said.(after)
+  end
+
+  def test_an_upgrade_of_what_a_build_uses_is_of_nothing_else
+    r = reg(Model::Shape.make("host_lib", :distro, default_ver: "2.0.0"),
+            Model::Shape.make("host_tool", :distro, default_ver: "2.0.0",
+                              needed: true))
+    w = Model.world(k("host_lib", "1.0.0", distro),
+                    k("host_tool", "1.0.0", distro))
+    assert_equal "NEEDS_UPGRADE host_tool",
+                 go(r, w, "--check-for-updates --needed-by-tilck", inv).out
+    after = go(r, w, "--upgrade --needed-by-tilck", inv).world
+    assert_equal w | Set[k("host_tool", "2.0.0", distro)], after
+    assert_equal "NEEDS_UPGRADE host_lib",
+                 go(r, after, "--check-for-updates", inv).out
+  end
+
+  def test_what_a_build_uses_is_a_question_of_four_modes
+    r = reg(Model::Shape.make("t", :target, arch_list: %w[i386]))
+    w = Model.world(k("t", "1.0.0", tgt(I386), record: :changed))
+    for mode in ["", "-s t", "-u t", "--autoremove", "--clean", "-l",
+                 "--mark-auto t", "--list-installable"] do
+      o = go(r, w, "#{mode} --needed-by-tilck", inv)
+      assert_equal [1, w], [o.rc, o.world], mode
+      assert_match(/--needed-by-tilck means nothing/, o.out)
+    end
+    for mode in %w[--rebuild --upgrade --list-inputs] do
+      assert_equal 0, go(r, w, "#{mode} --needed-by-tilck", inv).rc, mode
+    end
+  end
+
   # The check asked for the upgrade as long as the old install was there:
   # after one that went well too, when --upgrade had nothing left to do, and
   # CMake refused to configure until the old one was removed by hand. It is

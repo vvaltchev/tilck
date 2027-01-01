@@ -1159,6 +1159,69 @@ class TestPlanner < Minitest::Test
     end
   end
 
+  # What a build of Tilck uses: the check, --rebuild and --upgrade leave the
+  # other packages of the host out, and take the rest as without it.
+  def test_the_questions_about_what_a_build_uses
+    with_fake_tc do
+      used = two_versions("host_used", needed_by_tilck: true, **HOST)
+      other = two_versions("host_other",
+                           dep_list: [Dep("host_dep", true)], **HOST)
+      dep = FakePackage.new("host_dep", **HOST)
+      t = FakePackage.new("t")
+      [dep, t].each { |p| pkgmgr.register(p) }
+      ask = ->(mode, needed = true) {
+        Planner.step(pkgmgr, judged, req(mode, needed: needed), scope)
+      }
+      built = ->(*a) {
+        ask.(*a).plans.flat_map(&:builds).map { |b| [b.name, b.ver.to_s] }
+      }
+
+      [used, other, t].each { |p| fake_install(p, record: :changed) }
+      assert_equal ["NEEDS_REBUILD host_other host_used t",
+                    "NEEDS_INSTALL host_dep"],
+                   ask.(:check_updates, false).notes
+      assert_equal [2, ["NEEDS_REBUILD host_used t"]],
+                   ask.(:check_updates).then { |o| [o.rc, o.notes] }
+      assert_equal [%w[host_used 2.0.0], %w[t 1.0.0]], built.(:rebuild).sort
+      assert_equal 4, built.(:rebuild, false).length
+
+      [used, t].each { |p| fake_install(p) }
+      assert_equal [0, []], ask.(:check_updates).then { |o| [o.rc, o.notes] }
+      assert_equal ["Every install for i386/pc that a build of Tilck uses " \
+                    "was built from the sources we have"],
+                   ask.(:rebuild).plans.flat_map(&:notes)
+      assert_empty built.(:rebuild)
+
+      # The dependency that is gone, of an install that a build does use.
+      fake_install(t, against: { "host_dep" => Ver("1.0.0") })
+      assert_equal ["NEEDS_REBUILD host_other", "NEEDS_INSTALL host_dep"],
+                   ask.(:check_updates, false).notes
+      assert_equal [], ask.(:check_updates).notes
+    end
+  end
+
+  def test_an_upgrade_of_what_a_build_uses
+    with_fake_tc do
+      used = two_versions("host_used", needed_by_tilck: true, **HOST)
+      other = two_versions("host_other", **HOST)
+      [used, other].each { |p| fake_install(p, Ver("1.0.0")) }
+      ask = ->(mode, needed) {
+        Planner.step(pkgmgr, judged, req(mode, needed: needed), scope)
+      }
+      built = ->(needed) {
+        ask.(:upgrade, needed).plans.flat_map(&:builds).map(&:name)
+      }
+      assert_equal ["NEEDS_UPGRADE host_used"],
+                   ask.(:check_updates, true).notes
+      assert_equal [%w[host_used], %w[host_other host_used]],
+                   [built.(true), built.(false).sort]
+      fake_install(used)
+      assert_equal ["All packages installed for i386/pc that a build of " \
+                    "Tilck uses are up to date"], ask.(:upgrade, true).notes
+      assert_equal %w[host_other], built.(false)
+    end
+  end
+
   # An install at a board the package no longer builds for is no
   # target's: nobody can rebuild it, and the check does not ask to, not
   # even about that board.

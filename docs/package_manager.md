@@ -93,8 +93,12 @@ The package manager handles three categories of packages:
 # Upgrade packages after a version bump in one of the version files
 ./scripts/build_toolchain --upgrade
 
-# Check if anything needs upgrading or rebuilding (CMake runs this)
+# Check if anything needs upgrading or rebuilding
 ./scripts/build_toolchain --check-for-updates
+
+# ...of what a build of Tilck uses, and not of what is there to build QEMU
+# (CMake runs this); --rebuild and --upgrade take it too
+./scripts/build_toolchain --check-for-updates --needed-by-tilck
 
 # Rebuild every install whose recipe or patches changed since it was built,
 # each where it is and at its own version: those of the current ARCH and
@@ -885,7 +889,10 @@ compilers left out of `ALL` unless `-f` — and `-d` shows the selection
 without writing it.
 
 CMake detects stale packages at configure time via `--check-for-updates` and
-fails the build with a clear message telling the user to run `--upgrade`.
+fails the build with a clear message that says what to run. It asks with
+`--needed-by-tilck`: a build stops for what it uses, and not for a GCC that is
+there to build QEMU (see [What a build of Tilck uses of the host's
+packages](#what-a-build-of-tilck-uses-of-the-hosts-packages)).
 
 That answer is good until something it was read from changes, and then
 `make` runs CMake again. What it was read from is the package manager's to
@@ -897,9 +904,10 @@ per line, and they become `CMAKE_CONFIGURE_DEPENDS`. They are:
   * the tables under `other/`: the versions, the pins, the versions of the
     cross compilers (whoever reads one names it through `ConfTables`, which
     is what puts it in the list);
-  * for each install the check looks at (`-a` and `-b` say which, as for the
-    check), the patches applied to it, the files its recipe reads from the
-    repository, and the directories where a patch of it could appear.
+  * for each install the check looks at (`-a`, `-b` and `--needed-by-tilck`
+    say which, as for the check), the patches applied to it, the files its
+    recipe reads from the repository, and the directories where a patch of it
+    could appear.
 
 A change that turns out to concern no install costs one run of CMake. What
 is not a file of the repository is not in the list: after an install is
@@ -1177,6 +1185,14 @@ its stack.
 The flag is a question for the host's packages only. The target packages are
 what Tilck is made of, and the source-only ones are few (lcov, which makes the
 coverage report, is one): a build is always asked about those.
+
+`--needed-by-tilck` narrows four modes to that, and is refused in the others:
+`--check-for-updates`, `--list-inputs`, `--rebuild` and `--upgrade`. What they
+say, and do, is what they say and do without it, less what is about a host
+package with no flag. CMake asks the first two with it, and names the last two
+with it as the remedy, so that one stale tool costs one small build and not six
+GCCs. For a person who looks at the whole toolchain nothing changes: without
+it, and in `-l`, every package is looked at.
 
 A host package that a build begins to use, and that does not have the flag,
 would be used when it is stale without a word. So a test reads the CMake files

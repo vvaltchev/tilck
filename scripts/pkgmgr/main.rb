@@ -751,7 +751,7 @@ module Main
       'Check if any installed packages need upgrading. Prints nothing',
       'and exits 0 if up to date, or prints the list and exits 2 if',
       'upgrades are needed. Lightweight: meant to be called directly',
-      'by CMake without the bash wrapper. [MODE]'
+      'by CMake without the bash wrapper, with --needed-by-tilck. [MODE]'
     ) { @opts[:check_for_updates] = true }
 
     p.on(
@@ -759,7 +759,8 @@ module Main
       'Print the files and directories of the repository that decide',
       'what --check-for-updates answers, one per line: the answer does',
       'not change until one of them does. Meant for CMake, which runs',
-      'again when that happens. Takes -a and -b as the check does. [MODE]'
+      'again when that happens. Takes -a, -b and --needed-by-tilck as the',
+      'check does. [MODE]'
     ) { @opts[:list_inputs] = true }
 
     p.on(
@@ -945,6 +946,14 @@ module Main
       'by; -u ALL removes every host-world install as well. [FLAG]'
     ) { @opts[:host_packages] = true }
 
+    p.on(
+      '--needed-by-tilck',
+      'With --check-for-updates, --list-inputs, --rebuild and --upgrade:',
+      'of the host packages, look only at those that a build of Tilck',
+      'uses. The others, like the GCCs of the host stacks and all that is',
+      'there to build QEMU, are left out. It is how CMake asks. [FLAG]'
+    ) { @opts[:needed_by_tilck] = true }
+
     return p
   end
 
@@ -1050,7 +1059,8 @@ module Main
     return Request.make(mode, targets: targets, force: o[:force],
                         dry: o[:dry_run], arch: arch, board: board, cc: cc,
                         stack: stack, contrib: !!o[:contrib],
-                        host_packages: !!o[:host_packages])
+                        host_packages: !!o[:host_packages],
+                        needed: !!o[:needed_by_tilck])
   end
 
   # -H names a stack, either as it is spelled everywhere else --
@@ -1184,7 +1194,7 @@ module Main
 
     # For every mode, those that the planner has no part in included.
     req = request_of(options)
-    if (why = Planner.force_refusal(req))
+    if (why = Planner.force_refusal(req) || Planner.needed_refusal(req))
       error why
       return 1
     end
@@ -1232,7 +1242,8 @@ module Main
     if req.mode == :inputs
       out = Planner.step(pkgmgr, pkgmgr.world, req, scope)
       return run_outcome(out, req, scope) if out.message
-      puts pkgmgr.check_inputs(Planner.targets_of(req, scope))
+      puts pkgmgr.check_inputs(Planner.targets_of(req, scope),
+                               needed: req.needed)
       return 0
     end
 

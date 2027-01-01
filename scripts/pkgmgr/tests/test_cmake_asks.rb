@@ -8,7 +8,8 @@
 # manager takes the target from the environment, which in a configure is
 # not where it is: with -DARCH=riscv64 the first question was asked about
 # i386, and a stale u-boot was used without a word. So all pass
-# PKGMGR_ENV, and all of it.
+# PKGMGR_ENV, and all of it. And the first two are about what a build of Tilck
+# uses, and no other package of the host: see the end of this file.
 #
 
 require_relative 'test_helper'
@@ -28,15 +29,25 @@ class TestCMakeAsks < Minitest::Test
   ASKED_ABOUT = %w[TCROOT ARCH BOARD GCC_TC_VER CC CXX].freeze
 
   def test_every_question_says_what_it_is_about
-    asked = cmake.scan(/COMMAND\s+([^)]*?\$\{PKGMGR_MAIN\}[^)]*?--[\w-]+)/)
-                 .flatten.map { |c| c.split.join(" ") }
+    asked = cmake.scan(
+      /COMMAND\s+([^)]*?\$\{PKGMGR_MAIN\}[^)]*?)\s+RESULT_VARIABLE/
+    ).flatten.map { |c| c.split.join(" ") }
     how = "${CMAKE_COMMAND} -E env ${PKGMGR_ENV} ${PKGMGR_RUBY} " \
           "${PKGMGR_MAIN} -q "
-    assert_equal [how + "--check-for-updates", how + "--list-inputs",
+    assert_equal [how + "--check-for-updates --needed-by-tilck",
+                  how + "--list-inputs --needed-by-tilck",
                   how + "--print-layout"], asked
 
     # ...and there is no other way it is run.
     assert_equal asked.length, cmake.scan(/COMMAND[^)]*PKGMGR_MAIN/).length
+  end
+
+  # The remedy is about the packages that the question was about: who has one
+  # small tool to build again is not sent to build six GCCs with it.
+  def test_the_remedy_is_about_what_was_asked
+    assert_equal ["--upgrade --needed-by-tilck",
+                  "--rebuild --needed-by-tilck", "-s <pkg>"],
+                 cmake.scan(/run: \$\{BTC_SCRIPT_REL\} (-.*?)\\n/).flatten
   end
 
   # CMake runs again when what the check was read from changes, and names
@@ -154,6 +165,22 @@ class TestWhatTheCheckReads < Minitest::Test
     assert_equal more.(%w[tcc], RV), more.(%w[tcc], RV, flags: %w[-a ALL])
   end
 
+  # With --needed-by-tilck, as the check: the patches of a host package that no
+  # build uses decide nothing, and those of one that a build uses do.
+  def test_what_no_build_uses_adds_nothing_to_the_answer_about_a_build
+    dirs = ->(files) {
+      files.filter_map { |f| f[%r{\Ascripts/patches/([^/]+)\z}, 1] }
+    }
+    names = %w[host_gcc host_mconf tcc]
+    i386 = ALL_ARCHS["i386"]
+    all = inputs_of(names, i386)
+    asked = inputs_of(names, i386, flags: %w[--needed-by-tilck])
+    assert_equal %w[host_gcc host_mconf target_tcc], dirs.(all)
+    assert_equal %w[host_mconf target_tcc], dirs.(asked)
+    assert_empty (all - asked).grep_v(%r{\Ascripts/patches/host_gcc\b})
+    assert_empty asked - all
+  end
+
   # A patch that was not there is in no list made before it: the time of a
   # directory that was listed says so.
   def test_a_patch_that_appears_is_seen
@@ -229,7 +256,7 @@ end
 
 #
 # WHAT A BUILD OF TILCK USES OF THE HOST'S PACKAGES: the few that say
-# needed_by_tilck.
+# needed_by_tilck, which are the ones that CMake asks about.
 #
 # One that the build system begins to use, and that does not say it, would be
 # used when it is stale, without a word. One that says it and that nothing uses

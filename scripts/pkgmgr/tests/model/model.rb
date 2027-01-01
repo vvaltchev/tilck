@@ -103,15 +103,16 @@ module Model
   #                       nil = anywhere
   #   world_root   a root of the host world (host_gcc, host_qemu):
   #                everything only the roots need runs where they do
+  #   needed       host only: a build of Tilck uses it
   Shape = Data.define(:name, :kind, :versions, :default_ver, :deps,
                       :arch_list, :board_list, :default, :install_archs,
                       :target_arch, :host_os, :host_arch, :world_root,
-                      :meta) do
+                      :meta, :needed) do
     def self.make(name, kind, versions: [], default_ver: nil,
                   deps: [], arch_list: nil, board_list: nil,
                   default: false, install_archs: nil, target_arch: nil,
                   host_os: nil, host_arch: nil, world_root: false,
-                  meta: false)
+                  meta: false, needed: false)
       vs = versions.map { |v| Ver(v) }
       new(name: name, kind: kind, versions: vs,
           default_ver: Ver(default_ver || versions.first || "1.0.0"),
@@ -119,7 +120,7 @@ module Model
           arch_list: arch_list, board_list: board_list, default: default,
           install_archs: install_archs, target_arch: target_arch,
           host_os: host_os, host_arch: host_arch, world_root: world_root,
-          meta: meta)
+          meta: meta, needed: needed)
     end
 
     def target?   = kind == :target
@@ -1104,7 +1105,9 @@ module Model
   # after the other.
   def upgrade(registry, world, req, targets)
     for t in targets do
-      roots = upgradable(registry, world, t).map { |n| [n, nil] }
+      roots = upgradable(registry, world, t)
+                .select { |n| asked_about?(registry, n, req) }
+                .map { |n| [n, nil] }
       next if roots.empty?
       plain = Request.make(:install, targets: roots, force: false,
                           dry: req.dry, arch: nil, board: nil, cc: nil,
@@ -1169,6 +1172,17 @@ module Model
     when :stack_cc then key.ver == stack
     else true
     end
+  end
+
+  # SPEC: with --needed-by-tilck they are about what a build of Tilck uses:
+  # all that is not the host's, and of the host's packages those that say so.
+  # What would be said of the others is left out, and so is what would be done
+  # about them; nothing else changes. It is how CMake asks. The implementation
+  # had one question for CMake and for a person who looks at the whole
+  # toolchain, and so a stale GCC that is there to build a QEMU, and that no
+  # build of Tilck uses, stopped every one of them.
+  def asked_about?(registry, name, req)
+    return !req.needed || !registry[name].host? || registry[name].needed
   end
 
   # SPEC: THE VERSIONS THAT A TREE KNOWS, of one package: its default, the
@@ -1308,6 +1322,7 @@ module Model
   def rebuild(registry, world, req, targets)
     found = targets.flat_map { |t|
       stale(registry, world, t, req.stack)
+        .select { |k| asked_about?(registry, k.name, req) }
         .map { |k|
           [k, scope_at(registry, k, t),
            built_against(registry, world, k, scope_to_guess(registry, k, t))]
@@ -1401,8 +1416,10 @@ module Model
       needs["INSTALL"] |= gone
     end
 
-    out = needs.reject { |_, names| names.empty? }
-               .map { |what, names| "NEEDS_#{what} #{names.sort.join(' ')}" }
+    out = needs.transform_values { |names|
+      names.select { |n| asked_about?(registry, n, req) }
+    }.reject { |_, names| names.empty? }
+     .map { |what, names| "NEEDS_#{what} #{names.sort.join(' ')}" }
     return Outcome.new(out.empty? ? 0 : 2, world, out.join("\n"))
   end
 
@@ -1449,7 +1466,7 @@ module Model
 
   def step(registry, world, req, inv)
     if (why = board_refusal(req, inv) || host_packages_refusal(req) ||
-              force_refusal(req))
+              force_refusal(req) || needed_refusal(req))
       return Outcome.new(1, world, why)
     end
     sc = scope(inv, req, arch_is_scope: SCOPED_BY_ARCH.include?(req.mode))
@@ -1486,6 +1503,14 @@ module Model
     return nil if %i[install uninstall mark_manual mark_auto]
                     .include?(req.mode)
     return "-f means nothing in this mode"
+  end
+
+  # SPEC: --needed-by-tilck narrows the check, what decides its answer, and
+  # its two remedies. Anywhere else it is refused, as -f is.
+  def needed_refusal(req)
+    return nil if !req.needed
+    return nil if %i[check_updates inputs rebuild upgrade].include?(req.mode)
+    return "--needed-by-tilck means nothing in this mode"
   end
 
   # SPEC: --with-host-packages widens ALL and nothing else.
@@ -1612,13 +1637,13 @@ module Model
   #   -a ARCH|ALL  -b BOARD|ALL  -c VER  -H STACK  --upgrade  --clean
   #   -C X[:V]
   #   -l  --check-for-updates  --list-installable  --list-inputs
-  #   --print-layout
+  #   --print-layout  --needed-by-tilck
   #   (nothing)  -> the default install
   def parse(argv)
 
     mode = :default
     targets = []
-    force = dry = host_packages = false
+    force = dry = host_packages = needed = false
     arch = board = cc = stack = nil
     a = argv.dup
 
@@ -1667,6 +1692,7 @@ module Model
       when "--print-layout"      then mode = :layout
       when "-j"                  then mode = :context
       when "--with-host-packages" then host_packages = true
+      when "--needed-by-tilck"   then needed = true
       when "-q", "--ascii", "-n" then nil          # change nothing
       when "-g"                  then a.shift      # -l grouping
       else raise "model: unknown argv token #{t}"
@@ -1675,8 +1701,8 @@ module Model
 
     return Request.make(mode, targets: targets, force: force, dry: dry,
                         arch: arch, board: board, cc: cc, stack: stack,
-                        contrib: false, host_packages: host_packages)
-
+                        contrib: false, host_packages: host_packages,
+                        needed: needed)
   end
 
   # --- worlds ---------------------------------------------------------------

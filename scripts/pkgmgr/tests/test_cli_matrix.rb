@@ -718,6 +718,31 @@ class TestCliMatrix < Minitest::Test
     end
   end
 
+  # So does one that --needed-by-tilck does not narrow, and nothing is done.
+  def test_needed_by_tilck_is_refused_where_it_means_nothing
+    with_fake_tc do
+      with_stubbed_externals do
+        pkgmgr.register(FakePackage.new("foo"))
+        fake_install(pkgmgr.get("foo"), record: :changed)
+        modes = %w[--autoremove --clean --list-installable --print-layout
+                   -l -L -j].map { |m| [m] }
+        modes += [[], %w[-C foo], %w[--deps foo], %w[-s foo], %w[-u foo],
+                  %w[--mark-auto foo]]
+        for mode in modes do
+          before = Bridge.tree
+          rc, out = run_cli(*mode, "--needed-by-tilck", "-q")
+          assert_equal 1, rc, mode.to_s
+          assert_match(/^ERROR: --needed-by-tilck is for/, out, mode.to_s)
+          assert_equal before, Bridge.tree, mode.to_s
+        end
+        for mode, rc in { "--check-for-updates" => 2, "--list-inputs" => 0,
+                          "--upgrade" => 0, "--rebuild" => 0 } do
+          assert_equal rc, run_cli(mode, "--needed-by-tilck", "-q").first, mode
+        end
+      end
+    end
+  end
+
   # --- dry run touches nothing ----------------------------------------
 
   DESTRUCTIVE = {

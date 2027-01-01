@@ -177,10 +177,11 @@ class PackageManager
   # answer, and has to know when to ask again: CMake.
   #
   # Not in it is what the repository has no file for: what is installed,
-  # and the libraries of the host.
-  def check_inputs(targets)
+  # and the libraries of the host. `needed`: Planner.asked_about?.
+  def check_inputs(targets, needed: false)
+    asked = world.claimed.select { |i| Planner.asked_about?(i.pkg, needed) }
     compared = targets.flat_map { |t|
-      world.claimed.select { |i| Planner.of_target?(i, t) }.flat_map { |i|
+      asked.select { |i| Planner.of_target?(i, t) }.flat_map { |i|
         i.pkg.at(i.pkg.scope_at(i, t)).compared_paths(i.ver)
       }
     }
