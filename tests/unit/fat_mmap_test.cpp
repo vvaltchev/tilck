@@ -270,7 +270,7 @@ TEST_F(fat_mmap_big_clusters, no_page_past_the_end_of_the_file)
                 << "page " << i << " of the file, mapped from " << first;
         }
 
-        unmap_pages(nullptr, TO_PTR(map_va), end - first, false);
+        unmap_pages_permissive(nullptr, TO_PTR(map_va), end - first, false);
     }
 }
 

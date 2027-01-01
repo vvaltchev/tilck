@@ -13,7 +13,8 @@ extern "C" {
 
     /*
      * Fault-injection knob of the map_page() fake (mm_fakes.cpp): it maps
-     * `pages` more pages, then it is out of memory. No limit if negative.
+     * `pages` more pages, then it is out of memory, and so is the fake of
+     * make_ptables_private(). No limit if negative.
      */
     void set_map_page_limit(int pages);
 }

@@ -15,6 +15,7 @@ extern "C" {
     #include <tilck/kernel/sched.h>
     #include <tilck/kernel/paging.h>
     #include <tilck/kernel/syscalls.h>
+    #include <tilck/kernel/fs/vfs.h>
     #include <sys/mman.h>
 
     void set_map_page_limit(int pages);
@@ -366,4 +367,200 @@ TEST_F(process_mm_mmap, mmap_heap_grows_between_two_sections)
     EXPECT_GT(counter.locks_in_gaps, 0);     /* the memory for the new heap */
     EXPECT_EQ(counter.not_preemptible, 0);
     EXPECT_THAT(mmaps(), ElementsAre(Pair(area, pg), Pair(area + len, len)));
+}
+
+/* What the fault function of a file has found, when it was called */
+struct file_fault {
+
+    struct user_mapping *um;
+    ulong vaddr;
+    bool write;
+    bool layout_locked;
+    bool aspace_locked;
+    bool preemptible;
+};
+
+/* The same process, with two mappings of a file that the tests give pages to */
+class process_mm_file : public process_mm {
+
+    struct file_ops fops = {};
+    struct fs_handle_base file = {};
+
+    static process_mm_file *curr_test;
+
+    static bool handle_fault(struct user_mapping *um, void *va, bool write) {
+
+        struct mappings_info *const mi = curr_test->pi.mi;
+
+        curr_test->faults.push_back({
+            um,
+            (ulong)va,
+            write,
+            curr_test->layout_locked(),
+            preempt_lock_is_held(&mi->aspace_lock),
+            is_preemption_enabled()
+        });
+
+        return curr_test->has_page;
+    }
+
+public:
+
+    const ulong rw_area = 128 * MB;
+    const ulong ro_area = 160 * MB;
+    const ulong nowhere = 192 * MB;
+
+    bool has_page = true;            /* the answer of the file */
+    vector<file_fault> faults;       /* the calls of its fault function */
+    struct user_mapping *rw_um = nullptr;
+
+    void SetUp() override {
+
+        process_mm::SetUp();
+        curr_test = this;
+        fops.handle_fault = &handle_fault;
+        file.fops = &fops;
+        retain_obj(&file);           /* our reference: nobody closes it */
+
+        rw_um = add_mapping(&file, rw_area, PROT_READ | PROT_WRITE);
+        add_mapping(&file, ro_area, PROT_READ);
+    }
+
+    struct user_mapping *add_mapping(fs_handle h, ulong va, int prot) {
+
+        struct user_mapping *um = new_user_mapping(pi.mi,
+                                                   USER_MAPPING_MMAP,
+                                                   &pi,
+                                                   h,
+                                                   (void *)va,
+                                                   4 * pg,
+                                                   0,
+                                                   prot);
+        EXPECT_NE(um, nullptr);
+        return um;
+    }
+
+    /* user_load_file_page(), that leaves no lock in any case */
+    int load(ulong va, bool write) {
+
+        const int rc = user_load_file_page(va, write);
+
+        EXPECT_FALSE(layout_locked());
+        EXPECT_TRUE(is_preemption_enabled());
+        return rc;
+    }
+
+    /* user_prepare_range(), and the addresses that the file was called for */
+    int prepare(ulong va, size_t len, bool write, vector<ulong> *called) {
+
+        faults.clear();
+        called->clear();
+
+        const int rc = user_prepare_range((void *)va, len, write);
+
+        for (const auto &f : faults)
+            called->push_back(f.vaddr);
+
+        EXPECT_FALSE(layout_locked());
+        EXPECT_TRUE(is_preemption_enabled());
+        return rc;
+    }
+};
+
+process_mm_file *process_mm_file::curr_test;
+
+/*
+ * The file is called with layout_lock held and the preemption enabled: so, it
+ * can wait, and the mapping stays there. Nothing at all is done with
+ * aspace_lock held, and the search of the mapping neither.
+ */
+TEST_F(process_mm_file, load_calls_the_file_with_layout_lock_only)
+{
+    sections_counter counter;
+
+    counter.lock = &pi.mi->aspace_lock;
+
+    ASSERT_EQ(load(rw_area + pg, true), 0);
+    ASSERT_EQ(faults.size(), 1u);
+    EXPECT_EQ(faults[0].um, rw_um);
+    EXPECT_EQ(faults[0].vaddr, rw_area + pg);
+    EXPECT_TRUE(faults[0].write);
+    EXPECT_TRUE(faults[0].layout_locked);
+    EXPECT_FALSE(faults[0].aspace_locked);
+    EXPECT_TRUE(faults[0].preemptible);
+
+    /* In a release build nobody counts them */
+    EXPECT_EQ(counter.sections, 0);
+
+    ASSERT_EQ(load(ro_area, false), 0);
+    ASSERT_EQ(faults.size(), 2u);
+    EXPECT_FALSE(faults[1].write);
+}
+
+/* Each way to fail. Only for the last one the file is called */
+TEST_F(process_mm_file, load_errors)
+{
+    const ulong anon = nowhere + 16 * MB;
+
+    add_mapping(nullptr, anon, PROT_READ | PROT_WRITE);
+
+    EXPECT_EQ(load(nowhere, false), -EFAULT);
+    EXPECT_EQ(load(anon, false), -EFAULT);
+    EXPECT_EQ(load(ro_area, true), -EFAULT);
+
+    set_map_page_limit(0);
+    EXPECT_EQ(load(rw_area, false), -ENOMEM);
+    set_map_page_limit(-1);
+    EXPECT_EQ(faults.size(), 0u);
+
+    has_page = false;
+    EXPECT_EQ(load(rw_area, false), -ENXIO);
+    EXPECT_EQ(faults.size(), 1u);
+}
+
+/* For a system call, it's always a bad address, but when the memory is over */
+TEST_F(process_mm_file, prepare_range_errors)
+{
+    const ulong end = rw_area + 4 * pg;
+    vector<ulong> called;
+
+    /* After the pages of the mapping, there's nothing */
+    EXPECT_EQ(prepare(end - pg, pg + 1, false, &called), -EFAULT);
+    EXPECT_THAT(called, ElementsAre(end - pg));
+
+    EXPECT_EQ(prepare(ro_area, 1, true, &called), -EFAULT);
+    EXPECT_THAT(called, IsEmpty());
+
+    set_map_page_limit(0);
+    EXPECT_EQ(prepare(rw_area, 1, false, &called), -ENOMEM);
+    EXPECT_THAT(called, IsEmpty());
+    set_map_page_limit(-1);
+
+    /* The first page that the file doesn't have is the end of it */
+    has_page = false;
+    EXPECT_EQ(prepare(rw_area, 4 * pg, false, &called), -EFAULT);
+    EXPECT_THAT(called, ElementsAre(rw_area));
+}
+
+/* The file is called just for the pages that cannot be used as they are */
+TEST_F(process_mm_file, prepare_range_calls_the_file_only_if_needed)
+{
+    const ulong ro_page = rw_area + pg;
+    const ulong cow_page = rw_area + 2 * pg;
+    const ulong absent_page = rw_area + 3 * pg;
+    const size_t count = 1;
+    vector<ulong> called;
+
+    ASSERT_EQ(map_page(nullptr, (void *)rw_area, 16 * pg, PAGING_FL_RWUS), 0);
+    ASSERT_EQ(map_page(nullptr, (void *)ro_page, 17 * pg, PAGING_FL_US), 0);
+    ASSERT_EQ(map_zero_pages(nullptr,
+                             (void *)cow_page,
+                             count,
+                             PAGING_FL_RWUS), count);
+
+    EXPECT_EQ(prepare(rw_area + 5, 4 * pg - 5, false, &called), 0);
+    EXPECT_THAT(called, ElementsAre(absent_page));
+
+    EXPECT_EQ(prepare(rw_area + 5, 4 * pg - 5, true, &called), 0);
+    EXPECT_THAT(called, ElementsAre(ro_page, absent_page));
 }

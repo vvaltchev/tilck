@@ -83,10 +83,18 @@ void set_map_page_limit(int pages)
     map_page_limit = pages;
 }
 
+/*
+ * As the real functions, the ones below fail if they map a page of the user
+ * where there is one already, or unmap one that is not there. For the addresses
+ * of the kernel they don't check, as each test makes the heap again.
+ */
 int map_page(pdir_t *, void *vaddr, ulong paddr, u32 pg_flags)
 {
     ASSERT(!((ulong)vaddr & OFFSET_IN_PAGE_MASK)); // check page-aligned
     ASSERT(!(paddr & OFFSET_IN_PAGE_MASK)); // check page-aligned
+
+    if ((ulong)vaddr < BASE_VA && is_mapped(nullptr, vaddr))
+        return -EADDRINUSE;
 
     if (!map_page_limit)
         return -ENOMEM;
@@ -102,6 +110,12 @@ int map_page(pdir_t *, void *vaddr, ulong paddr, u32 pg_flags)
         rw_mappings.insert((ulong)vaddr);
 
     return 0;
+}
+
+/* The copy of a shared page table needs memory: see set_map_page_limit() */
+int make_ptables_private(pdir_t *, void *vaddr, size_t len)
+{
+    return map_page_limit ? 0 : -ENOMEM;
 }
 
 bool is_rw_mapped(pdir_t *, void *vaddrp)
@@ -173,6 +187,8 @@ enum page_state get_page_state(pdir_t *pdir, void *vaddrp)
 
 void unmap_page(pdir_t *, void *vaddrp, bool free_pageframe)
 {
+    ASSERT((ulong)vaddrp >= BASE_VA || is_mapped(nullptr, vaddrp));
+
     mappings[(ulong)vaddrp] = INVALID_PADDR;
     rw_mappings.erase((ulong)vaddrp);
     cow_mappings.erase((ulong)vaddrp);
@@ -180,6 +196,9 @@ void unmap_page(pdir_t *, void *vaddrp, bool free_pageframe)
 
 int unmap_page_permissive(pdir_t *, void *vaddrp, bool free_pageframe)
 {
+    if ((ulong)vaddrp < BASE_VA && !is_mapped(nullptr, vaddrp))
+        return -EINVAL;
+
     unmap_page(nullptr, vaddrp, free_pageframe);
     return 0;
 }
