@@ -409,11 +409,17 @@ tty_take_back(struct tty *t, enum tty_char_type type, size_t max, bool undo)
  * that there, as between two units of a write: see term_write_in_units(). The
  * keyboard's bottom half has the preemption disabled by itself, for the whole
  * key: for it, nothing ends here.
+ *
+ * The caller must hold the lock of the terminal just once: with a nested
+ * acquire, the release here would not release it.
  */
 static bool
 tty_take_back_all(struct tty *t, enum tty_char_type type, bool undo)
 {
     bool found = false;
+
+    /* In panic, the lock might have been held already when the panic came */
+    ASSERT(t->tty_lock.count == 1 || in_panic());
 
     while (tty_take_back(t, type, TTY_TAKE_BACK_MAX, undo)) {
 
@@ -610,8 +616,7 @@ tty_keypress_handler_int(struct tty *t,
         }
     }
 
-    ke.print_char = (char)c;
-    tty_send_keyevent(t, ke);
+    tty_handle_typed_byte(t, c);
     return kb_handler_ok_and_continue;
 }
 
@@ -634,13 +639,12 @@ int set_curr_tty(struct tty *t)
     return res;
 }
 
-enum kb_handler_action
-tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
+static enum kb_handler_action
+tty_handle_key(struct tty *t, struct kb_dev *kb, struct key_event ke)
 {
-    struct tty *const t = get_curr_tty();
     const u32 key = ke.key;
 
-    ASSERT(!is_preemption_enabled()); /* a key is one step */
+    ASSERT(preempt_lock_is_held(&t->tty_lock));
 
     if (t->mediumraw_mode) {
 
@@ -695,6 +699,25 @@ tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
     }
 
     return tty_keypress_handler_int(t, kb, ke);
+}
+
+/*
+ * A key of a keyboard is for the terminal that is on the screen when its
+ * handling begins, also when it puts another one there: so, get_curr_tty() is
+ * read just once. All the key is one step: see tty_send_keyevent().
+ */
+enum kb_handler_action
+tty_keypress_handler(struct kb_dev *kb, struct key_event ke)
+{
+    struct tty *const t = get_curr_tty();
+    enum kb_handler_action action;
+
+    preempt_lock_acquire(&t->tty_lock);
+    {
+        action = tty_handle_key(t, kb, ke);
+    }
+    preempt_lock_release(&t->tty_lock);
+    return action;
 }
 
 /*

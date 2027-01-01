@@ -156,9 +156,9 @@ enum lock_rank {
     LRANK_TTY             = 5200,
 
     /*
-     * curr_tty_lock: which terminal is on the screen. FREE with both its
-     * neighbours: a request on a terminal that asks if it's the one on the
-     * screen is what we could have one day.
+     * curr_tty_lock: which terminal is on the screen. ALT + Fn is a key for a
+     * terminal, handled with its LRANK_TTY held, and puts another one there.
+     * FREE with the next one.
      */
     LRANK_CURR_TTY        = 5500,
 
