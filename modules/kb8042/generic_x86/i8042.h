@@ -60,17 +60,14 @@ bool kb_led_set(u8 val);
 bool kb_set_typematic_byte(u8 val);
 
 /* HW controller functions */
-bool i8042_read_ctr_unsafe(u8 *ctr);
-bool i8042_read_cto_unsafe(u8 *cto);
 void i8042_drain_any_data(void);
 void i8042_force_drain_data(void);
 bool i8042_read_regs(u8 *ctr, u8 *cto);
 void i8042_reboot(void);
 
+NODISCARD bool i8042_init(void);
 NODISCARD bool i8042_self_test(void);
 NODISCARD bool i8042_reset(void);
-NODISCARD bool i8042_disable_ports(void);
-NODISCARD bool i8042_enable_ports(void);
 
 static inline u8 i8042_read_status(void)
 {

@@ -245,15 +245,6 @@ static void kb_process_scancode(u8 scancode)
     }
 }
 
-static void kb_dump_regs(u8 ctr, u8 cto, u8 status)
-{
-    bool masked = irq_is_masked(X86_PC_KEYBOARD_IRQ);
-    printk("KB: IRQ masked:                   %u\n",  masked);
-    printk("KB: Ctrl Config. Byte (CTR):   0x%02x\n", ctr);
-    printk("KB: Ctrl Output Port (CTO):    0x%02x\n", cto);
-    printk("KB: Status register:           0x%02x\n", status);
-}
-
 static void kb_irq_bottom_half(void *arg)
 {
     u8 scancode;
@@ -345,8 +336,12 @@ static void create_kb_worker_thread(void)
 
     safe_ringbuf_init(&kb_input_rb, 512, 1, kb_input_buf);
 
-    kb_worker_thread =
-        wth_create_thread("kb", 1 /* priority */, WTH_KB_QUEUE_SIZE);
+    disable_preemption();
+    {
+        kb_worker_thread =
+            wth_create_thread("kb", 1 /* priority */, WTH_KB_QUEUE_SIZE);
+    }
+    enable_preemption();
 
     if (!kb_worker_thread)
         panic("KB: Unable to create a worker thread for IRQs");
@@ -362,69 +357,6 @@ static struct kb_dev ps2_keyboard = {
 };
 
 DEFINE_IRQ_HANDLER_NODE(keyboard, keyboard_irq_handler, &ps2_keyboard);
-
-static bool hw_8042_init_first_steps(void)
-{
-    u8 status, ctr = 0, cto = 0;
-    bool dump_regs = kopt_ps2_log;
-
-    status = i8042_read_status();
-
-    if (!i8042_read_ctr_unsafe(&ctr)) {
-        printk("KB: read CTR failed\n");
-        return false;
-    }
-
-    if (!in_hypervisor() && !(ctr & I8042_CTR_SYS_FLAG)) {
-        printk("KB: Warning: unset system flag in CTR\n");
-        dump_regs = true;
-    }
-
-    if (dump_regs) {
-
-        if (!i8042_read_cto_unsafe(&cto)) {
-            printk("KB: read CTO failed\n");
-            return false;
-        }
-
-        kb_dump_regs(ctr, cto, status);
-    }
-
-    return true;
-}
-
-static bool hw_8042_init(void)
-{
-    bool ok;
-    ASSERT(!is_preemption_enabled());
-
-    if (!i8042_disable_ports())
-        return false;
-
-    ok = hw_8042_init_first_steps();
-
-    if (!i8042_enable_ports())
-        return false;
-
-    if (!ok)
-        return false;
-
-    if (!kopt_ps2_selftest)
-        return true;
-
-    if (i8042_self_test())
-        return true;
-
-    printk("KB: PS/2 controller self-test failed, trying a reset\n");
-
-    if (i8042_reset()) {
-        printk("KB: PS/2 controller: reset successful\n");
-        return true;
-    }
-
-    printk("KB: Unable to initialize the PS/2 controller\n");
-    return false;
-}
 
 static void
 init_kb_internal(void)
@@ -449,12 +381,12 @@ init_kb_internal(void)
      */
 
 
-    if (!hw_8042_init()) {
+    if (!i8042_init()) {
 
         if (acpi_ok)
             printk("KB: no 8042 controller (PS/2) detected\n");
         else
-            printk("KB: hw_8042_init() failed\n");
+            printk("KB: i8042_init() failed\n");
 
         return;
     }
@@ -486,11 +418,7 @@ void init_kb(void)
     if (kopt_sercon)
         return;
 
-    disable_preemption();
-    {
-        init_kb_internal();
-    }
-    enable_preemption();
+    init_kb_internal();
 }
 
 static struct module kb_ps2_module = {

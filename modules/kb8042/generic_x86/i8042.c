@@ -3,13 +3,51 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 
+#include <tilck/kernel/cmdline.h>
 #include <tilck/kernel/irq.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/sync.h>
 #include <tilck/kernel/timer.h>
 
 #include "i8042.h"
 
 #define KB_ITERS_TIMEOUT   10000
+
+/*
+ * It guards the controller. To send it a command takes a sequence of steps,
+ * with a wait of up to KB_ITERS_TIMEOUT polls at each one: a step or an answer
+ * of another sequence must not come in the middle. So, who sends commands holds
+ * this mutex from before i8042_disable_ports() to after i8042_enable_ports().
+ * Any task can do that: at the start of the driver, and then to set the LEDs.
+ *
+ * Who does not acquire it:
+ *
+ *    - The interrupt handler of the keyboard, that reads the scancodes. It
+ *      never runs in the middle of a sequence: the first thing that
+ *      i8042_disable_ports() does is to mask its interrupt, and the last one
+ *      that i8042_enable_ports() does is to clear the mask.
+ *
+ *    - i8042_reboot(), as nobody else runs anymore: see there.
+ */
+static struct kmutex i8042_mutex =
+    STATIC_KMUTEX_INIT(i8042_mutex, 0, LRANK_LEAF_MUTEX);
+
+/*
+ * In panic, just one task runs: with -panic_kb, it handles the keys too, LEDs
+ * included. It does not acquire the mutex, because the task that holds it, if
+ * any, would never release it.
+ */
+static void i8042_lock(void)
+{
+    if (!in_panic())
+        kmutex_lock(&i8042_mutex);
+}
+
+static void i8042_unlock(void)
+{
+    if (!in_panic())
+        kmutex_unlock(&i8042_mutex);
+}
 
 /*
  * The array `sw_port_enabled` determines which ports Tilck wants to keep
@@ -133,8 +171,9 @@ static NODISCARD bool i8042_full_wait(void)
     return true;
 }
 
-NODISCARD bool i8042_disable_ports(void)
+static NODISCARD bool i8042_disable_ports(void)
 {
+    ASSERT(in_panic() || kmutex_is_curr_task_holding_lock(&i8042_mutex));
     irq_set_mask(X86_PC_KEYBOARD_IRQ);
 
     if (!i8042_full_wait())
@@ -152,8 +191,10 @@ NODISCARD bool i8042_disable_ports(void)
     return true;
 }
 
-NODISCARD bool i8042_enable_ports(void)
+static NODISCARD bool i8042_enable_ports(void)
 {
+    ASSERT(in_panic() || kmutex_is_curr_task_holding_lock(&i8042_mutex));
+
     if (!i8042_full_wait())
         return false;
 
@@ -175,6 +216,8 @@ NODISCARD bool i8042_enable_ports(void)
 
 static bool kb_send_cmd_with_arg_unsafe(u8 cmd, u8 arg)
 {
+    ASSERT(in_panic() || kmutex_is_curr_task_holding_lock(&i8042_mutex));
+
     if (!i8042_full_wait())
         return false;
 
@@ -193,11 +236,13 @@ static bool kb_send_cmd_with_arg_unsafe(u8 cmd, u8 arg)
 
 bool kb_led_set(u8 val)
 {
-    bool ok;
+    bool ok = false;
+
+    i8042_lock();
 
     if (!i8042_disable_ports()) {
         printk("KB: i8042_disable_ports() fail\n");
-        return false;
+        goto out;
     }
 
     ok = kb_send_cmd_with_arg_unsafe(KB_CMD_SET_LED, val & 0b111);
@@ -210,6 +255,8 @@ bool kb_led_set(u8 val)
         ok = false;
     }
 
+out:
+    i8042_unlock();
     return ok;
 }
 
@@ -225,11 +272,13 @@ bool kb_led_set(u8 val)
 
 bool kb_set_typematic_byte(u8 val)
 {
-    bool ok;
+    bool ok = false;
+
+    i8042_lock();
 
     if (!i8042_disable_ports()) {
         printk("KB: i8042_disable_ports() fail\n");
-        return false;
+        goto out;
     }
 
     ok = kb_send_cmd_with_arg_unsafe(KB_CMD_SET_TYPEMATIC_BYTE, val & 0b11111);
@@ -243,6 +292,8 @@ bool kb_set_typematic_byte(u8 val)
         ok = false;
     }
 
+out:
+    i8042_unlock();
     return ok;
 }
 
@@ -250,6 +301,8 @@ NODISCARD bool i8042_self_test(void)
 {
     u8 res, resend_count = 0;
     bool success = false;
+
+    i8042_lock();
 
     if (!i8042_disable_ports())
         goto out;
@@ -274,6 +327,7 @@ out:
     if (!i8042_enable_ports())
         success = false;
 
+    i8042_unlock();
     return success;
 }
 
@@ -283,6 +337,8 @@ NODISCARD bool i8042_reset(void)
     u8 status;
     u8 resend_count = 0;
     bool success = false;
+
+    i8042_lock();
 
     if (!i8042_disable_ports())
         goto out;
@@ -330,12 +386,15 @@ out:
     if (!i8042_enable_ports())
         success = false;
 
+    i8042_unlock();
     printk("KB: reset success: %u\n", success);
     return success;
 }
 
-bool i8042_read_ctr_unsafe(u8 *ctr)
+static bool i8042_read_ctr_unsafe(u8 *ctr)
 {
+    ASSERT(in_panic() || kmutex_is_curr_task_holding_lock(&i8042_mutex));
+
     if (!i8042_send_cmd_and_wait_response(I8042_CMD_READ_CTR)) {
         printk("KB: send cmd failed\n");
         return false;
@@ -345,8 +404,10 @@ bool i8042_read_ctr_unsafe(u8 *ctr)
     return true;
 }
 
-bool i8042_read_cto_unsafe(u8 *cto)
+static bool i8042_read_cto_unsafe(u8 *cto)
 {
+    ASSERT(in_panic() || kmutex_is_curr_task_holding_lock(&i8042_mutex));
+
     if (!i8042_send_cmd_and_wait_response(I8042_CMD_READ_CTO)) {
         printk("KB: send cmd failed\n");
         return false;
@@ -360,6 +421,8 @@ bool i8042_read_regs(u8 *ctr, u8 *cto)
 {
     bool ok = true;
     ASSERT(are_interrupts_enabled());
+
+    i8042_lock();
 
     if (!i8042_disable_ports()) {
         printk("KB: disable ports failed\n");
@@ -377,11 +440,99 @@ bool i8042_read_regs(u8 *ctr, u8 *cto)
         ok = false;
     }
 
+    i8042_unlock();
     return ok;
 }
 
+static void i8042_dump_regs(u8 ctr, u8 cto, u8 status)
+{
+    bool masked = irq_is_masked(X86_PC_KEYBOARD_IRQ);
+    printk("KB: IRQ masked:                   %u\n",  masked);
+    printk("KB: Ctrl Config. Byte (CTR):   0x%02x\n", ctr);
+    printk("KB: Ctrl Output Port (CTO):    0x%02x\n", cto);
+    printk("KB: Status register:           0x%02x\n", status);
+}
+
+static bool i8042_init_first_steps(void)
+{
+    u8 status, ctr = 0, cto = 0;
+    bool dump_regs = kopt_ps2_log;
+
+    ASSERT(in_panic() || kmutex_is_curr_task_holding_lock(&i8042_mutex));
+    status = i8042_read_status();
+
+    if (!i8042_read_ctr_unsafe(&ctr)) {
+        printk("KB: read CTR failed\n");
+        return false;
+    }
+
+    if (!in_hypervisor() && !(ctr & I8042_CTR_SYS_FLAG)) {
+        printk("KB: Warning: unset system flag in CTR\n");
+        dump_regs = true;
+    }
+
+    if (dump_regs) {
+
+        if (!i8042_read_cto_unsafe(&cto)) {
+            printk("KB: read CTO failed\n");
+            return false;
+        }
+
+        i8042_dump_regs(ctr, cto, status);
+    }
+
+    return true;
+}
+
+/* Is there a controller that works? It's the first thing that a driver calls */
+NODISCARD bool i8042_init(void)
+{
+    bool ok;
+
+    i8042_lock();
+    {
+        ok = i8042_disable_ports();
+
+        if (ok) {
+
+            ok = i8042_init_first_steps();
+
+            if (!i8042_enable_ports())
+                ok = false;
+        }
+    }
+    i8042_unlock();
+
+    if (!ok)
+        return false;
+
+    if (!kopt_ps2_selftest)
+        return true;
+
+    if (i8042_self_test())
+        return true;
+
+    printk("KB: PS/2 controller self-test failed, trying a reset\n");
+
+    if (i8042_reset()) {
+        printk("KB: PS/2 controller: reset successful\n");
+        return true;
+    }
+
+    printk("KB: Unable to initialize the PS/2 controller\n");
+    return false;
+}
+
+/*
+ * The last thing that the kernel does, also in a panic: see reboot(). All of
+ * it runs with the interrupts disabled. So, no other task can run, and the one
+ * that holds the mutex, if any, would never release it: that's why this
+ * function does not acquire it. If the reset does not work, what comes next is
+ * a panic. The controller takes this command also in the middle of a sequence.
+ */
 void i8042_reboot(void)
 {
+    ASSERT(!are_interrupts_enabled());
     printk("Performing i8042 reset...\n");
 
     if (!i8042_send_cmd(I8042_CMD_CPU_RESET)) {
