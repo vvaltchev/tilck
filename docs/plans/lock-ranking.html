@@ -959,7 +959,8 @@ order. <b>Nothing was run.</b></p>
 <ul>
 <li><b>The power button</b> runs the whole power off inside the interrupt
     handler: it takes ACPICA's mutexes there and can try to sleep. Found by
-    two of the agents on their own.</li>
+    two of the agents on their own. <i>Fixed on 2026-12-31: see <a
+    href="irq-locks.html#memory">the page of the interrupt locks</a>.</i></li>
 <li><b>ACPICA's &ldquo;wait forever&rdquo;</b> is taken as 65.5 seconds.</li>
 <li><b><code>rename()</code> and <code>link()</code>:</b> an inode whose last
     name is unlinked in their window is never freed, with its blocks.</li>
