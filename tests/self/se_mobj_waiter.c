@@ -8,6 +8,7 @@
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/timer.h>
+#include <tilck/kernel/errno.h>
 
 static struct kcond conds[2];
 static atomic_int_t mobj_se_test_signal_counter;
@@ -267,3 +268,89 @@ void selftest_mobj_waiter_mutex(void)
 }
 
 REGISTER_SELF_TEST(mobj_waiter_mutex, se_short, &selftest_mobj_waiter_mutex)
+
+/* -------------------------------------------------- */
+/*     multi-obj waiter: the sleep of poll()/select() */
+/* -------------------------------------------------- */
+
+/*
+ * mobj_waiter_sleep() with two conditions, signalled before the sleep, during
+ * the sleep, and not at all. In each case, all the conditions have to be set
+ * again at the end: if one was not, the next signal there would be lost.
+ */
+
+#define MWS_TIMEOUT                       (5)     /* ticks */
+
+static struct kcond mws_conds[2];
+static struct task *mws_waiter_task;      /* the one that runs the test */
+
+static void mws_signal_during_the_sleep(void *cond)
+{
+    bool asleep = false;
+
+    for (int i = 0; i < KRN_TIMER_HZ && !asleep; i++) {
+        kernel_sleep(1);
+        asleep = mws_waiter_task->wobj.type == WOBJ_MWO_WAITER;
+    }
+
+    VERIFY(asleep);
+    kcond_signal_one(cond);
+}
+
+/* Also the signal before the sleep: if it was lost, we would get -ETIME */
+static void mws_check_that_all_are_set(struct multi_obj_waiter *w)
+{
+    /* Nothing is left of the signals that we know about already */
+    VERIFY(mobj_waiter_sleep(w, get_ticks(), 1) == -ETIME);
+
+    for (int i = 0; i < ARRAY_SIZE(mws_conds); i++) {
+        kcond_signal_one(&mws_conds[i]);
+        VERIFY(mobj_waiter_sleep(w, get_ticks(), KRN_TIMER_HZ) == 0);
+    }
+}
+
+void selftest_mobj_waiter_sleep(void)
+{
+    struct multi_obj_waiter *w;
+    u64 start;
+    int tid;
+
+    mws_waiter_task = get_curr_task();
+    w = allocate_mobj_waiter(ARRAY_SIZE(mws_conds));
+    VERIFY(w != NULL);
+
+    for (int i = 0; i < ARRAY_SIZE(mws_conds); i++) {
+        kcond_init(&mws_conds[i]);
+        mobj_waiter_set(w, i, WOBJ_KCOND,
+                        &mws_conds[i], &mws_conds[i].wait_list);
+    }
+
+    mws_check_that_all_are_set(w);
+    mws_check_that_all_are_set(w);
+
+    for (int i = 0; i < ARRAY_SIZE(mws_conds); i++) {
+
+        tid = kthread_create(&mws_signal_during_the_sleep, 0, &mws_conds[i]);
+        VERIFY(tid > 0);
+        VERIFY(mobj_waiter_sleep(w, get_ticks(), 2 * KRN_TIMER_HZ) == 0);
+        kthread_join(tid, true);
+        mws_check_that_all_are_set(w);
+    }
+
+    start = get_ticks();
+    VERIFY(mobj_waiter_sleep(w, start, MWS_TIMEOUT) == -ETIME);
+    VERIFY(get_ticks() - start >= MWS_TIMEOUT);
+
+    /* The same, but now the time has passed already: there is no sleep */
+    VERIFY(mobj_waiter_sleep(w, start, MWS_TIMEOUT) == -ETIME);
+    mws_check_that_all_are_set(w);
+
+    free_mobj_waiter(w);
+
+    for (int i = 0; i < ARRAY_SIZE(mws_conds); i++)
+        kcond_destroy(&mws_conds[i]);
+
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(mobj_waiter_sleep, se_short, &selftest_mobj_waiter_sleep)
