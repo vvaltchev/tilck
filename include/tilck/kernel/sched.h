@@ -57,9 +57,14 @@ struct sched_ticks {
      * Equal slice for every task today (SCHED_LATENCY / N clamped at
      * MIN_GRAN); general EEVDF allows per-task slice_i. See
      * docs/scheduler.md.
+     *
+     * The timer's handler adds to slice_used, and who starts a quantum
+     * just sets each of the two with one store: so, without a lock.
      */
     u32 slice_used;
     u32 slice;
+
+    /* The CPU time. It's guarded by sched_lock: see task_get_cpu_ticks() */
     u64 total;           /* total life-time ticks */
     u64 total_kernel;    /* total life-time ticks spent in kernel */
 
@@ -614,6 +619,7 @@ int get_curr_tid(void);
 int get_curr_pid(void);
 void save_current_task_state(regs_t *, bool);
 void sched_account_ticks(void);
+void task_get_cpu_ticks(struct task *ti, u64 *user, u64 *kernel);
 int create_new_pid(void);
 int create_new_kernel_tid(void);
 void task_info_reset_kernel_stack(struct task *ti);

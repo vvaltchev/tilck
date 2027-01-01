@@ -36,6 +36,7 @@
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/timer.h>
 #include <tilck/kernel/self_tests.h>
 
@@ -57,7 +58,6 @@ static u64 eevdf_vruntime[EEVDF_THREADS];
 
 static void eevdf_thread(void *arg)
 {
-    ulong var;
     const int idx = (int)(ulong)arg;
 
     /* Same barrier idiom as selftest_fairness: every thread must
@@ -71,16 +71,16 @@ static void eevdf_thread(void *arg)
         for (volatile int i = 0; i < 1024; i++) { }
     }
 
-    /* Snapshot self-state at exit. Interrupt-disabled to keep u64
-     * reads atomic w.r.t. the timer-IRQ writer on i386. */
-    disable_interrupts(&var);
+    /* Snapshot self-state at exit. The lock keeps out the timer's
+     * handler, which changes the two u64 values at each tick. */
+    irq_lock_acquire(&sched_lock);
     {
         struct task *ti = get_curr_task();
         eevdf_total[idx] = ti->ticks.total;
         eevdf_slice[idx] = ti->ticks.slice;
         eevdf_vruntime[idx] = atomic_load(&ti->ticks.vruntime);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&sched_lock);
 }
 
 void selftest_eevdf(void)

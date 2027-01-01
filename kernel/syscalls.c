@@ -146,24 +146,21 @@ NORETURN int sys_exit_group(int status)
 ulong sys_times(struct tms *user_buf)
 {
     struct tms buf;
-    struct task *curr = get_curr_task();
+    u64 utime_ticks;
+    u64 stime_ticks;
     int rc;
 
     // TODO (threads): when threads are supported, update sys_times()
     // TODO: consider supporting tms_cutime and tms_cstime in sys_times()
 
-    disable_preemption();
-    {
+    task_get_cpu_ticks(get_curr_task(), &utime_ticks, &stime_ticks);
 
-        buf = (struct tms) {
-            .tms_utime = (clock_t) curr->ticks.total,
-            .tms_stime = (clock_t) curr->ticks.total_kernel,
-            .tms_cutime = 0,
-            .tms_cstime = 0,
-        };
-
-    }
-    enable_preemption();
+    buf = (struct tms) {
+        .tms_utime = (clock_t) utime_ticks,
+        .tms_stime = (clock_t) stime_ticks,
+        .tms_cutime = 0,
+        .tms_cstime = 0,
+    };
 
     if ((rc = copy_to_user(user_buf, &buf, sizeof(buf))) != 0)
         return (ulong) rc;
@@ -178,14 +175,7 @@ int sys_getrusage(int who, struct k_rusage *user_buf)
     u64 stime_ticks;
     struct k_timespec64 utime;
     struct k_timespec64 stime;
-    struct task *curr = get_curr_task();
     int rc;
-
-    /*
-     * Of course in the syscall entry point
-     * interrupts are enabled
-     */
-    ASSERT(are_interrupts_enabled());
 
     if (who == RUSAGE_CHILDREN)
         /*
@@ -201,13 +191,7 @@ int sys_getrusage(int who, struct k_rusage *user_buf)
      * Since there can only be one thread per process,
      * RUSAGE_SELF and RUSAGE_THREAD have the same meaning.
      */
-    disable_interrupts_forced();
-    {
-        stime_ticks = curr->ticks.total_kernel;
-        utime_ticks = curr->ticks.total - curr->ticks.total_kernel;
-    }
-    enable_interrupts_forced();
-
+    task_get_cpu_ticks(get_curr_task(), &utime_ticks, &stime_ticks);
     ticks_to_timespec(utime_ticks, &utime);
     ticks_to_timespec(stime_ticks, &stime);
 

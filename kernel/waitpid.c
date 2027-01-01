@@ -296,14 +296,15 @@ int sys_wait4(int tid, int *user_wstatus, int options, void *user_rusage)
 
         struct k_rusage ru = {0};
         struct k_timespec64 tp;
-        u64 user_ticks = chtask->ticks.total - chtask->ticks.total_kernel;
+        u64 user_ticks, kernel_ticks;
 
+        task_get_cpu_ticks(chtask, &user_ticks, &kernel_ticks);
         ticks_to_timespec(user_ticks, &tp);
 
         ru.ru_utime.tv_sec = (long) tp.tv_sec;
         ru.ru_utime.tv_usec = tp.tv_nsec / 1000;
 
-        ticks_to_timespec(chtask->ticks.total_kernel, &tp);
+        ticks_to_timespec(kernel_ticks, &tp);
         ru.ru_stime.tv_sec = (long) tp.tv_sec;
         ru.ru_stime.tv_usec = tp.tv_nsec / 1000;
 

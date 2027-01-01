@@ -33,6 +33,9 @@ struct preempt_lock tasks_lock = STATIC_PREEMPT_LOCK(LRANK_TASKS);
  * middle of another change, they would follow links that are half-updated. So,
  * it's not enough to keep the other tasks out, by disabling the preemption.
  *
+ * It guards also the CPU time of each task, as the handler of the timer charges
+ * each tick to the current task: see sched_account_ticks().
+ *
  * Who needs just one value, like the state of a task or the number of the
  * runnable ones, can read it without the lock.
  */
@@ -1317,75 +1320,80 @@ out:
 void sched_account_ticks(void)
 {
     struct task *curr = get_curr_task();
-    const enum task_state state = get_curr_task_state();
-    const bool is_running = (state == TASK_STATE_RUNNING);
     const bool is_worker = is_worker_thread(curr);
     struct sched_ticks *t = &curr->ticks;
+    bool is_running;
 
     ASSERT(curr != NULL);
     ASSERT(!is_preemption_enabled());
 
-    t->slice_used += VRUNTIME_SCALE;
-    t->total++;
+    irq_lock_acquire(&sched_lock);
+    {
+        is_running = (get_curr_task_state() == TASK_STATE_RUNNING);
+        t->slice_used += VRUNTIME_SCALE;
+        t->total++;
 
-    if (curr->running_in_kernel)
-        t->total_kernel++;
+        if (curr->running_in_kernel)
+            t->total_kernel++;
 
-    if (is_running && curr != idle_task) {
+        if (is_running && curr != idle_task) {
 
-        /*
-         * vruntime is "CPU time consumed by this task", incremented
-         * each tick the task is RUNNING (idle excluded -- idle's CPU
-         * time is "free"). Stored in subticks (VRUNTIME_SCALE per
-         * real tick) so the slice math in the timeout check below can
-         * keep useful resolution when SCHED_LATENCY_TICKS / nr_running
-         * would otherwise truncate hard.
-         *
-         * Earlier in the roadmap, the increment was
-         * `runnable_tasks_count - 1` (i.e. weighted by the number of
-         * other non-idle waiters). That was an implicit fairness
-         * compensation -- pre-step-4, a freshly forked task started
-         * at vruntime 0 and would have leapfrogged everyone, so we
-         * leaned on the running task's vruntime growing faster under
-         * contention to keep the gap reasonable. Steps 2 and 4 (wake
-         * + fork handoffs to min_vruntime) now do that compensation
-         * explicitly: a woken or forked task lands at the leading
-         * edge, not at zero. Leaving the weighted formula in place
-         * on top would double-count.
-         *
-         * Picking the task with the lowest vruntime is fairer than
-         * picking the lowest `total` ticks, because tasks that
-         * monopolized the CPU while nothing else wanted it aren't
-         * penalized for it later. (That property holds for both
-         * weighted and unweighted vruntime, since SLEEPING tasks
-         * accumulate nothing either way.)
-         *
-         * The is_running gate is load-bearing because vruntime is the
-         * runnable-tree key while curr is RUNNABLE. Between
-         * task_change_state(curr, RUNNABLE) inside do_schedule() and
-         * set_curr_task(selected) inside switch_to_task(),
-         * get_curr_task() still returns the already-RUNNABLE outgoing
-         * task -- and that task now sits in the tree. A timer IRQ in
-         * that window would otherwise mutate the in-tree task's key
-         * out from under bintree_remove() and the next remove for it
-         * would chase a stale path. With this gate, the increment
-         * only fires while curr is genuinely RUNNING (outside the
-         * tree).
-         */
-        atomic_fetch_add(&t->vruntime, VRUNTIME_SCALE);
+            /*
+             * vruntime is "CPU time consumed by this task", incremented
+             * each tick the task is RUNNING (idle excluded -- idle's CPU
+             * time is "free"). Stored in subticks (VRUNTIME_SCALE per
+             * real tick) so the slice math in the timeout check below can
+             * keep useful resolution when SCHED_LATENCY_TICKS / nr_running
+             * would otherwise truncate hard.
+             *
+             * Earlier in the roadmap, the increment was
+             * `runnable_tasks_count - 1` (i.e. weighted by the number of
+             * other non-idle waiters). That was an implicit fairness
+             * compensation -- pre-step-4, a freshly forked task started
+             * at vruntime 0 and would have leapfrogged everyone, so we
+             * leaned on the running task's vruntime growing faster under
+             * contention to keep the gap reasonable. Steps 2 and 4 (wake
+             * + fork handoffs to min_vruntime) now do that compensation
+             * explicitly: a woken or forked task lands at the leading
+             * edge, not at zero. Leaving the weighted formula in place
+             * on top would double-count.
+             *
+             * Picking the task with the lowest vruntime is fairer than
+             * picking the lowest `total` ticks, because tasks that
+             * monopolized the CPU while nothing else wanted it aren't
+             * penalized for it later. (That property holds for both
+             * weighted and unweighted vruntime, since SLEEPING tasks
+             * accumulate nothing either way.)
+             *
+             * The is_running gate is load-bearing because vruntime is the
+             * runnable-tree key while curr is RUNNABLE. Between
+             * task_change_state(curr, RUNNABLE) inside do_schedule() and
+             * set_curr_task(selected) inside switch_to_task(),
+             * get_curr_task() still returns the already-RUNNABLE outgoing
+             * task -- and that task now sits in the tree. A timer IRQ in
+             * that window would otherwise mutate the in-tree task's key
+             * out from under bintree_remove() and the next remove for it
+             * would chase a stale path. With this gate, the increment
+             * only fires while curr is genuinely RUNNING (outside the
+             * tree). The state cannot change between the check and the
+             * increment, because of the lock.
+             */
+            atomic_fetch_add(&t->vruntime, VRUNTIME_SCALE);
 
-        /*
-         * Roadmap step 1: monotonic high-watermark min_vruntime.
-         * Step 2 (wakeup handoff) uses this as the floor for the
-         * woken task's vruntime. The guard makes the store
-         * structurally monotonic -- no decrease can ever happen.
-         * Like vruntime itself, min_vruntime is in subticks.
-         */
-        const u64 vruntime = atomic_load(&t->vruntime);
+            /*
+             * Roadmap step 1: monotonic high-watermark min_vruntime.
+             * Step 2 (wakeup handoff) uses this as the floor for the
+             * woken task's vruntime. The guard makes the store
+             * structurally monotonic -- no decrease can ever happen.
+             * Like vruntime itself, min_vruntime is in subticks.
+             */
+            const u64 vruntime = atomic_load(&t->vruntime);
 
-        if (vruntime > atomic_load(&min_vruntime))
-            atomic_store(&min_vruntime, vruntime);
+            if (vruntime > atomic_load(&min_vruntime))
+                atomic_store(&min_vruntime, vruntime);
+        }
     }
+    irq_lock_release(&sched_lock);
 
     /*
      * EEVDF slice budget for the current quantum. Frozen at quantum
@@ -1403,6 +1411,17 @@ void sched_account_ticks(void)
      */
     if (!is_running || timeout)
         sched_set_need_resched();
+}
+
+/* The CPU time of `ti`, in ticks: in user mode and in the kernel */
+void task_get_cpu_ticks(struct task *ti, u64 *user, u64 *kernel)
+{
+    irq_lock_acquire(&sched_lock);
+    {
+        *user = ti->ticks.total - ti->ticks.total_kernel;
+        *kernel = ti->ticks.total_kernel;
+    }
+    irq_lock_release(&sched_lock);
 }
 
 static bool

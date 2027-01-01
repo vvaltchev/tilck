@@ -116,10 +116,17 @@ static atomic_int_t fairness_ready_count;
 static u64 fairness_start_ticks[FAIRNESS_THREADS];
 static u64 fairness_end_ticks[FAIRNESS_THREADS];
 
+static u64 fairness_get_curr_ticks(void)
+{
+    u64 user_ticks, kernel_ticks;
+
+    task_get_cpu_ticks(get_curr_task(), &user_ticks, &kernel_ticks);
+    return user_ticks + kernel_ticks;
+}
+
 static void fairness_thread(void *arg)
 {
     const int idx = (int)(ulong)arg;
-    ulong var;
 
     /* Barrier: wait until every participant has been scheduled at
      * least once, so they all start measuring from the same point. */
@@ -127,18 +134,7 @@ static void fairness_thread(void *arg)
     while (atomic_load(&fairness_ready_count) < FAIRNESS_THREADS)
         kernel_yield();
 
-    /*
-     * Read ticks.total atomically wrt the timer IRQ writer. u64
-     * isn't atomic on i386 and sched_account_ticks() bumps total
-     * from IRQ context; a torn read would skew the snapshot by the
-     * size of the carry. We're curr here, so disable_interrupts is
-     * enough -- no other CPU exists.
-     */
-    disable_interrupts(&var);
-    {
-        fairness_start_ticks[idx] = get_curr_task()->ticks.total;
-    }
-    enable_interrupts(&var);
+    fairness_start_ticks[idx] = fairness_get_curr_ticks();
 
     /*
      * CPU-bound work: spin in a small empty loop, checking the
@@ -150,11 +146,7 @@ static void fairness_thread(void *arg)
         for (volatile int i = 0; i < 1024; i++) { }
     }
 
-    disable_interrupts(&var);
-    {
-        fairness_end_ticks[idx] = get_curr_task()->ticks.total;
-    }
-    enable_interrupts(&var);
+    fairness_end_ticks[idx] = fairness_get_curr_ticks();
 }
 
 void selftest_fairness(void)

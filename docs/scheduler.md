@@ -256,15 +256,19 @@ mid-quantum violates the bound).
 `sched_account_ticks()`, called from the timer IRQ:
 
 ```c
-t->slice_used += VRUNTIME_SCALE;
-t->total++;
+irq_lock_acquire(&sched_lock);
+{
+    t->slice_used += VRUNTIME_SCALE;
+    t->total++;
 
-if (is_running && curr != idle_task) {
-    atomic_fetch_add(&t->vruntime, VRUNTIME_SCALE);
+    if (is_running && curr != idle_task) {
+        atomic_fetch_add(&t->vruntime, VRUNTIME_SCALE);
 
-    if (t->vruntime > min_vruntime)
-        min_vruntime = t->vruntime;
+        if (t->vruntime > min_vruntime)
+            min_vruntime = t->vruntime;
+    }
 }
+irq_lock_release(&sched_lock);
 
 timeout = !is_worker && t->slice_used >= t->slice;
 

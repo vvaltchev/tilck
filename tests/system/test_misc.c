@@ -15,6 +15,7 @@
 #include <sys/syscall.h>
 #include <sys/mman.h>
 #include <sys/time.h>
+#include <sys/times.h>
 
 #include "devshell.h"
 #include "sysenter.h"
@@ -733,6 +734,39 @@ int cmd_getrusage(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == -1 && errno == EFAULT);
 
     printf("OK\n");
+    return 0;
+}
+
+/*
+ * The CPU time in user mode and the one in the kernel, as times() gives them,
+ * are two parts of the time that has passed: none of it counts twice. To see
+ * that, spend some ticks in the kernel.
+ */
+int cmd_times(int argc, char **argv)
+{
+    static char buf[64 * 1024];
+    const int fd = open("/dev/zero", O_RDONLY);
+    struct tms t0, t1;
+    long start, elapsed, utime, stime;
+
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    start = times(&t0);
+
+    do {
+
+        DEVSHELL_CMD_ASSERT(read(fd, buf, sizeof(buf)) == sizeof(buf));
+
+        elapsed = times(&t1) - start;
+        utime = t1.tms_utime - t0.tms_utime;
+        stime = t1.tms_stime - t0.tms_stime;
+
+    } while (stime < 10);
+
+    close(fd);
+    printf("elapsed: %ld, user: %ld, system: %ld\n", elapsed, utime, stime);
+
+    /* Each of the three can be wrong by one tick */
+    DEVSHELL_CMD_ASSERT(utime + stime <= elapsed + 3);
     return 0;
 }
 

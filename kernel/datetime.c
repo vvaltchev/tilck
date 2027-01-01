@@ -375,13 +375,10 @@ void monotonic_time_get_timespec(struct k_timespec64 *tp)
 static void
 task_cpu_get_timespec(struct k_timespec64 *tp)
 {
-    struct task *ti = get_curr_task();
+    u64 user_ticks, kernel_ticks;
 
-    disable_preemption();
-    {
-        ticks_to_timespec(ti->ticks.total, tp);
-    }
-    enable_preemption();
+    task_get_cpu_ticks(get_curr_task(), &user_ticks, &kernel_ticks);
+    ticks_to_timespec(user_ticks + kernel_ticks, tp);
 }
 
 int sys_gettimeofday(struct k_timeval *user_tv, struct timezone *user_tz)
