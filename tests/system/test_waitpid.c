@@ -12,6 +12,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/mman.h>
 
@@ -978,5 +979,84 @@ int cmd_wpid9(int argc, char **argv)
     ok &= wpid9_check("No children", 0, wpid9_wait4(-1, 0), ECHILD);
     ok &= wpid9_check("No children", bad_opt, wpid9_wait4(-1, bad_opt), EINVAL);
     ok &= wpid9_check("No such pid", bad_opt, wpid9_wait4(pid, bad_opt),EINVAL);
+    return !ok;
+}
+
+#define WPID10_CPU_TIME            (20 * 1000)     /* microseconds */
+
+static long wpid10_cpu_time(const struct rusage *ru)
+{
+    const struct timeval *const ut = &ru->ru_utime;
+    const struct timeval *const st = &ru->ru_stime;
+
+    return (long)(ut->tv_sec + st->tv_sec) * 1000 * 1000 +
+           (long)(ut->tv_usec + st->tv_usec);
+}
+
+/* Use the CPU for a while, to have something in the rusage, and exit */
+static void wpid10_child(void)
+{
+    struct rusage ru;
+
+    for (int i = 0; i < 10000; i++) {
+
+        for (volatile int j = 0; j < 1000 * 1000; j++) { }
+
+        if (getrusage(RUSAGE_SELF, &ru) < 0)
+            break;
+
+        if (wpid10_cpu_time(&ru) >= WPID10_CPU_TIME)
+            _exit(23);
+    }
+
+    _exit(1);
+}
+
+/* In every case, after the first wait4() the child is gone */
+static bool
+wpid10_run_case(const char *what, int *wstatus, struct rusage *ru, int expected)
+{
+    int pid, rc, err, second_err;
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid)
+        wpid10_child();
+
+    rc = wait4(pid, wstatus, 0, ru);
+    err = rc < 0 ? errno : 0;
+    DEVSHELL_CMD_ASSERT(rc < 0 || rc == pid);
+
+    rc = wait4(pid, NULL, 0, NULL);
+    second_err = rc < 0 ? errno : 0;
+
+    printf("%s: errno: %d, expected: %d. Again: %d, expected: %d\n",
+           what, err, expected, second_err, ECHILD);
+
+    return err == expected && second_err == ECHILD;
+}
+
+/*
+ * Test what wait4() writes to the memory of the caller: the status and the
+ * resource usage. If it cannot do that, it fails, but the child was reported
+ * anyway, as on Linux: nobody can wait for it again.
+ */
+int cmd_wpid10(int argc, char **argv)
+{
+    void *const bad_ptr = (void *)8;
+    struct rusage ru;
+    int wstatus = -1;
+    bool ok = true;
+
+    ok &= wpid10_run_case("Bad status pointer", bad_ptr, NULL, EFAULT);
+    ok &= wpid10_run_case("Bad rusage pointer", NULL, bad_ptr, EFAULT);
+
+    memset(&ru, 0xff, sizeof(ru));
+    ok &= wpid10_run_case("Good pointers", &wstatus, &ru, 0);
+
+    printf("status: %#x, CPU time: %ld us\n", wstatus, wpid10_cpu_time(&ru));
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 23);
+    DEVSHELL_CMD_ASSERT(wpid10_cpu_time(&ru) >= WPID10_CPU_TIME);
     return !ok;
 }
