@@ -8,7 +8,7 @@
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/interrupts.h>
-#include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/errno.h>
 
 #include <3rd_party/acpi/acpi.h>
@@ -20,26 +20,32 @@ ACPI_MODULE_NAME("osl_malloc")
 #define ACPI_HEAP_MBS                          32
 #define ACPI_HEAP_MAX_OBJ_SIZE                128
 
+/* ACPICA's own heap, for its small objects, and where it is */
 static struct kmalloc_heap *acpi_heap;
 static ulong acpi_heap_va;
 static ulong acpi_heap_last_obj_addr;
 
 /*
- * ACPICA's own heap, for its small objects. ACPICA allocates and frees also in
- * its interrupt handler, so what protects the heap is that the interrupts are
- * disabled: neither a task nor a handler can run in the middle. The heap is
- * used by the two functions below only, and to disable the interrupts is the
- * job of their callers: AcpiOsAllocate() and AcpiOsFree().
+ * Guards `acpi_heap`. ACPICA allocates and frees its objects also in its
+ * interrupt handler, which can interrupt a task that is doing the same. What
+ * does not come from this heap comes from kmalloc(), which has its own lock and
+ * cannot be called with this one held.
  */
+static struct irq_lock acpi_heap_lock = STATIC_IRQ_LOCK(LRANK_ACPI_HEAP);
+
 static void *
 acpi_osl_do_alloc(size_t sz)
 {
     void *vaddr = NULL;
 
-    ASSERT(!are_interrupts_enabled());
+    if (sz <= ACPI_HEAP_MAX_OBJ_SIZE) {
 
-    if (sz <= ACPI_HEAP_MAX_OBJ_SIZE)
-        vaddr = per_heap_kmalloc(acpi_heap, &sz, 0);
+        irq_lock_acquire(&acpi_heap_lock);
+        {
+            vaddr = per_heap_kmalloc(acpi_heap, &sz, 0);
+        }
+        irq_lock_release(&acpi_heap_lock);
+    }
 
     if (!vaddr)
         vaddr = kmalloc(sz);
@@ -53,19 +59,22 @@ acpi_osl_do_free(void *ptr)
     ulong va = (ulong)ptr;
     size_t sz = 0;
 
-    ASSERT(!are_interrupts_enabled());
-
-    if (IN_RANGE_INC(va, acpi_heap_va, acpi_heap_last_obj_addr))
-        per_heap_kfree(acpi_heap, ptr, &sz, 0);
-    else
+    if (!IN_RANGE_INC(va, acpi_heap_va, acpi_heap_last_obj_addr)) {
         kfree(ptr);
+        return;
+    }
+
+    irq_lock_acquire(&acpi_heap_lock);
+    {
+        per_heap_kfree(acpi_heap, ptr, &sz, 0);
+    }
+    irq_lock_release(&acpi_heap_lock);
 }
 
 void *
 AcpiOsAllocate(ACPI_SIZE Size)
 {
     void *vaddr;
-    ulong var;
     const size_t sz = (size_t)Size;
 
     ACPI_FUNCTION_TRACE(__FUNC__);
@@ -89,26 +98,15 @@ AcpiOsAllocate(ACPI_SIZE Size)
     //    printk("ACPI: AcpiOsAllocate(%zu) called in IRQ context\n", sz);
     // }
 
-    disable_interrupts(&var);
-    {
-        vaddr = acpi_osl_do_alloc(sz);
-    }
-    enable_interrupts(&var);
+    vaddr = acpi_osl_do_alloc(sz);
     return_PTR(vaddr);
 }
 
 void
 AcpiOsFree(void *Memory)
 {
-    ulong var;
-
     ACPI_FUNCTION_TRACE(__FUNC__);
-
-    disable_interrupts(&var);
-    {
-        acpi_osl_do_free(Memory);
-    }
-    enable_interrupts(&var);
+    acpi_osl_do_free(Memory);
     return_VOID;
 }
 
