@@ -459,18 +459,22 @@ trace_printk_int(short level, const char *fmt, ...)
     if (UNLIKELY(written == 0))
         return;
 
-    if (UNLIKELY(written == (int)sizeof(e.p_ev.buf))) {
+    if (e.p_ev.buf[written - 1] != '\n') {
 
-        char trunc[] = TRACE_PRINTK_TRUNC_STR;
-        memcpy(e.p_ev.buf + sizeof(e.p_ev.buf) - sizeof(trunc),
-               trunc,
-               sizeof(trunc));
+        if (LIKELY(written + 2 <= (int)sizeof(e.p_ev.buf))) {
 
-    } else if (e.p_ev.buf[written - 1] != '\n') {
+            ASSERT(e.p_ev.buf[written] == '\0');
+            e.p_ev.buf[written] = '\n';
+            e.p_ev.buf[written + 1] = '\0';
 
-        ASSERT(e.p_ev.buf[written] == '\0');
-        e.p_ev.buf[written] = '\n';
-        e.p_ev.buf[written + 1] = '\0';
+        } else {
+
+            /* No room for the newline and the final \0: cut the message */
+            char trunc[] = TRACE_PRINTK_TRUNC_STR;
+            memcpy(e.p_ev.buf + sizeof(e.p_ev.buf) - sizeof(trunc),
+                   trunc,
+                   sizeof(trunc));
+        }
     }
 
     enqueue_trace_event(&e);
@@ -863,9 +867,6 @@ set_traced_syscalls_int(const char *str)
 
     for (p = buf; *s; s++) {
 
-        if (p == buf + sizeof(buf))
-            return -ENAMETOOLONG;
-
         if (*s == ',' || *s == ' ') {
             *p = 0;
             p = buf;
@@ -875,6 +876,10 @@ set_traced_syscalls_int(const char *str)
 
             continue;
         }
+
+        /* The last byte of the buffer is for the final \0 */
+        if (p == buf + sizeof(buf) - 1)
+            return -ENAMETOOLONG;
 
         *p++ = *s;
     }

@@ -386,7 +386,7 @@ dp_mini_debugger_tool(void)
         dp_write_raw("> ");
 
         bzero(buf, sizeof(buf));
-        rc = vfs_read(h, buf, sizeof(buf));
+        rc = vfs_read(h, buf, sizeof(buf) - 1);
 
         if (rc < 0)
             break;

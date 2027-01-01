@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 #include "mocking.h"
+#include "fake_funcs_utils.h"
 
 using namespace testing;
 
@@ -111,6 +112,27 @@ TEST(set_traced_syscalls_int, basic)
     ASSERT_EQ(set_traced_syscalls_int("a, b, c"), 0);
 }
 
+/*
+ * An element has to fit a buffer of 32 bytes with its final NUL, no matter
+ * where it is in the list: the last one has no separator after it.
+ */
+TEST(set_traced_syscalls_int, the_longest_element)
+{
+    tracing_mock mock;
+    const std::string longest(31, 'a');
+    const std::string too_long(32, 'a');
+
+    EXPECT_CALL(mock, handle_sys_trace_arg(StrEq(longest)))
+        .Times(3)
+        .WillRepeatedly(Return(0));
+
+    EXPECT_EQ(set_traced_syscalls_int((longest + "," + longest).c_str()), 0);
+    EXPECT_EQ(set_traced_syscalls_int((longest + ",").c_str()), 0);
+
+    EXPECT_EQ(set_traced_syscalls_int(too_long.c_str()), -ENAMETOOLONG);
+    EXPECT_EQ(set_traced_syscalls_int((too_long + ",").c_str()), -ENAMETOOLONG);
+}
+
 /* The list of the system calls to trace: its string, its table, its count */
 typedef std::tuple<std::string, std::vector<int>, int> traced_list;
 
@@ -212,6 +234,41 @@ TEST(set_traced_syscalls, a_string_that_is_not_valid_changes_nothing)
     long_str.pop_back();
     EXPECT_EQ(set_traced_syscalls(long_str.c_str()), 0);
     EXPECT_EQ(live_list(), traced_list(long_str, {8}, 1));
+}
+
+/* The text that trace_printk() puts in the event of a message, NUL excluded */
+static std::string traced_text(const std::string &msg)
+{
+    struct trace_event e;
+
+    trace_printk_int(1, "%s", msg.c_str());
+    EXPECT_TRUE(read_trace_event_noblock(&e));
+    return std::string(e.p_ev.buf, strnlen(e.p_ev.buf, sizeof(e.p_ev.buf)));
+}
+
+/*
+ * The text of a message ends with a newline and a NUL. When there is no room
+ * for both, it is cut.
+ */
+TEST(trace_printk, the_longest_message)
+{
+    const size_t buf_sz = sizeof(((struct trace_event *)0)->p_ev.buf);
+    const std::string longest(buf_sz - 2, 'a');
+    const std::string cut =
+        std::string(buf_sz - sizeof(TRACE_PRINTK_TRUNC_STR), 'a') +
+        TRACE_PRINTK_TRUNC_STR;
+
+    mock_kmalloc = true;
+    alloc_trace_printk_buf();
+    mock_kmalloc = false;
+    init_trace_printk();
+
+    EXPECT_EQ(traced_text(longest), longest + "\n");
+    EXPECT_EQ(traced_text(longest + "\n"), longest + "\n");
+    EXPECT_EQ(traced_text(longest + "a"), cut);
+    EXPECT_EQ(traced_text(longest + "aa"), cut);
+
+    __trace_printk_initialized = false;
 }
 
 /*

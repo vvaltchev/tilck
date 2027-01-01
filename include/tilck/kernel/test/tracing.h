@@ -12,3 +12,4 @@ STATIC bool dump_param_buffer(ulong, char *, long, long, char *, size_t);
 extern bool *traced_syscalls;
 extern bool *new_traced_syscalls;
 extern char *traced_syscalls_str;
+extern bool __trace_printk_initialized;
