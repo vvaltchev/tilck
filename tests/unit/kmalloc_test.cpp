@@ -12,21 +12,26 @@
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
+#include "expect_panic.h"
 #include "fake_funcs_utils.h"
 #include "kernel_init_funcs.h"
 #include "mocking.h"
 
 extern "C" {
 
+    #include <tilck/common/atomics.h>
     #include <tilck/common/utils.h>
 
     #include <tilck/kernel/kmalloc.h>
+    #include <tilck/kernel/kmalloc_debug.h>
     #include <tilck/kernel/paging.h>
     #include <tilck/kernel/self_tests.h>
 
     #include <kernel/kmalloc/kmalloc_heap_struct.h> // kmalloc private header
     #include <kernel/kmalloc/kmalloc_block_node.h>  // kmalloc private header
 
+    extern volatile bool __in_panic;      /* as declared by in_panic() */
+    extern atomic_int_t __in_irq_count;   /* as declared by in_irq() */
     extern struct kmalloc_heap *heaps[KMALLOC_HEAPS_COUNT];
     void selftest_kmalloc_perf_per_size(int size);
     void kmalloc_dump_heap_stats(void);
@@ -1016,4 +1021,45 @@ TEST_F(kmalloc_test, partial_free)
     EXPECT_EQ(h.mem_allocated, h.size - h.min_block_size * 8);
 
     kmalloc_destroy_heap(&h);
+}
+
+/* The allocator is for the tasks. A block refused there is still allocated */
+TEST_F(kmalloc_test, in_an_interrupt_handler)
+{
+    const size_t used_mem = debug_kmalloc_get_used_mem();
+    void *ptr;
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    ptr = kmalloc(100);
+    ASSERT_TRUE(ptr != nullptr);
+
+    atomic_store(&__in_irq_count, 1);
+    {
+        expect_panic("!in_irq", [&]() { kmalloc(100); });
+        expect_panic("!in_irq", [&]() { kfree(ptr); });
+    }
+    atomic_store(&__in_irq_count, 0);
+
+    kfree(ptr);
+    EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
+}
+
+/* The exception: a panic in a handler can have to initialize the console */
+TEST_F(kmalloc_test, in_an_interrupt_handler_that_panics)
+{
+    const size_t used_mem = debug_kmalloc_get_used_mem();
+    void *ptr;
+
+    atomic_store(&__in_irq_count, 1);
+    __in_panic = true;
+    {
+        ptr = kmalloc(100);
+        EXPECT_TRUE(ptr != nullptr);
+        kfree(ptr);
+    }
+    __in_panic = false;
+    atomic_store(&__in_irq_count, 0);
+    EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
 }
