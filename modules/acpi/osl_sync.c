@@ -4,7 +4,7 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 
-#include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/errno.h>
@@ -21,38 +21,68 @@ ACPI_MODULE_NAME("osl_sync")
  * ---------------------------------------
  * OSL SPINLOCK
  * ---------------------------------------
+ *
+ * Each spinlock is an irq_lock. What they guard is up to ACPICA: the list of
+ * its events (GPEs), the registers of the ACPI hardware, the references to its
+ * objects, the requests for the global lock. Its interrupt handler uses all of
+ * that, and so do the tasks.
  */
+
+/*
+ * For a handle that is NULL. ACPICA enables the event of its global lock before
+ * it creates the spinlock that the handler of that event acquires. So, an
+ * interrupt in between acquires a spinlock that does not exist yet.
+ */
+static struct irq_lock acpi_no_handle_lock = STATIC_IRQ_LOCK(LRANK_ACPI_IRQ);
+
+static struct irq_lock *
+acpi_osl_handle_to_lock(ACPI_SPINLOCK Handle)
+{
+    return Handle ? Handle : &acpi_no_handle_lock;
+}
 
 ACPI_STATUS
 AcpiOsCreateLock(ACPI_SPINLOCK *OutHandle)
 {
+    struct irq_lock *l;
     ACPI_FUNCTION_TRACE(__FUNC__);
 
     if (!OutHandle)
         return_ACPI_STATUS(AE_BAD_PARAMETER);
 
-    /*
-     * Tilck does not support SMP, therefore there's no need for real spinlocks:
-     * disabling the interrupts is enough. Hopefully, ACPI will accept a NULL
-     * value, by treating the handle as completely opaque value.
-     */
-    *OutHandle = NULL;
+    if (!(l = kalloc_obj(struct irq_lock)))
+        return_ACPI_STATUS(AE_NO_MEMORY);
+
+    irq_lock_init(l, LRANK_ACPI_IRQ);
+    *OutHandle = l;
     return_ACPI_STATUS(AE_OK);
 }
 
 void
 AcpiOsDeleteLock(ACPI_SPINLOCK Handle)
 {
+    struct irq_lock *l = Handle;
     ACPI_FUNCTION_TRACE(__FUNC__);
+
+    /* ACPICA calls this also for a spinlock that it had no need to create */
+    if (l) {
+        ASSERT(!irq_lock_is_held(l));
+        kfree_obj(l, struct irq_lock);
+    }
+
+    return_VOID;
 }
 
+/*
+ * The flags are for who keeps in them how the interrupts were before. An
+ * irq_lock remembers that by itself: so, there is nothing to return.
+ */
 ACPI_CPU_FLAGS
 AcpiOsAcquireLock(ACPI_SPINLOCK Handle)
 {
-    ulong flags;
     ACPI_FUNCTION_TRACE(__FUNC__);
-    disable_interrupts(&flags);
-    return_VALUE(flags);
+    irq_lock_acquire(acpi_osl_handle_to_lock(Handle));
+    return_VALUE(0);
 }
 
 void
@@ -60,9 +90,8 @@ AcpiOsReleaseLock(
     ACPI_SPINLOCK           Handle,
     ACPI_CPU_FLAGS          Flags)
 {
-    ulong flags = (ulong) Flags;
-    enable_interrupts(&flags);
     ACPI_FUNCTION_TRACE(__FUNC__);
+    irq_lock_release(acpi_osl_handle_to_lock(Handle));
     return_VOID;
 }
 
