@@ -288,12 +288,11 @@ struct ramfs_mapper {
 
     ramfs_mapper(fs_handle h, ulong va, size_t pages, int prot) {
 
-        pi.mi = alloc_mappings_info();
+        pi.mi = alloc_mappings_info(nullptr);
         EXPECT_NE(pi.mi, nullptr);
 
         um = new_user_mapping(pi.mi,
                               USER_MAPPING_MMAP,
-                              &pi,
                               h,
                               (void *)va,
                               pages * PAGE_SIZE,
@@ -661,7 +660,7 @@ protected:
         for (size_t n = 0; n < file_pages; n += 2)
             kwrite(n * PAGE_SIZE, 'b', 1);
 
-        pi.mi = alloc_mappings_info();
+        pi.mi = alloc_mappings_info(nullptr);
         ASSERT_NE(pi.mi, nullptr);
         ASSERT_EQ((ulong)sys_mmap(nullptr,
                                   map_pages * PAGE_SIZE,

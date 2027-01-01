@@ -141,7 +141,7 @@ protected:
     void SetUp() override {
 
         vfs_test_base::SetUp();
-        mi = alloc_mappings_info();
+        mi = alloc_mappings_info(nullptr);
         ASSERT_TRUE(mi != nullptr);
         make_fat_image();
 

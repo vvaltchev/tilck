@@ -181,8 +181,9 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
   that fails and of a `fork()` that fails while it copies the handles. A
   `fork()` can still fail before that, for the memory of the new process.
 - `hb->pi` goes: a shared handle has no one process. Its readers (the mapping
-  code and the framebuffer's driver) mean the process of the mapping, which has
-  that in `um->pi`: the current one, or the parent of a vforked child.
+  code and the framebuffer's driver) mean the address space of the mapping, and
+  the page directory there: `um->mi->pdir`. A vforked child has the one of its
+  parent.
 - `fcntl(F_SETFL)` through one descriptor shows through its duplicates, in
   other processes too, as on Linux: a program that sets `O_NONBLOCK` on its
   standard input sets it for the shell that started it.

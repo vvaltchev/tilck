@@ -290,7 +290,10 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     if (new_pdir != parent_pi->pdir) {
 
         if (parent_pi->mi) {
-            if (UNLIKELY(!(pi->mi = duplicate_mappings_info(pi,parent_pi->mi))))
+
+            pi->mi = duplicate_mappings_info(parent_pi->mi, new_pdir);
+
+            if (UNLIKELY(!pi->mi))
                 goto oom_case;
         }
 
@@ -347,6 +350,9 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
         pi->mi = parent_pi->mi;
         pi->elf = parent_pi->elf;
     }
+
+    /* NULL for the first process: see setup_process() */
+    ASSERT(!pi->mi || pi->mi->pdir == pi->pdir);
 
     pi->proc_tty = parent_pi->proc_tty;
     fork_vruntime_handoff(ti);
@@ -627,8 +633,7 @@ unblock_parent_of_vforked_child(struct process *pi)
 void
 vforked_child_transfer_dispose_mi(struct process *pi)
 {
-    struct task *const parent = get_task(pi->parent_pid);
-    struct user_mapping *um;
+    DEBUG_ONLY(struct task *const parent = get_task(pi->parent_pid));
 
     ASSERT(pi->vforked);
     ASSERT(parent != NULL);
@@ -637,21 +642,14 @@ vforked_child_transfer_dispose_mi(struct process *pi)
     /*
      * A vforked child shares its parent's address space (the same pdir) and the
      * very same mappings_info object: pi->mi was copied by-pointer from the
-     * parent in allocate_new_process(). Now that `mi` is allocated
-     * unconditionally, the parent always owns one, so there is nothing to hand
-     * back: we just detach our (shared) reference and leave the object owned by
-     * the parent. This makes process_free_mappings_info() a no-op for us.
+     * parent in allocate_new_process(). The parent owns both. All we have to do
+     * is to forget the object, so that process_free_mappings_info() finds
+     * nothing to free for us.
      *
-     * The mappings that we created stay in that address space, so from now on
-     * they are of our parent. The ones of files have their own reference to the
-     * open file, so they don't need our descriptors.
+     * The mappings that we created stay in that address space, and nothing in
+     * them is ours. The ones of files have their own reference to the open
+     * file, so they don't need our descriptors.
      */
-
-    list_for_each_ro(um, &pi->mi->mappings, pi_node) {
-        if (um->pi == pi)
-            um->pi = parent->pi;
-    }
-
     pi->mi = NULL;
 }
 
@@ -1052,14 +1050,7 @@ int setup_process(struct elf_program_info *pinfo,
      */
     pi->mi = pinfo->mi;
     pinfo->mi = old_mi;
-
-    /* Now that pi is known, point the base mappings back at it */
-    {
-        struct user_mapping *um;
-
-        list_for_each_ro(um, &pi->mi->mappings, pi_node)
-            um->pi = pi;
-    }
+    ASSERT(pi->mi->pdir == pi->pdir);
 
     pi->elf = pinfo->lf;
     *ti_ref = ti;

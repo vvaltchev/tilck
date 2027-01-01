@@ -70,12 +70,11 @@ public:
         ti.tid = 100;
         ti.pi = &pi;
         pi.pid = 100;
-        pi.mi = alloc_mappings_info();
+        pi.mi = alloc_mappings_info(nullptr);
         ASSERT_NE(pi.mi, nullptr);
 
         pi.mi->brk_region = new_user_mapping(pi.mi,
                                              USER_MAPPING_HEAP,
-                                             &pi,
                                              nullptr,
                                              heap,
                                              0,
@@ -581,7 +580,6 @@ public:
 
         struct user_mapping *um = new_user_mapping(pi.mi,
                                                    USER_MAPPING_MMAP,
-                                                   &pi,
                                                    h,
                                                    (void *)va,
                                                    4 * pg,

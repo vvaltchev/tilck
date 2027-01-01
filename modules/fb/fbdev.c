@@ -142,7 +142,7 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 
 static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
 {
-    ASSERT(um->pi->pdir == get_curr_proc()->pdir);
+    ASSERT(um->mi->pdir == get_curr_proc()->pdir);
     return generic_fs_munmap(um, vaddr, len);
 }
 

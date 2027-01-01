@@ -63,6 +63,18 @@ def get_proc(pid):
 
     return None
 
+def get_proc_by_mi(mi):
+
+    for t in get_all_tasks():
+
+        pi = t['pi']
+
+        # A vforked child has the one of its parent, which is the owner
+        if pi['mi'] == mi and not pi['vforked']:
+            return pi
+
+    return None
+
 def get_handles(proc):
 
     handles_list = []

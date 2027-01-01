@@ -70,12 +70,12 @@ static void get_parent_state(struct process *pi, struct parent_state *s)
     VERIFY(pi->mi != NULL);
 
     list_for_each_ro(um, &pi->mi->mappings, pi_node) {
-        VERIFY(um->pi == pi);
+        VERIFY(um->mi == pi->mi);
         s->mappings++;
     }
 
     list_for_each_ro(um, &file_mappings, inode_node) {
-        VERIFY(um->pi == pi);
+        VERIFY(um->mi == pi->mi);
         s->file_mappings++;
     }
 }
@@ -188,7 +188,7 @@ static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
          * at the count of the open file.
          */
         um[i] = new_user_mapping(pi->mi, USER_MAPPING_MMAP,
-                                 pi, &mapped_file, NULL, PAGE_SIZE, 0, 0);
+                                 &mapped_file, NULL, PAGE_SIZE, 0, 0);
         VERIFY(um[i] != NULL);
         list_add_tail(&file_mappings, &um[i]->inode_node);
     }

@@ -255,7 +255,6 @@ load_segment_by_mmap(fs_handle *elf_h,
 
     vaddr = phdr->p_vaddr & PAGE_MASK;
     um = (struct user_mapping) {
-        .pi = NULL,
         .mi = pinfo->mi,
         .h = elf_h,
         .off = phdr->p_offset & PAGE_MASK,
@@ -444,7 +443,6 @@ add_base_mapping(struct elf_program_info *pinfo,
 
     um = new_user_mapping(pinfo->mi,
                           type,
-                          NULL,       /* pi: assigned later, in setup_process */
                           NULL,       /* h: base regions are unbacked */
                           TO_PTR(vaddr),
                           len,
@@ -504,7 +502,7 @@ load_elf_program(const char *filepath,
         goto out;
     }
 
-    if (!(pinfo->mi = alloc_mappings_info())) {
+    if (!(pinfo->mi = alloc_mappings_info(pinfo->pdir))) {
         rc = -ENOMEM;
         goto out;
     }

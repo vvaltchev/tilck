@@ -565,7 +565,6 @@ split_user_mapping(struct process *pi, struct user_mapping *um, ulong vaddr)
 
     um2 = new_user_mapping(mi,
                            um->type,
-                           pi,
                            um->h,
                            TO_PTR(vaddr),
                            um->len - first_len,

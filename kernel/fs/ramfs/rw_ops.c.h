@@ -175,7 +175,7 @@ static void ramfs_unmap_past_eof_mappings(struct ramfs_inode *i, offt len)
             const ulong vend = um->vaddr + um->len;
 
             for (va = um->vaddr + voff; va < vend; va += PAGE_SIZE) {
-                unmap_page_permissive(um->pi->pdir, (void *)va, false);
+                unmap_page_permissive(um->mi->pdir, (void *)va, false);
                 invalidate_page(va);
             }
         }

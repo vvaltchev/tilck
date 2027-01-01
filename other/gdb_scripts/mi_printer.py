@@ -16,12 +16,19 @@ class printer_user_mapping:
     def children(self):
 
         m = self.val
-        pi = m["pi"]
+        pi = tasks.get_proc_by_mi(m["mi"])
         h = m["h"]
+        pid = "(none)"
+        handle_n = None
         handle_str = "(null)"
 
+        if pi:
+            pid = pi['pid']
+
         if h:
-            handle_n = tasks.get_handle_num(pi, h)
+
+            if pi:
+                handle_n = tasks.get_handle_num(pi, h)
 
             if handle_n:
                 handle_str = str(handle_n)
@@ -29,7 +36,7 @@ class printer_user_mapping:
                 handle_str = f"<unknown handle at: {bu.fixhex32(int(h))}>"
 
         return [
-            ("pid       ", pi['pid']),
+            ("pid       ", pid),
             ("handle    ", handle_str),
             ("prot      ", m["prot"]),
             ("offset    ", hex(m["off"])),

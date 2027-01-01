@@ -22,7 +22,6 @@ struct user_mapping {
 
     struct list_node pi_node;
     struct list_node inode_node;
-    struct process *pi;
     struct mappings_info *mi;      /* the address space that it's in */
 
     fs_handle h;            /* with a reference to it. NULL if it has no file */
@@ -40,6 +39,19 @@ struct user_mapping {
 };
 
 struct mappings_info {
+
+    /*
+     * The page directory of this address space: it's given to the constructor,
+     * and it never changes. Who has just a mapping, as a file that changes its
+     * pages, finds it here.
+     *
+     * NOTE: this object is not its owner, and does not destroy it. The owner is
+     * the process, with `pi->pdir`: it's the same one, where the scheduler can
+     * find it at once. They are set together, when a process gets its address
+     * space: see allocate_new_process() and setup_process(). Until then, the
+     * owner is who creates the two, as load_elf_program().
+     */
+    pdir_t *pdir;
 
     struct kmalloc_heap *mmap_heap;
     size_t mmap_heap_size;
@@ -87,7 +99,6 @@ struct mappings_info {
 struct user_mapping *
 new_user_mapping(struct mappings_info *mi,
                  enum user_mapping_type type,
-                 struct process *pi,
                  fs_handle h,
                  void *v,
                  size_t ln,
@@ -105,8 +116,8 @@ int user_prepare_range(void *vaddr, size_t len, bool write);
 void remove_all_file_mappings(struct process *pi);
 void unmap_all_file_mappings(struct process *pi);
 struct mappings_info *
-duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi);
-struct mappings_info *alloc_mappings_info(void);
+duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir);
+struct mappings_info *alloc_mappings_info(pdir_t *pdir);
 void free_mappings_info(struct mappings_info *mi);
 
 

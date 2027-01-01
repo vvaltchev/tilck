@@ -215,7 +215,7 @@ slowmap_munmap(struct user_mapping *um, void *vaddrp, size_t len)
 
         preempt_lock_acquire(&um->mi->aspace_lock);
         {
-            unmap_page_permissive(um->pi->pdir, vaddrp + off, true);
+            unmap_page_permissive(um->mi->pdir, vaddrp + off, true);
         }
         preempt_lock_release(&um->mi->aspace_lock);
     }
@@ -228,7 +228,7 @@ slowmap_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
 {
     void *const va = TO_PTR((ulong)vaddrp & PAGE_MASK);
     const size_t page = (um->off + ((ulong)va - um->vaddr)) >> PAGE_SHIFT;
-    pdir_t *const pdir = um->pi->pdir;
+    pdir_t *const pdir = um->mi->pdir;
     u32 pg_flags = PAGING_FL_US | PAGING_FL_DO_ALLOC;
     ulong paddr;
     int rc;

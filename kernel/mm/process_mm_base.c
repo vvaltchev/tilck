@@ -17,7 +17,6 @@
 struct user_mapping *
 new_user_mapping(struct mappings_info *mi,
                  enum user_mapping_type type,
-                 struct process *pi,
                  fs_handle h,
                  void *vaddr,
                  size_t len,
@@ -35,7 +34,6 @@ new_user_mapping(struct mappings_info *mi,
     list_node_init(&um->inode_node);
 
     um->type = type;
-    um->pi = pi;
     um->mi = mi;
     um->h = h;
     um->len = len;
@@ -64,7 +62,7 @@ process_add_user_mapping(fs_handle h,
     ASSERT(!process_get_user_mapping(vaddr));
 
     return new_user_mapping(pi->mi, USER_MAPPING_MMAP,
-                            pi, h, vaddr, len, off, prot);
+                            h, vaddr, len, off, prot);
 }
 
 /*
@@ -297,7 +295,7 @@ void unmap_all_file_mappings(struct process *pi)
     }
 }
 
-struct mappings_info *alloc_mappings_info(void)
+struct mappings_info *alloc_mappings_info(pdir_t *pdir)
 {
     struct mappings_info *mi;
 
@@ -307,6 +305,7 @@ struct mappings_info *alloc_mappings_info(void)
     list_init(&mi->mappings);
     kmutex_init(&mi->layout_lock, 0, LRANK_ASPACE_LAYOUT);
     preempt_lock_init(&mi->aspace_lock, LRANK_ASPACE);
+    mi->pdir = pdir;
     mi->mmap_heap = NULL;
     mi->mmap_heap_size = 0;
     mi->brk_region = NULL;
@@ -338,21 +337,15 @@ void free_mappings_info(struct mappings_info *mi)
     kfree_obj(mi, struct mappings_info);
 }
 
+/* The copy of `mi` is for the address space that has `new_pdir` */
 struct mappings_info *
-duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi)
+duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir)
 {
     struct user_mapping *um, *um2;
     struct mappings_info *new_mi = NULL;
 
-    if (!(new_mi = kalloc_obj(struct mappings_info)))
+    if (!(new_mi = alloc_mappings_info(new_pdir)))
         goto oom_case;
-
-    list_init(&new_mi->mappings);
-    kmutex_init(&new_mi->layout_lock, 0, LRANK_ASPACE_LAYOUT);
-    preempt_lock_init(&new_mi->aspace_lock, LRANK_ASPACE);
-    new_mi->mmap_heap = NULL;
-    new_mi->mmap_heap_size = 0;
-    new_mi->brk_region = NULL;
 
     if (mi->mmap_heap) {
 
@@ -374,8 +367,7 @@ duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi)
         if (um2->h)
             vfs_retain_handle(um2->h);
 
-        /* It's of the new process, in the new address space */
-        um2->pi = new_pi;
+        /* It's in the new address space */
         um2->mi = new_mi;
 
         /* Keep the per-process heap-mapping shortcut pointing at our copy */
@@ -570,6 +562,6 @@ int generic_fs_munmap(struct user_mapping *um, void *vaddrp, size_t len)
 {
     ASSERT(IS_PAGE_ALIGNED(len));
 
-    user_unmap_file_pages(um, um->pi->pdir, (ulong)vaddrp, len >> PAGE_SHIFT);
+    user_unmap_file_pages(um, um->mi->pdir, (ulong)vaddrp, len >> PAGE_SHIFT);
     return 0;
 }

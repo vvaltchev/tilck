@@ -77,7 +77,7 @@ ramfs_um_shows(struct user_mapping *um, offt off, ulong paddr, void **vaddr)
         return false;
 
     *vaddr = TO_PTR(um->vaddr + (ulong)(off - um_off));
-    return !get_mapping2(um->pi->pdir, *vaddr, &curr) && curr == paddr;
+    return !get_mapping2(um->mi->pdir, *vaddr, &curr) && curr == paddr;
 }
 
 /*
@@ -100,7 +100,7 @@ ramfs_hide_block(struct ramfs_inode *i, struct ramfs_block *b)
         preempt_lock_acquire(&um->mi->aspace_lock);
         {
             if (ramfs_um_shows(um, b->offset, paddr, &vaddr))
-                unmap_page(um->pi->pdir, vaddr, false);
+                unmap_page(um->mi->pdir, vaddr, false);
         }
         preempt_lock_release(&um->mi->aspace_lock);
     }
@@ -133,8 +133,8 @@ ramfs_show_new_block(struct ramfs_inode *i, struct ramfs_block *b)
                  * needs no memory and cannot fail. If it did, the page would
                  * just be absent, and its next access would map `b`.
                  */
-                unmap_page(um->pi->pdir, vaddr, false);
-                ramfs_map_file_page(um->pi->pdir, um, vaddr, b);
+                unmap_page(um->mi->pdir, vaddr, false);
+                ramfs_map_file_page(um->mi->pdir, um, vaddr, b);
             }
         }
         preempt_lock_release(&um->mi->aspace_lock);
@@ -224,7 +224,7 @@ ramfs_handle_fault_int(struct user_mapping *um, void *page_vaddr, bool rw)
 {
     struct ramfs_handle *const rh = um->h;
     struct ramfs_inode *const i = rh->inode;
-    pdir_t *const pdir = um->pi->pdir;
+    pdir_t *const pdir = um->mi->pdir;
     const offt page = (offt)(um->off + ((ulong)page_vaddr - um->vaddr));
     struct ramfs_block *block;
     int rc;
