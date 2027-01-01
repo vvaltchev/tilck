@@ -197,7 +197,7 @@ void handle_page_fault_int(regs_t *r)
          */
         if (!!(um->prot & PROT_WRITE) || !wr) {
 
-            if (vfs_handle_fault(um, (void *)vaddr, p, wr))
+            if (vfs_handle_fault(um, (void *)vaddr, wr))
                 return;
 
             sig = SIGBUS;

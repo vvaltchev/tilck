@@ -95,9 +95,17 @@ typedef int            (*func_munmap)       (struct user_mapping *,
                                              void *,
                                              size_t);
 
+/*
+ * Makes the page of a mapping at a virtual address usable for an access, which
+ * is a write if the last parameter is true: the mapping allows that access.
+ * Returns false if the file has nothing to show there.
+ *
+ * What is mapped there now is not a parameter, as what the CPU found when it
+ * faulted might not be true anymore: it's the function that has to look at it,
+ * with the locks that guard it held. It's fine if the page is usable already.
+ */
 typedef bool           (*func_handle_fault) (struct user_mapping *,
                                              void *,
-                                             bool,
                                              bool);
 
 typedef int            (*func_rwe_ready)    (fs_handle);

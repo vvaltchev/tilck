@@ -192,39 +192,21 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
 }
 
 static bool
-ramfs_handle_fault_int(struct process *pi,
-                       struct user_mapping *um,
-                       void *vaddrp,
-                       bool p,
-                       bool rw)
+ramfs_handle_fault_int(struct user_mapping *um, void *page_vaddr, bool rw)
 {
-    offt page;
+    struct ramfs_handle *const rh = um->h;
+    struct ramfs_inode *const i = rh->inode;
+    pdir_t *const pdir = um->pi->pdir;
+    const offt page = (offt)(um->off + ((ulong)page_vaddr - um->vaddr));
     struct ramfs_block *block;
-    struct ramfs_handle *rh = um->h;
-    struct ramfs_inode *i = rh->inode;
-    void *page_vaddr = TO_PTR((ulong)vaddrp & PAGE_MASK);
 
-    ASSERT(um != NULL);
     ASSERT(!rw || (um->prot & PROT_WRITE));
-
-    page = (offt)(um->off + ((ulong)page_vaddr - um->vaddr));
 
     if (page >= i->fsize)
         return false; /* Read/write past EOF */
 
     /* The block that the file has for this page, if any */
     block = ramfs_find_block(i, page);
-
-    if (p) {
-
-        /*
-         * A write to a page that is there read-only, through a mapping that
-         * allows writing: the zero page of a hole. It makes room for the
-         * block of the page.
-         */
-        ASSERT(rw);
-        unmap_page(pi->pdir, page_vaddr, false);
-    }
 
     if (!block && rw) {
 
@@ -233,28 +215,35 @@ ramfs_handle_fault_int(struct process *pi,
             panic("Out-of-memory: unable to alloc a ramfs_block. "
                   "No OOM killer");
 
-        /* Every other mapping that shows the hole shows the block from now */
+        /* Every mapping that shows the hole shows the block from now */
         ramfs_append_new_block(i, block);
     }
 
-    if (ramfs_map_file_page(pi->pdir, um, page_vaddr, block))
+    /*
+     * Map what the file has there, in place of what the page shows now. That's
+     * often nothing, but it can be the zero page of a hole that got its block,
+     * or even the right page: since the access that faulted, other tasks might
+     * have done the same for this page, or have changed the file.
+     */
+    unmap_page_permissive(pdir, page_vaddr, false);
+
+    if (ramfs_map_file_page(pdir, um, page_vaddr, block))
         panic("Out-of-memory: unable to map a ramfs_block. No OOM killer");
 
     return true;
 }
 
-
 static bool
-ramfs_handle_fault(struct user_mapping *um, void *vaddrp, bool p, bool rw)
+ramfs_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
 {
-    bool ret;
-    struct process *pi = get_curr_proc();
+    void *const page_vaddr = TO_PTR((ulong)vaddrp & PAGE_MASK);
     struct ramfs_handle *rh = um->h;
     struct ramfs_inode *i = rh->inode;
+    bool ret;
 
     preempt_lock_acquire(&i->blocks_lock);
     {
-        ret = ramfs_handle_fault_int(pi, um, vaddrp, p, rw);
+        ret = ramfs_handle_fault_int(um, page_vaddr, rw);
     }
     preempt_lock_release(&i->blocks_lock);
     return ret;

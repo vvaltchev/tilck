@@ -380,7 +380,7 @@ void handle_page_fault_int(regs_t *r)
             if (make_ptables_private(get_curr_pdir(), (void *)vaddr, 1))
                 return handle_cow_out_of_mem(r);
 
-            if (vfs_handle_fault(um, (void *)vaddr, p, rw))
+            if (vfs_handle_fault(um, (void *)vaddr, rw))
                 return;
 
             sig = SIGBUS;

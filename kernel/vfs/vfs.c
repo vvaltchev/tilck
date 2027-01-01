@@ -1387,7 +1387,7 @@ int vfs_munmap(struct user_mapping *um, void *vaddr, size_t len)
     return fops->munmap(um, vaddr, len);
 }
 
-bool vfs_handle_fault(struct user_mapping *um, void *va, bool p, bool rw)
+bool vfs_handle_fault(struct user_mapping *um, void *va, bool rw)
 {
     struct fs_handle_base *hb = um->h;
     const struct file_ops *fops = hb->fops;
@@ -1395,7 +1395,7 @@ bool vfs_handle_fault(struct user_mapping *um, void *va, bool p, bool rw)
     if (!fops->handle_fault)
         return false;
 
-    return fops->handle_fault(um, va, p, rw);
+    return fops->handle_fault(um, va, rw);
 }
 
 int vfs_futimens(fs_handle h, const struct k_timespec64 times[2])

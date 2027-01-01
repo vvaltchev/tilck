@@ -131,12 +131,12 @@ struct user_mapping *process_get_user_mapping(void *vaddrp)
  * Makes the page at `vaddr` usable for the access through the fault function
  * of its mapping, called as an ordinary function, as the page fault handler
  * would for an access by the user: it populates the page if it is absent, or,
- * if it is `present` and read-only, makes it writable for a write if the file
- * can. Only a file mapping can do that, and only for an access the mapping
- * allows. Returns 0 if the page is usable now.
+ * if it is there read-only, makes it writable for a write if the file can. Only
+ * a file mapping can do that, and only for an access the mapping allows.
+ * Returns 0 if the page is usable now.
  */
 static int
-user_populate_page(ulong vaddr, bool present, bool write)
+user_populate_page(ulong vaddr, bool write)
 {
     struct mappings_info *const mi = get_curr_proc()->mi;
     struct user_mapping *um;
@@ -151,7 +151,7 @@ user_populate_page(ulong vaddr, bool present, bool write)
             /* The page needs a page table that is only ours, as in a fault */
             rc = make_ptables_private(get_curr_pdir(), TO_PTR(vaddr), 1);
 
-            if (!rc && !vfs_handle_fault(um, TO_PTR(vaddr), present, write))
+            if (!rc && !vfs_handle_fault(um, TO_PTR(vaddr), write))
                 rc = -EFAULT;
         }
     }
@@ -195,7 +195,7 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
         if (state == PAGE_STATE_RO && !write)
             continue;
 
-        if ((rc = user_populate_page(va, state == PAGE_STATE_RO, write)))
+        if ((rc = user_populate_page(va, write)))
             return rc;
     }
 
