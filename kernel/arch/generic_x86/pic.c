@@ -3,6 +3,7 @@
 
 #include <tilck_gen_headers/config_debug.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/timer.h>
 
 #include "pic.h"
@@ -31,6 +32,17 @@
 #define ICW4_BUF_SLAVE      0x08     /* Buffered mode/slave */
 #define ICW4_BUF_MASTER     0x0C     /* Buffered mode/master */
 #define ICW4_SFNM           0x10     /* Special fully nested (not) */
+
+/*
+ * Guards the registers of the two PICs. To mask an interrupt is to read a
+ * register, change one bit and write it back, and the EOI of an interrupt of
+ * the slave PIC takes two writes. The tasks do that for the interrupt of their
+ * device, and arch_irq_handling() does it for every interrupt that arrives.
+ *
+ * Two functions rely on the interrupts being disabled already, and check that:
+ * init_pic_8259(), at boot, and pic_is_spur_irq(), called before any handler.
+ */
+static struct irq_lock pic_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
 
 static NO_INLINE void pic_io_wait(void)
 {
@@ -102,12 +114,11 @@ void init_pic_8259(u8 offset1, u8 offset2)
 
 void pic_send_eoi(int __irq)
 {
-    ulong var;
     u8 irq = (u8)__irq;
 
     ASSERT(IN_RANGE_INC(__irq, 0, 16));
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&pic_lock);
     {
         if (irq < 8) {
 
@@ -119,18 +130,17 @@ void pic_send_eoi(int __irq)
             outb(PIC1_COMMAND, PIC_SPEC_EOI | PIC_CASCADE);
         }
     }
-    enable_interrupts(&var);
+    irq_lock_release(&pic_lock);
 }
 
 void pic_mask_and_send_eoi(int __irq)
 {
     u8 irq_mask;
-    ulong var;
     u8 irq = (u8)__irq;
 
     ASSERT(IN_RANGE_INC(__irq, 0, 16));
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&pic_lock);
     {
         if (irq < 8) {
 
@@ -149,14 +159,13 @@ void pic_mask_and_send_eoi(int __irq)
             outb(PIC1_COMMAND, PIC_SPEC_EOI | PIC_CASCADE);
         }
     }
-    enable_interrupts(&var);
+    irq_lock_release(&pic_lock);
 }
 
 void irq_set_mask(int irq)
 {
     u16 port;
     u8 irq_mask;
-    ulong var;
 
     ASSERT(IN_RANGE_INC(irq, 0, 16));
 
@@ -177,20 +186,19 @@ void irq_set_mask(int irq)
         irq -= 8;
     }
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&pic_lock);
     {
         irq_mask = inb(port);
         irq_mask |= (1 << irq);
         outb(port, irq_mask);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&pic_lock);
 }
 
 void irq_clear_mask(int irq)
 {
     u16 port;
     u8 irq_mask;
-    ulong var;
 
     ASSERT(IN_RANGE_INC(irq, 0, 16));
 
@@ -201,29 +209,28 @@ void irq_clear_mask(int irq)
         irq -= 8;
     }
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&pic_lock);
     {
         irq_mask = inb(port);
         irq_mask &= ~(1 << irq);
         outb(port, irq_mask);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&pic_lock);
 }
 
 bool irq_is_masked(int irq)
 {
     bool res;
-    ulong var;
     ASSERT(IN_RANGE_INC(irq, 0, 16));
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&pic_lock);
     {
         if (irq < 8)
             res = inb(PIC1_IMR) & (1 << irq);
         else
             res = inb(PIC2_IMR) & (1 << (irq - 8));
     }
-    enable_interrupts(&var);
+    irq_lock_release(&pic_lock);
     return res;
 }
 
