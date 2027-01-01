@@ -178,6 +178,59 @@ int cmd_trunc2(int argc, char **argv)
     return wrong != 0;
 }
 
+static int cwd1_sighups;
+
+static void cwd1_on_sighup(int signum)
+{
+    cwd1_sighups++;
+}
+
+/*
+ * A current directory with the longest path that Tilck has, 255 characters. The
+ * kernel must not write past its copy of the path, in the handlers of the
+ * signals, nor read the path together with them.
+ */
+int cmd_cwd1(int argc, char **argv)
+{
+    static const char tmp_dir[] = "/tmp/";
+    const int parent_len = 128;
+    char path[256], parent[256], buf[300];
+    int rc;
+
+    /* Two directories, as no name can have that many characters */
+    memset(path, 'a', sizeof(path));
+    memcpy(path, tmp_dir, sizeof(tmp_dir) - 1);
+    path[parent_len] = '/';
+    path[sizeof(path) - 1] = 0;
+    memcpy(parent, path, sizeof(path));
+    parent[parent_len] = 0;
+
+    rc = mkdir(parent, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = mkdir(path, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    signal(SIGHUP, &cwd1_on_sighup);
+    rc = chdir(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    raise(SIGHUP);
+    DEVSHELL_CMD_ASSERT(cwd1_sighups == 1);
+
+    signal(SIGHUP, &cwd1_on_sighup);
+    DEVSHELL_CMD_ASSERT(getcwd(buf, sizeof(buf)) == buf);
+    DEVSHELL_CMD_ASSERT(!strcmp(buf, path));
+
+    signal(SIGHUP, SIG_DFL);
+    rc = chdir("/");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(parent);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 static const char test_str[] = "this is a test string\n";
 static const char test_str2[] = "hello from the 2nd page";
 static const char test_str_exp[] = "This is a test string\n";

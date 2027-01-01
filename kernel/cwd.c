@@ -97,7 +97,7 @@ int sys_chdir(const char *user_path)
     char *orig_path = curr->args_copybuf;
     char *path = curr->args_copybuf + ARGS_COPYBUF_SIZE / 2;
 
-    STATIC_ASSERT(ARRAY_SIZE(pi->str_cwd) == MAX_PATH);
+    STATIC_ASSERT(ARRAY_SIZE(pi->str_cwd) == MAX_PATH + 1);
     STATIC_ASSERT((ARGS_COPYBUF_SIZE / 2) >= MAX_PATH);
 
     rc = copy_str_from_user(orig_path, user_path, MAX_PATH, NULL);

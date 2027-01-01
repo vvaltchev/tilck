@@ -120,7 +120,12 @@ struct process {
     char pi_arch[ARCH_PROC_MEMBERS_SIZE] ALIGNED_AT(ARCH_PROC_MEMBERS_ALIGN);
 
     /* large members */
-    char str_cwd[MAX_PATH];                /* current working directory */
+
+    /*
+     * The current working directory. It always ends with a '/', also when the
+     * path given by the user doesn't: that's why there is one char more.
+     */
+    char str_cwd[MAX_PATH + 1];
 
     void *sa_handlers[_NSIG - 1];
 
