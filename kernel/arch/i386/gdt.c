@@ -98,7 +98,7 @@ gdt_set_entry(struct gdt_entry *e,
      * later passed as argument to set_entry_num().
      */
 
-    ASSERT(!((ulong)gdt <= (ulong)e && (ulong)e < ((ulong)gdt + gdt_size)));
+    ASSERT(!IN_RANGE(e, gdt, gdt + gdt_size));
 
     ASSERT(limit <= GDT_LIMIT_MAX); /* limit is only 20 bits */
     ASSERT(flags <= 0xf); /* flags is 4 bits */
@@ -436,7 +436,8 @@ int sys_set_thread_area(void *arg)
     preempt_lock_acquire(&gdt_lock);
 
     if (!(dc.flags == USER_DESC_FLAGS_EMPTY && !dc.base_addr && !dc.limit)) {
-        gdt_set_entry(&e, dc.base_addr, dc.limit, 0, 0);
+        /* A limit has 20 bits: as on Linux, the other ones are ignored */
+        gdt_set_entry(&e, dc.base_addr, dc.limit & GDT_LIMIT_MAX, 0, 0);
         e.s = 1;
         e.dpl = 3;
         e.d = dc.seg_32bit;
