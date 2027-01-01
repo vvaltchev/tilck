@@ -85,6 +85,14 @@ int create_dev_file(const char *filename, u16 major, u16 minor, void **devfile);
 struct mnt_fs *get_devfs(void);
 struct driver_info *get_driver_info(u16 major);
 
-/* Special interface for in-kernel use of devfs handles */
+/*
+ * Special interface for in-kernel use of devfs handles
+ *
+ * `devfile` is what create_dev_file() has given. A device file is never removed
+ * once it's registered: so, that pointer is good forever, and there is no lock
+ * nor reference to take for it. The new handle is of the caller: nobody else
+ * can reach it, and it exists until devfs_kernel_destory_handle(). All of this
+ * is true in a panic too, where the handle comes from a small static array.
+ */
 int devfs_kernel_create_handle_for(void *devfile, fs_handle *out);
 void devfs_kernel_destory_handle(fs_handle h);

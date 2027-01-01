@@ -363,11 +363,7 @@ dp_mini_debugger_tool(void)
         return -1;
     }
 
-    disable_preemption();
-    {
-        devfs_kernel_create_handle_for(t->devfile, &h);
-    }
-    enable_preemption();
+    devfs_kernel_create_handle_for(t->devfile, &h);
 
     if (!h) {
         printk("ERROR: cannot open the current TTY\n");
