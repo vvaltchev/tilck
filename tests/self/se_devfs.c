@@ -2,6 +2,7 @@
 
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
+#include <tilck/common/string_util.h>
 
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/self_tests.h>
@@ -11,8 +12,14 @@
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/kmalloc_debug.h>
+#include <tilck/kernel/paging.h>
+#include <tilck/kernel/process_mm.h>
+#include <tilck/kernel/sync.h>
+#include <tilck/kernel/io_cursor.h>
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/fs/devfs.h>
+
+#include <sys/mman.h>      // system header
 
 /* The file /dev/tty: its driver can refuse an open, after the handle is made */
 static void *get_dev_tty(void)
@@ -109,3 +116,192 @@ void selftest_devfs_open_oom(void)
 }
 
 REGISTER_SELF_TEST(devfs_open_oom, se_short, &selftest_devfs_open_oom)
+
+/*
+ * /dev/slowmap: a device for the system tests `slowmap*`, in test_fmmap.c. It
+ * can be mapped, and each page fault of a mapping waits, in the fault function,
+ * until another process lets it go on. No file system does that, today.
+ *
+ *  - A read() of N bytes waits until N more page faults have begun to wait. The
+ *    bytes are zeros.
+ *
+ *  - A write() of N bytes lets N page faults go on, no matter which bytes.
+ *
+ * The device has SLOWMAP_PAGES pages. Each byte of a page is the number of the
+ * page, from 1. A process that uses a page gets a copy of its own. After the
+ * last one there is nothing, and a fault there waits before it fails.
+ *
+ * All the waits have a timeout, so that a test that fails does not hang: after
+ * that, a read() fails and a page fault finds nothing.
+ */
+#define SLOWMAP_PAGES                    128
+#define SLOWMAP_TIMEOUT    (2 * KRN_TIMER_HZ)
+
+/* The page faults that have begun to wait, and the ones that can go on */
+static u32 slowmap_begun;
+static u32 slowmap_go;
+
+/* It guards both, and who changes one of them signals the condition */
+static struct kmutex slowmap_mutex =
+    STATIC_KMUTEX_INIT(slowmap_mutex, 0, LRANK_LEAF_MUTEX);
+
+static struct kcond slowmap_cond = STATIC_KCOND_INIT(slowmap_cond);
+
+static void slowmap_give(u32 *count, u32 n)
+{
+    ASSERT(kmutex_is_curr_task_holding_lock(&slowmap_mutex));
+    *count += n;
+    kcond_signal_all(&slowmap_cond);
+}
+
+/*
+ * Waits until `*count` is at least `n`, and takes `n` from it. A signal wakes
+ * up who waits for a condition, but it does not end this wait.
+ */
+static int slowmap_take(u32 *count, u32 n)
+{
+    const u64 end_ticks = get_ticks() + SLOWMAP_TIMEOUT;
+
+    ASSERT(kmutex_is_curr_task_holding_lock(&slowmap_mutex));
+
+    while (*count < n) {
+
+        if (get_ticks() >= end_ticks)
+            return -ETIMEDOUT;
+
+        kcond_wait(&slowmap_cond, &slowmap_mutex, SLOWMAP_TIMEOUT);
+    }
+
+    *count -= n;
+    return 0;
+}
+
+static ssize_t
+slowmap_read(fs_handle h, struct io_cursor *c, offt *pos)
+{
+    int rc;
+
+    kmutex_lock(&slowmap_mutex);
+    {
+        rc = slowmap_take(&slowmap_begun, (u32)c->left);
+    }
+    kmutex_unlock(&slowmap_mutex);
+    return rc ? rc : (ssize_t)io_write_zero(c, c->left);
+}
+
+static ssize_t
+slowmap_write(fs_handle h, struct io_cursor *c, offt *pos)
+{
+    kmutex_lock(&slowmap_mutex);
+    {
+        slowmap_give(&slowmap_go, (u32)c->left);
+    }
+    kmutex_unlock(&slowmap_mutex);
+    return (ssize_t)c->left;
+}
+
+/* No page is mapped until somebody uses it */
+static int
+slowmap_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
+{
+    return 0;
+}
+
+static int
+slowmap_munmap(struct user_mapping *um, void *vaddrp, size_t len)
+{
+    const size_t count = len >> PAGE_SHIFT;
+
+    unmap_pages_permissive(um->pi->pdir, vaddrp, count, true /* do_free */);
+    return 0;
+}
+
+static bool
+slowmap_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
+{
+    void *const va = TO_PTR((ulong)vaddrp & PAGE_MASK);
+    const size_t page = (um->off + ((ulong)va - um->vaddr)) >> PAGE_SHIFT;
+    pdir_t *const pdir = um->pi->pdir;
+    u32 pg_flags = PAGING_FL_US | PAGING_FL_DO_ALLOC;
+    ulong paddr;
+    int rc;
+
+    kmutex_lock(&slowmap_mutex);
+    {
+        /*
+         * The mutex is released only when the task goes to sleep: so, who waits
+         * for this page fault always finds the task asleep.
+         */
+        slowmap_give(&slowmap_begun, 1);
+        rc = slowmap_take(&slowmap_go, 1);
+    }
+    kmutex_unlock(&slowmap_mutex);
+
+    if (rc || page >= SLOWMAP_PAGES)
+        return false;
+
+    if (um->prot & PROT_WRITE)
+        pg_flags |= PAGING_FL_RW;
+
+    preempt_lock_acquire(&um->mi->aspace_lock);
+    {
+        unmap_page_permissive(pdir, va, true);
+        VERIFY(map_page(pdir, va, 0, pg_flags) == 0);
+        VERIFY(get_mapping2(pdir, va, &paddr) == 0);
+        memset(PA_TO_LIN_VA(paddr), (int)page + 1, PAGE_SIZE);
+    }
+    preempt_lock_release(&um->mi->aspace_lock);
+    return true;
+}
+
+static int
+slowmap_create_device_file(int minor,
+                           enum vfs_entry_type *type,
+                           struct devfs_file_info *nfo)
+{
+    static const struct file_ops static_ops_slowmap = {
+        .read = slowmap_read,
+        .write = slowmap_write,
+        .mmap = slowmap_mmap,
+        .munmap = slowmap_munmap,
+        .handle_fault = slowmap_handle_fault,
+    };
+
+    *type = VFS_CHAR_DEV;
+    nfo->fops = &static_ops_slowmap;
+    nfo->spec_flags = VFS_SPFL_MMAP_SUPPORTED;
+    return 0;
+}
+
+/*
+ * Creates /dev/slowmap, the first time. Each system test that uses it runs this
+ * before, and finds nothing of what a test that failed has left.
+ */
+void selftest_slowmap_dev(void)
+{
+    static struct driver_info slowmap_driver = {
+        .name = "slowmap",
+        .create_dev_file = slowmap_create_device_file,
+    };
+    struct mnt_fs *const fs = get_devfs();
+
+    if (!slowmap_driver.major) {
+
+        register_driver(&slowmap_driver, -1 /* any major number */);
+
+        vfs_fs_exlock(fs);
+        {
+            VERIFY(!create_dev_file("slowmap", slowmap_driver.major, 0, NULL));
+        }
+        vfs_fs_exunlock(fs);
+    }
+
+    kmutex_lock(&slowmap_mutex);
+    {
+        slowmap_begun = slowmap_go = 0;
+    }
+    kmutex_unlock(&slowmap_mutex);
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(slowmap_dev, se_manual, &selftest_slowmap_dev)

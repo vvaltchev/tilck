@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
@@ -24,6 +25,7 @@
 #include <linux/kd.h>
 
 #include "devshell.h"
+#include "sysenter.h"
 #include "test_common.h"
 
 static const char fm_file[] = "/tmp/fmmap_file";
@@ -1239,5 +1241,345 @@ int cmd_fmmap25(int argc, char **argv)
     fm_write_byte(maps[1], saved);
     DEVSHELL_CMD_ASSERT(fm_read_byte(maps[1]) == saved);
     munmap(maps[1], pg);
+    return 0;
+}
+
+/*
+ * Page faults that wait
+ *
+ * Each page fault on a mapping of /dev/slowmap waits in the kernel, until
+ * another process lets it go on. The device exists just for these tests: see
+ * tests/self/se_devfs.c. In each of them, a child has the page faults, and its
+ * parent decides when each one ends.
+ */
+
+/* The pages of the device: the bytes of each one are its number, from 1 */
+#define SLOWMAP_PAGES                    128
+
+static int slowmap_fd;
+static volatile int slowmap_handled;     /* times that the handler has run */
+static char *slowmap_sig_page;           /* the page where the signal comes */
+
+/* As cmd_selftest(), but it returns the error */
+static int slowmap_run_selftest(const char *name)
+{
+    return sysenter_call3(TILCK_CMD_SYSCALL,
+                          TILCK_CMD_RUN_SELFTEST,
+                          name,
+                          NULL);
+}
+
+/* True if the device cannot exist: on Linux, or with no selftests */
+static bool slowmap_skip(void)
+{
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return true;
+    }
+
+    /* A kernel that has selftests looks at the name first: EFAULT */
+    if (slowmap_run_selftest(NULL) == -EINVAL) {
+        printf("[SKIP]: this kernel has no selftests\n");
+        return true;
+    }
+
+    return false;
+}
+
+/* Opens the device and maps all of it, with one more page after its end */
+static char *slowmap_open(int prot)
+{
+    char *map;
+    int rc;
+
+    rc = slowmap_run_selftest("slowmap_dev");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    slowmap_fd = open("/dev/slowmap", O_RDWR);
+    DEVSHELL_CMD_ASSERT(slowmap_fd > 0);
+
+    map = mmap(NULL,
+               (SLOWMAP_PAGES + 1) * getpagesize(),
+               prot,
+               MAP_SHARED,
+               slowmap_fd,
+               0);
+
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    return map;
+}
+
+static int slowmap_fork(void (*func)(char *), char *map)
+{
+    int pid;
+
+    fflush(stdout);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        func(map);
+        exit(0);
+    }
+
+    return pid;
+}
+
+/* Waits until one more page fault has begun to wait */
+static void slowmap_wait_fault(void)
+{
+    char c;
+    int rc;
+
+    rc = read(slowmap_fd, &c, 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+}
+
+/* Lets one page fault go on */
+static void slowmap_end_fault(void)
+{
+    int rc;
+
+    rc = write(slowmap_fd, "", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+}
+
+/* Waits for the end of a child, that is an exit with `code` or a signal */
+static void slowmap_wait_child(int pid, int sig, int code)
+{
+    int rc, wstatus;
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+
+    printf("    signal: %d, exit code: %d, expected: %d, %d\n",
+           WTERMSIG(wstatus), WEXITSTATUS(wstatus), sig, code);
+
+    DEVSHELL_CMD_ASSERT(WTERMSIG(wstatus) == sig);
+    DEVSHELL_CMD_ASSERT(WEXITSTATUS(wstatus) == code);
+}
+
+/* Reads all the pages, with no system call until the end */
+static void slowmap_many_child(char *map)
+{
+    const size_t pg = getpagesize();
+    int wrong = 0;
+
+    for (int i = 0; i < SLOWMAP_PAGES; i++) {
+        if (fm_read_byte(map + i * pg) != (char)(i + 1))
+            wrong++;
+    }
+
+    exit(wrong != 0);
+}
+
+/*
+ * Many page faults in a row that wait, without a system call in the middle:
+ * each one finds the kernel stack empty, or they would overflow it. While one
+ * waits, another process has page faults of its own, of both kinds: a page to
+ * copy on write, and a page of a file.
+ */
+int cmd_slowmap_many(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    const size_t len = SLOWMAP_PAGES * pg;
+    char *map, *file, *anon;
+    int fd, pid;
+
+    if (slowmap_skip())
+        return 0;
+
+    map = slowmap_open(PROT_READ);
+    fd = fm_sparse(fm_file, SLOWMAP_PAGES);
+    file = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(file != MAP_FAILED);
+    anon = mmap(NULL,
+                len,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS,
+                -1,
+                0);
+    DEVSHELL_CMD_ASSERT(anon != MAP_FAILED);
+
+    pid = slowmap_fork(slowmap_many_child, map);
+
+    for (int i = 0; i < SLOWMAP_PAGES; i++) {
+        slowmap_wait_fault();
+        fm_write_byte(anon + i * pg, 'a');
+        fm_write_byte(file + i * pg, 'f');
+        slowmap_end_fault();
+    }
+
+    slowmap_wait_child(pid, 0, 0);
+
+    for (int i = 0; i < SLOWMAP_PAGES; i++) {
+        DEVSHELL_CMD_ASSERT(fm_read_byte(anon + i * pg) == 'a');
+        DEVSHELL_CMD_ASSERT(fm_read_byte(file + i * pg) == 'f');
+    }
+
+    fm_remove(fd, fm_file);
+    return 0;
+}
+
+/*
+ * The page is there when the handler runs. If it were not, there would be one
+ * more page fault, and nobody lets that one go on.
+ */
+static void slowmap_handler(int sig)
+{
+    DEVSHELL_CMD_ASSERT(fm_read_byte(slowmap_sig_page) == 1);
+    slowmap_handled++;
+}
+
+static void slowmap_sig_child(char *map)
+{
+    slowmap_sig_page = map;
+    sigh_install(SIGUSR1, slowmap_handler);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 1);
+    exit(slowmap_handled);
+}
+
+/* A signal that comes while a page fault waits has its effect after that */
+int cmd_slowmap_sig(int argc, char **argv)
+{
+    int pid, rc, wstatus;
+    char *map;
+
+    if (slowmap_skip())
+        return 0;
+
+    map = slowmap_open(PROT_READ);
+
+    printf("A signal with a handler, which runs once\n");
+    pid = slowmap_fork(slowmap_sig_child, map);
+    slowmap_wait_fault();
+    kill(pid, SIGUSR1);
+    slowmap_end_fault();
+    slowmap_wait_child(pid, 0, 1);
+
+    printf("SIGKILL\n");
+    pid = slowmap_fork(slowmap_sig_child, map);
+    slowmap_wait_fault();
+    kill(pid, SIGKILL);
+    slowmap_end_fault();
+    slowmap_wait_child(pid, SIGKILL, 0);
+
+    printf("SIGSTOP, and SIGCONT after the end of the page fault\n");
+    pid = slowmap_fork(slowmap_sig_child, map);
+    slowmap_wait_fault();
+    kill(pid, SIGSTOP);
+    rc = waitpid(pid, &wstatus, WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == pid && WIFSTOPPED(wstatus));
+    slowmap_end_fault();
+
+    /* If it didn't stop, this is enough to get to its end */
+    usleep(10 * 1000);
+    rc = waitpid(pid, &wstatus, WNOHANG | WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    kill(pid, SIGCONT);
+    slowmap_wait_child(pid, 0, 0);
+    return 0;
+}
+
+static int slowmap_file_fd;              /* the file of the system calls */
+
+/* Reads from the file to a page, and writes to it what another page has */
+static void slowmap_rw_child(char *map)
+{
+    const size_t pg = getpagesize();
+    int rc;
+
+    rc = read(slowmap_file_fd, map + 1, 3);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+    DEVSHELL_CMD_ASSERT(!memcmp(map, "\1new\1", 5));
+
+    rc = write(slowmap_file_fd, map + pg, 3);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+}
+
+/*
+ * The buffer of read() and write() in a page that is not there yet. The system
+ * call waits for it before it locks anything: another process can use the same
+ * open file in the meanwhile.
+ */
+int cmd_slowmap_rw(int argc, char **argv)
+{
+    char *map, buf[7];
+    int pid, rc;
+
+    if (slowmap_skip())
+        return 0;
+
+    map = slowmap_open(PROT_READ | PROT_WRITE);
+    slowmap_file_fd = fm_create(fm_file, "A", 1);
+    pid = slowmap_fork(slowmap_rw_child, map);
+
+    printf("read()\n");
+    slowmap_wait_fault();
+    rc = pwrite(slowmap_file_fd, "new", 3, 0);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+    rc = lseek(slowmap_file_fd, 0, SEEK_SET);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    slowmap_end_fault();
+
+    printf("write()\n");
+    slowmap_wait_fault();
+    rc = lseek(slowmap_file_fd, 0, SEEK_CUR);
+    DEVSHELL_CMD_ASSERT(rc == 3);
+    slowmap_end_fault();
+    slowmap_wait_child(pid, 0, 0);
+
+    rc = pread(slowmap_file_fd, buf, sizeof(buf), 0);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+    DEVSHELL_CMD_ASSERT(!memcmp(buf, "new\2\2\2A", sizeof(buf)));
+    fm_remove(slowmap_file_fd, fm_file);
+    return 0;
+}
+
+static void slowmap_read_child(char *addr)
+{
+    fm_read_byte(addr);
+}
+
+static void slowmap_efault_child(char *addr)
+{
+    const int rc = write(slowmap_file_fd, addr, 1);
+    DEVSHELL_CMD_ASSERT(rc < 0 && errno == EFAULT);
+}
+
+/*
+ * A page that the device does not have, when it has already waited for it. Then
+ * a write that the mapping does not allow, to a page that is not there: that
+ * does not even get to the device.
+ */
+int cmd_slowmap_err(int argc, char **argv)
+{
+    char *map, *end;
+    int pid, rc;
+
+    if (slowmap_skip())
+        return 0;
+
+    map = slowmap_open(PROT_READ);
+    end = map + SLOWMAP_PAGES * getpagesize();
+
+    printf("After the end of the device\n");
+    pid = slowmap_fork(slowmap_read_child, end);
+    slowmap_wait_fault();
+    slowmap_end_fault();
+    slowmap_wait_child(pid, SIGBUS, 0);
+
+    printf("The same, in a system call\n");
+    slowmap_file_fd = fm_create(fm_file, "A", 1);
+    pid = slowmap_fork(slowmap_efault_child, end);
+    slowmap_wait_fault();
+    slowmap_end_fault();
+    slowmap_wait_child(pid, 0, 0);
+    fm_remove(slowmap_file_fd, fm_file);
+
+    printf("A write to a read-only mapping\n");
+    rc = test_sig(fm_write_poison, map, SIGSEGV, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
