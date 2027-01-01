@@ -437,15 +437,19 @@ STATIC void init_tty(void)
     if (serial_term_intf)
         init_serial_ttys();
 
-    /* Make init's process group to be the fg process group for the first tty */
-    ttys[kopt_sercon ? TTYS0_MINOR : 1]->fg_pgid = 1;
+    __curr_tty = ttys[kopt_sercon ? TTYS0_MINOR : 1];
 
+    /* Make init's process group to be the fg process group for the first tty */
+    get_curr_tty()->fg_pgid = 1;
+
+    /*
+     * The keyboard works already: from here on its keys can come, and they are
+     * for the current tty. So, that one has to be there before.
+     */
     if (!kopt_sercon)
         register_keypress_handler(&tty_keypress_handler_elem);
 
     init_ttyaux();
-    __curr_tty = ttys[kopt_sercon ? TTYS0_MINOR : 1];
-
     process_set_tty(kernel_process_pi, get_curr_tty());
 }
 
