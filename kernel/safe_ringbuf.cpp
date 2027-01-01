@@ -105,8 +105,8 @@ __safe_ringbuf_write(struct safe_ringbuf *rb,
 
     do {
 
-        cs.__raw = rb->s.__raw;
-        ns.__raw = rb->s.__raw;
+        cs.__raw = atomic_load(&rb->s.raw);
+        ns.__raw = cs.__raw;
 
         if (UNLIKELY(cs.full)) {
             *was_empty = false;
@@ -151,8 +151,8 @@ __safe_ringbuf_read(struct safe_ringbuf *rb, void *elem_ptr /* out */)
 
     do {
 
-        cs.__raw = rb->s.__raw;
-        ns.__raw = rb->s.__raw;
+        cs.__raw = atomic_load(&rb->s.raw);
+        ns.__raw = cs.__raw;
 
         if (rb_stat_is_empty(&cs)) {
             ret = false;
