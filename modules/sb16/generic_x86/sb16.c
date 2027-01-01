@@ -10,6 +10,7 @@
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/fs/devfs.h>
 #include <tilck/kernel/fs/vfs.h>
 #include <tilck/kernel/io_cursor.h>
@@ -26,22 +27,22 @@ struct sb16_info sb16_info;
 static u16 sb16_major;
 
 /*
- * Shared state between the IRQ handler and the rest of the code.
+ * Guards what the driver shares with its interrupt handler: the variables below
+ * and `owner`. The handler ends the slot that was playing, goes to the next one
+ * or stops, and wakes up the owner if it sleeps. Just one task at a time uses
+ * the device, its owner: so, a task has nobody but the handler to keep out.
  *
- * NOTE: it's not necessary to use atomics because most of the time we disable
- * the interrupts while accessing the following state variables. In other cases,
- * like in sb16_ioctl_wait_for_completion() do just poll on sb16_playing:
- * volatile is mandatory, but no need for atomics. It's worth remarking that
- * in the simple model used by this driver, only ONE task at a time can acquire
- * and use this sound device. Therefore, no need for need for any kind of fancy
- * synchronization mechanisms.
+ * Who needs to know only if the card is playing looks at `sb16_playing` without
+ * the lock, once or in a loop: that's why it's volatile.
  */
-static volatile bool producer_is_sleeping;
-static volatile bool sb16_have_slot[2];
-static volatile bool sb16_playing;
-static volatile u8 sb16_slot;
+static struct irq_lock sb16_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
 
-/* DSP config */
+static bool producer_is_sleeping;     /* the owner waits for the handler */
+static bool sb16_have_slot[2];        /* the slots with data to play */
+static u8 sb16_slot;                  /* the one that is playing */
+static volatile bool sb16_playing;
+
+/* DSP config: only the owner uses it */
 static struct tilck_sound_params dsp_params;
 static u32 curr_buf_sz;
 
@@ -50,10 +51,31 @@ static struct task *owner;
 
 /*
  * Guards `owner` and the callback that clears it when the owner exits: they
- * change together. The interrupt handler only reads `owner`, and the callback
- * runs with the preemption disabled: neither of the two acquires this lock.
+ * change together. The callback runs with the preemption disabled already, and
+ * does not acquire this lock. The interrupt handler reads `owner` too: so, who
+ * changes it does that with sb16_set_owner().
  */
 static struct preempt_lock owner_lock = STATIC_PREEMPT_LOCK(LRANK_LEAF);
+
+static void
+sb16_set_owner(struct task *ti)
+{
+    irq_lock_acquire(&sb16_lock);
+    {
+        owner = ti;
+    }
+    irq_lock_release(&sb16_lock);
+}
+
+static void
+sb16_set_producer_sleeping(bool value)
+{
+    irq_lock_acquire(&sb16_lock);
+    {
+        producer_is_sleeping = value;
+    }
+    irq_lock_release(&sb16_lock);
+}
 
 static int
 sb16_alloc_buf(void)
@@ -74,33 +96,44 @@ sb16_alloc_buf(void)
 static enum irq_action
 sb16_handle_irq(void *ctx)
 {
-    SB16_DBG("sb16, irq, completed slot: %u\n", sb16_slot);
+    struct task *sleeping_owner = NULL;
 
-    /* Mark the current slot as "used" */
-    sb16_have_slot[sb16_slot] = false;
+    irq_lock_acquire(&sb16_lock);
+    {
+        SB16_DBG("sb16, irq, completed slot: %u\n", sb16_slot);
 
-    /* Switch to the other slot */
-    sb16_slot = !sb16_slot;
+        /* Mark the current slot as "used" */
+        sb16_have_slot[sb16_slot] = false;
 
-    /* ACK the hardware */
-    sb16_irq_ack();
+        /* Switch to the other slot */
+        sb16_slot = !sb16_slot;
 
-    if (!sb16_have_slot[sb16_slot]) {
+        /* ACK the hardware */
+        sb16_irq_ack();
 
-        SB16_DBG("sb16, irq, no data for slot %u: STOP\n", sb16_slot);
-        /* We don't have data ready in the new slot, stop */
-        sb16_pause();
-        sb16_playing = false;
+        if (!sb16_have_slot[sb16_slot]) {
 
-    } else {
+            SB16_DBG("sb16, irq, no data for slot %u: STOP\n", sb16_slot);
+            /* We don't have data ready in the new slot, stop */
+            sb16_pause();
+            sb16_playing = false;
 
-        SB16_DBG("sb16, irq, switch to slot: %u\n", sb16_slot);
+        } else {
+
+            SB16_DBG("sb16, irq, switch to slot: %u\n", sb16_slot);
+        }
+
+        if (producer_is_sleeping)
+            sleeping_owner = owner;
     }
+    irq_lock_release(&sb16_lock);
 
-    if (producer_is_sleeping) {
-        if (owner)
-            task_end_sleep(owner);
-    }
+    /*
+     * To wake up a task, no lock of a device can be held. The owner cannot go
+     * away in the meanwhile: no task runs until the end of this handler.
+     */
+    if (sleeping_owner)
+        task_end_sleep(sleeping_owner);
 
     return IRQ_HANDLED;
 }
@@ -148,24 +181,29 @@ do_start_play(u8 next_slot, u32 sz)
 
     bool currently_playing;
 
-    disable_interrupts_forced();
+    irq_lock_acquire(&sb16_lock);
     {
         /* Mark the data in the next slot as "ready" */
         SB16_DBG("write(): mark slot %u as available\n", next_slot);
         sb16_have_slot[next_slot] = true;
         currently_playing = sb16_playing;
+
+        if (!currently_playing) {
+
+            /* The card is stopped: no interrupt comes until we program it */
+            ASSERT(next_slot == 0);
+            sb16_slot = next_slot;
+            sb16_have_slot[1] = false;
+            sb16_playing = true;
+        }
     }
-    enable_interrupts_forced();
+    irq_lock_release(&sb16_lock);
 
     if (!currently_playing) {
 
         SB16_DBG("write(): not playing, START!\n");
-        ASSERT(next_slot == 0);
-        sb16_slot = next_slot;
-        sb16_have_slot[1] = false;
         sb16_fill_slot_with_mute(1);
 
-        sb16_playing = true;
         curr_buf_sz = MAX(sz, played_anything ? 4 * KB : 8 * KB);
         played_anything = true;
 
@@ -200,7 +238,7 @@ sb16_write(fs_handle h, struct io_cursor *c, offt *pos)
     do {
 
         must_sleep = false;
-        disable_interrupts_forced();
+        irq_lock_acquire(&sb16_lock);
         {
             if (sb16_playing) {
 
@@ -218,19 +256,19 @@ sb16_write(fs_handle h, struct io_cursor *c, offt *pos)
                 next_slot = 0;
             }
         }
-        enable_interrupts_forced();
+        irq_lock_release(&sb16_lock);
 
         if (must_sleep) {
 
             SB16_DBG("write() requires to sleep (waiting for slot)\n");
 
-            producer_is_sleeping = true;
+            sb16_set_producer_sleeping(true);
             kernel_sleep_ms(100);
 
             if (pending_signals())
                 return -EINTR;
 
-            producer_is_sleeping = false;
+            sb16_set_producer_sleeping(false);
         }
 
     } while (must_sleep);
@@ -285,8 +323,13 @@ sb16_ioctl_sound_setup(struct tilck_sound_params *user_params)
         (dsp_params.channels == 1 || dsp_params.channels == 2)   &&
         (dsp_params.sign == 0 || dsp_params.sign == 1))
     {
-        sb16_have_slot[0] = false;
-        sb16_have_slot[1] = false;
+        irq_lock_acquire(&sb16_lock);
+        {
+            sb16_have_slot[0] = false;
+            sb16_have_slot[1] = false;
+        }
+        irq_lock_release(&sb16_lock);
+
         sb16_fill_slot_with_mute(0);
         sb16_fill_slot_with_mute(1);
         return 0;
@@ -300,11 +343,7 @@ static void
 sb16_release_on_exit(struct task *ti)
 {
     ASSERT(!is_preemption_enabled());
-    disable_interrupts_forced();
-    {
-        owner = NULL;
-    }
-    enable_interrupts_forced();
+    sb16_set_owner(NULL);
     SB16_DBG("sb16: release ownership from TID: %d\n", ti->tid);
 }
 
@@ -324,7 +363,7 @@ sb16_ioctl_acquire(void)
             rc = register_on_task_exit_cb(&sb16_release_on_exit);
 
             if (rc >= 0)
-                owner = get_curr_task();
+                sb16_set_owner(get_curr_task());
         }
     }
     preempt_lock_release(&owner_lock);
@@ -345,7 +384,7 @@ sb16_ioctl_release(void)
         } else {
 
             unregister_on_task_exit_cb(&sb16_release_on_exit);
-            owner = NULL;
+            sb16_set_owner(NULL);
         }
     }
     preempt_lock_release(&owner_lock);
@@ -380,13 +419,13 @@ sb16_ioctl_wait_for_completion(void)
 
     while (sb16_playing) {
 
-        producer_is_sleeping = true;
+        sb16_set_producer_sleeping(true);
         kernel_sleep_ms(100);
 
         if (pending_signals())
             return -EINTR;
 
-        producer_is_sleeping = false;
+        sb16_set_producer_sleeping(false);
     }
 
     return 0;
