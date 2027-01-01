@@ -72,6 +72,16 @@ static struct irq_lock gdt_table_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
 
 struct tss_entry tss_array[2] ALIGNED_AT(PAGE_SIZE);
 
+/*
+ * Guards the stack that the CPU uses when it enters the kernel from user mode.
+ * It's written in two places, that have to agree: `esp0` in the main TSS, for
+ * the interrupts, the faults and `int 0x80`, and an MSR, for sysenter. Without
+ * the lock, an interrupt between the two writes could end with a switch to
+ * another task, which writes both. Then, the first task would go on later and
+ * write just the second one.
+ */
+static struct irq_lock tss_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
+
 static void load_gdt(struct gdt_entry *gdt, u32 entries_count);
 
 
@@ -252,15 +262,14 @@ static int gdt_add_ldt_entry(void *ldt_ptr, u32 size)
 
 void set_kernel_stack(ulong stack)
 {
-    ulong var;
-    disable_interrupts(&var);
+    irq_lock_acquire(&tss_lock);
     {
         /* Kernel stack segment = data seg */
         tss_array[TSS_MAIN].ss0 = X86_KERNEL_DATA_SEL;
         tss_array[TSS_MAIN].esp0 = stack;
         wrmsr(MSR_IA32_SYSENTER_ESP, stack);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&tss_lock);
 }
 
 /* The operand format expected by the `lgdt` instruction. */
