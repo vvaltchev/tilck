@@ -60,13 +60,28 @@ bool timer_handle_nested_irq(void);
  *      wth_process_single_job() in task context, with preemption
  *      disabled and interrupts enabled. Use when the callback is too
  *      heavy for IRQ context but still needs to run at the highest
- *      worker-thread priority (e.g. POSIX timer signal delivery).
+ *      worker-thread priority (e.g. POSIX timer signal delivery). It
+ *      cannot sleep: a callback that has to gives a job to a worker
+ *      thread, with wth_enqueue_anywhere().
  *
- * Cancellation: ktimer_cancel() returns true if the callback had not
- * yet fired (the timer was in the AVL tree or on the deferred-fire
- * list and has been removed). False means the callback is already
- * running or has completed — the caller must handle that race itself
- * (same contract as Linux hrtimer_cancel).
+ * Cancellation: ktimer_cancel() returns true if the timer was armed and
+ * its callback had not started: now it will not run. False means that
+ * there was nothing to cancel: the timer was never armed, it was cancelled
+ * already, or its callback has run. In the last case, for who calls
+ * ktimer_cancel() from a task, the callback has finished, it's never in the
+ * middle:
+ *
+ *   - KTIMER_MODE_IRQ: the callback runs with the interrupts disabled. This
+ *     is true for an interrupt handler too.
+ *
+ *   - KTIMER_MODE_DEFERRED: to take the timer out of the list and to run
+ *     its callback is one step, with the preemption disabled around both.
+ *     An interrupt handler can come in the middle of it: there, false does
+ *     not mean that the callback has finished.
+ *
+ * So, after the call a task can free what the callback uses, and the timer
+ * too. The only exception is the callback itself, when it cancels its own
+ * timer: it gets false, while it's running.
  */
 
 enum ktimer_mode {

@@ -197,7 +197,7 @@ bool ktimer_cancel(struct ktimer *t)
             list_node_init(&t->deferred_node);
             cancelled = true;
         }
-        /* else: idle, or callback already running / done. */
+        /* else: it's not armed, and timer.h says what that means */
     }
     irq_lock_release(&timers_lock);
     return cancelled;
@@ -336,18 +336,35 @@ take_deferred_timer(void)
     return t;
 }
 
-void run_pending_ktimers(void)
+/*
+ * Run the callback of the first timer in the deferred-fire list. Return false
+ * if the list is empty.
+ *
+ * To take the timer out of the list and to run its callback is one step, with
+ * the preemption disabled around both. In the middle of it the timer is not in
+ * the list anymore, and its callback has not finished: as no other task can run
+ * there, ktimer_cancel() can promise what timer.h says.
+ */
+static bool
+run_one_deferred_timer(void)
 {
     struct ktimer *t;
 
-    while ((t = take_deferred_timer())) {
+    disable_preemption();
+    {
+        t = take_deferred_timer();
 
-        disable_preemption();
-        {
+        if (t)
             t->fire(t, t->ctx);
-        }
-        enable_preemption();
     }
+    enable_preemption();
+    return t != NULL;
+}
+
+void run_pending_ktimers(void)
+{
+    /* The preemption is enabled between two timers */
+    while (run_one_deferred_timer()) { }
 }
 
 static ALWAYS_INLINE void kernel_sleep_int(u64 ticks, bool sig)
