@@ -11,7 +11,6 @@ extern "C" {
 #include <tilck/common/atomics.h>
 #include <tilck/kernel/safe_ringbuf.h>
 #include <tilck/kernel/kmalloc.h>
-#include <tilck/kernel/hal.h>
 }
 
 #include <tilck/common/cpputils.hpp>
@@ -24,15 +23,9 @@ rb_stat_is_empty(struct generic_safe_ringbuf_stat *s)
 
 bool safe_ringbuf_is_empty(struct safe_ringbuf *rb)
 {
-    bool res;
-    ulong var;
-
-    disable_interrupts(&var);
-    {
-        res = rb_stat_is_empty(&rb->s);
-    }
-    enable_interrupts(&var);
-    return res;
+    struct generic_safe_ringbuf_stat cs;
+    cs.__raw = atomic_load(&rb->s.raw);
+    return rb_stat_is_empty(&cs);
 }
 
 bool safe_ringbuf_is_full(struct safe_ringbuf *rb)

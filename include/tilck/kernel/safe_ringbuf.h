@@ -72,6 +72,12 @@ struct safe_ringbuf {
 #endif
 };
 
+/*
+ * They can be called from any context. The answer is how the buffer was at the
+ * moment of the call: a producer in an interrupt handler can change it right
+ * after that. Who needs the answer to stay true has to keep the producers out,
+ * from before the call until it has used it.
+ */
 bool safe_ringbuf_is_empty(struct safe_ringbuf *rb);
 bool safe_ringbuf_is_full(struct safe_ringbuf *rb);
 
