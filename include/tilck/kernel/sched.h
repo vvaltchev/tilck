@@ -651,6 +651,7 @@ void sched_account_ticks(void);
 void task_get_cpu_ticks(struct task *ti, u64 *user, u64 *kernel);
 int create_new_pid(void);
 int create_new_kernel_tid(void);
+ulong task_get_kernel_stack_top(struct task *ti);
 void task_info_reset_kernel_stack(struct task *ti);
 ulong get_rem_stack(void);
 void add_task(struct task *ti);

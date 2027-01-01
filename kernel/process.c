@@ -1080,10 +1080,16 @@ err:
     return rc;
 }
 
+/* Where the kernel stack of a task begins: there, the stack is empty */
+ulong task_get_kernel_stack_top(struct task *ti)
+{
+    const ulong last = (ulong)ti->kernel_stack + KERNEL_STACK_SIZE - 1;
+    return last & POINTER_ALIGN_MASK;
+}
+
 void task_info_reset_kernel_stack(struct task *ti)
 {
-    ulong bottom = (ulong)ti->kernel_stack + KERNEL_STACK_SIZE - 1;
-    ti->state_regs = (regs_t *)(bottom & POINTER_ALIGN_MASK);
+    ti->state_regs = TO_PTR(task_get_kernel_stack_top(ti));
 }
 
 void kthread_exit(void)

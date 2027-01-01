@@ -432,7 +432,14 @@ switch_to_task(struct task *ti)
 
     set_curr_task(ti);
     ti->timer_ready = false;
-    set_kernel_stack((ulong)ti->state_regs);
+
+    /*
+     * The CPU looks at that just when it enters the kernel from user mode, and
+     * at that moment the stack is empty. So, for a task that we left in the
+     * kernel, it's not where its stack is now: nobody would change it before
+     * the task goes back to user mode, if that's not by a system call.
+     */
+    set_kernel_stack(task_get_kernel_stack_top(ti));
     context_switch(state);
 }
 
