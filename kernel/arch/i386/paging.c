@@ -12,6 +12,7 @@
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/sched.h>
@@ -141,29 +142,38 @@ static struct preempt_lock shared_ptables_lock =
     STATIC_PREEMPT_LOCK(LRANK_SHARED_PTABLES);
 
 /*
- * Gives to the i-th entry of `pdir`, which is PTABLE_COW, a page table that no
+ * Gives to the i-th entry of `pdir`, if it's PTABLE_COW, a page table that no
  * other page directory uses, and makes the entry writable. Returns false, with
  * nothing changed, if there is no memory for it.
+ *
+ * The callers have seen PTABLE_COW there, but it's checked again here. If one
+ * of them can be preempted after its look, another thread of the same process
+ * can write to a page of the same table in the meanwhile: then, the fault of
+ * that page to copy on write has done all of this already.
  *
  * The other users of the table run this same code on it. With a preemption
  * between the check of the count and its decrement, the last two of them could
  * both make a copy, and the original would be left to nobody. Therefore, all of
  * this happens with shared_ptables_lock held, and so with the preemption
- * disabled. In the page fault handler, it already is, see fault_entry(); in a
- * system call, it might not be, as in the mmap() of a file. The interrupt
- * handlers do not touch the user space.
+ * disabled. In the fault of a page to copy on write, it already is, see
+ * fault_entry(); it is not in the one of a page of a file, and it might not be
+ * in a system call, as in the mmap() of a file. The interrupt handlers do not
+ * touch the user space.
  *
  * After that, nobody else can share the table before the caller has changed it:
- * only a fork() of the process that has `pdir` does that, and that process is
- * either the current one or, when a file system changes the mappings of others,
- * kept from running by the disabled preemption.
+ * only a fork() in the address space that has `pdir` does that. If the address
+ * space is the current one, the caller has its layout_lock, which a fork()
+ * needs, or the preemption disabled. A file system changes the pages of others
+ * just in tables that are never shared: see PTABLE_NO_COW, above.
  */
 static bool make_ptable_private(pdir_t *pdir, u32 i)
 {
     bool success = true;
 
     preempt_lock_acquire(&shared_ptables_lock);
-    {
+
+    if (pdir->entries[i].avail & PTABLE_COW) {
+
         page_dir_entry_t e = pdir->entries[i];
         page_table_t *const orig_pt = pdir_get_page_table(pdir, i);
 
@@ -338,13 +348,13 @@ static void kernel_page_fault_panic(regs_t *r, u32 vaddr, bool rw, bool p)
 
 void handle_page_fault_int(regs_t *r)
 {
-    struct user_mapping *um;
     u32 vaddr;
     bool p  = !!(r->err_code & PAGE_FAULT_FL_PRESENT);
     bool rw = !!(r->err_code & PAGE_FAULT_FL_RW);
     bool us = !!(r->err_code & PAGE_FAULT_FL_US);
-    int sig = SIGSEGV;
+    int rc;
 
+    /* While the preemption is disabled: the next page fault changes it */
     asmVolatile("movl %%cr2, %0" : "=r"(vaddr));
 
     if (!us) {
@@ -357,35 +367,17 @@ void handle_page_fault_int(regs_t *r)
         kernel_page_fault_panic(r, vaddr, rw, p);
     }
 
-    um = process_get_user_mapping((void *)vaddr);
-
-    /*
-     * Only file-backed mappings can resolve a fault, via their fops. Base
-     * regions (program/stack/heap) have um->h == NULL: there's nothing to call,
-     * so we fall through to the signal path below -- exactly as when no mapping
-     * matched at all.
-     */
-    if (um && um->h) {
-
-        /*
-         * Call vfs_handle_fault() only if in first place the mapping allowed
-         * writing or if it didn't but the memory access type was a READ.
-         */
-        if (!!(um->prot & PROT_WRITE) || !rw) {
-
-            /*
-             * The file is going to map a page there, and it can't fail. If it's
-             * the first one in its page table, the table might be shared.
-             */
-            if (make_ptables_private(get_curr_pdir(), (void *)vaddr, 1))
-                return handle_cow_out_of_mem(r);
-
-            if (vfs_handle_fault(um, (void *)vaddr, rw))
-                return;
-
-            sig = SIGBUS;
-        }
+    user_fault_enable_preemption(r);
+    {
+        rc = user_load_file_page(vaddr, rw);
     }
+    user_fault_disable_preemption(r);
+
+    if (!rc)
+        return;
+
+    if (rc == -ENOMEM)
+        return handle_cow_out_of_mem(r);
 
     if (KRN_PAGE_FAULT_PRINTK) {
 
@@ -408,7 +400,10 @@ void handle_page_fault_int(regs_t *r)
         get_curr_proc()->debug_cmdline
     );
 
-    send_signal(get_curr_tid(), sig, SIG_FL_PROCESS | SIG_FL_FAULT);
+    /* A page that the file does not have is a SIGBUS */
+    send_signal(get_curr_tid(),
+                rc == -ENXIO ? SIGBUS : SIGSEGV,
+                SIG_FL_PROCESS | SIG_FL_FAULT);
 }
 
 bool is_mapped(pdir_t *pdir, void *vaddrp)

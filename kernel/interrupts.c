@@ -258,6 +258,36 @@ void syscall_entry(regs_t *r)
     ASSERT(is_preemption_enabled());
 }
 
+/*
+ * The handler of a fault runs with the preemption disabled, as a fault can come
+ * from anywhere. One that comes from user mode can wait as well, like a system
+ * call: the task has nothing else to do in the kernel, and it holds no lock.
+ * Its handler enables the preemption with this function, and it disables it
+ * again with the next one before it returns.
+ *
+ * In the middle other tasks run, and they have faults too. What the CPU says
+ * about ours, and is not in `r`, has to be read before: see CR2, on x86.
+ */
+void user_fault_enable_preemption(regs_t *r)
+{
+    ASSERT(regs_in_usermode(r));
+    ASSERT(get_curr_task()->running_in_kernel == 1);
+    ASSERT(get_preempt_disable_count() == 1);
+
+    /*
+     * There is one list of the nested interrupts for all the tasks, and others
+     * can run from now on. For a system call, switch_to_task() does that.
+     */
+    pop_nested_interrupt();
+    enable_preemption();
+}
+
+void user_fault_disable_preemption(regs_t *r)
+{
+    disable_preemption();
+    push_nested_interrupt(regs_intnum(r));
+}
+
 void fault_entry(regs_t *r)
 {
     /*

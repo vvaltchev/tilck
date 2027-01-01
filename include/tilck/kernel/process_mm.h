@@ -53,22 +53,30 @@ struct mappings_info {
      *
      * layout_lock is for who changes the address space: brk(), mmap(), munmap()
      * and fork(), which has to copy it. It makes them happen one at a time, for
-     * all their length, and they can be preempted while they hold it. It guards
-     * the mmap heap and the break, which nobody else uses. execve() and the end
-     * of a process do not acquire it: they are the last users of the address
-     * space that they throw away.
+     * all their length, and its owner can be preempted. It guards the list of
+     * the mappings, the mmap heap and the break. Who looks for a mapping needs
+     * it too, until it has finished with that: it's a page fault that a file
+     * has to handle, which comes from user mode and can wait, or a system call
+     * that does the same before it copies something. See user_load_file_page().
      *
-     * aspace_lock is for one step of such a change: one page mapped, or one
-     * mapping added to the list. It guards the list of the mappings and the
-     * pages that they map from who cannot wait: the handler of the page
-     * faults. Who has layout_lock acquires it inside; who cannot wait, or is
-     * the last user of the address space, acquires it alone.
+     * execve() and the end of a process do not acquire it: they are the last
+     * users of the address space that they throw away. A vforked child gives it
+     * back to its parent, which sleeps until then.
+     *
+     * aspace_lock is for one step of such a change: one page mapped, or the
+     * bounds of one mapping. It guards the pages of the address space.
+     *
+     * The fault of a page to copy on write acquires neither of them. It comes
+     * from anywhere in the kernel, where nobody can wait, and not always in the
+     * address space of the current process: see switch_to_task() and execve().
+     * All of it runs with the preemption disabled, and so between two steps of
+     * the others. It looks at the page tables, never at the mappings.
      *
      * NOTE: for the moment, some of the code does not acquire aspace_lock and
      * has just the preemption disabled, for more than one step: munmap(),
-     * fork(), execve() and the page fault handler. A file system changes the
-     * pages of a mapped file in every address space that maps it, with its own
-     * lock: see ramfs_show_new_block().
+     * fork(), execve() and the end of a process. A file system changes the pages
+     * of a mapped file in every address space that maps it, with its own lock:
+     * see ramfs_show_new_block().
      */
     struct kmutex layout_lock;
     struct preempt_lock aspace_lock;
@@ -90,6 +98,7 @@ void free_user_mapping(struct user_mapping *um);
 void free_user_mappings(struct list *mappings);
 void remove_all_user_mappings(struct process *pi);
 struct user_mapping *process_get_user_mapping(void *vaddr);
+int user_load_file_page(ulong vaddr, bool write);
 int user_prepare_range(void *vaddr, size_t len, bool write);
 void remove_all_file_mappings(struct process *pi);
 void unmap_all_file_mappings(struct process *pi);

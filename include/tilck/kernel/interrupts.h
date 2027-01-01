@@ -8,6 +8,8 @@
 #include <tilck/kernel/hal_types.h>
 
 void set_fault_handler(int fault, void *ptr);
+void user_fault_enable_preemption(regs_t *r);
+void user_fault_disable_preemption(regs_t *r);
 
 static ALWAYS_INLINE bool in_irq(void)
 {

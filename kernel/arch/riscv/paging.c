@@ -10,6 +10,7 @@
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/sched.h>
@@ -18,6 +19,7 @@
 #include <tilck/kernel/elf_utils.h>
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/errno.h>
+#include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/signal.h>
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/process.h>
@@ -160,14 +162,13 @@ kernel_page_fault_panic(regs_t *r, ulong vaddr, bool wr, bool ex, bool rd)
 
 void handle_page_fault_int(regs_t *r)
 {
-    struct user_mapping *um;
     ulong vaddr = r->sbadaddr;
     bool ex = (r->scause == EXC_INST_PAGE_FAULT);
     bool rd = (r->scause == EXC_LOAD_PAGE_FAULT);
     bool wr = (r->scause == EXC_STORE_PAGE_FAULT);
     bool us = !(r->sstatus & SR_SPP);
     bool p = 0;
-    int sig = SIGSEGV;
+    int rc;
     page_table_t *pt = pdir_get_page_table(get_curr_pdir(), vaddr);
 
     if (!us) {
@@ -181,28 +182,19 @@ void handle_page_fault_int(regs_t *r)
     }
 
     p = pt ? pt->entries[PTE_INDEX(0, vaddr)].present : 0;
-    um = process_get_user_mapping((void *)vaddr);
 
-    /*
-     * Only file-backed mappings can resolve a fault, via their fops. Base
-     * regions (program/stack/heap) have um->h == NULL: there's nothing to call,
-     * so we fall through to the signal path below -- exactly as when no mapping
-     * matched at all.
-     */
-    if (um && um->h) {
-        /*
-         * Call vfs_handle_fault() only if in first place the mapping allowed
-         * writing or if it didn't but the memory access type was not a WRITE:
-         * a READ, or the fetch of an instruction, which reads the page too.
-         */
-        if (!!(um->prot & PROT_WRITE) || !wr) {
-
-            if (vfs_handle_fault(um, (void *)vaddr, wr))
-                return;
-
-            sig = SIGBUS;
-        }
+    user_fault_enable_preemption(r);
+    {
+        /* The fetch of an instruction reads the page, as a load does */
+        rc = user_load_file_page(vaddr, wr);
     }
+    user_fault_disable_preemption(r);
+
+    if (!rc)
+        return;
+
+    if (rc == -ENOMEM)
+        return handle_cow_out_of_mem(r);
 
     if (KRN_PAGE_FAULT_PRINTK) {
 
@@ -224,7 +216,10 @@ void handle_page_fault_int(regs_t *r)
         get_curr_proc()->debug_cmdline
     );
 
-    send_signal(get_curr_tid(), sig, SIG_FL_PROCESS | SIG_FL_FAULT);
+    /* A page that the file does not have is a SIGBUS */
+    send_signal(get_curr_tid(),
+                rc == -ENXIO ? SIGBUS : SIGSEGV,
+                SIG_FL_PROCESS | SIG_FL_FAULT);
 }
 
 bool is_mapped(pdir_t *pdir, void *vaddrp)

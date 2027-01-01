@@ -139,6 +139,11 @@
             return 0;
         }
 
+        static ALWAYS_INLINE bool regs_in_usermode(regs_t *r)
+        {
+            return false;
+        }
+
         static ALWAYS_INLINE ulong regs_get_usersp(regs_t *r)
         {
             return 0;

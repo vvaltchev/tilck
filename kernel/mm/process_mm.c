@@ -283,14 +283,13 @@ mmap_map_anon_pages(struct mappings_info *mi, struct user_mapping *um)
  * Takes addresses for `*actual_len_ref` bytes from the mmap heap, which grows
  * if it has to, and creates the mapping for them. No page is mapped here.
  *
- * To take the addresses and to add the mapping that has them is one step, with
- * aspace_lock: who looks at the list never finds addresses in use and no
- * mapping. The heap grows between two such steps, with the preemption enabled:
- * its bookkeeping, that has to be copied, is up to 512 KB.
+ * All of this is guarded by layout_lock, which the caller has. The heap grows
+ * with the preemption enabled: its bookkeeping, that has to be copied, is up to
+ * 512 KB.
  *
- * NOTE: that step is not short for a large mapping. per_heap_kmalloc() marks
- * some nodes of the heap's tree for each page that it gives out, and it needs
- * the preemption disabled, while here layout_lock would be enough.
+ * NOTE: the preemption is disabled, with aspace_lock, just because
+ * per_heap_kmalloc() needs that. It's not for a short time, if the mapping is
+ * large: it marks some nodes of the heap's tree for each page that it gives.
  */
 static struct user_mapping *
 mmap_on_user_heap(struct process *pi,

@@ -72,9 +72,10 @@ enum lock_rank {
     /*
      * mappings_info.layout_lock: one change of an address space at a time. It's
      * held around a whole brk(), mmap() or munmap(), and fork() acquires it
-     * with LRANK_FD_TABLE held. A file maps its pages with this lock held: so,
-     * it comes before all the locks of the file systems. FREE with
-     * LRANK_OPEN_FILE.
+     * with LRANK_FD_TABLE held. A file maps its pages with this lock held, also
+     * in a page fault: so, it comes before all the locks of the file systems.
+     * FREE with LRANK_OPEN_FILE: a read() prepares the memory of its caller
+     * before it locks the file, see user_prepare_range().
      */
     LRANK_ASPACE_LAYOUT   = 750,
 
@@ -190,16 +191,15 @@ enum lock_rank {
     LRANK_SIGNALS         = 6100,
 
     /*
-     * mappings_info.aspace_lock: the list of the mappings of a process and its
-     * pages, one step at a time. A page fault acquires it, and then the next
-     * two. FREE with the ones above: it comes after LRANK_TASKS because that's
+     * mappings_info.aspace_lock: the pages of an address space, one step at a
+     * time. FREE with the ones above: it comes after LRANK_TASKS because that's
      * the order that fork() needs.
      */
     LRANK_ASPACE          = 6400,
 
     /*
-     * ramfs_inode.blocks_lock: the blocks of a file, and who maps them. It's
-     * between its neighbours in a page fault on a mapped file.
+     * ramfs_inode.blocks_lock: the blocks of a file, and who maps them. FREE
+     * with LRANK_ASPACE.
      */
     LRANK_FILE_BLOCKS     = 6700,
 

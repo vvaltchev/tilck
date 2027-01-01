@@ -121,6 +121,12 @@ static ALWAYS_INLINE void regs_set_ip(regs_t *r, ulong value)
     r->sepc = value;
 }
 
+/* Was the CPU in user mode when these registers were saved? */
+static ALWAYS_INLINE bool regs_in_usermode(regs_t *r)
+{
+    return !(r->sstatus & SR_SPP);
+}
+
 static ALWAYS_INLINE ulong regs_get_usersp(regs_t *r)
 {
     return r->usersp;

@@ -59,9 +59,9 @@ process_add_user_mapping(fs_handle h,
 {
     struct process *pi = get_curr_proc();
 
-    ASSERT(!is_preemption_enabled());
-    ASSERT(!process_get_user_mapping(vaddr));
     ASSERT(pi->mi);
+    ASSERT(kmutex_is_curr_task_holding_lock(&pi->mi->layout_lock));
+    ASSERT(!process_get_user_mapping(vaddr));
 
     return new_user_mapping(pi->mi, USER_MAPPING_MMAP,
                             pi, h, vaddr, len, off, prot);
@@ -109,8 +109,8 @@ struct user_mapping *process_get_user_mapping(void *vaddrp)
     const ulong vaddr = (ulong)vaddrp;
     struct process *pi = get_curr_proc();
 
-    ASSERT(!is_preemption_enabled());
     ASSERT(pi->mi);
+    ASSERT(kmutex_is_curr_task_holding_lock(&pi->mi->layout_lock));
 
     /*
      * The list contains the process' base regions (program segments, stack,
@@ -128,34 +128,48 @@ struct user_mapping *process_get_user_mapping(void *vaddrp)
 }
 
 /*
- * Makes the page at `vaddr` usable for the access through the fault function
- * of its mapping, called as an ordinary function, as the page fault handler
- * would for an access by the user: it populates the page if it is absent, or,
- * if it is there read-only, makes it writable for a write if the file can. Only
- * a file mapping can do that, and only for an access the mapping allows.
- * Returns 0 if the page is usable now.
+ * Makes the page at `vaddr` usable for an access of the current process, which
+ * is a write if `write` is true, through the file that is mapped there: for a
+ * page fault in user mode, and for a copy of the kernel before it starts, see
+ * user_prepare_range().
+ *
+ * It can wait, for who is changing the address space and for the file. So, it's
+ * called with no lock held, and since the access that faulted everything might
+ * have changed: the mapping is looked up here, and the file looks at the page.
+ * Nobody can take the mapping away while the file works on it.
+ *
+ * Returns 0 if the page is usable now, -EFAULT if no file is mapped there for
+ * that access, -ENXIO if the file has nothing there, and -ENOMEM.
  */
-static int
-user_populate_page(ulong vaddr, bool write)
+int user_load_file_page(ulong vaddr, bool write)
 {
     struct mappings_info *const mi = get_curr_proc()->mi;
     struct user_mapping *um;
     int rc = -EFAULT;
 
-    preempt_lock_acquire(&mi->aspace_lock);
+    ASSERT(is_preemption_enabled());
+
+    kmutex_lock(&mi->layout_lock);
     {
         um = process_get_user_mapping(TO_PTR(vaddr));
 
+        /*
+         * The base regions (program, stack, heap) and the anonymous memory have
+         * no file: all their pages are mapped since the beginning.
+         */
         if (um && um->h && ((um->prot & PROT_WRITE) || !write)) {
 
-            /* The page needs a page table that is only ours, as in a fault */
+            /*
+             * The file is going to map a page there, and it can't fail. If it's
+             * the first one in its page table, the table might be shared.
+             */
             rc = make_ptables_private(get_curr_pdir(), TO_PTR(vaddr), 1);
 
             if (!rc && !vfs_handle_fault(um, TO_PTR(vaddr), write))
-                rc = -EFAULT;
+                rc = -ENXIO;
         }
     }
-    preempt_lock_release(&mi->aspace_lock);
+    kmutex_unlock(&mi->layout_lock);
     return rc;
 }
 
@@ -171,6 +185,7 @@ user_populate_page(ulong vaddr, bool write)
  * page, which it populates, or, for a write, a page there read-only, as a
  * file may show a page until its first write. Anything else is -EFAULT: any
  * other present read-only page fails a write here as the copy would fail it.
+ * That can wait: see user_load_file_page().
  * A copy-on-write page is fine: the fault handler copies it during the copy,
  * and only if the copy reaches it. The common case, a present page usable for
  * the access, costs one page-table lookup and no mapping lookup.
@@ -195,8 +210,8 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
         if (state == PAGE_STATE_RO && !write)
             continue;
 
-        if ((rc = user_populate_page(va, write)))
-            return rc;
+        if ((rc = user_load_file_page(va, write)))
+            return rc == -ENOMEM ? rc : -EFAULT;
     }
 
     return 0;
