@@ -856,7 +856,8 @@ static void task_remove_from_state_list(struct task *ti)
  * because what they do with the state is more than to change it. It enforces
  * the same invariants.
  */
-void task_change_state_unsafe(struct task *ti, enum task_state new_state)
+static void
+task_change_state_unsafe(struct task *ti, enum task_state new_state)
 {
     ASSERT(irq_lock_is_held(&sched_lock));
     ASSERT(atomic_load(&ti->state) != (int) new_state);

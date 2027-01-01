@@ -45,6 +45,7 @@
 #include <tilck/kernel/worker_thread.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/timer.h>
@@ -57,6 +58,19 @@
 
 int worker_threads_cnt;
 struct worker_thread *worker_threads[WTH_MAX_THREADS];
+
+/*
+ * It guards the decision of a worker thread to go to sleep: it has no jobs, so
+ * it becomes SLEEPING, and `waiting_for_jobs` says why. The handlers give jobs
+ * to the workers: one that came in the middle would find a worker that is not
+ * SLEEPING yet, and the job would wait for the next wake-up.
+ *
+ * wth_wakeup() does not acquire it: it just clears `waiting_for_jobs` and then
+ * it changes the state with an atomic operation. It's called also when an
+ * expired timer has a job for a worker, with timers_lock held: that one comes
+ * later in the order of the locks.
+ */
+static struct irq_lock wth_sleep_lock = STATIC_IRQ_LOCK(LRANK_WTH_SLEEP);
 
 u32 wth_get_queue_size(struct worker_thread *wth)
 {
@@ -219,7 +233,7 @@ void wth_run(void *arg)
 
         } while (job_run);
 
-        disable_interrupts_forced();
+        irq_lock_acquire(&wth_sleep_lock);
         {
             /*
              * For wth 0, also consult the ktimer deferred-fire list:
@@ -227,9 +241,8 @@ void wth_run(void *arg)
              * that landed between the drain in wth_process_single_job()
              * and this point. Without this, the matching wth_wakeup_top
              * from tick_all_timers() finds the worker in RUNNING state
-             * and CAS-no-ops, then we set SLEEPING here under
-             * IRQ-disabled and the fire is stranded until the next
-             * unrelated wakeup.
+             * and does nothing, then we set SLEEPING here and the fire
+             * is stranded until the next unrelated wakeup.
              */
             const bool sleep_ok =
                 safe_ringbuf_is_empty(&t->rb) &&
@@ -240,24 +253,27 @@ void wth_run(void *arg)
                 t->waiting_for_jobs = true;
 
                 /*
-                 * Signal completion waiters from inside the IRQ-disabled
-                 * region. Doing this after enable_interrupts_forced() races
-                 * with an IRQ-driven wth_wakeup() that would clear
-                 * waiting_for_jobs in the same window — the signal would
-                 * then be skipped and wth_wait_for_completion() would have
-                 * to ride out its kcond_wait() timeout instead.
+                 * Signal completion waiters with the lock held. Doing this
+                 * after the release races with an IRQ-driven wth_wakeup()
+                 * that would clear waiting_for_jobs in the same window —
+                 * the signal would then be skipped and
+                 * wth_wait_for_completion() would have to ride out its
+                 * kcond_wait() timeout instead.
                  */
                 kcond_signal_all(&t->completion);
             }
         }
-        enable_interrupts_forced();
+        irq_lock_release(&wth_sleep_lock);
 
         if (t->waiting_for_jobs) {
             schedule();
         } else {
+
+            DEBUG_ONLY(const int state = atomic_load(&t->task->state));
+
             /*
              * Race wakeup: an IRQ-driven wth_wakeup() between the
-             * IRQ-disabled region above and here cleared
+             * release of the lock above and here cleared
              * waiting_for_jobs and CASed our state SLEEPING -> RUNNABLE.
              * Normalize back to RUNNING before we loop to drain — the
              * scheduler's "curr is RUNNING" invariant is otherwise
@@ -265,15 +281,14 @@ void wth_run(void *arg)
              * need_resched on every timer tick until the next
              * do_schedule() fixed it via the selected==curr branch.
              *
-             * That fix by the scheduler is why the state is tested here,
-             * with interrupts disabled, and not before: a tick between
-             * such a test and this region preempts us (we are not
-             * RUNNING), do_schedule() picks us again and makes us
-             * RUNNING itself, and we would then ask for RUNNING ->
-             * RUNNING. With interrupts disabled nothing else changes our
-             * state, and it is RUNNABLE only if that wakeup came and no
-             * scheduler has run since: RUNNING otherwise, never SLEEPING,
-             * as waiting_for_jobs is false.
+             * That fix by the scheduler can come at any moment before
+             * ours: a tick preempts us (we are not RUNNING), do_schedule()
+             * picks us again and makes us RUNNING itself. That's why the
+             * test of the state and the change have to be one step, as
+             * they are in task_change_state_idempotent(). Therefore, our
+             * state is RUNNABLE only if that wakeup came and no scheduler
+             * has run since: RUNNING otherwise, never SLEEPING, as
+             * waiting_for_jobs is false.
              *
              * Note: doing the SLEEPING -> RUNNING transition in
              * wth_wakeup() instead — i.e. CASing to RUNNING when the
@@ -283,17 +298,10 @@ void wth_run(void *arg)
              * and switch_to_task() would assert curr->state != RUNNING.
              * Handling it here, in the worker, sidesteps that.
              */
-            disable_interrupts_forced();
-            {
-                const int state = atomic_load(&t->task->state);
+            ASSERT(state == TASK_STATE_RUNNABLE ||
+                   state == TASK_STATE_RUNNING);
 
-                ASSERT(state == TASK_STATE_RUNNABLE ||
-                       state == TASK_STATE_RUNNING);
-
-                if (state == TASK_STATE_RUNNABLE)
-                    task_change_state(t->task, TASK_STATE_RUNNING);
-            }
-            enable_interrupts_forced();
+            task_change_state_idempotent(t->task, TASK_STATE_RUNNING);
         }
     }
 }

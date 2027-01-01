@@ -285,7 +285,6 @@ void init_sched(void);
 struct task *get_task(int tid);
 struct process *get_process(int pid);
 void task_change_state(struct task *ti, enum task_state new_state);
-void task_change_state_unsafe(struct task *ti, enum task_state new_state);
 void task_change_state_idempotent(struct task *ti, enum task_state new_state);
 void task_stop(struct task *ti);
 void stop_curr_task(void);

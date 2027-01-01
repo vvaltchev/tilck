@@ -105,10 +105,10 @@ void run_pending_ktimers(void);
 
 /*
  * True iff at least one KTIMER_MODE_DEFERRED fire is queued and
- * awaiting its callback. wth_run() consults this from inside the
- * IRQ-disabled "should I sleep?" block to close the race window
- * between an empty list, the rb-empty sleep decision, and an IRQ
- * that arrives in between.
+ * awaiting its callback. wth_run() consults this with wth_sleep_lock
+ * held, when it decides if the worker can sleep, to close the race
+ * window between an empty list, the rb-empty sleep decision, and an
+ * IRQ that arrives in between.
  */
 bool ktimer_has_pending_deferred(void);
 
