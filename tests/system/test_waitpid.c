@@ -1060,3 +1060,31 @@ int cmd_wpid10(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(wpid10_cpu_time(&ru) >= WPID10_CPU_TIME);
     return !ok;
 }
+
+/*
+ * Of the value that a process passes to exit(), its parent gets only the lower
+ * 8 bits, and the rest of the status is 0.
+ */
+int cmd_wpid11(int argc, char **argv)
+{
+    static const int codes[] = { 0x100, 0x1234, -1 };
+
+    for (int i = 0; i < ARRAY_SIZE(codes); i++) {
+
+        int pid, rc, wstatus;
+
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid)
+            _exit(codes[i]);
+
+        rc = waitpid(pid, &wstatus, 0);
+        DEVSHELL_CMD_ASSERT(rc == pid);
+
+        printf("exit(%#x): status: %#x\n", codes[i], wstatus);
+        DEVSHELL_CMD_ASSERT(wstatus == (codes[i] & 0xff) << 8);
+    }
+
+    return 0;
+}

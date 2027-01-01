@@ -111,7 +111,6 @@ struct task {
     struct process *pi;
 
     u32 running_in_kernel;
-    bool is_main_thread;                      /* value of `tid == pi->pid` */
 
     /*
      * A stop signal came while the task was in the kernel: running, preempted
@@ -149,6 +148,16 @@ struct task {
     bool was_stopped;
 
     /*
+     * What waitpid() has to report about this task: its exit status, if it's
+     * a ZOMBIE. Otherwise, the last time it was stopped or continued, or 0 if
+     * there is nothing (more) to report: waitpid() clears it. Set only when
+     * the task gets stopped or continued for real, not by a stop signal sent
+     * to a task already stopped, nor by a SIGCONT sent to one that is not.
+     * It has 16 bits, as what a program gets from waitpid(): see EXITCODE().
+     */
+    u16 wstatus;
+
+    /*
      * It changes with sched_lock held, except when a worker thread is
      * woken up (see wth_wakeup()), and it's read also without the lock:
      * so, the load/store must be indivisible. Stored as int (enum
@@ -171,18 +180,9 @@ struct task {
 
     struct list tasks_waiting_list;   /* tasks waiting this task to end */
 
-    /*
-     * What waitpid() has to report about this task: its exit status, if it's
-     * a ZOMBIE. Otherwise, the last time it was stopped or continued, or 0 if
-     * there is nothing (more) to report: waitpid() clears it. Set only when
-     * the task gets stopped or continued for real, not by a stop signal sent
-     * to a task already stopped, nor by a SIGCONT sent to one that is not.
-     */
-    s32 wstatus;
-
+    void *kernel_stack;
     struct sched_ticks ticks;         /* scheduler counters */
 
-    void *kernel_stack;
     void *args_copybuf;
     struct misc_buf *misc_buf;        /* scratch for execve(), path lookup */
 
@@ -211,6 +211,8 @@ struct task {
      * the tree, with no lock: see task_temp_kernel_alloc().
      */
     struct kernel_alloc *kallocs_tree_root;
+
+    bool is_main_thread;                      /* value of `tid == pi->pid` */
 
     /* This task is sleeping because of its vfork-ed child: see do_fork() */
     bool vfork_stopped;

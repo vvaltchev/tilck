@@ -271,7 +271,7 @@ void terminate_process(int exit_code, int term_sig)
 
     /* OK, from now on the preemption won't be enabled until the end */
     task_change_state(ti, TASK_STATE_ZOMBIE);
-    ti->wstatus = EXITCODE(exit_code, term_sig);
+    ti->wstatus = (u16)EXITCODE(exit_code, term_sig);
     parent = get_task(pi->parent_pid);
 
     call_on_task_exit_callbacks();

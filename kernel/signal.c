@@ -302,7 +302,7 @@ static void stop_task_by_signal(struct task *ti, int signum)
     if (is_task_stopped(ti))
         return; /* nothing changes */
 
-    ti->wstatus = STOPCODE(signum);
+    ti->wstatus = (u16)STOPCODE(signum);
     wake_up_tasks_waiting_on(ti, task_stopped);
     task_stop(ti);
 }
