@@ -371,7 +371,7 @@ static ALWAYS_INLINE bool is_preemption_enabled(void)
  *    - It has a place in the order of all the locks: see lock_rank.h.
  *
  *    - Nobody sleeps, or is switched to another task, while holding one: see
- *      switch_to_task().
+ *      switch_to_task(). Who has to sleep gives it up: preempt_lock_sleep().
  *
  * As the counter, it is no guard against an interrupt handler. The count
  * changes only with the preemption disabled, so it needs no atomic operation:
@@ -604,6 +604,35 @@ enter_sleep_wait_state(void)
     schedule_preempt_disabled();
 }
 
+/*
+ * For who looks at what `l` guards, finds nothing for it, and has to sleep
+ * until another task changes that. It gives up the lock and sleeps, in one
+ * step: no other task can make the change between the look and the sleep, when
+ * nobody is there to be woken up. When it returns, the lock is held again, and
+ * everything could have changed in the meanwhile: the caller looks again.
+ *
+ * The caller is ready to sleep: see prepare_to_wait_on(). It has acquired `l`
+ * just once, and nothing else of its own keeps the preemption disabled, as the
+ * task leaves the CPU here. If it has armed its timer as well, after the sleep
+ * it cancels it, and it resets its wait object: see task_cancel_wakeup_timer()
+ * and wait_obj_reset(). Who wakes up a task does the second thing, but a timer
+ * that ends the sleep does not.
+ *
+ * It's for a preempt_lock what kcond_wait() is for a mutex.
+ */
+static ALWAYS_INLINE void
+preempt_lock_sleep(struct preempt_lock *l)
+{
+    ASSERT(l->count == 1);
+    l->count = 0;
+
+    if (DEBUG_CHECKS)
+        debug_preempt_lock_released(l);
+
+    /* The preemption is still disabled: the scheduler enables it */
+    enter_sleep_wait_state();
+    preempt_lock_acquire(l);
+}
 
 NORETURN void switch_to_task(struct task *ti);
 

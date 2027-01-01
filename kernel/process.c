@@ -565,7 +565,7 @@ int kthread_join(int tid, bool ignore_signals)
     struct task *curr = get_curr_task();
 
     ASSERT(is_preemption_enabled());
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
 
     while ((ti = get_task(tid))) {
 
@@ -584,13 +584,11 @@ int kthread_join(int tid, bool ignore_signals)
                            NO_EXTRA,
                            &ti->tasks_waiting_list);
 
-        enter_sleep_wait_state();
-        /* after enter_sleep_wait_state() the preemption is be enabled */
-
-        disable_preemption();
+        /* The thread can end only after we sleep: to end, it needs the CPU */
+        preempt_lock_sleep(&tasks_lock);
     }
 
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
     return rc;
 }
 
