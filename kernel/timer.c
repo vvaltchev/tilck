@@ -48,8 +48,8 @@ atomic_u32_t __bogo_loops;
  * the ktimer pointer address as tiebreaker for uniqueness). The
  * cached `earliest_timer` pointer makes the common per-tick check
  * O(1). Insert, cancel, and update are O(log N); the tree remove +
- * fire processing on expiry is O(log N) per expired timer, with
- * interrupts disabled for bounded time per iteration.
+ * fire processing on expiry is O(log N) per expired timer, and the
+ * lock is released after each one of them.
  *
  * KTIMER_MODE_DEFERRED ktimers, on expiry, are not fired directly
  * from tick_all_timers(): they are chained onto deferred_fire_list
@@ -61,6 +61,14 @@ atomic_u32_t __bogo_loops;
 static struct ktimer *timer_tree_root;
 static struct ktimer *earliest_timer;
 static struct list deferred_fire_list = STATIC_LIST_INIT(deferred_fire_list);
+
+/*
+ * It guards the three above and the fields of the timers that are there. For
+ * the primary timer of a task, also the `timer_ready` that goes with it: see
+ * task_cancel_wakeup_timer(). The timer's handler looks for the expired timers
+ * at each tick, and any handler can arm or cancel a timer.
+ */
+static struct irq_lock timers_lock = STATIC_IRQ_LOCK(LRANK_TIMERS);
 
 static u32 loops_per_tick;         /* Tilck bogoMips as loops/tick    */
 static u32 loops_per_ms = 5000000; /* loops/millisecond (initial val)  */
@@ -114,25 +122,23 @@ void ktimer_init(struct ktimer *t,
 
 bool ktimer_is_armed(struct ktimer *t)
 {
-    ulong var;
     bool armed;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&timers_lock);
     {
         armed = t->wakeup_at_tick > 0 ||
                 (t->mode == KTIMER_MODE_DEFERRED &&
                  list_is_node_in_list(&t->deferred_node));
     }
-    enable_interrupts(&var);
+    irq_lock_release(&timers_lock);
     return armed;
 }
 
 void ktimer_arm(struct ktimer *t, u64 ticks)
 {
-    ulong var;
     ASSERT(ticks > 0);
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&timers_lock);
     {
         if (t->wakeup_at_tick > 0) {
             bintree_remove(&timer_tree_root,
@@ -155,15 +161,14 @@ void ktimer_arm(struct ktimer *t, u64 ticks)
                                                struct ktimer,
                                                tree_node);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&timers_lock);
 }
 
 bool ktimer_cancel(struct ktimer *t)
 {
-    ulong var;
     bool cancelled = false;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&timers_lock);
     {
         if (t->wakeup_at_tick > 0) {
 
@@ -194,13 +199,13 @@ bool ktimer_cancel(struct ktimer *t)
         }
         /* else: idle, or callback already running / done. */
     }
-    enable_interrupts(&var);
+    irq_lock_release(&timers_lock);
     return cancelled;
 }
 
 /*
  * Primary-timer fire callback for tasks. Runs in tick_all_timers()
- * IRQ context with interrupts disabled (KTIMER_MODE_IRQ).
+ * IRQ context with timers_lock held (KTIMER_MODE_IRQ).
  */
 void task_primary_timer_fire(struct ktimer *t, void *ctx)
 {
@@ -225,44 +230,35 @@ void task_set_wakeup_timer(struct task *ti, u64 ticks)
  * Called by each wait that has armed the timer, when it's over, no matter what
  * ended it. Otherwise, the timer would end the next wait of the task.
  *
- * The two steps are in one critical section: if the timer fired between them,
+ * The two steps are one step for the handler: if the timer fired between them,
  * it would leave `timer_ready` set, and the next wait would not even begin.
  */
 void task_cancel_wakeup_timer(struct task *ti)
 {
-    ulong var;
-
-    disable_interrupts(&var);
+    irq_lock_acquire(&timers_lock);
     {
         ktimer_cancel(&ti->primary_timer);
         ti->timer_ready = false;
     }
-    enable_interrupts(&var);
+    irq_lock_release(&timers_lock);
 }
 
-static void
-tick_all_timers(void)
+/*
+ * Fire the earliest timer, if it has expired at the tick `now`, or queue it, if
+ * it's a deferred one. Return false if there is no such timer.
+ */
+static bool
+fire_one_expired_timer(u64 now)
 {
-    ulong var;
-    bool deferred_queued = false;
-    const u64 now = get_ticks();
+    struct ktimer *t;
+    bool expired;
 
-    /* Fast path: no timer has expired — O(1) */
-    if (!earliest_timer || earliest_timer->wakeup_at_tick > now)
-        return;
+    irq_lock_acquire(&timers_lock);
+    {
+        t = earliest_timer;
+        expired = t && t->wakeup_at_tick <= now;
 
-    while (true) {
-
-        struct ktimer *t;
-
-        disable_interrupts(&var);
-        {
-            if (!earliest_timer || earliest_timer->wakeup_at_tick > now) {
-                enable_interrupts(&var);
-                break;
-            }
-
-            t = earliest_timer;
+        if (expired) {
 
             bintree_remove(&timer_tree_root,
                            t,
@@ -277,50 +273,57 @@ tick_all_timers(void)
                                                    tree_node);
 
             if (t->mode == KTIMER_MODE_IRQ) {
+
                 t->fire(t, t->ctx);
+
             } else {
+
                 list_add_tail(&deferred_fire_list, &t->deferred_node);
-                deferred_queued = true;
+
+                /*
+                 * This needs no lock: it just CASes the worker's task
+                 * SLEEPING -> RUNNABLE and conditionally raises
+                 * need_resched. No-op when wth 0 is already running or
+                 * runnable.
+                 */
+                wth_wakeup_top();
             }
         }
-        enable_interrupts(&var);
     }
+    irq_lock_release(&timers_lock);
+    return expired;
+}
 
-    /*
-     * wth_wakeup() (called via wth_wakeup_top below) is safe in IRQ
-     * context: it just CASes the worker's task SLEEPING -> RUNNABLE
-     * and conditionally raises need_resched. No-op when wth 0 is
-     * already running or runnable. Mirrors wth_enqueue_on() callers
-     * that already invoke wth_wakeup() from IRQs (e.g. serial.c).
-     */
-    if (deferred_queued)
-        wth_wakeup_top();
+static void
+tick_all_timers(void)
+{
+    const u64 now = get_ticks();
+
+    /* The other interrupts can come after each timer */
+    while (fire_one_expired_timer(now)) { }
 }
 
 bool ktimer_has_pending_deferred(void)
 {
-    /*
-     * Callers (wth_run) invoke this from inside an IRQ-disabled
-     * block, so no additional locking is needed: the list head is
-     * only mutated by the timer IRQ and by run_pending_ktimers().
-     */
-    return !list_is_empty(&deferred_fire_list);
+    bool res;
+
+    irq_lock_acquire(&timers_lock);
+    {
+        res = !list_is_empty(&deferred_fire_list);
+    }
+    irq_lock_release(&timers_lock);
+    return res;
 }
 
-void run_pending_ktimers(void)
+/* Take the first timer out of the deferred-fire list. NULL if it's empty */
+static struct ktimer *
+take_deferred_timer(void)
 {
-    ulong var;
+    struct ktimer *t = NULL;
 
-    while (true) {
-
-        struct ktimer *t;
-
-        disable_interrupts(&var);
-        {
-            if (list_is_empty(&deferred_fire_list)) {
-                enable_interrupts(&var);
-                break;
-            }
+    irq_lock_acquire(&timers_lock);
+    {
+        if (!list_is_empty(&deferred_fire_list)) {
 
             t = list_first_obj(&deferred_fire_list,
                                struct ktimer,
@@ -328,7 +331,16 @@ void run_pending_ktimers(void)
             list_remove(&t->deferred_node);
             list_node_init(&t->deferred_node);
         }
-        enable_interrupts(&var);
+    }
+    irq_lock_release(&timers_lock);
+    return t;
+}
+
+void run_pending_ktimers(void)
+{
+    struct ktimer *t;
+
+    while ((t = take_deferred_timer())) {
 
         disable_preemption();
         {

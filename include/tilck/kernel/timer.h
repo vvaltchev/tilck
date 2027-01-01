@@ -48,9 +48,11 @@ bool timer_handle_nested_irq(void);
  *
  *   KTIMER_MODE_IRQ
  *      fire() is called from tick_all_timers() in timer-IRQ context,
- *      with interrupts disabled. Must be brief and IRQ-safe (no
- *      blocking, no allocation). This is the mode the primary timer
- *      uses to wake a sleeping task — the cheapest path.
+ *      with timers_lock held: so, with the interrupts disabled. Must
+ *      be brief and acquire nothing but the irq_locks that come after
+ *      that one (see lock_rank.h): no blocking, no allocation. It can
+ *      arm and cancel timers. This is the mode the primary timer uses
+ *      to wake a sleeping task — the cheapest path.
  *
  *   KTIMER_MODE_DEFERRED
  *      tick_all_timers() chains the expired ktimer onto an internal
