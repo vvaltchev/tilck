@@ -12,6 +12,7 @@
 #include <tilck/kernel/datetime.h>
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/process.h>
 #include <tilck/kernel/kmalloc.h>
 
 #include <kernel/kmalloc/kmalloc_heap_struct.h> // kmalloc private header
@@ -32,7 +33,7 @@ volatile bool __in_panic_debugger;
  * alloc_kernel_isolated_stack and several callers ASSERT it is
  * non-NULL. Any non-NULL sentinel will do.
  */
-void *__kernel_pdir = (void *) 0x1;
+pdir_t *__kernel_pdir = (void *) 0x1;
 bool mock_kmalloc = false; /* see the comments above __wrap_general_kmalloc() */
 
 /*
@@ -179,4 +180,16 @@ void *__wrap_kmalloc_get_first_heap(size_t *size)
         *size = KMALLOC_FIRST_HEAP_SIZE;
 
     return buf;
+}
+
+/* The architecture of the unit tests has nothing for a task, but the FPU */
+
+bool arch_specific_new_task_setup(struct task *ti, struct task *parent)
+{
+    return setup_task_fpu(ti, parent);
+}
+
+void arch_specific_free_task(struct task *ti)
+{
+    free_task_fpu(ti);
 }

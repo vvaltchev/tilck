@@ -239,6 +239,18 @@ arch_usermode_task_switch(struct task *ti)
     }
 }
 
+bool
+arch_specific_new_task_setup(struct task *ti, struct task *parent)
+{
+    return setup_task_fpu(ti, parent);
+}
+
+void
+arch_specific_free_task(struct task *ti)
+{
+    free_task_fpu(ti);
+}
+
 void
 arch_specific_new_proc_setup(struct process *pi, struct process *parent)
 {

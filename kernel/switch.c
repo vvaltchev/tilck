@@ -239,11 +239,11 @@ sys_set_tid_address(int *tidptr)
 }
 
 /*
- * arch_specific_new_task_setup() and arch_specific_free_task() access
- * arch_task_members_t fields (fpu_regs, fpu_regs_size) that only exist on
- * architectures where arch_task_members_t is a real struct (x86, riscv).
- * On other architectures (e.g. aarch64 stubs for KERNEL_TEST) it is just
- * a scalar, so provide trivial implementations.
+ * setup_task_fpu() and free_task_fpu() access arch_task_members_t fields
+ * (fpu_regs, fpu_regs_size) that only exist on architectures where
+ * arch_task_members_t is a real struct (x86, riscv). On other architectures
+ * (e.g. aarch64 stubs for KERNEL_TEST) it is just a scalar, so provide trivial
+ * implementations.
  */
 #if defined(arch_x86_family) || defined(__riscv)
 
@@ -270,8 +270,22 @@ fork_fpu_regs(struct task *child, struct task *parent)
     return true;
 }
 
+/* What is there can be just a copy of the parent's fields: nothing to free */
+static void
+clear_fpu_fields(arch_task_members_t *arch)
+{
+    arch->fpu_in_use = false;
+    arch->fpu_regs = NULL;
+    arch->fpu_regs_size = 0;
+}
+
+/*
+ * The FPU part of arch_specific_new_task_setup(): for a new task, that `parent`
+ * creates, or for the new program of `ti`, if `parent` is NULL. Returns false
+ * when there is no memory, which can happen only for a new task.
+ */
 bool
-arch_specific_new_task_setup(struct task *ti, struct task *parent)
+setup_task_fpu(struct task *ti, struct task *parent)
 {
     arch_task_members_t *arch = get_task_arch_fields(ti);
 
@@ -281,13 +295,13 @@ arch_specific_new_task_setup(struct task *ti, struct task *parent)
 
             /*
              * We parent is set, we're forking a task and we must NOT preserve
-             * the arch fields. But, if we're not forking (parent is set), it
+             * the FPU fields. But, if we're not forking (parent is set), it
              * means we're in execve(): in that case there's no point to reset
-             * the arch fields. Actually, here, in the NO_COW case, we MUST NOT
+             * the FPU fields. Actually, here, in the NO_COW case, we MUST NOT
              * do it, in order to be sure we won't fail.
              */
 
-            bzero(arch, sizeof(arch_task_members_t));
+            clear_fpu_fields(arch);
         }
 
         if (arch->fpu_regs) {
@@ -311,15 +325,14 @@ arch_specific_new_task_setup(struct task *ti, struct task *parent)
     } else {
 
         /*
-         * We're not in the NO_COW case. We have to free the arch specific
-         * fields (like the fpu_regs buffer) if the parent is NULL. Otherwise,
-         * just reset its members to zero.
+         * We're not in the NO_COW case. We have to free the fpu_regs buffer if
+         * the parent is NULL. Otherwise, just reset the fields to zero.
          */
 
         if (parent) {
-            bzero(arch, sizeof(*arch));
+            clear_fpu_fields(arch);
         } else {
-            arch_specific_free_task(ti);
+            free_task_fpu(ti);
         }
     }
 
@@ -330,25 +343,24 @@ arch_specific_new_task_setup(struct task *ti, struct task *parent)
 }
 
 void
-arch_specific_free_task(struct task *ti)
+free_task_fpu(struct task *ti)
 {
     arch_task_members_t *arch = get_task_arch_fields(ti);
     arch->fpu_in_use = false;
     kfree2(arch->fpu_regs, arch->fpu_regs_size);
-    arch->fpu_regs = NULL;
-    arch->fpu_regs_size = 0;
+    clear_fpu_fields(arch);
 }
 
 #else /* stub for archs without structured arch_task_members_t */
 
 bool
-arch_specific_new_task_setup(struct task *ti, struct task *parent)
+setup_task_fpu(struct task *ti, struct task *parent)
 {
     return true;
 }
 
 void
-arch_specific_free_task(struct task *ti)
+free_task_fpu(struct task *ti)
 {
     /* nothing to do */
 }
