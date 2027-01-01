@@ -77,8 +77,8 @@ struct mappings_info {
      * the others. It looks at the page tables, never at the mappings.
      *
      * NOTE: for the moment, some of the code does not acquire aspace_lock and
-     * has just the preemption disabled, for more than one step: munmap(),
-     * fork(), execve() and the end of a process.
+     * has just the preemption disabled, for more than one step: fork(),
+     * execve() and the end of a process.
      */
     struct kmutex layout_lock;
     struct preempt_lock aspace_lock;

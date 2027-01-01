@@ -206,20 +206,34 @@ create_process_mmap_heap(struct process *pi)
     return 0;
 }
 
-/* Gives [ptr, ptr + actual_len) back to the mmap heap: just the addresses */
-static inline void
-mmap_free_addresses(struct process *pi, void *ptr, size_t actual_len)
+/* At most how many addresses go back to the mmap heap in one step */
+#define MMAP_FREE_STEP           (64 * PAGE_SIZE)
+
+/*
+ * Gives [vaddr, vaddr + len) back to the mmap heap: just the addresses. The
+ * caller has layout_lock, which guards the heap, and no page is there anymore.
+ *
+ * per_heap_kfree() needs the preemption disabled, and it might look at some
+ * nodes of the heap's tree for each page: so, it's called for a few at a time.
+ */
+static void
+mmap_free_addresses(struct mappings_info *mi, ulong vaddr, size_t len)
 {
-    DEBUG_ONLY(const size_t len = actual_len);
+    for (size_t off = 0; off < len; off += MMAP_FREE_STEP) {
 
-    per_heap_kfree(pi->mi->mmap_heap,
-                   ptr,
-                   &actual_len,
-                   KFREE_FL_ALLOW_SPLIT |
-                   KFREE_FL_MULTI_STEP  |
-                   KFREE_FL_NO_ACTUAL_FREE);
+        size_t step = MIN(MMAP_FREE_STEP, len - off);
 
-    ASSERT(actual_len == len);
+        preempt_lock_acquire(&mi->aspace_lock);
+        {
+            per_heap_kfree(mi->mmap_heap,
+                           TO_PTR(vaddr + off),
+                           &step,
+                           KFREE_FL_ALLOW_SPLIT |
+                           KFREE_FL_MULTI_STEP  |
+                           KFREE_FL_NO_ACTUAL_FREE);
+        }
+        preempt_lock_release(&mi->aspace_lock);
+    }
 }
 
 /*
@@ -322,15 +336,17 @@ mmap_on_user_heap(struct process *pi,
                                               *actual_len_ref,
                                               off,
                                               prot);
-
-                if (!um)
-                    mmap_free_addresses(pi, res, *actual_len_ref);
             }
         }
         preempt_lock_release(&mi->aspace_lock);
 
-        if (LIKELY(res != NULL))
-            return um;   /* the mapping, or NULL: no memory for its struct */
+        if (LIKELY(res != NULL)) {
+
+            if (!um) /* no memory for its struct */
+                mmap_free_addresses(mi, (ulong)res, *actual_len_ref);
+
+            return um;
+        }
 
         if (heap_sz == USER_MMAP_MAX_SZ)
             return NULL; /* cannot expand the heap more than that */
@@ -425,11 +441,7 @@ do_mmap_int(struct fs_handle_base *handle,
          * memory. None is mapped now: forget the mapping and its addresses.
          */
 
-        preempt_lock_acquire(&mi->aspace_lock);
-        {
-            mmap_free_addresses(pi, um->vaddrp, actual_len);
-        }
-        preempt_lock_release(&mi->aspace_lock);
+        mmap_free_addresses(mi, um->vaddr, actual_len);
         process_remove_user_mapping(um);
         free_user_mapping(um);
         return rc;
@@ -540,10 +552,59 @@ long sys_mmap(void *addr, size_t len, int prot,
 }
 
 /*
+ * Gives to a new mapping what `um` has from `vaddr` on, pages included. Returns
+ * false if there is no memory for it: then, nothing has changed.
+ */
+static bool
+split_user_mapping(struct process *pi, struct user_mapping *um, ulong vaddr)
+{
+    struct mappings_info *const mi = pi->mi;
+    const size_t first_len = vaddr - um->vaddr;
+    struct user_mapping *um2;
+    int rc;
+
+    um2 = new_user_mapping(mi,
+                           um->type,
+                           pi,
+                           um->h,
+                           TO_PTR(vaddr),
+                           um->len - first_len,
+                           um->off + first_len,
+                           um->prot);
+    if (!um2)
+        return false;
+
+    if (um->h) {
+
+        /* Just registers it with its file, if the file wants it */
+        rc = vfs_mmap(um2, pi->pdir, VFS_MM_DONT_MMAP);
+        VERIFY(rc == 0);
+    }
+
+    /*
+     * The file knows both, now. Until `um` gets shorter, it finds the pages of
+     * `um2` twice: that's fine, as what it does to a page the first time leaves
+     * nothing to do for the second one. It must not miss any.
+     */
+    preempt_lock_acquire(&mi->aspace_lock);
+    {
+        um->len = first_len;
+    }
+    preempt_lock_release(&mi->aspace_lock);
+    return true;
+}
+
+/*
  * Un-maps [vaddr, vaddr + len), which must be inside the mapping `um`. It can
  * fail (-ENOMEM) only when the range is strictly inside `um`, as `um` has to
  * be split in two; in that case, nothing has changed. If the range is all of
  * `um`, that is moved to the list `removed`: see munmap_int().
+ *
+ * The preemption is disabled for one page at a time. So, another process can
+ * change the file in the middle, and then the file has to find each page of it
+ * that is still mapped: that's why the pages go away first, and only then the
+ * mapping gets shorter. Nobody maps other pages there in the meanwhile: a page
+ * fault needs layout_lock, and a file changes only the pages that it finds.
  */
 static int
 munmap_mapping_part(struct process *pi,
@@ -552,97 +613,56 @@ munmap_mapping_part(struct process *pi,
                     size_t len,
                     struct list *removed)
 {
-    size_t actual_len = len;
+    struct mappings_info *const mi = pi->mi;
+    const ulong vend = vaddr + len;
     int rc;
-    struct user_mapping *um2 = NULL;
-    void *vaddrp = TO_PTR(vaddr);
 
     ASSERT(um->type == USER_MAPPING_MMAP);
-    ASSERT(um->vaddr <= vaddr && vaddr + len <= um->vaddr + um->len);
+    ASSERT(um->vaddr <= vaddr && vend <= um->vaddr + um->len);
 
-    const ulong um_vend = um->vaddr + um->len;
-    const bool whole_chunk = actual_len == um->len;
-
-    if (!whole_chunk) {
-
-        /* partial un-map */
-
-        if (vaddr == um->vaddr) {
-
-            /* unmap the beginning of the chunk */
-            um->vaddr += actual_len;
-            um->off += actual_len;
-            um->len -= actual_len;
-
-        } else if (vaddr + actual_len == um_vend) {
-
-            /* unmap the end of the chunk */
-            um->len -= actual_len;
-
-        } else {
-
-            /* Unmap something at the middle of the chunk */
-
-            /* Shrink the current struct user_mapping */
-            um->len = vaddr - um->vaddr;
-
-            /* Create a new struct user_mapping for its 2nd part */
-            um2 = process_add_user_mapping(
-                um->h,
-                (void *)(vaddr + actual_len),
-                (um_vend - (vaddr + actual_len)),
-                um->off + um->len + actual_len,
-                um->prot
-            );
-
-            if (!um2) {
-
-                /*
-                 * Oops, we're out-of-memory! No problem, revert um->page_count
-                 * and return -ENOMEM. Linux is allowed to do that.
-                 */
-                um->len = um_vend - um->vaddr;
-                return -ENOMEM;
-            }
-        }
+    if (um->vaddr < vaddr && vend < um->vaddr + um->len) {
+        if (!split_user_mapping(pi, um, vend))
+            return -ENOMEM; /* Linux is allowed to do that, too */
     }
 
+    /* From here on, the range is at the beginning or at the end of `um` */
     if (um->h) {
 
-        rc = vfs_munmap(um, vaddrp, actual_len);
-
-        /*
-         * If there's an actual user_mapping entry, it means um->h's fops MUST
-         * HAVE mmap() implemented. Therefore, we MUST REQUIRE munmap() to be
-         * present as well.
-         */
-
-        ASSERT(rc != -ENODEV);
-        (void) rc; /* prevent the "unused variable" Werror in release */
-
-        if (um2) {
-            /* Just registers it with its file, if the file wants it */
-            rc = vfs_mmap(um2, pi->pdir, VFS_MM_DONT_MMAP);
-            ASSERT(rc == 0);
-        }
+        /* A file that has mmap() must have munmap() as well */
+        rc = vfs_munmap(um, TO_PTR(vaddr), len);
+        VERIFY(rc == 0);
 
     } else {
 
-        mmap_unmap_anon_pages(pi->mi, vaddr, actual_len);
+        mmap_unmap_anon_pages(mi, vaddr, len);
     }
 
-    if (whole_chunk) {
+    if (len == um->len) {
+
         process_remove_user_mapping(um);
         list_add_tail(removed, &um->pi_node);
+
+    } else {
+
+        preempt_lock_acquire(&mi->aspace_lock);
+        {
+            if (vaddr == um->vaddr) {
+                um->vaddr += len;
+                um->off += len;
+            }
+
+            um->len -= len;
+        }
+        preempt_lock_release(&mi->aspace_lock);
     }
 
-    mmap_free_addresses(pi, vaddrp, actual_len);
+    mmap_free_addresses(mi, vaddr, len);
     return 0;
 }
 
 /*
  * The mappings that go away are moved to the list `removed`. The caller has to
- * free them after it has enabled the preemption, no matter what this returns:
+ * free them after it has released layout_lock, no matter what this returns:
  * each one might have the last reference to its file.
  */
 static int
@@ -654,8 +674,12 @@ munmap_int(struct process *pi, void *vaddrp, size_t len, struct list *removed)
     const ulong vaddr = (ulong)vaddrp;
     const ulong vend = vaddr + pow2_round_up_at(len, PAGE_SIZE);
 
-    ASSERT(!is_preemption_enabled());
+    ASSERT(kmutex_is_curr_task_holding_lock(&pi->mi->layout_lock));
 
+    /*
+     * That can fail, so it comes first. They remain private until we are done:
+     * only a fork() can share them again, and it needs our lock.
+     */
     if ((rc = make_ptables_private(pi->pdir, vaddrp, vend - vaddr)))
         return rc;
 
@@ -724,14 +748,8 @@ int sys_munmap(void *vaddrp, size_t len)
     list_init(&removed);
     kmutex_lock(&mi->layout_lock);
     {
-        if (is_in_mmap_area(mi, vaddr, len)) {
-
-            disable_preemption();
-            {
-                rc = munmap_int(pi, vaddrp, len, &removed);
-            }
-            enable_preemption();
-        }
+        if (is_in_mmap_area(mi, vaddr, len))
+            rc = munmap_int(pi, vaddrp, len, &removed);
     }
     kmutex_unlock(&mi->layout_lock);
 
