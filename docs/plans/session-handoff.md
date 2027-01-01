@@ -40,6 +40,10 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
 - `docs/plans/TODO.md`: work that the owner decided to do later, each entry
   with what it takes to pick it up.
 - `docs/plans/shared-open-file.md`: P2's design and the log of that work.
+- `docs/plans/preemption-disabled-study.html`, `lock-ranking.html`,
+  `sleeping-locks-review.html` and `irq-locks.html`: the work on the locks
+  (`preempt_lock`, the order of all the locks, `irq_lock`), which began on
+  2026-12-29 and has a session of its own.
 - The defects that are left for later are issues in the owner's private
   repository `vvaltchev/tilck_issues` (his rule since 2026-12-29: a true
   bug, even a harmless one, is filed there). The review has the number of

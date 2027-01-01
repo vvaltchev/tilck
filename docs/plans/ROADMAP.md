@@ -57,6 +57,8 @@ Decisions that every area below is designed under.
   Every section with the preemption off, and what each one guards:
   `preemption-disabled-study.html`. They will become instances of one lock
   type, `preempt_lock`, and then real locks where that is possible.
+  What the interrupt handlers share with the tasks has a lock of its own kind,
+  `irq_lock`: `irq-locks.html`, with the places where a lock does not fit.
   One order for all the locks, checked in debug builds: `lock-ranking.html`.
   The first sections that became real locks (the tracer's filter, `brk()`,
   `mmap()`), commit by commit: `sleeping-locks-review.html`.
