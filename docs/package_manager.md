@@ -19,6 +19,7 @@
     - [Removing what others were built against](#removing-what-others-were-built-against)
   * [Build identity](#build-identity)
     - [Which installs a question is about](#which-installs-a-question-is-about)
+    - [What a build of Tilck uses of the host's packages](#what-a-build-of-tilck-uses-of-the-hosts-packages)
   * [How the build system finds the toolchain](#how-the-build-system-finds-the-toolchain)
   * [Atomic installs and signal safety](#atomic-installs-and-signal-safety)
     - [An install can be refused when it is in place](#an-install-can-be-refused-when-it-is-in-place)
@@ -1144,6 +1145,44 @@ says (`PKGMGR_ENV` in `CMakeLists.txt`: the tree, the arch, the board,
 the cross compiler's version and the host's compiler), and prints the
 same words beside the remedy, which has to be run for the same target.
 
+### What a build of Tilck uses of the host's packages
+
+Most of the host's packages are there for one thing, to build several versions
+of QEMU, each with the GCC, the C library and the GTK of a host stack. No build
+of Tilck links or runs any of them. An update of the distro's glibc makes every
+GCC of ours stale, and that is no reason for a build of Tilck to stop.
+
+So each host package says whether a build of Tilck uses it, with one flag in
+its own file, `needed_by_tilck: true` (`Package#needed_by_tilck?`). The default
+is that it does not. These do:
+
+| package | what uses it |
+|---------|--------------|
+| `gcc-<arch>-musl` | the kernel, the bootloaders and all that runs on Tilck |
+| `host_elfhack` | the kernel file, the legacy bootloader, the unit tests |
+| `host_mtools` | the disk images |
+| `host_ncurses` | `coverage-viewer`, which each `make` builds and links to it |
+| `host_gtest` | the unit tests |
+| `host_mconf` | the menus of `run_config` |
+
+"Uses" means that the build system has the path of an install of it, in a CMake
+file or in a template of `scripts/templates`, for whichever target: CMake
+cannot know which one will be made, so an optional one counts as the others.
+QEMU is not among them, though the `run_*qemu` launchers can start one of a
+host stack (`-q`): they ask where it is when they run, and nothing of a build
+is made with it. **The GCC of a host stack gets the flag on the day that the
+unit tests are built with it**, and with it whatever that build links or runs of
+its stack.
+
+The flag is a question for the host's packages only. The target packages are
+what Tilck is made of, and the source-only ones are few (lcov, which makes the
+coverage report, is one): a build is always asked about those.
+
+A host package that a build begins to use, and that does not have the flag,
+would be used when it is stale without a word. So a test reads the CMake files
+and the templates, finds the host packages that they name, and wants the flag
+on each of them, and on no other (`tests/test_cmake_asks.rb`).
+
 ## How the build system finds the toolchain
 
 CMake does not construct install paths. It asks:
@@ -1793,7 +1832,12 @@ pkgmgr.register(MyPackage.new())
    target package, or `HOST_VER_MYPACKAGE=1.0.0` in
    `other/host_pkg_versions` for a host one.
 
-4. Run: `./scripts/build_toolchain -s mypackage`
+4. If it is a host package, and a CMake file or a script of the build uses it:
+   `needed_by_tilck: true`, or a build will not stop when it is stale. A test
+   says so if you forget (see [What a build of Tilck uses of the host's
+   packages](#what-a-build-of-tilck-uses-of-the-hosts-packages)).
+
+5. Run: `./scripts/build_toolchain -s mypackage`
 
 
 [building]: building.md

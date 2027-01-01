@@ -115,6 +115,7 @@ class NcursesHostPackage < Package
       arch_list: ALL_HOST_ARCHS.values,
       dep_list: [],
       default: true,
+      needed_by_tilck: true,
     )
   end
 

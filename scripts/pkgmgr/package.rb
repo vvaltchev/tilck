@@ -560,7 +560,8 @@ class Package
                  host_os_list: nil,
                  host_arch_list: nil,
                  default: false,
-                 board_list: nil)
+                 board_list: nil,
+                 needed_by_tilck: false)
     @name = name
     @source = source
     @on_host = on_host
@@ -582,10 +583,12 @@ class Package
     @host_arch_list = host_arch_list
     @default = default
     @board_list = board_list
+    @needed_by_tilck = needed_by_tilck
 
     assert {
       !!on_host == !!(name.start_with?("host_") || is_compiler)
     }
+    assert { on_host || !needed_by_tilck }
     assert { source.nil? or source.is_a?(SourceRef) }
     check_dep_pins(dep_list)
   end
@@ -691,6 +694,23 @@ class Package
   # built from, which is what the system tests are for. Building a GCC
   # and a GTK-enabled QEMU is a thing one does deliberately.
   def host_world_root? = false
+
+  # Does a build of Tilck use this package? That is, does the build system
+  # have the path of an install of it, in a CMake file or in a template of
+  # scripts/templates, for any of what it can make: the kernel, the images,
+  # the unit tests, the coverage, the menus. CMake does not know which of
+  # them will be made.
+  #
+  # A question for the host's packages, and each of the few that a build uses
+  # says it in its own file, with needed_by_tilck: true. Most of the others
+  # are there to build the QEMUs, and when one is stale no build of Tilck has
+  # to stop. What is not the host's is Tilck's own, or a source of it, and is
+  # always needed.
+  #
+  # One that a build uses and that does not say it is used when it is stale,
+  # without a word. So test_cmake_asks.rb reads what the build system names,
+  # and holds it to what the packages say.
+  def needed_by_tilck? = !on_host || @needed_by_tilck
 
   # Should this package be auto-installed for the current config?
   # Subclasses (e.g. GccCompiler) can override for richer logic.

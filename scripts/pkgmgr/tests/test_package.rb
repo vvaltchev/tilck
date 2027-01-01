@@ -185,6 +185,27 @@ class TestPackageDefault < Minitest::Test
   end
 end
 
+# A flag of the host's packages: what is not the host's is always needed by a
+# build of Tilck, and does not say it.
+class TestPackageNeededByTilck < Minitest::Test
+  include TestHelper
+
+  def test_a_host_package_is_needed_if_it_says_so
+    refute FakePackage.new("host_t", on_host: true).needed_by_tilck?
+    assert FakePackage.new("host_t", on_host: true,
+                           needed_by_tilck: true).needed_by_tilck?
+  end
+
+  def test_what_is_not_the_host_s_is_always_needed
+    for list in [ALL_ARCHS.values, nil] do
+      assert FakePackage.new("t", arch_list: list).needed_by_tilck?
+      assert_raises(RuntimeError) {
+        FakePackage.new("t", arch_list: list, needed_by_tilck: true)
+      }
+    end
+  end
+end
+
 # ---------------------------------------------------------------
 # Tests that exercise real Package code paths with a fake TC
 # directory and stubbed externals.

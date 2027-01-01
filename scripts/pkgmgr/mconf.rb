@@ -46,6 +46,7 @@ class HostMconfPackage < Package
       arch_list: ALL_HOST_ARCHS.values,
       dep_list: [Dep('host_ncurses', true)],
       default: false,
+      needed_by_tilck: true,
     )
   end
 

@@ -55,7 +55,8 @@ class GccCompiler < Package
       is_compiler: true,
       host_tier: :portable,
       arch_list: ALL_HOST_ARCHS.values,
-      dep_list: []
+      dep_list: [],
+      needed_by_tilck: true,
     )
   end
 

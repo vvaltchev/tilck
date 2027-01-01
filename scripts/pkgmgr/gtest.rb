@@ -39,7 +39,8 @@ class GtestPackage < Package
       on_host: true,
       is_compiler: false,
       arch_list: ALL_HOST_ARCHS.values,
-      dep_list: []
+      dep_list: [],
+      needed_by_tilck: true,
     )
   end
 

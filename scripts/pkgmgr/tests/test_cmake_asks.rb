@@ -226,3 +226,74 @@ class TestTheCheckIsAboutOneTarget < Minitest::Test
     end
   end
 end
+
+#
+# WHAT A BUILD OF TILCK USES OF THE HOST'S PACKAGES: the few that say
+# needed_by_tilck.
+#
+# One that the build system begins to use, and that does not say it, would be
+# used when it is stale, without a word. One that says it and that nothing uses
+# any more would stop a build for nothing. So the two are held to each other:
+# what the build system names, and who says it.
+#
+class TestWhatABuildUsesOfTheHost < Minitest::Test
+
+  include TestHelper
+  include SourceAudit
+
+  # Where CMake's files are, and no build directory: a tree can have many.
+  TREES = %w[boot common kernel modules other scripts tests tools
+             userapps].join(",")
+
+  # The files that CMake reads, and the scripts that it makes from a template.
+  def build_system
+    return Dir.glob(["{CMakeLists.txt,{#{TREES}}/**/CMakeLists.txt}",
+                     "{#{TREES}}/**/*.cmake", "scripts/templates/**/*"],
+                    base: MAIN_DIR.to_s)
+              .map { |f| MAIN_DIR / f }.select(&:file?).map(&:read)
+  end
+
+  # Where the host's packages are: what CMake calls the directories that
+  # --print-layout gives it.
+  ROOT = /(?:HOST_DIR|PKGMGR_PKGS_HOST)\w*/
+
+  # The packages that `text`, a CMake file or a template, names: by the
+  # version, HOST_VER_X, or by the directory, right under one of the roots or
+  # under a variable that is set to one. As patterns: there is an ${ARCH} in
+  # the name of a cross compiler.
+  def named_in(text)
+    text = text.gsub(/^\s*#.*$/, "")
+    same = text.scan(/\b(\w+)(?:\s+"?\$\{|="?@)#{ROOT}[}@]"?\s*(?:\)|$)/)
+    roots = Regexp.union(ROOT, *same.flatten)
+    dirs = text.scan(/[$@]\{?#{roots}[}@]?"?\/([^\/\s")]+)/).flatten
+    vers = text.scan(/\bHOST_VER_(\w+)/).flatten.map(&:downcase)
+    return (dirs + vers).map { |n| n.gsub(/\$\{\w+\}/, "*") }.uniq
+  end
+
+  def test_who_is_named_says_it_and_nobody_else
+    named = build_system.flat_map { |text| named_in(text) }.uniq
+    used = ->(p) { named.any? { |n| File.fnmatch(n, p.pkg_dirname) } }
+    hosts = REAL_PACKAGES.select(&:on_host)
+    assert_equal hosts.select(&used).map(&:name).sort,
+                 hosts.select(&:needed_by_tilck?).map(&:name).sort
+
+    # What is left is no package of the host's: a Ruby, which is the
+    # bootstrap's, and scripts that run on any machine.
+    others = named.reject { |n|
+      hosts.any? { |p| File.fnmatch(n, p.pkg_dirname) }
+    }
+    assert_equal %w[lcov ruby], others.sort
+  end
+
+  def test_a_new_name_is_seen_however_it_is_written
+    { "set(D ${HOST_DIR_DISTRO}/tool/${HOST_VER_TOOL}/bin)" => %w[tool],
+      "set(D \"${HOST_DIR}/tool\")"                         => %w[tool],
+      "set(D ${PKGMGR_PKGS_HOST_PORTABLE}/gcc-${ARCH}-x/1)" => %w[gcc-*-x],
+      "set(R ${HOST_DIR})\nset(D ${R}/tool/1)"              => %w[tool],
+      "d=\"@HOST_DIR_DISTRO@\"\nx=$d/tool/1\n"              => %w[tool],
+      "x=@HOST_DIR@/tool/1\n"                               => %w[tool],
+      "ver=\"@HOST_VER_TOOL@\"\n"                           => %w[tool],
+      "# ${HOST_DIR}/tool/1\nset(D ${NOARCH_DIR}/tool/1)"   => [],
+    }.each { |text, names| assert_equal names, named_in(text), text }
+  end
+end

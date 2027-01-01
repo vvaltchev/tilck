@@ -785,7 +785,7 @@ module TestHelper
                    host_os_list: nil, host_arch_list: nil,
                    host_tier: :compiler, source: :default,
                    target_arch: nil, libc: nil, versions: nil,
-                   world_root: false)
+                   world_root: false, needed_by_tilck: false)
       # versions: the choice the fake DECLARES (installable_versions),
       # for a fake that offers more than its default -- a cross
       # compiler with two GCCs.
@@ -820,6 +820,7 @@ module TestHelper
         host_arch_list: host_arch_list,
         default: default,
         board_list: board_list,
+        needed_by_tilck: needed_by_tilck,
       )
     end
 
