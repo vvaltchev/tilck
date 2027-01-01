@@ -108,6 +108,7 @@ void *general_kmalloc(size_t *size, u32 flags)
     void *res;
     const u32 sub_block_sz = flags & KMALLOC_FL_SUB_BLOCK_MIN_SIZE_MASK;
     ASSERT(kmalloc_initialized);
+    ASSERT(!in_irq() || in_panic());
     ASSERT(size != NULL);
     ASSERT(*size);
 
@@ -155,6 +156,7 @@ void general_kfree(void *ptr, size_t *size, u32 flags)
     int rc;
 
     ASSERT(kmalloc_initialized);
+    ASSERT(!in_irq() || in_panic());
     ASSERT(size != NULL);
 
     if (!ptr)

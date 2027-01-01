@@ -15,6 +15,7 @@
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/vdso.h>
 #include <tilck/kernel/cmdline.h>
+#include <tilck/kernel/interrupts.h>
 
 #include "paging_generic_x86.h"
 
@@ -194,6 +195,7 @@ bool hi_vmem_avail(void)
 void *hi_vmem_reserve(size_t size)
 {
     void *res = NULL;
+    ASSERT(!in_irq() || in_panic());
 
     preempt_lock_acquire(&hi_vmem_lock);
     {
@@ -206,6 +208,8 @@ void *hi_vmem_reserve(size_t size)
 
 void hi_vmem_release(void *ptr, size_t size)
 {
+    ASSERT(!in_irq() || in_panic());
+
     preempt_lock_acquire(&hi_vmem_lock);
     {
         per_heap_kfree(hi_vmem_heap, ptr, &size, 0);

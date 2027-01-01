@@ -41,6 +41,13 @@ early_init_kmalloc(void);
 void
 init_kmalloc(void);
 
+/*
+ * kmalloc(), kfree() and all that is built on them are for the tasks, with the
+ * preemption enabled or not. An interrupt handler cannot use them: it could
+ * have interrupted a task in the middle of a change to the heaps, that are
+ * guarded by a preempt_lock. Who needs memory in a handler has to reserve it
+ * before. Only panic() is an exception: it can be called also in a handler.
+ */
 void *
 general_kmalloc(size_t *size, u32 flags);
 
@@ -76,6 +83,10 @@ kmalloc_heap_dup(struct kmalloc_heap *h);
 struct kmalloc_heap *
 kmalloc_heap_dup_expanded(struct kmalloc_heap *h, size_t sz);
 
+/*
+ * For who has a heap of its own. The caller holds the lock that guards it: an
+ * irq_lock if an interrupt handler uses the heap too, otherwise a preempt_lock.
+ */
 void *
 per_heap_kmalloc(struct kmalloc_heap *h, size_t *size, u32 flags);
 

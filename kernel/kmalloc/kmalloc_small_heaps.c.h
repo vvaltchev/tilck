@@ -92,7 +92,7 @@ unregister_small_heap_node(struct small_heap_node *node)
 }
 
 static struct small_heap_node *
-alloc_new_small_heap_unsafe(void)
+alloc_new_small_heap(void)
 {
     struct small_heap_node *new_node;
     void *heap_data, *metadata;
@@ -152,21 +152,6 @@ alloc_new_small_heap_unsafe(void)
     shs.lifetime_created_heaps_count++;
     register_small_heap_node(new_node);
     return new_node;
-}
-
-static struct small_heap_node *
-alloc_new_small_heap(void)
-{
-    static atomic_bool_t in_use;
-    struct small_heap_node *res;
-    bool exp = false;
-
-    if (!atomic_cas_strong(&in_use, &exp, true))
-        return NULL;
-
-    res = alloc_new_small_heap_unsafe();
-    atomic_store(&in_use, false);
-    return res;
 }
 
 static void destroy_small_heap(struct small_heap_node *node)

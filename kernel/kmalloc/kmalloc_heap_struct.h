@@ -6,7 +6,6 @@
 #define KMALLOC_ALLOC_STACK_SIZE 32
 
 #include <tilck/common/norec.h>
-#include <tilck/common/atomics.h>
 
 #include <tilck/kernel/kmalloc.h>
 
@@ -17,7 +16,6 @@ struct kmalloc_heap {
     size_t mem_allocated;
     void *metadata_nodes;
     int region;
-    atomic_bool_t in_use;
 
     size_t min_block_size;
     size_t alloc_block_size;

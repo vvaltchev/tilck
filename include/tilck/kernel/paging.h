@@ -235,6 +235,8 @@ void set_pages_pat_wc(pdir_t *pdir, void *vaddr, size_t size);
  *
  * Callers are expected to do the actual mapping of the virtual memory area
  * returned (if not NULL) to an actual physical address.
+ *
+ * As for kmalloc(), an interrupt handler cannot use it: see kmalloc.h.
  */
 void *hi_vmem_reserve(size_t size);
 
