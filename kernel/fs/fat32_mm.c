@@ -145,11 +145,12 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
             break;
 
         data = fat_get_pointer_to_cluster_data(d->vol.hdr, chain.clu);
-        mapped_cnt = map_pages(pdir,
-                               (void *)(um->vaddr + (off - um->off)),
-                               LIN_VA_TO_PA(data + clu_off),
-                               pg_count,
-                               PAGING_FL_US | PAGING_FL_SHARED);
+        mapped_cnt = user_map_file_pages(um,
+                                         pdir,
+                                         um->vaddr + (off - um->off),
+                                         LIN_VA_TO_PA(data + clu_off),
+                                         pg_count,
+                                         PAGING_FL_US | PAGING_FL_SHARED);
 
         tot_mapped_cnt += mapped_cnt;
 
@@ -161,12 +162,8 @@ int fat_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
         off += len;
     }
 
-    if (rc) {
-        unmap_pages_permissive(pdir,
-                               (void *)um->vaddr,
-                               tot_mapped_cnt,
-                               false);
-    }
+    if (rc)
+        user_unmap_file_pages(um, pdir, um->vaddr, tot_mapped_cnt);
 
     return rc;
 }

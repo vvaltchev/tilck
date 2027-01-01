@@ -192,6 +192,7 @@ int user_load_file_page(ulong vaddr, bool write)
  */
 int user_prepare_range(void *vaddrp, size_t len, bool write)
 {
+    struct mappings_info *const mi = get_curr_proc()->mi;
     pdir_t *pdir = get_curr_pdir();
     const ulong begin = (ulong)vaddrp;
     const ulong end = begin + len;
@@ -202,7 +203,13 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
 
     for (ulong va = begin & PAGE_MASK; va < end; va += PAGE_SIZE) {
 
-        const enum page_state state = get_page_state(pdir, TO_PTR(va));
+        enum page_state state;
+
+        preempt_lock_acquire(&mi->aspace_lock);
+        {
+            state = get_page_state(pdir, TO_PTR(va));
+        }
+        preempt_lock_release(&mi->aspace_lock);
 
         if (state == PAGE_STATE_RW || state == PAGE_STATE_COW)
             continue;
@@ -502,16 +509,68 @@ bool user_map_zero_page(ulong user_vaddr, size_t page_count)
     return true;
 }
 
-int generic_fs_munmap(struct user_mapping *um, void *vaddrp, size_t len)
+/*
+ * For the mmap() of a file that is one piece of physical memory, or some of
+ * them: maps the `page_count` pages that begin at `paddr`. `pdir` is the page
+ * directory of the address space that `um` is in.
+ *
+ * Each page is mapped in one step, with the lock of that address space. Between
+ * two of them anybody can run, also another thread that copies on write a page
+ * of the same page table: see make_ptable_private().
+ *
+ * Returns how many pages it has mapped: less than `page_count` if there is no
+ * memory for a page table, or if something is mapped there already.
+ */
+size_t
+user_map_file_pages(struct user_mapping *um,
+                    pdir_t *pdir,
+                    ulong vaddr,
+                    ulong paddr,
+                    size_t page_count,
+                    u32 pg_flags)
 {
-    ulong vaddr = (ulong)vaddrp;
-    ulong vend = vaddr + len;
+    int rc;
 
-    ASSERT(IS_PAGE_ALIGNED(len));
+    for (size_t i = 0; i < page_count; i++) {
 
-    for (; vaddr < vend; vaddr += PAGE_SIZE) {
-        unmap_page_permissive(um->pi->pdir, (void *)vaddr, false);
+        const size_t off = i << PAGE_SHIFT;
+
+        preempt_lock_acquire(&um->mi->aspace_lock);
+        {
+            rc = map_page(pdir, TO_PTR(vaddr + off), paddr + off, pg_flags);
+        }
+        preempt_lock_release(&um->mi->aspace_lock);
+
+        if (rc)
+            return i;
     }
 
+    return page_count;
+}
+
+/* The opposite, for any file. The pages that are not mapped are skipped */
+void
+user_unmap_file_pages(struct user_mapping *um,
+                      pdir_t *pdir,
+                      ulong vaddr,
+                      size_t page_count)
+{
+    for (size_t i = 0; i < page_count; i++) {
+
+        void *const va = TO_PTR(vaddr + (i << PAGE_SHIFT));
+
+        preempt_lock_acquire(&um->mi->aspace_lock);
+        {
+            unmap_page_permissive(pdir, va, false);
+        }
+        preempt_lock_release(&um->mi->aspace_lock);
+    }
+}
+
+int generic_fs_munmap(struct user_mapping *um, void *vaddrp, size_t len)
+{
+    ASSERT(IS_PAGE_ALIGNED(len));
+
+    user_unmap_file_pages(um, um->pi->pdir, (ulong)vaddrp, len >> PAGE_SHIFT);
     return 0;
 }

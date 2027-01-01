@@ -137,16 +137,13 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     if (um->len > pow2_round_up_at(fb_size, PAGE_SIZE))
         return -EINVAL; /* past its end, the memory is not the framebuffer's */
 
-    return fb_user_mmap(pdir, um->vaddrp, um->len);
+    return fb_user_mmap(um, pdir);
 }
 
 static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
 {
-    ASSERT(IS_PAGE_ALIGNED(len));
     ASSERT(um->pi->pdir == get_curr_proc()->pdir);
-
-    unmap_pages_permissive(um->pi->pdir, vaddr, len >> PAGE_SHIFT, false);
-    return 0;
+    return generic_fs_munmap(um, vaddr, len);
 }
 
 static int

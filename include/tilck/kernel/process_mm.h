@@ -66,7 +66,9 @@ struct mappings_info {
      * aspace_lock is for one step of such a change: one page mapped, or the
      * bounds of one mapping. It guards the pages of the address space, also
      * from the other processes: a file changes its pages in every address space
-     * that maps it. That's why it comes after the locks of the file.
+     * that maps it. That's why it comes after the locks of the file. It's for
+     * the pages of a new mapping too, even if nobody else can find it yet: they
+     * can be in the same page table as others, which a fault can replace.
      *
      * The fault of a page to copy on write acquires neither of them. It comes
      * from anywhere in the kernel, where nobody can wait, and not always in the
@@ -114,6 +116,20 @@ void user_vfree_and_unmap(ulong user_vaddr, size_t page_count);
 void user_unmap_zero_page(ulong user_vaddr, size_t page_count);
 bool user_map_zero_page(ulong user_vaddr, size_t page_count);
 int generic_fs_munmap(struct user_mapping *um, void *vaddrp, size_t len);
+
+size_t
+user_map_file_pages(struct user_mapping *um,
+                    pdir_t *pdir,
+                    ulong vaddr,
+                    ulong paddr,
+                    size_t page_count,
+                    u32 pg_flags);
+
+void
+user_unmap_file_pages(struct user_mapping *um,
+                      pdir_t *pdir,
+                      ulong vaddr,
+                      size_t page_count);
 
 /* Special one-time funcs */
 void set_kernel_process_pdir(pdir_t *pdir);

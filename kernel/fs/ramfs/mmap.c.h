@@ -193,14 +193,10 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     if (rc) {
 
         /* Un-map the pages mapped so far, and forget the mapping */
-        for (ulong va = um->vaddr; va < vaddr; va += PAGE_SIZE) {
-
-            preempt_lock_acquire(&um->mi->aspace_lock);
-            {
-                unmap_page_permissive(pdir, TO_PTR(va), false);
-            }
-            preempt_lock_release(&um->mi->aspace_lock);
-        }
+        user_unmap_file_pages(um,
+                              pdir,
+                              um->vaddr,
+                              (vaddr - um->vaddr) >> PAGE_SHIFT);
 
         if (reg) {
             preempt_lock_acquire(&i->blocks_lock);

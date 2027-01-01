@@ -135,11 +135,14 @@ protected:
 
     MmapSupported mmap_supported;
     struct mnt_fs *fat_fs = nullptr;
+    struct mappings_info *mi = nullptr;
     fs_handle h = nullptr;
 
     void SetUp() override {
 
         vfs_test_base::SetUp();
+        mi = alloc_mappings_info();
+        ASSERT_TRUE(mi != nullptr);
         make_fat_image();
 
         fat_fs = fat_mount_ramdisk(fat_image, sizeof(fat_image), 0);
@@ -157,6 +160,9 @@ protected:
 
         if (fat_fs)
             fat_umount_ramdisk(fat_fs);
+
+        if (mi)
+            free_mappings_info(mi);
 
         vfs_test_base::TearDown();
     }
@@ -176,6 +182,7 @@ protected:
 
         struct user_mapping um = {};
 
+        um.mi = mi;
         um.h = h;
         um.vaddr = map_va;
         um.off = first * PAGE_SIZE;

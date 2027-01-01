@@ -4,6 +4,8 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/kernel/paging.h>
 
+struct user_mapping;
+
 extern u32 font_w;
 extern u32 font_h;
 extern u32 vga_rgb_colors[16];
@@ -30,4 +32,4 @@ void fb_draw_banner(void);
 
 void fb_fill_fix_info(void *fix_info);
 void fb_fill_var_info(void *var_info);
-int fb_user_mmap(pdir_t *pdir, void *vaddr, size_t mmap_len);
+int fb_user_mmap(struct user_mapping *um, pdir_t *pdir);

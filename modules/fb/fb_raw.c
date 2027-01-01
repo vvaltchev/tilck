@@ -20,6 +20,8 @@
 
 #include <tilck/mods/fb_console.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/process_mm.h>
+#include <tilck/kernel/sched.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/system_mmap.h>
@@ -209,10 +211,28 @@ u32 fb_get_bpp(void)
     return fb_bpp;
 }
 
-int fb_user_mmap(pdir_t *pdir, void *vaddr, size_t mmap_len)
+/* One page for each step, as user_map_file_pages() does */
+int fb_user_mmap(struct user_mapping *um, pdir_t *pdir)
 {
-    if (!map_framebuffer(pdir, fb_paddr, (ulong)vaddr, mmap_len, true))
-        return -ENOMEM;
+    void *res;
+
+    for (size_t off = 0; off < um->len; off += PAGE_SIZE) {
+
+        preempt_lock_acquire(&um->mi->aspace_lock);
+        {
+            res = map_framebuffer(pdir,
+                                  fb_paddr + off,
+                                  um->vaddr + off,
+                                  PAGE_SIZE,
+                                  true);
+        }
+        preempt_lock_release(&um->mi->aspace_lock);
+
+        if (!res) {
+            user_unmap_file_pages(um, pdir, um->vaddr, off >> PAGE_SHIFT);
+            return -ENOMEM;
+        }
+    }
 
     return 0;
 }

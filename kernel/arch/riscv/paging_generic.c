@@ -203,8 +203,13 @@ map_framebuffer(pdir_t *pdir,
     }
 
     if (kopt_fb_no_wc) {
-        printk("paging: skip marking framebuffer pages as WC "
-               "(kopt_fb_no_wc)\n");
+
+        /* A program maps one page for each call: once is enough */
+        if (!user_mmap) {
+            printk("paging: skip marking framebuffer pages as WC "
+                   "(kopt_fb_no_wc)\n");
+        }
+
         return (void *)vaddr;
     }
 

@@ -524,7 +524,6 @@ int sysfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     struct sysobj_prop *prop = inode->file.prop;
     const struct sysobj_prop_type *pt = prop->type;
     const size_t pg_count = um->len >> PAGE_SHIFT;
-    ulong vaddr = um->vaddr;
     size_t mapped_cnt, buf_sz;
     void *data = NULL;
 
@@ -550,14 +549,15 @@ int sysfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     if (um->off + um->len > buf_sz)
         return -EACCES;
 
-    mapped_cnt = map_pages(pdir,
-                           (void *)vaddr,
-                           LIN_VA_TO_PA(data) + um->off,
-                           pg_count,
-                           PAGING_FL_US | PAGING_FL_SHARED);
+    mapped_cnt = user_map_file_pages(um,
+                                     pdir,
+                                     um->vaddr,
+                                     LIN_VA_TO_PA(data) + um->off,
+                                     pg_count,
+                                     PAGING_FL_US | PAGING_FL_SHARED);
 
     if (mapped_cnt != pg_count) {
-        unmap_pages_permissive(pdir, (void *)vaddr, mapped_cnt, false);
+        user_unmap_file_pages(um, pdir, um->vaddr, mapped_cnt);
         return -ENOMEM;
     }
 

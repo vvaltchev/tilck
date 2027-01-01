@@ -157,8 +157,8 @@ static struct preempt_lock shared_ptables_lock =
  * this happens with shared_ptables_lock held, and so with the preemption
  * disabled. In the fault of a page to copy on write, it already is, see
  * fault_entry(); it is not in the one of a page of a file, and it might not be
- * in a system call, as in the mmap() of a file. The interrupt handlers do not
- * touch the user space.
+ * in a system call, as when brk() makes the heap smaller. The interrupt
+ * handlers do not touch the user space.
  *
  * After that, nobody else can share the table before the caller has changed it:
  * only a fork() in the address space that has `pdir` does that. If the address
