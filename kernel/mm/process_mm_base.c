@@ -10,12 +10,12 @@
 #include <sys/mman.h>      // system header
 
 /*
- * Creates a mapping and adds it to the list `mappings`. If it's the one of a
+ * Creates a mapping and adds it to the address space `mi`. If it's the one of a
  * file, `h` is not NULL and the mapping takes a reference to it: so, it works
  * until it's removed, no matter if the descriptor gets closed before that.
  */
 struct user_mapping *
-new_user_mapping(struct list *mappings,
+new_user_mapping(struct mappings_info *mi,
                  enum user_mapping_type type,
                  struct process *pi,
                  fs_handle h,
@@ -36,6 +36,7 @@ new_user_mapping(struct list *mappings,
 
     um->type = type;
     um->pi = pi;
+    um->mi = mi;
     um->h = h;
     um->len = len;
     um->vaddrp = vaddr;
@@ -45,7 +46,7 @@ new_user_mapping(struct list *mappings,
     if (h)
         vfs_retain_handle(h);
 
-    list_add_tail(mappings, &um->pi_node);
+    list_add_tail(&mi->mappings, &um->pi_node);
     return um;
 }
 
@@ -62,7 +63,7 @@ process_add_user_mapping(fs_handle h,
     ASSERT(!process_get_user_mapping(vaddr));
     ASSERT(pi->mi);
 
-    return new_user_mapping(&pi->mi->mappings, USER_MAPPING_MMAP,
+    return new_user_mapping(pi->mi, USER_MAPPING_MMAP,
                             pi, h, vaddr, len, off, prot);
 }
 
@@ -352,8 +353,9 @@ duplicate_mappings_info(struct process *new_pi, struct mappings_info *mi)
         if (um2->h)
             vfs_retain_handle(um2->h);
 
-        /* Re-assign the process pointer */
+        /* It's of the new process, in the new address space */
         um2->pi = new_pi;
+        um2->mi = new_mi;
 
         /* Keep the per-process heap-mapping shortcut pointing at our copy */
         if (um2->type == USER_MAPPING_HEAP)

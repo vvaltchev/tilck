@@ -23,6 +23,7 @@ struct user_mapping {
     struct list_node pi_node;
     struct list_node inode_node;
     struct process *pi;
+    struct mappings_info *mi;      /* the address space that it's in */
 
     fs_handle h;            /* with a reference to it. NULL if it has no file */
     size_t len;
@@ -74,7 +75,7 @@ struct mappings_info {
 };
 
 struct user_mapping *
-new_user_mapping(struct list *mappings,
+new_user_mapping(struct mappings_info *mi,
                  enum user_mapping_type type,
                  struct process *pi,
                  fs_handle h,

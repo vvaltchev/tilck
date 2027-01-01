@@ -176,7 +176,7 @@ static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
          * Nothing looks at what it maps, nor where: only at the two lists and
          * at the count of the open file.
          */
-        um[i] = new_user_mapping(&pi->mi->mappings, USER_MAPPING_MMAP,
+        um[i] = new_user_mapping(pi->mi, USER_MAPPING_MMAP,
                                  pi, mapped_file, NULL, PAGE_SIZE, 0, 0);
         VERIFY(um[i] != NULL);
         list_add_tail(&file_mappings, &um[i]->inode_node);

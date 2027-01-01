@@ -42,14 +42,18 @@
     #error Architecture not supported.
 #endif
 
-typedef int (*load_segment_func)(fs_handle *, pdir_t *, My_Elf_Phdr *, ulong *);
+typedef int (*load_segment_func)(fs_handle *,
+                                 struct elf_program_info *,
+                                 My_Elf_Phdr *,
+                                 ulong *);
 
 static int
 load_segment_by_copy(fs_handle *elf_h,
-                     pdir_t *pdir,
+                     struct elf_program_info *pinfo,
                      My_Elf_Phdr *phdr,
                      ulong *end_vaddr_ref)
 {
+    pdir_t *const pdir = pinfo->pdir;
     offt rc;
     ulong va = phdr->p_vaddr;
     size_t filesz_rem = phdr->p_filesz;
@@ -208,7 +212,7 @@ check_segment_memory(My_Elf_Phdr *phdr, ulong prev_end)
 
 static int
 load_segment_by_mmap(fs_handle *elf_h,
-                     pdir_t *pdir,
+                     struct elf_program_info *pinfo,
                      My_Elf_Phdr *phdr,
                      ulong *end_vaddr_ref)
 {
@@ -216,7 +220,7 @@ load_segment_by_mmap(fs_handle *elf_h,
     ulong vaddr;
 
     if (phdr->p_flags & PF_W)
-        return load_segment_by_copy(elf_h, pdir, phdr, end_vaddr_ref);
+        return load_segment_by_copy(elf_h, pinfo, phdr, end_vaddr_ref);
 
     if (UNLIKELY(phdr->p_memsz == 0))
         return 0; /* very weird (because the phdr has type LOAD) */
@@ -252,6 +256,7 @@ load_segment_by_mmap(fs_handle *elf_h,
     vaddr = phdr->p_vaddr & PAGE_MASK;
     um = (struct user_mapping) {
         .pi = NULL,
+        .mi = pinfo->mi,
         .h = elf_h,
         .off = phdr->p_offset & PAGE_MASK,
         .vaddr = vaddr,
@@ -260,7 +265,7 @@ load_segment_by_mmap(fs_handle *elf_h,
     };
 
     *end_vaddr_ref = um.vaddr + um.len;
-    return vfs_mmap(&um, pdir, VFS_MM_DONT_REGISTER);
+    return vfs_mmap(&um, pinfo->pdir, VFS_MM_DONT_REGISTER);
 }
 
 struct elf_headers {
@@ -437,7 +442,7 @@ add_base_mapping(struct elf_program_info *pinfo,
 {
     struct user_mapping *um;
 
-    um = new_user_mapping(&pinfo->mi->mappings,
+    um = new_user_mapping(pinfo->mi,
                           type,
                           NULL,       /* pi: assigned later, in setup_process */
                           NULL,       /* h: base regions are unbacked */
@@ -523,7 +528,7 @@ load_elf_program(const char *filepath,
         if (rc < 0)
             goto out;
 
-        rc = load_seg(elf_h, pinfo->pdir, phdr, &end_vaddr);
+        rc = load_seg(elf_h, pinfo, phdr, &end_vaddr);
 
         if (rc < 0)
             goto out;
