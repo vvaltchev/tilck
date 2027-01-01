@@ -481,18 +481,17 @@ trace_signal_delivered_int(int target_tid, int signum)
 {
     struct task *ti;
     struct trace_event e;
+    bool traced;
 
-    disable_preemption();
+    preempt_lock_acquire(&tasks_lock);
     {
         ti = get_task(target_tid);
+        traced = ti && ti->traced; /* after the release, it could be gone */
     }
-    enable_preemption();
+    preempt_lock_release(&tasks_lock);
 
-    if (!ti)
-        return;
-
-    if (!ti->traced)
-        return; /* the task is not traced */
+    if (!traced)
+        return; /* there is no such task, or it's not traced */
 
     e = (struct trace_event) {
         .type = te_signal_delivered,
