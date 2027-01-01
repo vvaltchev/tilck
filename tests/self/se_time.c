@@ -9,7 +9,10 @@
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/self_tests.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/timer.h>
+#include <tilck/kernel/irq_lock.h>
 
+/* See time_lock, in kernel/timer.c */
 extern u32 __tick_duration;
 extern int __tick_adj_ticks_rem;
 extern u32 clock_drift_adj_loop_delay;
@@ -19,7 +22,6 @@ void selftest_time(void)
     int drift;
     u32 orig_tick_duration = 0;
     u32 art_drift_p = 5;
-    ulong var;
 
     if (clock_drift_adj_loop_delay > 60 * KRN_TIMER_HZ) {
 
@@ -59,12 +61,12 @@ void selftest_time(void)
      */
 
     if (art_drift_p) {
-        disable_interrupts(&var);
+        irq_lock_acquire(&time_lock);
         {
             if (!__tick_adj_ticks_rem)
                 orig_tick_duration = __tick_duration;
         }
-        enable_interrupts(&var);
+        irq_lock_release(&time_lock);
 
         if (!orig_tick_duration) {
             printk("Cannot start the test while there's a "
@@ -86,29 +88,29 @@ void selftest_time(void)
             /* Save the initial drift */
             printk("NOTE: Introduce artificial drift of %d%%\n", art_drift_p);
 
-            disable_interrupts(&var);
+            irq_lock_acquire(&time_lock);
             {
                 __tick_duration = orig_tick_duration * (100+art_drift_p) / 100;
             }
-            enable_interrupts(&var);
+            irq_lock_release(&time_lock);
 
         } else if (art_drift_p && (t == 60 || t == 180)) {
 
             printk("NOTE: Remove any artificial drift\n");
-            disable_interrupts(&var);
+            irq_lock_acquire(&time_lock);
             {
                 __tick_duration = orig_tick_duration;
             }
-            enable_interrupts(&var);
+            irq_lock_release(&time_lock);
 
         } else if (art_drift_p && t == 120) {
 
             printk("NOTE: Introduce artificial drift of -%d%%\n", art_drift_p);
-            disable_interrupts(&var);
+            irq_lock_acquire(&time_lock);
             {
                 __tick_duration = orig_tick_duration * (100-art_drift_p) / 100;
             }
-            enable_interrupts(&var);
+            irq_lock_release(&time_lock);
         }
 
         printk(NO_PREFIX "[%06d seconds] Drift: %d\n", t, drift);
@@ -116,11 +118,11 @@ void selftest_time(void)
     }
 
     if (art_drift_p) {
-        disable_interrupts(&var);
+        irq_lock_acquire(&time_lock);
         {
             __tick_duration = orig_tick_duration;
         }
-        enable_interrupts(&var);
+        irq_lock_release(&time_lock);
     }
 
     if (se_is_stop_requested())

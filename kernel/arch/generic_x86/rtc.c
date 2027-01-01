@@ -155,8 +155,6 @@ void hw_read_clock_cmos(struct datetime *out)
  * consume the signal.
  */
 
-extern u64 __time_ns;                 /* defined in kernel/timer.c */
-
 static struct kcond rtc_uie_cond;
 static volatile u64 rtc_uie_signal_time_ns;
 static u64 rtc_uie_last_accepted_edge_ns;
@@ -239,14 +237,13 @@ static enum irq_action rtc_uie_irq_handler(void *ctx)
         return IRQ_NOT_HANDLED;
 
     /*
-     * Snapshot __time_ns at the moment the second ticked. We're in
-     * IRQ context with interrupts disabled (arch_irq_handling
-     * re-enables them only between push/pop), so the timer IRQ's
-     * own update of __time_ns can't be racing this read. u64 on
-     * i386 isn't atomic, but the only other writer is the timer
-     * IRQ which can't preempt us.
+     * Snapshot __time_ns at the moment the second ticked. The
+     * interrupts are enabled here, as in any handler: the timer
+     * IRQ can nest in this one and change __time_ns in the middle
+     * of the read, as a u64 takes two loads on i386. That's why
+     * get_sys_time() reads it, with time_lock held.
      */
-    rtc_uie_signal_time_ns = __time_ns;
+    rtc_uie_signal_time_ns = get_sys_time();
 
     /*
      * Defer the kcond_signal_all() to a worker. If the enqueue

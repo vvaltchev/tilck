@@ -26,6 +26,10 @@ ms_to_ticks(u64 ms)
     return div_round_up64(ms, 1000 / KRN_TIMER_HZ);
 }
 
+/* It guards the clock: see kernel/timer.c */
+struct irq_lock;
+extern struct irq_lock time_lock;
+
 u64 get_ticks(void);
 void init_timer(void);
 bool timer_handle_nested_irq(void);

@@ -9,12 +9,21 @@
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/irq.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/timer.h>
 #include <tilck/kernel/elf_utils.h>
 #include <tilck/kernel/worker_thread.h>
 #include <tilck/kernel/datetime.h>
 
 FASTCALL void asm_nop_loop(u32 iters);
+
+/*
+ * It guards the clock: the ticks, the time, how much each tick adds to it
+ * (__tick_*) and the speed of the CPU, measured at boot (loops_per_*). The
+ * timer's handler changes the clock at each tick, also in the middle of another
+ * handler. Who needs just one value of 32 bits can read it without the lock.
+ */
+struct irq_lock time_lock = STATIC_IRQ_LOCK(LRANK_TIME);
 
 /* Jiffies */
 static u64 __ticks;        /* ticks since the timer started */
@@ -60,13 +69,12 @@ static u32 loops_per_us = 5000;    /* loops/microsecond (initial val) */
 u64 get_ticks(void)
 {
     u64 curr_ticks;
-    ulong var;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&time_lock);
     {
         curr_ticks = __ticks;
     }
-    enable_interrupts(&var);
+    irq_lock_release(&time_lock);
     return curr_ticks;
 }
 
@@ -135,7 +143,7 @@ void ktimer_arm(struct ktimer *t, u64 ticks)
             bintree_node_init(&t->tree_node);
         }
 
-        t->wakeup_at_tick = __ticks + ticks;
+        t->wakeup_at_tick = get_ticks() + ticks;
 
         bintree_insert(&timer_tree_root,
                        t,
@@ -237,9 +245,10 @@ tick_all_timers(void)
 {
     ulong var;
     bool deferred_queued = false;
+    const u64 now = get_ticks();
 
-    /* Fast path: no timer has expired — O(1), no IRQ-disable */
-    if (!earliest_timer || earliest_timer->wakeup_at_tick > __ticks)
+    /* Fast path: no timer has expired — O(1) */
+    if (!earliest_timer || earliest_timer->wakeup_at_tick > now)
         return;
 
     while (true) {
@@ -248,7 +257,7 @@ tick_all_timers(void)
 
         disable_interrupts(&var);
         {
-            if (!earliest_timer || earliest_timer->wakeup_at_tick > __ticks) {
+            if (!earliest_timer || earliest_timer->wakeup_at_tick > now) {
                 enable_interrupts(&var);
                 break;
             }
@@ -427,7 +436,7 @@ static enum irq_action timer_irq_handler(void *ctx)
     u32 ns_delta;
     ASSERT(are_interrupts_enabled());
 
-    disable_interrupts_forced();
+    irq_lock_acquire(&time_lock);
     {
         if (__tick_adj_ticks_rem) {
             ns_delta = (u32)((s32)__tick_duration + __tick_adj_val);
@@ -460,7 +469,7 @@ static enum irq_action timer_irq_handler(void *ctx)
             __time_ns       += 1;
         }
     }
-    enable_interrupts_forced();
+    irq_lock_release(&time_lock);
 
     sched_account_ticks();
     tick_all_timers();
@@ -507,7 +516,7 @@ static enum irq_action measure_bogomips_irq_handler(void *arg)
         /* We're done */
         irq_uninstall_handler(X86_PC_TIMER_IRQ, &measure_bogomips);
 
-        disable_interrupts_forced();
+        irq_lock_acquire(&time_lock);
         {
             loops_per_tick =
                 atomic_load(&__bogo_loops)
@@ -516,7 +525,7 @@ static enum irq_action measure_bogomips_irq_handler(void *arg)
             loops_per_us = loops_per_ms / 1000;
             atomic_store(&__bogo_loops, (u32)-1);
         }
-        enable_interrupts_forced();
+        irq_lock_release(&time_lock);
     }
 
     return IRQ_NOT_HANDLED;   /* always allow the real IRQ handler to go */
@@ -559,10 +568,15 @@ void init_timer(void)
     measure_bogomips.context = &ctx;
 
     hw_timer_setup(TS_SCALE / KRN_TIMER_HZ, &info);
-    __tick_duration      = info.ns_per_tick;
-    __tick_frac_per_tick = info.frac_per_tick;
-    __tick_frac_denom    = info.frac_denom;
-    __tick_frac_acc      = 0;
+
+    irq_lock_acquire(&time_lock);
+    {
+        __tick_duration      = info.ns_per_tick;
+        __tick_frac_per_tick = info.frac_per_tick;
+        __tick_frac_denom    = info.frac_denom;
+        __tick_frac_acc      = 0;
+    }
+    irq_lock_release(&time_lock);
 
     /*
      * Wire up the RTC Update-Ended interrupt now that workers and

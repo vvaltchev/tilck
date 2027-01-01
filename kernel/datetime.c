@@ -10,6 +10,7 @@
 #include <tilck/kernel/sys_types.h>
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/sched.h>
 
 #include <tilck/mods/tracing.h>
@@ -47,6 +48,7 @@ static struct clock_resync_stats clock_rstats;
 
 u32 clock_drift_adj_loop_delay = 60 * KRN_TIMER_HZ;
 
+/* See time_lock, in kernel/timer.c */
 extern u64 __time_ns;
 extern u32 __tick_duration;
 extern int __tick_adj_val;
@@ -59,17 +61,16 @@ bool clock_in_full_resync(void)
 
 bool clock_in_resync(void)
 {
-    ulong var;
     int rem;
 
     if (in_full_resync)
         return true;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&time_lock);
     {
         rem = __tick_adj_ticks_rem;
     }
-    enable_interrupts(&var);
+    irq_lock_release(&time_lock);
     return rem != 0;
 }
 
@@ -125,8 +126,6 @@ static void clock_apply_drift(s64 drift_ns)
      * doesn't visibly stutter; a 1-second drift converges in ~10
      * seconds at HZ=250.
      */
-    ulong var;
-
     if (drift_ns == 0)
         return;
 
@@ -135,12 +134,12 @@ static void clock_apply_drift(s64 drift_ns)
     const s32 adj_val = drift_ns > 0 ? -max_step : max_step;
     const u32 adj_ticks = (u32)(abs_drift / (u32)max_step);
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&time_lock);
     {
         __tick_adj_val = adj_val;
         __tick_adj_ticks_rem = (int)adj_ticks;
     }
-    enable_interrupts(&var);
+    irq_lock_release(&time_lock);
 }
 
 static void clock_nudge_tick_duration(s64 drift_ns)
@@ -152,8 +151,6 @@ static void clock_nudge_tick_duration(s64 drift_ns)
      * the implied correct value -- enough to converge fast, not so
      * much that we over-correct on the next iteration.
      */
-    ulong var;
-
     if (!last_resync_time_ns)
         return;     /* first iteration -- nothing to compare against */
 
@@ -167,7 +164,7 @@ static void clock_nudge_tick_duration(s64 drift_ns)
     if ((drift_ns > 0) != (last_drift_ns > 0))
         return;     /* sign flipped -- not systemic */
 
-    const u64 time_gap_ns = __time_ns - last_resync_time_ns;
+    const u64 time_gap_ns = get_sys_time() - last_resync_time_ns;
     const u64 ticks_gap = time_gap_ns / __tick_duration;
     if (ticks_gap == 0)
         return;
@@ -175,11 +172,11 @@ static void clock_nudge_tick_duration(s64 drift_ns)
     const s64 drift_per_tick = drift_ns / (s64)ticks_gap;
     const s64 adjustment = drift_per_tick * 3 / 4;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&time_lock);
     {
         __tick_duration = (u32)((s64)__tick_duration - adjustment);
     }
-    enable_interrupts(&var);
+    irq_lock_release(&time_lock);
 }
 
 static void clock_drift_adj(void *unused)
@@ -205,7 +202,7 @@ static void clock_drift_adj(void *unused)
         clock_apply_drift(drift_ns);
         clock_nudge_tick_duration(drift_ns);
 
-        last_resync_time_ns = __time_ns;
+        last_resync_time_ns = get_sys_time();
         last_drift_ns = drift_ns;
 
         clock_rstats.full_resync_count++;
@@ -254,19 +251,22 @@ void init_system_time(void)
     if (boot_timestamp < 0)
         panic("Invalid boot-time UNIX timestamp: %d\n", boot_timestamp);
 
-    __time_ns = 0;
+    irq_lock_acquire(&time_lock);
+    {
+        __time_ns = 0;
+    }
+    irq_lock_release(&time_lock);
 }
 
 u64 get_sys_time(void)
 {
     u64 ts;
-    ulong var;
 
-    disable_interrupts(&var);
+    irq_lock_acquire(&time_lock);
     {
         ts = __time_ns;
     }
-    enable_interrupts(&var);
+    irq_lock_release(&time_lock);
     return ts;
 }
 
