@@ -407,8 +407,8 @@ tty_take_back(struct tty *t, enum tty_char_type type, size_t max, bool undo)
  * each draw unit, and another one begins. In between, everything is right: what
  * is left of the line is what is left of it on the screen. Who has to run does
  * that there, as between two units of a write: see term_write_in_units(). The
- * keyboard's bottom half has the preemption disabled by itself, for the whole
- * key: for it, nothing ends here.
+ * driver of a keyboard holds a lock of its own around the handler of a key: so,
+ * for its keys, nobody else runs in between.
  *
  * The caller must hold the lock of the terminal just once: with a nested
  * acquire, the release here would not release it.

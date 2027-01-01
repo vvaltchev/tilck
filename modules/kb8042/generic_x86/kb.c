@@ -32,13 +32,30 @@ enum kb_state {
 };
 
 static struct worker_thread *kb_worker_thread;
+static struct kb_dev ps2_keyboard;
+static struct safe_ringbuf kb_input_rb;
+
+/*
+ * The state of the keys. It needs no lock: just one worker thread handles what
+ * is typed, one scancode at a time, and the handlers of the keys, that look at
+ * it with is_pressed(), run there. The start of the driver sets `numLock`
+ * before the interrupt handler is there.
+ */
 static enum kb_state kb_curr_state;
 static bool key_pressed_state[2][128];
 static bool numLock;
 static bool capsLock;
+
 static struct list keypress_handlers = STATIC_LIST_INIT(keypress_handlers);
-static struct kb_dev ps2_keyboard;
-static struct safe_ringbuf kb_input_rb;
+
+/*
+ * It guards the list of the handlers of the keys: any task can register one,
+ * while the worker thread of the keyboard walks the list at each key. The
+ * handlers are called with it held. So, they cannot sleep, and the locks that
+ * they acquire have a higher rank. No interrupt handler uses the list.
+ */
+static struct preempt_lock keypress_handlers_lock =
+    STATIC_PREEMPT_LOCK(LRANK_KB_HANDLERS);
 
 static bool kb_is_pressed(u32 key)
 {
@@ -87,7 +104,11 @@ static char translate_printable_key(u32 key)
 
 static void kb_register_keypress_handler(struct keypress_handler_elem *e)
 {
-    list_add_tail(&keypress_handlers, &e->node);
+    preempt_lock_acquire(&keypress_handlers_lock);
+    {
+        list_add_tail(&keypress_handlers, &e->node);
+    }
+    preempt_lock_release(&keypress_handlers_lock);
 }
 
 static int kb_call_keypress_handlers(struct key_event ke)
@@ -95,27 +116,31 @@ static int kb_call_keypress_handlers(struct key_event ke)
     int count = 0;
     struct keypress_handler_elem *pos;
 
-    list_for_each_ro(pos, &keypress_handlers, node) {
+    preempt_lock_acquire(&keypress_handlers_lock);
+    {
+        list_for_each_ro(pos, &keypress_handlers, node) {
 
-        enum kb_handler_action a = pos->handler(&ps2_keyboard, ke);
+            enum kb_handler_action a = pos->handler(&ps2_keyboard, ke);
 
-        switch (a) {
-            case kb_handler_ok_and_stop:
-                count++;
-                return count;
+            switch (a) {
+                case kb_handler_ok_and_stop:
+                    count++;
+                    goto out;
 
-            case kb_handler_ok_and_continue:
-                count++;
-                break;
+                case kb_handler_ok_and_continue:
+                    count++;
+                    break;
 
-            case kb_handler_nak:
-                break;
+                case kb_handler_nak:
+                    break;
 
-            default:
-                NOT_REACHED();
+                default:
+                    NOT_REACHED();
+            }
         }
     }
-
+out:
+    preempt_lock_release(&keypress_handlers_lock);
     return count;
 }
 
@@ -232,13 +257,10 @@ static void kb_dump_regs(u8 ctr, u8 cto, u8 status)
 static void kb_irq_bottom_half(void *arg)
 {
     u8 scancode;
-    disable_preemption();
-    {
-        while (safe_ringbuf_read_1(&kb_input_rb, &scancode)) {
-            kb_process_scancode(scancode);
-        }
+
+    while (safe_ringbuf_read_1(&kb_input_rb, &scancode)) {
+        kb_process_scancode(scancode);
     }
-    enable_preemption();
 }
 
 static int kb_irq_handler_read_scancodes(void)

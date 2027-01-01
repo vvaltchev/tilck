@@ -40,7 +40,7 @@
 #if DEBUG_CHECKS
 
 /* The preempt_locks held now, by anybody */
-static u16 held_nowait[8];
+static u16 held_nowait[12];
 
 /* The irq_locks held now. Who changes the list has the interrupts disabled */
 static u16 held_irq[8];

@@ -23,6 +23,11 @@ enum kb_handler_action {
     kb_handler_nak = -1,
 };
 
+/*
+ * A handler of the keys. The driver of the keyboard calls it for each key, one
+ * at a time, with the lock of its list of handlers held: so, it cannot sleep,
+ * and the locks that it acquires come after LRANK_KB_HANDLERS.
+ */
 typedef enum kb_handler_action
 (*keypress_func)(struct kb_dev *, struct key_event);
 

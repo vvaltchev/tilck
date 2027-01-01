@@ -2,21 +2,38 @@
 
 #include <tilck/common/basic_defs.h>
 #include <tilck/kernel/kb.h>
+#include <tilck/kernel/sched.h>
 
-struct list kb_devices_list = STATIC_LIST_INIT(kb_devices_list);
+static struct list kb_devices_list = STATIC_LIST_INIT(kb_devices_list);
+
+/*
+ * It guards the list of the keyboards from the tasks that register a keyboard
+ * or a handler: the driver of a keyboard adds it to the list, and a new handler
+ * goes to each keyboard that is there. No interrupt handler uses the list.
+ */
+static struct preempt_lock kb_devices_lock =
+    STATIC_PREEMPT_LOCK(LRANK_KB_DEVICES);
 
 void register_keyboard_device(struct kb_dev *kb)
 {
-    list_add_tail(&kb_devices_list, &kb->node);
+    preempt_lock_acquire(&kb_devices_lock);
+    {
+        list_add_tail(&kb_devices_list, &kb->node);
+    }
+    preempt_lock_release(&kb_devices_lock);
 }
 
 void register_keypress_handler(struct keypress_handler_elem *e)
 {
     struct kb_dev *kb;
 
-    list_for_each_ro(kb, &kb_devices_list, node) {
-        kb->register_handler(e);
+    preempt_lock_acquire(&kb_devices_lock);
+    {
+        list_for_each_ro(kb, &kb_devices_list, node) {
+            kb->register_handler(e);
+        }
     }
+    preempt_lock_release(&kb_devices_lock);
 }
 
 u8 kb_get_current_modifiers(struct kb_dev *kb)

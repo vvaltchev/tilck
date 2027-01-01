@@ -150,6 +150,19 @@ enum lock_rank {
      */
 
     /*
+     * kb_devices_lock: the list of the keyboards. Who registers a handler of
+     * the keys gives it to each keyboard inside.
+     */
+    LRANK_KB_DEVICES      = 5050,
+
+    /*
+     * keypress_handlers_lock, in the driver of a keyboard: the handlers of its
+     * keys. They run with it held, and the one of the terminals acquires the
+     * next two.
+     */
+    LRANK_KB_HANDLERS     = 5100,
+
+    /*
      * tty.tty_lock: the input, the settings and the session of a terminal.
      * Ctrl+C, TIOCSCTTY, TIOCNOTTY and TIOCSPGRP look for the tasks inside.
      */

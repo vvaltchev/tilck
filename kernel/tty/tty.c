@@ -440,12 +440,8 @@ STATIC void init_tty(void)
     /* Make init's process group to be the fg process group for the first tty */
     ttys[kopt_sercon ? TTYS0_MINOR : 1]->fg_pgid = 1;
 
-    disable_preemption();
-    {
-        if (!kopt_sercon)
-            register_keypress_handler(&tty_keypress_handler_elem);
-    }
-    enable_preemption();
+    if (!kopt_sercon)
+        register_keypress_handler(&tty_keypress_handler_elem);
 
     init_ttyaux();
     __curr_tty = ttys[kopt_sercon ? TTYS0_MINOR : 1];
