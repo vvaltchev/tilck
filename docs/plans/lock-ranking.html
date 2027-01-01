@@ -568,7 +568,7 @@ today.</p>
 <tr><td class="num">4500</td><td class="r">ACPI</td><td class="n">the 18 of ACPICA</td><td>a group</td>
     <td>The interpreter, the namespace, the tables</td>
     <td>A read of a battery's file gets here from <code>SYSFS_BUF</code>. ACPICA has its own order inside: only the entry is checked.</td></tr>
-<tr><td class="num">4700</td><td class="r">LEAF_MUTEX</td><td class="n">traced_syscalls_set_lock</td><td>global</td>
+<tr><td class="num">4700</td><td class="r">LEAF_MUTEX</td><td class="n">traced_syscalls_set_lock, i8042_mutex</td><td>global</td>
     <td>One small thing each</td>
     <td>One rank for the mutexes that take no other lock that can wait inside, as <code>LEAF</code> is for the locks that cannot wait. Added on 2026-12-30.</td></tr>
 <tr><td class="num">4900</td><td class="r">RWLOCK_STATE</td><td class="n">rwlock_wp.m</td><td>one in each rwlock</td>
@@ -576,12 +576,18 @@ today.</p>
     <td>Taken for a few instructions by every acquire <em>and every release</em> of <code>FS</code> and <code>INODE</code>, so with any of the above held. Nothing is taken inside.</td></tr>
 
 <tr class="fam"><td colspan="6">From 5000, the locks that cannot wait: <code>preempt_lock</code></td></tr>
+<tr><td class="num">5050</td><td class="r">KB_DEVICES</td><td class="n">kb_devices_lock</td><td>global</td>
+    <td>The list of the keyboards</td>
+    <td>Outside <code>KB_HANDLERS</code>, when a handler of the keys is registered. Since 2026-12-31.</td></tr>
+<tr><td class="num">5100</td><td class="r">KB_HANDLERS</td><td class="n">keypress_handlers_lock</td><td>one in the driver of a keyboard</td>
+    <td>The handlers of its keys</td>
+    <td>Outside <code>TTY</code>: the handlers run with it held. Since 2026-12-31.</td></tr>
 <tr><td class="num">5200</td><td class="r">TTY</td><td class="n">tty.tty_lock</td><td>one in each terminal</td>
     <td>The input, the settings, the session</td>
     <td>Outside <code>TASKS</code> in <code>tty_take()</code>, TIOCSPGRP, Ctrl+C and, since its fix, TIOCNOTTY.</td></tr>
 <tr><td class="num">5500</td><td class="r">CURR_TTY</td><td class="n">curr_tty_lock</td><td>global</td>
     <td>Which terminal is on the screen</td>
-    <td><b>No tie with its two neighbours.</b> A request on a terminal that asks &ldquo;am I on the screen?&rdquo; is the likely nesting.</td></tr>
+    <td>Inside <code>TTY</code>, since 2026-12-31: ALT + Fn is a key for a terminal, and puts another one on the screen. No tie with the next one.</td></tr>
 <tr><td class="num">5800</td><td class="r">TASKS</td><td class="n">tasks_lock</td><td>global</td>
     <td>The table of the tasks, the family ties</td>
     <td>Outside <code>SIGNALS</code> for every signal that is sent.</td></tr>
