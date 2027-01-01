@@ -4,12 +4,30 @@
 #include <tilck/common/printk.h>
 #include <tilck/kernel/hal.h>
 
+#include "osl.h"
 #include "acpi_int.h"
 
+static void
+power_button_job(void *unused)
+{
+    poweroff();
+}
+
+/*
+ * ACPICA calls this in its interrupt handler. The power off runs methods of the
+ * firmware, that can wait for a mutex and sleep: that's for a worker thread.
+ */
 static ACPI_STATUS
 acpi_fix_power_button_handler(void *ctx)
 {
-    poweroff();
+    /* Only this handler touches it, and it does not interrupt itself */
+    static bool poweroff_requested;
+
+    if (!poweroff_requested) {
+        poweroff_requested = true;
+        osl_run_in_worker(&power_button_job, NULL);
+    }
+
     return 0; /* MUST return 0 in ANY case. Other values are reserved */
 }
 

@@ -12,3 +12,7 @@ osl_init_tasks(void);
 
 ACPI_STATUS
 osl_init_irqs(void);
+
+/* For ACPICA's interrupt handler: see the comment in osl_tasks.c */
+void
+osl_run_in_worker(void (*func)(void *), void *arg);

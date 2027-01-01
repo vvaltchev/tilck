@@ -10,6 +10,7 @@
 #include <tilck/kernel/worker_thread.h>
 #include <tilck/mods/acpi.h>
 
+#include "osl.h"
 #include <3rd_party/acpi/acpi.h>
 #include <3rd_party/acpi/accommon.h>
 
@@ -55,6 +56,28 @@ AcpiOsExecute(
         panic("AcpiOsExecute: unable to enqueue job");
 
     return_ACPI_STATUS(AE_OK);
+}
+
+/*
+ * Runs `func` in a worker thread. It's for our functions that ACPICA calls in
+ * its interrupt handler, when they have more to do than a handler can: wait for
+ * a mutex, allocate memory, sleep. It can be called in a handler, and with an
+ * irq_lock held.
+ *
+ * The worker is "acmain" and not "acevents", the one where AcpiOsExecute() runs
+ * the jobs of ACPICA's events. That's because `func` can run a method of the
+ * firmware that waits for something that one of those jobs does: behind `func`
+ * in the same queue, that job would never run. ACPICA itself has no jobs for
+ * "acmain": it enqueues only the ones of its events and of its debugger.
+ *
+ * It panics when the queue is full, as AcpiOsExecute() does. Therefore, each
+ * caller must have a limit for how many jobs it can have in the queue.
+ */
+void
+osl_run_in_worker(void (*func)(void *), void *arg)
+{
+    if (!wth_enqueue_on(wth_main, func, arg))
+        panic("osl_run_in_worker: unable to enqueue job");
 }
 
 /*

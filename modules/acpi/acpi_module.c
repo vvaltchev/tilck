@@ -8,6 +8,7 @@
 #include <tilck/kernel/list.h>
 #include <tilck/kernel/timer.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/cmdline.h>
 #include <tilck/kernel/uefi.h>
@@ -204,6 +205,9 @@ void
 acpi_poweroff(void)
 {
     ACPI_STATUS rc;
+
+    /* The methods of the firmware wait for mutexes and can sleep */
+    ASSERT(!in_irq());
     ASSERT(are_interrupts_enabled());
 
     rc = AcpiEnterSleepStatePrep(ACPI_STATE_S5);
