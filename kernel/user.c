@@ -369,15 +369,6 @@ void push_on_stack(ulong **stack_ptr_ref, ulong val)
     **stack_ptr_ref = val;  // *stack_ptr = val
 }
 
-void push_on_stack2(pdir_t *pdir, ulong **stack_ptr_ref, ulong val)
-{
-    // Decrease the value of the stack pointer
-    (*stack_ptr_ref)--;
-
-    // *stack_ptr = val
-    debug_checked_virtual_write(pdir, *stack_ptr_ref, &val, sizeof(ulong));
-}
-
 void push_on_user_stack(regs_t *r, ulong val)
 {
     ulong user_sp = regs_get_usersp(r);

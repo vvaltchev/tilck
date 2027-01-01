@@ -66,6 +66,5 @@ push_args_on_user_stack(regs_t *r,
                         u32 envc);
 
 void push_on_stack(ulong **stack_ptr_ref, ulong val);
-void push_on_stack2(pdir_t *pdir, ulong **stack_ptr_ref, ulong val);
 void push_on_user_stack(regs_t *r, ulong val);
 void push_string_on_user_stack(regs_t *r, const char *str);
