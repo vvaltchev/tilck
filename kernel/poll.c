@@ -175,103 +175,25 @@ poll_count_ready_fds(struct poll_ctx *c)
 static int
 poll_wait_on_cond(struct poll_ctx *c, u64 ticks, int cond_cnt)
 {
-    const bool time_limit = ticks != WAIT_FOREVER;
-    struct multi_obj_waiter *waiter = NULL;
-    int ready_fds_cnt = 0;
-    struct task *curr = get_curr_task();
-    u64 start_ticks = 0;
+    const u64 start_ticks = get_ticks();
+    struct multi_obj_waiter *waiter;
+    int ready_fds_cnt;
 
     if (!(waiter = allocate_mobj_waiter(cond_cnt)))
         return -ENOMEM;
 
     poll_set_conds(c, waiter, cond_cnt);
 
-    if (time_limit)
-        start_ticks = get_ticks();
-
-    while (true) {
+    do {
 
         /*
-         * Check readiness with preemption enabled: the *_ready
-         * callbacks (e.g. pipe_read_ready) may take mutexes that
-         * can block.
+         * With the preemption enabled, as the *_ready functions of the files
+         * can wait for a mutex: see pipe_read_ready().
          */
         ready_fds_cnt = poll_count_ready_fds(c);
-        if (ready_fds_cnt > 0)
-            break;
 
-        /*
-         * Preempt-disabled section: detect missed signals, arm the
-         * timer, and enter sleep. No blocking calls past this point.
-         *
-         * A kcond may have fired during the readiness check while we
-         * were in RUNNING state: the signal was recorded in
-         * waiter->signaled_list but could not wake us (we were
-         * already running). Re-arm fired elements and re-check.
-         */
-        disable_preemption();
+    } while (!ready_fds_cnt && !mobj_waiter_sleep(waiter, start_ticks, ticks));
 
-        if (mobj_waiter_rearm_signaled(waiter)) {
-            enable_preemption();
-            continue;
-        }
-
-        /*
-         * Not with a signal pending: if it came before this point, who sent
-         * it could not wake us up, and nobody would do it later. The check is
-         * in the same critical section as the sleep: see kcond_wait_sig().
-         */
-        if (pending_signals()) {
-            enable_preemption();
-            break;
-        }
-
-        /*
-         * Arm the wakeup timer inside the preempt-disabled section
-         * so irq_resched cannot consume timer_ready between the
-         * arming and enter_sleep_wait_state(). The timer is armed
-         * fresh before every sleep and cancelled on kcond wake-up,
-         * so it is never alive during the preemption-enabled
-         * readiness check above.
-         */
-        if (time_limit) {
-
-            const u64 elapsed = get_ticks() - start_ticks;
-
-            if (elapsed >= ticks) {
-                enable_preemption();
-                break;
-            }
-
-            task_set_wakeup_timer(curr, ticks - elapsed);
-        }
-
-        prepare_to_wait_on_multi_obj(waiter);
-        enter_sleep_wait_state();
-        /* enter_sleep_wait_state() leaves preemption enabled */
-
-        if (pending_signals())
-            break;
-
-        if (time_limit && curr->wobj.type) {
-            wait_obj_reset(&curr->wobj);
-            break;
-        }
-
-        /*
-         * Kcond signal woke us. Cancel the timer and re-arm the
-         * fired element so the next readiness check finds us
-         * registered on all kcond wait_lists.
-         */
-        if (time_limit)
-            task_cancel_wakeup_timer(curr);
-
-        disable_preemption();
-        mobj_waiter_rearm_signaled(waiter);
-        enable_preemption();
-    }
-
-    task_cancel_wakeup_timer(curr);
     free_mobj_waiter(waiter);
 
     if (pending_signals())

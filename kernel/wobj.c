@@ -6,6 +6,9 @@
 
 #include <tilck/kernel/sync.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/timer.h>
+#include <tilck/kernel/signal.h>
+#include <tilck/kernel/errno.h>
 
 void wait_obj_set(struct wait_obj *wo,
                   enum wo_type type,
@@ -223,12 +226,12 @@ void mobj_waiter_reset2(struct multi_obj_waiter *w, int index)
 /*
  * Re-attach every signaled elem to its original kcond wait_list.
  *
- * Used by poll()/select() when they wake up but the predicate re-check
- * finds nothing actually ready (e.g. a faster reader drained the data
- * between wake and check). Without this, the consumed elems would stay
- * deregistered and future signals on those kconds would miss us — the
- * poll/select would only wake again on the timer or on a *different*
- * kcond, even though the original one keeps firing.
+ * Used by mobj_waiter_sleep(), as its caller might find nothing actually
+ * ready when it looks again (e.g. a faster reader drained the data in the
+ * meanwhile). Without this, the consumed elems would stay deregistered and
+ * future signals on those kconds would miss us — the poll/select would only
+ * wake again on the timer or on a *different* kcond, even though the original
+ * one keeps firing.
  *
  * Caller must hold preemption disabled.
  */
@@ -250,6 +253,82 @@ bool mobj_waiter_rearm_signaled(struct multi_obj_waiter *w)
     }
 
     return rearmed;
+}
+
+/*
+ * The sleep of poll() and select(). The caller has set all the conditions in
+ * `w`, has looked at its files and has found none of them ready: now it sleeps
+ * until one of the conditions is signalled. Returns:
+ *
+ *    0           The caller has to look again. Nearly always, a condition was
+ *                signalled, maybe before the sleep: for example, while the
+ *                caller was looking at the files. But, it might also be that a
+ *                signal woke up the task and was discarded before it ran.
+ *
+ *    -EINTR      A signal is pending: it ends the sleep, or comes before it.
+ *
+ *    -ETIME      `ticks` have passed since the tick `start_ticks`. Never, if
+ *                `ticks` is WAIT_FOREVER.
+ *
+ * In every case, the conditions that were signalled are set again, and nothing
+ * of this sleep is left in the task: neither its timer nor its wait object.
+ *
+ * What was signalled and who waits is of the conditions, that are made with the
+ * preemption disabled: so, this is too. All that can end the sleep is checked
+ * in one step with its beginning, or a wake-up in between would be lost.
+ */
+int mobj_waiter_sleep(struct multi_obj_waiter *w, u64 start_ticks, u64 ticks)
+{
+    const bool time_limit = ticks != WAIT_FOREVER;
+    struct task *const curr = get_curr_task();
+    bool timeout;
+
+    disable_preemption();
+
+    if (mobj_waiter_rearm_signaled(w)) {
+        enable_preemption();
+        return 0;
+    }
+
+    if (pending_signals()) {
+        enable_preemption();
+        return -EINTR;
+    }
+
+    if (time_limit) {
+
+        const u64 elapsed = get_ticks() - start_ticks;
+
+        if (elapsed >= ticks) {
+            enable_preemption();
+            return -ETIME;
+        }
+
+        /*
+         * The timer is armed just for this sleep. It cannot be armed while the
+         * caller looks at its files, as that can sleep on a mutex.
+         */
+        task_set_wakeup_timer(curr, ticks - elapsed);
+    }
+
+    prepare_to_wait_on_multi_obj(w);
+    enter_sleep_wait_state(); /* it returns with the preemption enabled */
+
+    if (time_limit)
+        task_cancel_wakeup_timer(curr);
+
+    disable_preemption();
+    {
+        /* Who wakes us up resets our wait object, but the timer does not */
+        timeout = wait_obj_reset(&curr->wobj) != NULL;
+        mobj_waiter_rearm_signaled(w);
+    }
+    enable_preemption();
+
+    if (pending_signals())
+        return -EINTR;
+
+    return timeout && time_limit ? -ETIME : 0;
 }
 
 void prepare_to_wait_on_multi_obj(struct multi_obj_waiter *w)

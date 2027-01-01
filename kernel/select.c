@@ -245,13 +245,11 @@ select_write_user_sets(struct select_ctx *c)
 static int
 select_wait_on_cond(struct select_ctx *c)
 {
-    const bool time_limit = c->ticks != WAIT_FOREVER;
-    struct multi_obj_waiter *waiter = NULL;
+    const u64 start_ticks = get_ticks();
+    struct multi_obj_waiter *waiter;
     const struct select_wait *sw;
     int idx = 0;
-    int rc = 0;
-    struct task *curr = get_curr_task();
-    u64 start_ticks = 0;
+    int rc;
 
     if (!(waiter = allocate_mobj_waiter(c->cond_cnt)))
         return -ENOMEM;
@@ -262,71 +260,13 @@ select_wait_on_cond(struct select_ctx *c)
         select_set_kcond(c, waiter, &idx, c->sets[sw->set], sw->get_cond);
     }
 
-    if (time_limit)
-        start_ticks = get_ticks();
+    do {
 
-    while (true) {
-
-        /*
-         * Readiness check with preemption enabled — same reasoning
-         * as poll_wait_on_cond(): *_ready callbacks may block.
-         */
+        /* With the preemption enabled: see poll_wait_on_cond() */
         rc = select_eval_ready(c);
 
-        if (rc > 0)
-            break;
+    } while (!rc && !mobj_waiter_sleep(waiter, start_ticks, c->ticks));
 
-        disable_preemption();
-
-        /* Re-arm signals that fired during the readiness check. */
-        if (mobj_waiter_rearm_signaled(waiter)) {
-            enable_preemption();
-            continue;
-        }
-
-        /* Not with a signal pending: see poll_wait_on_cond() */
-        if (pending_signals()) {
-            enable_preemption();
-            break;
-        }
-
-        /*
-         * Arm the timer inside the preempt-disabled section — see
-         * poll_wait_on_cond() for the rationale.
-         */
-        if (time_limit) {
-
-            const u64 elapsed = get_ticks() - start_ticks;
-
-            if (elapsed >= c->ticks) {
-                enable_preemption();
-                break;
-            }
-
-            task_set_wakeup_timer(curr, c->ticks - elapsed);
-        }
-
-        prepare_to_wait_on_multi_obj(waiter);
-        enter_sleep_wait_state();
-        /* enter_sleep_wait_state() leaves preemption enabled */
-
-        if (pending_signals())
-            break;
-
-        if (time_limit && curr->wobj.type) {
-            wait_obj_reset(&curr->wobj);
-            break;
-        }
-
-        if (time_limit)
-            task_cancel_wakeup_timer(curr);
-
-        disable_preemption();
-        mobj_waiter_rearm_signaled(waiter);
-        enable_preemption();
-    }
-
-    task_cancel_wakeup_timer(curr);
     free_mobj_waiter(waiter);
 
     if (pending_signals())

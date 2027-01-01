@@ -142,6 +142,8 @@ void mobj_waiter_set(struct multi_obj_waiter *w,
 
 bool mobj_waiter_rearm_signaled(struct multi_obj_waiter *w);
 
+int mobj_waiter_sleep(struct multi_obj_waiter *w, u64 start_ticks, u64 ticks);
+
 void prepare_to_wait_on_multi_obj(struct multi_obj_waiter *w);
 
 /*
