@@ -127,8 +127,8 @@ static void make_prog_over_stack(void)
 }
 
 /*
- * A program with a page where the last one of the stack must go is not loaded,
- * and it leaves no memory allocated.
+ * A program with a segment where the last page of the stack must go is not
+ * loaded, and it leaves no memory allocated.
  */
 void selftest_elf_load_over_stack(void)
 {
@@ -140,7 +140,7 @@ void selftest_elf_load_over_stack(void)
     disable_interrupts(&var);
     {
         used_mem = debug_kmalloc_get_used_mem();
-        VERIFY(load_program(bad_prog_path, &pinfo) == -EADDRINUSE);
+        VERIFY(load_program(bad_prog_path, &pinfo) == -ENOEXEC);
         VERIFY(debug_kmalloc_get_used_mem() == used_mem);
     }
     enable_interrupts(&var);

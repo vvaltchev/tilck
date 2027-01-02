@@ -43,8 +43,7 @@ TEST_F(elf_segment, in_the_user_space)
 {
     EXPECT_EQ(check(PAGE_SIZE, 1), 0);
     EXPECT_EQ(check(0x08048123, 0x12345), 0);
-    EXPECT_EQ(check(top - 1, 1), 0);
-    EXPECT_EQ(check(top - PAGE_SIZE, PAGE_SIZE), 0);
+    EXPECT_EQ(check(top - 64 * MB, 32 * MB), 0);
 }
 
 TEST_F(elf_segment, out_of_the_user_space)
@@ -119,4 +118,17 @@ TEST_F(elf_segment, area_for_the_mappings)
     EXPECT_EQ(check(area_end - 1, 1), -ENOEXEC);
     EXPECT_EQ(check(area_end - 1, 2), -ENOEXEC);
     EXPECT_EQ(check(PAGE_SIZE, top - PAGE_SIZE), -ENOEXEC);
+}
+
+TEST_F(elf_segment, stack)
+{
+    const ulong stack = top - KRN_USER_STACK_PAGES * PAGE_SIZE;
+
+    EXPECT_EQ(check(stack - 1, 1), 0);
+    EXPECT_EQ(check(stack - PAGE_SIZE, PAGE_SIZE), 0);
+
+    EXPECT_EQ(check(stack - 1, 2), -ENOEXEC);
+    EXPECT_EQ(check(stack, 1), -ENOEXEC);
+    EXPECT_EQ(check(top - 1, 1), -ENOEXEC);
+    EXPECT_EQ(check(stack - 8 * MB, top - stack + 8 * MB), -ENOEXEC);
 }

@@ -1021,16 +1021,51 @@ int cmd_elf_no_phdrs(int argc, char **argv)
     return 0;
 }
 
+struct elf_area_case {
+    ulong vaddr;
+    ulong memsz;
+    int res;
+};
+
+/* Runs a program with its data there, once with each of the two flags */
+static void
+elf_check_area(const struct elf_area_case *cases, int count)
+{
+    int rc, failures = 0;
+
+    for (int i = 0; i < 2 * count; i++) {
+
+        const struct elf_area_case *const c = &cases[i / 2];
+        const bool writable = !(i % 2);
+
+        printf("%s: %#lx bytes at %#lx\n",
+               writable ? "Writable" : "Read-only", c->memsz, c->vaddr);
+
+        small_elf_reset();
+        small_elf.data_ph.p_vaddr = c->vaddr;
+        small_elf.data_ph.p_memsz = c->memsz;
+
+        if (!writable) {
+
+            /* Nobody has to copy it, even if the file has not all of it */
+            small_elf.data_ph.p_flags = PF_R;
+            small_elf.data_ph.p_filesz = c->memsz;
+        }
+
+        rc = small_elf_run();
+        printf("    %d, expected: %d\n", rc, c->res);
+        failures += rc != c->res;
+    }
+
+    DEVSHELL_CMD_ASSERT(failures == 0);
+}
+
 /* A program with a segment in the area for the mappings, all or in part */
 int cmd_elf_in_mmap(int argc, char **argv)
 {
     const ulong area = USER_MMAP_BEGIN;
     const ulong area_end = area + USER_MMAP_MAX_SZ;
-    const struct {
-        ulong vaddr;
-        ulong memsz;
-        int res;
-    } cases[] = {
+    const struct elf_area_case cases[] = {
         { area - 4096,     4096,                    SMALL_ELF_EXIT_CODE },
         { area_end,        4096,                    SMALL_ELF_EXIT_CODE },
         { area - 4096,     4097,                    -ENOEXEC            },
@@ -1040,26 +1075,32 @@ int cmd_elf_in_mmap(int argc, char **argv)
         { area - 4096,     area_end - area + 8192,  -ENOEXEC            },
     };
 
-    int rc, failures = 0;
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    elf_check_area(cases, ARRAY_SIZE(cases));
+    return 0;
+}
+
+/*
+ * The same for the stack, that ends where the user space does. On Linux, such a
+ * segment takes the place of the pages of the stack: a signal might kill the
+ * program before it starts. Here, execve() fails.
+ */
+int cmd_elf_in_stack(int argc, char **argv)
+{
+    static const struct elf_area_case cases[] = {
+        { BASE_VA - 4096,    4096,      -ENOEXEC },     /* its last page */
+        { BASE_VA - 8 * MB,  8 * MB,    -ENOEXEC },     /* all of it */
+    };
 
     if (!running_on_tilck()) {
         not_on_tilck_message();
         return 0;
     }
 
-    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
-
-        printf("%#lx bytes at %#lx\n", cases[i].memsz, cases[i].vaddr);
-
-        small_elf_reset();
-        small_elf.data_ph.p_vaddr = cases[i].vaddr;
-        small_elf.data_ph.p_memsz = cases[i].memsz;
-
-        rc = small_elf_run();
-        printf("    %d, expected: %d\n", rc, cases[i].res);
-        failures += rc != cases[i].res;
-    }
-
-    DEVSHELL_CMD_ASSERT(failures == 0);
+    elf_check_area(cases, ARRAY_SIZE(cases));
     return 0;
 }

@@ -42,6 +42,10 @@
     #error Architecture not supported.
 #endif
 
+/* The stack of a program is in the last pages of the user space */
+#define USER_STACK_BEGIN                                              \
+    (USERMODE_VADDR_END - KRN_USER_STACK_PAGES * PAGE_SIZE)
+
 typedef int (*load_segment_func)(fs_handle *,
                                  struct elf_program_info *,
                                  My_Elf_Phdr *,
@@ -179,7 +183,8 @@ static inline int check_segment_alignment(My_Elf_Phdr *phdr)
  * file (see load_segment_by_mmap()), or it is the zero page.
  *
  * The area for the mappings belongs to mmap() and munmap(): they assume that
- * nothing else is there.
+ * nothing else is there. The pages of the stack have their own mapping, that
+ * load_elf_program() adds after the segments.
  */
 STATIC int
 check_segment_memory(My_Elf_Phdr *phdr, ulong prev_end)
@@ -206,6 +211,9 @@ check_segment_memory(My_Elf_Phdr *phdr, ulong prev_end)
 
     if (phdr->p_vaddr < mmap_end && end > USER_MMAP_BEGIN)
         return -ENOEXEC; /* over the area for the mappings */
+
+    if (end > USER_STACK_BEGIN)
+        return -ENOEXEC; /* over the stack */
 
     return 0;
 }
@@ -560,8 +568,7 @@ load_elf_program(const char *filepath,
 
     const size_t zero_mapped_pages = KRN_USER_STACK_PAGES - pre_allocated_pages;
 
-    const ulong stack_top =
-        (USERMODE_VADDR_END - KRN_USER_STACK_PAGES * PAGE_SIZE);
+    const ulong stack_top = USER_STACK_BEGIN;
 
     count = map_zero_pages(pinfo->pdir,
                            (void *)stack_top,
