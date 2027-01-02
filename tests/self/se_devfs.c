@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/config_debug.h>
+
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/string_util.h>
@@ -137,8 +139,8 @@ void selftest_debugger_oom(void)
 {
     int rc;
 
-    if (!DEBUG_CHECKS) {
-        printk("debugger_oom: needs DEBUG_CHECKS=1 for kmalloc failures\n");
+    if (!DEBUG_CHECKS || !KERNEL_RUNTIME_DEBUGGER) {
+        printk("debugger_oom: needs DEBUG_CHECKS=1 and the runtime debugger\n");
         se_regular_end();
         return;
     }

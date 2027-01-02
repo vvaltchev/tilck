@@ -144,7 +144,7 @@ NORETURN void panic(const char *fmt, ...)
     disable_interrupts_forced();
     irq_locks_reset();
 
-    if (kopt_panic_kb) {
+    if (KERNEL_PANIC_DEBUGGER && kopt_panic_kb) {
 
         /*
          * While it's a good idea to disable ALL the interrupts during panic(),
@@ -244,12 +244,11 @@ NORETURN void panic(const char *fmt, ...)
     if (kopt_panic_mmap)
         dump_memory_map();
 
-    if (DEBUG_QEMU_EXIT_ON_PANIC && !kopt_panic_kb)
-        debug_qemu_turn_off_machine();
-
-    if (kopt_panic_kb) {
+    if (KERNEL_PANIC_DEBUGGER && kopt_panic_kb) {
         __in_panic_debugger = true;
         panic_debugger();
+    } else if (DEBUG_QEMU_EXIT_ON_PANIC) {
+        debug_qemu_turn_off_machine();
     }
 
 end:

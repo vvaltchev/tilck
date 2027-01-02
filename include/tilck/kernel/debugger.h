@@ -4,14 +4,15 @@
 #include <tilck/common/basic_defs.h>
 
 /*
- * The debugger of the kernel: a prompt with a few commands, on a terminal.
+ * The debugger of the kernel: a prompt with a few commands, on a terminal. Each
+ * function is there only if the option with its name is on, KERNEL_*.
  *
  * panic_debugger() is for panic(), which calls it as its last thing when the
  * kernel has the boot option -panic_kb. When it returns, there is nothing left
  * to do but to halt the machine.
  *
  * runtime_debugger() is for a program, that gets there with the system call
- * TILCK_CMD_DEBUGGER_TOOL. It returns when the debugger ends.
+ * TILCK_CMD_DEBUGGER_TOOL. It returns when the debugger ends: 0, or an error.
  */
 void panic_debugger(void);
 int runtime_debugger(void);

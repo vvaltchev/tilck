@@ -294,6 +294,13 @@ do_args_validation(void)
         kopt_ttys = TTY_COUNT;
     }
 
+    if (kopt_panic_kb && !KERNEL_PANIC_DEBUGGER) {
+
+        /* Let panic() do what it does without the option */
+        printk("WARNING: Ignored -panic_kb: no panic debugger in the kernel\n");
+        kopt_panic_kb = false;
+    }
+
     handle_selftest_kopt();
 }
 

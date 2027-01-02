@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/config_debug.h>
+
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -1877,10 +1879,12 @@ int cmd_tty_rawkill(int argc, char **argv)
 /*
  * The debugger of the kernel runs on the controlling terminal of the program
  * that starts it. If there is none, that's an error: the debugger does not take
- * the one that is on the screen.
+ * the one that is on the screen. A kernel without that debugger has nothing to
+ * start, and the error is another one.
  */
 int cmd_tty_debugger(int argc, char **argv)
 {
+    const int expected_err = KERNEL_RUNTIME_DEBUGGER ? ENXIO : EINVAL;
     int rc, err, wstatus;
     pid_t pid;
 
@@ -1899,8 +1903,8 @@ int cmd_tty_debugger(int argc, char **argv)
 
         rc = syscall(TILCK_CMD_SYSCALL, TILCK_CMD_DEBUGGER_TOOL, 0, 0, 0, 0);
         err = errno;
-        printf("Debugger: rc: %d, errno: %d\n", rc, err);
-        exit(rc != -1 || err != ENXIO);
+        printf("rc: %d, errno: %d, expected: %d\n", rc, err, expected_err);
+        exit(rc != -1 || err != expected_err);
     }
 
     rc = waitpid(pid, &wstatus, 0);

@@ -27,6 +27,7 @@ SERIAL_PANIC = '@CMAKE_SOURCE_DIR@/tests/serial/panic'
 SERIAL_DEBUGGER = '@CMAKE_SOURCE_DIR@/tests/serial/debugger'
 SERIAL_FAILING = '@CMAKE_SOURCE_DIR@/tests/serial/failing'
 KERNEL_SELFTESTS = '@KERNEL_SELFTESTS@'
+KERNEL_PANIC_DEBUGGER = '@KERNEL_PANIC_DEBUGGER@'
 MOD_systests = '@MOD_systests@'
 USERAPPS_debugger = '@USERAPPS_debugger@'
 KERNEL_DIRECT_BOOT_FILE = '@KERNEL_DIRECT_BOOT_FILE@'
@@ -239,9 +240,9 @@ def run_in_shell(cmd, output):
 ###############################################################################
 
 # The directories of the tests that can run on this build. In the VMs for
-# riscv64 there is just one serial port. The tests in `panic` need a self test
-# that makes the kernel panic, and the module that lets a program call it. The
-# ones in `debugger` need the application with that name.
+# riscv64 there is just one serial port. The tests in `panic` need the debugger,
+# a self test that makes the kernel panic, and the module that lets a program
+# call it. The ones in `debugger` need the application with that name.
 def get_test_dirs():
 
     dirs = [SERIAL_TESTS]
@@ -249,7 +250,8 @@ def get_test_dirs():
     if ARCH in ['i386', 'x86_64']:
         dirs.append(SERIAL_TWO_PORTS)
 
-    if is_cmake_opt_enabled(KERNEL_SELFTESTS) and \
+    if is_cmake_opt_enabled(KERNEL_PANIC_DEBUGGER) and \
+       is_cmake_opt_enabled(KERNEL_SELFTESTS) and \
        is_cmake_opt_enabled(MOD_systests):
 
         dirs.append(SERIAL_PANIC)

@@ -23,6 +23,7 @@ $CM                                   \
         -DKRN_SHOW_LOGO=0             \
         -DKRN_SYMBOLS=0               \
         -DKERNEL_SELFTESTS=0          \
+        -DKERNEL_PANIC_DEBUGGER=0     \
         -DMOD_console=0               \
         -DMOD_fb=0                    \
         -DMOD_kb8042=0                \

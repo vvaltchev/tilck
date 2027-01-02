@@ -16,6 +16,8 @@
  * Where the two differ, in_panic() tells which one this is.
  */
 
+#include <tilck_gen_headers/config_debug.h>
+
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/color_defs.h>
 #include <tilck/common/printk.h>
@@ -36,6 +38,8 @@
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/system_mmap.h>
+
+#if KERNEL_PANIC_DEBUGGER
 
 /* What a run of the debugger has. It's on its stack: there can be many */
 struct debugger {
@@ -528,6 +532,8 @@ void panic_debugger(void)
     printk("Debugger exit: leaving the system fully halted.\n");
 }
 
+#if KERNEL_RUNTIME_DEBUGGER
+
 /*
  * At run time, it's the terminal of the program that asks for the debugger: the
  * one where the user typed its name, no matter which one is on the screen. As
@@ -539,3 +545,6 @@ int runtime_debugger(void)
 
     return t ? debugger_run(t) : -ENXIO;
 }
+
+#endif // #if KERNEL_RUNTIME_DEBUGGER
+#endif // #if KERNEL_PANIC_DEBUGGER

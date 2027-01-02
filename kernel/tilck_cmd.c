@@ -15,6 +15,7 @@
 
 typedef int (*tilck_cmd_func)(ulong, ulong, ulong, ulong);
 static int tilck_sys_run_selftest(const char *user_selftest);
+static int tilck_sys_debugger(void);
 static int tilck_call_fn_0(const char *fn_name);
 static int tilck_get_var_long(const char *var_name, long *buf);
 static int tilck_busy_wait(ulong n);
@@ -30,7 +31,7 @@ static void *tilck_cmds[TILCK_CMD_COUNT] = {
     [TILCK_CMD_DEBUG_PANEL] = NULL,
     [TILCK_CMD_TRACING_TOOL] = NULL,
     [TILCK_CMD_PS_TOOL] = NULL,
-    [TILCK_CMD_DEBUGGER_TOOL] = runtime_debugger,
+    [TILCK_CMD_DEBUGGER_TOOL] = tilck_sys_debugger,
     [TILCK_CMD_CALL_FUNC_0] = NULL,
     [TILCK_CMD_GET_VAR_LONG] = NULL,
     [TILCK_CMD_BUSY_WAIT] = NULL,
@@ -81,6 +82,14 @@ static int tilck_sys_run_selftest(const char *u_selftest)
 
     printk("Running self-test: %s\n", buf);
     return se_run(se);
+}
+
+static int tilck_sys_debugger(void)
+{
+    if (!KERNEL_RUNTIME_DEBUGGER)
+        return -EINVAL;
+
+    return runtime_debugger();
 }
 
 int sys_tilck_cmd(int cmd_n, ulong a1, ulong a2, ulong a3, ulong a4)

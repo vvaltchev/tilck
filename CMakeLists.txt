@@ -800,6 +800,30 @@ tilck_option(PANIC_SHOW_REGS
     HELP     "Show register contents on kernel panic"
 )
 
+tilck_option(KERNEL_PANIC_DEBUGGER
+    TYPE     BOOL
+    CATEGORY "Kernel Debug"
+    DEFAULT  ON
+    HELP     "Panic debugger: a prompt after a kernel panic"
+             "For a machine where no other debugger can be connected. With"
+             "the boot option -panic_kb (or -pk), a panic ends with a prompt"
+             "on the screen or on the serial port, with a few commands to"
+             "look at the memory of the kernel. With this option off,"
+             "-panic_kb does nothing. See docs/debugging.md."
+)
+
+tilck_option(KERNEL_RUNTIME_DEBUGGER
+    TYPE     BOOL
+    CATEGORY "Kernel Debug"
+    DEFAULT  ON
+    DEPENDS  KERNEL_PANIC_DEBUGGER
+    HELP     "Runtime debugger: the same prompt, from the shell"
+             "The application `debugger` starts the panic debugger on a"
+             "system that is running, and `quit` goes back to the shell."
+             "With this option off, the image does not have the application"
+             "and the kernel refuses its system call."
+)
+
 tilck_option(KERNEL_UBSAN
     TYPE     BOOL
     CATEGORY "Kernel Debug"
@@ -976,6 +1000,8 @@ list(
 
     # Shared boolean options ENABLED by default
     PANIC_SHOW_STACKTRACE
+    KERNEL_PANIC_DEBUGGER
+    KERNEL_RUNTIME_DEBUGGER
     DEBUG_CHECKS
     BOOTLOADER_LEGACY
     BOOTLOADER_EFI
@@ -1453,7 +1479,12 @@ endif()
 set(USERAPPS_play OFF CACHE BOOL "Include `play` in fatpart")
 set(USERAPPS_devshell ON CACHE BOOL "Include `devshell` in fatpart")
 set(USERAPPS_init ON CACHE BOOL "Include `init` in fatpart")
-set(USERAPPS_debugger ON CACHE BOOL "Include `debugger` in fatpart")
+
+if (KERNEL_RUNTIME_DEBUGGER)
+    set(USERAPPS_debugger ON CACHE BOOL "Include `debugger` in fatpart")
+else()
+    set(USERAPPS_debugger OFF)
+endif()
 
 if (MOD_debugpanel)
     set(USERAPPS_dp ON CACHE BOOL "Include `dp` in fatpart")
@@ -1614,7 +1645,7 @@ set(TILCK_EXPORTED_VARS
     KRN32_LIN_VADDR
     KERNEL_UBSAN TERM_BIG_SCROLL_BUF
     KERNEL_SYSCC KERNEL_FORCE_TC_ISYSTEM
-    PANIC_SHOW_REGS
+    PANIC_SHOW_REGS KERNEL_PANIC_DEBUGGER KERNEL_RUNTIME_DEBUGGER
     BOOTLOADER_POISON_MEMORY WCONV FAT_TEST_DIR
     PS2_DO_SELFTEST PS2_VERBOSE_DEBUG_LOG
     INIT_REPORT_PROC_EXIT
