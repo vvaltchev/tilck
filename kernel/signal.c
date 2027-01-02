@@ -400,8 +400,8 @@ kill_task_now_or_later(struct task *ti, void *regs, int signum)
  *   - sig_in_usermode: from arch_usermode_task_switch just before
  *     resuming a user task that wasn't running in the kernel.
  *
- *   - sig_in_fault: from fault_entry on a fault that didn't originate
- *     inside a syscall (so we deliver any HW-fault signal directly).
+ *   - sig_in_fault: from fault_entry on a fault that comes from user
+ *     mode (so we deliver any HW-fault signal directly).
  *
  * If a custom handler is installed, setup_sig_handler() saves the
  * current `regs` and signal mask to a sigframe on the user stack and

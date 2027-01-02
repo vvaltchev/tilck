@@ -314,7 +314,7 @@ handle_no_coproc_fault(regs_t *r)
     arch_task_members_t *const arch_fields =
         get_task_arch_fields(get_curr_task());
 
-    if (is_kernel_thread(get_curr_task())) {
+    if (!regs_in_usermode(r)) {
         panic("FPU instructions used in kernel outside an fpu_context!");
     }
 

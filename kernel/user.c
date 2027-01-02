@@ -89,7 +89,7 @@ void handle_cow_out_of_mem(regs_t *r)
         NOT_REACHED();
     }
 
-    if (!in_syscall(curr)) {
+    if (regs_in_usermode(r)) {
 
         /* User-mode CoW fault under memory pressure: kill the process. */
         printk("Out-of-memory: killing pid %d\n", get_curr_pid());

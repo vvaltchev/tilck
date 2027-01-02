@@ -27,7 +27,7 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
     struct task *curr = get_curr_task();
     arch_task_members_t *const arch_fields = get_task_arch_fields(curr);
 
-    if (is_kernel_thread(curr) || in_syscall(curr))
+    if (!regs_in_usermode(r))
         goto normal_illegal_fault;
 
     if (r->sstatus & SR_FS)

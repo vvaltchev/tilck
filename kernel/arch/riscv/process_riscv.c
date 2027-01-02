@@ -202,6 +202,11 @@ arch_specific_free_proc(struct process *pi)
     return;
 }
 
+/*
+ * The handlers below turn a fault of a program into a signal. The same fault in
+ * kernel mode is a bug of the kernel, no matter which task is running: after a
+ * signal, the same instruction would just fault again, forever. So, they panic.
+ */
 static void
 handle_fatal_error(regs_t *r, int signum)
 {
@@ -211,7 +216,7 @@ handle_fatal_error(regs_t *r, int signum)
 /* Access fault handler */
 void handle_generic_fault_int(regs_t *r, const char *fault_name)
 {
-    if (!get_curr_task() || is_kernel_thread(get_curr_task()))
+    if (!regs_in_usermode(r))
         panic("FAULT. Error: %s\n", fault_name);
 
     handle_fatal_error(r, SIGSEGV);
@@ -220,7 +225,7 @@ void handle_generic_fault_int(regs_t *r, const char *fault_name)
 /* Instruction illegal fault handler */
 void handle_inst_illegal_fault_int(regs_t *r, const char *fault_name)
 {
-    if (!get_curr_task() || is_kernel_thread(get_curr_task()))
+    if (!regs_in_usermode(r))
         panic("FAULT. Error: %s\n", fault_name);
 
     handle_fatal_error(r, SIGILL);
@@ -229,7 +234,7 @@ void handle_inst_illegal_fault_int(regs_t *r, const char *fault_name)
 /* Misaligned fault handler */
 void handle_bus_fault_int(regs_t *r, const char *fault_name)
 {
-    if (!get_curr_task() || is_kernel_thread(get_curr_task()))
+    if (!regs_in_usermode(r))
         panic("FAULT. Error: %s\n", fault_name);
 
     handle_fatal_error(r, SIGBUS);

@@ -307,10 +307,15 @@ void fault_entry(regs_t *r)
     /*
      * Pop the nested interrupt and process signals while preemption is
      * still disabled.
+     *
+     * Just for a fault that comes from user mode: the signals are delivered by
+     * changing the registers that the task has there. The kernel can fault out
+     * of a system call as well, when it writes the frame of a signal on a page
+     * to copy on write: then, `r` has its own registers.
      */
     pop_nested_interrupt();
 
-    if (!in_syscall(get_curr_task()))
+    if (regs_in_usermode(r))
         process_signals(get_curr_task(), sig_in_fault, r);
 
     /*

@@ -281,6 +281,11 @@ arch_specific_free_proc(struct process *pi)
     get_proc_arch_fields(pi)->ldt = NULL;
 }
 
+/*
+ * The handlers below turn a fault of a program into a signal. The same fault in
+ * kernel mode is a bug of the kernel, no matter which task is running: after a
+ * signal, the same instruction would just fault again, forever. So, they panic.
+ */
 static void
 handle_fatal_error(regs_t *r, int signum)
 {
@@ -290,7 +295,7 @@ handle_fatal_error(regs_t *r, int signum)
 /* General protection fault handler */
 void handle_gpf(regs_t *r)
 {
-    if (!get_curr_task() || is_kernel_thread(get_curr_task()))
+    if (!regs_in_usermode(r))
         panic("General protection fault. Error: %p\n", r->err_code);
 
     handle_fatal_error(r, SIGSEGV);
@@ -299,7 +304,7 @@ void handle_gpf(regs_t *r)
 /* Illegal instruction fault handler */
 void handle_ill(regs_t *r)
 {
-    if (!get_curr_task() || is_kernel_thread(get_curr_task()))
+    if (!regs_in_usermode(r))
         panic("Illegal instruction fault. Error: %p\n", r->err_code);
 
     handle_fatal_error(r, SIGILL);
@@ -308,7 +313,7 @@ void handle_ill(regs_t *r)
 /* Division by zero fault handler */
 void handle_div0(regs_t *r)
 {
-    if (!get_curr_task() || is_kernel_thread(get_curr_task()))
+    if (!regs_in_usermode(r))
         panic("Division by zero fault. Error: %p\n", r->err_code);
 
     handle_fatal_error(r, SIGFPE);
@@ -317,21 +322,16 @@ void handle_div0(regs_t *r)
 /* Coproc fault handler */
 void handle_cpf(regs_t *r)
 {
-    if (!get_curr_task() || is_kernel_thread(get_curr_task()))
+    if (!regs_in_usermode(r))
         panic("Co-processor (fpu) fault. Error: %p\n", r->err_code);
 
     handle_fatal_error(r, SIGFPE);
 }
 
-static inline bool is_fault_in_user_mode(regs_t *r)
-{
-    return (r->cs & 3) == 3;
-}
-
 /* Debug fault handler: a program has the trap flag set, or it ran `int1` */
 void handle_debug(regs_t *r)
 {
-    if (!is_fault_in_user_mode(r))
+    if (!regs_in_usermode(r))
         panic("Debug fault in kernel mode. EIP: %p\n", TO_PTR(r->eip));
 
     handle_fatal_error(r, SIGTRAP);
@@ -340,7 +340,7 @@ void handle_debug(regs_t *r)
 /* Bad TSS fault handler: a program ran `iret` with the NT flag set */
 void handle_bad_tss(regs_t *r)
 {
-    if (!is_fault_in_user_mode(r))
+    if (!regs_in_usermode(r))
         panic("Bad TSS fault in kernel mode. EIP: %p\n", TO_PTR(r->eip));
 
     handle_fatal_error(r, SIGSEGV);
