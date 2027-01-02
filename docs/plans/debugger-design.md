@@ -187,11 +187,14 @@ stops where it ends. Then a small routine pushes the words again, and calls a C
 function with a variable number of arguments. So the compiler's own rules for
 them go on working, on every architecture, with nothing to write by hand.
 
-**An `ASSERT` needs even less.** Its text, its file and its line are constants.
-They can stay in the image, as a small record. A failed `ASSERT` puts the
-address of the record in a register and jumps: no stack at all. A debug build
-for i386 has about 1,640 of them (counted in the binary), and each one now
-pushes three arguments.
+**An `ASSERT` needs even less.** Its text, its file, its line and its own
+address are constants, in a small record among the read-only data. A failed
+`ASSERT` puts the address of the record in a register and jumps: no stack at all
+[done: an `ASSERT` that fails with the stack pointer at 0x1000]. For a while the
+record was right after the jump, in the code: a word less, but every `ASSERT`
+broke the disassembly of what comes after it, in `objdump` and in GDB. A debug
+build for i386 has about 1,640 of them: now they take 32 KB less of code, and 26
+KB more of read-only data.
 
 **If there is no stack left even for the call,** the call itself is a double
 fault on i386, which has its own stack already. The text of the message is lost,
@@ -1032,7 +1035,8 @@ debugger.
 **Bytes** [done, on i386]. In the smallest configuration, `minimal`, the new
 code is **6.3 KB**, and 1.7 KB of old code are gone. A release build has 13 KB
 more of code and constants, self tests included: it's made to be fast and not
-small. Today's debugger is 5.2 KB [seen].
+small. A debug build has 9 KB more, thanks to the new `ASSERT`. Today's debugger
+is 5.2 KB [seen].
 
 **Memory, all reserved in the image, none allocated** [done]: the stack of the
 world 8 KB, the stack for the double fault 2 KB, the page directory 4 KB, the
@@ -1058,7 +1062,7 @@ the cases.
 | Kind of failure | How a test causes it | On i386 |
 |---|---|---|
 | Kernel stack overflow | A function with a local array as big as the stack. | [done] |
-| No stack left | `panic()` with room just for its arguments. | [done] |
+| No stack left | `panic()` with room just for its arguments, and an `ASSERT` with none at all. | [done] |
 | Broken frame pointer | Garbage in the register, then `panic()`. | [done] |
 | Broken stack pointer at a fault | The same for the stack pointer, then a fault. | [done] inside the world |
 | Broken page directory | Zero its entries, but the ones of the stack in use and of the kernel. | [done] |

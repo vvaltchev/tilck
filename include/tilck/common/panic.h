@@ -55,9 +55,8 @@ static ALWAYS_INLINE bool in_kernel_shutdown(void)
 /* VERIFY is like ASSERT, but it's always enabled */
 #define VERIFY(x)                                                     \
     do {                                                              \
-        if (UNLIKELY(!(x))) {                                         \
-            assert_failed(#x , __FILE__, __LINE__);                   \
-        }                                                             \
+        if (UNLIKELY(!(x)))                                           \
+            ASSERT_FAILED(#x);                                        \
     } while (0)
 
 

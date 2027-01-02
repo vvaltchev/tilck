@@ -27,8 +27,14 @@ volatile bool __in_panic_debugger;
  */
 ulong panic_state;
 
-/* Called by panic_entry.S */
-void panic_main(regs_t *r);
+/* Called by panic_entry.S. For a call of panic(), `assertion` is NULL */
+void panic_main(regs_t *r, const struct assert_info *assertion);
+
+/* ASSERT_FAILED() writes this struct in assembly */
+STATIC_ASSERT(OFFSET_OF(struct assert_info, ip) == 0);
+STATIC_ASSERT(OFFSET_OF(struct assert_info, expr) == 4);
+STATIC_ASSERT(OFFSET_OF(struct assert_info, file) == 8);
+STATIC_ASSERT(OFFSET_OF(struct assert_info, line) == 12);
 
 /* Right after the call of a C function, in each entry point of the kernel */
 extern char asm_fault_entry_ret[];
@@ -253,9 +259,10 @@ read_panic_call(ulong pdir, ulong esp, struct panic_call *call)
     }
 }
 
-void panic_main(regs_t *r)
+void panic_main(regs_t *r, const struct assert_info *assertion)
 {
     const bool in_double_fault = is_double_fault_handler_running();
+    struct assert_info assert_copy = {0};
     struct panic_call call = {0};
     struct panic_info info;
     ulong pdir;
@@ -271,18 +278,29 @@ void panic_main(regs_t *r)
     world_enter();
     pdir = world_get_kernel_pdir();
 
-    read_panic_call(pdir, r->useresp, &call);
-    r->eip = call.ret_addr;
-    r->esp = r->useresp + sizeof(ulong);
+    if (assertion) {
+
+        dbg_read(pdir, (ulong)assertion, &assert_copy, sizeof(assert_copy));
+        r->eip = assert_copy.ip;
+        r->esp = r->useresp;
+
+    } else {
+
+        read_panic_call(pdir, r->useresp, &call);
+        r->eip = call.ret_addr;
+        r->esp = r->useresp + sizeof(ulong);
+    }
 
     info = (struct panic_info) {
         .fmt = TO_PTR(call.fmt),
         .args = call.args,
+        .assertion = assertion ? &assert_copy : NULL,
         .regs = r,
         .walk = {
             .pdir = pdir,
             .ip = r->eip,
             .fp = r->ebp,
+            .exact_ip = !!assertion,
         },
     };
 

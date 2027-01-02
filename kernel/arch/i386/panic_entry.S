@@ -23,22 +23,20 @@ old_ecx:
 .section .text
 
 .global panic
+.global asm_assert_failed
 .global arch_call_with_args
 
 /*
- * NORETURN void panic(const char *fmt, ...)
- *
  * It uses no stack: the kernel can be here because there is none left. The
  * first thing is to load ours. Then, all the registers go there, in a regs_t,
  * as they were at the time of the panic, the flags too: up to `pushf`, no
- * instruction changes them, but for the interrupt flag. The return address and
- * the arguments stay on the old stack: panic_main() reads them there.
+ * instruction changes them, but for the interrupt flag.
  *
  * A panic in the middle of the report has to leave alone the top of the stack,
  * where the report goes back to. All the rest has no use anymore: so, it takes
  * the lower half.
  */
-FUNC(panic):
+.macro enter_panic_stack
 
     cli
     mov [old_esp], esp
@@ -62,9 +60,33 @@ FUNC(panic):
     save_base_regs
     push 0                      # custom_flags
     push 0                      # kernel_resume_eip
-
     cld
-    push esp                    # the argument: regs_t *
+
+.endm
+
+/*
+ * NORETURN void panic(const char *fmt, ...)
+ *
+ * The return address and the arguments stay on the old stack: panic_main()
+ * reads them there.
+ */
+FUNC(panic):
+
+    enter_panic_stack
+    push 0                      # no struct assert_info
+    jmp call_panic_main
+
+END_FUNC(panic)
+
+/* An ASSERT jumps here, with a struct assert_info * in EAX: see assert.h */
+FUNC(asm_assert_failed):
+
+    enter_panic_stack
+    push eax
+
+call_panic_main:
+    lea eax, [esp + 4]
+    push eax                    # regs_t *
     call panic_main
 
 #if KERNEL_PANIC_DEBUGGER
@@ -72,11 +94,11 @@ FUNC(panic):
      * It returns only when there is a debugger to run, with all that the CPU
      * was using before, but the stack.
      */
-    mov esp, [esp + 4 + REGS_USERESP_OFF]
+    mov esp, [esp + 8 + REGS_USERESP_OFF]
     call panic_run_debugger
 #endif
 
-END_FUNC(panic)
+END_FUNC(asm_assert_failed)
 
 /*
  * void arch_call_with_args(printf_like_func func,

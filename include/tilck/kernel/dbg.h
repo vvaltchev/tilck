@@ -204,6 +204,9 @@ struct panic_info {
     const char *fmt;        /* what panic() has been called with */
     const ulong *args;      /* and the words after that, good or not */
 
+    /* Or, in place of the two above, the ASSERT that has failed */
+    const struct assert_info *assertion;
+
     /* From who called panic(), or from the function that had a double fault */
     struct frame_walk walk;
     const regs_t *regs;

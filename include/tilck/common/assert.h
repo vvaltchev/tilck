@@ -19,6 +19,45 @@
 
 NORETURN void assert_failed(const char *expr, const char *file, int line);
 
+/* What a failed ASSERT knows of itself */
+struct assert_info {
+    ulong ip;               /* where it is, in the code */
+    const char *expr;
+    const char *file;
+    int line;
+};
+
+#if defined(__i386__) && defined(__TILCK_KERNEL__) && \
+   !defined(UNIT_TEST_ENVIRONMENT)
+
+    /*
+     * In the kernel, an ASSERT that fails uses no stack: maybe there is none
+     * left. It jumps to asm_assert_failed(), which goes on as panic() does,
+     * with the address of a struct assert_info in EAX. As this is not a call,
+     * it's the struct that says where the ASSERT is: just one register is lost.
+     */
+    #define ASSERT_FAILED(expr)                                       \
+        do {                                                          \
+            asmVolatile("1:\n\t"                                      \
+                        "movl $2f, %%eax\n\t"                         \
+                        "jmp asm_assert_failed\n\t"                   \
+                        ".pushsection .rodata.assert, \"a\"\n\t"      \
+                        ".balign 4\n"                                 \
+                        "2:\n\t"                                      \
+                        ".long 1b, %c0, %c1, %c2\n\t"                 \
+                        ".popsection"                                 \
+                        : /* no output */                             \
+                        : "i" (expr), "i" (__FILE__), "i" (__LINE__)  \
+            );                                                        \
+            __builtin_unreachable();                                  \
+        } while (0)
+
+#else
+
+    #define ASSERT_FAILED(expr) assert_failed(expr, __FILE__, __LINE__)
+
+#endif
+
 #ifdef ASSERT
     #undef ASSERT
 #endif
@@ -27,9 +66,8 @@ NORETURN void assert_failed(const char *expr, const char *file, int line);
 
     #define ASSERT(x)                                                 \
         do {                                                          \
-            if (UNLIKELY(!(x))) {                                     \
-                assert_failed(#x , __FILE__, __LINE__);               \
-            }                                                         \
+            if (UNLIKELY(!(x)))                                       \
+                ASSERT_FAILED(#x);                                    \
         } while (0)
 
 #else

@@ -115,7 +115,16 @@ static void print_trap_name(struct frame_walk *w)
  */
 static void report_text(void *unused)
 {
+    const struct assert_info *const a = info->assertion;
     const ulong fmt = (ulong)info->fmt;
+
+    panic_fmt[0] = 0;
+
+    if (a) {
+        report_printf("ASSERTION '%s' FAILED in %s:%i\n",
+                      a->expr, a->file, a->line);
+        return;
+    }
 
     if (!dbg_read_str(info->walk.pdir, fmt, panic_fmt, sizeof(panic_fmt))) {
         dbg_printf("panic(%p): the message is not readable\n", info->fmt);

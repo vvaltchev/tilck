@@ -183,6 +183,20 @@ CASES = [
     ),
 
     PanicCase(
+        name='no_stack',
+        what='an ASSERT that fails with no stack at all',
+        cmd='selftest panic_no_stack',
+        expected=[
+            BANNER,
+            r"^ASSERTION 'read_cr3\(\) == 0' FAILED in .+/se_panic\.c:\d+$",
+            TASK,
+            func('selftest_panic_no_stack'),
+            func('se_internal_run'),
+            SMALL_WORLD_OK,
+        ],
+    ),
+
+    PanicCase(
         name='strings',
         what='a bad pointer for a %s in the middle of good ones',
         cmd='selftest panic_strings',

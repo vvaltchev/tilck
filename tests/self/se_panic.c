@@ -332,6 +332,16 @@ void selftest_panic_stack_full(void)
 }
 REGISTER_SELF_TEST(panic_stack_full, se_manual, &selftest_panic_stack_full)
 
+/* A failed ASSERT uses no stack: not a word of this one can be written */
+void selftest_panic_no_stack(void)
+{
+    set_test_part();
+    disable_interrupts_forced();
+    asmVolatile("mov $0x1000, %esp");
+    VERIFY(read_cr3() == 0);
+}
+REGISTER_SELF_TEST(panic_no_stack, se_manual, &selftest_panic_no_stack)
+
 void selftest_panic_no_guard(void)
 {
     panic_report_set_test_part(&cause_fault_with_no_guard);
