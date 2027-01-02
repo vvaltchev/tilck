@@ -112,6 +112,17 @@ sb16_check_version(void)
     return 0;
 }
 
+/*
+ * Did the card raise an interrupt, that nobody has acknowledged yet? After the
+ * initialization, this is the only one that uses the mixer.
+ */
+bool
+sb16_is_irq_pending(void)
+{
+    outb(DSP_MIXER, MIXER_IRQ_STATUS);
+    return inb(DSP_MIXER_DATA) & (MIXER_IRQ_8_BIT | MIXER_IRQ_16_BIT);
+}
+
 void
 sb16_program_dma(u8 bits, u32 buf_sz)
 {

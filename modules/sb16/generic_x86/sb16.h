@@ -18,6 +18,11 @@
 #define DSP_8_BIT_ACK      DSP_READ_STATUS
 #define DSP_16_BIT_ACK     0x22F
 
+/* A register of the mixer: which interrupts of the card are pending */
+#define MIXER_IRQ_STATUS   0x82
+#define MIXER_IRQ_8_BIT    0x01
+#define MIXER_IRQ_16_BIT   0x02
+
 #define DSP_16_BIT_PROG    0xB0
 #define DSP_8_BIT_PROG     0xC0
 #define DSP_AUTO_INIT      0x06
@@ -50,6 +55,7 @@ extern struct sb16_info sb16_info;
 u8 sb16_get_irq(void);
 int sb16_detect_dsp_hw_and_reset(void);
 int sb16_check_version(void);
+bool sb16_is_irq_pending(void);
 void sb16_program_dma(u8 bits, u32 buf_sz);
 void sb16_program(struct tilck_sound_params *params, u32 buf_sz);
 void sb16_generate_test_sound(void);

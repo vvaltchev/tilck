@@ -114,6 +114,9 @@ sb16_handle_irq(void *ctx)
 {
     struct task *sleeping_owner = NULL;
 
+    if (!sb16_is_irq_pending())
+        return IRQ_NOT_HANDLED;    /* it's of another device on the same line */
+
     irq_lock_acquire(&sb16_lock);
     {
         SB16_DBG("sb16, irq, completed slot: %u\n", sb16_slot);
