@@ -673,3 +673,62 @@ int cmd_vfork2(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
     return 0;
 }
+
+/*
+ * vfork_fork: a vforked process calls fork(). `mem` is private memory, in two
+ * page tables: the process shares it with its parent, and its child has a copy.
+ */
+#define VFORK_FORK_SIZE          (8 * MB)
+
+static bool vfork_fork_check(const volatile char *mem, char first, char last)
+{
+    return mem[0] == first && mem[VFORK_FORK_SIZE - 1] == last;
+}
+
+static void vfork_fork_family(void *unused)
+{
+    volatile char *mem;
+    int rc, pid, wstatus;
+    bool ok;
+
+    mem = mmap(NULL,
+               VFORK_FORK_SIZE,
+               PROT_READ | PROT_WRITE,
+               MAP_ANONYMOUS | MAP_PRIVATE,
+               -1,
+               0);
+    DEVSHELL_CMD_ASSERT(mem != MAP_FAILED);
+    mem[0] = mem[VFORK_FORK_SIZE - 1] = 'p';
+    pid = vfork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        mem[0] = 'v';
+
+        if (!(pid = fork())) {
+            ok = vfork_fork_check(mem, 'v', 'p');
+            mem[0] = mem[VFORK_FORK_SIZE - 1] = 'f';
+            _exit(!ok || !vfork_fork_check(mem, 'f', 'f'));
+        }
+
+        ok = pid > 0 && waitpid(pid, &wstatus, 0) == pid && !wstatus;
+        ok = ok && vfork_fork_check(mem, 'v', 'p');
+        mem[VFORK_FORK_SIZE - 1] = 'w';
+        _exit(!ok);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
+    DEVSHELL_CMD_ASSERT(vfork_fork_check(mem, 'v', 'w'));
+}
+
+/*
+ * The child of a vforked process is as any other: it has its own memory, and
+ * nobody else is in there. So, all of that goes away with it.
+ */
+int cmd_vfork_fork(int argc, char **argv)
+{
+    check_mem_given_back(&vfork_fork_family);
+    return 0;
+}
