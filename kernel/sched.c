@@ -1681,6 +1681,9 @@ int send_signal_to_group(int pgid, int sig)
 
         struct process *pi = ti->pi;
 
+        if (pi->pgid == pgid)
+            fork_signals_add(pi, sig);
+
         if (pi->pgid == pgid && pi != curr_pi && pi->pid != 1) {
 
             if (pi->pid != pgid)
@@ -1726,6 +1729,9 @@ int send_signal_to_session(int sid, int sig)
     while ((ti = bintree_in_order_visit_next(&ctx))) {
 
         struct process *pi = ti->pi;
+
+        if (pi->pgid == sid)
+            fork_signals_add(pi, sig);
 
         if (pi->pgid == sid && pi != curr_pi && pi->pid != 1) {
 

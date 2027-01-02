@@ -282,6 +282,7 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     pi->graphics_tty = NULL;      /* the same */
     pi->automatic_reaping = false;
     pi->vforked = false;
+    pi->forking = false;          /* the parent is in a fork() now, not us */
 
     if (new_pdir != parent_pi->pdir) {
 

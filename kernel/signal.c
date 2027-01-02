@@ -573,22 +573,26 @@ static void continue_stopped_task(struct task *ti)
  * decides. That's an effect of the send, no matter if the signal is blocked,
  * ignored or handled. Therefore, a stop signal and SIGCONT are never pending
  * at the same time.
+ *
+ * NOTE: SIGSTOP is never pending for a task, as it stops it at once. It can be
+ * in the set of a fork().
  */
-static void discard_opposite_signals(struct task *ti, int signum)
+static void discard_opposite_signals(ulong *set, int signum)
 {
     switch (signum) {
 
         case SIGCONT:
-            del_pending_sig(ti, SIGTSTP);
-            del_pending_sig(ti, SIGTTIN);
-            del_pending_sig(ti, SIGTTOU);
+            __del_sig(set, SIGSTOP);
+            __del_sig(set, SIGTSTP);
+            __del_sig(set, SIGTTIN);
+            __del_sig(set, SIGTTOU);
             break;
 
         case SIGSTOP:
         case SIGTSTP:
         case SIGTTIN:
         case SIGTTOU:
-            del_pending_sig(ti, SIGCONT);
+            __del_sig(set, SIGCONT);
             break;
     }
 }
@@ -618,7 +622,7 @@ static void do_send_signal(struct task *ti, int signum, int fl)
     if (is_task_dying(ti) || is_sigkill_pending(ti))
         return; /* no signals allowed */
 
-    discard_opposite_signals(ti, signum);
+    discard_opposite_signals(ti->sa_pending, signum);
 
     /* SIGCONT has this effect also when it's ignored, masked or handled */
     if (signum == SIGCONT)
@@ -724,6 +728,54 @@ err_end:
     return rc;
 }
 
+void fork_signals_begin(struct process *pi)
+{
+    preempt_lock_acquire(&pi->signals_lock);
+    {
+        bzero(pi->fork_signals, sizeof(pi->fork_signals));
+        pi->forking = true;
+    }
+    preempt_lock_release(&pi->signals_lock);
+}
+
+void fork_signals_add(struct process *pi, int signum)
+{
+    if (!signum)
+        return; /* see do_send_signal() */
+
+    preempt_lock_acquire(&pi->signals_lock);
+    {
+        if (pi->forking) {
+            discard_opposite_signals(pi->fork_signals, signum);
+            __add_sig(pi->fork_signals, signum);
+        }
+    }
+    preempt_lock_release(&pi->signals_lock);
+}
+
+void fork_signals_end(struct process *pi, struct task *child)
+{
+    ulong set[K_SIGACTION_MASK_WORDS];
+    ulong any = 0;
+
+    preempt_lock_acquire(&pi->signals_lock);
+    {
+        for (int i = 0; i < K_SIGACTION_MASK_WORDS; i++)
+            any |= (set[i] = pi->fork_signals[i]);
+
+        pi->forking = false;
+    }
+    preempt_lock_release(&pi->signals_lock);
+
+    if (!child || !any)
+        return; /* almost always, there is nothing to send */
+
+    for (int sig = 1; sig < _NSIG; sig++) {
+        if (__is_sig_set(set, sig))
+            send_signal(child->tid, sig, SIG_FL_PROCESS);
+    }
+}
+
 /*
  * Does `ti` have a signal to take before it goes back to user mode? It can be
  * any task: this is for the switch to it.
@@ -800,6 +852,8 @@ static int kill_each_task(void *obj, void *arg)
 {
     struct task *ti = obj;
     int sig = *(int *)arg;
+
+    fork_signals_add(ti->pi, sig);
 
     if (ti != get_curr_task() && !is_kernel_thread(ti)) {
         send_signal(ti->tid, sig, false);
