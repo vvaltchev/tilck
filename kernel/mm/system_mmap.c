@@ -469,6 +469,25 @@ void mem_region_to_str(const struct mem_region *m, char *buf, size_t size)
              m->len / KB);
 }
 
+bool is_mem_region_ram(const struct mem_region *m)
+{
+    /* These two are RAM that nobody can allocate: "reserved", in the map */
+    if (m->extra & (MEM_REG_EXTRA_KERNEL | MEM_REG_EXTRA_RAMDISK))
+        return true;
+
+    /*
+     * On a PC, the first 64 KB and what is in the first MB but not in the map
+     * of the firmware, as the window of the video card. The second one is
+     * "available" just because we need to map it: see mmap.c.
+     */
+    if (m->extra & MEM_REG_EXTRA_LOWMEM)
+        return false;
+
+    return m->type == MULTIBOOT_MEMORY_AVAILABLE        ||
+           m->type == MULTIBOOT_MEMORY_ACPI_RECLAIMABLE ||
+           m->type == MULTIBOOT_MEMORY_NVS;
+}
+
 void dump_memory_map(void)
 {
     struct mem_region ma;

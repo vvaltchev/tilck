@@ -35,6 +35,12 @@ const char *mem_region_extra_to_str(u32 e);
 void mem_region_to_str(const struct mem_region *m, char *buf, size_t size);
 void dump_memory_map(void);
 
+/*
+ * Is the region RAM, and not the memory of a device? For who has to read there
+ * with no trust in the address: on a device, a read can have side effects.
+ */
+bool is_mem_region_ram(const struct mem_region *m);
+
 static ALWAYS_INLINE int
 get_mem_regions_count(void)
 {

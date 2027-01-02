@@ -19,6 +19,7 @@
 #include <tilck/kernel/irq.h>
 #include <tilck/kernel/net.h>
 #include <tilck/kernel/kmalloc.h>
+#include <tilck/kernel/dbg.h>
 #include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/elf_loader.h>
@@ -273,6 +274,7 @@ read_multiboot_info(void)
 
     /* Set system's memory map based on what was provided to us via multiboot */
     system_mmap_set(mbi);
+    dbg_save_ram_map();
 
 out:
     read_multiboot_info_passed = true;

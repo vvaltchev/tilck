@@ -16,6 +16,11 @@ include(${PROJ_ROOT}/other/cmake/errors.cmake)
 include(${PROJ_ROOT}/other/cmake/compiler_flags.cmake)
 include(${PROJ_ROOT}/kernel/sources.cmake)
 
+# Only i386 uses this code, for now: see docs/plans/debugger-design.md
+if (NOT ARCH STREQUAL "i386")
+    list(FILTER KERNEL_NOARCH_SOURCES EXCLUDE REGEX "/kernel/dbg/")
+endif()
+
 include_directories(${PROJ_ROOT}/include)
 include_directories(${PROJ_ROOT}/include/system_headers)
 include_directories(${NOARCH_DIR}/acpica/${VER_ACPICA})
