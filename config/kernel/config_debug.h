@@ -62,8 +62,8 @@
 
     #define STRTAB_MAX_SIZE            ( 128 * KB)
 #else
-    #define SYMTAB_MAX_SIZE            ( 256 * KB)
-    #define STRTAB_MAX_SIZE            ( 256 * KB)
+    #define SYMTAB_MAX_SIZE            ( 384 * KB)
+    #define STRTAB_MAX_SIZE            ( 384 * KB)
 #endif
 
 
