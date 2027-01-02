@@ -67,3 +67,4 @@ void asm_user_copy_fault(void) { NOT_REACHED(); }
 void asm_do_bogomips_loop(void) { NOT_REACHED(); }
 void asm_nop_loop(void) { NOT_REACHED(); }
 void context_switch(void) { NOT_REACHED(); }
+void context_switch_take_signals(void) { NOT_REACHED(); }

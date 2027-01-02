@@ -73,6 +73,7 @@ struct riscv_arch_task_members {
 };
 
 NORETURN void context_switch(regs_t *r);
+NORETURN void context_switch_take_signals(regs_t *r);
 
 static ALWAYS_INLINE int regs_intnum(regs_t *r)
 {

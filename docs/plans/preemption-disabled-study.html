@@ -825,7 +825,7 @@ end in another</summary>
     <code>do_execve_int()</code></td>
     <td><code>switch_to_task()</code>, in the task that runs next</td></tr>
 <tr><td><code>process_signals()</code>'s callers, for a signal that kills</td>
-    <td><code>kill_task_now_or_later()</code>, just before
+    <td><code>kill_curr_task()</code>, just before
     <code>terminate_process()</code></td></tr>
 <tr><td>the first instruction of the kernel: the counter starts at 1</td>
     <td>the first switch, at the end of <code>kmain()</code></td></tr>

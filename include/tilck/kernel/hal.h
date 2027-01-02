@@ -179,6 +179,12 @@
             NOT_REACHED();
         }
 
+        NORETURN static ALWAYS_INLINE void
+        context_switch_take_signals(regs_t *r)
+        {
+            NOT_REACHED();
+        }
+
     #else // defined(UNIT_TEST_ENVIRONMENT)
 
         #error Non-test aarch64 is not supported

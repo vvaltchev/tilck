@@ -23,6 +23,7 @@ int send_signal_to_group(int pgid, int sig);
 int send_signal_to_session(int sid, int sig);
 int send_signal2(int pid, int tid, int signum, int flags);
 bool process_signals(void *curr, enum sig_state new_sig_state, void *regs);
+bool has_signals_to_take(void *ti);
 int take_ignored_and_stop_signals(void *curr);
 bool curr_task_takes_signal(int signum);
 void set_temp_sig_mask(const ulong *mask);

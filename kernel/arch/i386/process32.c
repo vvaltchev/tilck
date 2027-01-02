@@ -214,7 +214,7 @@ save_curr_fpu_ctx_if_enabled(void)
 void
 arch_usermode_task_switch(struct task *ti)
 {
-    regs_t *state = ti->state_regs;
+    DEBUG_ONLY(regs_t *state = ti->state_regs);
     ASSERT(!is_kernel_thread(ti));
 
     if (get_curr_pdir() != ti->pi->pdir)
@@ -226,11 +226,9 @@ arch_usermode_task_switch(struct task *ti)
      */
     gdt_load_user_entries(ti);
 
-    if (!ti->running_in_kernel) {
-        ASSERT(!(state->custom_flags & REGS_FL_FPU_ENABLED) ==
-               !is_fpu_enabled_for_task(ti));
-        process_signals(ti, sig_in_usermode, state);
-    }
+    ASSERT(ti->running_in_kernel ||
+           !(state->custom_flags & REGS_FL_FPU_ENABLED) ==
+           !is_fpu_enabled_for_task(ti));
 
     if (is_fpu_enabled_for_task(ti)) {
         hw_fpu_enable();

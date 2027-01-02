@@ -106,15 +106,6 @@ int pop_sig_frame(regs_t *r, ulong *mask)
     return 0;
 }
 
-void setup_pause_trampoline(regs_t *r)
-{
-#if defined(__x86_64__) || defined(KERNEL_TEST)
-    NOT_IMPLEMENTED();
-#else
-    regs_set_ip(r, pause_trampoline_user_vaddr);
-#endif
-}
-
 void
 switch_to_task_safety_checks(struct task *curr, struct task *next)
 {
@@ -452,6 +443,15 @@ switch_to_task(struct task *ti)
      * the task goes back to user mode, if that's not by a system call.
      */
     set_kernel_stack(task_get_kernel_stack_top(ti));
+
+    /*
+     * A task takes its signals by itself, on its own kernel stack. If it goes
+     * back to user mode from here, it has to do that on the way. No signal can
+     * come between this check and user mode, as the interrupts are disabled.
+     */
+    if (!running_in_kernel(ti) && UNLIKELY(has_signals_to_take(ti)))
+        context_switch_take_signals(state);
+
     context_switch(state);
 }
 

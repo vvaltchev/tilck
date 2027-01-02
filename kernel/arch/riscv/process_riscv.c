@@ -157,17 +157,15 @@ void set_kernel_stack(ulong stack_ptr)
 void
 arch_usermode_task_switch(struct task *ti)
 {
-    regs_t *state = ti->state_regs;
+    DEBUG_ONLY(regs_t *state = ti->state_regs);
     ASSERT(!is_kernel_thread(ti));
 
     if (get_curr_pdir() != ti->pi->pdir) {
         set_curr_pdir(ti->pi->pdir);
     }
 
-    if (!running_in_kernel(ti)) {
-        ASSERT(!(state->sstatus & SR_FS) == !is_fpu_enabled_for_task(ti));
-        process_signals(ti, sig_in_usermode, state);
-    }
+    ASSERT(running_in_kernel(ti) ||
+           !(state->sstatus & SR_FS) == !is_fpu_enabled_for_task(ti));
 
     if (is_fpu_enabled_for_task(ti)) {
         restore_fpu_regs(ti, false);

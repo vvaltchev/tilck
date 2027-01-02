@@ -6,4 +6,3 @@
 extern const ulong vdso_begin;
 extern const ulong vdso_end;
 extern const ulong post_sig_handler_user_vaddr;
-extern const ulong pause_trampoline_user_vaddr;

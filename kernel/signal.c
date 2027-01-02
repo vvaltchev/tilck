@@ -366,29 +366,16 @@ static int make_signal_deadly(struct task *ti, int signum)
     return signum;
 }
 
-static void
-kill_task_now_or_later(struct task *ti, void *regs, int signum)
+static NORETURN void kill_curr_task(int signum)
 {
-    if (ti == get_curr_task()) {
-
-        /* We can terminate the task immediately */
-        enable_preemption();
-        terminate_process(0, signum);
-        NOT_REACHED();
-
-    } else {
-
-        /*
-         * We have to setup a trampoline to any syscall. The signal has to be
-         * pending: otherwise, that syscall would just sleep.
-         */
-        add_pending_sig(ti, signum);
-        setup_pause_trampoline(regs);
-    }
+    enable_preemption();
+    terminate_process(0, signum);
+    NOT_REACHED();
 }
 
 /*
- * Try to deliver a pending signal to `ti`.
+ * Try to deliver a pending signal to `ti`, the current task, which is on its
+ * way back to user mode with the registers `regs`.
  *
  * Called from three code paths, identified by `sig_state`:
  *
@@ -397,8 +384,8 @@ kill_task_now_or_later(struct task *ti, void *regs, int signum)
  *     value, which setup_sig_handler() will preserve in the saved
  *     sigframe so sigreturn restores it correctly).
  *
- *   - sig_in_usermode: from arch_usermode_task_switch just before
- *     resuming a user task that wasn't running in the kernel.
+ *   - sig_in_usermode: from usermode_take_signals, right after the switch
+ *     to a task that wasn't running in the kernel.
  *
  *   - sig_in_fault: from fault_entry on a fault that comes from user
  *     mode (so we deliver any HW-fault signal directly).
@@ -412,8 +399,8 @@ kill_task_now_or_later(struct task *ti, void *regs, int signum)
  * other trace of a running handler: a process can also leave it with
  * longjmp(). The other pending signals are delivered on the way out of
  * rt_sigreturn, as of any other syscall. Returns true.
- * For default-action-terminate (or SIGKILL on the current task),
- * kill_task_now_or_later() runs terminate_process() which is NORETURN.
+ * For default-action-terminate (or SIGKILL), kill_curr_task() runs
+ * terminate_process(), which is NORETURN.
  *
  * History note: an older sig_pre_syscall hook used to fire from the
  * syscall dispatcher BEFORE the body ran, intending "signal arrived
@@ -436,16 +423,17 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
     struct task *ti = __ti;
 
     ASSERT(!is_preemption_enabled());
-    ASSERT(ti == get_curr_task() || sig_state == sig_in_usermode);
+    ASSERT(ti == get_curr_task());
+    ASSERT(regs_in_usermode(regs));
 
     /*
      * The way back to user space: a task with a stop pending stops here, before
      * any other signal is looked at. The other signals wait for SIGCONT, but
-     * SIGKILL, which ends the stop. A task switched to in user mode, which may
-     * not be the current one yet, has none pending: a stop made it STOPPED at
-     * once, as it was not in the kernel. See task_stop().
+     * SIGKILL, which ends the stop. A task that has just been switched to in
+     * user mode has none pending: a stop made it STOPPED at once, as it was not
+     * in the kernel. See task_stop().
      */
-    ASSERT(!ti->stop_pending || ti == get_curr_task());
+    ASSERT(!ti->stop_pending || sig_state != sig_in_usermode);
 
     if (UNLIKELY(ti->stop_pending))
         stop_curr_task();
@@ -489,12 +477,9 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
              * We got a FAULT while trying to setup the user stack. As on Linux,
              * SIGSEGV kills the process, even if it has a handler: there would
              * be no room for that one either. No message for that: a user
-             * program can do it at will, and here we can be deep in a task
-             * switch, with little room on the kernel stack.
+             * program can do it at will.
              */
-            sig = make_signal_deadly(ti, SIGSEGV);
-            kill_task_now_or_later(ti, regs, sig);
-            return true;
+            kill_curr_task(make_signal_deadly(ti, SIGSEGV));
         }
 
         block_all_signals(ti);
@@ -502,7 +487,7 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
     } else {
 
         /* SIGKILL, or a signal with the default action that is to terminate */
-        kill_task_now_or_later(ti, regs, sig);
+        kill_curr_task(sig);
     }
 
     return true;
@@ -730,6 +715,15 @@ end:
 err_end:
     preempt_lock_release(&tasks_lock);
     return rc;
+}
+
+/*
+ * Does `ti` have a signal to take before it goes back to user mode? It can be
+ * any task: this is for the switch to it.
+ */
+bool has_signals_to_take(void *ti)
+{
+    return get_first_pending_sig(ti) > 0;
 }
 
 /*

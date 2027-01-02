@@ -62,6 +62,11 @@ NORETURN static ALWAYS_INLINE void context_switch(regs_t *r)
     NOT_IMPLEMENTED();
 }
 
+NORETURN static ALWAYS_INLINE void context_switch_take_signals(regs_t *r)
+{
+    NOT_IMPLEMENTED();
+}
+
 static ALWAYS_INLINE void *regs_get_stack_ptr(regs_t *r)
 {
     return TO_PTR(r->rsp);

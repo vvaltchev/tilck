@@ -18,6 +18,7 @@
 .global sysenter_entry
 .global debug_fault_in_kernel
 .global context_switch
+.global context_switch_take_signals
 .global soft_interrupt_resume
 
 FUNC(sysenter_entry):
@@ -180,6 +181,23 @@ FUNC(context_switch):
                # in special occasions (e.g. sysenter/sysexit).
 
 END_FUNC(context_switch)
+
+/*
+ * As context_switch(), for a task that goes back to user mode and has signals
+ * to take: before the jump, call usermode_take_signals() on the kernel stack of
+ * the task, which is empty but for its registers.
+ */
+FUNC(context_switch_take_signals):
+
+    add esp, 4     # Discard the return-addr.
+    pop esp        # Make ESP = regs
+    xor ebp, ebp   # The stack of the old task is not there: no backtrace in it
+    push esp       # The argument: regs
+    call usermode_take_signals
+    add esp, 4
+    ret            # To `kernel_resume_eip`, as in context_switch
+
+END_FUNC(context_switch_take_signals)
 
 # Tell GNU ld to not worry about us having an executable stack
 .section .note.GNU-stack,"",@progbits

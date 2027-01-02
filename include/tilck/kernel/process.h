@@ -217,5 +217,4 @@ int setup_sig_handler(regs_t *r,
                       const ulong *mask,
                       ulong user_func,
                       int signum);
-void setup_pause_trampoline(regs_t *r);
 

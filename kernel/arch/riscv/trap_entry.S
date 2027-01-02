@@ -8,6 +8,7 @@
 .global asm_trap_entry
 .global asm_trap_entry_resume
 .global context_switch
+.global context_switch_take_signals
 
 .align 3
 FUNC(asm_trap_entry):
@@ -87,4 +88,19 @@ FUNC(context_switch):
                # 'kernel_yield_resume'
 
 END_FUNC(context_switch)
+
+/*
+ * As context_switch(), for a task that goes back to user mode and has signals
+ * to take: before the jump, call usermode_take_signals() on the kernel stack of
+ * the task, which is empty but for its registers.
+ */
+FUNC(context_switch_take_signals):
+
+    mv sp, a0      # Make SP = regs. It remains in a0 too: it's the argument
+    mv s0, zero    # The stack of the old task is not there: no backtrace in it
+    call usermode_take_signals
+    REG_L ra, 37 * RISCV_SZPTR(sp)
+    ret            # To `kernel_resume_pc`, as in context_switch
+
+END_FUNC(context_switch_take_signals)
 

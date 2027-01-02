@@ -1111,10 +1111,62 @@ static void sigh_fork_child(void)
     DEVSHELL_CMD_ASSERT(res == 1);
 }
 
-/* Test that both processes come back from a handler that calls fork() */
+/*
+ * As fork(), but with no signal blocked in the child: the one of the libc makes
+ * the system call with all of them blocked.
+ */
+static int sigh_raw_fork(void)
+{
+#if defined(SYS_fork)
+    return syscall(SYS_fork);
+#else
+    return syscall(SYS_clone, (long)SIGCHLD, 0L, 0L, 0L, 0L);
+#endif
+}
+
+/*
+ * A new process gets two signals, each with a handler. On Tilck, it usually has
+ * both before it runs for the first time: so, the kernel writes the frame of
+ * the first one on a stack that is still to copy on write. That's a fault of
+ * the kernel, and the second signal has to wait: it's not the moment for it.
+ */
+static void sigh_fork_signals(void)
+{
+    int pid, rc, res;
+
+    sigh_install(SIGUSR1, &sigh_count_handler);
+    sigh_install(SIGUSR2, &sigh_count_handler);
+
+    pid = sigh_raw_fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        /* Just if it has run before the signals */
+        for (int i = 0; i < 1000 && sigh_count < 2; i++)
+            usleep(1000);
+
+        _exit(sigh_count);
+    }
+
+    rc = kill(pid, SIGUSR1);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = kill(pid, SIGUSR2);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    res = sigh_wait_end(pid);
+    printf("Handlers in the new process: %d, expected: 2\n", res);
+    DEVSHELL_CMD_ASSERT(res == 2);
+}
+
+/*
+ * Test that both processes come back from a handler that calls fork(), and that
+ * a new process can have signals to take before it does anything.
+ */
 int cmd_sigh_fork(int argc, char **argv)
 {
     sigh_run("fork() in a handler", &sigh_fork_child, 0);
+    sigh_run("Signals for a new process", &sigh_fork_signals, 0);
     return 0;
 }
 
@@ -1423,5 +1475,71 @@ int cmd_sigh_stack(int argc, char **argv)
     printf("The handler has run %d times\n", runs);
     res = sigh_stack_run(SIGUSR1, p + 2 * page_size - 16, NULL);
     DEVSHELL_CMD_ASSERT(res);
+    return 0;
+}
+
+/* Stay in user mode until the handler of SIGUSR1 has run */
+static void sigh_switch_child(void)
+{
+    for (u32 i = 0; i < 2000 * 1000 * 1000 && !sigh_count; i++) { }
+    _exit(sigh_count);
+}
+
+/*
+ * Test that a signal handler has nothing to do with the system call of another
+ * process, interrupted in the middle of a copy from user memory.
+ *
+ * Here, execve() reads a long array of pointers, without a NULL at the end: it
+ * goes on until a page that is not there, and it fails with EFAULT. That's what
+ * this process does all the time, while its child is in user mode and has a
+ * signal to take. So, when a tick of the timer gives the CPU to the child, the
+ * kernel writes the frame of the signal in the middle of that copy. After that,
+ * the copy has to go on, and to end in the same way.
+ */
+int cmd_sigh_switch(int argc, char **argv)
+{
+    const size_t page_size = getpagesize();
+    const size_t len = 16 * page_size;
+    int pid, rc, wstatus;
+    char **args;
+
+    args = mmap(NULL,
+                len + page_size,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS,
+                -1,
+                0);
+    DEVSHELL_CMD_ASSERT(args != (void *)-1);
+    rc = munmap((char *)args + len, page_size);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (size_t i = 0; i < len / sizeof(args[0]); i++)
+        args[i] = "arg";
+
+    sigh_install(SIGUSR1, &sigh_count_handler);
+
+    for (int i = 0; i < 3; i++) {
+
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid)
+            sigh_switch_child();
+
+        usleep(1000); /* let it start: when we wake up, it loses the CPU */
+        rc = kill(pid, SIGUSR1);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        do {
+            rc = execve(get_devshell_path(), args, NULL);
+            DEVSHELL_CMD_ASSERT(rc == -1 && errno == EFAULT);
+            rc = waitpid(pid, &wstatus, WNOHANG);
+        } while (!rc);
+
+        DEVSHELL_CMD_ASSERT(rc == pid);
+        DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 1);
+    }
+
+    sigh_install(SIGUSR1, SIG_DFL);
     return 0;
 }

@@ -30,13 +30,6 @@ ret
 mov eax, 173 # sys_rt_sigreturn_impl()
 int 0x80     # do the syscall
 
-.align 4
-# When we cannot immediately KILL a task != current, we make it call sys_pause()
-# and it will be killed after the task switch, in handle_syscall().
-.pause_trampoline:
-mov eax, 29 # sys_pause()
-int 0x80
-
 .space 4096-(.-vdso_begin), 0
 vdso_end:
 
@@ -48,10 +41,6 @@ vdso_end:
 .global post_sig_handler_user_vaddr
 post_sig_handler_user_vaddr:
 .long USER_VDSO_VADDR + (offset .post_sig_handler - vdso_begin)
-
-.global pause_trampoline_user_vaddr
-pause_trampoline_user_vaddr:
-.long USER_VDSO_VADDR + (offset .pause_trampoline - vdso_begin)
 
 # Tell GNU ld to not worry about us having an executable stack
 .section .note.GNU-stack,"",@progbits

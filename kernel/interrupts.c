@@ -288,6 +288,34 @@ void user_fault_disable_preemption(regs_t *r)
     push_nested_interrupt(regs_intnum(r));
 }
 
+/*
+ * A task that goes back to user mode, from a task switch, comes here first if
+ * it has signals to take: see context_switch_take_signals(). It's the current
+ * task already, on its own kernel stack, and there is nothing there but its
+ * registers: as at the end of a fault that comes from user mode. So, this does
+ * the same.
+ */
+void usermode_take_signals(regs_t *r)
+{
+    struct task *const curr = get_curr_task();
+
+    ASSERT(!are_interrupts_enabled());
+    ASSERT(is_preemption_enabled());
+    ASSERT(regs_in_usermode(r));
+    ASSERT(!curr->running_in_kernel);
+
+    curr->running_in_kernel++;
+    disable_preemption();
+    enable_interrupts_forced();
+
+    process_signals(curr, sig_in_usermode, r);
+
+    /* As in fault_entry(): nobody can send a signal from now on */
+    disable_interrupts_forced();
+    enable_preemption_nosched();
+    curr->running_in_kernel--;
+}
+
 void fault_entry(regs_t *r)
 {
     /*
