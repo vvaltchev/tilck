@@ -320,7 +320,12 @@ ramfs_read_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
         const size_t to_read = (size_t)MIN3(page_rem, (offt)c->left, file_rem);
         size_t n;
 
-        block = ramfs_find_block(inode, page);
+        /* The block stays there after this: see the top of blocks.c.h */
+        preempt_lock_acquire(&inode->blocks_lock);
+        {
+            block = ramfs_find_block(inode, page);
+        }
+        preempt_lock_release(&inode->blocks_lock);
 
         if (block)
             n = io_copy_to(c, block->vaddr + page_off, to_read);
@@ -444,7 +449,7 @@ ramfs_write_nolock(struct ramfs_handle *rh, struct io_cursor *c, offt *pos)
         *pos += (offt)n;
 
         if (*pos > inode->fsize)
-            inode->fsize = *pos;
+            ramfs_inode_extend(inode, *pos);
 
         if (n < to_write) {
 

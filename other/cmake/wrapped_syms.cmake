@@ -30,6 +30,7 @@ set(
     copy_str_from_user
     copy_from_user
     user_prepare_range
+    bintree_find_internal
     load_elf_program
     setup_process
 

@@ -34,6 +34,7 @@ extern "C" {
 #include <tilck/kernel/fs/vfs_base.h>
 #include <tilck/kernel/elf_loader.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/bintree.h>
 
 #define DEF_0(x, n, ret) DECL_FUNCS_0(n, ret)
 #define DEF_1(x, n, ret, t1) DECL_FUNCS_1(n, ret, t1)

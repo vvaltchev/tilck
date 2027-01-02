@@ -191,8 +191,8 @@ enum lock_rank {
     LRANK_SIGNALS         = 6100,
 
     /*
-     * ramfs_inode.blocks_lock: the blocks of a file, and who maps them. FREE
-     * with the ones above.
+     * ramfs_inode.blocks_lock: the blocks of a file, its size, and who maps
+     * them. FREE with the ones above.
      */
     LRANK_FILE_BLOCKS     = 6400,
 

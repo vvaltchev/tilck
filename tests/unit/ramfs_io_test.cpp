@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -566,6 +567,182 @@ public:
         KernelSingleton::debug_preempt_lock_acquired(l);
     }
 };
+
+/* As long as it's there, the preemption is enabled: it's a task's context */
+struct with_preemption {
+
+    const int saved_count = get_preempt_disable_count();
+
+    with_preemption() {
+        force_enable_preemption();
+    }
+
+    ~with_preemption() {
+        while (get_preempt_disable_count() < saved_count)
+            disable_preemption();
+    }
+};
+
+/*
+ * Runs `other` in the middle of a look at a tree, after the first node, if the
+ * preemption is enabled there: so, if another task can run.
+ */
+class preempted_lookup : public KernelSingleton {
+
+    static preempted_lookup *instance;
+    cmpfun_ptr real_cmp = nullptr;
+
+    static long cmp(const void *obj, const void *value) {
+
+        const long rc = instance->real_cmp(obj, value);
+
+        if (is_preemption_enabled() && instance->other)
+            exchange(instance->other, nullptr)();
+
+        return rc;
+    }
+
+public:
+
+    function<void()> other;
+
+    preempted_lookup() {
+        instance = this;
+    }
+
+    void *
+    bintree_find_internal(void *root,
+                          const void *value,
+                          cmpfun_ptr func,
+                          long off) override
+    {
+        real_cmp = func;
+        return KernelSingleton::bintree_find_internal(root, value, &cmp, off);
+    }
+};
+
+preempted_lookup *preempted_lookup::instance;
+
+/*
+ * A read() looks for the block of the second page. Meanwhile, a page fault of
+ * another process gives a block to the third one: the root of the tree was the
+ * first block, and it becomes the second one. The data has to be found anyway.
+ */
+TEST_F(ramfs_mmap, read_while_a_page_fault_adds_a_block)
+{
+    vector<char> data(PAGE_SIZE);
+
+    kwrite(0, 'a', PAGE_SIZE);
+    kwrite(PAGE_SIZE, 'b', PAGE_SIZE);
+    set_file_pages(3);
+
+    {
+        ramfs_mapper m(h, 64 * MB, 3, rw_prot);
+        preempted_lookup lookup;
+        with_preemption task_context;
+
+        lookup.other = [&] { EXPECT_TRUE(m.fault(2, true)); };
+        EXPECT_EQ(vfs_pread(h, data.data(), PAGE_SIZE, PAGE_SIZE),
+                  (ssize_t)PAGE_SIZE);
+    }
+
+    EXPECT_EQ(count(data.begin(), data.end(), 'b'), (ssize_t)PAGE_SIZE);
+}
+
+/*
+ * Counts how many times what a page fault sees, as told by `look`, changes out
+ * of the sections of the lock of a file.
+ */
+class unlocked_changes : public KernelSingleton {
+
+    const function<bool()> look;
+    bool last = false;
+    bool looking = false;
+    bool in_section = false;
+
+public:
+
+    int count = 0;
+
+    unlocked_changes(const function<bool()> &f) : look(f) {
+        check();
+        count = 0;
+    }
+
+    void check() {
+
+        bool curr;
+
+        if (looking)
+            return;
+
+        looking = true;
+        curr = look();
+        looking = false;
+
+        count += curr != last && !in_section;
+        last = curr;
+    }
+
+    void debug_preempt_lock_acquired(struct preempt_lock *l) override {
+
+        if (!looking && l->rank == LRANK_FILE_BLOCKS) {
+            check();
+            in_section = true;
+        }
+
+        KernelSingleton::debug_preempt_lock_acquired(l);
+    }
+
+    void enable_preemption() override {
+
+        KernelSingleton::enable_preemption();
+
+        if (!looking && is_preemption_enabled()) {
+            check();
+            in_section = false;
+        }
+    }
+};
+
+/*
+ * The size of a file changes with the lock of its blocks held, the only one
+ * that a page fault acquires. On i386 the size is two words: otherwise, a page
+ * fault could find just one of them changed.
+ */
+TEST_F(ramfs_mmap, size_changes_with_the_lock_of_the_blocks)
+{
+    const struct {
+        const char *what;
+        size_t old_pages;
+        function<void()> change;
+    } cases[] = {
+        { "write",    1, [&] { kwrite(PAGE_SIZE, 'b', 1); } },
+        { "truncate", 1, [&] { set_file_pages(2); }         },
+        { "truncate", 2, [&] { set_file_pages(1); }         },
+    };
+
+    ulong va = 64 * MB;
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    for (const auto &c : cases) {
+
+        SCOPED_TRACE(string(c.what) + " from " + to_string(c.old_pages));
+        set_file_pages(c.old_pages);
+
+        /* Another address for each case: nobody un-maps these pages */
+        va += MB;
+        ramfs_mapper m(h, va, 2, PROT_READ);
+        with_preemption task_context;
+        unlocked_changes watcher([&] { return m.fault(1, false); });
+
+        c.change();
+        watcher.check();
+        EXPECT_EQ(watcher.count, 0);
+    }
+}
 
 /*
  * A process that maps the file with mmap(), the current one, and another one

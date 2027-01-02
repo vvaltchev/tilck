@@ -74,7 +74,7 @@ struct ramfs_inode {
 
     tilck_ino_t ino;
     enum vfs_entry_type type;
-    struct preempt_lock blocks_lock;   /* the blocks and who maps them */
+    struct preempt_lock blocks_lock;   /* the blocks, the size, the mappings */
     struct rwlock_wp rwlock;
     nlink_t nlink;
     mode_t mode;

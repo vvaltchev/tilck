@@ -31,6 +31,8 @@ DEF_4(real, copy_str_from_user, int, void *, const void *, size_t, size_t *);
 DEF_4(real, create_dev_file, int, const char *, u16, u16, void **);
 DEF_3(real, copy_from_user, int, void *, const void *, size_t);
 DEF_3(real, user_prepare_range, int, void *, size_t, bool);
+DEF_4(real, bintree_find_internal, void *,
+      void *, const void *, cmpfun_ptr, long);
 DEF_1(real, find_addr_of_symbol, ulong, const char *);
 DEF_3(real, load_elf_program, int,
       const char *, char *, struct elf_program_info *);
