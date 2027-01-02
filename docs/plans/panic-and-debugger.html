@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A panic that always reports, and a debugger that trusts nothing</title>
+<style>
+:root {
+    --bg: #fbfaf7;
+    --fg: #1d1f21;
+    --muted: #5f6368;
+    --rule: #dcd8cf;
+    --panel: #f2efe8;
+    --code-bg: #efece4;
+    --accent: #a5491f;
+    --link: #1f5fa5;
+    --ok: #2e6b3a;
+    --warn: #9a6a00;
+    --bad: #a12b2b;
+    --add-bg: #dff1e2;
+    --del-bg: #fae3e1;
+    --add-strong: #a9dcb3; --del-strong: #f2b3ae;
+    --hl: #ffe27a;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #17181a;
+        --fg: #e3e1dc;
+        --muted: #9a9ca0;
+        --rule: #34363a;
+        --panel: #202225;
+        --code-bg: #23262a;
+        --accent: #e08a5b;
+        --link: #7fb2ea;
+        --ok: #7fc48d;
+        --warn: #d9b35a;
+        --bad: #e58080;
+        --add-bg: #1c3523;
+        --del-bg: #43201f;
+        --add-strong: #2f6a3e; --del-strong: #7c2f2c;
+        --hl: #6f5a00;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.6 var(--sans);
+}
+main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem 6rem; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; letter-spacing: -.01em; }
+h2 {
+    font-size: 1.45rem; margin: 3.5rem 0 1rem; padding-top: 1rem;
+    border-top: 2px solid var(--rule);
+}
+h3 { font-size: 1.12rem; margin: 2.2rem 0 .6rem; }
+p, ul, ol, table, pre, .note { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.4rem; }
+li { margin-bottom: .3rem; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre {
+    font-family: var(--mono); font-size: .86em;
+    font-variant-ligatures: none;
+}
+code { background: var(--code-bg); padding: .08em .32em; border-radius: 3px; }
+.lede { font-size: 1.08rem; color: var(--muted); margin-bottom: 1.5rem; }
+.meta { color: var(--muted); font-size: .9rem; margin-bottom: 2rem; }
+.id {
+    font-family: var(--mono); font-size: .82em; font-weight: 600;
+    color: var(--accent); white-space: nowrap;
+}
+.note {
+    background: var(--panel); border-left: 3px solid var(--accent);
+    padding: .8rem 1rem; border-radius: 0 5px 5px 0;
+}
+.note > :last-child { margin-bottom: 0; }
+.tbl { overflow-x: auto; margin-bottom: 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 0; }
+th, td {
+    text-align: left; vertical-align: top; padding: .5rem .65rem;
+    border-bottom: 1px solid var(--rule);
+}
+th {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); border-bottom: 2px solid var(--rule); white-space: nowrap;
+}
+td.diff { color: var(--bad); font-weight: 600; }
+td.was { background: var(--del-bg); }
+td.now { background: var(--add-bg); }
+tr.grp td {
+    font-size: .78rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); font-weight: 600; padding-top: 1rem;
+}
+.pill {
+    display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .03em;
+    padding: .05rem .45rem; border-radius: 999px; border: 1px solid currentColor;
+    white-space: nowrap;
+}
+.pill.warn { color: var(--warn); }
+.pill.ok { color: var(--ok); }
+.pill.muted { color: var(--muted); }
+details.more {
+    border-left: 3px solid var(--rule); padding: 0 0 0 1rem;
+    margin: 0 0 1rem;
+}
+details.more > summary {
+    cursor: pointer; color: var(--link); font-size: .9rem; padding: .15rem 0;
+}
+details.more[open] > summary { margin-bottom: .7rem; }
+details.more > :last-child { margin-bottom: 0; }
+.short {
+    background: var(--panel); border-radius: 6px; padding: .8rem 1rem;
+    margin: 0 0 1rem;
+}
+.short > :last-child { margin-bottom: 0; }
+.short ul { margin: .35rem 0 .6rem; }
+.cap { color: var(--muted); font-size: .88rem; }
+svg.dia {
+    display: block; width: 100%; height: auto; margin: 0 0 .5rem;
+    font-family: var(--sans);
+}
+svg.dia text { fill: var(--fg); font-size: 12.5px; }
+svg.dia text.m { fill: var(--muted); }
+svg.dia text.b { font-weight: 700; }
+svg.dia .mono { font-family: var(--mono); font-size: 11.5px; }
+svg.dia text.lab {
+    fill: var(--muted); font-size: 11px; font-weight: 700;
+    letter-spacing: .06em;
+}
+svg.dia text.badt { fill: var(--bad); }
+svg.dia text.okt { fill: var(--ok); }
+svg.dia .bx { fill: var(--panel); stroke: var(--rule); }
+svg.dia .sec { fill: var(--add-bg); stroke: var(--ok); }
+svg.dia .win { fill: var(--del-bg); stroke: var(--bad); stroke-dasharray: 5 3; }
+svg.dia .emp { fill: none; stroke: var(--rule); stroke-dasharray: 2 3; }
+svg.dia .arb { fill: none; stroke: var(--bad); stroke-width: 1.6; }
+svg.dia .aro { fill: none; stroke: var(--ok); stroke-width: 1.6; }
+svg.dia .dash { stroke-dasharray: 4 3; }
+.hdb { fill: var(--bad); }
+.hdo { fill: var(--ok); }
+svg.dia .dotb { fill: var(--bad); }
+svg.dia .doto { fill: var(--ok); }
+.gd {
+    border: 1px solid var(--rule); border-radius: 6px; margin-bottom: 1.5rem;
+    margin-top: 1.2rem;
+    background: var(--bg);
+    width: min(92vw, 94rem);
+    margin-left: calc((100% - min(92vw, 94rem)) / 2);
+}
+.gd-head {
+    background: var(--panel); padding: .4rem .8rem; font-size: .8rem;
+    color: var(--muted); display: flex; gap: .4rem 1rem; flex-wrap: wrap;
+    justify-content: space-between; border-radius: 6px 6px 0 0;
+}
+.gd-cols {
+    display: grid; grid-template-columns: 1fr 1fr; font-size: .72rem;
+    text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    border-top: 1px solid var(--rule); font-weight: 600;
+}
+.gd-cols > div { padding: .25rem .8rem; }
+.gd-cols > div + div { border-left: 1px solid var(--rule); }
+.gd-cols code { text-transform: none; letter-spacing: 0; }
+.gd-step { border-top: 1px solid var(--rule); }
+.gd-note {
+    display: flex; gap: .6rem; padding: .55rem .8rem; font-size: .9rem;
+    line-height: 1.45; background: var(--panel);
+}
+.gd-note .n {
+    flex: none; width: 1.45rem; height: 1.45rem; border-radius: 50%;
+    background: var(--accent); color: var(--bg); font-weight: 700;
+    font-size: .78rem; display: flex; align-items: center;
+    justify-content: center;
+}
+.gd-panes { display: grid; grid-template-columns: 1fr 1fr; }
+.pane { min-width: 0; background: var(--code-bg); }
+.pane + .pane { border-left: 1px solid var(--rule); }
+.pane pre {
+    margin: 0; border-radius: 0; padding: .45rem 0; font-size: .76rem;
+    line-height: 1.5; overflow-x: auto; background: none;
+}
+.pane pre .l {
+    display: block; position: relative; padding: 0 .7rem 0 1.5rem;
+    min-width: max-content;
+}
+.pane pre .l.add { background: var(--add-bg); }
+.pane pre .l.del { background: var(--del-bg); }
+.pane pre .l.add::before, .pane pre .l.del::before {
+    position: absolute; left: .5rem; font-weight: 700;
+}
+.pane pre .l.add::before { content: "+"; color: var(--ok); }
+.pane pre .l.del::before { content: "\2212"; color: var(--bad); }
+.pane pre .l.gap { color: var(--muted); font-style: italic; }
+.gd mark, mark.demo {
+    background: var(--hl); color: inherit; border-radius: 2px;
+    padding: 0 .12em; cursor: help; border-bottom: 1px dotted currentColor;
+}
+.gd mark:hover, .gd mark:focus { outline: 2px solid var(--accent); }
+#tip {
+    position: fixed; z-index: 20; max-width: 26rem; background: var(--fg);
+    color: var(--bg); padding: .45rem .65rem; border-radius: 5px;
+    font: .82rem/1.4 var(--sans); box-shadow: 0 3px 12px rgba(0, 0, 0, .3);
+    pointer-events: none;
+}
+#tip[hidden] { display: none; }
+.gd-legend { font-size: .9rem; color: var(--muted); }
+.gd-legend .lg { padding: 0 .35em; border-radius: 2px; white-space: nowrap; }
+.gd-legend .lg.add { background: var(--add-bg); color: var(--fg); }
+.gd-legend .lg.del { background: var(--del-bg); color: var(--fg); }
+.gd-legend mark.demo { color: var(--fg); cursor: default; }
+@media (max-width: 1000px) {
+    .gd { width: auto; margin-left: 0; }
+    .gd-cols { display: none; }
+    .gd-panes { grid-template-columns: 1fr; }
+    .pane + .pane { border-left: 0; border-top: 1px dashed var(--rule); }
+    .pane.old::before, .pane.new::before {
+        display: block; padding: .25rem .8rem 0; font: 600 .7rem var(--sans);
+        text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+    }
+    .pane.old::before { content: "Today"; }
+    .pane.new::before { content: "Proposed"; }
+    .pane.new.done::before { content: "Now"; }
+}
+nav.toc {
+    background: var(--panel); padding: 1rem 1.25rem; border-radius: 6px;
+    columns: 2; column-gap: 2rem; font-size: .93rem;
+}
+nav.toc ol { margin: 0; padding-left: 1.3rem; }
+nav.toc li { break-inside: avoid; }
+@media (max-width: 640px) { nav.toc { columns: 1; } }
+dl.q dt { font-weight: 600; margin-top: 1.2rem; }
+dl.q dd { margin: .25rem 0 0 0; }
+dl.q dd p { margin-bottom: .4rem; }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: .8rem; margin: 0 0 1.2rem; }
+.stat { background: var(--panel); border-radius: 6px; padding: .7rem .9rem; }
+.stat b { display: block; font-size: 1.7rem; line-height: 1.15; }
+.stat span { font-size: .85rem; color: var(--muted); }
+@media (max-width: 640px) { .stats { grid-template-columns: 1fr 1fr; } }
+ol.find > li { margin-bottom: .75rem; }
+details.grp {
+    border: 1px solid var(--rule); border-radius: 6px; margin: 0 0 .5rem;
+    padding: 0 .9rem;
+}
+details.grp > summary {
+    cursor: pointer; padding: .5rem 0; display: flex; gap: .3rem .7rem;
+    flex-wrap: wrap; align-items: baseline;
+}
+details.grp > summary .t { font-weight: 600; flex: 1 1 20rem; }
+details.grp > summary .w { color: var(--muted); font-size: .85rem; }
+details.grp[open] > summary { border-bottom: 1px solid var(--rule); margin-bottom: .8rem; }
+.facts { font-size: .92rem; margin: 0 0 1rem; }
+.facts div { display: grid; grid-template-columns: 9.5rem 1fr; gap: .6rem; padding: .15rem 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.inv td { font-size: .84rem; line-height: 1.45; }
+.inv td:first-child { min-width: 11rem; }
+.inv code { font-size: .95em; }
+.inv { width: min(92vw, 94rem); margin-left: calc((100% - min(92vw, 94rem)) / 2); background: var(--bg); }
+details.grp .inv, details.more .inv { width: 100%; margin-left: 0; }
+.cl {
+    display: inline-block; min-width: 1.35rem; text-align: center; font-weight: 700;
+    font-size: .78rem; border-radius: 4px; padding: 0 .3rem; border: 1px solid currentColor;
+}
+.cl.a { color: var(--link); } .cl.b { color: var(--ok); } .cl.c { color: var(--muted); }
+.cl.d { color: var(--fg); } .cl.e { color: var(--warn); }
+.h-U { color: var(--bad); font-weight: 600; } .h-A { color: var(--warn); font-weight: 600; }
+.h-B { color: var(--ok); font-weight: 600; } .h-S { color: var(--muted); font-weight: 600; }
+svg.dia .hot { fill: var(--del-bg); stroke: var(--bad); }
+svg.dia .cold { fill: var(--panel); stroke: var(--muted); }
+svg.dia .ln { stroke: var(--muted); stroke-width: 1.3; fill: none; }
+svg.dia text.w600 { font-weight: 600; }
+.hdm { fill: var(--muted); }
+.gd.one { width: auto; margin-left: 0; }
+.one .gd-panes { grid-template-columns: 1fr; }
+.nw { white-space: nowrap; }
+
+.ans { margin-top: .5rem; }
+/* c7: a site with its code and what there is to say */
+.gd.site .gd-panes { grid-template-columns: minmax(0, 11fr) minmax(0, 9fr); }
+.pane.say {
+    background: var(--panel); padding: .6rem .95rem; font-size: .9rem;
+    line-height: 1.45;
+}
+.pane.say p { margin: 0 0 .6rem; }
+.pane.say p:last-child { margin: 0; }
+.pane.say .k {
+    display: block; font-size: .68rem; text-transform: uppercase;
+    letter-spacing: .06em; color: var(--muted); font-weight: 600;
+}
+@media (max-width: 62rem) {
+    .gd.site .gd-panes { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<!-- The arrow heads that the diagrams share -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdb"/></marker>
+<marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdo"/></marker>
+<marker id="ahm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="hdm"/></marker>
+</defs>
+</svg>
+
+<main>
+
+<h1>A panic that always reports, and a debugger that trusts nothing</h1>
+<p class="lede">
+When the kernel breaks, the code that tells us why must not depend on what has
+just broken.
+</p>
+<p class="meta">
+2027-01-01 &middot; the design of <code>panic()</code> and of Tilck&rsquo;s own
+debugger, with your decisions of the same day &middot; checked with a prototype
+in QEMU, which was thrown away
+</p>
+
+<div class="note">
+<p><b>How to read this.</b> Chapter 1 is the whole page in two minutes. Every
+chapter begins with its short version; the rest is folded. A
+<mark class="demo" title="Like this one: every highlight says why it is there.">highlight</mark>
+in the code has a note that appears when the pointer is on it.</p>
+<p><b>Status.</b> <span class="pill warn">proposal</span> Nothing of it is in
+the tree yet. The first step, the robust <code>panic()</code> on i386, is being
+written now. There is one open question for you, in
+<a href="#decisions">chapter 11</a>.</p>
+<p><b>How sure a claim is.</b>
+<span class="pill ok">seen</span> the prototype did it &middot;
+<span class="pill muted">read</span> read in the code or in a manual &middot;
+<span class="pill warn">not tried</span> only designed.</p>
+</div>
+
+<nav class="toc">
+<ol>
+    <li><a href="#short">The short version</a></li>
+    <li><a href="#today">What goes wrong today</a></li>
+    <li><a href="#world">The small world</a></li>
+    <li><a href="#report">The report of a panic</a></li>
+    <li><a href="#read">The checked read</a></li>
+    <li><a href="#debugger">The debugger: three situations</a></li>
+    <li><a href="#hang">A kernel that hangs says it by itself</a></li>
+    <li><a href="#commands">The commands</a></li>
+    <li><a href="#machines">riscv64, and the real machines</a></li>
+    <li><a href="#steps">The steps, the cost, the tests</a></li>
+    <li><a href="#decisions">What you decided, and what is open</a></li>
+    <li><a href="#wrong">What can still go wrong</a></li>
+</ol>
+</nav>
+
+<!-- ===================================================================== -->
+<h2 id="short">1. The short version</h2>
+
+<div class="stats">
+<div class="stat"><b>4 of 11</b><span>kinds of damage give an empty screen today</span></div>
+<div class="stat"><b>11 of 11</b><span>gave a complete report with the prototype</span></div>
+<div class="stat"><b>5 + 28 KB</b><span>of code and of memory, in every kernel (an estimate)</span></div>
+<div class="stat"><b>0</b><span>instructions added to the scheduler, to the system calls and to the task switch</span></div>
+</div>
+
+<svg class="dia" viewBox="0 0 900 300" role="img" aria-label="Today, panic() goes through the current task, printk, the tty, the terminal and the driver of the screen, and each of them may be what is broken. With the small world, panic() enters a world of its own, that writes to the screen and to the serial port by itself. The kernel is only data, which it reaches with a checked read.">
+<text class="lab" x="0" y="14">TODAY</text>
+<rect class="bx" x="0" y="26" width="90" height="44" rx="5"/>
+<text class="b mono" x="45" y="52" text-anchor="middle">panic()</text>
+<rect class="hot" x="125" y="26" width="120" height="44" rx="5"/>
+<text x="185" y="52" text-anchor="middle">current task</text>
+<rect class="hot" x="280" y="26" width="90" height="44" rx="5"/>
+<text class="mono" x="325" y="52" text-anchor="middle">printk()</text>
+<rect class="hot" x="405" y="26" width="70" height="44" rx="5"/>
+<text x="440" y="52" text-anchor="middle">tty</text>
+<rect class="hot" x="510" y="26" width="95" height="44" rx="5"/>
+<text x="557" y="52" text-anchor="middle">terminal</text>
+<rect class="hot" x="640" y="26" width="120" height="44" rx="5"/>
+<text x="700" y="52" text-anchor="middle">screen driver</text>
+<rect class="bx" x="800" y="26" width="100" height="44" rx="5"/>
+<text x="850" y="52" text-anchor="middle">the screen</text>
+<path class="arb" d="M760 48H798" marker-end="url(#ahb)"/>
+<path class="arb" d="M90 48H123" marker-end="url(#ahb)"/>
+<path class="arb" d="M245 48H278" marker-end="url(#ahb)"/>
+<path class="arb" d="M370 48H403" marker-end="url(#ahb)"/>
+<path class="arb" d="M475 48H508" marker-end="url(#ahb)"/>
+<path class="arb" d="M605 48H638" marker-end="url(#ahb)"/>
+<text class="badt" x="125" y="92">Each of these may be what has just broken. If one fails, nothing after it happens.</text>
+
+<text class="lab" x="0" y="140">WITH THE SMALL WORLD</text>
+<rect class="bx" x="0" y="160" width="90" height="44" rx="5"/>
+<text class="b mono" x="45" y="186" text-anchor="middle">panic()</text>
+<rect class="sec" x="125" y="150" width="480" height="64" rx="5"/>
+<text class="b" x="141" y="176">the small world</text>
+<text class="m" x="141" y="197">own stack, CPU tables, page tables, fault handlers</text>
+<rect class="bx" x="480" y="162" width="110" height="40" rx="5"/>
+<text x="535" y="187" text-anchor="middle">own writer</text>
+<rect class="bx" x="800" y="140" width="100" height="36" rx="5"/>
+<text x="850" y="163" text-anchor="middle">the screen</text>
+<rect class="bx" x="800" y="188" width="100" height="36" rx="5"/>
+<text x="850" y="211" text-anchor="middle">serial port</text>
+<path class="aro" d="M90 182H123" marker-end="url(#aho)"/>
+<path class="aro" d="M590 176L798 158" marker-end="url(#aho)"/>
+<path class="aro" d="M590 188L798 206" marker-end="url(#aho)"/>
+<rect class="emp" x="125" y="250" width="480" height="40" rx="5"/>
+<text class="m" x="141" y="275">the kernel that has failed: data to read, never code to call</text>
+<path class="ln" d="M300 250V216" marker-end="url(#ahm)"/>
+<text class="m" x="312" y="238">checked read: it cannot fault</text>
+</svg>
+
+<div class="short">
+<ul>
+<li><b>The problem.</b> The code that reports a panic calls the kernel that has
+    just failed. So the worse the damage, the less we see.</li>
+<li><b>The idea.</b> At its first instruction, <code>panic()</code> moves into a
+    <b>small world</b> of its own. From there, the rest of the kernel is data to
+    read, and never code to call.</li>
+<li><b>It belongs to <code>panic()</code>,</b> not to the debugger: every kernel
+    has it. The report is made of parts, the surest first. If a part faults, one
+    line says so and the next part goes on.</li>
+<li><b>The debugger is one more user of the same world.</b> It doesn&rsquo;t stop
+    the kernel, unless you type <code>stop</code>. It doesn&rsquo;t use the tty.
+    Every read is checked.</li>
+<li><b>A kernel that hangs</b> with the preemption disabled notices it by
+    itself, and panics.</li>
+</ul>
+</div>
+
+<!-- ===================================================================== -->
+<h2 id="today">2. What goes wrong today</h2>
+
+<div class="short">
+<p><b>The short version.</b> Before it prints its first line,
+<code>panic()</code> has already used the current task, the tty and the
+terminal. If one of those pointers is garbage, the screen stays empty.</p>
+</div>
+
+<div class="gd"><div class="gd-head"><span><b>The way to the first lines of a report</b></span><span><code>kernel/arch/generic_x86/panic.c</code>, shortened &middot; on the right, a sketch: the names are not decided</span></div>
+<div class="gd-cols"><div>Today</div><div>Proposed</div></div>
+<div class="gd-panes"><div class="pane old"><pre><span class="l">disable_interrupts_forced();</span><span class="l"> </span><span class="l">if (KERNEL_PANIC_DEBUGGER &amp;&amp; kopt_panic_kb) {   /* -pk */</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" data-tip="It walks the tree of the tasks, which may be broken, and marks every task as stopped. That destroys what we wanted to look at.">iterate_over_tasks</mark>(&amp;stop_all_other_tasks, NULL);</span><span class="l">    <mark tabindex="0" data-tip="The handlers of the kernel run again in the middle of a panic. The input of today&rsquo;s debugger needs them, and a worker thread too.">enable_interrupts_forced</mark>();</span><span class="l">}</span><span class="l"> </span><span class="l">if (__in_panic) {</span><span class="l gap">    ...</span><span class="l">    <mark tabindex="0" data-tip="A second panic ends everything: what the first one had not printed yet is lost.">goto end</mark>;                /* one line, and halt */</span><span class="l">}</span><span class="l"> </span><span class="l"><mark tabindex="0" data-tip="It stores a pointer in the current task. If the pointer to the task is garbage, this is a write to a random address: nothing appears and the machine resets. Seen.">panic_save_current_state</mark>();</span><span class="l">curr = get_curr_task();</span><span class="l gap">...</span><span class="l"><mark tabindex="0" data-tip="It follows the pointer to the current tty. Garbage there: no output, a hang. Seen.">tty_setup_for_panic</mark>(get_curr_tty());</span><span class="l"><mark tabindex="0" data-tip="It calls the terminal through a table of functions. The same.">term_restart_output</mark>();</span><span class="l"> </span><span class="l"><mark tabindex="0" data-tip="The first line that somebody can read. It needs its buffer, the tty, the terminal and the driver of the screen.">printk</mark>("\n***** KERNEL PANIC *****\n");</span><span class="l">rc = <mark tabindex="0" data-tip="It recovers from a fault in the message, but it keeps its state in the current task: with a bad one, it cannot work.">fault_resumable_call</mark>(ALL_FAULTS_MASK, vprintk, ...);</span><span class="l"> </span><span class="l"><mark tabindex="0" data-tip="It reads the task and its process with no protection. A fault here ends the report.">panic_print_task_info</mark>(curr);</span><span class="l gap">...</span><span class="l">dump_stacktrace(..., <mark tabindex="0" data-tip="Two pointers followed with no check, and then page tables that may be damaged.">curr-&gt;pi-&gt;pdir</mark>);</span></pre></div><div class="pane new"><pre><span class="l">/* assembly: <mark tabindex="0" data-tip="A kernel with its stack nearly full can still panic. Today, panic() takes 80 or 90 bytes of it just to begin.">no stack is used</mark> */</span><span class="l">disable the interrupts</span><span class="l"><mark tabindex="0" data-tip="A fixed place in memory, and not the current task. They are the registers of the moment of the call, before anything changed them.">save all the registers</mark> in a fixed place</span><span class="l">load the stack of the world</span><span class="l"> </span><span class="l">/* C, on the new stack */</span><span class="l"><mark tabindex="0" data-tip="The tables of the CPU and the page directory are written again from constants at each entry. Nothing that happened before can have damaged them.">rebuild</mark> GDT, IDT, TSS, page directory</span><span class="l">switch to them</span><span class="l"> </span><span class="l">/* each part writes by itself to the</span><span class="l"> * screen and to the serial port */</span><span class="l">banner, <mark tabindex="0" data-tip="Only a constant of the image: it cannot fail, and it is often enough to find the panic() in the source.">the text as it is in the source</mark></span><span class="l"><mark tabindex="0" data-tip="A point to return to, if the part faults. Its state is in the world, not in the current task.">guard</mark>: the message with its values</span><span class="l">where it happened, the registers</span><span class="l">guard: the backtrace</span><span class="l">guard: the current task</span><span class="l gap">...</span></pre></div></div></div>
+
+<h3>The measure: eleven kinds of damage</h3>
+<p>Each case breaks something, and then calls <code>panic()</code>.
+<span class="pill ok">seen</span> with KVM and without.</p>
+<div class="tbl"><table>
+<tr><th>What is broken</th><th>Today</th><th>With the prototype</th></tr>
+<tr><td>The pointer to the current task</td><td class="was"><b>Nothing: the machine resets.</b> riscv64: a hang</td><td class="now">full report: &ldquo;current task: 0xdead0000, not readable&rdquo;</td></tr>
+<tr><td>The pointers to the terminal</td><td class="was"><b>Nothing: a hang</b></td><td class="now">full report</td></tr>
+<tr><td>The page directory</td><td class="was"><b>Nothing</b> without KVM. With KVM, a part or all of it</td><td class="now">full report</td></tr>
+<tr><td>A bad <code>%s</code> in the message, and the current task</td><td class="was"><b>Nothing: the machine resets</b></td><td class="now">full report</td></tr>
+<tr><td>The frame pointer</td><td>the backtrace is cut, and no line says why</td><td class="now">&ldquo;the frame at 0xfe000000 is not readable&rdquo;</td></tr>
+<tr><td>The kernel stack overflows</td><td>a report, without the function where it happened</td><td class="now">that function is the first line</td></tr>
+<tr><td>A bad <code>%s</code> in the message</td><td>&ldquo;Got fault 14 while trying to print the panic message&rdquo;</td><td class="now">the text as in the source, then the rest</td></tr>
+<tr><td>Nothing; the IDT; the GDT; the lock of <code>printk()</code> held in the middle of a drawing</td><td>full report</td><td>full report</td></tr>
+</table></div>
+
+<details class="more"><summary>The rest of <code>panic()</code>, line by line</summary>
+<div class="tbl"><table>
+<tr><th>What it does</th><th>What it trusts</th><th>How it fails</th></tr>
+<tr><td>Disables the interrupts</td><td>nothing</td><td>it doesn&rsquo;t</td></tr>
+<tr><td>With <code>-pk</code>: stops the other tasks, drops the queued jobs, enables the interrupts</td><td>the tree of the tasks, the lists of the scheduler, the IDT, the driver of the keyboard, the worker threads</td><td>a broken tree is a fault before anything is printed</td></tr>
+<tr><td>Saves the registers</td><td>the pointer to the current task</td><td>a write to a random address, then a reset</td></tr>
+<tr><td>Prepares the terminal</td><td>the current tty and terminal, and the functions that they point to</td><td>no output, a hang</td></tr>
+<tr><td>Prints the message in a safe call</td><td>the current task, the IDT and the fault handlers of the kernel</td><td>good for a bad string alone; with a bad task, nothing</td></tr>
+<tr><td>Prints the task</td><td>the task, its process, its name</td><td>&ldquo;FATAL: &hellip; while in panic state&rdquo;, and a halt</td></tr>
+<tr><td>Prints the backtrace</td><td>the page tables of the process, read with no check</td><td>the same, in the middle; or nothing at all</td></tr>
+<tr><td>With <code>-pk</code>, the debugger</td><td>all of the above, the interrupts and the scheduler</td><td>after a panic in the handler of the keyboard: no input</td></tr>
+</table></div>
+<p>A second fault goes to the ordinary fault handlers, which begin by touching
+the current task. At best there is one line, and a halt.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="world">3. The small world</h2>
+
+<div class="short">
+<p><b>The short version.</b> Everything that the report needs has a second copy,
+which nobody uses before a panic. The tables are not even stored: they are
+written again from constants at each entry.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th></th><th>The kernel as usual</th><th>The small world</th></tr>
+<tr><td>Stack</td><td>the one of the current task</td><td class="now">its own, and one more for the double fault</td></tr>
+<tr><td>Tables of the CPU</td><td>GDT, IDT and TSS of the kernel</td><td class="now">its own, rebuilt at each entry</td></tr>
+<tr><td>Page tables</td><td>the ones of a process</td><td class="now">its own: the RAM and nothing else</td></tr>
+<tr><td>A fault</td><td>goes to the handlers of the kernel</td><td class="now">ends the part that faulted; the next one goes on</td></tr>
+<tr><td>Input</td><td>interrupts, then a worker thread, then the tty</td><td class="now">a loop asks the device: &ldquo;do you have a byte for me?&rdquo;</td></tr>
+<tr><td>Output</td><td><code>printk()</code>, tty, terminal, driver</td><td class="now">its own writer</td></tr>
+<tr><td>Reading the kernel</td><td>pointers are followed</td><td class="now">every read is checked</td></tr>
+</table></div>
+
+<details class="more"><summary>In short: what GDT, IDT, TSS and a double fault are</summary>
+<ul>
+<li><b>GDT</b>: describes the segments of memory.</li>
+<li><b>IDT</b>: says which function handles each interrupt and each fault.</li>
+<li><b>TSS</b>: says which stack to use when the CPU enters the kernel.</li>
+<li><b>Double fault</b>: what the CPU raises when it cannot even start the
+    handler of a fault, typically because the stack is gone. On i386 it can have
+    a TSS of its own: the CPU changes stack and page tables before the first
+    instruction of the handler. If that fails too, the machine resets: a
+    <b>triple fault</b>.</li>
+</ul>
+</details>
+
+<h3>The way in, with no stack</h3>
+
+<svg class="dia" viewBox="0 0 900 128" role="img" aria-label="The way into the small world: interrupts off, the registers saved in a fixed place, the stack pointer set to the stack of the world. These three steps are in assembly and use no stack. Then the C code goes on.">
+<text class="lab" x="0" y="14">ASSEMBLY: NO STACK IS USED</text>
+<path class="ln" d="M0 24H640"/>
+<rect class="sec" x="0" y="36" width="180" height="56" rx="5"/>
+<text class="b" x="14" y="60">1. interrupts off</text>
+<text class="m" x="14" y="79">nobody else runs</text>
+<rect class="sec" x="215" y="36" width="200" height="56" rx="5"/>
+<text class="b" x="229" y="60">2. save the registers</text>
+<text class="m" x="229" y="79">in a fixed place in memory</text>
+<rect class="sec" x="450" y="36" width="190" height="56" rx="5"/>
+<text class="b" x="464" y="60">3. change stack</text>
+<text class="m" x="464" y="79">to the one of the world</text>
+<rect class="bx" x="700" y="36" width="200" height="56" rx="5"/>
+<text class="b" x="714" y="60">4. C code</text>
+<text class="m" x="714" y="79">tables, then the report</text>
+<path class="aro" d="M180 64H213" marker-end="url(#aho)"/>
+<path class="aro" d="M415 64H448" marker-end="url(#aho)"/>
+<path class="aro" d="M640 64H698" marker-end="url(#aho)"/>
+<text class="m" x="0" y="118">What it needs from the old stack is what the call has put there: 10 to 40 bytes on i386, nothing on riscv64.</text>
+</svg>
+
+<p>An <code>ASSERT</code> needs even less. Its text, its file and its line are
+constants: they stay in the image as a small record, and a failed
+<code>ASSERT</code> puts the address of the record in a register and jumps.
+<span class="pill warn">not tried</span></p>
+
+<details class="more"><summary>Why not your first idea, <code>ud2</code></summary>
+<p>A fault that comes from the kernel doesn&rsquo;t change the stack: the CPU
+pushes three words on the current one before the handler begins. It also needs a
+good IDT and a good GDT, and a call does not. With a broken IDT, a call to
+<code>panic()</code> still gives a report <span class="pill ok">seen</span>.</p>
+<p>An x86 CPU can give one interrupt a stack of its own, but that needs one more
+good table, and riscv64 has nothing like it. A routine that loads the stack by
+itself needs no table, and works everywhere.</p>
+<p><b>Two things of that idea stay.</b> The registers are saved before anything
+else. And since <code>panic()</code> never uses <code>ud2</code>, a
+<code>ud2</code> in the kernel means one thing only: the compiler put it on a
+path that it believed impossible. The report says it in words.</p>
+</details>
+
+<details class="more"><summary>The arguments of the message, and no stack at all</summary>
+<p><b>The arguments</b> are on the old stack. The routine copies its first bytes
+to the new one, in the same position, and no more than what is left up to its
+end. So the compiler&rsquo;s own rules for a variable number of arguments go on
+working.</p>
+<p><b>If there is no stack left even for the call,</b> the call itself is a
+double fault on i386, which has its own stack already. The text of the message
+is lost, but the report shows the function that was calling
+<code>panic()</code>. riscv64 needs one more check: <a href="#machines">chapter
+9</a>.</p>
+</details>
+
+<h3>A fault inside the world: the guard</h3>
+
+<svg class="dia" viewBox="0 0 900 190" role="img" aria-label="The parts of the report run one after the other. The message faults. The handler of the world returns to the guard, which prints one line, and the next part goes on.">
+<rect class="sec" x="0" y="20" width="120" height="44" rx="5"/>
+<text x="60" y="46" text-anchor="middle">banner</text>
+<rect class="hot" x="160" y="20" width="140" height="44" rx="5"/>
+<text x="230" y="46" text-anchor="middle">the message</text>
+<rect class="sec" x="340" y="20" width="130" height="44" rx="5"/>
+<text x="405" y="46" text-anchor="middle">where, registers</text>
+<rect class="sec" x="510" y="20" width="120" height="44" rx="5"/>
+<text x="570" y="46" text-anchor="middle">backtrace</text>
+<rect class="sec" x="670" y="20" width="120" height="44" rx="5"/>
+<text x="730" y="46" text-anchor="middle">current task</text>
+<path class="aro" d="M120 42H158" marker-end="url(#aho)"/>
+<path class="aro" d="M470 42H508" marker-end="url(#aho)"/>
+<path class="aro" d="M630 42H668" marker-end="url(#aho)"/>
+<path class="aro" d="M790 42H828" marker-end="url(#aho)"/>
+<text class="m" x="836" y="46">&hellip;</text>
+<path class="arb" d="M215 64V108" marker-end="url(#ahb)"/>
+<text class="badt" x="130" y="90">a bad %s</text>
+<rect class="bx" x="120" y="110" width="220" height="56" rx="5"/>
+<text class="b" x="134" y="133">handler of the world</text>
+<text class="m" x="134" y="152">returns to the guard, no more</text>
+<path class="aro" d="M340 138H408V66" marker-end="url(#aho)"/>
+<text class="mono" x="424" y="132">[the message: stopped by the fault 14]</text>
+<text class="m" x="424" y="152">one line, and the next part goes on</text>
+</svg>
+
+<p><b>There is no panic in a panic anymore:</b> there is a part that did not
+finish. A double fault ends only its part too, twice in a row
+<span class="pill ok">seen</span>. A <code>panic()</code> or an
+<code>ASSERT</code> inside the world is treated in the same way
+<span class="pill warn">not tried</span>.</p>
+
+<details class="more"><summary>Each piece, and the case that pays for it</summary>
+<div class="tbl"><table>
+<tr><th>Piece</th><th>The case</th><th>Size (i386)</th></tr>
+<tr><td>Its own stack</td><td>A panic for a stack overflow, or on a stack that is almost full.</td><td class="nw">16 KB</td></tr>
+<tr><td>Its own page tables</td><td>A damaged page directory. We had one: a <code>fork()</code> with no memory that freed the page tables of the parent.</td><td class="nw">4 KB</td></tr>
+<tr><td>Its own IDT and handlers</td><td>The main one: today a fault during the report uses the current task.</td><td class="nw">2 KB + 0.5 of code</td></tr>
+<tr><td>Its own GDT</td><td>Needed by the two around it. And the switch between tasks writes to the kernel&rsquo;s one.</td><td class="nw">40 bytes</td></tr>
+<tr><td>Its own TSS for the double fault</td><td>A fault while the stack pointer is bad, inside the world.</td><td class="nw">4.2 KB</td></tr>
+<tr><td>Its own writer</td><td>A broken terminal; a panic in the middle of a drawing, or before the console exists.</td><td class="nw">1.2 KB of code</td></tr>
+<tr><td>A copy of the map of the RAM</td><td>The checked read has to know what is RAM, and cannot ask a broken kernel.</td><td class="nw">0.3 KB</td></tr>
+</table></div>
+<p><b>Not replaced:</b> the code of the kernel itself; <code>vsnprintk()</code>,
+which takes no lock and allocates nothing; the table of the symbols. The last
+two run under a guard.</p>
+</details>
+
+<details class="more"><summary>When it is prepared, and how its own data is checked</summary>
+<p><b>At boot, almost nothing:</b> three copies of what comes from the firmware
+and cannot be computed again. The map of the RAM, the description of the
+framebuffer, and where the serial port is. A few hundred bytes, with a checksum,
+in a few microseconds (not measured).</p>
+<p><b>At each entry</b> the tables are rebuilt. In and out again takes less than
+2&nbsp;&micro;s with KVM, and 12.5&nbsp;&micro;s in pure emulation
+<span class="pill ok">seen</span>.</p>
+<p><b>If a checksum is wrong,</b> the world falls back. Without the map of the
+RAM, it reads only the image of the kernel. Without the framebuffer, it uses
+only the serial port.</p>
+</details>
+
+<details class="more"><summary>The other architectures</summary>
+<ul>
+<li><b>riscv64</b> <span class="pill ok">seen</span>, in emulation. No GDT, IDT
+    or TSS: one register has the handler of every trap, another the root of the
+    page tables. The world sets both.</li>
+<li><b>x86_64</b> <span class="pill muted">read</span>. Like i386, and simpler:
+    the TSS has seven slots for known stacks. The port prints nothing yet, so it
+    waits.</li>
+<li><b>aarch64</b> <span class="pill muted">read</span>. The CPU has two stack
+    pointers in kernel mode. If the kernel leaves one for the entry of the
+    exceptions, every fault begins on a good stack, for free. It&rsquo;s a choice
+    for the first day of that port.</li>
+</ul>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="report">4. The report of a panic</h2>
+
+<div class="short">
+<p><b>The short version.</b> The surest things come first, and each one is on
+the screen before the next is tried. It goes to the screen and to the first
+serial port, both, always.</p>
+</div>
+
+<div class="gd site"><div class="gd-head"><span><b>A bad <code>%s</code> and a garbage current task</b></span><span>today: an empty screen, and a reset</span></div>
+<div class="gd-panes"><div class="pane"><pre><span class="l">======== KERNEL PANIC ========</span><span class="l">panic: "<mark tabindex="0" data-tip="The text as it is in the source. It&rsquo;s a constant, so it can always be printed, and a search for it finds the panic().">after the sabotage [%s][%d]</mark>"</span><span class="l"><mark tabindex="0" data-tip="The message with its values followed the bad pointer. The guard ended this part, and only this one.">[the message: stopped by the fault 14]</mark></span><span class="l">current task: <mark tabindex="0" data-tip="The checked read refused the address. Today this pointer is followed before the first line is printed.">0xdead0000, not readable</mark></span><span class="l">backtrace from ebp 0xf804cf40:</span><span class="l">  [0xc016015f] pw_do_panic + 45</span><span class="l">  [0xc0160201] run + 74</span><span class="l">  [0xc01602a7] selftest_pw10a + 26</span><span class="l">  [0xc015658f] se_internal_run + 110</span></pre></div>
+<div class="pane say"><p><span class="k">from the prototype</span>The text is real, without the prefix that the prototype put on each line.</p>
+<p><span class="k">the order of the parts</span>In this output the task is before the backtrace. In the design it is after: see below.</p></div></div></div>
+
+<ol>
+<li>The banner, and the text of the panic as it is in the source.</li>
+<li>The message with its values. <span class="pill ok">guard</span></li>
+<li>Where: for a fault, its number, the address, the function that was running.</li>
+<li>The registers of the moment of the call.</li>
+<li>The backtrace, one line at a time. <span class="pill ok">guard</span></li>
+<li>The current task. <span class="pill ok">guard</span></li>
+<li>The interrupts in progress; was the preemption disabled?</li>
+<li>The last lines of the log: later, in step 7. <span class="pill ok">guard</span></li>
+<li>The prompt, a reboot, or a halt.</li>
+</ol>
+
+<details class="more"><summary>Why this order, and where it appears</summary>
+<p>The first part needs only a constant. The second may follow a bad pointer.
+The next two are in the memory of the world already. The backtrace and the task
+read the memory of the kernel, so they come last among the important ones.</p>
+<p>After a panic nobody knows if the person looks at the screen or at the serial
+port. So it goes to both. A serial port that is not there costs nothing, as
+every wait for it has a limit.</p>
+<p>The report begins at the top of the screen and clears each line that it
+writes. What it doesn&rsquo;t cover stays visible: on a framebuffer, the last
+things that were printed before the panic <span class="pill ok">seen</span>.</p>
+<p>The banner stays as it is today: the test runners look for it.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="read">5. The checked read</h2>
+
+<div class="short">
+<p><b>The short version.</b> It&rsquo;s the only way in which the world, and the
+debugger, read memory that is not theirs. Nothing is read until it is known to
+be RAM, the page tables included. So it cannot fault, whatever the address.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 900 220" role="img" aria-label="An address in the range where the kernel maps the RAM becomes a physical address with a subtraction. Any other one goes through the page tables, walked in software, where each table must be RAM too. Then the physical address must be RAM by the world's own map: if it is, the bytes are copied, otherwise the read is refused.">
+<rect class="bx" x="0" y="84" width="90" height="44" rx="5"/>
+<text class="b" x="45" y="110" text-anchor="middle">address</text>
+<rect class="bx" x="150" y="20" width="270" height="56" rx="5"/>
+<text class="b" x="164" y="44">where the kernel maps the RAM</text>
+<text class="m" x="164" y="63">the physical address is a subtraction</text>
+<rect class="bx" x="150" y="136" width="270" height="56" rx="5"/>
+<text class="b" x="164" y="160">anywhere else</text>
+<text class="m" x="164" y="179">walk the page tables in software</text>
+<text class="okt" x="150" y="212">Each table must be RAM, before it is read.</text>
+<rect class="sec" x="490" y="78" width="200" height="56" rx="5"/>
+<text class="b" x="504" y="102">is it RAM?</text>
+<text class="m" x="504" y="121">by the map of the world</text>
+<rect class="bx" x="770" y="30" width="130" height="44" rx="5"/>
+<text x="835" y="56" text-anchor="middle">copy the bytes</text>
+<rect class="hot" x="770" y="138" width="130" height="44" rx="5"/>
+<text x="835" y="164" text-anchor="middle">refuse</text>
+<path class="ln" d="M90 98L148 54" marker-end="url(#ahm)"/>
+<path class="ln" d="M90 114L148 158" marker-end="url(#ahm)"/>
+<path class="ln" d="M420 50L488 92" marker-end="url(#ahm)"/>
+<path class="ln" d="M420 162L488 120" marker-end="url(#ahm)"/>
+<path class="aro" d="M690 96L768 58" marker-end="url(#aho)"/>
+<path class="arb" d="M690 116L768 156" marker-end="url(#ahb)"/>
+<text class="okt" x="704" y="70">yes</text>
+<text class="badt" x="704" y="152">no</text>
+</svg>
+
+<p>The prototype tried 200,000 random addresses: about 6,200 were read, the
+others were refused, with no fault. <span class="pill ok">seen</span> The guard
+is the second net: if it ever catches something here, that is a bug to fix.</p>
+
+<details class="more"><summary>Strings, structs, lists, trees</summary>
+<p>One rule for all: <b>copy it into our own memory, judge the copy, use only the
+copy.</b> Never look twice at the original, as in <code>live&gt;</code> it can
+change between the two looks.</p>
+<ul>
+<li><b>A string:</b> up to a fixed length. A byte that is not printable is shown
+    as a number.</li>
+<li><b>A list:</b> at most 4096 items, and each item must point back to the one
+    before. If not, &ldquo;the list is broken after the item N&rdquo;, and the
+    walk goes on from the other end.</li>
+<li><b>A tree:</b> a limit on the depth and on the count, no recursion, and every
+    key between the keys above it. A bad branch is skipped, with a line that says
+    where.</li>
+</ul>
+</details>
+
+<details class="more"><summary>When is a task believable?</summary>
+<p>When all of these hold. Otherwise its line gets a <code>?</code> and the raw
+fields.</p>
+<ul>
+<li>Its address is in the heap of the kernel, and aligned as the allocator does.</li>
+<li>Its <code>tid</code> is in one of the two valid ranges, and its state exists.</li>
+<li>Its kernel stack is aligned, in the range of the stacks, and readable.</li>
+<li>If it doesn&rsquo;t run, its saved registers are inside its kernel stack.</li>
+<li>Its process is readable. For a kernel thread, its name is in the image.</li>
+</ul>
+</details>
+
+<details class="more"><summary>Who says what is RAM; devices; writes</summary>
+<p><b>The map comes from the firmware,</b> and the kernel already keeps it. Its
+types are not enough: there, the image of the kernel is
+&ldquo;reserved&rdquo;, and the window of the video card is
+&ldquo;available&rdquo;. So the owner of the map answers, region by region,
+&ldquo;is this RAM that the kernel uses?&rdquo;, and the world copies the answers
+at boot.</p>
+<p><b>The memory of a device is refused:</b> to read a register can change the
+device. The writer uses the framebuffer, and only writes there.</p>
+<p><b>RAM above 896 MB on i386</b> is refused in the first version: the kernel
+keeps nothing of its own there.</p>
+<p><b>Writes, later:</b> the same check, and never inside the world&rsquo;s own
+memory. About 20 lines, when there is a case for it.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="debugger">6. The debugger: three situations</h2>
+
+<div class="short">
+<p><b>The short version.</b> It runs <b>beside</b> the kernel, and disturbs
+nothing, or <b>instead</b> of the kernel, inside the small world. The prompt says
+which one it is.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 900 330" role="img" aria-label="The program debugger, or the key pressed once, opens live, where the kernel goes on. The command stop goes to stopped, where the kernel is frozen, and go comes back. A panic, or the key pressed three times with no answer, opens the panic prompt, which ends with a reboot.">
+<text class="lab" x="300" y="14">BESIDE THE KERNEL</text>
+<rect class="sec" x="300" y="26" width="250" height="70" rx="5"/>
+<text class="b mono" x="316" y="52">live&gt;</text>
+<text x="316" y="76">the kernel goes on</text>
+<rect class="bx" x="0" y="26" width="190" height="70" rx="5"/>
+<text class="b" x="14" y="52">the kernel runs</text>
+<text class="m" x="14" y="76">a shell, some programs</text>
+<path class="aro" d="M190 46H298" marker-end="url(#aho)"/>
+<text class="m" x="200" y="38">debugger / key</text>
+<path class="ln" d="M298 78H194" marker-end="url(#ahm)"/>
+<text class="mono" x="230" y="92">quit</text>
+<text class="lab" x="300" y="170">INSTEAD OF THE KERNEL, IN THE SMALL WORLD</text>
+<rect class="win" x="300" y="182" width="250" height="70" rx="5"/>
+<text class="b mono" x="316" y="208">stopped&gt;</text>
+<text x="316" y="232">the kernel is frozen</text>
+<path class="ln" d="M390 96V150" marker-end="url(#ahm)"/>
+<text class="mono" x="350" y="128">stop</text>
+<path class="aro" d="M460 150V98" marker-end="url(#aho)"/>
+<text class="mono" x="470" y="128">go</text>
+<rect class="win" x="640" y="182" width="260" height="70" rx="5"/>
+<text class="b mono" x="656" y="208">panic&gt;</text>
+<text x="656" y="232">the kernel is dead; only a reboot</text>
+<path class="arb" d="M95 96V290H770V254" marker-end="url(#ahb)"/>
+<text class="badt" x="110" y="282">a panic, a hang, or the key 3 times with no answer</text>
+<text class="m" x="110" y="312">It always passes through panic(): first the report, then the prompt.</text>
+</svg>
+
+<div class="tbl"><table>
+<tr><th></th><th><code>live&gt;</code></th><th><code>stopped&gt;</code> and <code>panic&gt;</code></th></tr>
+<tr><td>Who runs</td><td>the kernel; the debugger is one of its tasks</td><td>only the debugger; the interrupts are disabled</td></tr>
+<tr><td>How keys are read</td><td>by the first lines of the interrupt handler</td><td>by polling</td></tr>
+<tr><td>What it distrusts</td><td>the memory</td><td>the memory, and all the rest of the kernel</td></tr>
+<tr><td>What it needs alive</td><td>the scheduler with its timer, the interrupt of the keyboard, two calls to the terminal</td><td>the code of the world</td></tr>
+<tr><td>Locks, allocator, tty, <code>printk()</code></td><td>never</td><td>never</td></tr>
+</table></div>
+
+<h3>The key</h3>
+<p><b>Ctrl+Alt+\</b>, or Alt+SysRq, or a &ldquo;break&rdquo; on a serial line.
+The interrupt handler sees it and wakes a kernel thread, which opens
+<code>live&gt;</code>. If nothing appears, press it again: the third time with no
+answer is a <b>panic</b>, with its report and its debugger.</p>
+<p>It works also when the scheduler is dead, because the interrupt handler itself
+does it, and the world reads the keys by polling. The prototype froze the kernel
+inside the handler of the keyboard, and the prompt worked there.
+<span class="pill ok">seen</span></p>
+
+<details class="more"><summary>How it takes over the screen and the keyboard, without the tty</summary>
+<ul>
+<li><b>The screen.</b> It asks the terminal to stop drawing, as the programs that
+    draw on the framebuffer do, and uses its own writer. At <code>quit</code> the
+    terminal draws everything again from its copy. Meanwhile the other programs
+    write as always.</li>
+<li><b>The keyboard.</b> While a session has it, the interrupt handler puts each
+    code in a small buffer of the debugger, instead of the one of the
+    driver.</li>
+<li><b>A serial port.</b> The input in the same way. The output is mixed with
+    what the others write, as <code>printk()</code> is today.</li>
+</ul>
+<p>It does not scroll: after a screen, &ldquo;-- more --&rdquo; waits for a key.
+That is far less code, and it bounds every command.</p>
+</details>
+
+<details class="more"><summary>How <code>live&gt;</code> avoids disturbing the kernel</summary>
+<ul>
+<li>It never waits for a lock: a checked read needs none.</li>
+<li>One struct at a time is copied with the preemption disabled: a few hundred
+    bytes, less than 1&nbsp;&micro;s. To print it comes after.</li>
+<li>So what it shows can be a moment old, or mixed. For a picture of one moment
+    there is <code>stop</code>.</li>
+</ul>
+</details>
+
+<details class="more"><summary>After <code>go</code>: the time that the kernel did not see</summary>
+<p>For the kernel, that time did not exist: a <code>sleep(10)</code> that had 4
+seconds left still has 4 seconds left. Two owners have to know that it happened,
+and the world calls neither. It only increments a counter, and each of them
+compares it with its own copy when it runs next.</p>
+<ul>
+<li><b>The clock</b> sets the time at once, instead of correcting it slowly as
+    if it were drift.</li>
+<li><b>The keyboard</b> forgets the keys that it believed pressed: Alt was
+    released while the debugger was reading.</li>
+</ul>
+</details>
+
+<details class="more"><summary>Polling, and not &ldquo;only the interrupt of the keyboard&rdquo;</summary>
+<p>You wrote that only the keyboard should be handled, in a synchronous way. There
+are two ways. One is to enable the interrupts with only that one unmasked: it
+needs the interrupt controller in a good state, and it does not work if the
+panic is inside the handler of the keyboard. The other is polling. It needs
+nothing but the two ports of the keyboard, and it works everywhere. No handler of
+the kernel runs.</p>
+<p><b>USB keyboards:</b> Tilck has no USB driver. They work only while the
+firmware pretends that they are of the old kind, as for the shell today.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="hang">7. A kernel that hangs says it by itself</h2>
+
+<div class="short">
+<p><b>The short version.</b> With the preemption disabled, nobody else can run.
+So such a piece of code is short, or it is a bug. The kernel measures how long
+somebody waits for the scheduler, and panics: after <b>10&nbsp;ms</b>, in all the
+builds. Nothing is added where the preemption is disabled and enabled.</p>
+</div>
+
+<svg class="dia" viewBox="0 0 900 190" role="img" aria-label="The ticks of the timer, every 4 milliseconds. While the preemption is disabled, another task has to run. The first tick that finds the request already there counts one, the next one two, the next one three, and the kernel panics.">
+<rect class="win" x="150" y="40" width="560" height="50" rx="5"/>
+<text class="b" x="400" y="70">the preemption is disabled</text>
+<path class="ln" d="M0 120H900"/>
+<path class="ln" d="M60 112V128M220 112V128M380 112V128M540 112V128M700 112V128M860 112V128"/>
+<text class="m" x="60" y="146" text-anchor="middle">tick</text>
+<text class="m" x="220" y="146" text-anchor="middle">tick</text>
+<text class="b" x="380" y="146" text-anchor="middle">late: 1</text>
+<text class="b" x="540" y="146" text-anchor="middle">late: 2</text>
+<text class="b badt" x="700" y="146" text-anchor="middle">late: 3, panic</text>
+<path class="arb" d="M290 24V110" marker-end="url(#ahb)"/>
+<text class="badt" x="298" y="24">another task has to run: the flag is set</text>
+<path class="ln dash" d="M220 166H380"/>
+<text class="m" x="300" y="184" text-anchor="middle">4 ms</text>
+</svg>
+
+<div class="gd one"><div class="gd-head"><span><b>The whole mechanism</b></span><span>a sketch &middot; nothing does this job today</span></div>
+<div class="gd-panes"><div class="pane"><pre><span class="l">at each tick:                if (<mark tabindex="0" data-tip="This flag exists already. The kernel sets it when another task has to run, and the scheduler clears it. If a tick finds it already set, somebody is waiting since before that tick.">need_reschedule()</mark>) late_ticks++;</span><span class="l">when the scheduler runs:     <mark tabindex="0" data-tip="The reset has to be here. At the next tick with no flag, three requests that were served at once would look like one that waits for three ticks. The first prototype had this mistake.">late_ticks = 0</mark>;</span><span class="l">late_ticks is at the limit:  <mark tabindex="0" data-tip="The report says what was running, and the preemption is still disabled by who forgot to enable it: the backtrace shows the culprit.">panic()</mark></span></pre></div></div></div>
+
+<h3>No false alarm in a VM that gets no CPU</h3>
+<p>Your condition: none, also if the host gives nothing to the VM for an hour. To
+count the ticks is not enough, because KVM delivers the lost ones all together.
+So a tick counts only if it comes at its <b>normal distance</b> from the one
+before. The largest number of late ticks with the same program
+<span class="pill ok">seen</span>:</p>
+<div class="tbl"><table>
+<tr><th>The VM</th><th>Every tick counts</th><th>Only at the normal distance</th></tr>
+<tr><td>KVM, with a CPU of its own</td><td>1</td><td>1</td></tr>
+<tr><td>KVM, with 10% of a CPU</td><td class="was">17</td><td class="now">1</td></tr>
+<tr><td>KVM, ten VMs on one CPU</td><td class="was">114</td><td class="now">1</td></tr>
+<tr><td>Emulated, with <code>-icount</code>, with 10% of a CPU</td><td class="now">1</td><td>not needed</td></tr>
+</table></div>
+
+<div class="tbl"><table>
+<tr><th>Where</th><th>Limit</th><th>Then</th><th>False alarms</th></tr>
+<tr><td>A real machine</td><td>10 ms</td><td>panic</td><td>the distance rule covers a firmware that takes the CPU away</td></tr>
+<tr><td>CI: emulated, with QEMU&rsquo;s <code>-icount</code></td><td>10 ms</td><td>panic</td><td><b>impossible:</b> the clock of the VM is made of its instructions</td></tr>
+<tr><td>KVM on a real machine</td><td>50 ms</td><td>panic</td><td>13 late ticks in a row, where the worst measured is 1</td></tr>
+<tr><td>KVM inside another VM</td><td>none</td><td>a line in the log</td><td>no limit is right there</td></tr>
+</table></div>
+
+<details class="more"><summary>Why each row is like that</summary>
+<p><b><code>-icount</code></b> makes the clock of the VM go on with the
+instructions that it executes. A VM that does not run has no clock: one hour
+without the CPU does not exist for it. All of CI&rsquo;s VMs are emulated, so
+there it&rsquo;s a real guarantee, and a piece of code that is too long is found
+each time.</p>
+<p><b>With KVM it isn&rsquo;t a proof.</b> A host could give a VM some
+microseconds at each tick, always at the right time, and then the count would go
+up. 50&nbsp;ms leave a lot of room.</p>
+<p><b>KVM inside another VM:</b> each access to the serial port stops two
+hypervisors, so to print a few lines can take long with the ticks at their normal
+distance. The test runner can know that it is in such a machine, and says it to
+the kernel with a boot option. <span class="pill warn">not tried</span></p>
+</details>
+
+<details class="more"><summary>What it does not see, and a last resort for the tests</summary>
+<ul>
+<li><b>With the interrupts disabled</b> there is no tick. On x86 an NMI is the
+    only way in.</li>
+<li><b>A worker thread</b> has no time slice. For it, the limit is on the time
+    since it got the CPU, which the kernel counts already.
+    <span class="pill warn">not tried</span></li>
+<li><b>If nobody else has to run,</b> the request comes at the end of the time
+    slice, 80&nbsp;ms at most. So a hang is found within 100&nbsp;ms.</li>
+<li><b>A test that gets to its time limit:</b> before it kills the VM, the runner
+    can send an NMI with QEMU&rsquo;s monitor. The kernel panics, and the log has
+    the whole report. No limit to choose, no false alarm.</li>
+</ul>
+<p><b>To begin:</b> the first version only writes a line with the backtrace, and
+the whole test suite runs with it. That finds the code that is over the limit
+before the panic is turned on.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="commands">8. The commands</h2>
+
+<div class="short">
+<p><b>The short version.</b> <code>ps</code>, which says what each task waits
+for, and <code>bt</code> of any task come first: together they would have
+explained most of the hangs in our history.</p>
+</div>
+
+<div class="gd site"><div class="gd-head"><span><b><code>ps</code> when the tree of the tasks is broken</b></span><span>an example of how it would look</span></div>
+<div class="gd-panes"><div class="pane"><pre><span class="l">&gt; ps</span><span class="l">the tree of the tasks is broken under the task 34:</span><span class="l">2 branches skipped</span><span class="l">  TID S NAME           WAITS FOR               <mark tabindex="0" data-tip="A task can be reached in four ways: the tree of all the tasks, the tree of the ones that can run, the list of the children of each process, the pointer to the current task. When the first is broken, the others fill the gaps.">FOUND BY</mark></span><span class="l">    1 s init           a child, in wait4       tree</span><span class="l">   33 s ash            a child, in wait4       tree</span><span class="l">   35 r cat /dev/zero  the CPU                 can-run tree</span><span class="l">   37 s cp a b         <mark tabindex="0" data-tip="The object, and who has it: this is the line that explains a deadlock.">mutex 0xc7b83010 of 41</mark>  child of 33</span><span class="l"><mark tabindex="0" data-tip="This copy of a struct task did not pass the checks of chapter 5: the line has the raw fields, and no pointer of it was followed.">?</mark>  41 ? (state 0x6b6b6b6b)                     child of 33</span></pre></div>
+<div class="pane say"><p><span class="k">readers, not helpers</span>A reader is a small function that sees the memory only through the checked read. No subsystem is called, as its structures may be the broken ones.</p>
+<p><span class="k">a fact, not a promise</span>All the readers are in <code>kernel/dbg/</code>. The build fails if an object of that directory refers to an allocator, a lock, <code>printk()</code> or the tty.</p></div></div></div>
+
+<details class="more"><summary>The whole list, in the order in which I would write them</summary>
+<div class="tbl"><table>
+<tr><th>Command</th><th>What it shows</th></tr>
+<tr><td><code>bt [tid...]</code></td><td>The kernel backtrace of the current task, of some, of all.</td></tr>
+<tr><td><code>ps</code></td><td>The tasks, and what each one waits for.</td></tr>
+<tr><td><code>regs [tid]</code></td><td>The registers that a task saved.</td></tr>
+<tr><td><code>read</code>, <code>print</code></td><td>Memory at an address, as today; also a pointer with its symbol, and a string.</td></tr>
+<tr><td><code>log [n]</code></td><td>The last lines that the kernel printed.</td></tr>
+<tr><td><code>screen</code></td><td>What the terminal had on it, and what had gone up. Not in <code>live&gt;</code>.</td></tr>
+<tr><td><code>pte &lt;addr&gt; [pid]</code></td><td>The entry of the page tables, and the page behind it.</td></tr>
+<tr><td><code>what &lt;addr&gt;</code></td><td>What an address is: a symbol, the stack of a task, a block of the heap.</td></tr>
+<tr><td><code>locks</code></td><td>The mutexes that somebody waits for, who has them, the circles.</td></tr>
+<tr><td><code>top</code></td><td>Who uses the CPU, for one second. Only in <code>live&gt;</code>.</td></tr>
+<tr><td><code>mem</code>, <code>maps</code>, <code>files</code>, <code>irq</code>, <code>timers</code>, <code>mmap</code></td><td>The state of each of these.</td></tr>
+<tr><td><code>watch &lt;addr&gt;</code></td><td>Stops the kernel when somebody writes there. The last one.</td></tr>
+<tr><td><code>stop</code>, <code>go</code>, <code>quit</code>, <code>reboot</code></td><td>Chapter 6.</td></tr>
+</table></div>
+<p><b><code>screen</code> replaces something that works today:</b> with
+<code>-pk</code>, Shift+PgUp scrolls the text back after a panic. That runs the
+code of the terminal, so it goes away.</p>
+<p><b>Not planned:</b> breakpoints and single step. But a debugger that stops the
+kernel anywhere and lets it go on is what <code>stopped&gt;</code> is, so a small
+server for GDB becomes a modest addition. Later, as you said.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="machines">9. riscv64, and the real machines</h2>
+
+<h3>riscv64: a hole before <code>panic()</code></h3>
+<div class="short">
+<p>On i386, a fault with a bad stack becomes a double fault, on a good stack.
+On riscv64, every trap saves the registers <b>on the stack that was in use</b>. If
+that stack is the problem, the damage is done before <code>panic()</code>
+begins.</p>
+<p><b>The fix, which you agreed on:</b> when a trap comes from kernel code, check
+that the stack pointer is inside a stack, before the first save. About 6
+instructions. <span class="pill warn">not tried</span></p>
+</div>
+<details class="more"><summary>What happens today, and what the check costs</summary>
+<p>On a kernel stack overflow, the report shows a fault of the trap handler
+itself, and not the function that had overflowed. <code>panic()</code> ran with
+its stack 17&nbsp;KB under the lowest address of the stack of its task, in memory
+that belongs to something else, and it wrote there.
+<span class="pill ok">seen</span></p>
+<p>If the kernel stacks are aligned to twice their size, an overflow changes one
+known bit of the stack pointer. The check reads no memory. Only the interrupts
+and faults that arrive while the kernel runs pay for it: system calls, and what
+arrives in a program, take the other branch.</p>
+</details>
+
+<h3>A serial port that is not at COM1</h3>
+<div class="short">
+<p>Your machine has its serial port as a device in memory (MMIO). For this
+debugger a serial port is <b>three numbers</b>: where it is, how its registers
+are reached, how far apart they are. It needs no interrupt and no driver. About
+200 lines give the report and the debugger on that port.</p>
+</div>
+<details class="more"><summary>The four pieces, and what each one gives</summary>
+<div class="tbl"><table>
+<tr><th>What</th><th>About</th><th>What it gives</th></tr>
+<tr><td>One driver for the chip, with the registers reached either way</td><td class="nw">150 lines, mostly moved</td><td>the base for the rest</td></tr>
+<tr><td>A boot option with the address, like <code>-uart mmio,0xfe032000</code></td><td class="nw">60 lines</td><td><b>the report and the debugger on that port</b></td></tr>
+<tr><td>Input for the shell, asking the port at each tick</td><td class="nw">60 lines</td><td>a shell on that port</td></tr>
+<tr><td>Discovery, through ACPI and then PCI</td><td class="nw">160 lines</td><td>no option to type</td></tr>
+</table></div>
+<p>Some ports of this kind need their clock turned on first: I don&rsquo;t know if
+yours does.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="steps">10. The steps, the cost, the tests</h2>
+
+<div class="short">
+<p><b>The short version.</b> The robust panic first, because every kernel gets it
+and everything after stands on it. Each step is useful alone.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>Step</th><th>What</th><th>State</th></tr>
+<tr><td><b>1</b></td><td><b>The world and the report, on i386.</b> The way in with no stack, the checked read, the writer, the report in parts, the tests that break the kernel on purpose.</td><td><span class="pill warn">being written</span></td></tr>
+<tr><td><b>2</b></td><td><b>The same on riscv64,</b> with the check at the entry of the traps.</td><td><span class="pill muted">to do</span></td></tr>
+<tr><td><b>3</b></td><td><b>The prompt inside the world.</b> Today&rsquo;s commands on the checked read, and <code>screen</code>. <code>panic()</code> doesn&rsquo;t touch the tasks anymore.</td><td><span class="pill muted">to do</span></td></tr>
+<tr><td><b>4</b></td><td><b><code>ps</code>, <code>bt</code> of any task, <code>regs</code>.</b> From here, a hang that ends in a panic can be explained.</td><td><span class="pill muted">to do</span></td></tr>
+<tr><td><b>5</b></td><td><b><code>live&gt;</code>, <code>stop</code>, <code>go</code>, <code>quit</code>.</b> The program <code>debugger</code> stops using the tty.</td><td><span class="pill muted">to do</span></td></tr>
+<tr><td><b>6</b></td><td><b>The key, and the break.</b></td><td><span class="pill muted">to do</span></td></tr>
+<tr><td><b>7</b></td><td><b><code>log</code>:</b> <code>printk()</code> keeps the last lines, and the report shows them.</td><td><span class="pill muted">to do</span></td></tr>
+<tr><td><b>8</b></td><td><b>The other commands.</b></td><td><span class="pill muted">to do</span></td></tr>
+<tr class="grp"><td colspan="3">At any time</td></tr>
+<tr><td></td><td><b>The kernel that notices a hang by itself</b> (chapter 7). It needs nothing of the rest.</td><td><span class="pill muted">to do</span></td></tr>
+<tr><td></td><td><b>The serial port in memory</b> (chapter 9), after step 1.</td><td><span class="pill muted">to do</span></td></tr>
+</table></div>
+
+<details class="more"><summary>What it costs</summary>
+<div class="tbl"><table>
+<tr><th></th><th>Cost</th><th>How I know</th></tr>
+<tr><td>Code in every kernel</td><td>about 5 KB</td><td>an estimate: the prototype, with a prompt and its tests, is 11.4 KB in a debug build</td></tr>
+<tr><td>Memory in every kernel</td><td>28 KB</td><td>16 for the stack, 4 for the one of the double fault, 4 for the page directory, 2 for the IDT, the rest under 2. The prototype has 32</td></tr>
+<tr><td>Boot</td><td>a few microseconds</td><td>not measured; one kernel thread more with the runtime debugger</td></tr>
+<tr><td>Scheduler, system calls, task switch</td><td>nothing</td><td>by design</td></tr>
+<tr><td>Timer</td><td>one comparison per tick, and one read of the cycle counter</td><td>for chapter 7</td></tr>
+<tr><td>Keyboard</td><td>one comparison per code, one test of a flag</td><td>by design</td></tr>
+<tr><td>riscv64, traps from kernel code</td><td>about 6 instructions</td><td>not tried</td></tr>
+</table></div>
+<p>In lines: about 920 for the world, the checked read, the writer and the report
+on i386, and 150 more for riscv64; about 1,500 for the debugger on top, and 400
+of tests. About 400 lines of today go away.</p>
+</details>
+
+<details class="more"><summary>How it is tested: the kernel broken on purpose</summary>
+<p>Each kind of damage is a kernel self test that ends in a panic. The test passes
+when the report has the expected lines, and fails if the machine resets or
+hangs.</p>
+<div class="tbl"><table>
+<tr><th>The damage</th><th>Tried</th></tr>
+<tr><td>Stack overflow; frame pointer; page directory; IDT; GDT; terminal; current task; a bad <code>%s</code>; a panic while <code>printk()</code> is drawing</td><td><span class="pill ok">seen</span></td></tr>
+<tr><td>A bad stack pointer at a fault, inside the world</td><td><span class="pill ok">seen</span></td></tr>
+<tr><td>A panic in an interrupt handler</td><td><span class="pill ok">seen</span> as a stop, not as a panic</td></tr>
+<tr><td>A panic in an NMI; a broken heap; before the console exists; broken lists and trees</td><td><span class="pill warn">not tried</span></td></tr>
+</table></div>
+<p>And <b>always with KVM and without.</b> The first prototype passed with KVM and
+failed without: it read the old stack, which its page tables do not map, and it
+worked only because the CPU still had the old translations.</p>
+</details>
+
+<!-- ===================================================================== -->
+<h2 id="decisions">11. What you decided, and what is open</h2>
+
+<div class="note">
+<p><b>Open: after a panic, should the prompt of the debugger open by itself?</b></p>
+<p>Today a panic prints its report and the machine halts. The debugger opens only
+if the kernel was booted with the option <code>-pk</code>.</p>
+<p>In this design the prompt needs nothing from the kernel that has failed, so it
+cannot make things worse. And on a real machine, the panic that nobody expected
+is the one of a kernel that was not booted with <code>-pk</code>.</p>
+<p><b>I recommend yes,</b> when the panic debugger is built in, with a boot option
+to halt or to reboot instead, for a product. You said that you will look at it
+later: until then <code>-pk</code> stays as it is. It matters from step 3.</p>
+</div>
+
+<div class="tbl"><table>
+<tr><th>Decided on 2027-01-01</th><th>Where</th></tr>
+<tr><td>The debugger doesn&rsquo;t stop the kernel, unless you type <code>stop</code>. It never uses the tty.</td><td class="nw">chapter 6</td></tr>
+<tr><td>In a panic there is no scheduler, and only the keyboard is read, in a synchronous way.</td><td class="nw">chapter 6</td></tr>
+<tr><td>The robust part belongs to <code>panic()</code>, also with no debugger in the kernel.</td><td class="nw">chapter 3</td></tr>
+<tr><td><code>panic()</code> begins with a routine that uses no stack.</td><td class="nw">chapter 3</td></tr>
+<tr><td>The key is Ctrl+Alt+\. Three times with no answer is a panic.</td><td class="nw">chapter 6</td></tr>
+<tr><td>A hang is a panic in all the builds: 10 ms on a real machine, 50 ms with KVM, and never a false alarm. CI&rsquo;s options of QEMU can change for that.</td><td class="nw">chapter 7</td></tr>
+<tr><td>On riscv64, the entry of the traps checks the stack pointer. To revisit if there is a better idea.</td><td class="nw">chapter 9</td></tr>
+<tr><td>Two build options, one for each debugger. Nothing restricts who can use them.</td><td class="nw">in the tree</td></tr>
+</table></div>
+
+<!-- ===================================================================== -->
+<h2 id="wrong">12. What can still go wrong</h2>
+
+<div class="short">
+<p><b>The short version.</b> If the code of the world is overwritten, or the
+machine cannot even reach <code>panic()</code>, nothing helps. Everything else
+should end in a report.</p>
+</div>
+
+<p><b>What cannot be survived:</b></p>
+<ul>
+<li><b>The code of the world is overwritten.</b> The image is mapped writable,
+    code included. The world is 5&nbsp;KB of all the RAM.</li>
+<li><b>The image of the kernel is gone from the page tables in use.</b> The CPU
+    cannot fetch the first instruction of <code>panic()</code>.</li>
+<li><b>A broken IDT or GDT, and a fault before anybody calls
+    <code>panic()</code>.</b> If the kernel notices first, with an
+    <code>ASSERT</code>, the world survives it.</li>
+<li><b>A hang with the interrupts disabled,</b> on a machine with no way to send
+    an NMI.</li>
+<li><b>riscv64, a bad stack pointer at a trap,</b> until the check of chapter 9
+    is there.</li>
+<li><b>The hardware:</b> bad RAM under the world.</li>
+</ul>
+
+<details class="more"><summary>What is left to bugs, and what bounds them</summary>
+<ul>
+<li><b>The world&rsquo;s own code</b> has to be right, so it has to stay small.</li>
+<li><b>An endless loop in the world:</b> the guard catches faults, not loops. So
+    every loop is counted.</li>
+<li><b>The copies made at boot</b> can be overwritten later: the checksum
+    notices.</li>
+<li><b>The stack of the world overflows:</b> no function of it calls itself, so
+    its deepest use can be measured. A known word at its bottom is checked after
+    each command.</li>
+<li><b>In <code>live&gt;</code>,</b> a broken scheduler or terminal makes it hang.
+    The key, three times, is the way out.</li>
+<li><b><code>go</code> on a kernel that was already broken:</b> the person chose
+    it.</li>
+</ul>
+</details>
+
+<p class="cap">The specification, with every detail and how each claim was
+checked, is <code>debugger-design.md</code>, next to this page. What is in the
+tree today is in <code>docs/debugging.md</code>, &ldquo;Tilck&rsquo;s own
+debugger&rdquo;.</p>
+
+</main>
+
+<div id="tip" role="tooltip" hidden></div>
+
+<script>
+/* The note of a highlighted piece of code, shown on hover, focus or tap */
+(function () {
+    var tip = document.getElementById('tip');
+
+    function show(el) {
+        tip.textContent = el.getAttribute('data-tip');
+        tip.hidden = false;
+
+        var r = el.getBoundingClientRect();
+        var t = tip.getBoundingClientRect();
+        var x = Math.min(r.left, window.innerWidth - t.width - 8);
+        var y = r.top - t.height - 8;
+
+        tip.style.left = Math.max(8, x) + 'px';
+        tip.style.top = (y < 8 ? r.bottom + 8 : y) + 'px';
+    }
+
+    function hide() { tip.hidden = true; }
+
+    function target(e) {
+        return e.target.closest ? e.target.closest('[data-tip]') : null;
+    }
+
+    ['mouseover', 'focusin', 'click'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            var el = target(e);
+            if (el) show(el); else if (name === 'click') hide();
+        });
+    });
+
+    ['mouseout', 'focusout'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            if (target(e)) hide();
+        });
+    });
+
+    window.addEventListener('scroll', hide, true);
+})();
+
+/* Each note goes beside its line; one that would cover another moves down */
+(function () {
+    var wide = window.matchMedia('(min-width: 1251px)');
+
+    function layout() {
+        document.querySelectorAll('.rail').forEach(function (rail) {
+            var notes = rail.querySelectorAll('.rn');
+            var on = wide.matches && rail.offsetParent !== null;
+
+            rail.classList.toggle('js', on);
+            rail.style.minHeight = '';
+            notes.forEach(function (n) { n.style.top = ''; });
+
+            if (!on || !notes.length)
+                return;
+
+            var base = rail.getBoundingClientRect().top;
+            var next = 4;
+
+            notes.forEach(function (n) {
+                var line = document.getElementById(n.getAttribute('data-line'));
+                var want = line ? line.getBoundingClientRect().top - base - 3 : 0;
+                var top = Math.max(want, next);
+
+                n.style.top = top + 'px';
+                next = top + n.offsetHeight + 6;
+            });
+
+            rail.style.minHeight = next + 'px';
+        });
+    }
+
+    window.addEventListener('load', layout);
+    window.addEventListener('resize', layout);
+    document.addEventListener('toggle', layout, true);
+    if (document.fonts && document.fonts.ready)
+        document.fonts.ready.then(layout);
+    layout();
+
+    /* A note and its line light up together */
+    function pair(el) {
+        var n = el.closest('.rn');
+        if (n)
+            return [n, document.getElementById(n.getAttribute('data-line'))];
+        var b = el.closest('a.nb');
+        if (b)
+            return [document.getElementById(b.getAttribute('data-note')),
+                    b.closest('.l')];
+        return null;
+    }
+
+    ['mouseover', 'mouseout'].forEach(function (name) {
+        document.addEventListener(name, function (e) {
+            var p = e.target.closest ? pair(e.target) : null;
+            if (p)
+                p.forEach(function (x) {
+                    if (x) x.classList.toggle('hot', name === 'mouseover');
+                });
+        });
+    });
+
+    /* Open and close all the files */
+    document.querySelectorAll('[data-all]').forEach(function (b) {
+        b.addEventListener('click', function () {
+            var open = b.getAttribute('data-all') === 'open';
+            document.querySelectorAll('details.rvf, details.more')
+                .forEach(function (d) { d.open = open; });
+            layout();
+        });
+    });
+
+    /* A link to something inside a closed block opens it */
+    function openTarget() {
+        var el = location.hash && document.querySelector(location.hash);
+        for (var d = el; d; d = d.parentElement)
+            if (d.tagName === 'DETAILS') d.open = true;
+        if (el) { layout(); el.scrollIntoView({ block: 'center' }); }
+    }
+    window.addEventListener('hashchange', openTarget);
+    openTarget();
+})();
+</script>
+</body>
+</html>

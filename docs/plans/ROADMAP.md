@@ -219,7 +219,8 @@ Decisions that every area below is designed under.
 - Direction, proposed and not decided: the list of the tasks with what each one
   waits for, the backtrace of any task, and a way to get in when the system does
   not answer. For the physical machines, where no GDB can be connected.
-- Details: `debugger-design.md`.
+- Details: `panic-and-debugger.html`, the page to read, and
+  `debugger-design.md`, the specification.
 
 ### The toolchain and the package manager
 
