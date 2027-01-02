@@ -55,7 +55,6 @@ void pdir_clone(void *pdir) { }
 void pdir_deep_clone(void *pdir) { }
 int pdir_clone_step(void *n, void *p, ulong *va) { return -1; }
 int pdir_deep_clone_step(void *n, void *p, ulong *va) { return -1; }
-void pdir_destroy(void *pdir) { }
 void set_curr_pdir(void *pdir) { }
 void arch_specific_new_proc_setup(struct process *pi,
                                   struct process *parent)

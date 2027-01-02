@@ -14,10 +14,12 @@
 extern "C" {
     #include <tilck_gen_headers/config_mm.h>
     #include <tilck/common/page_size.h>
+    #include <tilck/kernel/kmalloc_debug.h>
     #include <tilck/kernel/paging.h>
     #include <tilck/kernel/process_int.h>
     #include <tilck/kernel/process_mm.h>
     #include <tilck/kernel/syscalls.h>
+    #include <tilck/kernel/fs/flock.h>
 
     void set_map_page_limit(int pages);
 }
@@ -806,6 +808,8 @@ protected:
     static constexpr size_t map_pages = 10;
     const ulong area = USER_MMAP_BEGIN;
 
+    pdir_t *const pdir = (pdir_t *)0x1000;      /* never accessed */
+
     struct process pi = {};
     struct task ti = {};
     struct task *other = nullptr;
@@ -886,7 +890,8 @@ protected:
         for (size_t n = 0; n < file_pages; n += 2)
             kwrite(n * PAGE_SIZE, 'b', 1);
 
-        pi.mi = alloc_mappings_info(nullptr);
+        pi.pdir = pdir;
+        pi.mi = alloc_mappings_info(pdir);
         ASSERT_NE(pi.mi, nullptr);
         ASSERT_EQ((ulong)sys_mmap(nullptr,
                                   map_pages * PAGE_SIZE,
@@ -1042,5 +1047,232 @@ TEST_F(ramfs_unmap, file_changes_during_the_end_of_a_process)
             pi.mi = nullptr;
             destroy_address_space(mi);
         });
+    }
+}
+
+/*
+ * The process runs a program whose file is in ramfs. Its address space is as
+ * the loader makes it: it has the file open and locked, and the pages of the
+ * program are the ones of the file.
+ */
+class ramfs_program : public ramfs_unmap {
+
+protected:
+
+    static constexpr const char *path = "/prog";
+    static constexpr size_t prog_pages = 6;
+    const ulong prog_area = 128 * MB;
+
+    void SetUp() override {
+
+        ramfs_unmap::SetUp();
+
+        if (!IsSkipped())
+            make_file();
+    }
+
+    /* Runs `func` as another process */
+    void as_other(const function<void()> &func) {
+        set_curr_task(other);
+        func();
+        set_curr_task(&ti);
+    }
+
+    void make_file() {
+
+        vector<char> v(prog_pages * PAGE_SIZE, 'p');
+
+        as_other([&] {
+            fs_handle f;
+            ASSERT_EQ(vfs_open(path, &f, O_CREAT | O_WRONLY, 0755), 0);
+            ASSERT_EQ(vfs_write(f, v.data(), v.size()), (ssize_t)v.size());
+            vfs_close(f);
+        });
+    }
+
+    /* Tells if another process can open the file of the program to write */
+    bool can_be_written() {
+
+        bool res = false;
+
+        as_other([&] {
+            fs_handle f;
+            const int rc = vfs_open(path, &f, O_WRONLY, 0);
+
+            if (!rc)
+                vfs_close(f);
+            else
+                EXPECT_EQ(rc, -ETXTBSY);
+
+            res = !rc;
+        });
+
+        return res;
+    }
+
+    /* See open_elf_file(), in the loader. The caller is another process */
+    void open_program() {
+
+        struct fs_handle_base *hb;
+        fs_handle exe;
+
+        ASSERT_EQ(vfs_open_exec(path, &exe), 0);
+        hb = (struct fs_handle_base *)exe;
+        ASSERT_EQ(acquire_subsys_flock_h(exe, SUBSYS_PROCMGNT, &hb->lf), 0);
+        pi.mi->exe = exe;
+    }
+
+    struct user_mapping *add_segment() {
+        return new_user_mapping(pi.mi,
+                                USER_MAPPING_PROG,
+                                pi.mi->exe,
+                                (void *)prog_area,
+                                prog_pages * PAGE_SIZE,
+                                0,
+                                PROT_READ | PROT_EXEC);
+    }
+
+    /* The physical pages of the program that the process sees */
+    vector<ulong> prog_shown() {
+
+        vector<ulong> res;
+        ulong pa;
+
+        for (size_t n = 0; n < prog_pages; n++) {
+            if (!get_mapping2(nullptr, (void *)(prog_area + n*PAGE_SIZE), &pa))
+                res.push_back(pa);
+        }
+
+        return res;
+    }
+};
+
+/*
+ * The end of an address space: what can be seen where it can be preempted, when
+ * its page directory is destroyed and when some memory is given back.
+ */
+class watched_end : public preemption_points {
+public:
+
+    function<void()> on_pdir_destroy;
+    function<void(void *)> on_kfree;
+    int pdir_destroy_calls = 0;
+
+    void pdir_destroy(pdir_t *pdir) override {
+        on_pdir_destroy();
+        pdir_destroy_calls++;
+        preemption_points::pdir_destroy(pdir);
+    }
+
+    void general_kfree(void *ptr, size_t *size, u32 flags) override {
+        on_kfree(ptr);
+        preemption_points::general_kfree(ptr, size, flags);
+    }
+};
+
+/*
+ * As long as a page of a program is mapped, nobody can change its file, and the
+ * file doesn't give the page back, also when it has no name anymore. The pages
+ * stay there for pdir_destroy(), after the munmap() of all the other files.
+ */
+TEST_F(ramfs_program, file_does_not_change_until_the_pages_are_gone)
+{
+    for (const bool removed : { false, true }) {
+
+        SCOPED_TRACE(removed ? "The file is removed" : "The file has a name");
+        struct user_mapping *um;
+
+        ASSERT_NO_FATAL_FAILURE(start());
+        ASSERT_NO_FATAL_FAILURE(as_other([&] { open_program(); }));
+        ASSERT_TRUE((um = add_segment()) != nullptr);
+        ASSERT_EQ(vfs_mmap(um, pdir, 0), 0);
+        ASSERT_EQ(prog_shown().size(), prog_pages);
+
+        if (removed)
+            as_other([&] { ASSERT_EQ(vfs_unlink(path), 0); });
+
+        {
+            watched_end w;
+
+            w.at_point = [&](int) {
+                if (!removed && !prog_shown().empty()) {
+                    EXPECT_FALSE(can_be_written());
+                }
+            };
+
+            w.on_pdir_destroy = [&] {
+                EXPECT_EQ(shown_pages(), 0u);
+                EXPECT_EQ(prog_shown().size(), prog_pages);
+            };
+
+            w.on_kfree = [&](void *ptr) {
+                EXPECT_THAT(prog_shown(), Not(Contains(LIN_VA_TO_PA(ptr))));
+            };
+
+            destroy_address_space(exchange(pi.mi, nullptr));
+            EXPECT_EQ(w.pdir_destroy_calls, 1);
+            EXPECT_GT(w.count, 0);
+        }
+
+        EXPECT_TRUE(prog_shown().empty());
+
+        if (!removed) {
+            EXPECT_TRUE(can_be_written());
+        }
+    }
+}
+
+/*
+ * The loader can fail at any step, and then it throws away what it has made so
+ * far: the file is not busy anymore, and no memory is left.
+ */
+TEST_F(ramfs_program, address_space_that_is_half_built)
+{
+    struct user_mapping *um;
+
+    const vector<pair<const char *, function<void()>>> steps = {
+
+        { "the file of the program", [&] {
+            as_other([&] { open_program(); });
+            EXPECT_FALSE(can_be_written());
+        } },
+
+        { "a segment that is not mapped yet", [&] {
+            ASSERT_TRUE((um = add_segment()) != nullptr);
+        } },
+
+        { "a segment with no memory for all of its pages", [&] {
+            set_map_page_limit(prog_pages / 2);
+            EXPECT_EQ(vfs_mmap(um, pdir, 0), -ENOMEM);
+            set_map_page_limit(-1);
+        } },
+
+        { "a whole segment", [&] {
+            EXPECT_EQ(vfs_mmap(um, pdir, 0), 0);
+            EXPECT_EQ(prog_shown().size(), prog_pages);
+        } },
+
+        { "the stack", [&] {
+            ASSERT_TRUE(new_user_mapping(pi.mi, USER_MAPPING_STACK, nullptr,
+                                         (void *)(256 * MB), PAGE_SIZE, 0,
+                                         PROT_READ | PROT_WRITE) != nullptr);
+        } },
+    };
+
+    for (size_t count = 0; count <= steps.size(); count++) {
+
+        const size_t used_mem = debug_kmalloc_get_used_mem();
+        SCOPED_TRACE(count ? steps[count - 1].first : "nothing");
+
+        pi.mi = alloc_mappings_info(pdir);
+        ASSERT_NE(pi.mi, nullptr);
+
+        for (size_t i = 0; i < count; i++)
+            ASSERT_NO_FATAL_FAILURE(steps[i].second());
+
+        destroy_address_space(exchange(pi.mi, nullptr));
+        EXPECT_TRUE(prog_shown().empty());
+        EXPECT_TRUE(can_be_written());
+        EXPECT_EQ(debug_kmalloc_get_used_mem(), used_mem);
     }
 }

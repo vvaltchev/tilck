@@ -34,6 +34,7 @@ void *base_va = nullptr;
 static unordered_map<ulong, ulong> mappings;
 static unordered_set<ulong> rw_mappings;    /* the writable ones of them */
 static unordered_set<ulong> cow_mappings;   /* the copy-on-write ones */
+static unordered_map<ulong, pdir_t *> user_pages;      /* see map_page() */
 static int map_page_limit = -1;
 
 static const size_t test_mem_size = 256 * MB;
@@ -45,6 +46,7 @@ void initialize_test_kernel_heap()
         mappings.clear();
         rw_mappings.clear();
         cow_mappings.clear();
+        user_pages.clear();
         return;
     }
 
@@ -87,8 +89,11 @@ void set_map_page_limit(int pages)
  * As the real functions, the ones below fail if they map a page of the user
  * where there is one already, or unmap one that is not there. For the addresses
  * of the kernel they don't check, as each test makes the heap again.
+ *
+ * There is one address space for everybody. But each page of the user belongs
+ * to the page directory that it was mapped with, for pdir_destroy().
  */
-int map_page(pdir_t *, void *vaddr, ulong paddr, u32 pg_flags)
+int map_page(pdir_t *pdir, void *vaddr, ulong paddr, u32 pg_flags)
 {
     ASSERT(!((ulong)vaddr & OFFSET_IN_PAGE_MASK)); // check page-aligned
     ASSERT(!(paddr & OFFSET_IN_PAGE_MASK)); // check page-aligned
@@ -108,6 +113,9 @@ int map_page(pdir_t *, void *vaddr, ulong paddr, u32 pg_flags)
 
     if (pg_flags & PAGING_FL_RW)
         rw_mappings.insert((ulong)vaddr);
+
+    if ((ulong)vaddr < BASE_VA)
+        user_pages[(ulong)vaddr] = pdir;
 
     return 0;
 }
@@ -192,6 +200,7 @@ void unmap_page(pdir_t *, void *vaddrp, bool free_pageframe)
     mappings[(ulong)vaddrp] = INVALID_PADDR;
     rw_mappings.erase((ulong)vaddrp);
     cow_mappings.erase((ulong)vaddrp);
+    user_pages.erase((ulong)vaddrp);
 }
 
 int unmap_page_permissive(pdir_t *, void *vaddrp, bool free_pageframe)
@@ -221,6 +230,20 @@ size_t unmap_pages_permissive(pdir_t *pd, void *va, size_t count, bool do_free)
     }
 
     return count;
+}
+
+/* No page of `pdir` is mapped anymore */
+void __wrap_pdir_destroy(pdir_t *pdir)
+{
+    vector<ulong> pages;
+
+    for (const auto &[va, owner] : user_pages) {
+        if (owner == pdir)
+            pages.push_back(va);
+    }
+
+    for (const ulong va : pages)
+        unmap_page(pdir, TO_PTR(va), false);
 }
 
 bool is_mapped(pdir_t *, void *vaddrp)
