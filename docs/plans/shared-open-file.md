@@ -202,7 +202,10 @@ fs_handle (reference-counted): fs, fops, fl_flags, spec_flags, lf, lock, pos, ..
 - The names: the filesystem's `on_close` is `on_release` now, as it's the
   release of an open file, and not something that each `close()` does.
 - The end of a process closes its descriptors first, and then removes its
-  mappings. The other order was considered, for a parent that waits for the end
+  mappings. (Until 2027-01-01. Since then the memory goes first, mappings
+  included, as on Linux: it's freed before the process is a zombie, and others
+  might need it. So a mapping of the child cannot cause that error anymore.)
+  The other order was considered, for a parent that waits for the end
   of a pipe to know that its child is over, and then runs a program that the
   child had mapped to write. It can get an `ETXTBSY`. But that's so on Linux
   too, so there is no reason to promise more. Measured there, 60 times for each
