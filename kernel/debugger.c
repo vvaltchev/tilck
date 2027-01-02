@@ -15,13 +15,13 @@
 #include <tilck/kernel/fs/vfs_base.h>
 #include <tilck/kernel/tty_struct.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/signal.h>
 #include <tilck/kernel/fs/devfs.h>
 #include <tilck/kernel/elf_utils.h>
 #include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/system_mmap.h>
-#include <tilck/kernel/sys_types.h>      /* O_NONBLOCK */
 
 /* What a run of the debugger has. It's on its stack: there can be many */
 struct debugger {
@@ -55,11 +55,6 @@ dbg_printf(struct debugger *d, const char *fmt, ...)
 
     io_cursor_kernel(&c, buf, (size_t)len);
     d->tty->tintf->write(d->tty->tstate, &c, &color, false);
-}
-
-static void dbg_set_blocking(struct debugger *d, bool blocking)
-{
-    vfs_change_fl_flags(d->h, O_NONBLOCK, blocking ? 0 : O_NONBLOCK);
 }
 
 static void cmd_resolve(struct debugger *d, int argc, char **argv)
@@ -369,18 +364,17 @@ static void cmd_help(struct debugger *d, int argc, char **argv)
     dbg_printf(d, "\n");
 }
 
-static void dbg_drop_input(struct debugger *d)
+/*
+ * After a panic, a signal has no meaning: the task will never go back to its
+ * program. But a read of the terminal fails as long as there is one.
+ */
+static void dbg_drop_signals(void)
 {
-    char buf[128];
-    ssize_t rc;
-
-    dbg_set_blocking(d, false);
-
-    do {
-        rc = vfs_read(d->h, buf, sizeof(buf));
-    } while (rc == -EINTR || rc == sizeof(buf));
-
-    dbg_set_blocking(d, true);
+    disable_preemption();
+    {
+        drop_all_pending_signals(get_curr_task());
+    }
+    enable_preemption();
 }
 
 /* Runs the command in `line`, `len` bytes that end with a new line */
@@ -454,20 +448,32 @@ debugger_run(void)
         return -1;
     }
 
-    dbg_printf(&d, "--- Tilck's panic debugger ---\n");
-    dbg_drop_input(&d);
+    /* What was typed before the panic was not for the debugger */
+    if (in_panic()) {
+        dbg_drop_signals();
+        tty_inbuf_reset(d.tty);
+    }
 
-    do {
+    dbg_printf(&d, "--- Tilck's panic debugger ---\n");
+
+    while (!d.quit) {
 
         dbg_printf(&d, "> ");
         rc = vfs_read(d.h, line, sizeof(line));
+
+        if (rc == -EINTR && in_panic()) {
+
+            /* Ctrl+C: what is lost is just the line that was being typed */
+            dbg_drop_signals();
+            dbg_printf(&d, "\n");
+            continue;
+        }
 
         if (rc < 0)
             break;
 
         dbg_run_line(&d, line, (int)rc);
-
-    } while (!d.quit);
+    }
 
     devfs_kernel_destory_handle(d.h);
     return -1;

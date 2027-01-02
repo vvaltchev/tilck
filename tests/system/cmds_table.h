@@ -21,6 +21,7 @@ CMD_ENTRY(tty_take_fg,  TT_SHORT, false)
 CMD_ENTRY(tty_gfx_alt,  TT_SHORT, false)
 CMD_ENTRY(tty_ctrl_z,   TT_SHORT, false)
 CMD_ENTRY(sb16_eintr,   TT_SHORT, false)
+CMD_ENTRY(call_kfunc,   TT_SHORT, false)
 
 CMD_ENTRY(fork0,        TT_MED,    true)
 CMD_ENTRY(fork1,        TT_SHORT,  true)

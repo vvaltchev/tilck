@@ -38,9 +38,16 @@ def type_lines(lines, answer):
 
     console.unread = b""
 
-start_program("devshell -c selftest panic")
+# The kernel panics in a program that has the terminal, while it has lines to
+# read: the first one is what the program waits for, before the panic. The others
+# are not for the debugger.
+start_program('sh -c "read x; exec devshell -c call_kfunc selftest_panic"')
+send(b"\rone\rtwo\rthr")
 wait_for(rb"KERNEL PANIC")
 wait_for(rb"panic debugger ---\r\n> ")
+
+# There is no program to interrupt anymore: just the line is lost
+type_and_expect(b"reboot\x03", b"reboot^C\r\n> ")
 
 # A line has at most 8 words. With more of them, no command runs, not even the
 # one that the first word names.

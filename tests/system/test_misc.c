@@ -849,3 +849,22 @@ int cmd_clock_getres(int argc, char **argv)
 
     return failed || err != EINVAL;
 }
+
+/*
+ * Not a test: it calls a function of the kernel, with no arguments, in the task
+ * of this program. For the serial tests that need a panic of a user program.
+ */
+int cmd_call_kfunc(int argc, char **argv)
+{
+    if (argc != 1) {
+        fprintf(stderr, "Expected the name of a function\n");
+        return 1;
+    }
+
+    if (syscall(TILCK_CMD_SYSCALL, TILCK_CMD_CALL_FUNC_0, argv[0])) {
+        perror(argv[0]);
+        return 1;
+    }
+
+    return 0;
+}
