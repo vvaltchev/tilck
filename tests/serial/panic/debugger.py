@@ -42,6 +42,15 @@ start_program("devshell -c selftest panic")
 wait_for(rb"KERNEL PANIC")
 wait_for(rb"panic debugger ---\r\n> ")
 
+# A line has at most 8 words. With more of them, no command runs, not even the
+# one that the first word names.
+line = b"first" + b" x" * 7
+type_and_expect(line + b"\r", line + b"\r\n" + ANSWER % b"first")
+
+line = b"help" + b" x" * 40
+type_and_expect(line + b"\r",
+                line + b"\r\nToo many words: 41, the limit is 8\r\n> ")
+
 for i in range(100):
     type_and_expect(b"one\r", b"one\r\n" + ANSWER % b"one")
 

@@ -354,6 +354,7 @@ dp_mini_debugger_tool(void)
     fs_handle h;
     char buf[128];
     char *args[8];
+    const int max_args = ARRAY_SIZE(args);
     ssize_t rc;
     int last_arg, n_args;
     struct tty *t = get_curr_tty();
@@ -396,8 +397,13 @@ dp_mini_debugger_tool(void)
         for (int i = 0; i < rc; i++) {
             if (isspace(buf[i])) {
 
-                if (i != last_arg && !isspace(buf[last_arg]))
-                    args[n_args++] = buf + last_arg;
+                if (i != last_arg && !isspace(buf[last_arg])) {
+
+                    if (n_args < max_args)
+                        args[n_args] = buf + last_arg;
+
+                    n_args++;    /* count also the words that don't fit */
+                }
 
                 buf[i] = 0;
                 last_arg = i + 1;
@@ -406,6 +412,12 @@ dp_mini_debugger_tool(void)
 
         if (!n_args)
             continue;
+
+        if (n_args > max_args) {
+            dp_write_raw("Too many words: %d, the limit is %d\n",
+                         n_args, max_args);
+            continue;
+        }
 
         // for (int i = 0; i < n_args; i++)
         //    dp_write_raw("arg[%d]: '%s'\n", i, args[i]);
