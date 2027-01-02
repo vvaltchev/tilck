@@ -265,8 +265,8 @@ kernel_shutdown(void)
 {
     extern volatile bool __in_kernel_shutdown;
 
-    if (__in_kernel_shutdown)
-        return;
+    if (__in_kernel_shutdown || in_panic())
+        return; /* in panic, nobody else runs: there is nothing to shut down */
 
     __in_kernel_shutdown = true;
     printk("The system is shutting down.\n");
@@ -282,6 +282,14 @@ kernel_shutdown(void)
         kernel_yield();
 
     printk("Shutdown complete.\n");
+}
+
+void shutdown_and_reboot(void)
+{
+    kernel_shutdown();
+#if !defined(UNIT_TEST_ENVIRONMENT) || defined(__linux__)
+    reboot();
+#endif
 }
 
 int sys_reboot(u32 magic, u32 magic2, u32 cmd, void *arg)
@@ -301,10 +309,7 @@ int sys_reboot(u32 magic, u32 magic2, u32 cmd, void *arg)
 
         case LINUX_REBOOT_CMD_RESTART:
         case LINUX_REBOOT_CMD_RESTART2:
-            kernel_shutdown();
-#if !defined(UNIT_TEST_ENVIRONMENT) || defined(__linux__)
-            reboot();
-#endif
+            shutdown_and_reboot();
             break;
 
         case LINUX_REBOOT_CMD_HALT:

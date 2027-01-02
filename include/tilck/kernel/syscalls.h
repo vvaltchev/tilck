@@ -641,3 +641,8 @@ CREATE_STUB_SYSCALL_IMPL(sys_fchmodat2)
 
 int sys_tilck_cmd(int cmd_n, ulong a1, ulong a2, ulong a3, ulong a4);
 
+/*
+ * What sys_reboot() does for LINUX_REBOOT_CMD_RESTART. In panic, it just
+ * reboots the machine. See also reboot(), which always does just that.
+ */
+void shutdown_and_reboot(void);

@@ -6,6 +6,7 @@
 #include <tilck/common/string_util.h>
 #include <tilck/common/syscalls.h>
 
+#include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/tty.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/fs/vfs.h>
@@ -92,8 +93,7 @@ static int cmd_resolve(int argc, char **argv)
 
 static int cmd_reboot(int argc, char **argv)
 {
-    reboot();
-    printk("Reboot failed. Leaving the system fully halted.");
+    shutdown_and_reboot();
     return -1;
 }
 
