@@ -372,7 +372,7 @@ CREATE_STUB_SYSCALL_IMPL(sys_futex_time32)
 CREATE_STUB_SYSCALL_IMPL(sys_sched_setaffinity)
 CREATE_STUB_SYSCALL_IMPL(sys_sched_getaffinity)
 
-int sys_set_thread_area(void *u_info);
+int sys_set_thread_area(void *u_regs, void *u_info);
 
 CREATE_STUB_SYSCALL_IMPL(sys_get_thread_area)
 CREATE_STUB_SYSCALL_IMPL(sys_io_setup)

@@ -8,6 +8,7 @@
 #include <tilck/kernel/irq_lock.h>
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/signal.h>
 #include <tilck/kernel/user.h>
 #include <tilck/kernel/syscalls.h>
 
@@ -376,11 +377,48 @@ static bool is_user_desc_valid(const struct user_desc *d)
     return d->seg_32bit && !is_code && !d->seg_not_present;
 }
 
+/* Does a segment register with this value use the entry `n` of the GDT? */
+static bool is_gdt_entry_selected(u32 reg, u32 n)
+{
+    const u32 selector = reg & 0xffff; /* the CPU can leave garbage above it */
+    const u32 rpl_mask = 3;            /* any program can choose its level */
+
+    return (selector & ~rpl_mask) == X86_SELECTOR(n, TABLE_GDT, 0);
+}
+
+/*
+ * The way back to user mode loads the segment registers of the program, and it
+ * does that in the kernel: a selector that cannot be loaded is a fault of the
+ * kernel. So, the rule is that the ones in `r` can be loaded, always. They were
+ * in the registers of the CPU, so they were good, and nobody but the task can
+ * change its thread areas. Therefore, it's enough to look at them here, when
+ * its entry `n` has become `e`.
+ */
+static void
+fix_user_segment_regs(regs_t *r, u32 n, const struct gdt_entry *e)
+{
+    u32 *const data_regs[] = { &r->ds, &r->es, &r->fs, &r->gs };
+    const bool writable = e->p && (e->type & GDT_ACCESS_RW);
+
+    if (!e->p) {
+        for (int i = 0; i < ARRAY_SIZE(data_regs); i++) {
+            if (is_gdt_entry_selected(*data_regs[i], n))
+                *data_regs[i] = 0; /* the null segment: nobody can use it */
+        }
+    }
+
+    /* The stack cannot be in the null segment, nor in a read-only one */
+    if (!writable && is_gdt_entry_selected(r->ss, n)) {
+        r->ss = X86_USER_DATA_SEL;
+        send_signal(get_curr_tid(), SIGSEGV, SIG_FL_PROCESS | SIG_FL_FAULT);
+    }
+}
+
 /*
  * A thread area belongs to the task that asks for it: nobody else sees it, and
  * it goes away with the task or with its program. See the rules of the GDT.
  */
-int sys_set_thread_area(void *arg)
+int sys_set_thread_area(void *u_regs, void *arg)
 {
     struct task *const curr = get_curr_task();
     u64 *const areas = get_task_arch_fields(curr)->thread_areas;
@@ -446,6 +484,7 @@ int sys_set_thread_area(void *arg)
     {
         areas[slot] = gdt_entry_to_u64(&e);
         gdt_load_user_entries(curr);
+        fix_user_segment_regs(u_regs, GDT_IDX_THREAD_AREAS + slot, &e);
     }
     enable_preemption();
     return 0;
