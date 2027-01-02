@@ -48,21 +48,34 @@ static int ta_set(u32 entry, void *base, u32 limit, u32 flags)
     return (int)ta.entry;
 }
 
-/* The limit of a segment, in bytes, as the CPU finds it in the GDT */
-static u32 ta_cpu_limit(int entry)
+/* The limit of a segment, in bytes, if the CPU finds one for that selector */
+static bool ta_selector_limit(u32 selector, u32 *limit)
 {
-    const u32 selector = (u32)entry * 8 + 3;
-    u32 limit = 0;
-    u8 found;
+    bool found;
 
     asmVolatile("lsl %2, %0\n\t"
                 "setz %1\n\t"
-                : "+r" (limit), "=q" (found)
+                : "+r" (*limit), "=q" (found)
                 : "r" (selector)
                 : "cc");
 
-    DEVSHELL_CMD_ASSERT(found);
+    return found;
+}
+
+static u32 ta_cpu_limit(int entry)
+{
+    u32 limit = 0;
+    DEVSHELL_CMD_ASSERT(ta_selector_limit((u32)entry * 8 + 3, &limit));
     return limit;
+}
+
+/* Nobody gave an LDT to this program: its selectors have to be just invalid */
+static void ta_no_ldt(void)
+{
+    u32 limit = 0;
+
+    /* The first entry, with the privilege level of user mode */
+    DEVSHELL_CMD_ASSERT(!ta_selector_limit(0x7, &limit));
 }
 
 /* A limit has 20 bits: the kernel ignores the other ones */
@@ -109,6 +122,7 @@ static void ta_limits(void)
 /* Test set_thread_area() */
 int cmd_thread_area(int argc, char **argv)
 {
+    sigh_run("No LDT", &ta_no_ldt, 0);
     sigh_run("Limits", &ta_limits, 0);
     return 0;
 }

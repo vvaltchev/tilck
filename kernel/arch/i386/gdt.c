@@ -298,6 +298,26 @@ static void load_gdt(struct gdt_entry *g, u32 entries_count)
                 : "memory");
 }
 
+/*
+ * Load the segments of the kernel in all the registers. A new GDT does not
+ * change them: they still have the selectors of the boot loader, or of the
+ * firmware. Those can be others than ours, and the return from an exception
+ * would look for them in our GDT.
+ */
+static void load_kernel_segments(void)
+{
+    asmVolatile("ljmp %0, $1f\n\t"
+                "1:\n\t"
+                "movw %w1, %%ds\n\t"
+                "movw %w1, %%es\n\t"
+                "movw %w1, %%fs\n\t"
+                "movw %w1, %%gs\n\t"
+                "movw %w1, %%ss\n\t"
+                : /* no output */
+                : "i" (X86_KERNEL_CODE_SEL), "r" (X86_KERNEL_DATA_SEL)
+                : "memory");
+}
+
 void load_tss(u32 entry_index_in_gdt, u32 dpl)
 {
     ASSERT(!are_interrupts_enabled());
@@ -362,6 +382,15 @@ void init_segmentation(void)
 
     /* Load the GDT */
     load_gdt(gdt, gdt_size);
+
+    load_kernel_segments();
+
+    /*
+     * There is no LDT. After a reset, the CPU has a valid one of 64 KB at the
+     * address 0. With a selector of that table, a program would make the CPU
+     * read there, and that's a page fault of the kernel.
+     */
+    load_ldt(0 /* null descriptor */, 0);
 
     /* Load the TSS */
     load_tss(5 /* TSS index in GDT */, 0 /* priv. level */);
