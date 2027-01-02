@@ -44,26 +44,3 @@ void dump_raw_stack(ulong addr)
         printk("\n");
     }
 }
-
-void dump_eflags(u32 f)
-{
-    printk("eflags: %p [ %s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s], IOPL: %u\n",
-           TO_PTR(f),
-           f & EFLAGS_CF ? "CF " : "",
-           f & EFLAGS_PF ? "PF " : "",
-           f & EFLAGS_AF ? "AF " : "",
-           f & EFLAGS_ZF ? "ZF " : "",
-           f & EFLAGS_SF ? "SF " : "",
-           f & EFLAGS_TF ? "TF " : "",
-           f & EFLAGS_IF ? "IF " : "",
-           f & EFLAGS_DF ? "DF " : "",
-           f & EFLAGS_OF ? "OF " : "",
-           f & EFLAGS_NT ? "NT " : "",
-           f & EFLAGS_RF ? "RF " : "",
-           f & EFLAGS_VM ? "VM " : "",
-           f & EFLAGS_AC ? "AC " : "",
-           f & EFLAGS_VIF ? "VIF " : "",
-           f & EFLAGS_VIP ? "VIP " : "",
-           f & EFLAGS_ID ? "ID " : "",
-           f & EFLAGS_IOPL);
-}

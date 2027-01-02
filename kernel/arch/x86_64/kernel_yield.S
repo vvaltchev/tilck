@@ -16,7 +16,6 @@
 .code64
 
 .global asm_save_regs_and_schedule
-.global panic_save_current_state
 .global switch_to_initial_kernel_stack
 
 # Saves the current (kernel) state as if an interrupt occurred while running
@@ -33,13 +32,6 @@ FUNC(asm_save_regs_and_schedule):
     ret
 
 END_FUNC(asm_save_regs_and_schedule)
-
-FUNC(panic_save_current_state):
-
-    # TODO: implement this
-    ret
-
-END_FUNC(panic_save_current_state)
 
 FUNC(switch_to_initial_kernel_stack):
 

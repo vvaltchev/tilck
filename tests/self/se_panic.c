@@ -8,6 +8,7 @@
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/dbg.h>
+#include <tilck/kernel/debug_utils.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/term.h>
 #include <tilck/kernel/irq.h>
@@ -368,6 +369,14 @@ void selftest_panic_frame_ptr(void)
                 : "r" (0xfe000000), "r" (&panic_after_damage));
 }
 REGISTER_SELF_TEST(panic_frame_ptr, se_manual, &selftest_panic_frame_ptr)
+
+/* No panic here: a backtrace has to stop where it cannot read */
+void selftest_bad_backtrace(void)
+{
+    dump_stacktrace(TO_PTR(0xfe000000), NULL);
+    se_regular_end();
+}
+REGISTER_SELF_TEST(bad_backtrace, se_short, &selftest_bad_backtrace)
 
 static enum irq_action panic_irq_handler(void *unused)
 {
