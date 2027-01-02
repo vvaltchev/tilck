@@ -1104,3 +1104,127 @@ int cmd_elf_in_stack(int argc, char **argv)
     elf_check_area(cases, ARRAY_SIZE(cases));
     return 0;
 }
+
+/*
+ * Makes the program access the byte at `addr`, and nothing else: if it reads
+ * it, the byte is its exit code. If it writes it, the exit code is the usual
+ * one.
+ */
+static void
+small_elf_set_access(unsigned addr, bool write)
+{
+    unsigned char *const code = small_elf.code;
+
+#if defined(__riscv)
+
+    const unsigned hi = (addr + 0x800) & ~0xfffu;
+    const unsigned lo = addr - hi;                    /* signed, 12 bits */
+    const unsigned load[] = {
+        0x000007b7 | hi,                              /* lui a5, hi      */
+        0x0007c503 | (lo & 0xfff) << 20,              /* lbu a0, lo(a5)  */
+        0x05d00893,                                   /* li a7, 93       */
+        0x00000073,                                   /* ecall           */
+    };
+    const unsigned store[] = {
+        0x000007b7 | hi,                              /* lui a5, hi      */
+        0x00078023 | (lo & 0xfe0) << 20 | (lo & 0x1f) << 7,
+                                                      /* sb zero, lo(a5) */
+    };
+
+#else
+
+    const unsigned char b[4] = { addr, addr >> 8, addr >> 16, addr >> 24 };
+
+    #if defined(__i386__)
+
+        const unsigned char load[] = {
+            0x0f, 0xb6, 0x1d, b[0], b[1], b[2], b[3], /* movzx ebx, [addr] */
+            0xb8, 0x01, 0x00, 0x00, 0x00,             /* mov eax, 1        */
+            0xcd, 0x80,                               /* int 0x80          */
+        };
+        const unsigned char store[] = {
+            0xc6, 0x05, b[0], b[1], b[2], b[3], 0x00, /* mov [addr], 0     */
+        };
+
+    #else
+
+        const unsigned char load[] = {
+            0x0f, 0xb6, 0x3c, 0x25,                   /* movzx edi, [addr] */
+            b[0], b[1], b[2], b[3],
+            0xb8, 0x3c, 0x00, 0x00, 0x00,             /* mov eax, 60       */
+            0x0f, 0x05,                               /* syscall           */
+        };
+        const unsigned char store[] = {
+            0xc6, 0x04, 0x25,                         /* mov [addr], 0     */
+            b[0], b[1], b[2], b[3], 0x00,
+        };
+
+    #endif
+
+#endif
+
+    if (write) {
+        memcpy(code, store, sizeof(store));
+        memcpy(code + sizeof(store), small_elf_code, sizeof(small_elf_code));
+    } else {
+        memcpy(code, load, sizeof(load));
+    }
+}
+
+/*
+ * A read-only segment that is larger in memory than in the file: what is not in
+ * the file is zero, while the file has other bytes there.
+ *
+ * On Linux, that is true only from the next page on, and those pages can be
+ * written: in the last page of the file, the program sees what the file has.
+ */
+int cmd_elf_ro_zeros(int argc, char **argv)
+{
+    const unsigned code_off = offsetof(struct small_elf, code);
+    const unsigned data_off = offsetof(struct small_elf, data);
+    const int segv = 128 + SIGSEGV;
+    const int ok = SMALL_ELF_EXIT_CODE;
+    const struct {
+        unsigned offset;                  /* of the segment, in the file */
+        unsigned filesz;
+        unsigned memsz;
+        unsigned access;                  /* the byte of the segment to use */
+        bool write;
+        int res;
+        int linux_res;
+    } cases[] = {
+        { data_off,   100,    200,     99, false, 'D',  'D'  },
+        { data_off,   100,    200,    100, false, 0,    'D'  },
+        { data_off,   100,    200,   4095, false, 0,    'D'  },
+        { data_off,   100,    200,    100, true,  segv, segv },
+        { code_off,  4096,  12288,   4096, false, 0,    0    },
+        { code_off,  4096,  12288,  12287, false, 0,    0    },
+        { code_off,  4096,  12288,   4096, true,  segv, ok   },
+    };
+
+    int rc, failures = 0;
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+
+        const int exp = running_on_tilck() ? cases[i].res : cases[i].linux_res;
+
+        small_elf_reset();
+        small_elf.data_ph.p_flags = PF_R;
+        small_elf.data_ph.p_offset = cases[i].offset;
+        small_elf.data_ph.p_filesz = cases[i].filesz;
+        small_elf.data_ph.p_memsz = cases[i].memsz;
+        small_elf_set_access(SMALL_ELF_DATA_VA + cases[i].access,
+                             cases[i].write);
+
+        rc = small_elf_run();
+        printf("%5u bytes in the file, %5u in memory, %s of %5u: %3d, "
+               "expected: %3d\n",
+               cases[i].filesz, cases[i].memsz,
+               cases[i].write ? "write" : "read ", cases[i].access, rc, exp);
+
+        failures += rc != exp;
+    }
+
+    DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}

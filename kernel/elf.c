@@ -227,7 +227,12 @@ load_segment_by_mmap(fs_handle *elf_h,
     struct user_mapping um;
     ulong vaddr;
 
-    if (phdr->p_flags & PF_W)
+    /*
+     * The program cannot have the very pages of the file if it writes there, or
+     * if the segment is larger in memory: the bytes that are not in the file
+     * have to be zeros, while the file might have others after them.
+     */
+    if ((phdr->p_flags & PF_W) || phdr->p_memsz > phdr->p_filesz)
         return load_segment_by_copy(elf_h, pinfo, phdr, end_vaddr_ref);
 
     if (UNLIKELY(phdr->p_memsz == 0))
