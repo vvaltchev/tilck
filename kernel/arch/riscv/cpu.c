@@ -98,6 +98,11 @@ void enable_cpu_features(void)
 
 static struct riscv_fpu_regs fpu_kernel_regs;
 
+u32 get_fpu_regs_size(void)
+{
+    return sizeof(struct riscv_fpu_regs);
+}
+
 void save_current_fpu_regs(bool in_kernel)
 {
     arch_task_members_t *arch_fields;
@@ -139,7 +144,7 @@ void restore_current_fpu_regs(bool in_kernel)
  */
 void reset_fpu_regs(arch_task_members_t *arch_fields)
 {
-    bzero(arch_fields->fpu_regs, arch_fields->fpu_regs_size);
+    bzero(arch_fields->fpu_regs, sizeof(struct riscv_fpu_regs));
 }
 
 bool allocate_fpu_regs(arch_task_members_t *arch_fields)
@@ -147,7 +152,6 @@ bool allocate_fpu_regs(arch_task_members_t *arch_fields)
     ASSERT(arch_fields->fpu_regs == NULL);
 
     arch_fields->fpu_regs = kzalloc_obj(struct riscv_fpu_regs);
-    arch_fields->fpu_regs_size = sizeof(struct riscv_fpu_regs);
 
     if (!arch_fields->fpu_regs)
         return false;

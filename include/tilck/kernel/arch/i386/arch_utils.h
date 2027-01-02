@@ -48,9 +48,8 @@ struct x86_arch_proc_members {
 #define THREAD_AREAS_COUNT                 3
 
 struct x86_arch_task_members {
-    u16 fpu_regs_size;
     bool fpu_in_use;         /* see is_fpu_enabled_for_task() */
-    void *fpu_regs;
+    void *fpu_regs;          /* get_fpu_regs_size() bytes, or NULL */
 
     /*
      * The segments that the program has asked for with set_thread_area(), as

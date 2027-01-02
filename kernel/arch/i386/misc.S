@@ -105,6 +105,12 @@ FUNC(asm_enable_osxsave):
     or eax, CR4_OSXSAVE
     mov cr4, eax
 
+    # Drop any other state that the firmware has enabled: see XCR0_ALL_USED
+    xor ecx, ecx
+    xor edx, edx
+    mov eax, XCR0_X87 | XCR0_SSE
+    xsetbv            # Save edx:eax to XCR0
+
     ret
 
 END_FUNC(asm_enable_osxsave)
@@ -112,11 +118,9 @@ END_FUNC(asm_enable_osxsave)
 FUNC(asm_enable_avx):
 
     xor ecx, ecx
-    xgetbv            # Load XCR0 in eax
-    or eax, XCR0_X87  # FPU/MMX x87 enabled [must be 1]
-    or eax, XCR0_SSE  # Set SSE enabled     [can be 0 if AVX is 0]
-    or eax, XCR0_AVX  # Set AVX enabled     [must be 1, if SSE is 1]
-    xsetbv            # Save eax back to XCR0
+    xor edx, edx
+    mov eax, XCR0_ALL_USED
+    xsetbv            # Save edx:eax to XCR0
     ret
 
 END_FUNC(asm_enable_avx)

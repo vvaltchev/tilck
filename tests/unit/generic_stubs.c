@@ -75,6 +75,7 @@ void dump_stacktrace(void *ebp, void *pdir) { NOT_REACHED(); }
  * to save here: the task remains without a buffer, as with FORK_NO_COW=0, and
  * to free it does nothing.
  */
+u32 get_fpu_regs_size(void) { return 0; }
 bool allocate_fpu_regs(void *arch_fields) { return true; }
 void reset_fpu_regs(void *arch_fields) { NOT_REACHED(); }
 /*

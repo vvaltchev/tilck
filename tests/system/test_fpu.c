@@ -26,9 +26,11 @@
 
 #if defined(__i386__)
 
-/* What fxsave writes, in 32-bit mode */
+#include <cpuid.h>
+
 struct fpu_state {
 
+    /* What fxsave writes, in 32-bit mode */
     u16 fcw;                 /* control: rounding, precision and exceptions */
     u16 fsw;
     u16 ftw;                 /* a bit for each register that is not empty */
@@ -39,12 +41,42 @@ struct fpu_state {
     u8 xmm[8][16];
     u8 unused2[224];
 
+    /* With AVX, each xmm register is the lower half of a ymm one */
+    u8 ymm_high[8][16];
+    u32 has_avx;
+
 } ALIGNED_AT(16);
 
-STATIC_ASSERT(sizeof(struct fpu_state) == 512);
+STATIC_ASSERT(OFFSET_OF(struct fpu_state, ymm_high) == 512);
+STATIC_ASSERT(OFFSET_OF(struct fpu_state, has_avx) == 640);
 
 #define SYS_FPU_FORK                  SYS_fork
 #define SYS_FPU_FORK_ARG              0
+
+/* Can a program use the ymm registers, for the CPU and for the kernel? */
+static bool fpu_has_avx(void)
+{
+    const u32 mask = bit_AVX | bit_OSXSAVE;
+    u32 a, b, c, d;
+
+    if (!__get_cpuid(1, &a, &b, &c, &d) || (c & mask) != mask)
+        return false;
+
+    asmVolatile("xgetbv" : "=a" (a), "=d" (d) : "c" (0));
+    return (a & 6) == 6;
+}
+
+/* `s` is in esi */
+#define FPU_LOAD_YMM(n, off)                                          \
+    "vinsertf128 $1, " #off "(%%esi), %%ymm" #n ", %%ymm" #n "\n\t"
+
+/* `s` is in edi */
+#define FPU_SAVE_YMM(n, off)                                          \
+    "vextractf128 $1, %%ymm" #n ", " #off "(%%edi)\n\t"
+
+#define FPU_ALL_YMM(op)                                               \
+    op(0, 512) op(1, 528) op(2, 544) op(3, 560)                       \
+    op(4, 576) op(5, 592) op(6, 608) op(7, 624)
 
 /*
  * All the registers have a value that is not the default one. The control ones:
@@ -57,6 +89,8 @@ static void fpu_fill_state(struct fpu_state *s, int seed)
     s->ftw = 0xff;
     s->mxcsr = 0x7d80;
     memset(s->xmm, seed, sizeof(s->xmm));
+    memset(s->ymm_high, seed + 8, sizeof(s->ymm_high));
+    s->has_avx = fpu_has_avx();
 
     for (int i = 0; i < 8; i++) {
 
@@ -81,13 +115,17 @@ static bool fpu_same_state(const struct fpu_state *a, const struct fpu_state *b)
     for (int i = 0; i < 8; i++) {
         same = same && !memcmp(a->st[i], b->st[i], 10);
         same = same && !memcmp(a->xmm[i], b->xmm[i], 16);
+
+        if (a->has_avx)
+            same = same && !memcmp(a->ymm_high[i], b->ymm_high[i], 16);
     }
 
     if (!same) {
         printf("fcw: %#x, %#x; mxcsr: %#x, %#x; ftw: %#x, %#x; "
-               "st0: %#x, %#x; xmm0: %#x, %#x\n",
+               "st0: %#x, %#x; xmm0: %#x, %#x; ymm0: %#x, %#x\n",
                a->fcw, b->fcw, a->mxcsr, b->mxcsr, a->ftw, b->ftw,
-               a->st[0][0], b->st[0][0], a->xmm[0][0], b->xmm[0][0]);
+               a->st[0][0], b->st[0][0], a->xmm[0][0], b->xmm[0][0],
+               a->ymm_high[0][0], b->ymm_high[0][0]);
     }
 
     return same;
@@ -103,6 +141,9 @@ fpu_any_same_reg(const struct fpu_state *a, const struct fpu_state *b)
             return true;
 
         if (!memcmp(a->xmm[i], b->xmm[i], 16))
+            return true;
+
+        if (a->has_avx && !memcmp(a->ymm_high[i], b->ymm_high[i], 16))
             return true;
     }
 
@@ -129,8 +170,16 @@ fpu_syscall(const struct fpu_state *before,
             long a3)
 {
     asmVolatile("fxrstor (%%esi)\n\t"
+                "cmpl $0, 640(%%esi)\n\t"
+                "je 1f\n\t"
+                FPU_ALL_YMM(FPU_LOAD_YMM)
+                "1:\n\t"
                 "int $0x80\n\t"
                 "fxsave (%%edi)\n\t"
+                "cmpl $0, 640(%%esi)\n\t"
+                "je 2f\n\t"
+                FPU_ALL_YMM(FPU_SAVE_YMM)
+                "2:\n\t"
                 : "+a" (n)
                 : "b" (a1), "c" (a2), "d" (a3), "S" (before), "D" (after)
                 : "memory", "cc");
@@ -141,7 +190,16 @@ fpu_syscall(const struct fpu_state *before,
 
 static NO_INLINE void fpu_read_state(struct fpu_state *s)
 {
-    asmVolatile("fxsave (%0)" : : "r" (s) : "memory");
+    s->has_avx = fpu_has_avx();
+
+    asmVolatile("fxsave (%%edi)\n\t"
+                "cmpl $0, 640(%%edi)\n\t"
+                "je 1f\n\t"
+                FPU_ALL_YMM(FPU_SAVE_YMM)
+                "1:\n\t"
+                : /* no output */
+                : "D" (s)
+                : "memory", "cc");
 }
 
 #elif defined(__riscv) && __riscv_xlen == 64

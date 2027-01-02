@@ -36,9 +36,8 @@ struct x86_64_arch_proc_members {
 };
 
 struct x86_64_arch_task_members {
-    u16 fpu_regs_size;
     bool fpu_in_use;         /* see is_fpu_enabled_for_task() */
-    void *fpu_regs;
+    void *fpu_regs;          /* get_fpu_regs_size() bytes, or NULL */
 };
 
 static ALWAYS_INLINE int regs_intnum(regs_t *r)

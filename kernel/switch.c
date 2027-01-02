@@ -231,7 +231,7 @@ sys_set_tid_address(int *tidptr)
 
 /*
  * setup_task_fpu() and free_task_fpu() access arch_task_members_t fields
- * (fpu_regs, fpu_regs_size) that only exist on architectures where
+ * (fpu_regs, fpu_in_use) that only exist on architectures where
  * arch_task_members_t is a real struct (x86, riscv). On other architectures
  * (e.g. aarch64 stubs for KERNEL_TEST) it is just a scalar, so provide trivial
  * implementations.
@@ -256,7 +256,7 @@ fork_fpu_regs(struct task *child, struct task *parent)
         return false; // out-of-memory
 
     save_curr_fpu_ctx_if_enabled();
-    memcpy(arch->fpu_regs, parent_arch->fpu_regs, arch->fpu_regs_size);
+    memcpy(arch->fpu_regs, parent_arch->fpu_regs, get_fpu_regs_size());
     arch->fpu_in_use = true;
     return true;
 }
@@ -267,7 +267,6 @@ clear_fpu_fields(arch_task_members_t *arch)
 {
     arch->fpu_in_use = false;
     arch->fpu_regs = NULL;
-    arch->fpu_regs_size = 0;
 }
 
 /*
@@ -338,7 +337,7 @@ free_task_fpu(struct task *ti)
 {
     arch_task_members_t *arch = get_task_arch_fields(ti);
     arch->fpu_in_use = false;
-    kfree2(arch->fpu_regs, arch->fpu_regs_size);
+    kfree2(arch->fpu_regs, get_fpu_regs_size());
     clear_fpu_fields(arch);
 }
 

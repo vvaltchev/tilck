@@ -72,3 +72,6 @@
 #define XCR0_X87            (1u << 0)
 #define XCR0_SSE            (1u << 1)
 #define XCR0_AVX            (1u << 2)
+
+/* The FPU states that the kernel handles: no program can use any other one */
+#define XCR0_ALL_USED       (XCR0_X87 | XCR0_SSE | XCR0_AVX)

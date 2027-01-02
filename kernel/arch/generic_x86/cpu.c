@@ -19,17 +19,18 @@ void asm_enable_sse(void);
 void asm_enable_avx(void);
 static void handle_no_coproc_fault(regs_t *r);
 
-#define CPU_FXSAVE_AREA_SIZE   512
+#define CPU_FXSAVE_AREA_SIZE       512
+#define CPU_XSAVE_MAX_AREA_SIZE   1024
+#define CPU_XSAVE_AREA_ALIGN        64          /* FXSAVE needs just 16 */
+
+static char fpu_kernel_regs[CPU_XSAVE_MAX_AREA_SIZE]
+    ALIGNED_AT(CPU_XSAVE_AREA_ALIGN);
 
 /*
- * NOTE: calculating the exact area save area for XSAVE is tricky since it
- * depends on the features currently supported by the CPU (it is necessary
- * to iterate with CPUID calls to do the right calculation). For the moment,
- * just using a large buffer is a good-enough solution.
- *
- * TODO (future): calculate the exact size for the XSAVE area.
+ * The size of the buffer where the FPU registers of a task are saved: the same
+ * for all the tasks. With AVX, it's what the CPU says: see enable_avx().
  */
-#define CPU_XSAVE_AREA_SIZE   8192
+static u32 fpu_regs_size = CPU_FXSAVE_AREA_SIZE;
 
 static bool enable_sse(void)
 {
@@ -88,6 +89,22 @@ static bool enable_osxsave(void)
     return true;
 }
 
+/*
+ * How many bytes XSAVE writes. It depends on the states that are enabled: three
+ * of them here, x87, SSE and AVX, and they take 832 bytes.
+ */
+static u32 get_xsave_area_size(void)
+{
+    u32 a, b, c, d;
+
+    cpuid(0xd, &a, &b, &c, &d);
+
+    if (b <= CPU_FXSAVE_AREA_SIZE || b > CPU_XSAVE_MAX_AREA_SIZE)
+        panic("CPU: unexpected size of the XSAVE area: %u", b);
+
+    return b;
+}
+
 static bool enable_avx(void)
 {
     u32 res = fault_resumable_call(ALL_FAULTS_MASK, &asm_enable_avx, 0);
@@ -102,6 +119,7 @@ static bool enable_avx(void)
         return false;
     }
 
+    fpu_regs_size = get_xsave_area_size();
     x86_cpu_features.can_use_avx = true;
 
     if (x86_cpu_features.avx2) {
@@ -181,7 +199,10 @@ out:
     printk("CPU: Physical addr bits: %u\n", x86_cpu_features.phys_addr_bits);
 }
 
-static char fpu_kernel_regs[CPU_XSAVE_AREA_SIZE] ALIGNED_AT(64);
+u32 get_fpu_regs_size(void)
+{
+    return fpu_regs_size;
+}
 
 void save_current_fpu_regs(bool in_kernel)
 {
@@ -276,7 +297,7 @@ void reset_fpu_regs(arch_task_members_t *arch_fields)
 {
     struct x86_fpu_area_head *const head = arch_fields->fpu_regs;
 
-    bzero(arch_fields->fpu_regs, arch_fields->fpu_regs_size);
+    bzero(arch_fields->fpu_regs, fpu_regs_size);
     head->fcw = 0x37f;
     head->mxcsr = 0x1f80;
 }
@@ -285,20 +306,8 @@ bool allocate_fpu_regs(arch_task_members_t *arch_fields)
 {
     ASSERT(arch_fields->fpu_regs == NULL);
 
-    if (x86_cpu_features.can_use_avx) {
-
-        arch_fields->fpu_regs =
-            aligned_kmalloc(CPU_XSAVE_AREA_SIZE, 8 * sizeof(void *));
-
-        arch_fields->fpu_regs_size = CPU_XSAVE_AREA_SIZE;
-
-    } else {
-
-        arch_fields->fpu_regs =
-            aligned_kmalloc(CPU_FXSAVE_AREA_SIZE, 4 * sizeof(void *));
-
-        arch_fields->fpu_regs_size = CPU_FXSAVE_AREA_SIZE;
-    }
+    arch_fields->fpu_regs =
+        aligned_kmalloc(fpu_regs_size, CPU_XSAVE_AREA_ALIGN);
 
     if (!arch_fields->fpu_regs)
         return false;
