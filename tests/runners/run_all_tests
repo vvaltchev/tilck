@@ -81,6 +81,7 @@ load_tests_func_by_type_list = [
     'load_list_of_kernel_self_tests',
     'load_list_of_shell_cmd_tests',
     'load_list_of_serial_tests',
+    'load_list_of_panic_tests',
     'load_list_of_interactive_tests',
 ]
 
@@ -223,9 +224,10 @@ def load_list_of_unit_tests():
     test_runners["unit"] = "@CMAKE_BINARY_DIR@/st/run_unit_test"
     return sorted(result, key=lambda x: (x[1], x[0]))
 
-def load_list_of_serial_tests():
+# The tests of a type that has a runner of its own, which can list them
+def load_list_from_runner(test_type, runner_name, timeout):
 
-    runner = os.path.join(BUILD_DIR, 'st', 'run_serial_test')
+    runner = os.path.join(BUILD_DIR, 'st', runner_name)
 
     try:
 
@@ -234,13 +236,20 @@ def load_list_of_serial_tests():
     except subprocess.CalledProcessError as e:
 
         if e.returncode == Fail.invalid_build_config.value:
-            # This build has no serial port or no shell: there is nothing to run
+            # This build misses something that the tests need, as the serial
+            # port: there is nothing to run
             return []
 
         raise
 
-    test_runners["serial"] = runner
-    return [ [name, TIMEOUTS['med']] for name in output.splitlines() ]
+    test_runners[test_type] = runner
+    return [ [name, timeout] for name in output.splitlines() ]
+
+def load_list_of_serial_tests():
+    return load_list_from_runner('serial', 'run_serial_test', TIMEOUTS['med'])
+
+def load_list_of_panic_tests():
+    return load_list_from_runner('panic', 'run_panic_test', TIMEOUTS['med'])
 
 def load_list_of_interactive_tests():
 
@@ -750,8 +759,8 @@ def parse_args():
         "--coverage",
         action="store_true",
         help="Collect a single merged coverage.info from every test type "
-              "that runs, but the serial tests (needs a gcov build: "
-              "cmake_run --gcov)."
+              "that runs, but the serial and the panic tests (needs a gcov "
+              "build: cmake_run --gcov)."
     )
 
     parser.add_argument(
@@ -850,6 +859,10 @@ def compact_pack_tests(args):
         # `runall`; only pack it when the binary is actually present.
         if tests_by_type['unit']:
             tests_by_type['unit'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
+
+        # One VM for each test, but many of them at the same time
+        if tests_by_type['panic']:
+            tests_by_type['panic'] = [ ['runall', ALL_TESTS_TIMEOUT] ]
 
         return
 
@@ -960,7 +973,8 @@ def main():
         unrunnable_build_graceful_exit()
 
     # The interactive tests need the framebuffer: their runner always boots the
-    # VM with the bootloader. The one of the serial tests never does.
+    # VM with the bootloader. The ones of the serial and of the panic tests
+    # never do.
     for tt in ['selftest', 'shellcmd']:
         runner_opts[tt] = ['--boot', args.boot]
 

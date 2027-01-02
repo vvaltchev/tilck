@@ -58,6 +58,11 @@ smart_config_file(
 )
 
 smart_config_file(
+    ${CMAKE_SOURCE_DIR}/tests/runners/run_panic_test
+    ${CMAKE_BINARY_DIR}/st/run_panic_test
+)
+
+smart_config_file(
     ${CMAKE_SOURCE_DIR}/tests/runners/run_unit_test
     ${CMAKE_BINARY_DIR}/st/run_unit_test
 )

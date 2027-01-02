@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+# pylint: disable=unused-wildcard-import, wildcard-import
+# pylint: disable=missing-function-docstring, wrong-import-position
+# pylint: disable=invalid-name, missing-class-docstring
+#
+# The runner of the panic tests. In each of them the kernel panics on purpose,
+# often after a part of it has been broken, and the test passes when the report
+# on the serial port has all the expected lines. A machine that resets, hangs,
+# or stops in the middle of the report is a failure. See the README in
+# tests/panic.
+#
+# Each case runs in two VMs, with KVM and without: the two differ in what the
+# CPU keeps of the page tables and of the segments, and that decides what still
+# works after some kinds of damage. Where there is no KVM, as in CI, there is
+# just the second one.
+
+import os
+import re
+import sys
+import time
+import select
+import argparse
+import subprocess
+import concurrent.futures as ft
+
+# Constants coming from CMake (this file gets pre-processed by CMake)
+RUNNERS_DIR = '@CMAKE_SOURCE_DIR@/tests/runners'
+PANIC_TESTS = '@CMAKE_SOURCE_DIR@/tests/panic'
+KERNEL_DIRECT_BOOT_FILE = '@KERNEL_DIRECT_BOOT_FILE@'
+FATPART_FILE = '@CMAKE_BINARY_DIR@/fatpart'
+KERNEL_FORCE_TC_ISYSTEM = '@KERNEL_FORCE_TC_ISYSTEM@'
+ARCH = '@ARCH@'
+QEMU_BIN = 'qemu-system-@ARCH@'
+QEMU_COMMON_OPTS = '@QEMU_COMMON_OPTS@'
+QEMU_MACHINE_OPTS = '@QEMU_MACHINE_OPTS@'
+
+# The options of the build that a case can ask for
+BUILD_OPTIONS = {
+    'KRN_STACK_ISOLATION': '@KRN_STACK_ISOLATION@',
+    'KERNEL_PANIC_DEBUGGER': '@KERNEL_PANIC_DEBUGGER@',
+}
+
+# What makes the kernel panic is almost always a self test, run by a program
+CMAKE_CONFIG = {
+    "MOD_serial": ("@MOD_serial@", True),
+    "MOD_systests": ("@MOD_systests@", True),
+    "KERNEL_SELFTESTS": ("@KERNEL_SELFTESTS@", True),
+}
+
+sys.path.append(RUNNERS_DIR)
+sys.path.append(PANIC_TESTS)
+from lib.utils import *
+from lib.detect_kvm import *
+from lib.qmp import QmpClient
+from lib.boot_modes import (
+    VmConfig, get_direct_boot_args, INIT_PATH, DEVSHELL_PATH
+)
+from cases import CASES
+
+KERNEL_OPTS = '-sercon -noacpi'
+
+# A VM takes less than half a second to boot, panic and turn itself off, also
+# without KVM: on a machine twenty times slower, there is time.
+VM_TIMEOUT = 10
+
+# The VMs that run at the same time
+MAX_JOBS = min(os.cpu_count() or 1, 8)
+
+# With `isa-debug-exit`, QEMU's exit code when the kernel turns off the machine.
+# A reset makes QEMU exit with 0, because of -no-reboot. On the other machines,
+# there is no way to tell them apart: the lines of the report do that.
+QEMU_DEBUG_EXIT_CODE = 1
+
+r_escape_seq = re.compile(r'\x1b\[[0-9;?]*[a-zA-Z]|\x1b\(.')
+
+# What a report says when something is wrong in the report itself
+r_broken_report = re.compile(
+    r'^\[.+: stopped by (the fault \d+|a panic)\]$|in the report itself'
+)
+
+def get_kernel_cmdline(case):
+
+    if not case.cmd:
+        return f"{KERNEL_OPTS} {case.opts}"
+
+    return (f"{KERNEL_OPTS} {case.opts} -cmd {INIT_PATH} -ns -nr -e -- "
+            f"{DEVSHELL_PATH} -c {case.cmd}")
+
+def start_vm(case, kvm, qmp):
+
+    vm = VmConfig(
+        arch=ARCH,
+        qemu_bin=QEMU_BIN,
+        common_opts=QEMU_COMMON_OPTS.split(),
+        machine_opts=QEMU_MACHINE_OPTS.split(),
+        arch_opts=None,
+        image_file=None,
+        kernel_file=KERNEL_DIRECT_BOOT_FILE,
+        fatpart_file=FATPART_FILE
+    )
+
+    args = get_direct_boot_args(vm, get_kernel_cmdline(case), kvm) + [
+        '-display', 'none',
+        '-monitor', 'none',
+        '-serial', 'stdio',
+        '-no-reboot',
+    ]
+
+    if qmp:
+        args += ['-qmp', qmp.qemu_arg]
+
+    return subprocess.Popen(args,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+
+# Reads what the VM writes until it goes away, or the time is over. When the
+# text `case.nmi_after` comes, sends an NMI to the VM.
+def read_output(case, p, qmp):
+
+    deadline = time.monotonic() + VM_TIMEOUT
+    output = b''
+
+    while True:
+
+        left = deadline - time.monotonic()
+        ready, _, _ = select.select([p.stdout], [], [], max(left, 0))
+
+        if not ready:
+            return output, True
+
+        data = os.read(p.stdout.fileno(), 65536)
+
+        if not data:
+            return output, False
+
+        output += data
+
+        if qmp and case.nmi_after.encode() in output:
+            qmp.cmd('inject-nmi')
+            qmp.close()
+            qmp = None
+
+# Returns the text that the VM has written, and what went wrong with the VM or
+# None
+def run_vm(case, kvm):
+
+    qmp = QmpClient(VM_TIMEOUT) if case.nmi_after else None
+    p = start_vm(case, kvm, qmp)
+
+    try:
+
+        if qmp:
+            qmp.accept(lambda: p.poll() is None)
+
+        output, timeout = read_output(case, p, qmp)
+
+    finally:
+        p.kill()
+        p.wait()
+
+        if qmp:
+            qmp.close()
+
+    text = output.decode('latin-1').replace('\r', '')
+    text = r_escape_seq.sub('', text)
+
+    if timeout:
+        return text, f"the VM is still there after {VM_TIMEOUT} seconds"
+
+    if ARCH in ['i386', 'x86_64'] and p.returncode != QEMU_DEBUG_EXIT_CODE:
+        return text, "the machine has reset"
+
+    return text, None
+
+def get_expected_lines(case):
+    return case.expected + (case.expected_i386 if ARCH == 'i386' else [])
+
+# The lines have to be there in this order. Other ones can be between them.
+def find_missing_line(case, text):
+
+    pos = 0
+
+    for line in get_expected_lines(case):
+
+        m = re.compile(line, re.M).search(text, pos)
+
+        if not m:
+            return line
+
+        pos = m.end()
+
+    return None
+
+# Returns what is wrong in the report, or None
+def check_report(case, text):
+
+    count = text.count('KERNEL PANIC')
+    missing = find_missing_line(case, text)
+
+    if missing:
+        return f"this line of the report is missing: {missing}"
+
+    if count != 1:
+        return f"there are {count} reports"
+
+    for line in case.absent:
+        if re.search(line, text, re.M):
+            return f"this should not be in the report: {line}"
+
+    # A part of the report that fails is a defect, if the case doesn't expect it
+    for line in text.splitlines():
+        if r_broken_report.search(line):
+            if not any(re.search(e, line) for e in get_expected_lines(case)):
+                return f"the report is broken: {line}"
+
+    return None
+
+# Returns True if the test passes, and the text to show
+def run_case(case, kvm):
+
+    start = time.monotonic()
+    text, problem = run_vm(case, kvm)
+    elapsed = time.monotonic() - start
+    report_problem = check_report(case, text)
+
+    mode = 'KVM' if kvm else 'no KVM'
+    title = f"{case.name} ({mode}), {elapsed:.2f} s: {case.what}"
+
+    if not problem and not report_problem:
+        return True, f"[ OK     ] {title}"
+
+    msg = f"[ FAILED ] {title}\n"
+
+    for p in [problem, report_problem]:
+        if p:
+            msg += f"Reason: {p}\n"
+
+    return False, f"{msg}What the VM has written:\n{text}\n"
+
+def run_cases(cases):
+
+    modes = [True, False] if is_kvm_installed() else [False]
+    success = True
+
+    with ft.ThreadPoolExecutor(max_workers=MAX_JOBS) as executor:
+
+        runs = [executor.submit(run_case, c, m) for c in cases for m in modes]
+
+        for run in runs:
+
+            passed, msg = run.result()
+            raw_print(msg)
+
+            if not passed:
+                success = False
+
+    return success
+
+def can_run(case):
+
+    if ARCH not in case.archs:
+        return False
+
+    return all(is_cmake_opt_enabled(BUILD_OPTIONS[opt]) for opt in case.needs)
+
+def get_available_cases():
+    return [c for c in CASES if can_run(c)]
+
+# The name of a case, more of them separated by commas, or `runall`
+def get_cases_by_name(name):
+
+    cases = {c.name: c for c in get_available_cases()}
+
+    if name == 'runall':
+        return list(cases.values())
+
+    names = name.split(',')
+    unknown = [n for n in names if n not in cases]
+
+    if unknown:
+        msg_print(f"ERROR: no such test: {', '.join(unknown)}")
+        sys.exit(Fail.invalid_args.value)
+
+    return [cases[n] for n in names]
+
+def parse_args():
+
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "-l", "--list",
+        action="store_true",
+        help="list all the tests"
+    )
+
+    parser.add_argument(
+        "test_type",
+        nargs="?",
+        choices=["panic"],
+        help="type of the test"
+    )
+
+    parser.add_argument(
+        "test_name",
+        nargs="?",
+        help="name of the test, or more of them separated by commas, or runall"
+    )
+
+    # As for the other runners. There is a timeout for each VM: VM_TIMEOUT
+    parser.add_argument(
+        "timeout",
+        nargs="?",
+        type=int,
+        help=argparse.SUPPRESS
+    )
+
+    parser.add_argument(
+        "qemu_kvm_version",
+        nargs="?",
+        help=argparse.SUPPRESS
+    )
+
+    try:
+        args = parser.parse_args()
+    except SystemExit:
+        sys.exit(Fail.invalid_args.value)
+
+    if not args.list and not args.test_name:
+        parser.print_usage()
+        sys.exit(Fail.invalid_args.value)
+
+    return args
+
+def main():
+
+    set_runner_name("panic test runner")
+    args = parse_args()
+    check_cmake_config(CMAKE_CONFIG)
+
+    # One test per line. NOTE: run_all_tests reads this list
+    if args.list:
+        for c in get_available_cases():
+            raw_print(c.name)
+        sys.exit(0)
+
+    cases = get_cases_by_name(args.test_name)
+
+    if is_cmake_opt_enabled(KERNEL_FORCE_TC_ISYSTEM):
+        unrunnable_build_graceful_exit()
+
+    if ARCH in ['i386', 'x86_64']:
+
+        if args.qemu_kvm_version:
+            set_qemu_kvm_version(args.qemu_kvm_version)
+
+        detect_kvm(QEMU_BIN)
+
+    if not run_cases(cases):
+        set_once_fail_reason(Fail.some_tests_failed)
+
+    sys.exit(get_fail_reason().value)
+
+###############################
+if __name__ == '__main__':
+    main()

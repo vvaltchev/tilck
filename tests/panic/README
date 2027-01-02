@@ -1,0 +1,37 @@
+PANIC TESTS
+---------------------------------------------
+
+In each of these tests the kernel panics on purpose, often after a part of it
+has been broken: a pointer, a table of the CPU, the page tables. What is tested
+is the report: it has to come whole, whatever is broken. A report that stops in
+the middle, a machine that resets and one that hangs are failures.
+
+They run on any build with the self tests, the module `systests` and the serial
+port.
+
+    <BUILD_DIR>/st/run_all_tests -T panic               all of them
+    <BUILD_DIR>/st/run_all_tests -T panic -c            the same, faster
+    <BUILD_DIR>/st/run_panic_test panic <name>          one, or a,b,c
+
+Each case runs in a VM of its own, and on a PC twice: with KVM and without. The
+two are not the same machine. They keep different things of the page tables and
+of the segments in the CPU, and after some kinds of damage that decides what
+still works. With -c, many of these VMs run at the same time: all of them take
+a few seconds.
+
+The cases are in `cases.py`. Each one has the command that gets to the panic,
+most often a self test that breaks something, and the lines that the report must
+have, in that order, as regular expressions. Those self tests are in
+tests/self/se_panic.c. They are manual ones: nobody else runs them.
+
+Some things are a failure in every case, with nothing to write for it: a second
+report after the first one, and a line that says that a part of the report has
+been stopped by a fault. That's a defect of the report itself.
+
+How to add one:
+
+  - Write the self test: it breaks one thing, and then calls panic().
+
+  - Add the case, with the lines that matter for it: the message, the task, the
+    function where it happened. Not the addresses, and not all the functions of
+    the backtrace: a release build has fewer of them.

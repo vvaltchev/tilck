@@ -2,7 +2,7 @@
 Testing Tilck
 ------------------------
 
-The project has five types of tests:
+The project has six types of tests:
 
    * [Unit tests](#unit-tests): the arch-independent part of the kernel (most of
      it) is built as a static library for the *host* architecture and linked
@@ -19,6 +19,10 @@ The project has five types of tests:
 
    * [Serial tests](#serial-tests): they type on the serial console of a VM and
      check each byte that comes back. They are in the `tests/serial` directory.
+
+   * [Panic tests](#panic-tests): they break a part of the kernel on purpose, make
+     it panic, and check that the report is complete. They are in the
+     `tests/panic` directory.
 
    * [Interactive tests](#interactive-tests): a special type of tests that
      simulate real user input via a virtual PS/2 keyboard (through QEMU's
@@ -133,8 +137,8 @@ infrastructure instead, runs `devshell -l`.
 Another way of running Tilck's system tests is using `run_all_tests`: a python
 script designed to run multiple types of tests. It runs all the types of tests
 supported in the Tilck project: the host-side `unit` tests, the in-kernel
-`selftest`s, the syscall-based `shellcmd`s, the `serial` tests and the
-`interactive` ones. Back to the topic, running just the classic system tests is
+`selftest`s, the syscall-based `shellcmd`s, the `serial` and the `panic` tests
+and the `interactive` ones. Back to the topic, running just the classic system tests is
 simple as:
 
     <BUILD_DIR>/st/run_all_tests -T shellcmd
@@ -171,8 +175,9 @@ runner writes the command on the serial port when the shell shows its prompt.
 The tests are the same in both cases, but only the second one tests the
 bootloader too: after a change to a bootloader or to the layout of the kernel's
 image, run them in both ways. The option has no effect on the unit tests, which
-have no VM, on the serial tests, which always start the kernel directly, and on
-the interactive tests, which need the framebuffer and always use the bootloader.
+have no VM, on the serial and the panic tests, which always start the kernel
+directly, and on the interactive tests, which need the framebuffer and always use
+the bootloader.
 
     <BUILD_DIR>/st/run_all_tests -c --boot loader
 
@@ -268,6 +273,22 @@ To see each step of a test, run just that one with its own runner:
 
 With the `-c` option of `run_all_tests` too, each of these tests has a VM of its
 own. The file `tests/serial/README` tells how to write one.
+
+
+Panic tests
+-------------------
+
+For all the other tests, a kernel panic is a failure. Here it is what has to
+happen: a kernel self-test breaks something, like the pointer to the current task
+or the page tables, and then calls `panic()`. The test passes when the report on
+the serial port has all the expected lines. It fails if something is missing, if
+the machine resets or if it hangs.
+
+    <BUILD_DIR>/st/run_all_tests -T panic -c
+
+Each case has a VM of its own, and runs both with KVM and without it, because some
+kinds of damage have different effects in the two. With the `-c` option many VMs
+run at the same time. The file `tests/panic/README` tells how to add a case.
 
 
 Interactive tests

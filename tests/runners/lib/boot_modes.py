@@ -64,8 +64,9 @@ def split_long_words(test_name):
 
     return ' '.join(words)
 
-# The options of QEMU that do not depend on what it boots
-def get_common_args(vm):
+# The options of QEMU that do not depend on what it boots. With `kvm`, the VM
+# uses KVM where it's there.
+def get_common_args(vm, kvm=True):
 
     args = []
 
@@ -73,14 +74,14 @@ def get_common_args(vm):
         # With this device, the kernel can turn off the VM
         args += ['-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04']
 
-    if is_kvm_installed():
+    if kvm and is_kvm_installed():
         args += ['-enable-kvm', '-cpu', 'host']
 
     return args
 
 # The ones to make QEMU load the kernel itself and give it `cmdline`. Where the
 # serial port goes is up to the caller.
-def get_direct_boot_args(vm, cmdline):
+def get_direct_boot_args(vm, cmdline, kvm=True):
 
     return [
         vm.qemu_bin,
@@ -90,7 +91,7 @@ def get_direct_boot_args(vm, cmdline):
         '-kernel', vm.kernel_file,
         '-initrd', vm.fatpart_file,
         '-append', cmdline,
-        *get_common_args(vm),
+        *get_common_args(vm, kvm),
     ]
 
 class BootMode:
