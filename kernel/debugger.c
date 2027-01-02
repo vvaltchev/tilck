@@ -22,127 +22,110 @@
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/sys_types.h>      /* O_NONBLOCK */
 
-/*
- * The debugger's text output is always plain (no color, no reverse
- * video, no VT100 cursor moves) — so we get away with two tiny
- * helpers instead of pulling in the old kernel TUI's termutil.c.
- */
+/* What a run of the debugger has. It's on its stack: there can be many */
+struct debugger {
 
-static void
-dbg_write_raw_int(const char *buf, int len)
-{
-    struct tty *t = get_curr_tty();
-    const u8 color = DEFAULT_COLOR16;
-    struct io_cursor c;
-
-    io_cursor_kernel(&c, (void *)buf, (size_t)len);
-    t->tintf->write(t->tstate, &c, &color, false);
-}
-
-/*
- * Note: no ATTR_PRINTF_LIKE here. The debugger's `print` command
- * formats integer registers with `%lx` / `%ld` / `%lu` regardless
- * of the actual width of the value (it casts via *(uN *)&val), and
- * vsnprintk handles those without complaint. Adding the gcc format
- * attribute would flag those lines as mismatched against u64/s64
- * even though the runtime behavior is correct.
- */
-static void
-dp_write_raw(const char *fmt, ...)
-{
-    char buf[256];
-    va_list args;
-    int rc;
-
-    va_start(args, fmt);
-    rc = vsnprintk(buf, sizeof(buf), fmt, args);
-    va_end(args);
-
-    dbg_write_raw_int(buf, rc);
-}
-
-/*
- * Used by the debugger to drain the tty input buffer non-blocking-ly
- * before going into its prompt loop. Pulled out of the now-deleted
- * dp.c — only this one caller remains.
- */
-static void
-handle_set_blocking(fs_handle h, bool blocking)
-{
-    vfs_change_fl_flags(h, O_NONBLOCK, blocking ? 0 : O_NONBLOCK);
-}
+    struct tty *tty;    /* its terminal: the text goes there */
+    fs_handle h;        /* and the lines that are typed come from this file */
+    bool quit;
+};
 
 struct debugger_cmd {
 
     const char *name;
     const char *alias;
-    int  (*handler)(int argc, char **argv);
+    void (*handler)(struct debugger *d, int argc, char **argv);
     const char *help;
 };
 
-static int cmd_resolve(int argc, char **argv)
+/*
+ * The text is always plain: no colors, no moves of the cursor.
+ *
+ * Note: no ATTR_PRINTF_LIKE here. The `print` command formats integer registers
+ * with `%lx` / `%ld` / `%lu` regardless of the actual width of the value (it
+ * casts via *(uN *)&val), and the attribute would flag those lines.
+ */
+static void
+dbg_printf(struct debugger *d, const char *fmt, ...)
+{
+    const u8 color = DEFAULT_COLOR16;
+    struct io_cursor c;
+    char buf[256];
+    va_list args;
+    int len;
+
+    va_start(args, fmt);
+    len = vsnprintk(buf, sizeof(buf), fmt, args);
+    va_end(args);
+
+    io_cursor_kernel(&c, buf, (size_t)len);
+    d->tty->tintf->write(d->tty->tstate, &c, &color, false);
+}
+
+static void dbg_set_blocking(struct debugger *d, bool blocking)
+{
+    vfs_change_fl_flags(d->h, O_NONBLOCK, blocking ? 0 : O_NONBLOCK);
+}
+
+static void cmd_resolve(struct debugger *d, int argc, char **argv)
 {
     ulong addr = find_addr_of_symbol(argv[0]);
 
     if (addr) {
-        dp_write_raw("%p\n", TO_PTR(addr));
+        dbg_printf(d, "%p\n", TO_PTR(addr));
     } else {
-        dp_write_raw("Symbol '%s' not found\n", argv[0]);
+        dbg_printf(d, "Symbol '%s' not found\n", argv[0]);
     }
-
-    return 0;
 }
 
-static int cmd_reboot(int argc, char **argv)
+static void cmd_reboot(struct debugger *d, int argc, char **argv)
 {
     shutdown_and_reboot();
-    return -1;
 }
 
-static int cmd_quit(int argc, char **argv)
+static void cmd_quit(struct debugger *d, int argc, char **argv)
 {
-    dp_write_raw("Debugger exit: leaving the system fully halted.");
-    return -1;
+    dbg_printf(d, "Debugger exit: leaving the system fully halted.");
+    d->quit = true;
 }
 
-static int cmd_mmap(int argc, char **argv)
+static void cmd_mmap(struct debugger *d, int argc, char **argv)
 {
     dump_memory_map();
-    return 0;
 }
 
-static void cmd_print_help(void)
+static void cmd_print_help(struct debugger *d)
 {
-    dp_write_raw("\n");
-    dp_write_raw("Syntax:\n");
-    dp_write_raw("    print [<n>] <fmt> <vaddr/sym>\n");
-    dp_write_raw("\n");
-    dp_write_raw("    <n> is the number of consecutive items to print\n");
-    dp_write_raw("    <fmt> is {i|u|x}<bits>\n");
-    dp_write_raw("       i - signed integer\n");
-    dp_write_raw("       u - unsigned integer\n");
-    dp_write_raw("       x - unsigned integer (hex)\n");
-    dp_write_raw("\n");
+    dbg_printf(d, "\n");
+    dbg_printf(d, "Syntax:\n");
+    dbg_printf(d, "    print [<n>] <fmt> <vaddr/sym>\n");
+    dbg_printf(d, "\n");
+    dbg_printf(d, "    <n> is the number of consecutive items to print\n");
+    dbg_printf(d, "    <fmt> is {i|u|x}<bits>\n");
+    dbg_printf(d, "       i - signed integer\n");
+    dbg_printf(d, "       u - unsigned integer\n");
+    dbg_printf(d, "       x - unsigned integer (hex)\n");
+    dbg_printf(d, "\n");
 }
 
 
-static void do_print_val(char type, u64 val, ulong w)
+static void do_print_val(struct debugger *d, char type, u64 val, ulong w)
 {
     switch (type) {
 
         case 'x':
             switch (w) {
                 case 1:
-                    dp_write_raw("%02x ", *(u8 *)&val);
+                    dbg_printf(d, "%02x ", *(u8 *)&val);
                     break;
                 case 2:
-                    dp_write_raw("%04x ", *(u16 *)&val);
+                    dbg_printf(d, "%04x ", *(u16 *)&val);
                     break;
                 case 4:
-                    dp_write_raw("%08x ", *(u32 *)&val);
+                    dbg_printf(d, "%08x ", *(u32 *)&val);
                     break;
                 case 8:
-                    dp_write_raw("%16lx ", *(u64 *)&val);
+                    dbg_printf(d, "%16lx ", *(u64 *)&val);
                     break;
             }
             break;
@@ -151,16 +134,16 @@ static void do_print_val(char type, u64 val, ulong w)
         case 'i':
             switch (w) {
                 case 1:
-                    dp_write_raw("%10d ", *(s8 *)&val);
+                    dbg_printf(d, "%10d ", *(s8 *)&val);
                     break;
                 case 2:
-                    dp_write_raw("%10d ", *(s16 *)&val);
+                    dbg_printf(d, "%10d ", *(s16 *)&val);
                     break;
                 case 4:
-                    dp_write_raw("%10d ", *(s32 *)&val);
+                    dbg_printf(d, "%10d ", *(s32 *)&val);
                     break;
                 case 8:
-                    dp_write_raw("%20ld ", *(s64 *)&val);
+                    dbg_printf(d, "%20ld ", *(s64 *)&val);
                     break;
             }
             break;
@@ -168,23 +151,23 @@ static void do_print_val(char type, u64 val, ulong w)
         case 'u':
             switch (w) {
                 case 1:
-                    dp_write_raw("%10u ", *(u8 *)&val);
+                    dbg_printf(d, "%10u ", *(u8 *)&val);
                     break;
                 case 2:
-                    dp_write_raw("%10u ", *(u16 *)&val);
+                    dbg_printf(d, "%10u ", *(u16 *)&val);
                     break;
                 case 4:
-                    dp_write_raw("%10u ", *(u32 *)&val);
+                    dbg_printf(d, "%10u ", *(u32 *)&val);
                     break;
                 case 8:
-                    dp_write_raw("%20lu ", *(u64 *)&val);
+                    dbg_printf(d, "%20lu ", *(u64 *)&val);
                     break;
             }
             break;
     }
 }
 
-static int cmd_print(int argc, char **argv)
+static void cmd_print(struct debugger *d, int argc, char **argv)
 {
     char type;
     u64 val;
@@ -192,8 +175,8 @@ static int cmd_print(int argc, char **argv)
     ulong vaddr, w, tmp, n = 1;
 
     if (argc < 2 || argc > 3) {
-        cmd_print_help();
-        return 0;
+        cmd_print_help(d);
+        return;
     }
 
     tmp = tilck_strtoul(argv[0], NULL, 10, &error);
@@ -204,8 +187,8 @@ static int cmd_print(int argc, char **argv)
     }
 
     if (argc < 2) {
-        cmd_print_help();
-        return 0;
+        cmd_print_help(d);
+        return;
     }
 
     type = argv[0][0];
@@ -215,8 +198,8 @@ static int cmd_print(int argc, char **argv)
         w = tilck_strtoul(argv[0]+1, NULL, 10, &error);
 
         if (error || (w != 8 && w != 16 && w != 32 && w != 64)) {
-            dp_write_raw("Invalid fmt: '%s'\n", argv[0]);
-            return 0;
+            dbg_printf(d, "Invalid fmt: '%s'\n", argv[0]);
+            return;
         }
 
         w >>= 3;
@@ -240,8 +223,8 @@ static int cmd_print(int argc, char **argv)
         vaddr = tilck_strtoul(argv[1] + 2, NULL, 16, &error);
 
         if (error) {
-            dp_write_raw("Invalid vaddr: %s\n", argv[1]);
-            return 0;
+            dbg_printf(d, "Invalid vaddr: %s\n", argv[1]);
+            return;
         }
 
     } else {
@@ -249,8 +232,8 @@ static int cmd_print(int argc, char **argv)
         vaddr = find_addr_of_symbol(argv[1]);
 
         if (!vaddr) {
-            dp_write_raw("Symbol '%s' not found\n", argv[1]);
-            return 0;
+            dbg_printf(d, "Symbol '%s' not found\n", argv[1]);
+            return;
         }
     }
 
@@ -259,60 +242,58 @@ static int cmd_print(int argc, char **argv)
         if (!(i % (8/w))) {
 
             if (i > 0)
-                dp_write_raw("\n");
+                dbg_printf(d, "\n");
 
-            dp_write_raw("%p: ", vaddr);
+            dbg_printf(d, "%p: ", vaddr);
         }
 
         rc = virtual_read(get_curr_pdir(), (void *)vaddr, &val, w);
 
         if (rc != (int)w) {
-            dp_write_raw("Read error at vaddr: %p\n", vaddr);
-            return 0;
+            dbg_printf(d, "Read error at vaddr: %p\n", vaddr);
+            return;
         }
 
-        do_print_val(type, val, w);
+        do_print_val(d, type, val, w);
         vaddr += w;
     }
 
-    dp_write_raw("\n");
-    return 0;
+    dbg_printf(d, "\n");
 }
 
-static int cmd_help(int argc, char **argv);
+static void cmd_help(struct debugger *d, int argc, char **argv);
 
-static int cmd_va2pa(int argc, char **argv)
+static void cmd_va2pa(struct debugger *d, int argc, char **argv)
 {
     ulong vaddr, pa;
     int err;
 
     if (argc != 1) {
-        dp_write_raw("Expected vaddr\n");
-        return 0;
+        dbg_printf(d, "Expected vaddr\n");
+        return;
     }
 
     if (!(argv[0][0] == '0' && argv[0][1] == 'x')) {
-        dp_write_raw("Expected vaddr\n");
-        return 0;
+        dbg_printf(d, "Expected vaddr\n");
+        return;
     }
 
     vaddr = tilck_strtoul(argv[0] + 2, NULL, 16, &err);
 
     if (err) {
-        dp_write_raw("Expected vaddr\n");
-        return 0;
+        dbg_printf(d, "Expected vaddr\n");
+        return;
     }
 
     err = get_mapping2(get_curr_pdir(), TO_PTR(vaddr), &pa);
 
     if (err) {
-        dp_write_raw("The vaddr %p is not mapped in the current pdir\n",
-                     TO_PTR(vaddr));
-        return 0;
+        dbg_printf(d, "The vaddr %p is not mapped in the current pdir\n",
+                   TO_PTR(vaddr));
+        return;
     }
 
-    dp_write_raw("%p\n", TO_PTR(pa));
-    return 0;
+    dbg_printf(d, "%p\n", TO_PTR(pa));
 }
 
 static const struct debugger_cmd all_debug_cmds[] =
@@ -326,22 +307,83 @@ static const struct debugger_cmd all_debug_cmds[] =
     { "reboot", NULL, &cmd_reboot, "reboot the machine" },
 };
 
-static int cmd_help(int argc, char **argv)
+static void cmd_help(struct debugger *d, int argc, char **argv)
 {
-    dp_write_raw("\n");
-    dp_write_raw("%-12s %-8s %s\n", "Name", "Alias", "Help");
-    dp_write_raw("---------------------------------------------------------\n");
+    dbg_printf(d, "\n");
+    dbg_printf(d, "%-12s %-8s %s\n", "Name", "Alias", "Help");
+    dbg_printf(d, "--------------------------------------------------------\n");
 
     for (u32 i = 0; i < ARRAY_SIZE(all_debug_cmds); i++) {
 
         const struct debugger_cmd *cmd = &all_debug_cmds[i];
 
-        dp_write_raw("%-12s %-8s %s\n",
-                     cmd->name, cmd->alias ? cmd->alias : "", cmd->help);
+        dbg_printf(d, "%-12s %-8s %s\n",
+                   cmd->name, cmd->alias ? cmd->alias : "", cmd->help);
     }
 
-    dp_write_raw("\n");
-    return 0;
+    dbg_printf(d, "\n");
+}
+
+static void dbg_drop_input(struct debugger *d)
+{
+    char buf[128];
+    ssize_t rc;
+
+    dbg_set_blocking(d, false);
+
+    do {
+        rc = vfs_read(d->h, buf, sizeof(buf));
+    } while (rc == -EINTR || rc == sizeof(buf));
+
+    dbg_set_blocking(d, true);
+}
+
+/* Runs the command in `line`, `len` bytes that end with a new line */
+static void dbg_run_line(struct debugger *d, char *line, int len)
+{
+    const struct debugger_cmd *cmd;
+    char *args[8];
+    const int max_args = ARRAY_SIZE(args);
+    int last_arg = 0, n_args = 0;
+
+    for (int i = 0; i < len; i++) {
+        if (isspace(line[i])) {
+
+            if (i != last_arg && !isspace(line[last_arg])) {
+
+                if (n_args < max_args)
+                    args[n_args] = line + last_arg;
+
+                n_args++;    /* count also the words that don't fit */
+            }
+
+            line[i] = 0;
+            last_arg = i + 1;
+        }
+    }
+
+    if (!n_args)
+        return;
+
+    if (n_args > max_args) {
+        dbg_printf(d, "Too many words: %d, the limit is %d\n",
+                   n_args, max_args);
+        return;
+    }
+
+    for (u32 i = 0; i < ARRAY_SIZE(all_debug_cmds); i++) {
+
+        cmd = &all_debug_cmds[i];
+
+        if (!strcmp(cmd->name, args[0])                   ||
+            (cmd->alias && !strcmp(cmd->alias, args[0])))
+        {
+            cmd->handler(d, n_args - 1, args + 1);
+            return;
+        }
+    }
+
+    dbg_printf(d, "Unrecognized command '%s'\n", args[0]);
 }
 
 /*
@@ -353,103 +395,37 @@ static int cmd_help(int argc, char **argv)
 static int
 debugger_run(void)
 {
-    fs_handle h;
-    char buf[128];
-    char *args[8];
-    const int max_args = ARRAY_SIZE(args);
+    struct debugger d = { .tty = get_curr_tty() };
+    char line[128];
     ssize_t rc;
-    int last_arg, n_args;
-    struct tty *t = get_curr_tty();
 
-    if (!t) {
+    if (!d.tty) {
         printk("ERROR: no TTY for the debugger\n");
         return -1;
     }
 
-    if (devfs_kernel_create_handle_for(t->devfile, &h)) {
+    if (devfs_kernel_create_handle_for(d.tty->devfile, &d.h)) {
         printk("ERROR: cannot open the current TTY\n");
         return -1;
     }
 
-    dp_write_raw("--- Tilck's panic debugger ---\n");
-
-    /* drain the input buffer */
-    handle_set_blocking(h, false);
+    dbg_printf(&d, "--- Tilck's panic debugger ---\n");
+    dbg_drop_input(&d);
 
     do {
-        rc = vfs_read(h, buf, sizeof(buf));
-    } while (rc == -EINTR || rc == sizeof(buf));
 
-    handle_set_blocking(h, true);
-
-    while (true) {
-
-        dp_write_raw("> ");
-
-        bzero(buf, sizeof(buf));
-        rc = vfs_read(h, buf, sizeof(buf) - 1);
+        dbg_printf(&d, "> ");
+        rc = vfs_read(d.h, line, sizeof(line));
 
         if (rc < 0)
             break;
 
-        buf[rc] = 0;
-        n_args = 0;
-        last_arg = 0;
+        dbg_run_line(&d, line, (int)rc);
 
-        for (int i = 0; i < rc; i++) {
-            if (isspace(buf[i])) {
+    } while (!d.quit);
 
-                if (i != last_arg && !isspace(buf[last_arg])) {
-
-                    if (n_args < max_args)
-                        args[n_args] = buf + last_arg;
-
-                    n_args++;    /* count also the words that don't fit */
-                }
-
-                buf[i] = 0;
-                last_arg = i + 1;
-            }
-        }
-
-        if (!n_args)
-            continue;
-
-        if (n_args > max_args) {
-            dp_write_raw("Too many words: %d, the limit is %d\n",
-                         n_args, max_args);
-            continue;
-        }
-
-        // for (int i = 0; i < n_args; i++)
-        //    dp_write_raw("arg[%d]: '%s'\n", i, args[i]);
-
-        rc = 1;
-
-        for (u32 i = 0; i < ARRAY_SIZE(all_debug_cmds); i++) {
-
-            const struct debugger_cmd *cmd = &all_debug_cmds[i];
-
-            if (!strcmp(cmd->name, args[0])                   ||
-                (cmd->alias && !strcmp(cmd->alias, args[0])))
-            {
-                rc = cmd->handler(n_args - 1, args + 1);
-                break;
-            }
-        }
-
-        if (rc < 0)
-            break;
-
-        if (rc == 0)
-            continue;
-
-        if (n_args > 0)
-            dp_write_raw("Unrecognized command '%s'\n", args[0]);
-    }
-
-    devfs_kernel_destory_handle(h);
-    return rc;
+    devfs_kernel_destory_handle(d.h);
+    return -1;
 }
 
 void panic_debugger(void)
