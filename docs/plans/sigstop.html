@@ -674,9 +674,11 @@ the byte there. It is a case for the tests of step 0.</p>
     <td>on its way out of the call, as today. The loop over the group is one
         section with the preemption off, and the caller comes last</td></tr>
 <tr><td><b>H.</b> <code>fork()</code></td>
-    <td>it is one section with the preemption off, from its beginning to its
-        end: a stop comes before it or after it, as today. The child does not
-        get the parent's count, nor its stop</td></tr>
+    <td>since 2027-01-01 it copies the address space with the preemption
+        enabled. A stop that comes meanwhile waits for the end of the call, as
+        the parent holds two mutexes. The child does not get the parent's count,
+        nor its stop. But if the stop was for the whole group, the child gets
+        that signal too, as soon as it exists</td></tr>
 <tr><td><b>I.</b> <code>execve()</code>, in the middle</td>
     <td>it stops there, with the old program gone and the new one not started
         yet. For the others it is a stopped process</td></tr>
@@ -762,8 +764,8 @@ short too.</p>
 <details class="more">
 <summary>Details: what this does not shorten</summary>
 <p>The sections with the preemption off. A stop cannot land inside one,
-because nobody else runs there: a whole <code>fork()</code>, for example. And
-the signal itself is one: <code>kill()</code> of a process group walks all the
+because nobody else runs there: the last step of a <code>fork()</code>, for
+example. And the signal itself is one: <code>kill()</code> of a process group walks all the
 tasks of the system with the preemption off, and stops each one of the group in
 there. With many processes that is long. Both are there today, and both are in
 the new entry of <code>TODO.md</code>.</p>

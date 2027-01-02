@@ -363,8 +363,8 @@ lock for everything: a task that changes a terminal keeps out the ones that
 want a list of tasks. So nobody can tell which sections could be split, moved
 to a mutex, or left out. Some that are long, by reading:
 
-- `do_fork()` is one section from its beginning to its end, with the copy of
-  the address space and of all the handles;
+- `do_fork()` was one section from its beginning to its end, with the copy of
+  the address space and of all the handles (not anymore, since 2027-01-01);
 - a signal to a process group walks all the tasks of the system in one
   section (`send_signal_to_group()`), and does the work of the signal for
   each task of the group in there;
