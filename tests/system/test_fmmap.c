@@ -1722,6 +1722,170 @@ int cmd_slowmap_err(int argc, char **argv)
     return 0;
 }
 
+/*
+ * slowmap_exit: a process leaves its address space, at its end or because it
+ * runs another program, and it stops two times in the middle of that. It has
+ * two files mapped, and /dev/slowunmap between the two. At the first stop, the
+ * first file is not mapped anymore, and the second one still is. At the second
+ * stop, all the memory is gone, and the files are about to be closed.
+ */
+#define SLOWEXIT_MEM                (4 * MB)
+#define SLOWEXIT_PAGES                     4
+#define SLOWEXIT_CODE                      7
+
+static const char *const slowexit_paths[] = {
+    "/tmp/slowexit1", "/tmp/slowexit2"
+};
+
+static void slowexit_map(const char *path, int prot)
+{
+    const size_t len = SLOWEXIT_PAGES * getpagesize();
+    const int fd = open(path, O_RDWR);
+    char *map;
+
+    DEVSHELL_CMD_ASSERT(fd > 0);
+    map = mmap(NULL, len, prot, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    close(fd);
+}
+
+static void slowexit_child(bool exec)
+{
+    char *argv[] = { "devshell", "-c", "execve2", "run", NULL };
+    char *mem;
+
+    slowexit_map(slowexit_paths[0], PROT_READ | PROT_WRITE);
+    slowexit_map("/dev/slowunmap", PROT_READ);
+    slowexit_map(slowexit_paths[1], PROT_READ | PROT_WRITE);
+
+    mem = mmap(NULL,
+               SLOWEXIT_MEM,
+               PROT_READ | PROT_WRITE,
+               MAP_PRIVATE | MAP_ANONYMOUS,
+               -1,
+               0);
+    DEVSHELL_CMD_ASSERT(mem != MAP_FAILED);
+    memset(mem, 'm', SLOWEXIT_MEM);
+
+    if (exec)
+        execve(get_devshell_path(), argv, shell_env);
+
+    _exit(SLOWEXIT_CODE);
+}
+
+/* Empties a file, makes it as long as before, fills it and checks all of it */
+static void slowexit_change_file(int fd, char fill)
+{
+    const size_t pg = getpagesize();
+    char buf[64];
+    int rc;
+
+    rc = ftruncate(fd, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = ftruncate(fd, SLOWEXIT_PAGES * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < SLOWEXIT_PAGES; i++) {
+
+        memset(buf, fill + i, sizeof(buf));
+        rc = pwrite(fd, buf, sizeof(buf), i * pg);
+        DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+    }
+
+    for (int i = 0; i < SLOWEXIT_PAGES; i++) {
+
+        rc = pread(fd, buf, sizeof(buf), i * pg);
+        DEVSHELL_CMD_ASSERT(rc == sizeof(buf));
+
+        for (int j = 0; j < sizeof(buf); j++)
+            DEVSHELL_CMD_ASSERT(buf[j] == fill + i);
+
+        rc = pread(fd, buf, 1, i * pg + sizeof(buf));
+        DEVSHELL_CMD_ASSERT(rc == 1 && !buf[0]);
+    }
+}
+
+/* For its parent the child is still there, it has not ended nor stopped */
+static void slowexit_check_alive(int pid)
+{
+    const int rc = waitpid(pid, NULL, WNOHANG | WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/* A process that is ending is out of the reach of any signal */
+static void slowexit_send_signals(int pid)
+{
+    static const int sigs[] = { SIGTERM, SIGSTOP, SIGCONT, SIGKILL };
+    int rc;
+
+    for (int i = 0; i < ARRAY_SIZE(sigs); i++) {
+        rc = kill(pid, sigs[i]);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        slowexit_check_alive(pid);
+    }
+}
+
+static void slowexit_run(bool exec)
+{
+    long mem[2];
+    bool has_mem = false;
+    int fds[2], pid;
+
+    printf("%s\n", exec ? "execve()" : "_exit()");
+
+    for (int i = 0; i < 2; i++)
+        fds[i] = fm_create(slowexit_paths[i], "ab\0\0", SLOWEXIT_PAGES);
+
+    fflush(stdout);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid)
+        slowexit_child(exec);
+
+    for (int stop = 0; stop < 2; stop++) {
+
+        slowmap_wait_fault();
+        slowexit_check_alive(pid);
+
+        if (!exec)
+            slowexit_send_signals(pid);
+
+        has_mem = get_kernel_used_mem(&mem[stop]);
+
+        for (int i = 0; i < 2; i++)
+            slowexit_change_file(fds[i], 'A' + 10 * stop);
+
+        slowmap_end_fault();
+    }
+
+    slowmap_wait_child(pid, 0, exec ? 0 : SLOWEXIT_CODE);
+
+    if (has_mem) {
+        printf("    freed between the two: %ld bytes\n", mem[0] - mem[1]);
+        DEVSHELL_CMD_ASSERT(mem[0] - mem[1] >= (long)SLOWEXIT_MEM);
+    }
+
+    for (int i = 0; i < 2; i++)
+        fm_remove(fds[i], slowexit_paths[i]);
+}
+
+/*
+ * While a process leaves its address space, the others go on: they change the
+ * files that it maps, and they find it alive until the end. Its memory is free
+ * before its files are closed.
+ */
+int cmd_slowmap_exit(int argc, char **argv)
+{
+    if (slowmap_skip())
+        return 0;
+
+    slowmap_open(PROT_READ);
+    slowexit_run(false);
+    slowexit_run(true);
+    return 0;
+}
+
 static void fmmap27_fail_next_page(void)
 {
     const int rc = sysenter_call2(TILCK_CMD_SYSCALL,

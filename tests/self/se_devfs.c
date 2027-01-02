@@ -173,13 +173,24 @@ REGISTER_SELF_TEST(debugger_oom, se_short, &selftest_debugger_oom)
  * page, from 1. A process that uses a page gets a copy of its own. After the
  * last one there is nothing, and a fault there waits before it fails.
  *
+ * /dev/slowunmap is the same, but it's not the page faults that wait: it's the
+ * munmap() of each mapping, before anything else, and the last close. So, a
+ * process that ends with a mapping of it stops two times in the middle of that.
+ * The waits are the ones of /dev/slowmap, which is used to control them.
+ *
  * All the waits have a timeout, so that a test that fails does not hang: after
- * that, a read() fails and a page fault finds nothing.
+ * that, a read() fails, a page fault finds nothing and the others just go on.
  */
 #define SLOWMAP_PAGES                    128
 #define SLOWMAP_TIMEOUT    (2 * KRN_TIMER_HZ)
 
-/* The page faults that have begun to wait, and the ones that can go on */
+/* The minor numbers of the two device files */
+enum {
+    SLOWMAP_MINOR,
+    SLOWUNMAP_MINOR,
+};
+
+/* The waits that have begun, and the ones that can go on */
 static u32 slowmap_begun;
 static u32 slowmap_go;
 
@@ -216,6 +227,24 @@ static int slowmap_take(u32 *count, u32 n)
 
     *count -= n;
     return 0;
+}
+
+/* Waits until another process lets this one go on */
+static int slowmap_wait_for_go(void)
+{
+    int rc;
+
+    kmutex_lock(&slowmap_mutex);
+    {
+        /*
+         * The mutex is released only when the task goes to sleep: so, who waits
+         * for the beginning of this wait always finds the task asleep.
+         */
+        slowmap_give(&slowmap_begun, 1);
+        rc = slowmap_take(&slowmap_go, 1);
+    }
+    kmutex_unlock(&slowmap_mutex);
+    return rc;
 }
 
 static ssize_t
@@ -275,18 +304,7 @@ slowmap_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
     ulong paddr;
     int rc;
 
-    kmutex_lock(&slowmap_mutex);
-    {
-        /*
-         * The mutex is released only when the task goes to sleep: so, who waits
-         * for this page fault always finds the task asleep.
-         */
-        slowmap_give(&slowmap_begun, 1);
-        rc = slowmap_take(&slowmap_go, 1);
-    }
-    kmutex_unlock(&slowmap_mutex);
-
-    if (rc || page >= SLOWMAP_PAGES)
+    if (slowmap_wait_for_go() || page >= SLOWMAP_PAGES)
         return -ENXIO;
 
     if (um->prot & PROT_WRITE)
@@ -307,6 +325,19 @@ slowmap_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
 }
 
 static int
+slowunmap_munmap(struct user_mapping *um, void *vaddrp, size_t len)
+{
+    slowmap_wait_for_go();
+    return slowmap_munmap(um, vaddrp, len);
+}
+
+static void
+slowunmap_on_last_close(int minor, void *extra)
+{
+    slowmap_wait_for_go();
+}
+
+static int
 slowmap_create_device_file(int minor,
                            enum vfs_entry_type *type,
                            struct devfs_file_info *nfo)
@@ -319,15 +350,39 @@ slowmap_create_device_file(int minor,
         .handle_fault = slowmap_handle_fault,
     };
 
+    static const struct file_ops static_ops_slowunmap = {
+        .mmap = slowmap_mmap,
+        .munmap = slowunmap_munmap,
+    };
+
     *type = VFS_CHAR_DEV;
-    nfo->fops = &static_ops_slowmap;
+
+    if (minor == SLOWMAP_MINOR) {
+        nfo->fops = &static_ops_slowmap;
+    } else {
+        nfo->fops = &static_ops_slowunmap;
+        nfo->destroy_extra = slowunmap_on_last_close;
+    }
+
     nfo->spec_flags = VFS_SPFL_MMAP_SUPPORTED;
     return 0;
 }
 
+static void
+slowmap_create_device(const char *name, u16 major, u16 minor)
+{
+    struct mnt_fs *const fs = get_devfs();
+
+    vfs_fs_exlock(fs);
+    {
+        VERIFY(!create_dev_file(name, major, minor, NULL));
+    }
+    vfs_fs_exunlock(fs);
+}
+
 /*
- * Creates /dev/slowmap, the first time. Each system test that uses it runs this
- * before, and finds nothing of what a test that failed has left.
+ * Creates the two devices, the first time. Each system test that uses them runs
+ * this before, and finds nothing of what a test that failed has left.
  */
 void selftest_slowmap_dev(void)
 {
@@ -335,17 +390,12 @@ void selftest_slowmap_dev(void)
         .name = "slowmap",
         .create_dev_file = slowmap_create_device_file,
     };
-    struct mnt_fs *const fs = get_devfs();
+    u16 major = slowmap_driver.major;
 
-    if (!slowmap_driver.major) {
-
-        register_driver(&slowmap_driver, -1 /* any major number */);
-
-        vfs_fs_exlock(fs);
-        {
-            VERIFY(!create_dev_file("slowmap", slowmap_driver.major, 0, NULL));
-        }
-        vfs_fs_exunlock(fs);
+    if (!major) {
+        major = register_driver(&slowmap_driver, -1 /* any major number */);
+        slowmap_create_device("slowmap", major, SLOWMAP_MINOR);
+        slowmap_create_device("slowunmap", major, SLOWUNMAP_MINOR);
     }
 
     kmutex_lock(&slowmap_mutex);
