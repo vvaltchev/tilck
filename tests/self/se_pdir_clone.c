@@ -268,6 +268,102 @@ void selftest_pdir_clone_dev(void)
 
 REGISTER_SELF_TEST(pdir_clone_dev, se_short, &selftest_pdir_clone_dev)
 
+/* More pages than what the TLB forgets one by one: see struct tlb_batch */
+#define CLONE_TLB_VADDR                          0x08440000
+#define CLONE_TLB_PAGES             (TLB_BATCH_MAX_PAGES + 4)
+
+static u32 clone_test_first_word(pdir_t *pdir, ulong vaddr)
+{
+    ulong pa;
+    VERIFY(get_mapping2(pdir, TO_PTR(vaddr), &pa) == 0);
+    return *(u32 *)PA_TO_LIN_VA(pa);
+}
+
+/* Writes `val` where the CPU can, with what it knows of the page tables */
+static void clone_test_write(ulong vaddr, u32 val)
+{
+    *(volatile u32 *)TO_PTR(vaddr) = val;
+}
+
+/*
+ * The CPU knows that the pages of `pdir` are writable, in the area that begins
+ * at `vaddr`. Right after the clone, it must not know that anymore: otherwise,
+ * a write would change the page of the clone as well.
+ */
+static void clone_test_tlb(pdir_t *pdir, ulong vaddr, u32 pages)
+{
+    pdir_t *new_pdir;
+
+    /* After this one, only the pages that we write to are writable again */
+    VERIFY((new_pdir = pdir_clone(pdir)) != NULL);
+    pdir_destroy(new_pdir);
+
+    /*
+     * The first time, each write is a fault, and the CPU can forget all the
+     * other pages there. The second time, it learns that they are writable.
+     */
+    for (u32 i = 0; i < 2 * pages; i++)
+        clone_test_write(vaddr + (i % pages) * PAGE_SIZE, 1000 + i % pages);
+
+    VERIFY((new_pdir = pdir_clone(pdir)) != NULL);
+
+    for (u32 i = 0; i < pages; i++)
+        clone_test_write(vaddr + i * PAGE_SIZE, 2000 + i);
+
+    for (u32 i = 0; i < pages; i++) {
+        const ulong va = vaddr + i * PAGE_SIZE;
+        VERIFY(clone_test_first_word(new_pdir, va) == 1000 + i);
+        VERIFY(clone_test_first_word(pdir, va) == 2000 + i);
+    }
+
+    pdir_destroy(new_pdir);
+}
+
+/*
+ * After the clone of the page directory in use, there is no write to a page
+ * that is not copied before: neither with few pages, nor with many of them, nor
+ * when they are in a page table that the clone shares, on i386.
+ *
+ * It looks at the CPU right after pdir_clone(), as it's enough that somebody
+ * flushes the TLB for another reason, later in a fork(), to hide a mistake.
+ */
+void selftest_pdir_clone_tlb(void)
+{
+    pdir_t *const saved_pdir = get_curr_pdir();
+    const u32 fl = PAGING_FL_RWUS | PAGING_FL_DO_ALLOC;
+    pdir_t *pdir;
+    ulong var;
+
+    disable_preemption();
+    disable_interrupts(&var);
+    {
+        pdir = clone_test_create_pdir();
+
+        for (u32 i = 0; i < CLONE_TLB_PAGES; i++) {
+            void *const va = TO_PTR(CLONE_TLB_VADDR + i * PAGE_SIZE);
+            VERIFY(map_page(pdir, va, 0, fl) == 0);
+        }
+
+        set_curr_pdir(pdir);
+
+        /* The private page that is in the same table as the shared one */
+        clone_test_tlb(pdir, clone_test_areas[0].vaddr + 2 * PAGE_SIZE, 1);
+
+        /* A few pages, and then many of them */
+        clone_test_tlb(pdir, clone_test_areas[2].vaddr, 3);
+        clone_test_tlb(pdir, CLONE_TLB_VADDR, CLONE_TLB_PAGES);
+
+        set_curr_pdir(saved_pdir);
+        pdir_destroy(pdir);
+        clone_test_free_file_page();
+    }
+    enable_interrupts(&var);
+    enable_preemption();
+    se_regular_end();
+}
+
+REGISTER_SELF_TEST(pdir_clone_tlb, se_short, &selftest_pdir_clone_tlb)
+
 #ifdef __i386__
 
 /* The page tables that map private pages only: see clone_test_areas */
@@ -373,13 +469,6 @@ static bool clone_test_write_fails(ulong vaddr, u32 val, long *reason)
 
     *reason = r ? get_curr_task()->fault_resume_reason : 0;
     return r != 0;
-}
-
-static u32 clone_test_first_word(pdir_t *pdir, ulong vaddr)
-{
-    ulong pa;
-    VERIFY(get_mapping2(pdir, TO_PTR(vaddr), &pa) == 0);
-    return *(u32 *)PA_TO_LIN_VA(pa);
 }
 
 /*

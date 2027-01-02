@@ -182,8 +182,6 @@ static ALWAYS_INLINE ulong __get_curr_pdir()
     return (csr_read(CSR_SATP) & SATP_PPN) << PAGE_SHIFT;
 }
 
-#endif /* !UNIT_TEST_ENVIRONMENT */
-
 /*
  * Invalidates the TLB entry used for resolving the page containing 'vaddr'.
  */
@@ -191,6 +189,8 @@ static ALWAYS_INLINE void invalidate_page_hw(ulong vaddr)
 {
     asmVolatile("sfence.vma %0" : : "r" (vaddr) : "memory");
 }
+
+#endif /* !UNIT_TEST_ENVIRONMENT */
 
 static ALWAYS_INLINE void flush_icache_all(void)
 {

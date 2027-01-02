@@ -143,6 +143,16 @@ make_ptables_private(pdir_t *pdir, void *vaddrp, size_t len)
     NOT_IMPLEMENTED();
 }
 
+int pdir_clone_step(pdir_t *new_pdir, pdir_t *pdir, ulong *vaddr)
+{
+    NOT_IMPLEMENTED();
+}
+
+int pdir_deep_clone_step(pdir_t *new_pdir, pdir_t *pdir, ulong *vaddr)
+{
+    NOT_IMPLEMENTED();
+}
+
 pdir_t *pdir_clone(pdir_t *pdir)
 {
     NOT_IMPLEMENTED();

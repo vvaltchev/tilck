@@ -111,16 +111,6 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
         curr->vfork_stopped = true;
         task_change_state(curr, TASK_STATE_SLEEPING);
 
-    } else {
-
-        /*
-         * X86-specific note:
-         * Force the CR3 reflush using the current (parent's) pdir.
-         * Without doing that, COW on parent's pages doesn't work immediately.
-         * That is better than invalidating all the pages affected, one by one.
-         */
-
-        set_curr_pdir(curr_pi->pdir);
     }
 
     enable_preemption();

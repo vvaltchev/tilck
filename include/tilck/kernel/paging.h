@@ -170,6 +170,28 @@ void unmap_pages(pdir_t *pdir, void *vaddr, size_t count, bool do_free);
 size_t unmap_pages_permissive(pdir_t *pd, void *va, size_t count, bool do_free);
 ulong get_mapping(pdir_t *pdir, void *vaddr);
 int get_mapping2(pdir_t *pdir, void *vaddrp, ulong *pa_ref);
+
+/*
+ * Copy of the user space of `pdir` for a fork(), one step at a time. Each step
+ * continues from *vaddr, moves it forward and ends when it has done a small
+ * amount of work, until *vaddr is USERMODE_VADDR_END. At the beginning it's 0,
+ * and the user space of `new_pdir` is empty. The caller has the lock of both
+ * the address spaces during a step. Between two of them anybody can run: what
+ * has been copied already is as after a fork(), in both.
+ *
+ * pdir_clone_step() shares the pages, and makes the private ones copy-on-write.
+ * pdir_deep_clone_step() copies the private ones, for FORK_NO_COW.
+ *
+ * They return -ENOMEM if there is no memory. Then, pdir_destroy() frees what
+ * has been copied so far.
+ */
+NODISCARD int
+pdir_clone_step(pdir_t *new_pdir, pdir_t *pdir, ulong *vaddr);
+
+NODISCARD int
+pdir_deep_clone_step(pdir_t *new_pdir, pdir_t *pdir, ulong *vaddr);
+
+/* A new page directory, with a copy of the whole user space of `pdir` */
 pdir_t *pdir_clone(pdir_t *pdir);
 pdir_t *pdir_deep_clone(pdir_t *pdir);
 void pdir_destroy(pdir_t *pdir);

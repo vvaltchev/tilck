@@ -69,10 +69,14 @@ static ALWAYS_INLINE u32 release_user_ptable(page_table_t *pt)
 /*
  * Makes `new_pt`, just allocated, a copy of the user page table `orig_pt`, for
  * another page directory. Both map the same pages from now on, and each of
- * them copies a private page before writing to it.
+ * them copies a private page before writing to it. The pages that could be
+ * written until now go to `tlb`: `vaddr` is where the table begins.
  */
 static void
-clone_user_ptable(page_table_t *new_pt, page_table_t *orig_pt)
+clone_user_ptable(page_table_t *new_pt,
+                  page_table_t *orig_pt,
+                  ulong vaddr,
+                  struct tlb_batch *tlb)
 {
     /* Mark all the non-shared pages in that page-table as COW. */
     for (u32 i = 0; i < 1024; i++) {
@@ -92,8 +96,10 @@ clone_user_ptable(page_table_t *new_pt, page_table_t *orig_pt)
 
             ASSERT(pf_has_ref_count(orig_paddr));
 
-            if (p->rw)
+            if (p->rw) {
                 p->avail |= PAGE_COW_ORIG_RW;
+                tlb_batch_add_page(tlb, vaddr + (i << PAGE_SHIFT));
+            }
 
             p->rw = false;
         }
@@ -170,6 +176,7 @@ static struct preempt_lock shared_ptables_lock =
  */
 static bool make_ptable_private(pdir_t *pdir, u32 i)
 {
+    struct tlb_batch tlb = {0};
     bool success = true;
 
     preempt_lock_acquire(&shared_ptables_lock);
@@ -191,7 +198,7 @@ static bool make_ptable_private(pdir_t *pdir, u32 i)
 
                 ASSERT(IS_PAGE_ALIGNED(new_pt));
                 pf_set_kind(LIN_VA_TO_PA(new_pt), PF_PTABLE);
-                clone_user_ptable(new_pt, orig_pt);
+                clone_user_ptable(new_pt, orig_pt, i << BIG_PAGE_SHIFT, &tlb);
                 release_user_ptable(orig_pt);
                 e.ptaddr = SHR_BITS(LIN_VA_TO_PA(new_pt), PAGE_SHIFT, u32);
 
@@ -212,8 +219,8 @@ static bool make_ptable_private(pdir_t *pdir, u32 i)
              * to one that is writable now is allowed to fault once more, on
              * some CPUs, and the page fault handler would see no reason for it.
              */
-            if (pdir == get_curr_pdir())
-                set_curr_pdir(pdir);
+            tlb_batch_add_ptable(&tlb);
+            tlb_batch_flush(&tlb, pdir);
         }
     }
     preempt_lock_release(&shared_ptables_lock);
@@ -885,65 +892,177 @@ map_pages(pdir_t *pdir,
 }
 
 /*
- * Fills the user part of `new_pdir`, which is empty, with what the one of
- * `pdir` maps. Returns false if there is no memory for a page table to copy.
+ * How much work a step can do. To share a page table is the change of an entry
+ * in two page directories. To copy one is a look at 1024 pages.
  */
-static bool pdir_clone_user_part(pdir_t *new_pdir, pdir_t *pdir)
+#define CLONE_STEP_WORK                             64
+#define CLONE_WORK_SHARED_PTABLE                     1
+#define CLONE_WORK_COPIED_PTABLE                    32
+
+/*
+ * The page tables are shared or copied: see "Page tables shared by fork()". For
+ * a small program all of them are in a single step, with one flush of the TLB.
+ */
+int pdir_clone_step(pdir_t *new_pdir, pdir_t *pdir, ulong *vaddr)
 {
-    page_table_t *new_pt;
+    struct tlb_batch tlb = {0};
+    u32 i = *vaddr >> BIG_PAGE_SHIFT;
+    int work = 0;
+    int rc = 0;
 
-    ASSERT(!is_preemption_enabled());
+    ASSERT(!(*vaddr & (4*MB - 1)));
+    preempt_lock_acquire(&shared_ptables_lock);
 
-    for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
+    for (; i < BASE_VADDR_PD_IDX && work < CLONE_STEP_WORK; i++) {
 
         page_dir_entry_t e = pdir->entries[i];
 
         if (!e.present)
             continue;
 
-        /*
-         * The kernel's page directory has no user part. If it had one, every
-         * process would start with its page tables, which the user can't use.
-         */
-        ASSERT(pdir != __kernel_pdir);
-
         /* User-space cannot use 4-MB pages */
         ASSERT(!e.psize);
 
         if (e.avail & PTABLE_NO_COW) {
 
-            if (!(new_pt = kalloc_obj(page_table_t)))
-                return false;
+            page_table_t *const new_pt = kalloc_obj(page_table_t);
+
+            if (!new_pt) {
+                rc = -ENOMEM;
+                break;
+            }
 
             ASSERT(IS_PAGE_ALIGNED(new_pt));
             pf_set_kind(LIN_VA_TO_PA(new_pt), PF_PTABLE);
-            clone_user_ptable(new_pt, pdir_get_page_table(pdir, i));
+            clone_user_ptable(new_pt,
+                              pdir_get_page_table(pdir, i),
+                              i << BIG_PAGE_SHIFT,
+                              &tlb);
+
             e.ptaddr = SHR_BITS(LIN_VA_TO_PA(new_pt), PAGE_SHIFT, u32);
+            work += CLONE_WORK_COPIED_PTABLE;
 
         } else {
+
+            if (e.rw)
+                tlb_batch_add_ptable(&tlb);
 
             e.rw = false;
             e.avail = PTABLE_COW;
             pdir->entries[i].raw = e.raw;
             retain_user_ptable(pdir_get_page_table(pdir, i));
+            work += CLONE_WORK_SHARED_PTABLE;
         }
 
         new_pdir->entries[i].raw = e.raw;
     }
 
-    return true;
+    /* Before the preemption: another thread could write where it can't now */
+    tlb_batch_flush(&tlb, pdir);
+    preempt_lock_release(&shared_ptables_lock);
+
+    *vaddr = i < BASE_VADDR_PD_IDX ? i << BIG_PAGE_SHIFT : USERMODE_VADDR_END;
+    return rc;
 }
 
-/*
- * The page tables are shared or copied: see "Page tables shared by fork()".
- * If `pdir` is the current one, the caller must flush the TLB, as `pdir` has
- * become read-only, but for the PAGE_SHARED pages.
- */
-pdir_t *pdir_clone(pdir_t *pdir)
+/* Returns the page table of `vaddr` in `pdir`, a new one if there is none */
+static page_table_t *get_or_add_user_ptable(pdir_t *pdir, ulong vaddr, u32 raw)
+{
+    const u32 i = vaddr >> BIG_PAGE_SHIFT;
+    page_table_t *pt;
+
+    if (pdir->entries[i].present)
+        return pdir_get_page_table(pdir, i);
+
+    if (!(pt = kzalloc_obj(page_table_t)))
+        return NULL;
+
+    ASSERT(IS_PAGE_ALIGNED(pt));
+    pf_set_kind(LIN_VA_TO_PA(pt), PF_PTABLE);
+    retain_user_ptable(pt);
+
+    pdir->entries[i].raw = raw;
+    pdir->entries[i].ptaddr = SHR_BITS(LIN_VA_TO_PA(pt), PAGE_SHIFT, u32);
+    return pt;
+}
+
+/* Where the next page is that is mapped in the user space, from `vaddr` on */
+static ulong find_next_user_page(pdir_t *pdir, ulong vaddr)
+{
+    u32 i = vaddr >> BIG_PAGE_SHIFT;
+    u32 j = (vaddr >> PAGE_SHIFT) & 1023;
+
+    for (; i < BASE_VADDR_PD_IDX; i++, j = 0) {
+
+        /* User-space cannot use 4-MB pages */
+        ASSERT(!pdir->entries[i].psize);
+
+        if (!pdir->entries[i].present)
+            continue;
+
+        for (; j < 1024; j++) {
+            if (pdir_get_page_table(pdir, i)->pages[j].present)
+                return (i << BIG_PAGE_SHIFT) + (j << PAGE_SHIFT);
+        }
+    }
+
+    return USERMODE_VADDR_END;
+}
+
+/* A step is one page */
+int pdir_deep_clone_step(pdir_t *new_pdir, pdir_t *pdir, ulong *vaddr)
+{
+    const ulong va = find_next_user_page(pdir, *vaddr);
+    const u32 i = va >> BIG_PAGE_SHIFT;
+    const u32 j = (va >> PAGE_SHIFT) & 1023;
+    page_table_t *new_pt;
+    page_t page;
+    ulong paddr;
+    void *copy;
+
+    if (va == USERMODE_VADDR_END) {
+        *vaddr = va;
+        return 0;
+    }
+
+    ASSERT(!is_preemption_enabled());
+    new_pt = get_or_add_user_ptable(new_pdir, va, pdir->entries[i].raw);
+
+    if (!new_pt)
+        return -ENOMEM;
+
+    page = pdir_get_page_table(pdir, i)->pages[j];
+    paddr = (ulong)page.pageAddr << PAGE_SHIFT;
+
+    /* A shared page, as of a file mapping: the child maps it too */
+    if (!(page.avail & PAGE_SHARED)) {
+
+        ASSERT(pf_has_ref_count(paddr));
+
+        if (!(copy = kmalloc(PAGE_SIZE)))
+            return -ENOMEM;
+
+        ASSERT(IS_PAGE_ALIGNED(copy));
+        memcpy32(copy, PA_TO_LIN_VA(paddr), PAGE_SIZE / 4);
+
+        paddr = LIN_VA_TO_PA(copy);
+        ASSERT(pf_ref_count_get(paddr) == 0);
+        pf_set_kind(paddr, PF_USER);
+        page.pageAddr = SHR_BITS(paddr, PAGE_SHIFT, u32);
+    }
+
+    pf_ref_count_inc(paddr);
+    new_pt->pages[j] = page;
+    *vaddr = va + PAGE_SIZE;
+    return 0;
+}
+
+static pdir_t *
+pdir_clone_int(pdir_t *pdir, int (*step)(pdir_t *, pdir_t *, ulong *))
 {
     const u32 user_size = BASE_VADDR_PD_IDX * sizeof(page_dir_entry_t);
     pdir_t *const new_pdir = kalloc_obj(pdir_t);
-    bool success;
+    ulong vaddr = 0;
 
     if (!new_pdir)
         return NULL;
@@ -961,126 +1080,28 @@ pdir_t *pdir_clone(pdir_t *pdir)
              &pdir->entries[BASE_VADDR_PD_IDX],
              1024 - BASE_VADDR_PD_IDX);
 
-    preempt_lock_acquire(&shared_ptables_lock);
-    {
-        success = pdir_clone_user_part(new_pdir, pdir);
-    }
-    preempt_lock_release(&shared_ptables_lock);
+    /* The kernel's page directory has no user part: nothing to look for */
+    if (pdir == __kernel_pdir)
+        return new_pdir;
 
-    if (UNLIKELY(!success)) {
-        pdir_destroy(new_pdir);
-        return NULL;
+    while (vaddr != USERMODE_VADDR_END) {
+        if (step(new_pdir, pdir, &vaddr)) {
+            pdir_destroy(new_pdir);
+            return NULL;
+        }
     }
 
     return new_pdir;
 }
 
-pdir_t *
-pdir_deep_clone(pdir_t *pdir)
+pdir_t *pdir_clone(pdir_t *pdir)
 {
-    STATIC_ASSERT(sizeof(pdir_t) == PAGE_SIZE);
-    STATIC_ASSERT(sizeof(page_table_t) == PAGE_SIZE);
+    return pdir_clone_int(pdir, &pdir_clone_step);
+}
 
-    struct kmalloc_acc acc;
-
-    /*
-     * The shared pages are not copied: fork() registers the child's mappings
-     * with their files in the same non-preemptible step, before a file can
-     * change a page that they show.
-     */
-    ASSERT(!is_preemption_enabled());
-    kmalloc_create_accelerator(&acc, PAGE_SIZE, 4);
-
-    pdir_t *const new_pdir = kmalloc_accelerator_get_elem(&acc);
-
-    if (UNLIKELY(!new_pdir))
-        goto oom_exit;
-
-    ASSERT(IS_PAGE_ALIGNED(new_pdir));
-    pf_set_kind(LIN_VA_TO_PA(new_pdir), PF_PTABLE);
-
-    /*
-     * Each user entry of the new pdir and of its page tables is empty until it
-     * points at something that belongs to the new pdir. This way, if we run out
-     * of memory, pdir_destroy() frees what we allocated and nothing else.
-     */
-    bzero(new_pdir, sizeof(pdir_t));
-
-    for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
-
-        /* User-space cannot use 4-MB pages */
-        ASSERT(!pdir->entries[i].psize);
-
-        if (!pdir->entries[i].present)
-            continue;
-
-        page_table_t *const orig_pt = pdir_get_page_table(pdir, i);
-        page_table_t *const new_pt = kmalloc_accelerator_get_elem(&acc);
-
-        if (UNLIKELY(!new_pt))
-            goto oom_exit;
-
-        ASSERT(IS_PAGE_ALIGNED(new_pt));
-        pf_set_kind(LIN_VA_TO_PA(new_pt), PF_PTABLE);
-        retain_user_ptable(new_pt);
-        bzero(new_pt, sizeof(page_table_t));
-
-        new_pdir->entries[i].raw = pdir->entries[i].raw;
-        new_pdir->entries[i].ptaddr =
-            SHR_BITS(LIN_VA_TO_PA(new_pt), PAGE_SHIFT, u32);
-
-        for (u32 j = 0; j < 1024; j++) {
-
-            if (!orig_pt->pages[j].present)
-                continue;
-
-            const ulong orig_page_paddr =
-                (ulong)orig_pt->pages[j].pageAddr << PAGE_SHIFT;
-
-            if (orig_pt->pages[j].avail & PAGE_SHARED) {
-                /* A shared page, as of a file mapping: the child maps it too */
-                new_pt->pages[j].raw = orig_pt->pages[j].raw;
-                pf_ref_count_inc(orig_page_paddr);
-                continue;
-            }
-
-            void *const new_page = kmalloc_accelerator_get_elem(&acc);
-
-            if (!new_page)
-                goto oom_exit;
-
-            ASSERT(IS_PAGE_ALIGNED(new_page));
-
-            ASSERT(pf_has_ref_count(orig_page_paddr));
-            void *const orig_page = PA_TO_LIN_VA(orig_page_paddr);
-
-            const u32 new_page_paddr = LIN_VA_TO_PA(new_page);
-            ASSERT(pf_ref_count_get(new_page_paddr) == 0);
-            pf_ref_count_inc(new_page_paddr);
-            pf_set_kind(new_page_paddr, PF_USER);
-
-            memcpy32(new_page, orig_page, PAGE_SIZE / 4);
-            new_pt->pages[j].raw = orig_pt->pages[j].raw;
-            new_pt->pages[j].pageAddr =
-                SHR_BITS(new_page_paddr, PAGE_SHIFT, u32);
-        }
-    }
-
-    for (u32 i = BASE_VADDR_PD_IDX; i < 1024; i++) {
-        new_pdir->entries[i].raw = pdir->entries[i].raw;
-    }
-
-    kmalloc_destroy_accelerator(&acc);
-    return new_pdir;
-
-oom_exit:
-
-    kmalloc_destroy_accelerator(&acc);
-
-    if (new_pdir)
-        pdir_destroy(new_pdir);
-
-    return NULL;
+pdir_t *pdir_deep_clone(pdir_t *pdir)
+{
+    return pdir_clone_int(pdir, &pdir_deep_clone_step);
 }
 
 /*

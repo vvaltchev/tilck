@@ -280,8 +280,6 @@ static ALWAYS_INLINE void enable_interrupts_and_halt(void)
                 : "memory");
 }
 
-#endif /* !UNIT_TEST_ENVIRONMENT */
-
 /*
  * Invalidates the TLB entry used for resolving the page containing 'vaddr'.
  */
@@ -292,6 +290,8 @@ static ALWAYS_INLINE void invalidate_page_hw(ulong vaddr)
                 :"r" (vaddr)
                 : "memory");
 }
+
+#endif /* !UNIT_TEST_ENVIRONMENT */
 
 static ALWAYS_INLINE void write_back_and_invl_cache(void)
 {

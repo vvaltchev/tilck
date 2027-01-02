@@ -266,6 +266,11 @@
     {
         __tilck_test_curr_pdir = paddr;
     }
+
+    static ALWAYS_INLINE void invalidate_page_hw(ulong vaddr)
+    {
+        /* The fake page tables have no TLB */
+    }
 #endif
 
 STATIC_ASSERT(ARCH_TASK_MEMBERS_SIZE == sizeof(arch_task_members_t));
