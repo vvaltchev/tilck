@@ -1051,6 +1051,65 @@ TEST_F(ramfs_unmap, file_changes_during_the_end_of_a_process)
 }
 
 /*
+ * The process calls fork(), and the other one changes the file while the
+ * address space is copied. At the end, each page of the child is the same as
+ * the one of its parent, which is the one that the file has, and the file knows
+ * them both.
+ */
+TEST_F(ramfs_unmap, file_changes_during_a_fork)
+{
+    const auto shown_by = [&](struct mappings_info *mi, size_t n) {
+        ulong pa;
+        return get_mapping2(mi->pdir, va(n), &pa) ? 0 : pa;
+    };
+
+    for (const auto &[name, change] : changes) {
+
+        bool changed = true;
+
+        for (int stop = 0; changed; stop++) {
+
+            SCOPED_TRACE(string(name) + " at the point " + to_string(stop));
+            struct mappings_info *child;
+            changed = false;
+            ASSERT_NO_FATAL_FAILURE(start());
+
+            {
+                preemption_points points;
+
+                points.at_point = [&](int count) {
+                    if (count == stop) {
+                        changed = true;
+                        change_file(change);
+                    }
+                };
+
+                kmutex_lock(&pi.mi->layout_lock);
+                child = duplicate_address_space(pi.mi);
+                kmutex_unlock(&pi.mi->layout_lock);
+            }
+
+            ASSERT_NE(child, nullptr);
+            EXPECT_GT(shown_pages(), 0u);
+
+            for (size_t n = 0; n < map_pages; n++) {
+                EXPECT_EQ(shown_by(child, n), shown(n)) << "page " << n;
+                EXPECT_TRUE(!shown(n) || shown(n) == in_file(n));
+            }
+
+            change_file([this] { set_file_pages(0); });
+            EXPECT_EQ(shown_pages(), 0u);
+
+            for (size_t n = 0; n < map_pages; n++)
+                EXPECT_EQ(shown_by(child, n), 0u) << "page " << n;
+
+            destroy_address_space(child);
+            destroy_address_space(pi.mi);
+        }
+    }
+}
+
+/*
  * The process runs a program whose file is in ramfs. Its address space is as
  * the loader makes it: it has the file open and locked, and the pages of the
  * program are the ones of the file.

@@ -1957,6 +1957,152 @@ int cmd_slowmap_exec(int argc, char **argv)
     return 0;
 }
 
+/*
+ * slowmap_fork: a process is stopped in the middle of a fork(), and its two
+ * files change. The mapping of the first one has been copied already, the other
+ * one has not, and no page of the child is there yet.
+ */
+#define SLOWFORK_PAGES                     8
+
+static const char *const slowfork_paths[] = {
+    "/tmp/slowfork1", "/tmp/slowfork2"
+};
+
+static int slowfork_fds[2];
+static char *slowfork_maps[2];
+
+/* Each page is the one that a read() gives, and it's not there after the end */
+static void slowfork_check_file(int i, int pipe_fd, char writer)
+{
+    const size_t pg = getpagesize();
+    const int fd = slowfork_fds[i];
+    static char buf[4096];
+    struct stat st;
+    char *page;
+    int rc;
+
+    rc = fstat(fd, &st);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int n = 0; n < SLOWFORK_PAGES; n++) {
+
+        page = slowfork_maps[i] + n * pg;
+
+        if (n >= st.st_size / pg) {
+            rc = write(pipe_fd, page, 1);
+            DEVSHELL_CMD_ASSERT(rc < 0 && errno == EFAULT);
+            continue;
+        }
+
+        rc = pread(fd, buf, pg, n * pg);
+        DEVSHELL_CMD_ASSERT(rc == (int)pg);
+        DEVSHELL_CMD_ASSERT(!memcmp(page, buf, pg));
+
+        fm_write_byte(page + 1, writer);
+        fmmap22_check_byte(fd, n * pg + 1, writer);
+    }
+}
+
+static void slowfork_parent(void)
+{
+    const size_t len = SLOWFORK_PAGES * getpagesize();
+    const int dev = open("/dev/slowfork", O_RDONLY);
+    int rc, pid, wstatus, fds[2];
+    void *map;
+
+    DEVSHELL_CMD_ASSERT(dev > 0);
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < 2; i++) {
+
+        map = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED,
+                   slowfork_fds[i], 0);
+        DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+        slowfork_maps[i] = map;
+
+        /* The mappings are copied in this order */
+        if (!i) {
+            map = mmap(NULL, len, PROT_READ, MAP_SHARED, dev, 0);
+            DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+        }
+    }
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        slowfork_check_file(0, fds[1], 'c');
+        slowfork_check_file(1, fds[1], 'c');
+        _exit(0);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
+    slowfork_check_file(0, fds[1], 'p');
+    slowfork_check_file(1, fds[1], 'p');
+    _exit(0);
+}
+
+/* Cuts the file, makes it grow and fills some of its holes, old and new */
+static void slowfork_change_file(int fd)
+{
+    const size_t pg = getpagesize();
+    int rc;
+
+    rc = ftruncate(fd, 2 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = ftruncate(fd, 6 * pg);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int n = 1; n < 6; n += 2) {
+        rc = pwrite(fd, "new", 3, n * pg);
+        DEVSHELL_CMD_ASSERT(rc == 3);
+    }
+}
+
+static void slowfork_family(void *unused)
+{
+    int rc, pid, wstatus;
+
+    for (int i = 0; i < 2; i++) {
+        slowfork_fds[i] =
+            fm_create(slowfork_paths[i], "a\0cd\0fgh", SLOWFORK_PAGES);
+    }
+
+    fflush(stdout);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid)
+        slowfork_parent();
+
+    slowmap_wait();
+    slowfork_change_file(slowfork_fds[0]);
+    slowfork_change_file(slowfork_fds[1]);
+    slowmap_go();
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
+
+    for (int i = 0; i < 2; i++)
+        fm_remove(slowfork_fds[i], slowfork_paths[i]);
+}
+
+/*
+ * A file that changes in the middle of a fork() changes for the child too, and
+ * none of the pages that it has lost is still somewhere.
+ */
+int cmd_slowmap_fork(int argc, char **argv)
+{
+    if (slowmap_skip())
+        return 0;
+
+    slowmap_open(PROT_READ);
+    check_mem_given_back(&slowfork_family);
+    return 0;
+}
+
 static void fmmap27_fail_next_page(void)
 {
     const int rc = sysenter_call2(TILCK_CMD_SYSCALL,

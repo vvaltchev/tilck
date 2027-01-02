@@ -53,17 +53,6 @@ void hw_timer_setup(u32 hz, struct hw_timer_info *out) { }
 void irq_install_handler(u8 irq, struct irq_handler_node *n) { }
 void irq_uninstall_handler(u8 irq, struct irq_handler_node *n) { }
 void setup_sysenter_interface(void) { }
-void *pdir_clone(void *pdir) { return (void *)0x2000; /* never accessed */ }
-void *pdir_deep_clone(void *pdir) { return pdir_clone(pdir); }
-
-static int fake_clone_step(ulong *vaddr)
-{
-    *vaddr = USERMODE_VADDR_END;        /* there is nothing to copy */
-    return 0;
-}
-
-int pdir_clone_step(void *n, void *p, ulong *va) { return fake_clone_step(va); }
-int pdir_deep_clone_step(void *n, void *p, ulong *v) { return fake_clone_step(v); }
 void set_curr_pdir(void *pdir) { }
 void arch_specific_new_proc_setup(struct process *pi,
                                   struct process *parent)

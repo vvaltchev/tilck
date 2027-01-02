@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cassert>
 #include <iostream>
+#include <set>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -15,8 +16,10 @@ using namespace std;
 
 extern "C" {
 
+#include <tilck_gen_headers/config_mm.h>
 #include <tilck/common/utils.h>
 
+#include <tilck/kernel/sched.h>
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/paging.h>
@@ -31,11 +34,44 @@ extern "C" {
 extern bool suppress_printk;
 
 void *base_va = nullptr;
-static unordered_map<ulong, ulong> mappings;
-static unordered_set<ulong> rw_mappings;    /* the writable ones of them */
-static unordered_set<ulong> cow_mappings;   /* the copy-on-write ones */
-static unordered_map<ulong, pdir_t *> user_pages;      /* see map_page() */
 static int map_page_limit = -1;
+
+struct fake_pdir {
+    unordered_map<ulong, ulong> mappings;
+    unordered_set<ulong> rw_mappings;       /* the writable ones of them */
+    unordered_set<ulong> cow_mappings;      /* the copy-on-write ones */
+};
+
+/*
+ * All the page directories are a single one, whatever pointer a test uses, but
+ * for the ones of pdir_clone(): each of them has a user space of its own. Each
+ * user page of the common one belongs to the pointer that it was mapped with,
+ * for the functions that work on a whole page directory.
+ */
+static fake_pdir common_pdir;
+static unordered_map<ulong, pdir_t *> common_user_pages;
+static unordered_map<pdir_t *, fake_pdir> cloned_pdirs;
+
+static void reset_fake_pdirs()
+{
+    common_pdir = {};
+    common_user_pages.clear();
+    cloned_pdirs.clear();
+}
+
+/* The one that has the mapping of `vaddr` */
+static fake_pdir &get_fake_pdir(pdir_t *pdir, ulong vaddr)
+{
+    if (vaddr < BASE_VA) {
+
+        const auto it = cloned_pdirs.find(pdir);
+
+        if (it != cloned_pdirs.end())
+            return it->second;
+    }
+
+    return common_pdir;
+}
 
 static const size_t test_mem_size = 256 * MB;
 
@@ -43,10 +79,7 @@ void initialize_test_kernel_heap()
 {
     if (base_va != nullptr) {
         bzero(base_va, test_mem_size);
-        mappings.clear();
-        rw_mappings.clear();
-        cow_mappings.clear();
-        user_pages.clear();
+        reset_fake_pdirs();
         return;
     }
 
@@ -89,16 +122,15 @@ void set_map_page_limit(int pages)
  * As the real functions, the ones below fail if they map a page of the user
  * where there is one already, or unmap one that is not there. For the addresses
  * of the kernel they don't check, as each test makes the heap again.
- *
- * There is one address space for everybody. But each page of the user belongs
- * to the page directory that it was mapped with, for pdir_destroy().
  */
 int map_page(pdir_t *pdir, void *vaddr, ulong paddr, u32 pg_flags)
 {
+    fake_pdir &fake = get_fake_pdir(pdir, (ulong)vaddr);
+
     ASSERT(!((ulong)vaddr & OFFSET_IN_PAGE_MASK)); // check page-aligned
     ASSERT(!(paddr & OFFSET_IN_PAGE_MASK)); // check page-aligned
 
-    if ((ulong)vaddr < BASE_VA && is_mapped(nullptr, vaddr))
+    if ((ulong)vaddr < BASE_VA && is_mapped(pdir, vaddr))
         return -EADDRINUSE;
 
     if (!map_page_limit)
@@ -107,15 +139,15 @@ int map_page(pdir_t *pdir, void *vaddr, ulong paddr, u32 pg_flags)
     if (map_page_limit > 0)
         map_page_limit--;
 
-    mappings[(ulong)vaddr] = paddr;
-    rw_mappings.erase((ulong)vaddr);
-    cow_mappings.erase((ulong)vaddr);
+    fake.mappings[(ulong)vaddr] = paddr;
+    fake.rw_mappings.erase((ulong)vaddr);
+    fake.cow_mappings.erase((ulong)vaddr);
 
     if (pg_flags & PAGING_FL_RW)
-        rw_mappings.insert((ulong)vaddr);
+        fake.rw_mappings.insert((ulong)vaddr);
 
-    if ((ulong)vaddr < BASE_VA)
-        user_pages[(ulong)vaddr] = pdir;
+    if ((ulong)vaddr < BASE_VA && &fake == &common_pdir)
+        common_user_pages[(ulong)vaddr] = pdir;
 
     return 0;
 }
@@ -126,9 +158,10 @@ int make_ptables_private(pdir_t *, void *vaddr, size_t len)
     return map_page_limit ? 0 : -ENOMEM;
 }
 
-bool is_rw_mapped(pdir_t *, void *vaddrp)
+bool is_rw_mapped(pdir_t *pdir, void *vaddrp)
 {
-    return rw_mappings.find((ulong)vaddrp & PAGE_MASK) != rw_mappings.end();
+    return get_fake_pdir(pdir, (ulong)vaddrp)
+            .rw_mappings.count((ulong)vaddrp & PAGE_MASK);
 }
 
 size_t
@@ -165,7 +198,7 @@ map_zero_pages(pdir_t *pdir, void *vaddrp, size_t page_count, u32 pg_flags)
 
         /* A writable one is copied at its first write */
         if (pg_flags & PAGING_FL_RW)
-            cow_mappings.insert((ulong)va);
+            get_fake_pdir(pdir, (ulong)va).cow_mappings.insert((ulong)va);
     }
 
     return page_count;
@@ -173,42 +206,50 @@ map_zero_pages(pdir_t *pdir, void *vaddrp, size_t page_count, u32 pg_flags)
 
 void set_page_rw(pdir_t *pdir, void *vaddrp, bool rw)
 {
+    fake_pdir &fake = get_fake_pdir(pdir, (ulong)vaddrp);
+
     ASSERT(is_mapped(pdir, vaddrp));
 
-    rw_mappings.erase((ulong)vaddrp);
-    cow_mappings.erase((ulong)vaddrp);
+    fake.rw_mappings.erase((ulong)vaddrp);
+    fake.cow_mappings.erase((ulong)vaddrp);
 
     if (rw)
-        rw_mappings.insert((ulong)vaddrp);
+        fake.rw_mappings.insert((ulong)vaddrp);
 }
 
 enum page_state get_page_state(pdir_t *pdir, void *vaddrp)
 {
+    const fake_pdir &fake = get_fake_pdir(pdir, (ulong)vaddrp);
+
     if (!is_mapped(pdir, vaddrp))
         return PAGE_STATE_ABSENT;
 
-    if (cow_mappings.find((ulong)vaddrp & PAGE_MASK) != cow_mappings.end())
+    if (fake.cow_mappings.count((ulong)vaddrp & PAGE_MASK))
         return PAGE_STATE_COW;
 
     return is_rw_mapped(pdir, vaddrp) ? PAGE_STATE_RW : PAGE_STATE_RO;
 }
 
-void unmap_page(pdir_t *, void *vaddrp, bool free_pageframe)
+void unmap_page(pdir_t *pdir, void *vaddrp, bool free_pageframe)
 {
-    ASSERT((ulong)vaddrp >= BASE_VA || is_mapped(nullptr, vaddrp));
+    fake_pdir &fake = get_fake_pdir(pdir, (ulong)vaddrp);
 
-    mappings[(ulong)vaddrp] = INVALID_PADDR;
-    rw_mappings.erase((ulong)vaddrp);
-    cow_mappings.erase((ulong)vaddrp);
-    user_pages.erase((ulong)vaddrp);
+    ASSERT((ulong)vaddrp >= BASE_VA || is_mapped(pdir, vaddrp));
+
+    fake.mappings[(ulong)vaddrp] = INVALID_PADDR;
+    fake.rw_mappings.erase((ulong)vaddrp);
+    fake.cow_mappings.erase((ulong)vaddrp);
+
+    if (&fake == &common_pdir)
+        common_user_pages.erase((ulong)vaddrp);
 }
 
-int unmap_page_permissive(pdir_t *, void *vaddrp, bool free_pageframe)
+int unmap_page_permissive(pdir_t *pdir, void *vaddrp, bool free_pageframe)
 {
-    if ((ulong)vaddrp < BASE_VA && !is_mapped(nullptr, vaddrp))
+    if ((ulong)vaddrp < BASE_VA && !is_mapped(pdir, vaddrp))
         return -EINVAL;
 
-    unmap_page(nullptr, vaddrp, free_pageframe);
+    unmap_page(pdir, vaddrp, free_pageframe);
     return 0;
 }
 
@@ -232,21 +273,70 @@ size_t unmap_pages_permissive(pdir_t *pd, void *va, size_t count, bool do_free)
     return count;
 }
 
+/* The user pages of `pdir`, in order. It's not one that pdir_clone() made */
+static set<ulong> get_user_pages(pdir_t *pdir)
+{
+    set<ulong> res;
+
+    for (const auto &[va, owner] : common_user_pages) {
+        if (owner == pdir)
+            res.insert(va);
+    }
+
+    return res;
+}
+
 /* No page of `pdir` is mapped anymore */
 void __wrap_pdir_destroy(pdir_t *pdir)
 {
-    vector<ulong> pages;
+    if (cloned_pdirs.erase(pdir))
+        return;
 
-    for (const auto &[va, owner] : user_pages) {
-        if (owner == pdir)
-            pages.push_back(va);
-    }
-
-    for (const ulong va : pages)
+    for (const ulong va : get_user_pages(pdir))
         unmap_page(pdir, TO_PTR(va), false);
 }
 
-bool is_mapped(pdir_t *, void *vaddrp)
+/* A page directory with no user page: see pdir_clone_step() for the others */
+pdir_t *pdir_clone(pdir_t *pdir)
+{
+    static ulong last = 0x2000;            /* they are never accessed */
+    pdir_t *const res = (pdir_t *)(last += PAGE_SIZE);
+
+    VERIFY(pdir == get_kernel_pdir());
+    cloned_pdirs[res] = {};
+    return res;
+}
+
+/*
+ * A step is one page. It's for the pages of files, which are the same ones in
+ * both: nothing becomes copy-on-write here.
+ */
+int pdir_clone_step(pdir_t *new_pdir, pdir_t *pdir, ulong *vaddr)
+{
+    const set<ulong> pages = get_user_pages(pdir);
+    const auto it = pages.lower_bound(*vaddr);
+
+    ASSERT(!is_preemption_enabled());
+
+    if (it == pages.end()) {
+        *vaddr = USERMODE_VADDR_END;
+        return 0;
+    }
+
+    *vaddr = *it + PAGE_SIZE;
+
+    return map_page(new_pdir,
+                    TO_PTR(*it),
+                    common_pdir.mappings[*it],
+                    is_rw_mapped(pdir, TO_PTR(*it)) ? PAGING_FL_RW : 0);
+}
+
+int pdir_deep_clone_step(pdir_t *new_pdir, pdir_t *pdir, ulong *vaddr)
+{
+    return pdir_clone_step(new_pdir, pdir, vaddr);
+}
+
+bool is_mapped(pdir_t *pdir, void *vaddrp)
 {
     ulong vaddr = (ulong)vaddrp & PAGE_MASK;
 
@@ -254,20 +344,23 @@ bool is_mapped(pdir_t *, void *vaddrp)
     if (vaddr >= BASE_VA && vaddr + PAGE_SIZE < LINEAR_MAPPING_END)
         return true;
 
-    const auto it = mappings.find(vaddr);
-    return it != mappings.end() && it->second != INVALID_PADDR;
+    const fake_pdir &fake = get_fake_pdir(pdir, vaddr);
+    const auto it = fake.mappings.find(vaddr);
+
+    return it != fake.mappings.end() && it->second != INVALID_PADDR;
 }
 
-ulong get_mapping(pdir_t *, void *vaddrp)
+ulong get_mapping(pdir_t *pdir, void *vaddrp)
 {
-    return mappings[(ulong)vaddrp];
+    return get_fake_pdir(pdir, (ulong)vaddrp).mappings[(ulong)vaddrp];
 }
 
-int get_mapping2(pdir_t *, void *vaddrp, ulong *pa_ref)
+int get_mapping2(pdir_t *pdir, void *vaddrp, ulong *pa_ref)
 {
-    const auto it = mappings.find((ulong)vaddrp & PAGE_MASK);
+    const fake_pdir &fake = get_fake_pdir(pdir, (ulong)vaddrp);
+    const auto it = fake.mappings.find((ulong)vaddrp & PAGE_MASK);
 
-    if (it == mappings.end() || it->second == INVALID_PADDR)
+    if (it == fake.mappings.end() || it->second == INVALID_PADDR)
         return -EFAULT;
 
     *pa_ref = it->second | ((ulong)vaddrp & OFFSET_IN_PAGE_MASK);
