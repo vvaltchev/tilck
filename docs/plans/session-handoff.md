@@ -160,15 +160,17 @@ session (Claude Fable 5.2) before a reboot of the owner's machine.
   the position and the status flags are of the open file. A system call and
   a mapping have a reference too, and a mutex in the handle protects the
   position. It closed D-1, D-83, D-157, D-180, D-181 and D-209.
-- 209 defects found, 193 fixed, 2 not defects (D-66, D-107), 14 open. The
-  last four, D-201 to D-204, on 2026-12-29, with three more that have an
-  issue and no number (`0bdbfe9d6`..`db7ca9c9f`).
+- 209 defects found, 197 fixed, 2 not defects (D-66, D-107), 10 open. The
+  last four on 2027-01-01: D-41 and D-86 (`1edcddf64`: a program keeps the
+  open file that it was loaded from), D-8 (`10b34c82b`) and D-33
+  (`cd0ec8529`), with three more that have no number in the review
+  (`25b2bd11e`, `7290d4e15`, `d5707f544`).
 
 ## What is waiting for the owner
 
-1. The 14 open defects (review, section 8). Five are local and need no
-   decision (D-188, and D-205 to D-208). Eight wait for a proposal (D-8,
-   D-33, D-41, D-86, D-125, D-149, D-163, D-198). One waits for an answer:
+1. The 10 open defects (review, section 8). Five are local and need no
+   decision (D-188, and D-205 to D-208). Four wait for a proposal (D-125,
+   D-149, D-163, D-198). One waits for an answer:
    D-155 (how a ramfs directory numbers its positions; the architect
    recommends a 64-bit number for each entry). D-21 and D-48 were fixed on
    2026-12-30, at the owner's request, by the session of the preempt lock

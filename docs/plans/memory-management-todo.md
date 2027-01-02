@@ -23,8 +23,9 @@ Written up as proposal P11 in `storage-stack-review.html`. In short:
   overcommit, a positive value as a percentage of the memory present at
   boot. If a run-time setting is not practical, it is a boot option.
 - It must cover file mappings and page tables too, not only anonymous
-  memory: that is what removes the two panics of the ramfs fault handler
-  (D-33 in the review).
+  memory. The ramfs fault handler does not panic anymore when the memory is
+  over (D-33 in the review, `cd0ec8529`), but it still fails: the program is
+  killed, or its system call gets `ENOMEM`.
 
 ## How the reservation is counted
 
@@ -214,10 +215,10 @@ P12 and in the constraints of the review:
 - P10 in the review: the address-space map (a tree in place of the list,
   flags, `prot` as the source of the page-table flags, an address-space
   lock, the inode as the backing object).
-- Open defects in the review that live in this area: D-8 (the ramfs block
-  tree is used without the inode lock by `mmap` and the fault handler),
-  D-29 to D-32 (ramfs `mmap`), D-33 (the fault handler's panics when memory
-  runs out).
+- The defects of the review that were in this area are fixed: D-8 (the ramfs
+  block tree was used without a common lock by `read()` and the fault
+  handler), D-29 to D-32 (ramfs `mmap`), D-33 (the fault handler's panics
+  when memory ran out).
 - `docs/plans/realtime-roadmap.md`: the admission step that populates and
   locks a task's memory.
 - A user task still carries one page, `misc_buf`, that the I/O cursor work

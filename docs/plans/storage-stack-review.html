@@ -293,7 +293,7 @@ what holds today, what does not survive a real block device or a network
 filesystem, and a proposed target design to argue about.
 </p>
 <p class="meta">
-Draft 44 for discussion &middot; 2026-12-29 &middot; branch
+Draft 45 for discussion &middot; 2027-01-01 &middot; branch
 <code>exp-work</code>.
 </p>
 <div class="note">
@@ -387,23 +387,25 @@ of 500&nbsp;Hz that they were meant to have:
         survives the <code>close()</code> of its descriptor; a system call
         holds a reference to the file it uses, as the threads will
         need.</li>
-    <li>One hundred and ninety-one of the two hundred and nine
+    <li>One hundred and ninety-seven of the two hundred and nine
         <a href="#defects">defects</a> found, the handling of trailing
         slashes in paths among them, which now matches Linux in every case
         measured. Three rounds by four agents in parallel fixed fifty-one
         on 2026-12-23 and twice twenty-three on 2026-12-24; in between, the
         stop of a task was redone as in the classic UNIX kernels (<span class="id">D-81</span>).
         Ten more are closed since, seven of them by the work on job
-        control, and twenty-four on 2026-12-29, five of them with <span class="id">P2</span>.</li>
+        control, twenty-four on 2026-12-29, five of them with <span class="id">P2</span>,
+        two on 2026-12-30, and four on 2027-01-01: the ones of a program that
+        is running while its file is removed, of a mapped ramfs file, and of
+        the memory that runs out in its page fault.</li>
 </ul>
 
 <p>To do, in the order of the <a href="#roadmap">roadmap</a>:</p>
 <ul class="todo">
-    <li>Fourteen <a href="#defects">open defects</a>, all filed in
+    <li>Ten <a href="#defects">open defects</a>, all filed in
         <code>tilck_issues</code>: five local ones that need no decision,
-        eight that wait for a proposal, one that waits for you. One is a
-        kernel panic that a program can cause, removing a program that is
-        running (<span class="id">D-86</span>).</li>
+        four that wait for a proposal, one that waits for you. None of them
+        is a kernel panic.</li>
     <li>One decision that a defect waits for: how a ramfs directory numbers its positions
         (<span class="id">D-155</span>).</li>
     <li>Five entries of <code>docs/plans/TODO.md</code> that come from this
@@ -547,13 +549,10 @@ stopped after its first step (<a href="#p10">P10</a>).
 <h3>Defects</h3>
 <p>
 The review and the work that followed it turned up two hundred and nine
-defects. One hundred and ninety-three are fixed and two were not
-defects. The fourteen that are open are listed in
-<a href="#defects">section 8</a>: three wait for the inode as the backing object of
-a mapping (<span class="id">D-8</span>, <span class="id">D-41</span>, <span class="id">D-86</span>), one
-for memory commitment (<span class="id">D-33</span>, a panic when memory runs out in the
-fault of a mapped ramfs file), one for the page cache (<span class="id">D-125</span>),
-three more for the inode and the address-space map
+defects. One hundred and ninety-seven are fixed and two were not
+defects. The ten that are open are listed in
+<a href="#defects">section 8</a>: one waits for the page cache (<span class="id">D-125</span>),
+three for the inode and the address-space map
 (<span class="id">D-149</span>, <span class="id">D-163</span>, <span class="id">D-198</span>), one needs a decision
 from you (<span class="id">D-155</span>), and five
 are local and not fixed yet.
@@ -910,7 +909,7 @@ be re-implemented by each filesystem or bolted on the side:
 <ul>
     <li>the file lock (ramfs has one, FAT has none, the VFS cannot take it);</li>
     <li>the list of mappings (ramfs keeps one, FAT does not; see the comment on
-        <code>VFS_MM_DONT_REGISTER</code>);</li>
+        <code>VFS_MM_DONT_MMAP</code>);</li>
     <li>deny-write state, which therefore lives in a separate tree keyed by
         the pointer, allocated on first use, so that <code>open()</code> for
         writing can fail with <code>ENOMEM</code> for bookkeeping;</li>
@@ -1042,10 +1041,13 @@ an AVL insert and a second process faulting on or mapping the same file could
 corrupt the block tree: the writer had the inode lock and preemption
 <em>on</em>, the others no lock and preemption off. Since
 <code>40d0414ff</code> every change of the tree is made with preemption
-disabled, so nobody meets it halfway. What is left
-(<span class="id">D-8</span>): the fault handler still cannot take the inode
-lock, so it can add a block while a <code>read()</code> that holds that lock,
-with preemption on, is searching the tree.
+disabled, so nobody meets it halfway. What was left
+(<span class="id">D-8</span>) is fixed since 2027-01-01
+(<code>10b34c82b</code>): the fault handler does not take the inode lock, so it
+could add a block while a <code>read()</code> that holds that lock, with
+preemption on, was searching the tree. Now every look at the tree needs another
+lock of the inode too, <code>blocks_lock</code>, and the size of the file changes
+with both of them held.
 </p>
 </details>
 
@@ -1265,9 +1267,9 @@ instance. Memory has no reclaim hook, which a cache needs.
 <h2 id="defects">8. Open defects</h2>
 
 <p>
-Two hundred and nine defects were found; one hundred and ninety-three are
-fixed, and two turned out not to be defects. Of the fourteen open ones, five are
-local and need no decision, eight wait for a proposal, and one waits for
+Two hundred and nine defects were found; one hundred and ninety-seven are
+fixed, and two turned out not to be defects. Of the ten open ones, five are
+local and need no decision, four wait for a proposal, and one waits for
 you. Each of them has its issue in <code>vvaltchev/tilck_issues</code>, where
 the bugs of Tilck are: the number is below its ID.
 </p>
@@ -1333,6 +1335,14 @@ the bugs of Tilck are: the number is below its ID.
         and no number here: what <code>fcntl(F_GETFL)</code> returns, a
         closed descriptor in <code>select()</code>, and the error of
         <code>pipe2()</code> with no memory.</li>
+    <li><b>On 2027-01-01,</b> four of the eight that waited for a proposal,
+        by one agent: <span class="id">D-41</span> and
+        <span class="id">D-86</span>, which were one defect,
+        <span class="id">D-8</span> and <span class="id">D-33</span>. None of
+        them needed the proposal after all. What the proposals add is still
+        to do: the inode as the backing object of a mapping
+        (<a href="#p10">P10</a>), and a page fault that cannot fail
+        (<a href="#p11">P11</a>).</li>
     <li><b>Without a number here:</b> the defects that the work on job
         control, on the system calls and on the FAT code found and fixed as
         it went. Their lists are in <code>job-control.md</code> (&ldquo;Found
@@ -1344,19 +1354,17 @@ the bugs of Tilck are: the number is below its ID.
         permission bits on purpose, <span class="id">Q13</span>) and <span class="id">D-107</span>
         (nothing in Tilck can set the wall clock, so the monotonic clock has
         nothing to follow).</li>
-    <li><b>Worth knowing:</b> one open defect is a kernel panic that a
-        program can cause: removing a program that is running, which frees
-        its inode and its pages while they are in use (<span class="id">D-86</span>).
-        <span class="id">D-33</span> is a kernel panic when memory runs out in the fault
-        of a mapped ramfs file (<a href="#p11">P11</a>).</li>
+    <li><b>Worth knowing:</b> none of the open ones is a kernel panic, since
+        <span class="id">D-86</span> and <span class="id">D-33</span> are
+        fixed.</li>
     <li><b>Waiting for you:</b> <span class="id">D-155</span>, how a ramfs directory numbers
         its positions (I recommend a 64-bit number per entry).</li>
 </ul>
 
 <details class="sec">
-<summary>The fourteen open defects, and the list of fixed ones</summary>
+<summary>The ten open defects, and the list of fixed ones</summary>
 <details class="done">
-<summary>The one hundred and ninety-one that are fixed, and where</summary>
+<summary>The one hundred and ninety-seven that are fixed, and where</summary>
 <ul>
     <li>Eighteen local defects, in
         <code>a28424bbc</code>..<code>d8dd77915</code>: one fix per commit,
@@ -2003,6 +2011,35 @@ the bugs of Tilck are: the number is below its ID.
             <code>fork()</code> share the open file. A shell loop with its
             output in a file keeps all of it.</li>
         </ul></li>
+    <li>Four on 2027-01-01, each with a test that fails without its fix:
+        <ul>
+        <li><span class="id">D-86</span> and <span class="id">D-41</span>
+            (<code>1edcddf64</code>): the address space of a program has a
+            reference to the open file that the program was loaded from, and
+            the lock that gives <code>ETXTBSY</code> belongs to that open file.
+            The segments that are mapped from the file are mappings as any
+            other, so the file knows them. A program goes on to its end after
+            its file is removed, as on Linux. Two commits prepare it: a mapping
+            finds the page directory in its address space, not in a process
+            (<code>cb3e7f154</code>), and the close of a file gives back the
+            lock before the inode (<code>9f3714cbb</code>). The cost: 68 cycles
+            for each page of the program at the end of a process.</li>
+        <li><span class="id">D-8</span> (<code>10b34c82b</code>): a
+            <code>read()</code> looks for a block of ramfs with the same lock
+            that the fault handler has. It was worse than its row: the size of
+            the file, two words on i386, changed without that lock too.</li>
+        <li><span class="id">D-33</span> (<code>cd0ec8529</code>): with no
+            memory, the fault of a mapped ramfs file kills the program, as the
+            one of a page to copy on write does, and a system call that needs
+            that page gives <code>ENOMEM</code>. That the fault cannot fail at
+            all is still <a href="#p11">P11</a>.</li>
+        </ul></li>
+    <li>Three more with no number here, fixed in the same series: a segment of
+        a program could be over its stack (<code>25b2bd11e</code>); what a
+        read-only segment has more than its file showed the next bytes of the
+        file, and not zeros (<code>7290d4e15</code>); a vforked child that moved the break left
+        its parent with the old one, and the next <code>brk()</code> of the
+        parent could panic the kernel (<code>d5707f544</code>).</li>
     <li>Without a number, found and fixed on 2026-12-25 in what this review
         covers. The commit messages have the evidence:
         <ul>
@@ -2051,46 +2088,6 @@ did not confirm it myself.
 
 <div class="tbl"><table>
 <tr><th>ID</th><th>Defect</th><th>Where</th><th>Evidence</th><th>Waits for</th></tr>
-<tr><td class="id">D-8<br><a href="https://github.com/vvaltchev/tilck_issues/issues/121">#121</a></td>
-    <td>The ramfs block tree and mapping list are read and modified without the
-        inode lock by <code>mmap</code> and the fault handler
-        (<span class="id">F-C2</span>). Since <code>40d0414ff</code> every
-        change is made with preemption disabled, so nobody meets the tree
-        halfway. What is left: a fault can add a block while a
-        <code>read()</code>, with preemption on, is searching the tree, and
-        the read can then miss a block that is there and return
-        zeroes.</td>
-    <td><code>ramfs/mmap.c.h</code>, <code>ramfs_read_nolock()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>a fault handler that can take the inode lock
-        (<span class="id">P10</span>), or the search of a read with
-        preemption disabled too</td></tr>
-<tr><td class="id">D-33<br><a href="https://github.com/vvaltchev/tilck_issues/issues/120">#120</a></td>
-    <td>The fault of a mapped ramfs file panics the kernel when memory runs
-        out: when a write needs a block for a page that has none, and when
-        mapping any page needs a page table. The two copy-on-write build
-        options do not cover it, as it is not copy-on-write. Since the upfront
-        walk populates such pages through the same function, a
-        <code>read()</code> or <code>write()</code> with a buffer in an
-        untouched page of a mapped ramfs file can reach the panics too.</td>
-    <td><code>ramfs_handle_fault_int()</code></td>
-    <td><span class="pill warn">read</span></td>
-    <td>reserved memory (<span class="id">P11</span>)</td></tr>
-<tr><td class="id">D-41<br><a href="https://github.com/vvaltchev/tilck_issues/issues/119">#119</a></td>
-    <td>The mappings the ELF loader makes of an executable on ramfs are not
-        registered with the file: if its blocks go, the process still maps
-        them. Removing the file does that (<span class="id">D-86</span>). A
-        truncate does not, though this row used to say so: it fails with
-        <code>ETXTBSY</code> while the program runs, and so does an open for
-        writing (the test <code>execve1</code> checks both).</td>
-    <td><code>kernel/elf.c</code>, ramfs</td>
-    <td><span class="pill muted">reported</span></td>
-    <td>the inode as the backing object (<span class="id">P10</span>)</td></tr>
-<tr><td class="id">D-86<br><a href="https://github.com/vvaltchev/tilck_issues/issues/119">#119</a></td>
-    <td>Removing a program that is running frees its inode and its pages while they are in use: a running program holds a lock on its file, found by the inode's address, but no reference to the inode. <code>cp /initrd/bin/busybox /tmp; /tmp/busybox sleep 100 &amp; rm /tmp/busybox</code>, then new files are &ldquo;busy&rdquo; or the kernel panics in the copy-on-write handler. Close to <span class="id">D-41</span>.</td>
-    <td><code>kernel/elf.c</code>, ramfs</td>
-    <td><span class="pill muted">reported</span> as reproduced</td>
-    <td>the inode as the backing object (<span class="id">P10</span>), <span class="id">Q14</span></td></tr>
 <tr><td class="id">D-125<br><a href="https://github.com/vvaltchev/tilck_issues/issues/124">#124</a></td>
     <td>A mapping of a FAT file shows, after the end of the file in its last page, what the partition has there; Linux and ramfs show zeroes. The page that is mapped is the ramdisk's own.</td>
     <td><code>fat_mmap()</code></td>
@@ -2762,9 +2759,8 @@ fresh anonymous memory) returned bytes that a program had written.
         <code>mmap()</code> maps each page at its offset, holes
         included.</li>
     <li>Every change of a file's block tree is made with preemption
-        disabled, so the fault handler never meets it halfway. This narrows
-        <span class="id">D-8</span>; the handler still cannot take the inode
-        lock.</li>
+        disabled, so the fault handler never meets it halfway. This narrowed
+        <span class="id">D-8</span>, which is fixed since 2027-01-01.</li>
     <li>An assertion in the mapping primitive (i386, riscv64): a user page
         of the zero page is never writable.</li>
     <li>Tests <code>fmmap8</code> to <code>fmmap14</code> and
@@ -2772,9 +2768,7 @@ fresh anonymous memory) returned bytes that a program had written.
         <code>mmap()</code> of a dense file costs about 80 cycles more per
         page; boot time unchanged.</li>
     <li>Found while fixing it: <span class="id">D-38</span> to
-        <span class="id">D-42</span>. All are fixed since, except
-        <span class="id">D-41</span>, which waits for
-        <span class="id">P10</span>.</li>
+        <span class="id">D-42</span>. All are fixed since.</li>
 </ul>
 </details>
 
@@ -3595,7 +3589,7 @@ stands in its way.
 <div class="short">
 <b>In short</b>
 <ul>
-    <li>Since May every process has a map that lists every region of its address space. What each entry says is incomplete: no backing file for program segments, permissions that the page tables do not come from, no flags.</li>
+    <li>Since May every process has a map that lists every region of its address space. What each entry says is incomplete: the backing object is an open file and not an inode, permissions that the page tables do not come from, no flags.</li>
     <li>It is an unsorted list protected by <code>disable_preemption()</code>, and the mmap area has two owners that are kept in step by hand.</li>
     <li>Completing it: a tree, a range-correct <code>munmap()</code>, permissions that drive the page tables, <code>mprotect()</code>, a listing, an address-space lock. The backing object is the inode of <span class="id">P3</span>.</li>
     <li>Part of it needs nothing else and can be done now (phase 2b).</li>
@@ -3651,9 +3645,9 @@ answers with one of:</p>
 
     struct list_node pi_node;       /* in the process's list (unsorted) */
     struct list_node inode_node;    /* in the ramfs inode's list, if any */
-    struct process *pi;
+    struct mappings_info *mi;       /* the address space that it's in */
 
-    fs_handle h;                    /* the fd's handle, or NULL */
+    fs_handle h;                    /* the open file, retained, or NULL */
     size_t len;
     size_t off;
     ulong vaddr;
@@ -3664,26 +3658,29 @@ answers with one of:</p>
 
 <h3>What is missing</h3>
 
-<h4><span class="id">F-M1</span> The backing object is a descriptor's handle, and program segments have none</h4>
+<h4><span class="id">F-M1</span> The backing object is an open file, not the inode</h4>
 <details class="more">
 <summary>Details</summary>
 <p>
-<code>h</code> is the per-descriptor handle (<span class="id">F-B1</span>), so
-the mapping dies when the descriptor is closed and has to be re-pointed on
-<code>fork()</code>. Worse for the goal of &ldquo;know the file it belongs
-to&rdquo;: a <code>PROG</code> entry has <code>h == NULL</code> even when its
-pages are the file's own. The loader maps text through a temporary
-<code>struct user_mapping</code> on its stack with
-<code>VFS_MM_DONT_REGISTER</code> (<code>elf.c:212-223</code>) and closes the
-file when it is done; what links the process to its executable afterwards is
-only the deny-write object in <code>pi-&gt;elf</code>. The map cannot say which
-file a text page comes from, and the file cannot enumerate the processes
-running it.
+When the review was written, <code>h</code> was the handle of a descriptor
+(<span class="id">F-B1</span>): the mapping died when the descriptor was closed,
+and had to be re-pointed on <code>fork()</code>. Since <a href="#p2">P2</a>, a
+mapping holds a reference to an open file, which outlives the descriptor and is
+shared after a <code>fork()</code>.
 </p>
 <p>
-The first half is solved, by <a href="#p2">P2</a>: a mapping holds a
-reference to its handle, which outlives the descriptor and is shared after a
-<code>fork()</code>.
+The segments of a program had no file at all, even when their pages were the
+file's own: the loader hid those mappings from the file, and then closed it.
+Since 2027-01-01 (<code>1edcddf64</code>) they are mappings as any other. So the
+map says which file a page of the code comes from, and a ramfs file knows the
+address spaces that run it. The address space has one more reference to that
+open file, <code>mi-&gt;exe</code>, as a program can have no segment that is
+mapped. Nobody can write to the file as long as the open file is there: that
+took the place of a lock that each process kept.
+</p>
+<p>
+What is left is that two mappings of one file can have two open files behind
+them: the object that they share is the inode.
 </p>
 </details>
 
@@ -3797,10 +3794,10 @@ No sysfs file, debug-panel screen or tracer view lists a process's mappings.
         is there already, with <a href="#p2">P2</a>.) Device mappings
         (<code>/dev/fb0</code>) reference the device node's inode and keep
         their own <code>mmap</code>.</li>
-    <li><b>Program segments point at the executable's inode.</b> The
-        &ldquo;being executed&rdquo; count of P3 is then held by those
-        mappings, <code>pi-&gt;elf</code> and its lock object go away, and text
-        shared between processes is visible as such.</li>
+    <li><b>Program segments point at the executable's inode,</b> as today they
+        point at its open file. The &ldquo;being executed&rdquo; count of P3 is
+        then held by <code>mi-&gt;exe</code>, the lock object of that open file
+        goes away, and text shared between processes is visible as such.</li>
     <li><b><code>prot</code> becomes the single source of truth.</b> One
         function turns <code>(prot, flags)</code> into page-table flags; the
         loader, <code>mmap</code>, the fault handler and a real
@@ -3834,8 +3831,9 @@ No sysfs file, debug-panel screen or tracer view lists a process's mappings.
         <code>mprotect()</code>.</td><td>nothing</td></tr>
 <tr><td>The listing in sysfs or the debug panel.</td><td>nothing</td></tr>
 <tr><td>Address-space lock; preemptible user-fault path.</td><td>an audit of what assumes the handler is non-preemptible</td></tr>
-<tr><td>Inode as the backing object; program segments backed;
-        <code>pi-&gt;elf</code> removed.</td><td>P3</td></tr>
+<tr><td>Program segments backed by their open file.
+        <span class="pill done">implemented</span> on 2027-01-01</td><td>nothing</td></tr>
+<tr><td>Inode as the backing object.</td><td>P3</td></tr>
 <tr><td>Faults served by the page cache; <code>MAP_PRIVATE</code> on files.</td><td>P5</td></tr>
 <tr><td>Populate-and-lock for RT admission.</td><td>the RT work itself</td></tr>
 </table></div>
@@ -3849,7 +3847,7 @@ No sysfs file, debug-panel screen or tracer view lists a process's mappings.
 <div class="short">
 <b>In short</b>
 <ul>
-    <li>Tilck hands out memory it does not have yet: the zero page, pages shared after <code>fork()</code>, pages of a mapped file. Each first access allocates, and can fail in the middle of a <code>read()</code>, kill the process, or panic the kernel (<span class="id">D-33</span>).</li>
+    <li>Tilck hands out memory it does not have yet: the zero page, pages shared after <code>fork()</code>, pages of a mapped file. Each first access allocates, and can fail in the middle of a <code>read()</code> or kill the process.</li>
     <li>Proposal: move the failure to the call that made the promise (<code>mmap()</code>, <code>brk()</code>, <code>fork()</code>, <code>execve()</code>). Four modes; &ldquo;reserved&rdquo; is to become the default.</li>
     <li>A promise is a reservation counted in pages, not a percentage. The allocator's smallest block becomes 4&nbsp;KB so that free memory is counted in whole pages (decided).</li>
     <li>Proposed, not designed in detail: to be discussed after the I/O and filesystem work.</li>
@@ -3870,8 +3868,9 @@ the shared zero page until its first write, <code>fork()</code> shares every
 page until one side writes it, and a page of a mapped file appears at its
 first access. Each of those first accesses is a page fault that allocates,
 and an allocation can fail: in the middle of a <code>read()</code> (the copy
-stops with <code>ENOMEM</code>), in user code (the process is killed), or in
-the fault of a mapped ramfs file, where the kernel panics
+stops with <code>ENOMEM</code>) or in user code (the process is killed). The
+fault of a mapped ramfs file is like the others since 2027-01-01: before, the
+kernel panicked there
 (<span class="id">D-33</span>). The rule of the project is to fail upfront or
 not at all, so the failure has to move to the call that made the promise:
 <code>mmap()</code>, <code>brk()</code>, <code>fork()</code>,
@@ -3930,8 +3929,8 @@ made.
         the file, not to the mapping: a hole can be filled by a fault through
         any mapping of the file or by a plain <code>write()</code>, and each
         of them must draw on the same count. Truncating the file releases
-        what was reserved past its new end. This is what removes the two
-        panics of <span class="id">D-33</span>.</li>
+        what was reserved past its new end. Today, with no memory for that
+        block, the fault kills the program (<span class="id">D-33</span>).</li>
     <li><b>Page tables:</b> mapping a page can need a new page table.
         They are few (one per 4&nbsp;MB on i386), so they are allocated when
         the range is mapped, not reserved.</li>
@@ -3946,7 +3945,7 @@ Pages come from <code>kmalloc</code>, which also serves small objects. A total
 of free bytes guarantees nothing: the memory of a hundred pages scattered in
 small pieces cannot back one page. For the arithmetic to be a guarantee, the
 allocator has to know how many whole pages it can still hand out. This is the
-reason the panics of <span class="id">D-33</span> have had no simple fix.
+reason why a fault that fails can be handled, but not yet avoided.
 </p>
 <p>
 <span class="pill ok">decided</span> by the owner on 2026-12-21:
@@ -4329,11 +4328,11 @@ of it left no trace in the documents; this is a fresh look.
         (<code>memory-management-todo.md</code>)</td>
     <td>A free finds the slab of an object from its address, with no header
         in the object.</td></tr>
-<tr><td><span class="id">D-41</span> and
-        <span class="id">D-86</span>: &ldquo;the inode as the backing object
-        of a mapping&rdquo; (<span class="id">P10</span>)</td>
-    <td>The link from a mapped page to its inode, which those defects
-        lack.</td></tr>
+<tr><td>The inode as the backing object of a mapping
+        (<span class="id">P10</span>)</td>
+    <td>The link from a mapped page to its inode. <span class="id">D-41</span>
+        and <span class="id">D-86</span> were to be fixed with it; they are
+        fixed without, by a reference to the open file.</td></tr>
 <tr><td>Checks</td>
     <td>Freeing a frame that the heap does not own fails where it happens
         (the symptom of <span class="id">D-91</span> was a
@@ -4360,8 +4359,8 @@ of it left no trace in the documents; this is a fresh look.
         <span class="id">P5</span> decides. One option to weigh there: a table
         of frame numbers per inode, in the manner of the indirect blocks of
         early UNIX. It needs no links here, and the fault handler would read
-        one word of it, where today it walks a tree that nobody may change
-        with the preemption enabled (<span class="id">D-8</span>).</li>
+        one word of it, where today it walks a tree, with a lock that
+        disables the preemption.</li>
     <li><b>A wait queue per page.</b> One flag for &ldquo;being read or
         written&rdquo; and one shared condition are enough at Tilck's
         scale.</li>
