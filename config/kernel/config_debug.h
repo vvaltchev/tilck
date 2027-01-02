@@ -49,18 +49,18 @@
 #if !KERNEL_GCOV
 
     /*
-     * Both values are the size of 6144 symbols: an entry of the symbol table
+     * Both values are the size of 8192 symbols: an entry of the symbol table
      * takes 16 bytes in a 32-bit ELF file and 24 bytes in a 64-bit one. The
      * x86_64 kernel has about as many symbols as the i386 one: when one value
      * has to grow, make the other one grow with it.
      */
     #if ARCH_BITS == 32
-        #define SYMTAB_MAX_SIZE         (  96 * KB)
+        #define SYMTAB_MAX_SIZE         ( 128 * KB)
     #else
-        #define SYMTAB_MAX_SIZE         ( 144 * KB)
+        #define SYMTAB_MAX_SIZE         ( 192 * KB)
     #endif
 
-    #define STRTAB_MAX_SIZE            (  96 * KB)
+    #define STRTAB_MAX_SIZE            ( 128 * KB)
 #else
     #define SYMTAB_MAX_SIZE            ( 256 * KB)
     #define STRTAB_MAX_SIZE            ( 256 * KB)
