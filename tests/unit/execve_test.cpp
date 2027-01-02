@@ -17,8 +17,9 @@ using namespace std;
 using namespace testing;
 
 /*
- * A loader for which /script is a script that runs /interp, and any other file
- * is a program, and a setup_process() that notes what it was asked to run.
+ * A loader for which /script is a script that runs /interp, /dynamic and
+ * /other_arch are programs that it refuses, and any other file is a program,
+ * and a setup_process() that notes what it was asked to run.
  */
 class ExecveMock : public KernelSingleton {
 
@@ -36,6 +37,12 @@ public:
             strcpy(hdr, "#!/interp opt\n");
             return -ENOEXEC;
         }
+
+        pinfo->dyn_exec = !strcmp(path, "/dynamic");
+        pinfo->wrong_arch = !strcmp(path, "/other_arch");
+
+        if (pinfo->dyn_exec || pinfo->wrong_arch)
+            return -ENOEXEC;
 
         pinfo->pdir = loaded_pdir;
         return 0;
@@ -106,4 +113,19 @@ TEST_F(first_execve_test, script)
     EXPECT_EQ(first_execve(argv[0], argv), 0);
     EXPECT_EQ(mock.setup_count, 1);
     EXPECT_EQ(mock.args, (vector<string> { "/interp", "opt", "/script", "a" }));
+}
+
+/*
+ * A first program that cannot run is an error for the caller, a kernel thread.
+ * For a process, execve() kills it: here, there is no process yet.
+ */
+TEST_F(first_execve_test, program_that_cannot_run)
+{
+    for (const char *path : { "/dynamic", "/other_arch" }) {
+
+        const char *const argv[] = { path, nullptr };
+
+        EXPECT_EQ(first_execve(path, argv), -ENOEXEC) << path;
+        EXPECT_EQ(mock.setup_count, 0);
+    }
 }

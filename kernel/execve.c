@@ -262,7 +262,9 @@ execve_load_elf(struct execve_ctx *ctx,
 }
 
 static void
-handle_noexec(struct elf_program_info *pinfo, const char *path)
+handle_noexec(struct execve_ctx *ctx,
+              struct elf_program_info *pinfo,
+              const char *path)
 {
     int term_sig = 0;
 
@@ -313,7 +315,11 @@ handle_noexec(struct elf_program_info *pinfo, const char *path)
          */
     }
 
-    if (term_sig)
+    /*
+     * For the first program there is no process yet, just the kernel thread
+     * that calls first_execve(): it gets the error, and that's a panic.
+     */
+    if (term_sig && ctx->curr_user_task)
         terminate_process(0, term_sig);
 }
 
@@ -332,7 +338,7 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
         /* load failed */
 
         if (rc == -ENOEXEC)
-            handle_noexec(&pinfo, path);
+            handle_noexec(ctx, &pinfo, path);
 
         return rc;
     }
