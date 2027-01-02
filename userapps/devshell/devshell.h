@@ -22,7 +22,6 @@ typedef ulonglong ull_t;
 
 /* configuration */
 #define MAX_ARGS                  16
-#define FORK_TEST_ITERS   (250 * MB)
 
 /* constants */
 #define COLOR_RED     "\033[31m"

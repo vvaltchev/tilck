@@ -19,7 +19,31 @@
 #include "sysenter.h"
 #include "test_common.h"
 
+/*
+ * How long each step of fork_test() uses the CPU. It's a time, and not a number
+ * of iterations: in an emulator, the same loop can be 10 times slower only
+ * because the linker moved it across the boundary of two pages.
+ *
+ * In each step, the process has to be interrupted and preempted many times. In
+ * the default configuration, 400 ms are 100 ticks of the timer and, for a
+ * process that has no competitors, 5 time slices: see KRN_TIMER_HZ and
+ * KRN_SCHED_LATENCY_TICKS. With KRN_MINIMAL_TIME_SLICE, a time slice ends at
+ * each tick. All of this is true also on a slow machine because, in Tilck, it's
+ * the interrupt of the timer that moves the clock.
+ */
+#define FORK_TEST_CPU_MS              400
+#define FORK_TEST_EXIT_CODE           123
+
 static const char fork2_file[] = "/tmp/fork2_file";
+
+static int fork_get_ms(void)
+{
+    struct timespec tp;
+    int rc = clock_gettime(CLOCK_MONOTONIC, &tp);
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return (int)(tp.tv_sec * 1000 + tp.tv_nsec / 1000000);
+}
 
 static int sysenter_fork(void)
 {
@@ -30,64 +54,46 @@ static int sysenter_fork(void)
 #endif
 }
 
+/* Use the CPU in user mode: reading the clock takes almost none of the time */
+static void fork_test_use_cpu(void)
+{
+    const int start = fork_get_ms();
+
+    do {
+        for (volatile int i = 0; i < 100 * 1000; i++) { }
+    } while (fork_get_ms() - start < FORK_TEST_CPU_MS);
+}
+
+/*
+ * A process uses the CPU, calls fork() and waits for its child, that uses the
+ * CPU too before it exits. Then it's the turn of the parent again.
+ */
 static int fork_test(int (*fork_func)(void))
 {
-    unsigned n = 1;
-    int FORK_TEST_ITERS_hits_count = 0;
-    bool inchild = false;
-    bool exit_on_next_FORK_TEST_ITERS_hit = false;
+    int pid, rc, wstatus;
 
-    printf("Running infinite loop..\n");
+    printf(STR_PARENT "Use the CPU, and then call fork()\n");
+    fork_test_use_cpu();
 
-    while (true) {
+    pid = fork_func();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
 
-        if (!(n % FORK_TEST_ITERS)) {
-
-            printf("[PID: %i] FORK_TEST_ITERS hit!\n", getpid());
-
-            if (exit_on_next_FORK_TEST_ITERS_hit) {
-                break;
-            }
-
-            FORK_TEST_ITERS_hits_count++;
-
-            if (FORK_TEST_ITERS_hits_count == 1) {
-
-                int pid;
-
-                printf("forking..\n");
-
-                pid = fork_func();
-
-                printf("Fork returned %i\n", pid);
-
-                if (pid == 0) {
-                    printf("############## I'm the child!\n");
-                    inchild = true;
-                } else {
-                    int wstatus = 0;
-                    int p;
-
-                    printf("############## I'm the parent, child's pid = %i\n",
-                           pid);
-                    printf(STR_PARENT "waiting the child to exit...\n");
-                    p = waitpid(pid, &wstatus, 0);
-                    printf(STR_PARENT "child (pid: %i) exited with "
-                           "status: %i!\n", p, WEXITSTATUS(wstatus));
-                    exit_on_next_FORK_TEST_ITERS_hit = true;
-                }
-
-            }
-
-            if (FORK_TEST_ITERS_hits_count == 2 && inchild) {
-                printf("child: 2 iter hits, exit!\n");
-                exit(123); // exit from the child
-            }
-        }
-
-        n++;
+    if (!pid) {
+        printf(STR_CHILD "Use the CPU, and then exit\n");
+        fork_test_use_cpu();
+        exit(FORK_TEST_EXIT_CODE);
     }
 
+    printf(STR_PARENT "Wait for the child, with pid %d\n", pid);
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    print_waitpid_change(pid, wstatus);
+
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+    DEVSHELL_CMD_ASSERT(WEXITSTATUS(wstatus) == FORK_TEST_EXIT_CODE);
+
+    printf(STR_PARENT "Use the CPU again\n");
+    fork_test_use_cpu();
     return 0;
 }
 
@@ -594,15 +600,6 @@ int cmd_vfork1(int argc, char **argv)
     return 0;
 }
 
-static int vfork2_get_ms(void)
-{
-    struct timespec tp;
-    int rc = clock_gettime(CLOCK_MONOTONIC, &tp);
-
-    DEVSHELL_CMD_ASSERT(rc == 0);
-    return (int)(tp.tv_sec * 1000 + tp.tv_nsec / 1000000);
-}
-
 static void vfork2_handler(int sig)
 {
     /* do nothing: the signal is here just to end the nanosleep() */
@@ -634,7 +631,7 @@ int cmd_vfork2(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
     signal(SIGUSR1, SIG_DFL);
 
-    start = vfork2_get_ms();
+    start = fork_get_ms();
     pid = vfork();
     DEVSHELL_CMD_ASSERT(pid >= 0);
 
@@ -643,7 +640,7 @@ int cmd_vfork2(int argc, char **argv)
         _exit(0);
     }
 
-    elapsed = vfork2_get_ms() - start;
+    elapsed = fork_get_ms() - start;
     printf(STR_PARENT "vfork() returned after %d ms\n", elapsed);
     DEVSHELL_CMD_ASSERT(elapsed >= 380);
 
