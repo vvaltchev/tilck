@@ -199,16 +199,22 @@ do_start_play(u8 next_slot, u32 sz)
 
     irq_lock_acquire(&sb16_lock);
     {
-        /* Mark the data in the next slot as "ready" */
-        SB16_DBG("write(): mark slot %u as available\n", next_slot);
-        sb16_have_slot[next_slot] = true;
         currently_playing = sb16_playing;
 
-        if (!currently_playing) {
+        if (currently_playing) {
 
-            /* The card is stopped: no interrupt comes until we program it */
-            ASSERT(next_slot == 0);
-            sb16_slot = next_slot;
+            /* Mark the data in the next slot as "ready" */
+            SB16_DBG("write(): mark slot %u as available\n", next_slot);
+            sb16_have_slot[next_slot] = true;
+
+        } else {
+
+            /*
+             * The card is stopped: no interrupt comes until we program it. Then
+             * it begins from the slot 0, always.
+             */
+            sb16_slot = 0;
+            sb16_have_slot[0] = true;
             sb16_have_slot[1] = false;
             sb16_playing = true;
         }
@@ -218,6 +224,17 @@ do_start_play(u8 next_slot, u32 sz)
     if (!currently_playing) {
 
         SB16_DBG("write(): not playing, START!\n");
+
+        if (next_slot == 1) {
+
+            /*
+             * The card was playing the slot 0 when sb16_write() chose this one.
+             * Then it stopped before the data was here, as there was nothing
+             * else to play: so, this is the beginning of a new sound.
+             */
+            memcpy(sb16_info.buf, sb16_info.buf + 32 * KB, 32 * KB);
+        }
+
         sb16_fill_slot_with_mute(1);
 
         curr_buf_sz = MAX(sz, played_anything ? 4 * KB : 8 * KB);
