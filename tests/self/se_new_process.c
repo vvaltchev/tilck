@@ -111,6 +111,7 @@ static void destroy_new_process(struct task *ti)
     if (pi->vforked)
         vforked_child_transfer_dispose_mi(pi);
 
+    process_free_mappings_info(pi);
     atomic_store(&ti->state, TASK_STATE_ZOMBIE);
     free_common_task_allocs(ti);
     free_task(ti);

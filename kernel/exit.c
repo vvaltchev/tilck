@@ -188,6 +188,36 @@ switch_stack_and_reschedule(void)
 
 
 /*
+ * The current process leaves its address space, because it's ending. From now
+ * on it has the page directory of the kernel, as the kernel threads: it can
+ * sleep and be preempted as before, but there is no user memory to access.
+ *
+ * Returns the address space, that the caller has to free, or NULL if it belongs
+ * to somebody else: a vforked child is in the one of its parent.
+ */
+static struct mappings_info *
+leave_address_space(void)
+{
+    struct process *const pi = get_curr_proc();
+    struct mappings_info *mi = NULL;
+
+    /* One step for the scheduler: a switch to this task loads `pi->pdir` */
+    disable_preemption();
+    {
+        if (pi->vforked)
+            vforked_child_transfer_dispose_mi(pi);
+        else
+            mi = pi->mi;
+
+        pi->mi = NULL;
+        pi->pdir = get_kernel_pdir();
+        set_curr_pdir(pi->pdir);
+    }
+    enable_preemption();
+    return mi;
+}
+
+/*
  * NOTE: this code ASSUMES that user processes have a _single_ thread:
  *
  *    process = task = thread
@@ -254,18 +284,22 @@ void terminate_process(int exit_code, int term_sig)
     ti->dying = true;
 
     /*
-     * Close all the handles, remove the mappings of files and close the file of
-     * the program, keeping the preemption enabled while doing so. The address
-     * space that a vforked process has is its parent's.
+     * What belongs to this process alone goes away here, with the preemption
+     * enabled: the memory can be a lot, and to close a file can take a while.
+     * For everybody else the process is still alive. Nobody waits for any of
+     * this, and no signal can interrupt it, as we are dying.
+     *
+     * The memory goes first, as others might need it. The mappings of files
+     * have their own references to them: they don't need our handles.
      */
     enable_preemption();
     {
-        close_all_handles(pi);
+        struct mappings_info *const mi = leave_address_space();
 
-        if (!vforked) {
-            remove_all_file_mappings(pi->mi);
-            mappings_info_close_exe(pi->mi);
-        }
+        if (mi)
+            destroy_address_space(mi);
+
+        close_all_handles(pi);
     }
     disable_preemption();
 
@@ -276,19 +310,6 @@ void terminate_process(int exit_code, int term_sig)
 
     call_on_task_exit_callbacks();
     task_free_all_kernel_allocs(ti);
-
-    if (vforked) {
-
-        /*
-         * In case of vforked processes, we cannot remove any mappings and we
-         * need some special management for the mappings info object (pi->mi).
-         */
-        vforked_child_transfer_dispose_mi(pi);
-
-    }  else {
-
-        remove_all_user_mappings(pi);
-    }
 
     if (LIKELY(ti->tid != 1)) {
 
@@ -348,11 +369,6 @@ void terminate_process(int exit_code, int term_sig)
         if (parent->pi->sa_handlers[SIGCHLD - 1] == SIG_IGN)
             pi->automatic_reaping = true;
     }
-
-    set_curr_pdir(get_kernel_pdir());
-
-    if (!vforked)
-        pdir_destroy(pi->pdir);
 
     switch_stack_and_reschedule();
 }

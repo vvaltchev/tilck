@@ -225,56 +225,6 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
 }
 
 /*
- * Forgets every mapping that has no file, the anonymous mmap()s and the base
- * regions (data of the program, stack, heap), of an address space that is going
- * away as a whole. The mappings of files are gone already: see
- * remove_all_file_mappings().
- *
- * Only the mappings go away here. Their pages are freed by pdir_destroy(), and
- * the addresses that the anonymous ones have in the mmap heap go away with the
- * heap: see free_mappings_info(). Giving them back one by one, as munmap()
- * does, would be work for nobody.
- */
-void remove_all_user_mappings(struct process *pi)
-{
-    struct user_mapping *um, *tmp;
-    struct mappings_info *mi = pi->mi;
-
-    ASSERT(!is_preemption_enabled());
-    ASSERT(mi);
-
-    list_for_each(um, tmp, &mi->mappings, pi_node) {
-
-        ASSERT(!um->h);
-        process_remove_user_mapping(um);
-        free_user_mapping(um);
-    }
-}
-
-/*
- * Removes the mappings of files of an address space that is going away, one at
- * a time, and the pages of each one in the same way. It's the one of a process
- * that is ending, or of a program that will not run. Nobody else changes the
- * list, as the other tasks reach a mapping only from its file.
- */
-void remove_all_file_mappings(struct mappings_info *mi)
-{
-    struct user_mapping *um, *tmp;
-
-    ASSERT(is_preemption_enabled());
-
-    list_for_each(um, tmp, &mi->mappings, pi_node) {
-
-        if (!um->h)
-            continue;
-
-        vfs_munmap(um, um->vaddrp, um->len);
-        process_remove_user_mapping(um);
-        free_user_mapping(um);
-    }
-}
-
-/*
  * The files must not reach this address space anymore, because it's going away:
  * un-maps the pages of all of them, and takes the mappings away from the files.
  * They are still in the list of `mi`, with their references to the files:
@@ -321,7 +271,8 @@ struct mappings_info *alloc_mappings_info(pdir_t *pdir)
  * Gives back the reference to the file of the program. If that was the last
  * one, the file is closed here: see free_user_mapping().
  */
-void mappings_info_close_exe(struct mappings_info *mi)
+static void
+mappings_info_close_exe(struct mappings_info *mi)
 {
     if (mi->exe) {
         vfs_close(mi->exe);
@@ -334,8 +285,7 @@ void mappings_info_close_exe(struct mappings_info *mi)
  * the file of the program. After an execve(), those might have the last
  * reference to their file: the preemption has to be enabled. After a fork()
  * that fails it's not, but they never have the last one, as the address space
- * of the parent, which this is a copy of, has its own. A process that ends has
- * closed all its files before this, as here nobody can wait anymore.
+ * of the parent, which this is a copy of, has its own.
  */
 void free_mappings_info(struct mappings_info *mi)
 {

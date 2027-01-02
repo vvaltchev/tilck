@@ -140,12 +140,6 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     return fb_user_mmap(um, pdir);
 }
 
-static int fbdev_munmap(struct user_mapping *um, void *vaddr, size_t len)
-{
-    ASSERT(um->mi->pdir == get_curr_proc()->pdir);
-    return generic_fs_munmap(um, vaddr, len);
-}
-
 static int
 create_fb_device(int minor,
                  enum vfs_entry_type *type,
@@ -157,7 +151,7 @@ create_fb_device(int minor,
         .seek = fb_seek,
         .ioctl = fb_ioctl,
         .mmap = fbdev_mmap,
-        .munmap = fbdev_munmap,
+        .munmap = generic_fs_munmap,
     };
 
     *type = VFS_CHAR_DEV;

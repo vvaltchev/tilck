@@ -966,6 +966,15 @@ protected:
             }
 
             EXPECT_TRUE(is_preemption_enabled());
+
+            if (!pi.mi) {
+
+                /* The process has no address space anymore */
+                EXPECT_EQ(shown_pages(), 0u);
+                change_file([this] { set_file_pages(0); });
+                continue;
+            }
+
             EXPECT_EQ(pi.mi->layout_lock.owner_task, nullptr);
 
             /* What is left works, and the file knows it */
@@ -982,8 +991,7 @@ protected:
             }
 
             change_file([this] { set_file_pages(0); });
-            remove_all_file_mappings(pi.mi);
-            free_mappings_info(pi.mi);
+            destroy_address_space(pi.mi);
         }
     }
 };
@@ -1019,14 +1027,20 @@ TEST_F(ramfs_unmap, file_changes_during_munmap)
     }
 }
 
-/* The same for a process that ends with the file still mapped */
+/*
+ * The same for a process that ends with the file still mapped: it has left its
+ * address space already. The mapping leaves the file after its last page, and
+ * that is done once more when the mapping is freed.
+ */
 TEST_F(ramfs_unmap, file_changes_during_the_end_of_a_process)
 {
     for (const auto &[name, change] : changes) {
 
         SCOPED_TRACE(name);
-        change_at_each_point(0, map_pages, 1, change, [this] {
-            remove_all_file_mappings(pi.mi);
+        change_at_each_point(0, map_pages, 2, change, [this] {
+            struct mappings_info *const mi = pi.mi;
+            pi.mi = nullptr;
+            destroy_address_space(mi);
         });
     }
 }

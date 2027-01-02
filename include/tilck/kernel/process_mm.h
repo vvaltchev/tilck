@@ -45,11 +45,12 @@ struct mappings_info {
      * and it never changes. Who has just a mapping, as a file that changes its
      * pages, finds it here.
      *
-     * NOTE: this object is not its owner, and does not destroy it. The owner is
-     * the process, with `pi->pdir`: it's the same one, where the scheduler can
-     * find it at once. They are set together, when a process gets its address
-     * space: see allocate_new_process() and setup_process(). Until then, the
-     * owner is who creates the two, as load_elf_program().
+     * The process has it in `pi->pdir` as well, where the scheduler can find it
+     * at once. They are set together, when a process gets its address space,
+     * see allocate_new_process() and setup_process(), and they go away together
+     * when it leaves it: see terminate_process(). Who has an address space that
+     * no process is in, as load_elf_program(), frees all of it with
+     * destroy_address_space().
      */
     pdir_t *pdir;
 
@@ -107,8 +108,8 @@ struct mappings_info {
      * the others. It looks at the page tables, never at the mappings.
      *
      * NOTE: for the moment, some of the code does not acquire aspace_lock and
-     * has just the preemption disabled, for more than one step: fork(),
-     * execve() and the end of a process.
+     * has just the preemption disabled, for more than one step: fork() and
+     * execve().
      */
     struct kmutex layout_lock;
     struct preempt_lock aspace_lock;
@@ -127,18 +128,15 @@ process_add_user_mapping(fs_handle h, void *v, size_t ln, size_t off, int prot);
 void process_remove_user_mapping(struct user_mapping *um);
 void free_user_mapping(struct user_mapping *um);
 void free_user_mappings(struct list *mappings);
-void remove_all_user_mappings(struct process *pi);
 struct user_mapping *process_get_user_mapping(void *vaddr);
 int user_load_file_page(ulong vaddr, bool write);
 int user_prepare_range(void *vaddr, size_t len, bool write);
-void remove_all_file_mappings(struct mappings_info *mi);
 void unmap_all_file_mappings(struct mappings_info *mi);
 struct mappings_info *
 duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir);
 struct mappings_info *alloc_mappings_info(pdir_t *pdir);
 void free_mappings_info(struct mappings_info *mi);
 void destroy_address_space(struct mappings_info *mi);
-void mappings_info_close_exe(struct mappings_info *mi);
 
 
 /* Internal functions */

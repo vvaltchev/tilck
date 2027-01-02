@@ -170,9 +170,6 @@ void process_free_mappings_info(struct process *pi)
 
 void free_common_task_allocs(struct task *ti)
 {
-    struct process *pi = ti->pi;
-    process_free_mappings_info(pi);
-
     free_kernel_stack(ti);
     kfree2(ti->misc_buf, TASK_BUFS_SIZE);
 
@@ -633,8 +630,7 @@ vforked_child_transfer_dispose_mi(struct process *pi)
      * A vforked child shares its parent's address space (the same pdir) and the
      * very same mappings_info object: pi->mi was copied by-pointer from the
      * parent in allocate_new_process(). The parent owns both. All we have to do
-     * is to forget the object, so that process_free_mappings_info() finds
-     * nothing to free for us.
+     * is to forget the object, so that nobody frees it with us.
      *
      * The mappings that we created stay in that address space, and nothing in
      * them is ours. The ones of files have their own reference to the open
