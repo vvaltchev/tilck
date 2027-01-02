@@ -129,7 +129,7 @@ fbdev_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     ASSERT(IS_PAGE_ALIGNED(um->len));
 
     if (flags & VFS_MM_DONT_MMAP)
-        return 0; /* a part of a mapping, at any offset: it's mapped already */
+        return 0; /* a part or a copy of a mapping, at any offset: that's OK */
 
     if (um->off != 0)
         return -EINVAL; /* not supported, at least for the moment */

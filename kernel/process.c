@@ -160,14 +160,6 @@ static bool do_common_task_allocs(struct task *ti, bool alloc_bufs)
     return true;
 }
 
-void process_free_mappings_info(struct process *pi)
-{
-    if (pi->mi) {
-        free_mappings_info(pi->mi);
-        pi->mi = NULL;
-    }
-}
-
 void free_common_task_allocs(struct task *ti)
 {
     free_kernel_stack(ti);
@@ -232,7 +224,7 @@ void init_process_lists(struct process *pi)
 }
 
 struct task *
-allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
+allocate_new_process(struct task *parent, int pid, struct mappings_info *mi)
 {
     struct task_and_process *tp;
     struct process *pi, *parent_pi = parent->pi;
@@ -248,6 +240,7 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
 
     /* The first process (init) has as parent == kernel_process */
     ASSERT(parent != NULL);
+    ASSERT(mi != NULL);
 
     memcpy(ti, parent, sizeof(struct task));
     memcpy(pi, parent_pi, sizeof(struct process));
@@ -258,7 +251,6 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
      * NULL or it points to something that belongs to the new process.
      */
     ti->pi = pi;
-    pi->mi = NULL;
     pi->cwd.fs = NULL;
 
     if (MOD_debugpanel) {
@@ -274,29 +266,16 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     }
 
     pi->parent_pid = parent_pi->pid;
-    pi->pdir = new_pdir;
+    pi->mi = mi;
+    pi->pdir = mi->pdir;
     atomic_store(&pi->ref_count, 1);
     pi->pid = pid;
     pi->did_call_execve = false;
     pi->mediumraw_tty = NULL;     /* that's the parent's doing, not ours */
     pi->graphics_tty = NULL;      /* the same */
     pi->automatic_reaping = false;
-    pi->vforked = false;
-    pi->forking = false;          /* the parent is in a fork() now, not us */
-
-    if (new_pdir != parent_pi->pdir) {
-
-        if (parent_pi->mi) {
-
-            pi->mi = duplicate_mappings_info(parent_pi->mi, new_pdir);
-
-            if (UNLIKELY(!pi->mi))
-                goto oom_case;
-        }
-
-    } else {
-        pi->vforked = true;
-    }
+    pi->vforked = mi == parent_pi->mi;
+    pi->forking = false;          /* the same: the parent is in a fork() now */
 
     ti->tid = pid;
     ti->is_main_thread = true;
@@ -332,19 +311,6 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     init_process_lists(pi);
     list_add_tail(&parent_pi->children, &ti->siblings_node);
 
-    if (pi->vforked) {
-
-        /*
-         * Until it calls execve() or exits, a vforked process uses this object
-         * of its parent, without owning it: we can point to it only now that we
-         * cannot fail anymore.
-         */
-        pi->mi = parent_pi->mi;
-    }
-
-    /* NULL for the first process: see setup_process() */
-    ASSERT(!pi->mi || pi->mi->pdir == pi->pdir);
-
     pi->proc_tty = parent_pi->proc_tty;
     fork_vruntime_handoff(ti);
     return ti;
@@ -363,8 +329,6 @@ oom_case:
             vfs_release_inode_at(&pi->cwd);
             release_obj(pi->cwd.fs);
         }
-
-        process_free_mappings_info(pi);
 
         if (MOD_debugpanel && pi->debug_cmdline)
             kfree2(pi->debug_cmdline, PROCESS_CMDLINE_BUF_SIZE);
@@ -912,14 +876,14 @@ int sys_prctl(int option, ulong a2, ulong a3, ulong a4, ulong a5)
 
 
 int
-setup_first_process(pdir_t *pdir, struct task **ti_ref)
+setup_first_process(struct mappings_info *mi, struct task **ti_ref)
 {
     struct task *ti;
     struct process *pi;
 
     VERIFY(create_new_pid() == 1);
 
-    if (!(ti = allocate_new_process(kernel_process, 1, pdir)))
+    if (!(ti = allocate_new_process(kernel_process, 1, mi)))
         return -ENOMEM;
 
     pi = ti->pi;
@@ -983,7 +947,7 @@ int setup_process(struct elf_program_info *pinfo,
 
         /* Special case: applies only for `init`, the first process */
 
-        if ((rc = setup_first_process(pinfo->pdir, &ti)))
+        if ((rc = setup_first_process(pinfo->mi, &ti)))
             goto err;
 
         ASSERT(ti != NULL);

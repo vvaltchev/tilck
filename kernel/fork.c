@@ -1,14 +1,12 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
-#include <tilck_gen_headers/config_mm.h>
 #include <tilck/common/basic_defs.h>
 
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/process_int.h>
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/errno.h>
-#include <tilck/kernel/paging.h>
-#include <tilck/kernel/paging_hw.h>
+#include <tilck/kernel/signal.h>
 #include <tilck/kernel/test/fork.h>
 
 /*
@@ -27,15 +25,21 @@ STATIC void fork_retain_all_handles(struct process *pi)
 /*
  * Returns child's pid. The child has the registers of its parent, except for
  * the user stack pointer when `child_sp` is not 0.
+ *
+ * First the address space of the child, if it needs one: its copy can take
+ * long, and the preemption is enabled meanwhile. Then all the rest, in a single
+ * step: the child is made from what the parent is at that point, and only then
+ * the others can see it. See fork_signals_begin() for the signals of a group.
  */
 int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
 {
-    int pid;
-    int rc = -EAGAIN;
+    struct task *const curr = get_curr_task();
+    struct process *const curr_pi = curr->pi;
+    struct mappings_info *new_mi = NULL;
     struct task *child;
-    pdir_t *new_pdir = NULL;
-    struct task *curr = get_curr_task();
-    struct process *curr_pi = curr->pi;
+    int pid, rc;
+
+    ASSERT_TASK_STATE(atomic_load(&curr->state), TASK_STATE_RUNNING);
 
     /*
      * Nobody can change our descriptors, from the copy of their table until the
@@ -45,31 +49,38 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
      */
     kmutex_lock(&curr_pi->fslock);
     kmutex_lock(&curr_pi->mi->layout_lock);
+
+    if (!vfork) {
+        fork_signals_begin(curr_pi);
+        new_mi = duplicate_address_space(curr_pi->mi);
+    }
+
     disable_preemption();
 
-    ASSERT(curr != NULL);
-    ASSERT_TASK_STATE(atomic_load(&curr->state), TASK_STATE_RUNNING);
+    if (!vfork && !new_mi) {
+        rc = -ENOMEM;
+        goto fail;
+    }
 
-    if ((pid = create_new_pid()) < 0)
-        goto out; /* NOTE: rc is already set to -EAGAIN */
+    /*
+     * Somebody is ending us, or is about to stop everybody: no child. It's as
+     * if that had come before the fork().
+     */
+    if (is_sigkill_pending(curr) || in_kernel_shutdown()) {
+        rc = -EINTR;
+        goto fail;
+    }
 
-    if (vfork) {
+    if ((pid = create_new_pid()) < 0) {
+        rc = -EAGAIN;
+        goto fail;
+    }
 
-        if (!(child = allocate_new_process(curr, pid, curr_pi->pdir)))
-            goto oom_case;
+    child = allocate_new_process(curr, pid, vfork ? curr_pi->mi : new_mi);
 
-    } else {
-
-        if (FORK_NO_COW)
-            new_pdir = pdir_deep_clone(curr_pi->pdir);
-        else
-            new_pdir = pdir_clone(curr_pi->pdir);
-
-        if (!new_pdir)
-            goto oom_case;
-
-        if (!(child = allocate_new_process(curr, pid, new_pdir)))
-            goto oom_case;
+    if (!child) {
+        rc = -ENOMEM;
+        goto fail;
     }
 
     /* Child's kernel stack must be set */
@@ -79,7 +90,6 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
     child->running_in_kernel = 0;
     task_info_reset_kernel_stack(child);
 
-    ASSERT(curr != NULL);
     ASSERT(curr == get_curr_task());
     ASSERT(curr->state_regs != NULL);
 
@@ -111,6 +121,9 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
         curr->vfork_stopped = true;
         task_change_state(curr, TASK_STATE_SLEEPING);
 
+    } else {
+
+        fork_signals_end(curr_pi, child);
     }
 
     enable_preemption();
@@ -138,18 +151,17 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
 
     return child->tid;
 
+fail:
 
-oom_case:
+    if (!vfork)
+        fork_signals_end(curr_pi, NULL);
 
-    rc = -ENOMEM;
-
-    /* NULL for a vfork(), or when there was no memory for it */
-    if (new_pdir)
-        pdir_destroy(new_pdir);
-
-out:
     enable_preemption();
     kmutex_unlock(&curr_pi->mi->layout_lock);
     kmutex_unlock(&curr_pi->fslock);
+
+    if (new_mi)
+        destroy_address_space(new_mi);
+
     return rc;
 }

@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/config_mm.h>
+
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/process.h>
@@ -291,10 +293,8 @@ mappings_info_close_exe(struct mappings_info *mi)
 
 /*
  * Frees all of it, with the mappings that are still there and the reference to
- * the file of the program. Those might have the last reference to their file,
- * and then the preemption has to be enabled. After a fork() that fails it's
- * not, but they never have the last one, as the address space of the parent,
- * which this is a copy of, has its own.
+ * the file of the program. Those might have the last reference to their file:
+ * so, the preemption has to be enabled.
  */
 void free_mappings_info(struct mappings_info *mi)
 {
@@ -338,15 +338,12 @@ void destroy_address_space(struct mappings_info *mi)
     free_mappings_info(mi);
 }
 
-/* The copy of `mi` is for the address space that has `new_pdir` */
-struct mappings_info *
-duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir)
+/* The mappings of `mi`, for `new_mi`. No page is mapped yet: see below */
+static int
+duplicate_mappings(struct mappings_info *new_mi, struct mappings_info *mi)
 {
     struct user_mapping *um, *um2;
-    struct mappings_info *new_mi = NULL;
-
-    if (!(new_mi = alloc_mappings_info(new_pdir)))
-        goto oom_case;
+    int rc;
 
     if (mi->exe) {
         vfs_retain_handle(mi->exe);
@@ -356,53 +353,97 @@ duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir)
     if (mi->mmap_heap) {
 
         if (!(new_mi->mmap_heap = kmalloc_heap_dup(mi->mmap_heap)))
-            goto oom_case;
+            return -ENOMEM;
 
         new_mi->mmap_heap_size = mi->mmap_heap_size;
     }
 
     list_for_each_ro(um, &mi->mappings, pi_node) {
 
-        if (!(um2 = kalloc_obj(struct user_mapping)))
-            goto oom_case;
+        um2 = new_user_mapping(new_mi, um->type,
+                               um->h, um->vaddrp, um->len, um->off, um->prot);
 
-        /* First just copy the mapping info */
-        *um2 = *um;
+        if (!um2)
+            return -ENOMEM;
 
-        /* The new mapping has its own reference to the same open file */
-        if (um2->h)
-            vfs_retain_handle(um2->h);
-
-        /* It's in the new address space */
-        um2->mi = new_mi;
-
-        /* Keep the per-process heap-mapping shortcut pointing at our copy */
+        /* Keep the shortcut to the heap's mapping pointing at our copy */
         if (um2->type == USER_MAPPING_HEAP)
             new_mi->brk_region = um2;
 
-        /* Re-init the new nodes */
-        list_node_init(&um2->pi_node);
-        list_node_init(&um2->inode_node);
-
-        /* Add the pi_node to new process's mappings list */
-        list_add_tail(&new_mi->mappings, &um2->pi_node);
-
-        /*
-         * If the inode_node belongs to a list (mappings per inode)
-         * add the new mapping's inode_node to the same list.
-         */
-        if (list_is_node_in_list(&um->inode_node))
-            list_add_after(&um->inode_node, &um2->inode_node);
+        /* Just registers it with its file, if the file wants it */
+        if (um2->h) {
+            if ((rc = vfs_mmap(um2, new_mi->pdir, VFS_MM_DONT_MMAP)))
+                return rc;
+        }
     }
 
+    return 0;
+}
+
+/* The pages of `mi`, for `new_mi`. The preemption is disabled for one step */
+static int
+duplicate_pages(struct mappings_info *new_mi, struct mappings_info *mi)
+{
+    ulong vaddr = 0;
+    int rc = 0;
+
+    while (!rc && vaddr != USERMODE_VADDR_END) {
+
+        preempt_lock_acquire(&mi->aspace_lock);
+        preempt_lock_acquire(&new_mi->aspace_lock);
+        {
+            rc = FORK_NO_COW
+                ? pdir_deep_clone_step(new_mi->pdir, mi->pdir, &vaddr)
+                : pdir_clone_step(new_mi->pdir, mi->pdir, &vaddr);
+        }
+        preempt_lock_release(&new_mi->aspace_lock);
+        preempt_lock_release(&mi->aspace_lock);
+    }
+
+    return rc;
+}
+
+/*
+ * A copy of the address space `mi` for the child of a fork(), or NULL if there
+ * is no memory. The caller has the layout_lock of `mi`: so, its mappings don't
+ * change. It lasts as long as the address space is large, and it can be
+ * preempted anywhere.
+ *
+ * The others can change a file that is mapped here, and then the file changes
+ * the pages of all its mappings, in a single step. So, the order matters: each
+ * mapping of the copy registers with its file before any page is copied. Then,
+ * if a page of the copy is not there yet, the file finds nothing to change, and
+ * later we copy what the original has by then. If it's there, the file changes
+ * it as the one of the original. With the other order, the file could free a
+ * page that the copy still maps.
+ */
+struct mappings_info *duplicate_address_space(struct mappings_info *mi)
+{
+    struct mappings_info *new_mi;
+    pdir_t *pdir;
+
+    ASSERT(is_preemption_enabled());
+    ASSERT(kmutex_is_curr_task_holding_lock(&mi->layout_lock));
+
+    /* The one of the kernel has no user space */
+    if (!(pdir = pdir_clone(get_kernel_pdir())))
+        return NULL;
+
+    if (!(new_mi = alloc_mappings_info(pdir))) {
+        pdir_destroy(pdir);
+        return NULL;
+    }
+
+    preempt_lock_init(&new_mi->aspace_lock, LRANK_ASPACE_NEW);
+
+    if (duplicate_mappings(new_mi, mi) || duplicate_pages(new_mi, mi)) {
+        destroy_address_space(new_mi);
+        return NULL;
+    }
+
+    /* Nobody has it now: who has it cannot be preempted */
+    preempt_lock_init(&new_mi->aspace_lock, LRANK_ASPACE);
     return new_mi;
-
-oom_case:
-
-    if (new_mi)
-        free_mappings_info(new_mi);
-
-    return NULL;
 }
 
 void user_vfree_and_unmap(ulong user_vaddr, size_t page_count)

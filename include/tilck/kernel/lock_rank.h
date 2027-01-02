@@ -8,7 +8,8 @@
  *
  * Each lock of the kernel has a rank, that is its place in the list below: from
  * the outermost lock to the innermost one. Who creates a lock gives it the rank
- * as an argument of its init function, and the rank never changes after that.
+ * as an argument of its init function, and the rank never changes after that,
+ * with one exception: see LRANK_ASPACE_NEW.
  * When all the code follows one list, tasks cannot wait for each other in a
  * circle: no deadlock is possible. A debug build panics at the first acquire
  * against the order, even if nobody had to wait. There are three laws:
@@ -205,6 +206,14 @@ enum lock_rank {
     LRANK_ASPACE          = 6700,
 
     /*
+     * The same lock, of an address space that a fork() is still filling. Each
+     * step of the copy needs this one and the LRANK_ASPACE of the original. In
+     * the end, when nobody has it, duplicate_address_space() gives it the rank
+     * that all the others have.
+     */
+    LRANK_ASPACE_NEW      = 6850,
+
+    /*
      * shared_ptables_lock (i386): the page tables that two processes share
      * after a fork(). To change a page table acquires it, with LRANK_ASPACE
      * held or not.
@@ -213,7 +222,7 @@ enum lock_rank {
 
     /*
      * mnt_fs.pss_tree_lock: the files in use as a program, or for writing. FREE
-     * with the three above.
+     * with the four above.
      */
     LRANK_PSS_TREE        = 7300,
 

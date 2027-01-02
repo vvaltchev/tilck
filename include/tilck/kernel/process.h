@@ -193,8 +193,13 @@ int setup_process(struct elf_program_info *pinfo,
 
 void finalize_usermode_task_setup(struct task *ti, regs_t *user_regs);
 
+/*
+ * A new process, in the address space `mi`. If that's the one of the parent, as
+ * for vfork(), the process just uses it. Otherwise `mi` is its own, but if this
+ * fails and returns NULL, it's for the caller to free.
+ */
 struct task *
-allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir);
+allocate_new_process(struct task *parent, int pid, struct mappings_info *mi);
 
 struct task *
 allocate_new_thread(struct process *pi, int tid, bool alloc_bufs);

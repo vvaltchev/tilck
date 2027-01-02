@@ -20,9 +20,6 @@
  * tree changes also what they show: the pages of each one, in its own address
  * space, are changed with the lock of that address space, acquired inside.
  *
- * NOTE: fork(), which copies the mappings in duplicate_mappings_info(), doesn't
- * acquire `blocks_lock`: it has just the preemption disabled.
- *
  * The key of the tree is the offset of the block in the file: it's an offt, so
  * the *_ptr() functions of bintree.h cannot be used here. They compare integers
  * of the size of a pointer: on 32-bit systems, half of the offset.

@@ -12,6 +12,7 @@ extern "C" {
     #include <tilck/kernel/irq_lock.h>
     #include <tilck/kernel/lock_rank.h>
     #include <tilck/kernel/process.h>
+    #include <tilck/kernel/process_mm.h>
     #include <tilck/kernel/process_int.h>
     #include <tilck/kernel/rwlock.h>
     #include <tilck/kernel/sched.h>
@@ -719,6 +720,7 @@ TEST_F(lock_rank_test, the_child_of_a_fork_holds_nothing)
     struct task_and_process tp = {};
     struct task *const parent = &tp.main_task_obj;
     struct process *const pi = &tp.process_obj;
+    struct mappings_info mi = {};
     struct task *child;
     int inode;
 
@@ -726,7 +728,9 @@ TEST_F(lock_rank_test, the_child_of_a_fork_holds_nothing)
     fsops.retain_inode = &no_op_retain_inode;
     fs.fsops = &fsops;
     parent->pi = pi;
-    pi->pdir = (pdir_t *)0x1000;                /* never accessed */
+    mi.pdir = (pdir_t *)0x1000;                 /* never accessed */
+    pi->pdir = mi.pdir;
+    pi->mi = &mi;
     pi->cwd.fs = &fs;
     pi->cwd.fs_path.inode = &inode;
     init_task_lists(parent);
@@ -735,7 +739,7 @@ TEST_F(lock_rank_test, the_child_of_a_fork_holds_nothing)
 
     kmutex_lock(&pi->fslock);
     {
-        child = allocate_new_process(parent, 100, pi->pdir);
+        child = allocate_new_process(parent, 100, pi->mi);
         ASSERT_TRUE(child != nullptr);
 
         set_curr_task(child);

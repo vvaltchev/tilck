@@ -45,8 +45,25 @@ static void mapped_file_unregister(struct user_mapping *um)
     list_node_init(&um->inode_node);
 }
 
-/* An open file that does just that: nobody reads it, nor maps it */
+/* Registers a mapping of the child, as ramfs does: there are no pages to map */
+static int
+mapped_file_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
+{
+    VERIFY(flags & VFS_MM_DONT_MMAP);
+    list_add_tail(&file_mappings, &um->inode_node);
+    return 0;
+}
+
+static int
+mapped_file_munmap(struct user_mapping *um, void *vaddr, size_t len)
+{
+    return 0;
+}
+
+/* An open file that does just that: nobody reads it */
 static const struct file_ops mapped_file_ops = {
+    .mmap = mapped_file_mmap,
+    .munmap = mapped_file_munmap,
     .unregister_mapping = mapped_file_unregister,
 };
 
@@ -103,25 +120,55 @@ check_parent_state(struct process *pi, const struct parent_state *expected)
     VERIFY(s.used_mem == expected->used_mem);
 }
 
-/* Destroys a process that never ran, leaving its page directory */
+/* As do_fork() does, or NULL if there is no memory for a part of it */
+static struct task *create_new_process(struct task *parent, bool vfork)
+{
+    struct mappings_info *mi = parent->pi->mi;
+    struct task *ti;
+
+    if (!vfork && !(mi = duplicate_address_space(mi)))
+        return NULL;
+
+    disable_preemption();
+    {
+        ti = allocate_new_process(parent, create_new_pid(), mi);
+    }
+    enable_preemption();
+
+    if (!ti && !vfork)
+        destroy_address_space(mi);
+
+    return ti;
+}
+
+/* Destroys a process that never ran */
 static void destroy_new_process(struct task *ti)
 {
     struct process *const pi = ti->pi;
 
-    if (pi->vforked)
-        vforked_child_transfer_dispose_mi(pi);
+    if (pi->vforked) {
 
-    process_free_mappings_info(pi);
+        disable_preemption();
+        {
+            vforked_child_transfer_dispose_mi(pi);
+        }
+        enable_preemption();
+
+    } else {
+
+        destroy_address_space(pi->mi);
+    }
+
     atomic_store(&ti->state, TASK_STATE_ZOMBIE);
     free_common_task_allocs(ti);
     free_task(ti);
 }
 
 /*
- * Makes each allocation of allocate_new_process() fail in turn, until it
+ * Makes each allocation of create_new_process() fail in turn, until it
  * succeeds. Returns the number of times it failed.
  */
-static u32 new_process_fail_each_alloc(struct task *parent, pdir_t *pdir)
+static u32 new_process_fail_each_alloc(struct task *parent, bool vfork)
 {
     struct process *const parent_pi = parent->pi;
     struct parent_state state;
@@ -136,7 +183,7 @@ static u32 new_process_fail_each_alloc(struct task *parent, pdir_t *pdir)
 
         debug_kmalloc_inject_fail(count, 0 /* min_size */);
 
-        if ((ti = allocate_new_process(parent, create_new_pid(), pdir)))
+        if ((ti = create_new_process(parent, vfork)))
             break;
 
         check_parent_state(parent_pi, &state);
@@ -149,7 +196,9 @@ static u32 new_process_fail_each_alloc(struct task *parent, pdir_t *pdir)
     new_refs = get_mapped_file_refs() - state.file_refs;
     new_exe_refs = get_exe_refs(parent_pi) - state.exe_refs;
 
-    if (ti->pi->vforked) {
+    VERIFY(ti->pi->vforked == vfork);
+
+    if (vfork) {
 
         /* It has nothing of its own: the address space is its parent's */
         VERIFY(new_refs == 0);
@@ -186,11 +235,8 @@ static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
 
     VERIFY(get_mapped_file_refs() == 1 + ARRAY_SIZE(um));
 
-    /* Any page directory but the parent's: nothing looks into it */
-    *fork = new_process_fail_each_alloc(parent, get_kernel_pdir());
-
-    /* The parent's one: this is how a vfork()-ed process is told */
-    *vfork = new_process_fail_each_alloc(parent, pi->pdir);
+    *fork = new_process_fail_each_alloc(parent, false);
+    *vfork = new_process_fail_each_alloc(parent, true);
 
     for (u32 i = 0; i < ARRAY_SIZE(um); i++) {
         process_remove_user_mapping(um[i]);
@@ -201,8 +247,8 @@ static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
 }
 
 /*
- * A fork() or a vfork() that runs out of memory while it creates the process
- * object, at any point, leaves the parent as it was and no memory allocated.
+ * A fork() or a vfork() that runs out of memory while it creates the child, at
+ * any point, leaves the parent as it was and no memory allocated.
  * The parent is the process that runs this test, which has to go on after it.
  *
  * With the interrupts disabled, as nothing else must allocate memory: neither
@@ -221,13 +267,13 @@ void selftest_new_process_oom(void)
     }
 
     retain_obj(&mapped_file);        /* our reference: nobody closes it */
-    disable_preemption();
+    kmutex_lock(&parent->pi->mi->layout_lock);
     disable_interrupts(&var);
     {
         run_with_file_mappings(parent, &fork, &vfork);
     }
     enable_interrupts(&var);
-    enable_preemption();
+    kmutex_unlock(&parent->pi->mi->layout_lock);
     release_obj(&mapped_file);
 
     printk("fork(): %u failures\n", fork);

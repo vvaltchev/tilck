@@ -6,6 +6,8 @@
 #include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/hal.h>
 
+struct mappings_info;   /* forward declaration */
+
 /* Internal stuff (used by process.c, process32.c, misc.c, sched.c, fork.c) */
 extern char *kernel_initial_stack[KERNEL_STACK_SIZE];
 
@@ -40,9 +42,8 @@ int pop_curr_task_fpu(const void *user_ptr, ulong size);
 void reset_curr_task_fpu(void);
 void restore_interrupted_regs(regs_t *r, const regs_t *saved);
 void free_common_task_allocs(struct task *ti);
-void process_free_mappings_info(struct process *pi);
 void task_info_reset_kernel_stack(struct task *ti);
-int setup_first_process(pdir_t *pdir, struct task **ti_ref);
+int setup_first_process(struct mappings_info *mi, struct task **ti_ref);
 void finalize_usermode_task_setup(struct task *ti, regs_t *user_regs);
 void setup_usermode_task_regs(regs_t *r, void *entry, void *stack_addr);
 void kthread_create_init_regs_arch(regs_t *r, void *func);

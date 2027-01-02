@@ -103,8 +103,6 @@ typedef int            (*func_munmap)       (struct user_mapping *,
  * It's called when nobody can use the pages of the mapping anymore, before the
  * mapping is freed, and it must not sleep: the preemption can be disabled. No
  * lock of an address space is held, but its layout_lock.
- *
- * NOTE: fork() adds the copy of a mapping to the same list by itself.
  */
 typedef void           (*func_unregister_mapping)(struct user_mapping *);
 
