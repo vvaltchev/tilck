@@ -275,18 +275,21 @@ void remove_all_file_mappings(struct mappings_info *mi)
 }
 
 /*
- * For a process that changes its address space in a single step, with the
- * preemption disabled: un-maps the pages of all the files there, and takes the
- * mappings away from the files. They are still in the list of the process, with
- * their references: free_mappings_info() does the rest.
+ * The files must not reach this address space anymore, because it's going away:
+ * un-maps the pages of all of them, and takes the mappings away from the files.
+ * They are still in the list of `mi`, with their references to the files:
+ * free_mappings_info() does the rest.
+ *
+ * A file changes the pages of its mappings, as long as it knows them. So, a
+ * mapping leaves its file when none of its pages is mapped anymore: otherwise,
+ * the file could free one that is still mapped. With that order, this can be
+ * preempted anywhere.
  */
-void unmap_all_file_mappings(struct process *pi)
+void unmap_all_file_mappings(struct mappings_info *mi)
 {
     struct user_mapping *um;
 
-    ASSERT(!is_preemption_enabled());
-
-    list_for_each_ro(um, &pi->mi->mappings, pi_node) {
+    list_for_each_ro(um, &mi->mappings, pi_node) {
 
         if (!um->h)
             continue;
@@ -352,6 +355,28 @@ void free_mappings_info(struct mappings_info *mi)
     mappings_info_close_exe(mi);
     kmutex_destroy(&mi->layout_lock);
     kfree_obj(mi, struct mappings_info);
+}
+
+/*
+ * Frees a whole address space, that no task is in and no CPU has loaded: its
+ * mappings, its pages, its page directory and `mi` itself.
+ *
+ * It lasts as long as the address space is large, and it closes the files that
+ * nobody else has open. So, the preemption is enabled and it can be preempted
+ * anywhere: the other tasks can find the address space only from the files that
+ * it maps. It allocates nothing and cannot fail: a program that is gone is not
+ * there to get an error.
+ *
+ * The order matters: the files are closed when none of their pages is mapped
+ * anymore.
+ */
+void destroy_address_space(struct mappings_info *mi)
+{
+    ASSERT(is_preemption_enabled());
+
+    unmap_all_file_mappings(mi);
+    pdir_destroy(mi->pdir);
+    free_mappings_info(mi);
 }
 
 /* The copy of `mi` is for the address space that has `new_pdir` */

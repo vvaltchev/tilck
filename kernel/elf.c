@@ -503,17 +503,12 @@ void
 free_elf_program(struct elf_program_info *pinfo)
 {
     if (pinfo->mi)
-        remove_all_file_mappings(pinfo->mi);
+        destroy_address_space(pinfo->mi);
+    else if (pinfo->pdir)
+        pdir_destroy(pinfo->pdir);   /* there was no memory for its `mi` */
 
-    if (pinfo->pdir) {
-        pdir_destroy(pinfo->pdir);
-        pinfo->pdir = NULL;
-    }
-
-    if (pinfo->mi) {
-        free_mappings_info(pinfo->mi);
-        pinfo->mi = NULL;
-    }
+    pinfo->mi = NULL;
+    pinfo->pdir = NULL;
 }
 
 int

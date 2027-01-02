@@ -1013,7 +1013,7 @@ int setup_process(struct elf_program_info *pinfo,
         } else {
 
             /* The files must not reach this address space anymore */
-            unmap_all_file_mappings(pi);
+            unmap_all_file_mappings(pi->mi);
             old_mi = pi->mi;
 
             ASSERT(old_pdir == pi->pdir);

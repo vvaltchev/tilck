@@ -132,11 +132,12 @@ struct user_mapping *process_get_user_mapping(void *vaddr);
 int user_load_file_page(ulong vaddr, bool write);
 int user_prepare_range(void *vaddr, size_t len, bool write);
 void remove_all_file_mappings(struct mappings_info *mi);
-void unmap_all_file_mappings(struct process *pi);
+void unmap_all_file_mappings(struct mappings_info *mi);
 struct mappings_info *
 duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir);
 struct mappings_info *alloc_mappings_info(pdir_t *pdir);
 void free_mappings_info(struct mappings_info *mi);
+void destroy_address_space(struct mappings_info *mi);
 void mappings_info_close_exe(struct mappings_info *mi);
 
 
