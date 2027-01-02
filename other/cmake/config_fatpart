@@ -9,6 +9,7 @@ vim = @EXTRA_VIM@
 tree_cmd = @EXTRA_TREE_CMD@
 
 devshell = @USERAPPS_devshell@
+debugger = @USERAPPS_debugger@
 dp = @USERAPPS_dp@
 fbtest = @USERAPPS_fbtest@
 ncapp = @USERAPPS_ncapp@

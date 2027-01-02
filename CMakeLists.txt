@@ -1437,6 +1437,28 @@ message(STATUS "SHELL_JOB_CONTROL: ${SHELL_JOB_CONTROL}")
 # Options for extra apps
 include(other/cmake/extra_apps.cmake)
 
+# The applications in the image
+if (TYPICAL_DEVEL_USERAPPS)
+    set(USERAPPS_termtest ON CACHE BOOL "Include `termtest` in fatpart")
+    set(USERAPPS_fbtest ON CACHE BOOL "Include `fbtest` in fatpart")
+    set(USERAPPS_filedump OFF CACHE BOOL "Include `filedump` in fatpart")
+    set(USERAPPS_ncapp OFF CACHE BOOL "Include `ncapp` in fatpart")
+else()
+    set(USERAPPS_filedump OFF)
+    set(USERAPPS_ncapp OFF)
+    set(USERAPPS_termtest OFF)
+    set(USERAPPS_fbtest OFF)
+endif()
+
+set(USERAPPS_play OFF CACHE BOOL "Include `play` in fatpart")
+set(USERAPPS_devshell ON CACHE BOOL "Include `devshell` in fatpart")
+set(USERAPPS_init ON CACHE BOOL "Include `init` in fatpart")
+set(USERAPPS_debugger ON CACHE BOOL "Include `debugger` in fatpart")
+
+if (MOD_debugpanel)
+    set(USERAPPS_dp ON CACHE BOOL "Include `dp` in fatpart")
+endif()
+
 # Generate config files & build scripts (before including sub-dirs)
 include(other/cmake/gen_config_pre.cmake)
 
@@ -1495,28 +1517,8 @@ unset(files)
 
 set(dd_opts "status=none" "conv=notrunc")
 
-if (TYPICAL_DEVEL_USERAPPS)
-    set(USERAPPS_termtest ON CACHE BOOL "Include `termtest` in fatpart")
-    set(USERAPPS_fbtest ON CACHE BOOL "Include `fbtest` in fatpart")
-    set(USERAPPS_filedump OFF CACHE BOOL "Include `filedump` in fatpart")
-    set(USERAPPS_ncapp OFF CACHE BOOL "Include `ncapp` in fatpart")
-else()
-    set(USERAPPS_filedump OFF)
-    set(USERAPPS_ncapp OFF)
-    set(USERAPPS_termtest OFF)
-    set(USERAPPS_fbtest OFF)
-endif()
-
-set(USERAPPS_play OFF CACHE BOOL "Include `play` in fatpart")
-set(USERAPPS_devshell ON CACHE BOOL "Include `devshell` in fatpart")
-set(USERAPPS_init ON CACHE BOOL "Include `init` in fatpart")
-
-if (MOD_debugpanel)
-    set(USERAPPS_dp ON CACHE BOOL "Include `dp` in fatpart")
-endif()
-
 set(USERAPPS_FILES_LIST "")
-foreach(_app init devshell dp termtest fbtest filedump ncapp play)
+foreach(_app init devshell debugger dp termtest fbtest filedump ncapp play)
     if (USERAPPS_${_app})
         list(APPEND USERAPPS_FILES_LIST ${CMAKE_BINARY_DIR}/userapps/${_app})
     endif()
@@ -1622,6 +1624,7 @@ set(TILCK_EXPORTED_VARS
 
     # USERAPPS toggles
     USERAPPS_init USERAPPS_busybox USERAPPS_devshell USERAPPS_dp
+    USERAPPS_debugger
     USERAPPS_filedump USERAPPS_ncapp USERAPPS_termtest
     USERAPPS_fbtest USERAPPS_play
 

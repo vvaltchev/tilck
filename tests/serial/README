@@ -44,6 +44,10 @@ has the option -pk. Such a test makes the kernel panic with the self test
 `panic`, and types to the debugger. It needs a build with the self tests and the
 module `systests`: on the other ones, the runner does not list it.
 
+A test in `debugger/` starts the application `debugger`, which runs the debugger
+of the kernel on a system that works. The runner lists it only if the build has
+that application.
+
 A test in `failing/`, when that directory exists, shows a defect that is known
 and not fixed yet. The runner does not list those tests, and runs one of them
 only when it's asked for by its name. When the defect is fixed, the test moves
