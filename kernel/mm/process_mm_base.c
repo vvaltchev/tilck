@@ -154,8 +154,8 @@ int user_load_file_page(ulong vaddr, bool write)
         um = process_get_user_mapping(TO_PTR(vaddr));
 
         /*
-         * The base regions (program, stack, heap) and the anonymous memory have
-         * no file: all their pages are mapped since the beginning.
+         * The data of the program, its stack, its heap and the anonymous memory
+         * have no file: all their pages are mapped since the beginning.
          */
         if (um && um->h && ((um->prot & PROT_WRITE) || !write)) {
 
@@ -226,7 +226,7 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
 
 /*
  * Forgets every mapping that has no file, the anonymous mmap()s and the base
- * regions (program segments, stack, heap), of an address space that is going
+ * regions (data of the program, stack, heap), of an address space that is going
  * away as a whole. The mappings of files are gone already: see
  * remove_all_file_mappings().
  *
@@ -252,17 +252,18 @@ void remove_all_user_mappings(struct process *pi)
 }
 
 /*
- * Removes the mappings of files of a process that is ending, one at a time, and
- * the pages of each one in the same way. Nobody else changes the list, as the
- * other tasks reach a mapping only from its file.
+ * Removes the mappings of files of an address space that is going away, one at
+ * a time, and the pages of each one in the same way. It's the one of a process
+ * that is ending, or of a program that will not run. Nobody else changes the
+ * list, as the other tasks reach a mapping only from its file.
  */
-void remove_all_file_mappings(struct process *pi)
+void remove_all_file_mappings(struct mappings_info *mi)
 {
     struct user_mapping *um, *tmp;
 
     ASSERT(is_preemption_enabled());
 
-    list_for_each(um, tmp, &pi->mi->mappings, pi_node) {
+    list_for_each(um, tmp, &mi->mappings, pi_node) {
 
         if (!um->h)
             continue;
@@ -306,6 +307,7 @@ struct mappings_info *alloc_mappings_info(pdir_t *pdir)
     kmutex_init(&mi->layout_lock, 0, LRANK_ASPACE_LAYOUT);
     preempt_lock_init(&mi->aspace_lock, LRANK_ASPACE);
     mi->pdir = pdir;
+    mi->exe = NULL;
     mi->mmap_heap = NULL;
     mi->mmap_heap_size = 0;
     mi->brk_region = NULL;
@@ -313,10 +315,24 @@ struct mappings_info *alloc_mappings_info(pdir_t *pdir)
 }
 
 /*
- * Frees all of it, with the mappings that are still there. After an execve(),
- * those might have the last reference to their file: the preemption has to be
- * enabled. After a fork() that fails it's not, but they never have the last
- * one, as the mappings of the parent, which these are a copy of, have theirs.
+ * Gives back the reference to the file of the program. If that was the last
+ * one, the file is closed here: see free_user_mapping().
+ */
+void mappings_info_close_exe(struct mappings_info *mi)
+{
+    if (mi->exe) {
+        vfs_close(mi->exe);
+        mi->exe = NULL;
+    }
+}
+
+/*
+ * Frees all of it, with the mappings that are still there and the reference to
+ * the file of the program. After an execve(), those might have the last
+ * reference to their file: the preemption has to be enabled. After a fork()
+ * that fails it's not, but they never have the last one, as the address space
+ * of the parent, which this is a copy of, has its own. A process that ends has
+ * closed all its files before this, as here nobody can wait anymore.
  */
 void free_mappings_info(struct mappings_info *mi)
 {
@@ -333,6 +349,7 @@ void free_mappings_info(struct mappings_info *mi)
     }
 
     free_user_mappings(&mi->mappings);
+    mappings_info_close_exe(mi);
     kmutex_destroy(&mi->layout_lock);
     kfree_obj(mi, struct mappings_info);
 }
@@ -346,6 +363,11 @@ duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir)
 
     if (!(new_mi = alloc_mappings_info(new_pdir)))
         goto oom_case;
+
+    if (mi->exe) {
+        vfs_retain_handle(mi->exe);
+        new_mi->exe = mi->exe;
+    }
 
     if (mi->mmap_heap) {
 

@@ -12,11 +12,9 @@
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/kmalloc_debug.h>
-#include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/elf_loader.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/fs/vfs.h>
-#include <tilck/kernel/fs/flock.h>
 
 /* A program that is in every image */
 static const char prog_path[] = "/initrd/bin/init";
@@ -58,9 +56,7 @@ static u32 load_fail_each_alloc(void)
     /* The failure is still armed, for the first allocation from now on */
     VERIFY(kmalloc(1) == NULL);
 
-    pdir_destroy(pinfo.pdir);
-    free_mappings_info(pinfo.mi);
-    release_subsys_flock(pinfo.lf);
+    free_elf_program(&pinfo);
     VERIFY(debug_kmalloc_get_used_mem() == used_mem);
     return count;
 }

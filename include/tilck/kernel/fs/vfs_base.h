@@ -93,7 +93,8 @@ struct mnt_fs {
  * following base struct [a rough attempt to emulate inheritance in C].
  *
  * The handle is an open file, and it's there as long as somebody has a
- * reference to it: the slot of a descriptor, a mapping of the file, or a system
+ * reference to it: the slot of a descriptor, a mapping of the file, the address
+ * space of the program that was loaded from it, with its `exe`, or a system
  * call that is using the handle. See vfs_retain_handle(), get_fs_handle() and
  * vfs_close().
  *
@@ -165,12 +166,10 @@ struct fs_handle_base {
  *
  * However, in certain contexts, like partial un-mapping we might want to just
  * register the new user-mapping, without actually doing it. That's where the
- * VFS_MM_DONT_MMAP flag play a role. At the same way, in other exceptional
- * situations we might not want the FS to register the mapping, but to do it
- * anyway.
+ * VFS_MM_DONT_MMAP flag play a role. The opposite does not exist: if the file
+ * didn't know who maps its pages, it could free them while they are in use.
  */
 #define VFS_MM_DONT_MMAP            (1 << 0)
-#define VFS_MM_DONT_REGISTER        (1 << 1)
 
 int vfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags);
 int vfs_munmap(struct user_mapping *um, void *vaddr, size_t len);

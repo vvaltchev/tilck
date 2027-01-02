@@ -10,6 +10,7 @@ bool running_on_tilck(void);
 void not_on_tilck_message(void);
 bool kernel_zeros_damaged(void);
 void kernel_zeros_restore(void);
+bool get_kernel_used_mem(long *val);
 
 /* Masks of signals: a bit for each of the signals from 1 to 31 */
 #define SIG_BIT(sig)                 (1u << (sig))

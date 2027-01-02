@@ -51,6 +51,47 @@ typedef int (*load_segment_func)(fs_handle *,
                                  My_Elf_Phdr *,
                                  ulong *);
 
+static int elf_flags_to_prot(u32 p_flags)
+{
+    int prot = 0;
+
+    if (p_flags & PF_R)
+        prot |= PROT_READ;
+
+    if (p_flags & PF_W)
+        prot |= PROT_WRITE;
+
+    if (p_flags & PF_X)
+        prot |= PROT_EXEC;
+
+    return prot;
+}
+
+static int
+add_base_mapping(struct elf_program_info *pinfo,
+                 enum user_mapping_type type,
+                 ulong vaddr,
+                 size_t len,
+                 int prot)
+{
+    struct user_mapping *um;
+
+    um = new_user_mapping(pinfo->mi,
+                          type,
+                          NULL,       /* h: no file is mapped there */
+                          TO_PTR(vaddr),
+                          len,
+                          0,          /* off */
+                          prot);
+    if (!um)
+        return -ENOMEM;
+
+    if (type == USER_MAPPING_HEAP)
+        pinfo->mi->brk_region = um;
+
+    return 0;
+}
+
 static int
 load_segment_by_copy(fs_handle *elf_h,
                      struct elf_program_info *pinfo,
@@ -123,7 +164,11 @@ load_segment_by_copy(fs_handle *elf_h,
             set_page_rw(pdir, vaddr, false);
     }
 
-    return 0;
+    return add_base_mapping(pinfo,
+                            USER_MAPPING_PROG,
+                            phdr->p_vaddr & PAGE_MASK,
+                            page_count << PAGE_SHIFT,
+                            elf_flags_to_prot(phdr->p_flags));
 }
 
 static inline int check_segment_alignment(My_Elf_Phdr *phdr)
@@ -224,8 +269,10 @@ load_segment_by_mmap(fs_handle *elf_h,
                      My_Elf_Phdr *phdr,
                      ulong *end_vaddr_ref)
 {
-    struct user_mapping um;
-    ulong vaddr;
+    const ulong vaddr = phdr->p_vaddr & PAGE_MASK;
+    const size_t off = phdr->p_offset & PAGE_MASK;
+    struct user_mapping *um;
+    size_t len;
 
     /*
      * The program cannot have the very pages of the file if it writes there, or
@@ -239,7 +286,7 @@ load_segment_by_mmap(fs_handle *elf_h,
         return 0; /* very weird (because the phdr has type LOAD) */
 
     /*
-     * Logic behind the calculation of `um.len`.
+     * Logic behind the calculation of `len`.
      *
      * First of all, phdr->p_memsz is NOT page aligned; it could have any value.
      * Because we have to map a number of pages, not bytes, the least we can do
@@ -266,18 +313,25 @@ load_segment_by_mmap(fs_handle *elf_h,
      *       => range [0x08001000, 0x08003000)      <---- CORRECT!!
      */
 
-    vaddr = phdr->p_vaddr & PAGE_MASK;
-    um = (struct user_mapping) {
-        .mi = pinfo->mi,
-        .h = elf_h,
-        .off = phdr->p_offset & PAGE_MASK,
-        .vaddr = vaddr,
-        .len = round_up_at(phdr->p_vaddr + phdr->p_memsz - vaddr, PAGE_SIZE),
-        .prot = PROT_READ,
-    };
+    len = round_up_at(phdr->p_vaddr + phdr->p_memsz - vaddr, PAGE_SIZE);
+    *end_vaddr_ref = vaddr + len;
 
-    *end_vaddr_ref = um.vaddr + um.len;
-    return vfs_mmap(&um, pinfo->pdir, VFS_MM_DONT_REGISTER);
+    /*
+     * This is a mapping of the file as any other: it has a reference to the
+     * open file, and the file knows it. So, the pages of the file stay there as
+     * long as the program uses them. In case of error, the caller removes it.
+     */
+    um = new_user_mapping(pinfo->mi,
+                          USER_MAPPING_PROG,
+                          elf_h,
+                          TO_PTR(vaddr),
+                          len,
+                          off,
+                          elf_flags_to_prot(phdr->p_flags));
+    if (!um)
+        return -ENOMEM;
+
+    return vfs_mmap(um, pinfo->pdir, 0);
 }
 
 struct elf_headers {
@@ -384,10 +438,15 @@ alloc_and_map_stack_page(pdir_t *pdir, void *stack_top, u32 i)
     return 0;
 }
 
+/*
+ * Opens the file of a program, and locks it: nobody can write to it, as long as
+ * somebody has a reference to this open file.
+ */
 static int
 open_elf_file(const char *filepath, fs_handle *elf_file_ref)
 {
     struct k_stat64 statbuf;
+    struct fs_handle_base *hb;
     fs_handle h;
     int rc;
 
@@ -407,6 +466,13 @@ open_elf_file(const char *filepath, fs_handle *elf_file_ref)
     if ((statbuf.st_mode & S_IXUSR) != S_IXUSR) {
         vfs_close(h);
         return -EACCES;      /* Doesn't have exec permission */
+    }
+
+    hb = h;
+
+    if ((rc = acquire_subsys_flock_h(h, SUBSYS_PROCMGNT, &hb->lf))) {
+        vfs_close(h);
+        return rc == -EBADF ? -ENOEXEC : rc;
     }
 
     *elf_file_ref = h;
@@ -429,45 +495,25 @@ is_dyn_exec(struct elf_headers *eh)
     return false;
 }
 
-static int elf_flags_to_prot(u32 p_flags)
+/*
+ * Frees what load_elf_program() has created, for a program that is not going to
+ * run. That closes its file, unless others run it: the preemption is enabled.
+ */
+void
+free_elf_program(struct elf_program_info *pinfo)
 {
-    int prot = 0;
+    if (pinfo->mi)
+        remove_all_file_mappings(pinfo->mi);
 
-    if (p_flags & PF_R)
-        prot |= PROT_READ;
+    if (pinfo->pdir) {
+        pdir_destroy(pinfo->pdir);
+        pinfo->pdir = NULL;
+    }
 
-    if (p_flags & PF_W)
-        prot |= PROT_WRITE;
-
-    if (p_flags & PF_X)
-        prot |= PROT_EXEC;
-
-    return prot;
-}
-
-static int
-add_base_mapping(struct elf_program_info *pinfo,
-                 enum user_mapping_type type,
-                 ulong vaddr,
-                 size_t len,
-                 int prot)
-{
-    struct user_mapping *um;
-
-    um = new_user_mapping(pinfo->mi,
-                          type,
-                          NULL,       /* h: base regions are unbacked */
-                          TO_PTR(vaddr),
-                          len,
-                          0,          /* off */
-                          prot);
-    if (!um)
-        return -ENOMEM;
-
-    if (type == USER_MAPPING_HEAP)
-        pinfo->mi->brk_region = um;
-
-    return 0;
+    if (pinfo->mi) {
+        free_mappings_info(pinfo->mi);
+        pinfo->mi = NULL;
+    }
 }
 
 int
@@ -488,11 +534,6 @@ load_elf_program(const char *filepath,
 
     if ((rc = open_elf_file(filepath, &elf_h)))
         return rc;
-
-    if ((rc = acquire_subsys_flock_h(elf_h, SUBSYS_PROCMGNT, &pinfo->lf))) {
-        vfs_close(elf_h);
-        return rc == -EBADF ? -ENOEXEC : rc;
-    }
 
     /* Fails for every script too: execve() tries first to load it as an ELF */
     if ((rc = load_elf_headers(elf_h, header_buf, &eh, &pinfo->wrong_arch)))
@@ -520,11 +561,14 @@ load_elf_program(const char *filepath,
         goto out;
     }
 
+    /* The address space has its own reference to the file of its program */
+    vfs_retain_handle(elf_h);
+    pinfo->mi->exe = elf_h;
+
     for (int i = 0; i < eh.header->e_phnum; i++) {
 
         ulong end_vaddr = 0;
         My_Elf_Phdr *phdr = eh.phdrs + i;
-        const ulong seg_va = phdr->p_vaddr & PAGE_MASK;
 
         if (phdr->p_type != PT_LOAD)
             continue;
@@ -546,17 +590,6 @@ load_elf_program(const char *filepath,
 
         if (end_vaddr > brk)
             brk = end_vaddr;
-
-        /* Record the segment as a base mapping (skip empty PT_LOADs) */
-        if (end_vaddr > seg_va) {
-            rc = add_base_mapping(pinfo,
-                                  USER_MAPPING_PROG,
-                                  seg_va,
-                                  end_vaddr - seg_va,
-                                  elf_flags_to_prot(phdr->p_flags));
-            if (rc < 0)
-                goto out;
-        }
     }
 
     /*
@@ -632,24 +665,10 @@ out:
     free_elf_headers(&eh);
 
 no_headers:
+    if (UNLIKELY(rc != 0))
+        free_elf_program(pinfo);
+
     vfs_close(elf_h);
-
-    if (UNLIKELY(rc != 0)) {
-
-        if (pinfo->pdir) {
-            pdir_destroy(pinfo->pdir);
-            pinfo->pdir = NULL;
-        }
-
-        if (pinfo->mi) {
-            free_mappings_info(pinfo->mi);
-            pinfo->mi = NULL;
-        }
-
-        if (pinfo->lf)
-            release_subsys_flock(pinfo->lf);
-    }
-
     return rc;
 }
 

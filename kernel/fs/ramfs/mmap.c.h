@@ -142,14 +142,13 @@ ramfs_show_new_block(struct ramfs_inode *i, struct ramfs_block *b)
 }
 
 /*
- * Maps every page of `um` that is inside the file, as ramfs_map_file_page()
- * says, and registers `um` in the list of the mappings of the file, unless
- * `flags` say otherwise. The mapping is registered first, so that a hole that
- * gets a block while the pages are mapped shows the block here as well (see
+ * Registers `um` in the list of the mappings of the file, and maps every page
+ * of it that is inside the file, as ramfs_map_file_page() says, unless `flags`
+ * say otherwise. The mapping is registered first, so that a hole that gets a
+ * block while the pages are mapped shows the block here as well (see
  * ramfs_show_new_block()), and each page is mapped in its own step: the file
  * doesn't change between the look at the block and the page that shows it. A
- * hole is mapped here too, not left to the fault handler, as it could not serve
- * an unregistered mapping (the ELF loader's).
+ * hole is mapped here too: so, a read of it does not fault.
  */
 static int
 ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
@@ -159,7 +158,6 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     int rc = 0;
     struct ramfs_handle *rh = um->h;
     struct ramfs_inode *i = rh->inode;
-    const bool reg = !(flags & VFS_MM_DONT_REGISTER);
     const ulong vend = um->vaddr + um->len;
 
     ASSERT(IS_PAGE_ALIGNED(um->len));
@@ -167,13 +165,11 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     if (i->type != VFS_FILE)
         return -EACCES;
 
-    if (reg) {
-        preempt_lock_acquire(&i->blocks_lock);
-        {
-            list_add_tail(&i->mappings_list, &um->inode_node);
-        }
-        preempt_lock_release(&i->blocks_lock);
+    preempt_lock_acquire(&i->blocks_lock);
+    {
+        list_add_tail(&i->mappings_list, &um->inode_node);
     }
+    preempt_lock_release(&i->blocks_lock);
 
     if (flags & VFS_MM_DONT_MMAP)
         return 0;
@@ -212,8 +208,7 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
                               um->vaddr,
                               (vaddr - um->vaddr) >> PAGE_SHIFT);
 
-        if (reg)
-            ramfs_unregister_mapping(um);
+        ramfs_unregister_mapping(um);
     }
 
     return rc;

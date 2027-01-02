@@ -7,6 +7,20 @@
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/bintree.h>
 
+/*
+ * The lock of a file, for a whole subsystem. It belongs to the open files that
+ * the subsystem has: see the field `lf` of a handle.
+ *
+ * It finds the file by the address of its inode, and has no reference to it.
+ * So, who has a reference to this object must have the inode in place too: an
+ * open file does, as it releases first the lock and then the inode. The same is
+ * true for who holds the lock of the file system, where a name leads to the
+ * inode, as vfs_truncate().
+ *
+ * NOTE: with a reference to the inode here, the last release of this object
+ * could have to destroy the inode. That takes the lock of the file system, and
+ * some of the callers of release_subsys_flock() hold it.
+ */
 struct locked_file {
 
     REF_COUNTED_OBJECT;
@@ -120,6 +134,7 @@ acquire_subsys_flock(struct mnt_fs *fs,
     return rc;
 }
 
+/* For who has the inode in place as well: see struct locked_file */
 void
 retain_subsys_flock(struct locked_file *lf)
 {

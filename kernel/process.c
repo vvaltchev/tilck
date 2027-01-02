@@ -262,7 +262,6 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
      */
     ti->pi = pi;
     pi->mi = NULL;
-    pi->elf = NULL;
     pi->cwd.fs = NULL;
 
     if (MOD_debugpanel) {
@@ -295,11 +294,6 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
 
             if (UNLIKELY(!pi->mi))
                 goto oom_case;
-        }
-
-        if (parent_pi->elf) {
-            retain_subsys_flock(parent_pi->elf);
-            pi->elf = parent_pi->elf;
         }
 
     } else {
@@ -343,12 +337,11 @@ allocate_new_process(struct task *parent, int pid, pdir_t *new_pdir)
     if (pi->vforked) {
 
         /*
-         * Until it calls execve() or exits, a vforked process uses these two
-         * objects of its parent, without owning them: we can point to them only
-         * now that we cannot fail anymore.
+         * Until it calls execve() or exits, a vforked process uses this object
+         * of its parent, without owning it: we can point to it only now that we
+         * cannot fail anymore.
          */
         pi->mi = parent_pi->mi;
-        pi->elf = parent_pi->elf;
     }
 
     /* NULL for the first process: see setup_process() */
@@ -374,9 +367,6 @@ oom_case:
         }
 
         process_free_mappings_info(pi);
-
-        if (pi->elf)
-            release_subsys_flock(pi->elf);
 
         if (MOD_debugpanel && pi->debug_cmdline)
             kfree2(pi->debug_cmdline, PROCESS_CMDLINE_BUF_SIZE);
@@ -1028,9 +1018,6 @@ int setup_process(struct elf_program_info *pinfo,
 
             ASSERT(old_pdir == pi->pdir);
             pdir_destroy(pi->pdir);
-
-            if (pi->elf)
-                release_subsys_flock(pi->elf);
         }
 
         pi->pdir = pinfo->pdir;
@@ -1046,28 +1033,22 @@ int setup_process(struct elf_program_info *pinfo,
     /*
      * Commit the base mappings built during the ELF load to the process. The
      * ones of the old program, if they were its own, are for the caller to free
-     * with the preemption enabled: that might close some files.
+     * with the preemption enabled: that might close some files, and the one of
+     * the old program too.
      */
     pi->mi = pinfo->mi;
     pinfo->mi = old_mi;
     ASSERT(pi->mi->pdir == pi->pdir);
 
-    pi->elf = pinfo->lf;
     *ti_ref = ti;
     return 0;
 
 err:
     ASSERT(rc != 0);
+    ASSERT(old_pdir != NULL);
 
-    if (old_pdir) {
-        set_curr_pdir(old_pdir);
-        pdir_destroy(pinfo->pdir);
-        free_mappings_info(pinfo->mi);
-
-        if (pinfo->lf)
-            release_subsys_flock(pinfo->lf);
-    }
-
+    /* The new program is for the caller to free: that closes its file */
+    set_curr_pdir(old_pdir);
     return rc;
 }
 

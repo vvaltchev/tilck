@@ -330,8 +330,15 @@ static void fork2_child(void *use_vfork)
     /* Exit with the mapping in place: that must find its handle too */
 }
 
-static bool fork2_get_used_mem(long *val)
+/*
+ * How much memory the allocator of the kernel has given. Returns false if there
+ * is no way to know that: on Linux, for example.
+ */
+bool get_kernel_used_mem(long *val)
 {
+    if (!running_on_tilck())
+        return false;
+
     sysenter_call2(TILCK_CMD_SYSCALL,
                    TILCK_CMD_CALL_FUNC_0,
                    "update_test_kmalloc_used_mem");
@@ -354,12 +361,12 @@ static void fork2_check_mem(bool use_vfork)
 
     fork2_fail(use_vfork);
 
-    if (fork2_get_used_mem(&before)) {
+    if (get_kernel_used_mem(&before)) {
 
         for (int i = 0; i < iters; i++)
             fork2_fail(use_vfork);
 
-        fork2_get_used_mem(&after);
+        get_kernel_used_mem(&after);
         printf("Memory used by %d failures: %ld\n", iters, after - before);
         DEVSHELL_CMD_ASSERT(after - before < iters * getpagesize());
 

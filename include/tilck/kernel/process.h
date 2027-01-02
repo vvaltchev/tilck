@@ -16,7 +16,6 @@
 #include <tilck/kernel/hal_types.h>
 #include <tilck/kernel/elf_loader.h>
 #include <tilck/kernel/fs/vfs_base.h>
-#include <tilck/kernel/fs/flock.h>
 #include <tilck/kernel/sys_types.h>
 
 struct kernel_alloc {
@@ -88,8 +87,6 @@ struct process {
 
     struct vfs_path cwd;                   /* CWD as a struct vfs_path */
     char *debug_cmdline;                   /* debug field used by debugpanel */
-
-    struct locked_file *elf;
 
     /*
      * The table of the descriptors. Each slot has a handle, or NULL if the

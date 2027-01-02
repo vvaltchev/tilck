@@ -53,6 +53,16 @@ struct mappings_info {
      */
     pdir_t *pdir;
 
+    /*
+     * A reference to the open file of the program that runs here, or NULL. That
+     * open file has the lock of the file. So, as long as the address space is
+     * there, nobody can write to the file, and if its last name is removed, the
+     * file is still there for the program. The mappings of its segments have
+     * their own references, but there might be none of them: a segment can be
+     * just a copy of a part of the file. See load_elf_program().
+     */
+    fs_handle exe;
+
     struct kmalloc_heap *mmap_heap;
     size_t mmap_heap_size;
     struct list mappings;
@@ -113,12 +123,13 @@ void remove_all_user_mappings(struct process *pi);
 struct user_mapping *process_get_user_mapping(void *vaddr);
 int user_load_file_page(ulong vaddr, bool write);
 int user_prepare_range(void *vaddr, size_t len, bool write);
-void remove_all_file_mappings(struct process *pi);
+void remove_all_file_mappings(struct mappings_info *mi);
 void unmap_all_file_mappings(struct process *pi);
 struct mappings_info *
 duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir);
 struct mappings_info *alloc_mappings_info(pdir_t *pdir);
 void free_mappings_info(struct mappings_info *mi);
+void mappings_info_close_exe(struct mappings_info *mi);
 
 
 /* Internal functions */

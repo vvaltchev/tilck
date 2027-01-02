@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <link.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -676,6 +677,213 @@ int cmd_execve5(int argc, char **argv)
     return 0;
 }
 
+#define EX6_MEM_SIZE         (16 * MB)
+
+static const char ex6_path[] = EX_DIR "/elf";
+
+/* All the bytes of the code of this program */
+static unsigned
+execve6_sum_code(void)
+{
+    extern const unsigned char __executable_start[], etext[];
+    unsigned sum = 0;
+
+    for (const unsigned char *p = __executable_start; p < etext; p++)
+        sum = sum * 31 + *p;
+
+    return sum;
+}
+
+/* The pages of the code are the ones of the file: nobody can write there */
+static void
+execve6_write_code(void *unused)
+{
+    *(volatile unsigned char *)(ulong)&execve6_sum_code = 0;
+}
+
+static void
+execve6_check_code_is_read_only(void)
+{
+    int fds[2], rc;
+
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = write(fds[1], "x", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    rc = read(fds[0], (void *)(ulong)&execve6_sum_code, 1);
+    DEVSHELL_CMD_ASSERT(rc < 0 && errno == EFAULT);
+    close(fds[0]);
+    close(fds[1]);
+
+    rc = test_sig(&execve6_write_code, NULL, SIGSEGV, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * The program: it waits, and then its code has to be the one that it was, also
+ * the pages that it has not used yet, and in its children too.
+ */
+static int
+execve6_program(const char *exp_sum)
+{
+    const unsigned exp = strtoul(exp_sum, NULL, 10);
+    int pid;
+    char c;
+
+    if (read(0, &c, 1) != 1 || execve6_sum_code() != exp)
+        return 1;
+
+    if (!(pid = fork()))
+        _exit(execve6_sum_code() != exp);
+
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    execve1_wait(pid, 0);
+
+    if (!(pid = vfork()))
+        _exit(execve6_sum_code() != exp);
+
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    execve1_wait(pid, 0);
+
+    if (!(pid = vfork())) {
+        execl("/bin/sh", "sh", "-c", "exit 7", NULL);
+        _exit(1);
+    }
+
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    execve1_wait(pid, 7);
+    execve6_check_code_is_read_only();
+    return execve6_sum_code() != exp;
+}
+
+struct ex6_run {
+    int pid;
+    int pipefd[2];
+};
+
+static void
+execve6_start(struct ex6_run *r)
+{
+    char sum[16];
+    char *argv[] = { "devshell", "-c", "execve6", "run", sum, NULL };
+    int rc;
+
+    sprintf(sum, "%u", execve6_sum_code());
+    rc = pipe(r->pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    r->pid = execve1_run(ex6_path, argv, r->pipefd[0]);
+    DEVSHELL_CMD_ASSERT(r->pid > 0);
+}
+
+static void
+execve6_end(struct ex6_run *r)
+{
+    int rc;
+
+    rc = write(r->pipefd[1], "x", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    execve1_wait(r->pid, 0);
+    close(r->pipefd[0]);
+    close(r->pipefd[1]);
+}
+
+/* The new files and a lot of memory take what is free, and nothing else */
+static void
+execve6_use_free_memory(void)
+{
+    char path[64];
+    char *mem;
+    int rc;
+
+    for (int i = 0; i < EX_FILES; i++) {
+
+        char *argv[] = { path, NULL };
+
+        sprintf(path, EX_DIR "/other%d", i);
+        execve1_make_file(path, "#!/bin/sh\nexit 7\n");
+        rc = execve1_run(path, argv, 0);
+        DEVSHELL_CMD_ASSERT(rc > 0);
+        execve1_wait(rc, 7);
+    }
+
+    mem = mmap(NULL,
+               EX6_MEM_SIZE,
+               PROT_READ | PROT_WRITE,
+               MAP_PRIVATE | MAP_ANONYMOUS,
+               -1,
+               0);
+
+    DEVSHELL_CMD_ASSERT(mem != MAP_FAILED);
+    memset(mem, 0xff, EX6_MEM_SIZE);
+    rc = munmap(mem, EX6_MEM_SIZE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    for (int i = 0; i < EX_FILES; i++) {
+        sprintf(path, EX_DIR "/other%d", i);
+        rc = unlink(path);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+}
+
+/*
+ * A file that two processes run is removed. They go on with it to the end, each
+ * one, and nothing of the file can be given to others before that. After that,
+ * nothing is left of it.
+ */
+int cmd_execve6(int argc, char **argv)
+{
+    struct ex6_run r[2];
+    struct stat statbuf;
+    long before, after;
+    bool has_mem;
+    int fd, rc;
+
+    if (argc > 1 && !strcmp(argv[0], "run"))
+        return execve6_program(argv[1]);
+
+    rc = mkdir(EX_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    printf("Two processes run a program, and one ends\n");
+    execve1_make_elf(ex6_path);
+    execve6_start(&r[0]);
+    execve6_start(&r[1]);
+    execve6_end(&r[0]);
+    fd = open(ex6_path, O_WRONLY);
+    DEVSHELL_CMD_ASSERT(fd < 0 && errno == ETXTBSY);
+    execve6_end(&r[1]);
+    execve1_check_not_busy(ex6_path);
+
+    printf("Two processes run a program that is removed\n");
+    has_mem = get_kernel_used_mem(&before);
+    execve1_make_elf(ex6_path);
+    rc = stat(ex6_path, &statbuf);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    execve6_start(&r[0]);
+    execve6_start(&r[1]);
+    rc = unlink(ex6_path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = access(ex6_path, F_OK);
+    DEVSHELL_CMD_ASSERT(rc < 0 && errno == ENOENT);
+
+    execve6_use_free_memory();
+    execve6_end(&r[0]);
+    execve6_use_free_memory();
+    execve6_end(&r[1]);
+
+    if (has_mem) {
+        get_kernel_used_mem(&after);
+        printf("Memory still in use: %ld bytes, the file had: %ld\n",
+               after - before, (long)statbuf.st_size);
+        DEVSHELL_CMD_ASSERT(after - before < (long)statbuf.st_size / 2);
+    }
+
+    rc = rmdir(EX_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 /*
  * A program made here, for the tests that break its ELF headers: two segments,
  * its code and its data, a page each. The code does just exit(42).
@@ -1177,12 +1385,16 @@ small_elf_set_access(unsigned addr, bool write)
  *
  * On Linux, that is true only from the next page on, and those pages can be
  * written: in the last page of the file, the program sees what the file has.
+ *
+ * In the last case, the segment says that all of it is in the file, which ends
+ * before: that's as for any mapping of a file.
  */
 int cmd_elf_ro_zeros(int argc, char **argv)
 {
     const unsigned code_off = offsetof(struct small_elf, code);
     const unsigned data_off = offsetof(struct small_elf, data);
     const int segv = 128 + SIGSEGV;
+    const int bus = 128 + SIGBUS;
     const int ok = SMALL_ELF_EXIT_CODE;
     const struct {
         unsigned offset;                  /* of the segment, in the file */
@@ -1200,6 +1412,7 @@ int cmd_elf_ro_zeros(int argc, char **argv)
         { code_off,  4096,  12288,   4096, false, 0,    0    },
         { code_off,  4096,  12288,  12287, false, 0,    0    },
         { code_off,  4096,  12288,   4096, true,  segv, ok   },
+        { data_off, 12288,  12288,   4096, false, bus,  bus  },
     };
 
     int rc, failures = 0;

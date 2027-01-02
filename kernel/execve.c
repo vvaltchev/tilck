@@ -351,8 +351,10 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
     }
     enable_preemption();
 
-    if (UNLIKELY(rc))
-        return rc;                 /* setup_process() failed */
+    if (UNLIKELY(rc)) {
+        free_elf_program(&pinfo);  /* setup_process() failed */
+        return rc;
+    }
 
     /*
      * From now on, we cannot fail. The flag comes first: who waits for the end

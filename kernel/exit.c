@@ -254,16 +254,18 @@ void terminate_process(int exit_code, int term_sig)
     ti->dying = true;
 
     /*
-     * Close all the handles and remove the mappings of files, keeping the
-     * preemption enabled while doing so. The mappings that a vforked process
-     * has are its parent's.
+     * Close all the handles, remove the mappings of files and close the file of
+     * the program, keeping the preemption enabled while doing so. The address
+     * space that a vforked process has is its parent's.
      */
     enable_preemption();
     {
         close_all_handles(pi);
 
-        if (!vforked)
-            remove_all_file_mappings(pi);
+        if (!vforked) {
+            remove_all_file_mappings(pi->mi);
+            mappings_info_close_exe(pi->mi);
+        }
     }
     disable_preemption();
 
@@ -286,8 +288,6 @@ void terminate_process(int exit_code, int term_sig)
     }  else {
 
         remove_all_user_mappings(pi);
-        if (pi->elf)
-            release_subsys_flock(pi->elf);
     }
 
     if (LIKELY(ti->tid != 1)) {

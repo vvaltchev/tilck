@@ -15,7 +15,6 @@
 #include <tilck/kernel/kmalloc_debug.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/fs/vfs.h>
-#include <tilck/kernel/fs/flock.h>
 
 #include <fcntl.h>         // system header
 
@@ -24,6 +23,8 @@ struct parent_state {
 
     struct mappings_info *mi;
     u32 mappings;
+    u32 exe_mappings;
+    int exe_refs;
     u32 file_mappings;
     int file_refs;
     int cwd_fs_refs;
@@ -56,22 +57,28 @@ static int get_mapped_file_refs(void)
     return get_ref_count(&mapped_file);
 }
 
+static int get_exe_refs(struct process *pi)
+{
+    struct fs_handle_base *const exe = pi->mi->exe;
+    return get_ref_count(exe);
+}
+
 static void get_parent_state(struct process *pi, struct parent_state *s)
 {
     struct user_mapping *um;
 
     *s = (struct parent_state) {
         .mi = pi->mi,
+        .exe_refs = get_exe_refs(pi),
         .file_refs = get_mapped_file_refs(),
         .cwd_fs_refs = get_ref_count(pi->cwd.fs),
         .used_mem = debug_kmalloc_get_used_mem(),
     };
 
-    VERIFY(pi->mi != NULL);
-
     list_for_each_ro(um, &pi->mi->mappings, pi_node) {
         VERIFY(um->mi == pi->mi);
         s->mappings++;
+        s->exe_mappings += um->h == pi->mi->exe;
     }
 
     list_for_each_ro(um, &file_mappings, inode_node) {
@@ -88,6 +95,8 @@ check_parent_state(struct process *pi, const struct parent_state *expected)
     get_parent_state(pi, &s);
     VERIFY(s.mi == expected->mi);
     VERIFY(s.mappings == expected->mappings);
+    VERIFY(s.exe_mappings == expected->exe_mappings);
+    VERIFY(s.exe_refs == expected->exe_refs);
     VERIFY(s.file_mappings == expected->file_mappings);
     VERIFY(s.file_refs == expected->file_refs);
     VERIFY(s.cwd_fs_refs == expected->cwd_fs_refs);
@@ -101,8 +110,6 @@ static void destroy_new_process(struct task *ti)
 
     if (pi->vforked)
         vforked_child_transfer_dispose_mi(pi);
-    else if (pi->elf)
-        release_subsys_flock(pi->elf);
 
     atomic_store(&ti->state, TASK_STATE_ZOMBIE);
     free_common_task_allocs(ti);
@@ -120,6 +127,7 @@ static u32 new_process_fail_each_alloc(struct task *parent, pdir_t *pdir)
     struct task *ti;
     u32 count = 0;
     int new_refs;
+    int new_exe_refs;
 
     get_parent_state(parent_pi, &state);
 
@@ -137,43 +145,25 @@ static u32 new_process_fail_each_alloc(struct task *parent, pdir_t *pdir)
     /* The failure is still armed, for the first allocation from now on */
     VERIFY(kmalloc(1) == NULL);
 
-    /* A vforked process has no mappings of its own */
     new_refs = get_mapped_file_refs() - state.file_refs;
-    VERIFY(new_refs == (ti->pi->vforked ? 0 : (int)state.file_mappings));
+    new_exe_refs = get_exe_refs(parent_pi) - state.exe_refs;
+
+    if (ti->pi->vforked) {
+
+        /* It has nothing of its own: the address space is its parent's */
+        VERIFY(new_refs == 0);
+        VERIFY(new_exe_refs == 0);
+
+    } else {
+
+        /* One for the file of the program, and one for each mapping of it */
+        VERIFY(new_refs == (int)state.file_mappings);
+        VERIFY(new_exe_refs == 1 + (int)state.exe_mappings);
+    }
 
     destroy_new_process(ti);
     check_parent_state(parent_pi, &state);
     return count;
-}
-
-/*
- * The parent holds the lock on its executable, and so does each process that it
- * fork()s. The count of its holders is not visible here, so the parent gets,
- * for the time of the test, a lock on an inode that nobody else locks: if a
- * process kept it, releasing it once at the end does not free its memory.
- */
-static void run_with_own_elf_lock(struct task *parent, u32 *fork, u32 *vfork)
-{
-    struct process *const pi = parent->pi;
-    struct locked_file *const saved_elf = pi->elf;
-    const size_t used_mem = debug_kmalloc_get_used_mem();
-    int rc;
-
-    rc = acquire_subsys_flock(pi->cwd.fs,
-                              pi->cwd.fs_path.inode,
-                              SUBSYS_PROCMGNT,
-                              &pi->elf);
-    VERIFY(rc == 0);
-
-    /* Any page directory but the parent's: nothing looks into it */
-    *fork = new_process_fail_each_alloc(parent, get_kernel_pdir());
-
-    /* The parent's one: this is how a vfork()-ed process is told */
-    *vfork = new_process_fail_each_alloc(parent, pi->pdir);
-
-    release_subsys_flock(pi->elf);
-    pi->elf = saved_elf;
-    VERIFY(debug_kmalloc_get_used_mem() == used_mem);
 }
 
 static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
@@ -194,7 +184,12 @@ static void run_with_file_mappings(struct task *parent, u32 *fork, u32 *vfork)
     }
 
     VERIFY(get_mapped_file_refs() == 1 + ARRAY_SIZE(um));
-    run_with_own_elf_lock(parent, fork, vfork);
+
+    /* Any page directory but the parent's: nothing looks into it */
+    *fork = new_process_fail_each_alloc(parent, get_kernel_pdir());
+
+    /* The parent's one: this is how a vfork()-ed process is told */
+    *vfork = new_process_fail_each_alloc(parent, pi->pdir);
 
     for (u32 i = 0; i < ARRAY_SIZE(um); i++) {
         process_remove_user_mapping(um[i]);

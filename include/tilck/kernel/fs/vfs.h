@@ -167,8 +167,9 @@ struct fs_ops {
 
     /*
      * The end of an open file: the last of its descriptors is closed, its last
-     * mapping is gone, and no system call uses it. So, that's not in each
-     * close(), and it can be somewhere else, as in a munmap() or in a read().
+     * mapping is gone, no program runs from it, and no system call uses it. So,
+     * that's not in each close(), and it can be somewhere else, as in a
+     * munmap() or in a read().
      * Called in a task, with the preemption enabled: it can sleep.
      */
     func_release on_release;

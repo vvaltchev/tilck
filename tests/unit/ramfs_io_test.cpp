@@ -756,7 +756,7 @@ protected:
             }
 
             change_file([this] { set_file_pages(0); });
-            remove_all_file_mappings(&pi);
+            remove_all_file_mappings(pi.mi);
             free_mappings_info(pi.mi);
         }
     }
@@ -800,7 +800,7 @@ TEST_F(ramfs_unmap, file_changes_during_the_end_of_a_process)
 
         SCOPED_TRACE(name);
         change_at_each_point(0, map_pages, 1, change, [this] {
-            remove_all_file_mappings(&pi);
+            remove_all_file_mappings(pi.mi);
         });
     }
 }

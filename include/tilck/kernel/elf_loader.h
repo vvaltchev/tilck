@@ -7,7 +7,6 @@
 
 #define ELF_RAW_HEADER_SIZE   128
 
-struct locked_file;     /* forward declaration */
 struct mappings_info;   /* forward declaration */
 
 struct elf_program_info {
@@ -16,7 +15,6 @@ struct elf_program_info {
     void *entry;            // The address of program's entry point
     void *stack;            // The initial value of the stack pointer
     void *brk;              // The first invalid vaddr (program break)
-    struct locked_file *lf; // ELF's file lock (can be NULL)
     bool wrong_arch;        // The ELF is compiled for the wrong arch
     bool dyn_exec;          // The ELF is a dynamic executable (not supported)
 
@@ -40,3 +38,5 @@ struct elf_program_info {
 int load_elf_program(const char *filepath,
                      char *header_buf,
                      struct elf_program_info *pinfo);
+
+void free_elf_program(struct elf_program_info *pinfo);
