@@ -1409,7 +1409,7 @@ static int slowmap_run_selftest(const char *name)
 }
 
 /* True if the device cannot exist: on Linux, or with no selftests */
-static bool slowmap_skip(void)
+bool slowmap_skip(void)
 {
     if (!running_on_tilck()) {
         not_on_tilck_message();
@@ -1426,7 +1426,7 @@ static bool slowmap_skip(void)
 }
 
 /* Opens the device and maps all of it, with one more page after its end */
-static char *slowmap_open(int prot)
+char *slowmap_open(int prot)
 {
     char *map;
     int rc;
@@ -1464,8 +1464,8 @@ static int slowmap_fork(void (*func)(char *), char *map)
     return pid;
 }
 
-/* Waits until one more page fault has begun to wait */
-static void slowmap_wait_fault(void)
+/* Waits until one more wait has begun: a page fault, if it's not said */
+void slowmap_wait(void)
 {
     char c;
     int rc;
@@ -1474,8 +1474,8 @@ static void slowmap_wait_fault(void)
     DEVSHELL_CMD_ASSERT(rc == 1);
 }
 
-/* Lets one page fault go on */
-static void slowmap_end_fault(void)
+/* Lets one of them go on */
+void slowmap_go(void)
 {
     int rc;
 
@@ -1543,10 +1543,10 @@ int cmd_slowmap_many(int argc, char **argv)
     pid = slowmap_fork(slowmap_many_child, map);
 
     for (int i = 0; i < SLOWMAP_PAGES; i++) {
-        slowmap_wait_fault();
+        slowmap_wait();
         fm_write_byte(anon + i * pg, 'a');
         fm_write_byte(file + i * pg, 'f');
-        slowmap_end_fault();
+        slowmap_go();
     }
 
     slowmap_wait_child(pid, 0, 0);
@@ -1591,25 +1591,25 @@ int cmd_slowmap_sig(int argc, char **argv)
 
     printf("A signal with a handler, which runs once\n");
     pid = slowmap_fork(slowmap_sig_child, map);
-    slowmap_wait_fault();
+    slowmap_wait();
     kill(pid, SIGUSR1);
-    slowmap_end_fault();
+    slowmap_go();
     slowmap_wait_child(pid, 0, 1);
 
     printf("SIGKILL\n");
     pid = slowmap_fork(slowmap_sig_child, map);
-    slowmap_wait_fault();
+    slowmap_wait();
     kill(pid, SIGKILL);
-    slowmap_end_fault();
+    slowmap_go();
     slowmap_wait_child(pid, SIGKILL, 0);
 
     printf("SIGSTOP, and SIGCONT after the end of the page fault\n");
     pid = slowmap_fork(slowmap_sig_child, map);
-    slowmap_wait_fault();
+    slowmap_wait();
     kill(pid, SIGSTOP);
     rc = waitpid(pid, &wstatus, WUNTRACED);
     DEVSHELL_CMD_ASSERT(rc == pid && WIFSTOPPED(wstatus));
-    slowmap_end_fault();
+    slowmap_go();
 
     /* If it didn't stop, this is enough to get to its end */
     usleep(10 * 1000);
@@ -1655,18 +1655,18 @@ int cmd_slowmap_rw(int argc, char **argv)
     pid = slowmap_fork(slowmap_rw_child, map);
 
     printf("read()\n");
-    slowmap_wait_fault();
+    slowmap_wait();
     rc = pwrite(slowmap_file_fd, "new", 3, 0);
     DEVSHELL_CMD_ASSERT(rc == 3);
     rc = lseek(slowmap_file_fd, 0, SEEK_SET);
     DEVSHELL_CMD_ASSERT(rc == 0);
-    slowmap_end_fault();
+    slowmap_go();
 
     printf("write()\n");
-    slowmap_wait_fault();
+    slowmap_wait();
     rc = lseek(slowmap_file_fd, 0, SEEK_CUR);
     DEVSHELL_CMD_ASSERT(rc == 3);
-    slowmap_end_fault();
+    slowmap_go();
     slowmap_wait_child(pid, 0, 0);
 
     rc = pread(slowmap_file_fd, buf, sizeof(buf), 0);
@@ -1705,15 +1705,15 @@ int cmd_slowmap_err(int argc, char **argv)
 
     printf("After the end of the device\n");
     pid = slowmap_fork(slowmap_read_child, end);
-    slowmap_wait_fault();
-    slowmap_end_fault();
+    slowmap_wait();
+    slowmap_go();
     slowmap_wait_child(pid, SIGBUS, 0);
 
     printf("The same, in a system call\n");
     slowmap_file_fd = fm_create(fm_file, "A", 1);
     pid = slowmap_fork(slowmap_efault_child, end);
-    slowmap_wait_fault();
-    slowmap_end_fault();
+    slowmap_wait();
+    slowmap_go();
     slowmap_wait_child(pid, 0, 0);
     fm_remove(slowmap_file_fd, fm_file);
 
@@ -1846,7 +1846,7 @@ static void slowexit_run(bool exec)
 
     for (int stop = 0; stop < 2; stop++) {
 
-        slowmap_wait_fault();
+        slowmap_wait();
         slowexit_check_alive(pid);
 
         if (!exec)
@@ -1857,7 +1857,7 @@ static void slowexit_run(bool exec)
         for (int i = 0; i < 2; i++)
             slowexit_change_file(fds[i], 'A' + 10 * stop);
 
-        slowmap_end_fault();
+        slowmap_go();
     }
 
     slowmap_wait_child(pid, 0, exec ? 0 : SLOWEXIT_CODE);
@@ -1939,7 +1939,7 @@ int cmd_slowmap_exec(int argc, char **argv)
         slowexec_parent(fds[1]);
 
     printf("The child is in the middle of its execve()\n");
-    slowmap_wait_fault();
+    slowmap_wait();
     pfd.fd = fds[0];
     rc = poll(&pfd, 1, 1000);
     printf("    the parent goes on: %d, expected: 1\n", rc);
@@ -1950,7 +1950,7 @@ int cmd_slowmap_exec(int argc, char **argv)
     printf("It stops there, and then it continues\n");
     rc = kill(child, SIGSTOP);
     DEVSHELL_CMD_ASSERT(rc == 0);
-    slowmap_end_fault();
+    slowmap_go();
     slowmap_wait_child(pid, 0, 0);
     close(fds[0]);
     close(fds[1]);

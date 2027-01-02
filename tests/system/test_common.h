@@ -13,6 +13,12 @@ void kernel_zeros_restore(void);
 bool get_kernel_used_mem(long *val);
 void check_mem_given_back(void (*func)(void *));
 
+/* The devices that stop a process in the kernel: see test_fmmap.c */
+bool slowmap_skip(void);
+char *slowmap_open(int prot);
+void slowmap_wait(void);
+void slowmap_go(void);
+
 /* Masks of signals: a bit for each of the signals from 1 to 31 */
 #define SIG_BIT(sig)                 (1u << (sig))
 #define ALL_BLOCKED                                            \

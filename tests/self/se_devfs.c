@@ -160,8 +160,8 @@ void selftest_debugger_oom(void)
 REGISTER_SELF_TEST(debugger_oom, se_short, &selftest_debugger_oom)
 
 /*
- * /dev/slowmap: a device for the system tests `slowmap*`, in test_fmmap.c. It
- * can be mapped, and each page fault of a mapping waits, in the fault function,
+ * /dev/slowmap: a device for the system tests `slowmap*` and `fork_sig`. It can
+ * be mapped, and each page fault of a mapping waits, in the fault function,
  * until another process lets it go on. No file system does that, today.
  *
  *  - A read() of N bytes waits until N more page faults have begun to wait. The
@@ -176,7 +176,11 @@ REGISTER_SELF_TEST(debugger_oom, se_short, &selftest_debugger_oom)
  * /dev/slowunmap is the same, but it's not the page faults that wait: it's the
  * munmap() of each mapping, before anything else, and the last close. So, a
  * process that ends with a mapping of it stops two times in the middle of that.
- * The waits are the ones of /dev/slowmap, which is used to control them.
+ *
+ * With /dev/slowfork, it's the fork() of a process that has it mapped: it waits
+ * when the mapping of the child is made, before any page is copied.
+ *
+ * The waits of all of them are the ones of /dev/slowmap, which controls them.
  *
  * All the waits have a timeout, so that a test that fails does not hang: after
  * that, a read() fails, a page fault finds nothing and the others just go on.
@@ -184,10 +188,11 @@ REGISTER_SELF_TEST(debugger_oom, se_short, &selftest_debugger_oom)
 #define SLOWMAP_PAGES                    128
 #define SLOWMAP_TIMEOUT    (2 * KRN_TIMER_HZ)
 
-/* The minor numbers of the two device files */
+/* The minor numbers of the device files */
 enum {
     SLOWMAP_MINOR,
     SLOWUNMAP_MINOR,
+    SLOWFORK_MINOR,
 };
 
 /* The waits that have begun, and the ones that can go on */
@@ -338,6 +343,16 @@ slowunmap_on_last_close(int minor, void *extra)
 }
 
 static int
+slowfork_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
+{
+    /* That's how a fork() registers a mapping of the child with its file */
+    if (flags & VFS_MM_DONT_MMAP)
+        slowmap_wait_for_go();
+
+    return 0;
+}
+
+static int
 slowmap_create_device_file(int minor,
                            enum vfs_entry_type *type,
                            struct devfs_file_info *nfo)
@@ -355,13 +370,27 @@ slowmap_create_device_file(int minor,
         .munmap = slowunmap_munmap,
     };
 
+    static const struct file_ops static_ops_slowfork = {
+        .mmap = slowfork_mmap,
+        .munmap = slowmap_munmap,
+    };
+
     *type = VFS_CHAR_DEV;
 
-    if (minor == SLOWMAP_MINOR) {
-        nfo->fops = &static_ops_slowmap;
-    } else {
-        nfo->fops = &static_ops_slowunmap;
-        nfo->destroy_extra = slowunmap_on_last_close;
+    switch (minor) {
+
+        case SLOWMAP_MINOR:
+            nfo->fops = &static_ops_slowmap;
+            break;
+
+        case SLOWUNMAP_MINOR:
+            nfo->fops = &static_ops_slowunmap;
+            nfo->destroy_extra = slowunmap_on_last_close;
+            break;
+
+        case SLOWFORK_MINOR:
+            nfo->fops = &static_ops_slowfork;
+            break;
     }
 
     nfo->spec_flags = VFS_SPFL_MMAP_SUPPORTED;
@@ -381,7 +410,7 @@ slowmap_create_device(const char *name, u16 major, u16 minor)
 }
 
 /*
- * Creates the two devices, the first time. Each system test that uses them runs
+ * Creates the devices, the first time. Each system test that uses them runs
  * this before, and finds nothing of what a test that failed has left.
  */
 void selftest_slowmap_dev(void)
@@ -396,6 +425,7 @@ void selftest_slowmap_dev(void)
         major = register_driver(&slowmap_driver, -1 /* any major number */);
         slowmap_create_device("slowmap", major, SLOWMAP_MINOR);
         slowmap_create_device("slowunmap", major, SLOWUNMAP_MINOR);
+        slowmap_create_device("slowfork", major, SLOWFORK_MINOR);
     }
 
     kmutex_lock(&slowmap_mutex);
