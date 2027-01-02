@@ -226,14 +226,21 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
 
 /*
  * The files must not reach this address space anymore, because it's going away:
- * un-maps the pages of all of them, and takes the mappings away from the files.
- * They are still in the list of `mi`, with their references to the files:
- * free_mappings_info() does the rest.
+ * un-maps their pages, and takes the mappings away from the files. They are
+ * still in the list of `mi`, with their references to the files. The caller
+ * calls pdir_destroy() and then free_mappings_info(), which do the rest.
  *
  * A file changes the pages of its mappings, as long as it knows them. So, a
  * mapping leaves its file when none of its pages is mapped anymore: otherwise,
  * the file could free one that is still mapped. With that order, this can be
  * preempted anywhere.
+ *
+ * The file of the program is different: nobody can write to it nor truncate it,
+ * until the reference in `mi->exe` goes away, and that's the last thing that
+ * happens to an address space. No page can leave that file before. So its pages
+ * can stay here for pdir_destroy(), which looks at each page anyway: every
+ * process maps the ones of its program, and to un-map them one by one would be
+ * a good part of the cost of a fork() with the end of the child.
  */
 void unmap_all_file_mappings(struct mappings_info *mi)
 {
@@ -244,7 +251,9 @@ void unmap_all_file_mappings(struct mappings_info *mi)
         if (!um->h)
             continue;
 
-        vfs_munmap(um, um->vaddrp, um->len);
+        if (um->h != mi->exe)
+            vfs_munmap(um, um->vaddrp, um->len);
+
         vfs_unregister_mapping(um);
     }
 }
