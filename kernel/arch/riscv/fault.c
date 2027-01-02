@@ -11,6 +11,7 @@ void asm_trap_entry(void);
 void handle_generic_fault_int(regs_t *r, const char *fault_name);
 void handle_inst_illegal_fault_int(regs_t *r, const char *fault_name);
 void handle_bus_fault_int(regs_t *r, const char *fault_name);
+void handle_breakpoint_int(regs_t *r, const char *fault_name);
 
 soft_int_handler_t fault_handlers[32];
 
@@ -54,18 +55,8 @@ static void handle_bus_fault(regs_t *r)
 
 static void handle_breakpoint(regs_t *r)
 {
-    /*
-     * Do nothing, literally. The purpose of this way of handling `int 3` is to
-     * allow during development to easily put a breakpoint in user-space code
-     * and from GDB (using remote debugging) to put a HW breakpoint here.
-     *
-     * On Linux, the behavior of `int 3` is quite different, but that's fine.
-     * This interrupt is anyway used only for debugging purposes. In the future,
-     * it is absolutely possible that Tilck will handle it in a different way.
-     * For the moment, the kernel offers no debugging features of userspace
-     * programs (= no such thing as ptrace).
-     */
-    asmVolatile("nop");
+    const int int_num = r->int_num;
+    handle_breakpoint_int(r, riscv_exception_names[int_num]);
 }
 
 void set_fault_handler(int ex_num, void *ptr)

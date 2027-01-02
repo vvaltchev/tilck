@@ -238,3 +238,15 @@ void handle_bus_fault_int(regs_t *r, const char *fault_name)
     handle_fatal_error(r, SIGBUS);
 }
 
+/*
+ * Breakpoint handler: a program ran `ebreak`. As on Linux, its program counter
+ * remains there: if a signal handler doesn't change it, the program runs the
+ * same instruction again. On x86, it's after that instruction already.
+ */
+void handle_breakpoint_int(regs_t *r, const char *fault_name)
+{
+    if (!regs_in_usermode(r))
+        panic("FAULT. Error: %s\n", fault_name);
+
+    handle_fatal_error(r, SIGTRAP);
+}

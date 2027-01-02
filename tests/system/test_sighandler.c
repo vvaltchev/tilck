@@ -1339,6 +1339,48 @@ int cmd_sigh_fault(int argc, char **argv)
     return 0;
 }
 
+static volatile int sigh_break_count;
+
+static void sigh_break_handler(int sig)
+{
+    if (++sigh_break_count == 3)
+        _exit(3);
+}
+
+static void sigh_breakpoint(void)
+{
+#if defined(__i386__) || defined(__x86_64__)
+    asmVolatile("int3");
+#elif defined(__riscv)
+    asmVolatile("ebreak");
+#endif
+}
+
+static void sigh_break_handled(void)
+{
+    sigh_install(SIGTRAP, &sigh_break_handler);
+    sigh_breakpoint();
+    _exit(sigh_break_count);
+}
+
+/*
+ * Test the instruction for the breakpoints: the process gets SIGTRAP. After a
+ * handler, on x86 it goes on with the next instruction. On riscv, it goes back
+ * to the same one, if the handler doesn't change that, and gets another signal.
+ */
+int cmd_sigh_break(int argc, char **argv)
+{
+#if defined(__riscv)
+    const int count = 3;
+#else
+    const int count = 1;
+#endif
+
+    sigh_run("Breakpoint, no handler", &sigh_breakpoint, -SIGTRAP);
+    sigh_run("Breakpoint, with a handler", &sigh_break_handled, count);
+    return 0;
+}
+
 /* Stays in user mode forever, with a stack pointer that cannot be used */
 static void sigh_stack_loop(void)
 {

@@ -21,6 +21,7 @@ soft_int_handler_t fault_handlers[32];
  */
 static const int x86_fault_user_signals[32] =
 {
+    [FAULT_BREAKPOINT]         = SIGTRAP,
     [FAULT_INTO_DEC_OVERFLOW]  = SIGSEGV,
     [FAULT_OUT_OF_BOUNDS]      = SIGSEGV,
     [FAULT_SEG_NOT_PRESENT]    = SIGBUS,

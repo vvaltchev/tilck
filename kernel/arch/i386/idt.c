@@ -50,22 +50,6 @@ void idt_set_entry(u8 num, void *handler, u16 selector, u8 flags)
     idt[num].flags = flags;
 }
 
-static void handle_debugbreak(regs_t *r)
-{
-    /*
-     * Do nothing, literally. The purpose of this way of handling `int 3` is to
-     * allow during development to easily put a breakpoint in user-space code
-     * and from GDB (using remote debugging) to put a HW breakpoint here.
-     *
-     * On Linux, the behavior of `int 3` is quite different, but that's fine.
-     * This interrupt is anyway used only for debugging purposes. In the future,
-     * it is absolutely possible that Tilck will handle it in a different way.
-     * For the moment, the kernel offers no debugging features of userspace
-     * programs (= no such thing as ptrace).
-     */
-    asmVolatile("nop");
-}
-
 void init_cpu_exception_handling(void)
 {
     /* Set the entries for the x86 faults (exceptions) */
@@ -91,7 +75,6 @@ void init_cpu_exception_handling(void)
     set_fault_handler(FAULT_INVALID_OPCODE, handle_ill);
     set_fault_handler(FAULT_DIVISION_BY_ZERO, handle_div0);
     set_fault_handler(FAULT_COPROC_FAULT, handle_cpf);
-    set_fault_handler(FAULT_BREAKPOINT, handle_debugbreak);
     set_fault_handler(FAULT_DEBUG, handle_debug);
     set_fault_handler(FAULT_BAD_TSS, handle_bad_tss);
 }
