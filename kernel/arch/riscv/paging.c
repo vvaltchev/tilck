@@ -835,10 +835,7 @@ pdir_destroy_int(pdir_t *pdir, u32 pd_idx, u32 level)
                 continue;
 
             const ulong paddr = (ulong)pdir->entries[j].pfn << PAGE_SHIFT;
-
-            /* A page without a ref-count is memory of a device: not ours */
-            if (pf_has_ref_count(paddr) && pf_ref_count_dec(paddr) == 0)
-                pf_free(paddr, PF_USER);
+            pf_release_user_page(paddr, pdir->entries[j].raw & PAGE_SHARED);
         }
 
         pf_free(LIN_VA_TO_PA(pdir), PF_PTABLE);
@@ -862,10 +859,16 @@ pdir_destroy_int(pdir_t *pdir, u32 pd_idx, u32 level)
     return;
 }
 
+/*
+ * Nobody uses `pdir` anymore, neither the CPU nor any task. But the others that
+ * share its pages can run in the meanwhile: this can be called with the
+ * preemption enabled, and then it can be preempted anywhere.
+ */
 void pdir_destroy(pdir_t *pdir)
 {
     // Kernel's pdir cannot be destroyed!
     ASSERT(pdir != __kernel_pdir);
+    ASSERT(pdir != get_curr_pdir());
 
     pdir_destroy_int(pdir, BASE_VADDR_PD_IDX, RV_PAGE_LEVEL);
 }

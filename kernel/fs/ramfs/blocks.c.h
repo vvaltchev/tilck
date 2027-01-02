@@ -88,6 +88,9 @@ static void ramfs_destroy_block(struct ramfs_block *b)
     /* Release the pageframe used by this block */
     release_pageframes_mapped_at(get_kernel_pdir(), b->vaddr, PAGE_SIZE);
 
+    /* Who still maps it would see, or change, the memory of somebody else */
+    ASSERT(pf_ref_count_get(LIN_VA_TO_PA(b->vaddr)) == 0);
+
     /* Free the memory pointed by this block */
     kfree2(b->vaddr, PAGE_SIZE);
 

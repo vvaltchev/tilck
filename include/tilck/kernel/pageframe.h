@@ -66,6 +66,18 @@ void pf_check_kind(ulong paddr, size_t size, enum pf_kind expected);
 /* The owner of a frame, of the given kind, gives it back to the heap */
 void pf_free(ulong paddr, enum pf_kind kind);
 
+/*
+ * An address space that goes away doesn't map the page `paddr` anymore: if that
+ * was the last reference to the page, it's freed. A page without a ref-count is
+ * memory of a device, and nothing happens.
+ *
+ * `shared` says that it was mapped as a page of a file. Such a page belongs to
+ * the file, which has a reference of its own, and it's never freed here. If it
+ * was the last reference, the file has given back a page that was still mapped:
+ * by now, it might be of somebody else.
+ */
+void pf_release_user_page(ulong paddr, bool shared);
+
 void retain_pageframes_mapped_at(pdir_t *pdir, void *vaddr, size_t len);
 void release_pageframes_mapped_at(pdir_t *pdir, void *vaddr, size_t len);
 

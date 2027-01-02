@@ -47,6 +47,24 @@ void pf_free(ulong paddr, enum pf_kind kind)
     kfree2(PA_TO_LIN_VA(paddr), PAGE_SIZE);
 }
 
+void pf_release_user_page(ulong paddr, bool shared)
+{
+    u32 ref_count;
+
+    if (!pf_has_ref_count(paddr))
+        return;
+
+    ref_count = __pf_ref_count_dec(paddr);
+
+    if (shared) {
+        ASSERT(ref_count > 0);
+        return;
+    }
+
+    if (!ref_count)
+        pf_free(paddr, PF_USER);
+}
+
 static void mark_ramdisk_pageframes(void)
 {
     struct mem_region r;

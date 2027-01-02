@@ -135,8 +135,10 @@ clone_user_ptable(page_table_t *new_pt, page_table_t *orig_pt)
  * and not one for each address space, as who shares a table with us is another
  * address space.
  *
- * NOTE: pdir_destroy() drops its reference to a table, and map_page_int() sets
- * the first one of a new table, without acquiring it.
+ * NOTE: map_page_int() sets the first reference of a new table, and
+ * pdir_destroy() drops the one of its page directory, without acquiring it. To
+ * drop it is a single, indivisible, step, and only who drops the last one
+ * touches the table after that: nobody else has it then.
  */
 static struct preempt_lock shared_ptables_lock =
     STATIC_PREEMPT_LOCK(LRANK_SHARED_PTABLES);
@@ -1081,10 +1083,16 @@ oom_exit:
     return NULL;
 }
 
+/*
+ * Nobody uses `pdir` anymore, neither the CPU nor any task. But the others that
+ * share its page tables and its pages can run in the meanwhile: this can be
+ * called with the preemption enabled, and then it can be preempted anywhere.
+ */
 void pdir_destroy(pdir_t *pdir)
 {
     // Kernel's pdir cannot be destroyed!
     ASSERT(pdir != __kernel_pdir);
+    ASSERT(pdir != get_curr_pdir());
 
     for (u32 i = 0; i < BASE_VADDR_PD_IDX; i++) {
 
@@ -1102,10 +1110,7 @@ void pdir_destroy(pdir_t *pdir)
                 continue;
 
             const ulong paddr = (ulong)pt->pages[j].pageAddr << PAGE_SHIFT;
-
-            /* A page without a ref-count is memory of a device: not ours */
-            if (pf_has_ref_count(paddr) && pf_ref_count_dec(paddr) == 0)
-                pf_free(paddr, PF_USER);
+            pf_release_user_page(paddr, pt->pages[j].avail & PAGE_SHARED);
         }
 
         // We freed all the pages, now free the whole page-table.

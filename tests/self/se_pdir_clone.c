@@ -11,6 +11,7 @@
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
+#include <tilck/kernel/pageframe.h>
 #include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/sched.h>
@@ -40,6 +41,9 @@ static const struct {
 
 typedef pdir_t *(*pdir_clone_func)(pdir_t *pdir);
 
+/* The shared page. This is its file, with a reference of its own to the page */
+static void *clone_test_file_page;
+
 /* What each 32-bit word of the n-th page contains */
 static u32 clone_test_page_val(u32 n)
 {
@@ -58,23 +62,41 @@ static pdir_t *clone_test_create_pdir(void)
         for (u32 j = 0; j < clone_test_areas[i].pages; j++, n++) {
 
             void *const va = TO_PTR(clone_test_areas[i].vaddr + j * PAGE_SIZE);
-            u32 fl = PAGING_FL_RWUS | PAGING_FL_DO_ALLOC;
+            u32 fl = PAGING_FL_RWUS;
+
+            pa = 0;
 
             if (n == 0) {
                 VERIFY(map_zero_page(pdir, va, PAGING_FL_RWUS) == 0);
                 continue;
             }
 
-            if (n == 1)
+            if (n == 1) {
+
+                VERIFY((clone_test_file_page = kmalloc(PAGE_SIZE)) != NULL);
+                pa = LIN_VA_TO_PA(clone_test_file_page);
+                pf_ref_count_inc(pa);
                 fl |= PAGING_FL_SHARED;
 
-            VERIFY(map_page(pdir, va, 0, fl) == 0);
+            } else {
+
+                fl |= PAGING_FL_DO_ALLOC;
+            }
+
+            VERIFY(map_page(pdir, va, pa, fl) == 0);
             VERIFY(get_mapping2(pdir, va, &pa) == 0);
             memset32(PA_TO_LIN_VA(pa), clone_test_page_val(n), PAGE_SIZE / 4);
         }
     }
 
     return pdir;
+}
+
+/* Nobody maps the shared page anymore: only its file has it, and frees it */
+static void clone_test_free_file_page(void)
+{
+    VERIFY(pf_ref_count_dec(LIN_VA_TO_PA(clone_test_file_page)) == 0);
+    kfree2(clone_test_file_page, PAGE_SIZE);
 }
 
 /* Checks that each page is there, writable for its process, and unchanged */
@@ -175,6 +197,7 @@ void selftest_pdir_clone_oom(void)
         deep = clone_test_fail_each_alloc(pdir, &pdir_deep_clone);
 
         pdir_destroy(pdir);
+        clone_test_free_file_page();
         VERIFY(clone_test_get_used_mem() == used_mem);
     }
     enable_interrupts(&var);
@@ -332,6 +355,7 @@ void selftest_shared_ptables(void)
         clone_test_check_pdir(b);
 
         pdir_destroy(b);
+        clone_test_free_file_page();
         VERIFY(clone_test_get_used_mem() == start);
     }
     enable_interrupts(&var);
@@ -427,6 +451,7 @@ void selftest_shared_ptable_oom(void)
         pdir_destroy(a);
         clone_test_check_pdir(b);
         pdir_destroy(b);
+        clone_test_free_file_page();
         VERIFY(clone_test_get_used_mem() == start);
     }
     enable_interrupts(&var);
