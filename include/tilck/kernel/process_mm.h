@@ -14,7 +14,7 @@ enum user_mapping_type {
     USER_MAPPING_MMAP,      /* mmap()ed region; lives in the mmap_heap        */
     USER_MAPPING_PROG,      /* ELF PT_LOAD segment (text/rodata/data+bss)     */
     USER_MAPPING_STACK,     /* main-thread user stack                         */
-    USER_MAPPING_HEAP,      /* brk() heap; its `len` tracks pi->brk           */
+    USER_MAPPING_HEAP,      /* brk() heap: see mappings_info.brk_region       */
     USER_MAPPING_VDSO,      /* kernel's vdso-like page (read-only, exec)      */
 };
 
@@ -66,7 +66,15 @@ struct mappings_info {
     struct kmalloc_heap *mmap_heap;
     size_t mmap_heap_size;
     struct list mappings;
-    struct user_mapping *brk_region;   /* the USER_MAPPING_HEAP entry (brk) */
+
+    /*
+     * The mapping of the heap, the only one of the type USER_MAPPING_HEAP. It
+     * begins where the program ends, and that never changes. Its end is the
+     * break: brk() moves it. There's no other copy of the break, as it belongs
+     * to the address space: a vforked child that moves it does that for its
+     * parent too.
+     */
+    struct user_mapping *brk_region;
 
     /*
      * The two locks of an address space. They are here and not in struct

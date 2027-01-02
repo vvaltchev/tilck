@@ -14,7 +14,6 @@ struct elf_program_info {
     pdir_t *pdir;           // The pdir used for the program
     void *entry;            // The address of program's entry point
     void *stack;            // The initial value of the stack pointer
-    void *brk;              // The first invalid vaddr (program break)
     bool wrong_arch;        // The ELF is compiled for the wrong arch
     bool dyn_exec;          // The ELF is a dynamic executable (not supported)
 

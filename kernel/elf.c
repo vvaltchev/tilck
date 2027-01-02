@@ -659,7 +659,6 @@ load_elf_program(const char *filepath,
 
     pinfo->stack = (void *) USERMODE_STACK_MAX;
     pinfo->entry = (void *) eh.header->e_entry;
-    pinfo->brk = (void *) brk;
 
 out:
     free_elf_headers(&eh);

@@ -36,9 +36,6 @@ struct process {
     int sid;                         /* process session ID (as in Linux)      */
     int parent_pid;
     pdir_t *pdir;
-
-    void *brk;
-    void *initial_brk;
     struct mappings_info *mi;
 
     struct list children;

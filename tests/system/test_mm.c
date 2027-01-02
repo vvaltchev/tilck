@@ -81,6 +81,61 @@ int cmd_brk2(int argc, char **argv)
     return 0;
 }
 
+/* A vforked child, that has our memory, moves the break to `new_brk` */
+static void brk3_in_vforked_child(char *new_brk)
+{
+    int pid, rc, wstatus;
+
+    if (!(pid = vfork()))
+        _exit((char *)syscall(SYS_brk, new_brk) != new_brk);
+
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+}
+
+static void brk3_set(char *new_brk)
+{
+    char *const res = (void *)syscall(SYS_brk, new_brk);
+    DEVSHELL_CMD_ASSERT(res == new_brk);
+}
+
+static void brk3_check(const char *exp_brk)
+{
+    char *const res = (void *)syscall(SYS_brk, 0);
+
+    printf("The break is at %p, expected: %p\n", res, exp_brk);
+    DEVSHELL_CMD_ASSERT(res == exp_brk);
+}
+
+/*
+ * The break is a part of the memory of a process: if a vforked child moves it,
+ * it moves for the parent too, which can go on from there.
+ */
+int cmd_brk3(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    char *orig_brk, *heap;
+
+    orig_brk = (void *)syscall(SYS_brk, 0);
+    heap = (void *)(((ulong)orig_brk + pg - 1) & ~(pg - 1));
+
+    brk3_set(heap + 16 * pg);
+    brk3_in_vforked_child(heap + 8 * pg);
+    brk3_check(heap + 8 * pg);
+    brk3_set(heap + 4 * pg);
+
+    brk3_in_vforked_child(heap + 8 * pg);
+    brk3_check(heap + 8 * pg);
+    memset(heap, 'b', 8 * pg);
+    brk3_set(heap + 16 * pg);
+    DEVSHELL_CMD_ASSERT(heap[8 * pg - 1] == 'b' && heap[8 * pg] == 0);
+
+    brk3_set(orig_brk);
+    return 0;
+}
+
 int cmd_mmap(int argc, char **argv)
 {
     void *arr[1024];

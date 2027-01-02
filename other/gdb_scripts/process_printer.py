@@ -30,9 +30,15 @@ class printer_struct_process:
 
         cwd = proc['str_cwd'].string()
         mi = "(null)"
+        brk = "(null)"
 
         if proc['mi']:
+
             mi = proc['mi'].dereference()
+
+            # The break is the end of the region of the heap
+            heap = mi['brk_region']
+            brk = bu.fixhex32(heap['vaddr'] + heap['len'])
 
         return [
             ("pid                ", proc['pid']),
@@ -40,8 +46,7 @@ class printer_struct_process:
             ("parent_pid         ", proc['parent_pid']),
             ("pgid               ", proc['pgid']),
             ("sid                ", proc['sid']),
-            ("brk                ", proc['brk']),
-            ("initial_brk        ", proc['initial_brk']),
+            ("brk                ", brk),
             ("children           ", children_arr),
             ("did_call_execve    ", proc['did_call_execve']),
             ("vforked            ", proc['vforked']),

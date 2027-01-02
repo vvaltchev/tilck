@@ -36,68 +36,74 @@ char page_size_buf[PAGE_SIZE] ALIGNED_AT(PAGE_SIZE);
  * only brk() maps and un-maps them.
  */
 
-/* The break and the length of its region change together */
-static void
-brk_set(struct process *pi, void *brk)
+/* The break is the end of the region of the heap */
+static void *
+brk_get(struct mappings_info *mi)
 {
-    struct mappings_info *const mi = pi->mi;
+    struct user_mapping *const br = mi->brk_region;
+
+    ASSERT(br != NULL);
+    return br->vaddrp + br->len;
+}
+
+static void
+brk_set(struct mappings_info *mi, void *brk)
+{
     struct user_mapping *const br = mi->brk_region;
 
     ASSERT(br != NULL);
 
     preempt_lock_acquire(&mi->aspace_lock);
     {
-        pi->brk = brk;
         br->len = (ulong)brk - br->vaddr;
     }
     preempt_lock_release(&mi->aspace_lock);
 }
 
 static void
-brk_shrink(struct process *pi, void *new_brk)
+brk_shrink(struct mappings_info *mi, void *new_brk)
 {
-    struct mappings_info *const mi = pi->mi;
-    void *const old_brk = pi->brk;
+    void *const old_brk = brk_get(mi);
 
     /*
      * That can fail, while to un-map a page cannot: it comes first. The page
      * tables remain private until we are done, as only a fork() of this
      * address space can share them again, and it needs our lock.
      */
-    if (make_ptables_private(pi->pdir, new_brk, (size_t)(old_brk - new_brk)))
+    if (make_ptables_private(mi->pdir, new_brk, (size_t)(old_brk - new_brk)))
         return; /* out of memory: the break doesn't move */
 
     /* First the region gets shorter, then the pages that it left go away */
-    brk_set(pi, new_brk);
+    brk_set(mi, new_brk);
 
     for (void *p = new_brk; p < old_brk; p += PAGE_SIZE) {
 
         preempt_lock_acquire(&mi->aspace_lock);
         {
-            unmap_page(pi->pdir, p, true);
+            unmap_page(mi->pdir, p, true);
         }
         preempt_lock_release(&mi->aspace_lock);
     }
 }
 
 static void
-brk_grow(struct process *pi, void *new_brk)
+brk_grow(struct mappings_info *mi, void *new_brk)
 {
-    struct mappings_info *const mi = pi->mi;
+    void *const old_brk = brk_get(mi);
     void *vaddr, *kernel_vaddr;
     ulong paddr;
     int rc;
 
     /* Just a look: nobody else maps a page there, see above */
-    for (vaddr = pi->brk; vaddr < new_brk; vaddr += PAGE_SIZE) {
+    for (vaddr = old_brk; vaddr < new_brk; vaddr += PAGE_SIZE) {
 
-        if (is_mapped(pi->pdir, vaddr))
+        if (is_mapped(mi->pdir, vaddr))
             return; // error: vaddr is already mapped!
     }
 
     /* OK, everything looks good here */
 
-    for (vaddr = pi->brk; vaddr < new_brk; vaddr += PAGE_SIZE) {
+    for (vaddr = old_brk; vaddr < new_brk; vaddr += PAGE_SIZE) {
 
         if (!(kernel_vaddr = kzmalloc(PAGE_SIZE)))
             break; /* we've allocated as much as possible */
@@ -106,7 +112,7 @@ brk_grow(struct process *pi, void *new_brk)
 
         preempt_lock_acquire(&mi->aspace_lock);
         {
-            rc = map_page(pi->pdir, vaddr, paddr, PAGING_FL_RWUS);
+            rc = map_page(mi->pdir, vaddr, paddr, PAGING_FL_RWUS);
 
             if (!rc)
                 pf_set_kind(paddr, PF_USER);
@@ -120,42 +126,38 @@ brk_grow(struct process *pi, void *new_brk)
     }
 
     /* The region grows when its new pages are there, up to where they are */
-    brk_set(pi, vaddr);
+    brk_set(mi, vaddr);
 }
 
 void *sys_brk(void *new_brk)
 {
-    struct task *ti = get_curr_task();
-    struct process *pi = ti->pi;
+    struct mappings_info *const mi = get_curr_proc()->mi;
     void *res;
 
     if (!new_brk)
-        return pi->brk;
+        return brk_get(mi);
 
     // TODO: check if Linux accepts non-page aligned addresses.
     // If yes, what to do? how to approx? truncation, round-up/round-down?
     if ((ulong)new_brk & OFFSET_IN_PAGE_MASK)
-        return pi->brk;
+        return brk_get(mi);
 
-    if (new_brk < pi->initial_brk)
-        return pi->brk;
+    if (new_brk < mi->brk_region->vaddrp)
+        return brk_get(mi); /* before the beginning of the heap */
 
     if ((ulong)new_brk >= MAX_BRK)
-        return pi->brk;
+        return brk_get(mi);
 
-    if (new_brk == pi->brk)
-        return pi->brk;
-
-    kmutex_lock(&pi->mi->layout_lock);
+    kmutex_lock(&mi->layout_lock);
     {
-        if (new_brk < pi->brk)
-            brk_shrink(pi, new_brk);
+        if (new_brk < brk_get(mi))
+            brk_shrink(mi, new_brk);
         else
-            brk_grow(pi, new_brk);
+            brk_grow(mi, new_brk); /* nothing to do, if it's the same */
 
-        res = pi->brk;
+        res = brk_get(mi);
     }
-    kmutex_unlock(&pi->mi->layout_lock);
+    kmutex_unlock(&mi->layout_lock);
     return res;
 }
 

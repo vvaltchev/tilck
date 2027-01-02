@@ -82,7 +82,6 @@ public:
                                              PROT_READ | PROT_WRITE);
 
         ASSERT_NE(pi.mi->brk_region, nullptr);
-        pi.brk = pi.initial_brk = heap;
 
         prev = get_curr_task();
         set_curr_task(&ti);
@@ -168,7 +167,7 @@ TEST_F(process_mm, brk_stops_where_the_memory_ends)
     set_map_page_limit(5);
 
     ASSERT_EQ(sys_brk(heap + 8 * pg), heap + 5 * pg);
-    EXPECT_EQ(pi.brk, heap + 5 * pg);
+    EXPECT_EQ(sys_brk(nullptr), heap + 5 * pg);
     EXPECT_EQ(heap_len(), 5 * pg);
     EXPECT_TRUE(mapped(heap + 4 * pg));
     EXPECT_FALSE(mapped(heap + 5 * pg));
