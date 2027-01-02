@@ -30,6 +30,10 @@ STATIC void fork_retain_all_handles(struct process *pi)
  * long, and the preemption is enabled meanwhile. Then all the rest, in a single
  * step: the child is made from what the parent is at that point, and only then
  * the others can see it. See fork_signals_begin() for the signals of a group.
+ *
+ * From when the preemption is enabled again, `child` cannot be used anymore: it
+ * can run and end before us and, if we ignore SIGCHLD, nobody waits for it. Its
+ * struct task goes away with its last task switch.
  */
 int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
 {
@@ -138,18 +142,13 @@ int do_fork(regs_t *user_regs, bool vfork, ulong child_sp)
 
         /*
          * If we're past schedule() then the vfork-completion code in
-         * process.c cleared vfork_stopped and ended our sleep.
+         * process.c cleared vfork_stopped and ended our sleep. There, it's the
+         * child itself that checks that it has left our address space.
          */
         ASSERT(!curr->vfork_stopped);
-
-        /* Check that the child died or called execve() */
-        ASSERT(
-            (child->pi->did_call_execve && !child->pi->vforked) ||
-            atomic_load(&child->state) == TASK_STATE_ZOMBIE
-        );
     }
 
-    return child->tid;
+    return pid;
 
 fail:
 

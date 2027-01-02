@@ -6,7 +6,12 @@
 
 void *kernel_initial_stack = NULL;
 
-void asm_save_regs_and_schedule(void *unused) { NOT_REACHED(); }
+bool __wrap_asm_save_regs_and_schedule(void *unused)
+{
+    NOT_REACHED();
+    return false;
+}
+
 void switch_to_initial_kernel_stack(void) { NOT_REACHED(); }
 void fault_resumable_call(u32 faults_mask,
                           void *func,

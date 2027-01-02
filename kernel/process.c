@@ -565,6 +565,11 @@ int kthread_join_all(const int *tids, size_t n, bool ignore_signals)
     return rc;
 }
 
+/*
+ * The current process is a vforked child: it has died or called execve(), and
+ * it doesn't use the address space of its parent anymore. So, the parent can go
+ * on. It will not look at us: by then, we might not exist.
+ */
 void
 unblock_parent_of_vforked_child(struct process *pi)
 {
@@ -577,6 +582,8 @@ unblock_parent_of_vforked_child(struct process *pi)
     ASSERT(parent != NULL);
     ASSERT(atomic_load(&parent->state) == TASK_STATE_SLEEPING);
     ASSERT(parent->vfork_stopped);
+    ASSERT(pi->mi != parent->pi->mi);
+    ASSERT(pi->pdir != parent->pi->pdir);
 
     parent->vfork_stopped = false;
     task_end_sleep(parent);

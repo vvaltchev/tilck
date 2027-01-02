@@ -22,21 +22,26 @@
  */
 
 #include <gtest/gtest.h>
+#include <functional>
 #include <vector>
 
+#include "mocking.h"
 #include "kernel_init_funcs.h"
 
 extern "C" {
     #include <tilck/common/basic_defs.h>
     #include <tilck/common/atomics.h>
     #include <tilck/kernel/sched.h>
+    #include <tilck/kernel/paging.h>
+    #include <tilck/kernel/process.h>
     #include <tilck/kernel/process_int.h>
+    #include <tilck/kernel/process_mm.h>
     #include <tilck/kernel/test/sched.h>
+    #include <tilck/kernel/fs/vfs.h>
     #include "kernel/wth_int.h" // private header
-
-    /* wth_wakeup() is wrapped by a stub: call the real one */
-    void __real_wth_wakeup(struct worker_thread *);
 }
+
+/* NOTE: wth_wakeup() is wrapped by a stub. The real one is in mocking.h */
 
 using namespace std;
 using namespace testing;
@@ -1264,4 +1269,166 @@ TEST_F(scheduler_fairness_test, fresh_fork_does_not_leapfrog)
     EXPECT_LE(r.ineligible_picks, 4u)
         << "fresh-fork workload had excessive ineligible picks "
            "(got " << r.ineligible_picks << ")";
+}
+
+
+/* =====================================================================
+ *            Category 5: a child that ends before its parent runs
+ * ===================================================================== */
+
+/*
+ * Runs `others` once, when the current task loses the CPU: because it calls the
+ * scheduler or, if `preempt` is there, the first time that it can be preempted
+ * and that function returns true.
+ */
+class other_tasks : public KernelSingleton {
+
+    void run_others() {
+        if (others)
+            exchange(others, nullptr)();
+    }
+
+public:
+
+    function<void()> others;
+    function<bool()> preempt;
+
+    bool asm_save_regs_and_schedule(void *) override {
+
+        run_others();
+        enable_preemption_nosched();       /* as the switch back to us does */
+        return true;
+    }
+
+    void enable_preemption() override {
+
+        KernelSingleton::enable_preemption();
+
+        if (preempt && is_preemption_enabled() && preempt()) {
+            disable_preemption();
+            run_others();
+            enable_preemption_nosched();
+        }
+    }
+};
+
+/* The current task is the one of a process that ignores SIGCHLD */
+class fork_sched_test : public scheduler_test {
+protected:
+
+    struct fs_ops fsops = {};
+    struct mnt_fs fs = {};
+    struct vfs_path saved_cwd = {};
+    struct task *parent = nullptr;
+    regs_t regs = {};
+    int saved_count = 0;
+
+    static int count_inode_ref(struct mnt_fs *, vfs_inode_ptr_t) {
+        return 1;
+    }
+
+    void SetUp() override {
+
+        struct process *const kernel_pi = kernel_process->pi;
+        pdir_t *const pdir = (pdir_t *)0x1000;       /* never accessed */
+
+        scheduler_test::SetUp();
+        fsops.retain_inode = &count_inode_ref;
+        fsops.release_inode = &count_inode_ref;
+        fs.fsops = &fsops;
+        atomic_store(&fs.ref_count, 1);
+        saved_cwd = kernel_pi->cwd;
+        kernel_pi->cwd.fs = &fs;
+        kernel_pi->cwd.fs_path.inode = this;         /* never accessed */
+
+        struct mappings_info *const mi = alloc_mappings_info(pdir);
+        ASSERT_NE(mi, nullptr);
+        parent = allocate_new_process(kernel_process, create_new_pid(), mi);
+        ASSERT_NE(parent, nullptr);
+        parent->state_regs = &regs;
+        atomic_store(&parent->state, TASK_STATE_RUNNABLE);
+        add_task(parent);
+        tasks.push_back(parent);
+        switch_curr_to(parent);
+
+        saved_count = get_preempt_disable_count();
+        force_enable_preemption();         /* a task's context */
+    }
+
+    void TearDown() override {
+
+        while (get_preempt_disable_count() < saved_count)
+            disable_preemption();
+
+        free_mappings_info(parent->pi->mi);
+        scheduler_test::TearDown();
+        kernel_process->pi->cwd = saved_cwd;
+    }
+
+    /*
+     * The child of `parent` runs, ends and goes away, as in terminate_process()
+     * and in the last switch of a task that nobody waits for. Then, its memory
+     * is of somebody else. Returns its pid.
+     */
+    int run_child_to_its_end() {
+
+        struct task *const child =
+            list_first_obj(&parent->pi->children, struct task, siblings_node);
+
+        struct process *const pi = child->pi;
+        const int pid = child->tid;
+
+        switch_curr_to(child);
+
+        if (pi->vforked)
+            vforked_child_transfer_dispose_mi(pi);
+        else
+            free_mappings_info(pi->mi);
+
+        pi->mi = nullptr;
+        pi->pdir = get_kernel_pdir();
+        pi->automatic_reaping = true;
+        task_change_state(child, TASK_STATE_ZOMBIE);
+
+        if (pi->vforked)
+            unblock_parent_of_vforked_child(pi);
+
+        switch_curr_to(parent);
+        free_mem_for_zombie_task(child);
+        memset((void *)child, 0xee, sizeof(struct task_and_process));
+        return pid;
+    }
+};
+
+/*
+ * With SIGCHLD ignored, nobody waits for the child: it can end and go away
+ * before its parent is back from fork() or vfork(), which return its pid.
+ */
+TEST_F(fork_sched_test, the_child_is_gone_when_its_parent_runs)
+{
+    for (const bool vfork : { false, true }) {
+
+        SCOPED_TRACE(vfork ? "vfork()" : "fork()");
+        int child_pid = 0;
+        int pid;
+
+        {
+            other_tasks sched;
+
+            /* fork() can be preempted before too, while there is no child */
+            if (!vfork) {
+                sched.preempt = [this] {
+                    return !list_is_empty(&parent->pi->children);
+                };
+            }
+
+            sched.others = [&] { child_pid = run_child_to_its_end(); };
+            pid = do_fork(&regs, vfork, 0);
+        }
+
+        EXPECT_GT(child_pid, 0);
+        EXPECT_EQ(pid, child_pid);
+        EXPECT_TRUE(list_is_empty(&parent->pi->children));
+        EXPECT_TRUE(is_preemption_enabled());
+    }
 }
