@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
 #include <tilck_gen_headers/config_mm.h>
+#include <tilck_gen_headers/config_userlim.h>
 #include <tilck_gen_headers/config_debug.h>
 
 #include <tilck/common/string_util.h>
@@ -45,6 +46,8 @@
 /* The stack of a program is in the last pages of the user space */
 #define USER_STACK_BEGIN                                              \
     (USERMODE_VADDR_END - KRN_USER_STACK_PAGES * PAGE_SIZE)
+
+STATIC_ASSERT(KRN_USER_STACK_PAGES >= USER_STACK_ARGS_PAGES);
 
 typedef int (*load_segment_func)(fs_handle *,
                                  struct elf_program_info *,
@@ -592,12 +595,12 @@ load_elf_program(const char *filepath,
      *
      * In the "NOCOW" case, all the pages are pre-allocated.
      * In the default case instead, most of the pages are zero-mapped and so,
-     * therefore, allocated on-demand. But, `USER_ARGS_PAGE_COUNT` pages are
-     * pre-allocated anyway.
+     * therefore, allocated on-demand. But, `USER_STACK_ARGS_PAGES` pages are
+     * pre-allocated anyway: execve() will write there, where it cannot fail.
      */
 
     const size_t pre_allocated_pages =
-        MMAP_NO_COW ? KRN_USER_STACK_PAGES : USER_ARGS_PAGE_COUNT;
+        MMAP_NO_COW ? KRN_USER_STACK_PAGES : USER_STACK_ARGS_PAGES;
 
     const size_t zero_mapped_pages = KRN_USER_STACK_PAGES - pre_allocated_pages;
 

@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/config_userlim.h>
+
 #include <tilck/common/string_util.h>
 #include <tilck/common/unaligned.h>
 #include <tilck/common/utils.h>
@@ -11,6 +13,7 @@
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/signal.h>
+#include <tilck/kernel/elf_loader.h>
 
 #include <linux/auxvec.h> // system header
 
@@ -399,6 +402,42 @@ void push_string_on_user_stack(regs_t *r, const char *str)
     }
 }
 
+/*
+ * The most that push_args_on_user_stack() can write on the stack. It has to fit
+ * in the pages that the loader has allocated for that: the preemption is
+ * disabled and a page to copy on write would need memory, in a point where
+ * nothing can fail.
+ *
+ *  - The text of all the strings. They are in the buffer where execve() copies
+ *    them from the user or, for the first program, on the command line of the
+ *    kernel, which is as long. A script adds its path and the first line of
+ *    each interpreter.
+ *
+ *  - For each string, its padding and its pointer.
+ *
+ *  - Seven words more: `argc`, the NULL at the end of each of the two arrays of
+ *    pointers, and the two entries of the aux array, of two words each. They
+ *    have some padding before, and there is some more at the end of the stack.
+ *
+ * NOTE: that's more than what is possible, as the buffer contains the pointers
+ * too. And when the user gives no environment, the default one takes much less
+ * than the padding and the pointers of USERAPP_MAX_ENV_COUNT strings.
+ */
+#define USER_ARGS_MAX_TEXT                                                   \
+    (ARGS_COPYBUF_SIZE + MAX_PATH + MAX_SCRIPT_REC * ELF_RAW_HEADER_SIZE)
+
+#define USER_ARGS_MAX_STRINGS                                                \
+    (USERAPP_MAX_ARGS_COUNT + USERAPP_MAX_ENV_COUNT)
+
+#define USER_ARGS_OTHER_WORDS                                               7
+
+STATIC_ASSERT(
+    USER_ARGS_MAX_TEXT                                               +
+    USER_ARGS_MAX_STRINGS * (USERMODE_STACK_ALIGN + sizeof(ulong))   +
+    USER_ARGS_OTHER_WORDS * sizeof(ulong)                            +
+    2 * USERMODE_STACK_ALIGN      <=      USER_STACK_ARGS_PAGES * PAGE_SIZE
+);
+
 int
 push_args_on_user_stack(regs_t *r,
                         const char *const *argv,
@@ -406,8 +445,8 @@ push_args_on_user_stack(regs_t *r,
                         const char *const *env,
                         u32 envc)
 {
-    ulong pointers[32];
-    ulong env_pointers[96];
+    ulong pointers[USERAPP_MAX_ARGS_COUNT];
+    ulong env_pointers[USERAPP_MAX_ENV_COUNT];
     ulong aligned_len, len, rem;
 
     if (argc > ARRAY_SIZE(pointers))
@@ -430,15 +469,7 @@ push_args_on_user_stack(regs_t *r,
 
     // make stack pointer align to 16 bytes
 
-    len = (
-        2 + // AT_NULL vector
-        2 + // AT_PAGESZ vector
-        1 + // mandatory final NULL pointer (end of 'env' ptrs)
-        envc +
-        1 + // mandatory final NULL pointer (end of 'argv')
-        argc +
-        1   // push argc as last (since it will be the first to be pop-ed)
-    ) * sizeof(ulong);
+    len = (argc + envc + USER_ARGS_OTHER_WORDS) * sizeof(ulong);
     aligned_len = round_up_at(len, USERMODE_STACK_ALIGN);
     rem = aligned_len - len;
 

@@ -24,6 +24,14 @@
  */
 
 #define USERAPP_MAX_ARGS_COUNT                                 32
+#define USERAPP_MAX_ENV_COUNT                                  96
+
+/*
+ * The pages of the stack of a new program that are allocated before it runs.
+ * execve() writes there the arguments and the environment: they always have to
+ * be enough, see push_args_on_user_stack().
+ */
+#define USER_STACK_ARGS_PAGES                                   2
 
 /*
  * The most bytes that one data system call moves: read(), write(),

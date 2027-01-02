@@ -17,6 +17,7 @@
 #include <sys/wait.h>
 
 #include "devshell.h"
+#include "sysenter.h"
 #include "test_common.h"
 
 /*
@@ -1089,18 +1090,26 @@ small_elf_exec(void)
     return WEXITSTATUS(wstatus);
 }
 
-/* Writes `small_elf` in a file, runs it as small_elf_exec() and removes it */
-static int
-small_elf_run(void)
+/* Writes `small_elf` in its file */
+static void
+small_elf_write(void)
 {
-    int fd, rc, res;
+    int fd, rc;
 
     fd = open(SMALL_ELF_PATH, O_CREAT | O_EXCL | O_WRONLY, 0755);
     DEVSHELL_CMD_ASSERT(fd >= 0);
     rc = write(fd, &small_elf, sizeof(small_elf));
     DEVSHELL_CMD_ASSERT(rc == sizeof(small_elf));
     close(fd);
+}
 
+/* Writes `small_elf` in a file, runs it as small_elf_exec() and removes it */
+static int
+small_elf_run(void)
+{
+    int rc, res;
+
+    small_elf_write();
     res = small_elf_exec();
     rc = unlink(SMALL_ELF_PATH);
     DEVSHELL_CMD_ASSERT(rc == 0);
@@ -1527,5 +1536,109 @@ int cmd_elf_ro_zeros(int argc, char **argv)
     }
 
     DEVSHELL_CMD_ASSERT(failures == 0);
+    return 0;
+}
+
+/* The most strings that Tilck accepts, and what each of them takes there */
+#define EX8_ARGS                       32
+#define EX8_ENV                        96
+#define EX8_STRING     "0123456789abcdef"       /* 32 bytes on the stack */
+#define EX8_BUF_SIZE   (USER_ARGS_PAGE_COUNT * 4096)
+#define EX8_NO_MEM                     99
+
+static void
+execve8_call_func(const char *name)
+{
+    const int rc = sysenter_call2(TILCK_CMD_SYSCALL,
+                                  TILCK_CMD_CALL_FUNC_0,
+                                  name);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+/*
+ * Runs the program of these tests while an allocation of the kernel fails, a
+ * later one in each round. Returns the exit code.
+ */
+static int
+execve8_round(char **argv, char **env)
+{
+    int fds[2], rc, pid, wstatus;
+    char c;
+
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        rc = read(fds[0], &c, 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+        execve8_call_func("test_fail_one_page_later");
+        execve(SMALL_ELF_PATH, argv, env);
+        _exit(errno == ENOMEM ? EX8_NO_MEM : 1);
+    }
+
+    close(fds[0]);
+
+    /* From here on, we write just to pages that we have written to already */
+    rc = write(fds[1], "g", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus));
+    close(fds[1]);
+    return WEXITSTATUS(wstatus);
+}
+
+/*
+ * execve() with the largest arguments that it accepts and no memory, at any
+ * point: it fails, or the program runs. It cannot be that the old program is
+ * gone and there is no memory for the arguments of the new one.
+ */
+int cmd_execve8(int argc, char **argv)
+{
+    static char long_string[EX8_BUF_SIZE];
+    char *new_argv[EX8_ARGS + 1], *new_env[EX8_ENV + 1];
+    size_t used = sizeof(new_argv) + sizeof(new_env);
+    int rc, pid, failures = 0;
+    long used_mem;
+
+    /* The second one tells if the functions of the kernel can be called */
+    if (!DEBUG_CHECKS || !get_kernel_used_mem(&used_mem)) {
+        printf("The kernel's allocations cannot fail here: test skipped\n");
+        return 0;
+    }
+
+    for (int i = 0; i < EX8_ARGS; i++)
+        new_argv[i] = EX8_STRING;
+
+    for (int i = 0; i < EX8_ENV; i++)
+        new_env[i] = EX8_STRING;
+
+    /* The last string takes all that is left in the buffer of the kernel */
+    used += (EX8_ARGS + EX8_ENV - 1) * sizeof(EX8_STRING);
+    memset(long_string, 'x', sizeof(long_string) - used - 1);
+    new_env[EX8_ENV - 1] = long_string;
+    new_argv[EX8_ARGS] = new_env[EX8_ENV] = NULL;
+
+    small_elf_reset();
+    small_elf_write();
+    execve8_call_func("test_fail_from_next_page");
+
+    while ((rc = execve8_round(new_argv, new_env)) == EX8_NO_MEM)
+        failures++;
+
+    /* The last failure is still there: this takes it */
+    pid = fork();
+
+    if (!pid)
+        _exit(0);
+
+    DEVSHELL_CMD_ASSERT(pid < 0 && errno == ENOMEM);
+    printf("After %d failures, exit code: %d\n", failures, rc);
+    DEVSHELL_CMD_ASSERT(rc == SMALL_ELF_EXIT_CODE);
+    DEVSHELL_CMD_ASSERT(failures > 0);
+    rc = unlink(SMALL_ELF_PATH);
+    DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }

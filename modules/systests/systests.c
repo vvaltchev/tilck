@@ -58,6 +58,23 @@ void test_fail_next_page(void)
 }
 
 /*
+ * The same for the allocations that a system call makes one after the other. At
+ * the first call of test_fail_one_page_later(), the next one will fail. At the
+ * second call, the one after that, and so on. The other function starts again.
+ */
+static u32 test_pages_before_failure;
+
+void test_fail_from_next_page(void)
+{
+    test_pages_before_failure = 0;
+}
+
+void test_fail_one_page_later(void)
+{
+    debug_kmalloc_inject_fail(test_pages_before_failure++, PAGE_SIZE);
+}
+
+/*
  * Makes the next allocation of a buffer for the FPU registers fail, or of
  * something larger.
  */
