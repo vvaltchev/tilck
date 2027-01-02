@@ -880,7 +880,7 @@ its terminal keeps out one that looks for a free process id.</p>
 <tr><td>12</td><td><a href="#g-out">The way out of a system call</a></td><td>5</td><td>&mdash;</td><td><span class="h-U">open</span>: a signal frame copied to the user stack</td><td><span class="nw"><span class="cl d" title="it stays raw: scheduler, switch, or the locks themselves">d</span>&times;5</span></td></tr>
 <tr><td>13</td><td><a href="#g-heap">The heaps of kmalloc()</a></td><td>0</td><td>10: <code>kmalloc_lock</code></td><td><span class="h-U">open</span>: a search among all the blocks of a heap, a walk of all the small heaps</td><td>&mdash;</td></tr>
 <tr><td>14</td><td><a href="#g-hivm">The heap of the kernel's high addresses</a></td><td>0</td><td>4: <code>hi_vmem_lock</code></td><td><span class="h-A">open: allocator</span>: a search in its tree of blocks</td><td>&mdash;</td></tr>
-<tr><td>15</td><td><a href="#g-gdt">The descriptors of the i386 GDT</a></td><td>0</td><td>3: <code>gdt_lock</code></td><td><span class="h-U">open</span>: a copy of the whole table, with two allocations</td><td>&mdash;</td></tr>
+<tr><td>15</td><td><a href="#g-gdt">The descriptors of the i386 GDT</a></td><td>0</td><td>&mdash;</td><td><span class="pill ok">removed on 2027-01-01</span>: no lock, the table has a fixed size</td><td>&mdash;</td></tr>
 <tr><td>16</td><td><a href="#g-flock">Who uses a file as a program</a></td><td>0</td><td>2: <code>pss_tree_lock</code></td><td><span class="h-A">open: allocator</span>: a small allocation</td><td>&mdash;</td></tr>
 <tr><td>17</td><td><a href="#g-clock">The clocks and the CPU time counters</a></td><td>2</td><td>2: <code>sched_lock</code>, an <code>irq_lock</code></td><td><span class="h-U">open</span>: the clock of the PC, while it updates itself</td><td><span class="nw"><span class="cl d" title="it stays raw: scheduler, switch, or the locks themselves">d</span>&times;2</span></td></tr>
 <tr><td>18</td><td><a href="#g-defer">The deferred callbacks of the timers</a></td><td>1</td><td>&mdash;</td><td><span class="h-U">open</span>: the callback</td><td><span class="cl d" title="it stays raw: scheduler, switch, or the locks themselves">d</span></td></tr>
@@ -1536,7 +1536,8 @@ would take twice the same instance.</p>
     <code>sched_count_proc_in_group()</code>,
     <code>sched_get_session_of_group()</code>,
     <code>trace_signal_delivered_int()</code>.</li>
-<li>The GDT: <code>gdt_expand()</code>, <code>gdt_add_entry()</code>.</li>
+<li>The GDT: <code>gdt_expand()</code>, <code>gdt_add_entry()</code>. Both
+    are gone since 2027-01-01: see <a href="#g-gdt">its group</a>.</li>
 <li>A terminal: <code>set_curr_tty()</code>,
     <code>tty_set_medium_raw_mode()</code>, <code>tty_set_raw_mode()</code>,
     <code>tty_send_reply()</code>; the last one inside a draw unit.</li>
@@ -1837,7 +1838,9 @@ deferred timers and <code>tty_set_raw_mode()</code>.</p>
 <li><b><code>gdt_expand()</code></b> (<code>kernel/arch/i386/gdt.c</code>),
     when the second allocation fails, frees the first one with the number of
     the entries as its size, and not the bytes. And its limit is 65,536
-    entries, while a GDT has 8,192 at most.</li>
+    entries, while a GDT has 8,192 at most.
+    <span class="pill ok">gone on 2027-01-01</span> The table does not grow any
+    more.</li>
 <li><b>For the threads:</b> <code>do_mmap()</code> creates the heap of the
     addresses, and makes the pages read-only, outside its preemption-disabled
     section. Fine with one thread; with two, the first can happen twice, and a
@@ -2340,7 +2343,7 @@ push. A 17th commit fixes an older defect that the review met there.</p>
 <tr id="g-times"><td>22</td><td>The time of the last change of a device file</td><td>4</td><td>&mdash;</td><td><code>devfs_mtime_lock</code>, <code>sysfs_mtime_lock</code></td><td>one global for each file system</td></tr>
 <tr id="g-draw"><td>3</td><td>Drawing on a terminal, and <code>printk()</code></td><td>3</td><td>&mdash;</td><td><code>drawing_lock</code></td><td>global, in <code>kernel/printk.c</code></td></tr>
 <tr><td>10</td><td>The controlling terminal and its foreground group</td><td>3</td><td>&mdash;</td><td><code>tty_lock</code>, <code>tasks_lock</code></td><td>both, one inside the other</td></tr>
-<tr id="g-gdt"><td>15</td><td>The descriptors of the i386 GDT</td><td>3</td><td>&mdash;</td><td><code>gdt_lock</code></td><td>global, in <code>kernel/arch/i386/gdt.c</code></td></tr>
+<tr id="g-gdt"><td>15</td><td>The descriptors of the i386 GDT</td><td>3</td><td>&mdash;</td><td><code>gdt_lock</code></td><td>global, in <code>kernel/arch/i386/gdt.c</code>. <span class="pill ok">gone on 2027-01-01</span> The GDT has just a copy of the entries of the current task now, and only that task, or the switch to it, writes them: no lock is needed</td></tr>
 <tr id="g-fpu"><td>4</td><td>The FPU registers, while the kernel uses them</td><td>2</td><td>&mdash;</td><td><code>fpu_context_lock</code></td><td>global, one for each architecture</td></tr>
 <tr id="g-screen"><td>7</td><td>Which terminal is on the screen</td><td>2</td><td>&mdash;</td><td><code>curr_tty_lock</code></td><td>global, in <code>kernel/tty/tty.c</code></td></tr>
 <tr id="g-flock"><td>16</td><td>Who uses a file as a program</td><td>2</td><td>&mdash;</td><td><code>pss_tree_lock</code></td><td>one in each <code>struct mnt_fs</code></td></tr>

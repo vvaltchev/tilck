@@ -344,9 +344,9 @@ the 10000: the locks that disable the interrupts, from 11000 to 15000. They are 
 <h2 id="short">1. The short version</h2>
 
 <div class="stats">
-<div class="stat"><b>32</b><span>locks with a name, and the 18 of ACPICA as one group</span></div>
+<div class="stat"><b>34</b><span>locks with a name, and the 18 of ACPICA as one group</span></div>
 <div class="stat"><b>284</b><span>pairs found: &ldquo;A is held when B is taken&rdquo;</span></div>
-<div class="stat"><b>26</b><span>ranks, numbered up to 10000 with room between them</span></div>
+<div class="stat"><b>27</b><span>ranks, numbered up to 10000 with room between them</span></div>
 <div class="stat"><b>5</b><span>places that took two locks against the list: all changed</span></div>
 </div>
 
@@ -606,9 +606,6 @@ today.</p>
 <tr><td class="num">7300</td><td class="r">PSS_TREE</td><td class="n">mnt_fs.pss_tree_lock</td><td>one in each file system</td>
     <td>The tree of the files in use as a program or for writing</td>
     <td><b>No tie with the three above.</b></td></tr>
-<tr><td class="num">7600</td><td class="r">GDT</td><td class="n">gdt_lock</td><td>global, i386</td>
-    <td>The descriptors of the GDT</td>
-    <td><b>No tie with its neighbours.</b></td></tr>
 <tr><td class="num">7900</td><td class="r">HI_VMEM</td><td class="n">hi_vmem_lock</td><td>global</td>
     <td>The heap of the high addresses</td>
     <td>Inside <code>TASKS</code> (the stack of a new task) and inside ACPICA.</td></tr>
@@ -628,6 +625,10 @@ today.</p>
 <p class="cap">What is innermost of all has no rank: the wake-up of a task and
 the sections with the interrupts disabled. They are used under every lock and
 take none.</p>
+<p class="cap">Until 2027-01-01 there was one more rank, <code>GDT</code>, 7600,
+for the <code>gdt_lock</code> of i386. The GDT has a fixed size now: what
+belongs to a task is in the task, and only the switch to that task, or the task
+itself, copies it there. So there is nothing to lock.</p>
 
 <details class="more">
 <summary>Details: the chains that the code really follows, the longest ones</summary>
