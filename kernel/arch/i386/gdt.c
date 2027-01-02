@@ -3,7 +3,6 @@
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 
-#include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/irq_lock.h>
@@ -15,39 +14,36 @@
 #include "gdt_int.h"
 #include "double_fault.h"
 
-static struct gdt_entry initial_gdt_in_bss[8];
-static s32 initial_gdt_refcount_in_bss[ARRAY_SIZE(initial_gdt_in_bss)];
-
-static u32 gdt_size = ARRAY_SIZE(initial_gdt_in_bss);
-static struct gdt_entry *gdt = initial_gdt_in_bss;
-static s32 *gdt_refcount = initial_gdt_refcount_in_bss;
-
 /*
- * The GDT has two locks, because both our code and the CPU read it.
+ * The CPU reads an entry of this table when a segment register is loaded with
+ * its selector and when a program asks about the selector, which it can do at
+ * any time: with `lsl`, `lar`, `verr` and `verw`. There are two kinds of
+ * entries, each with its own rule:
  *
- * gdt_lock is for our code, and it's held for a whole operation: to look for a
- * free entry and use it, to copy the table to a bigger one, or to change the
- * slots of a process (`gdt_entries`). Only the tasks change the GDT, so nothing
- * changes there in the meanwhile. fork(), execve() and exit() do not acquire it
- * to add or drop a reference to an entry, but they do that with the preemption
- * disabled.
- */
-static struct preempt_lock gdt_lock = STATIC_PREEMPT_LOCK(LRANK_GDT);
-
-/*
- * This one is for the CPU, and it's held just for the change itself, also by
- * who holds gdt_lock. It guards `gdt`, `gdt_size`, `gdt_refcount` and all the
- * entries.
+ *  - The ones of the kernel, which has there also the two segments of user mode
+ *    that every program has. We write them at boot, before the CPU uses the
+ *    table, and never after that. Only the CPU changes them then: it sets the
+ *    accessed bit of a segment and the busy bit of a TSS.
  *
- * The CPU reads an entry whenever it loads a segment register. At an interrupt,
- * it does that for the segments of the kernel and, when the handler returns,
- * for the ones of the interrupted code: see kernel_entry_common and
- * kernel_exit_common. It must not find there an entry half written, as that
- * takes more than one step, nor a table with the size of another one. If the
- * interrupted code is in the kernel, its segments are always the same two, but
- * who changes an entry does not have to rely on that.
+ *  - The ones of the current user task: its thread areas and the LDT of its
+ *    process. Here there is just a copy, for the CPU: each task has its own
+ *    ones, always with the same numbers, and the switch to a task writes them.
+ *
+ *    Who writes them: gdt_load_user_entries(), with the preemption disabled. It
+ *    is called by the switch to a user task and, when the current task changes
+ *    its own areas, by set_thread_area(). Nobody else.
+ *
+ *    Who makes the CPU read them: the program itself, or the kernel on its way
+ *    back to user mode, when it loads the segments that the program had. In
+ *    both cases the current task is the one that they belong to.
+ *
+ *    That's why there is no lock. An interrupt handler uses only the segments
+ *    of the kernel. If it comes in the middle of a write, the code that it goes
+ *    back to has the segments of the kernel too. If it comes in user mode,
+ *    nobody is writing: the entries can change before the return only if
+ *    another task runs, and then the switch back to this one writes them again.
  */
-static struct irq_lock gdt_table_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
+static struct gdt_entry gdt[GDT_ENTRIES_COUNT] ALIGNED_AT(8);
 
 /*
  * Tilck doesn't use i386's tasks because they don't exist in many
@@ -82,10 +78,7 @@ struct tss_entry tss_array[2] ALIGNED_AT(PAGE_SIZE);
  */
 static struct irq_lock tss_lock = STATIC_IRQ_LOCK(LRANK_IRQ_LEAF);
 
-static void load_gdt(struct gdt_entry *gdt, u32 entries_count);
-
-
-void
+static void
 gdt_set_entry(struct gdt_entry *e,
               ulong base,
               ulong limit,
@@ -95,10 +88,10 @@ gdt_set_entry(struct gdt_entry *e,
     /*
      * This function is supposed to be used only for gdt_entry elements NOT in
      * gdt (like &gdt[3]). Usually, `e` is just pointer to variable on the stack
-     * later passed as argument to set_entry_num().
+     * later copied to the GDT as a whole.
      */
 
-    ASSERT(!IN_RANGE(e, gdt, gdt + gdt_size));
+    ASSERT(!IN_RANGE(e, gdt, gdt + ARRAY_SIZE(gdt)));
 
     ASSERT(limit <= GDT_LIMIT_MAX); /* limit is only 20 bits */
     ASSERT(flags <= 0xf); /* flags is 4 bits */
@@ -114,150 +107,83 @@ gdt_set_entry(struct gdt_entry *e,
     e->flags = flags & 0xf;
 }
 
-static void
-set_entry_num(u32 n, struct gdt_entry *e)
+static u64 gdt_entry_to_u64(const struct gdt_entry *e)
 {
-    irq_lock_acquire(&gdt_table_lock);
-    {
-        ASSERT(n < gdt_size);
-        ASSERT(gdt_refcount[n] >= 0);
-
-        gdt[n] = *e;
-        gdt_refcount[n]++;
-    }
-    irq_lock_release(&gdt_table_lock);
+    u64 val;
+    memcpy(&val, e, sizeof(val));
+    return val;
 }
 
-void gdt_clear_entry(u32 n)
-{
-    irq_lock_acquire(&gdt_table_lock);
-    {
-        ASSERT(n < gdt_size);
-        ASSERT(gdt_refcount[n] > 0);
-
-        if (--gdt_refcount[n] == 0) {
-            bzero(&gdt[n], sizeof(struct gdt_entry));
-        }
-    }
-    irq_lock_release(&gdt_table_lock);
-}
-
-void gdt_entry_inc_ref_count(u32 n)
-{
-    irq_lock_acquire(&gdt_table_lock);
-    {
-        ASSERT(n < gdt_size);
-        ASSERT(gdt_refcount[n] > 0);
-        ASSERT(gdt[n].access);
-
-        gdt_refcount[n]++;
-    }
-    irq_lock_release(&gdt_table_lock);
-}
-
-static void
-set_entry_num2(u32 n,
-               ulong base,
-               ulong limit,
-               u8 access,
-               u8 flags)
+/* Write an entry of the kernel, at boot: see the rules above */
+void
+gdt_set_kernel_entry(u32 n, ulong base, ulong limit, u8 access, u8 flags)
 {
     struct gdt_entry e;
+
+    ASSERT(!are_interrupts_enabled());
+    ASSERT(n < ARRAY_SIZE(gdt));
+
     gdt_set_entry(&e, base, limit, access, flags);
-    set_entry_num(n, &e);
+    gdt[n] = e;
 }
 
-static NODISCARD int gdt_expand(void)
+/*
+ * Write an entry of the current user task, if it's not there already. Returns
+ * true if it has changed.
+ */
+static ALWAYS_INLINE bool gdt_load_user_entry(u32 n, u64 val)
 {
-    u32 old_gdt_size;
-    u32 new_size;
-    void *old_gdt_ptr;
-    void *old_gdt_refcount_ptr;
-    void *new_gdt;
-    void *new_gdt_refcount;
+    u64 *const entry = (void *)&gdt[n];
 
-    ASSERT(are_interrupts_enabled());
-    preempt_lock_acquire(&gdt_lock);
-    {
-        old_gdt_ptr = gdt;
-        old_gdt_refcount_ptr = gdt_refcount;
-        old_gdt_size = gdt_size;
-        new_size = gdt_size * 2;
+    if (*entry == val)
+        return false;
 
-        if (new_size > 64 * KB) {
-            preempt_lock_release(&gdt_lock);
-            return -ENOMEM;
-        }
-
-        new_gdt = kzalloc_array_obj(struct gdt_entry, new_size);
-
-        if (!new_gdt) {
-            preempt_lock_release(&gdt_lock);
-            return -ENOMEM;
-        }
-
-        new_gdt_refcount = kzalloc_array_obj(s32, new_size);
-
-        if (!new_gdt_refcount) {
-            kfree2(new_gdt, new_size);
-            preempt_lock_release(&gdt_lock);
-            return -1;
-        }
-
-        memcpy(new_gdt, gdt, sizeof(struct gdt_entry) * gdt_size);
-        memcpy(new_gdt_refcount, gdt_refcount, sizeof(s32) * gdt_size);
-
-        irq_lock_acquire(&gdt_table_lock);
-        {
-            gdt = new_gdt;
-            gdt_size = new_size;
-            gdt_refcount = new_gdt_refcount;
-            load_gdt(new_gdt, new_size);
-        }
-        irq_lock_release(&gdt_table_lock);
-    }
-    preempt_lock_release(&gdt_lock);
-
-    if (old_gdt_ptr != initial_gdt_in_bss) {
-
-        ASSERT(old_gdt_refcount_ptr != initial_gdt_refcount_in_bss);
-
-        kfree_array_obj(old_gdt_ptr, struct gdt_entry, old_gdt_size);
-        kfree_array_obj(old_gdt_refcount_ptr, s32, old_gdt_size);
-    }
-
-    return 0;
+    *entry = val;
+    return true;
 }
 
-int gdt_add_entry(struct gdt_entry *e)
+static void gdt_load_ldt_entry(struct process *pi)
 {
-    int rc = -1;
-
-    preempt_lock_acquire(&gdt_lock);
-    {
-        for (u32 n = 1; n < gdt_size; n++) {
-            if (!gdt[n].access) {
-                set_entry_num(n, e);
-                rc = (int)n;
-                break;
-            }
-        }
-    }
-    preempt_lock_release(&gdt_lock);
-    return rc;
-}
-
-static int gdt_add_ldt_entry(void *ldt_ptr, u32 size)
-{
+    const arch_proc_members_t *const arch = get_proc_arch_fields(pi);
     struct gdt_entry e;
+    u64 val = 0;
 
-    gdt_set_entry(&e,
-                  (ulong) ldt_ptr,
-                  size,
-                  GDT_DESC_TYPE_LDT,
-                  GDT_GRAN_BYTE | GDT_32BIT);
+    if (UNLIKELY(arch->ldt != NULL)) {
 
-    return gdt_add_entry(&e);
+        gdt_set_entry(&e,
+                      (ulong)arch->ldt,
+                      arch->ldt_size * sizeof(struct gdt_entry) - 1,
+                      GDT_DESC_TYPE_LDT,
+                      GDT_GRAN_BYTE | GDT_32BIT);
+
+        val = gdt_entry_to_u64(&e);
+    }
+
+    /*
+     * The CPU keeps what it has read there: if it changes, load it again. With
+     * no LDT before and no LDT now, nothing is loaded. That's right only as the
+     * boot has loaded the null one: see init_segmentation().
+     */
+    if (UNLIKELY(gdt_load_user_entry(GDT_IDX_LDT, val)))
+        load_ldt(val ? GDT_IDX_LDT : GDT_IDX_NULL, 0);
+}
+
+/*
+ * Write in the GDT the entries of `ti`, that is or is going to be the current
+ * task: see the rules above. In the common case, nothing changes: a task has
+ * often the same areas of the one that was there before, or none as that one.
+ */
+void gdt_load_user_entries(struct task *ti)
+{
+    const u64 *const areas = get_task_arch_fields(ti)->thread_areas;
+
+    ASSERT(!is_preemption_enabled());
+    ASSERT(!is_kernel_thread(ti));
+
+    for (u32 i = 0; i < THREAD_AREAS_COUNT; i++)
+        gdt_load_user_entry(GDT_IDX_THREAD_AREAS + i, areas[i]);
+
+    gdt_load_ldt_entry(ti->pi);
 }
 
 void set_kernel_stack(ulong stack)
@@ -280,16 +206,15 @@ struct gdt_ptr_desc {
 
 } PACKED;
 
-static void load_gdt(struct gdt_entry *g, u32 entries_count)
+static void load_gdt(void)
 {
     struct gdt_ptr_desc gdt_ptr;
 
     ASSERT(!are_interrupts_enabled());
-    ASSERT(entries_count <= 64 * KB);
 
     gdt_ptr = (struct gdt_ptr_desc) {
-        .size_minus_one = (u16)(sizeof(struct gdt_entry) * entries_count - 1),
-        .gdt_vaddr = g,
+        .size_minus_one = (u16)(sizeof(gdt) - 1),
+        .gdt_vaddr = gdt,
     };
 
     asmVolatile("lgdt (%0)"
@@ -340,48 +265,58 @@ void init_segmentation(void)
     ASSERT(!are_interrupts_enabled());
 
     /* Our NULL descriptor */
-    set_entry_num2(0, 0, 0, 0, 0);
+    gdt_set_kernel_entry(GDT_IDX_NULL, 0, 0, 0, 0);
 
     /* Kernel code segment */
-    set_entry_num2(1,
-                   0,              /* base addr */
-                   GDT_LIMIT_MAX,  /* full 4-GB segment */
-                   GDT_ACC_REG | GDT_ACCESS_PL0 | GDT_ACCESS_RW | GDT_ACCESS_EX,
-                   GDT_GRAN_4KB | GDT_32BIT);
+    gdt_set_kernel_entry(
+        GDT_IDX_KERNEL_CODE,
+        0,              /* base addr */
+        GDT_LIMIT_MAX,  /* full 4-GB segment */
+        GDT_ACC_REG | GDT_ACCESS_PL0 | GDT_ACCESS_RW | GDT_ACCESS_EX,
+        GDT_GRAN_4KB | GDT_32BIT
+    );
 
     /* Kernel data segment */
-    set_entry_num2(2,
-                   0,
-                   GDT_LIMIT_MAX,
-                   GDT_ACC_REG | GDT_ACCESS_PL0 | GDT_ACCESS_RW,
-                   GDT_GRAN_4KB | GDT_32BIT);
+    gdt_set_kernel_entry(
+        GDT_IDX_KERNEL_DATA,
+        0,
+        GDT_LIMIT_MAX,
+        GDT_ACC_REG | GDT_ACCESS_PL0 | GDT_ACCESS_RW,
+        GDT_GRAN_4KB | GDT_32BIT
+    );
 
     /* Usermode code segment */
-    set_entry_num2(3,
-                   0,
-                   GDT_LIMIT_MAX,
-                   GDT_ACC_REG | GDT_ACCESS_PL3 | GDT_ACCESS_RW | GDT_ACCESS_EX,
-                   GDT_GRAN_4KB | GDT_32BIT);
+    gdt_set_kernel_entry(
+        GDT_IDX_USER_CODE,
+        0,
+        GDT_LIMIT_MAX,
+        GDT_ACC_REG | GDT_ACCESS_PL3 | GDT_ACCESS_RW | GDT_ACCESS_EX,
+        GDT_GRAN_4KB | GDT_32BIT
+    );
 
     /* Usermode data segment */
-    set_entry_num2(4,
-                   0,
-                   GDT_LIMIT_MAX,
-                   GDT_ACC_REG | GDT_ACCESS_PL3 | GDT_ACCESS_RW,
-                   GDT_GRAN_4KB | GDT_32BIT);
+    gdt_set_kernel_entry(
+        GDT_IDX_USER_DATA,
+        0,
+        GDT_LIMIT_MAX,
+        GDT_ACC_REG | GDT_ACCESS_PL3 | GDT_ACCESS_RW,
+        GDT_GRAN_4KB | GDT_32BIT
+    );
 
     /* GDT entry for our TSS */
-    set_entry_num2(5,
-                   (ulong)&tss_array[TSS_MAIN],  /* TSS addr */
-                   sizeof(tss_array[TSS_MAIN]),  /* limit: struct TSS size */
-                   GDT_DESC_TYPE_TSS | GDT_ACCESS_PL0,
-                   GDT_GRAN_BYTE | GDT_32BIT);
+    gdt_set_kernel_entry(
+        GDT_IDX_TSS,
+        (ulong)&tss_array[TSS_MAIN],  /* TSS addr */
+        sizeof(tss_array[TSS_MAIN]),  /* limit: struct TSS size */
+        GDT_DESC_TYPE_TSS | GDT_ACCESS_PL0,
+        GDT_GRAN_BYTE | GDT_32BIT
+    );
 
     /* Register other special GDT entires */
     register_double_fault_tss_entry();
 
     /* Load the GDT */
-    load_gdt(gdt, gdt_size);
+    load_gdt();
 
     load_kernel_segments();
 
@@ -390,10 +325,10 @@ void init_segmentation(void)
      * address 0. With a selector of that table, a program would make the CPU
      * read there, and that's a page fault of the kernel.
      */
-    load_ldt(0 /* null descriptor */, 0);
+    load_ldt(GDT_IDX_NULL, 0);
 
     /* Load the TSS */
-    load_tss(5 /* TSS index in GDT */, 0 /* priv. level */);
+    load_tss(GDT_IDX_TSS, 0 /* priv. level */);
 }
 
 static void DEBUG_set_thread_area(struct user_desc *d)
@@ -420,51 +355,24 @@ static void DEBUG_set_thread_area(struct user_desc *d)
                      d->useable);
 }
 
-static int find_available_slot_in_user_task(void)
-{
-    struct process *pi = get_curr_proc();
-    arch_proc_members_t *arch = get_proc_arch_fields(pi);
-
-    for (int i = 0; i < ARRAY_SIZE(arch->gdt_entries); i++)
-        if (!arch->gdt_entries[i])
-            return i;
-
-    return -1;
-}
-
-static int get_user_task_slot_for_gdt_entry(u32 gdt_entry_num)
-{
-    struct process *pi = get_curr_proc();
-    arch_proc_members_t *arch = get_proc_arch_fields(pi);
-
-    for (int i = 0; i < ARRAY_SIZE(arch->gdt_entries); i++)
-        if (arch->gdt_entries[i] == gdt_entry_num)
-            return i;
-
-    return -1;
-}
-
-static void gdt_set_slot(struct process *pi, u16 slot, u16 gdt_index)
-{
-    get_proc_arch_fields(pi)->gdt_entries[slot] = gdt_index;
-}
-
+/*
+ * A thread area belongs to the task that asks for it: nobody else sees it, and
+ * it goes away with the task or with its program. See the rules of the GDT.
+ */
 int sys_set_thread_area(void *arg)
 {
-    int slot;
+    struct task *const curr = get_curr_task();
+    u64 *const areas = get_task_arch_fields(curr)->thread_areas;
     struct user_desc dc;
-    int rc = 0;
     struct gdt_entry e = {0};
     struct user_desc *ud = arg;
+    u32 slot;
 
-    rc = copy_from_user(&dc, ud, sizeof(struct user_desc));
-
-    if (rc != 0)
+    if (copy_from_user(&dc, ud, sizeof(struct user_desc)))
         return -EFAULT;
 
-    preempt_lock_acquire(&gdt_lock);
-
     if (!(dc.flags == USER_DESC_FLAGS_EMPTY && !dc.base_addr && !dc.limit)) {
+
         /* A limit has 20 bits: as on Linux, the other ones are ignored */
         gdt_set_entry(&e, dc.base_addr, dc.limit & GDT_LIMIT_MAX, 0, 0);
         e.s = 1;
@@ -475,89 +383,50 @@ int sys_set_thread_area(void *arg)
         e.g = dc.limit_in_pages;
         e.avl = dc.useable;
         e.p = !dc.seg_not_present;
+
+        /*
+         * The CPU sets this bit in the GDT when it loads the segment. If it's
+         * there since the beginning, the entry remains equal to our copy, and
+         * the switch to this task does not have to write it again.
+         */
+        e.type |= GDT_ACCESS_ACC;
+
     } else {
+
         /* The user passed an empty descriptor: entry_number cannot be -1 */
-        if (dc.entry_number == INVALID_ENTRY_NUM) {
-            rc = -EINVAL;
-            goto out;
-        }
+        if (dc.entry_number == INVALID_ENTRY_NUM)
+            return -EINVAL;
     }
 
     if (dc.entry_number == INVALID_ENTRY_NUM) {
 
-        slot = find_available_slot_in_user_task();
-
-        if (slot < 0) {
-            rc = -ESRCH;
-            goto out;
+        for (slot = 0; slot < THREAD_AREAS_COUNT; slot++) {
+            if (!areas[slot])
+                break;
         }
 
-        dc.entry_number = (u32)gdt_add_entry(&e);
+        if (slot == THREAD_AREAS_COUNT)
+            return -ESRCH;
 
-        if (dc.entry_number == INVALID_ENTRY_NUM) {
+        dc.entry_number = GDT_IDX_THREAD_AREAS + slot;
 
-            rc = gdt_expand();
+    } else {
 
-            if (rc < 0) {
-                rc = -ESRCH;
-                goto out;
-            }
+        slot = dc.entry_number - GDT_IDX_THREAD_AREAS;
 
-            dc.entry_number = (u32)gdt_add_entry(&e);
-            ASSERT(dc.entry_number != INVALID_ENTRY_NUM);
-        }
-
-        gdt_set_slot(get_curr_proc(), (u16)slot, (u16)dc.entry_number);
-        goto out;
+        if (slot >= THREAD_AREAS_COUNT)
+            return -EINVAL; /* also when the number is too low: it wraps */
     }
 
-    /* Handling the case where the user specified a GDT entry number */
-
-    slot = get_user_task_slot_for_gdt_entry(dc.entry_number);
-
-    if (slot < 0) {
-        /* A GDT entry with that index has never been allocated by this task */
-
-        if (dc.entry_number >= gdt_size || gdt[dc.entry_number].access) {
-            /* The entry is out-of-bounds or it's used by another task */
-            rc = -EINVAL;
-            goto out;
-        }
-
-        /* The entry is available, now find a slot */
-        slot = find_available_slot_in_user_task();
-
-        if (slot < 0) {
-            /* Unable to find a free slot in this struct task struct */
-            rc = -ESRCH;
-            goto out;
-        }
-
-        gdt_set_slot(get_curr_proc(), (u16)slot, (u16)dc.entry_number);
+    disable_preemption();
+    {
+        areas[slot] = gdt_entry_to_u64(&e);
+        gdt_load_user_entries(curr);
     }
+    enable_preemption();
 
-    ASSERT(dc.entry_number < gdt_size);
-
-    set_entry_num(dc.entry_number, &e);
-
-    /*
-     * We're here because either we found a slot already containing this index
-     * (therefore it must be valid) or the index is in-bounds and it is free.
-     */
-
-out:
-    preempt_lock_release(&gdt_lock);
-
-    if (!rc) {
-
-        /*
-         * Positive case: we get here with rc = SUCCESS, now flush back the
-         * the struct user_desc (we might have changed its entry_number).
-         */
-        rc = copy_to_user(ud, &dc, sizeof(struct user_desc));
-    }
-
-    return rc;
+    /* We might have changed the entry_number */
+    return copy_to_user(ud, &dc, sizeof(struct user_desc));
 }
 
 void copy_main_tss_on_regs(regs_t *ctx)

@@ -3,7 +3,10 @@
 
 #pragma once
 #include <tilck/common/basic_defs.h>
+#include <tilck/kernel/hal.h>
 #include <tilck/kernel/arch/i386/tss.h>
+
+struct task;
 
 /* Limit is 20 bit */
 #define GDT_LIMIT_MAX (0x000FFFFF)
@@ -110,6 +113,29 @@ struct gdt_entry {
 
 } PACKED;
 
+STATIC_ASSERT(sizeof(struct gdt_entry) == sizeof(u64));
+
+/*
+ * The entries of the GDT. The first five are also in the selectors defined in
+ * asm_defs.h. For who can write each of them, and when, see gdt.c.
+ *
+ * The numbers of the thread areas are the same for every task, but they are not
+ * an interface: a program has to use the number that set_thread_area() returns,
+ * never a fixed one. On a 64-bit Linux, for example, they are others.
+ */
+#define GDT_IDX_NULL                   0
+#define GDT_IDX_KERNEL_CODE            1
+#define GDT_IDX_KERNEL_DATA            2
+#define GDT_IDX_USER_CODE              3
+#define GDT_IDX_USER_DATA              4
+#define GDT_IDX_TSS                    5
+#define GDT_IDX_THREAD_AREAS           6    /* the first one of them */
+#define GDT_IDX_LDT                    9
+#define GDT_IDX_DOUBLE_FAULT_TSS      10
+#define GDT_ENTRIES_COUNT             11
+
+STATIC_ASSERT(GDT_IDX_THREAD_AREAS + THREAD_AREAS_COUNT == GDT_IDX_LDT);
+
 #define INVALID_ENTRY_NUM ((u32) -1)
 #define USER_DESC_FLAGS_EMPTY ((1 << 3) | (1 << 5))
 
@@ -136,10 +162,8 @@ struct user_desc {
 };
 
 void load_ldt(u32 entry_index_in_gdt, u32 dpl);
-void gdt_set_entry(struct gdt_entry *e, ulong base, ulong lim, u8 accs, u8 fl);
-int gdt_add_entry(struct gdt_entry *e);
-void gdt_clear_entry(u32 index);
-void gdt_entry_inc_ref_count(u32 n);
+void gdt_set_kernel_entry(u32 n, ulong base, ulong lim, u8 access, u8 flags);
+void gdt_load_user_entries(struct task *ti);
 
 #define TSS_MAIN                   0
 #define TSS_DOUBLE_FAULT           1

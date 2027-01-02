@@ -42,14 +42,22 @@ STATIC_ASSERT(X86_USER_DATA_SEL == X86_SELECTOR(4, TABLE_GDT, 3));
 struct x86_arch_proc_members {
     void *ldt;
     u16 ldt_size; /* Number of entries. Valid only if ldt != NULL. */
-    u16 ldt_index_in_gdt; /* Index in gdt, valid only if ldt != NULL. */
-    u16 gdt_entries[3]; /* Array of indexes in gdt, valid if > 0 */
 };
+
+/* How many thread areas a task can have: as many as on Linux */
+#define THREAD_AREAS_COUNT                 3
 
 struct x86_arch_task_members {
     u16 fpu_regs_size;
     bool fpu_in_use;         /* see is_fpu_enabled_for_task() */
     void *fpu_regs;
+
+    /*
+     * The segments that the program has asked for with set_thread_area(), as
+     * the CPU wants them in the GDT, or 0. The GDT has the ones of the current
+     * task: see gdt_load_user_entries().
+     */
+    u64 thread_areas[THREAD_AREAS_COUNT];
 };
 
 NORETURN void context_switch(regs_t *r);

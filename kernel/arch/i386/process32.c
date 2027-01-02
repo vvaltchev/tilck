@@ -217,14 +217,14 @@ arch_usermode_task_switch(struct task *ti)
     regs_t *state = ti->state_regs;
     ASSERT(!is_kernel_thread(ti));
 
-    if (get_curr_pdir() != ti->pi->pdir) {
-
-        arch_proc_members_t *arch = get_proc_arch_fields(ti->pi);
+    if (get_curr_pdir() != ti->pi->pdir)
         set_curr_pdir(ti->pi->pdir);
 
-        if (UNLIKELY(arch->ldt != NULL))
-            load_ldt(arch->ldt_index_in_gdt, arch->ldt_size);
-    }
+    /*
+     * Also for a task that we left in the kernel: later it goes back to user
+     * mode, and loads its segments there, with no other switch.
+     */
+    gdt_load_user_entries(ti);
 
     if (!ti->running_in_kernel) {
         ASSERT(!(state->custom_flags & REGS_FL_FPU_ENABLED) ==
@@ -242,6 +242,20 @@ arch_usermode_task_switch(struct task *ti)
 bool
 arch_specific_new_task_setup(struct task *ti, struct task *parent)
 {
+    arch_task_members_t *const arch = get_task_arch_fields(ti);
+
+    /*
+     * A new task has a copy of the thread areas of its parent: from now on, a
+     * change is for one of them only. A new program does not have any.
+     */
+    if (parent) {
+        memcpy(arch->thread_areas,
+               get_task_arch_fields(parent)->thread_areas,
+               sizeof(arch->thread_areas));
+    } else {
+        bzero(arch->thread_areas, sizeof(arch->thread_areas));
+    }
+
     return setup_task_fpu(ti, parent);
 }
 
@@ -254,39 +268,17 @@ arch_specific_free_task(struct task *ti)
 void
 arch_specific_new_proc_setup(struct process *pi, struct process *parent)
 {
-    arch_proc_members_t *arch = get_proc_arch_fields(pi);
-
     if (!parent)
         return;      /* we're done */
 
     memcpy(&pi->pi_arch, &parent->pi_arch, sizeof(pi->pi_arch));
-
-    if (arch->ldt)
-        gdt_entry_inc_ref_count(arch->ldt_index_in_gdt);
-
-    for (int i = 0; i < ARRAY_SIZE(arch->gdt_entries); i++)
-        if (arch->gdt_entries[i])
-            gdt_entry_inc_ref_count(arch->gdt_entries[i]);
-
     pi->set_child_tid = NULL;
 }
 
 void
 arch_specific_free_proc(struct process *pi)
 {
-    arch_proc_members_t *arch = get_proc_arch_fields(pi);
-
-    if (arch->ldt) {
-        gdt_clear_entry(arch->ldt_index_in_gdt);
-        arch->ldt = NULL;
-    }
-
-    for (int i = 0; i < ARRAY_SIZE(arch->gdt_entries); i++) {
-        if (arch->gdt_entries[i]) {
-            gdt_clear_entry(arch->gdt_entries[i]);
-            arch->gdt_entries[i] = 0;
-        }
-    }
+    get_proc_arch_fields(pi)->ldt = NULL;
 }
 
 static void

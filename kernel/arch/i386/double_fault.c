@@ -13,7 +13,6 @@
 extern volatile bool __in_double_fault;
 
 void double_fault_handler_asm(void);
-static int double_fault_tss_num;
 
 static const struct tss_entry df_tss_data = {
     .esp0 = ((ulong)kernel_initial_stack + PAGE_SIZE - 4),
@@ -37,26 +36,20 @@ static inline void double_fault_tss_update_cr3(void)
 
 void register_double_fault_tss_entry(void)
 {
-    struct gdt_entry e;
     memcpy(&tss_array[TSS_DOUBLE_FAULT], &df_tss_data,
            sizeof(struct tss_entry));
     double_fault_tss_update_cr3();
 
-    gdt_set_entry(&e,
-                  (ulong)&tss_array[TSS_DOUBLE_FAULT],
-                  sizeof(tss_array[TSS_DOUBLE_FAULT]),
-                  GDT_DESC_TYPE_TSS | GDT_ACCESS_PL0,
-                  GDT_GRAN_BYTE | GDT_32BIT);
-
-    double_fault_tss_num = gdt_add_entry(&e);
-
-    if (double_fault_tss_num < 0)
-        panic("Unable to add a GDT entry for the double fault TSS");
+    gdt_set_kernel_entry(GDT_IDX_DOUBLE_FAULT_TSS,
+                         (ulong)&tss_array[TSS_DOUBLE_FAULT],
+                         sizeof(tss_array[TSS_DOUBLE_FAULT]),
+                         GDT_DESC_TYPE_TSS | GDT_ACCESS_PL0,
+                         GDT_GRAN_BYTE | GDT_32BIT);
 
     /* Install the task gate for the double fault */
     idt_set_entry(FAULT_DOUBLE_FAULT,
                   NULL, /* offset is not used for task gates: must be 0 */
-                  X86_SELECTOR(double_fault_tss_num, TABLE_GDT, 0),
+                  X86_SELECTOR(GDT_IDX_DOUBLE_FAULT_TSS, TABLE_GDT, 0),
                   IDT_FLAG_PRESENT | IDT_FLAG_TASK_GATE | IDT_FLAG_DPL0);
 }
 

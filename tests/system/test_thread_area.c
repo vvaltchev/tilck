@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <sys/syscall.h>
 
 #include "devshell.h"
@@ -22,10 +23,13 @@
 #if defined(__i386__)
 
 #define TA_32BIT                (1u << 0)
+#define TA_READ_ONLY            (1u << 3)
 #define TA_LIMIT_IN_PAGES       (1u << 4)
+#define TA_NOT_PRESENT          (1u << 5)
 #define TA_USEABLE              (1u << 6)
 
 #define TA_NORMAL               (TA_32BIT | TA_LIMIT_IN_PAGES | TA_USEABLE)
+#define TA_EMPTY                (TA_READ_ONLY | TA_NOT_PRESENT)
 #define TA_ANY_ENTRY            ((u32)-1)
 
 struct thread_area {
@@ -35,7 +39,8 @@ struct thread_area {
     u32 flags;
 };
 
-static u32 ta_value = 0xaaaa;
+/* What the segments of the tests have at their beginning */
+static u32 ta_values[3] = { 0xaaaa, 0xbbbb, 0xcccc };
 
 /* Returns the number of the entry, or -errno */
 static int ta_set(u32 entry, void *base, u32 limit, u32 flags)
@@ -46,6 +51,22 @@ static int ta_set(u32 entry, void *base, u32 limit, u32 flags)
         return -errno;
 
     return (int)ta.entry;
+}
+
+/* A segment that begins with ta_values[n] */
+static int ta_set_value(u32 entry, int n)
+{
+    return ta_set(entry, &ta_values[n], 0xfffff, TA_NORMAL);
+}
+
+static int ta_free(u32 entry)
+{
+    return ta_set(entry, NULL, 0, TA_EMPTY);
+}
+
+static u32 ta_selector(int entry)
+{
+    return (u32)entry * 8 + 3;
 }
 
 /* The limit of a segment, in bytes, if the CPU finds one for that selector */
@@ -62,11 +83,32 @@ static bool ta_selector_limit(u32 selector, u32 *limit)
     return found;
 }
 
-static u32 ta_cpu_limit(int entry)
+static bool ta_cpu_limit(int entry, u32 *limit)
 {
-    u32 limit = 0;
-    DEVSHELL_CMD_ASSERT(ta_selector_limit((u32)entry * 8 + 3, &limit));
-    return limit;
+    return ta_selector_limit(ta_selector(entry), limit);
+}
+
+/* The first word of the segment that fs has now */
+static u32 ta_read_fs(void)
+{
+    u32 val;
+    asmVolatile("movl %%fs:0, %0" : "=r" (val));
+    return val;
+}
+
+static u32 ta_load_fs(int entry)
+{
+    asmVolatile("movw %w0, %%fs" : : "r" (ta_selector(entry)));
+    return ta_read_fs();
+}
+
+static void ta_wait_child(int pid)
+{
+    int rc, wstatus;
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
 }
 
 /* Nobody gave an LDT to this program: its selectors have to be just invalid */
@@ -94,22 +136,22 @@ static void ta_limits(void)
 
     int entry;
 
-    entry = ta_set(TA_ANY_ENTRY, &ta_value, 0xfffff, TA_NORMAL);
+    entry = ta_set_value(TA_ANY_ENTRY, 0);
     DEVSHELL_CMD_ASSERT(entry > 0);
 
     for (int i = 0; i < ARRAY_SIZE(cases); i++) {
 
         const u32 limit = cases[i].limit;
-        u32 in_bytes, in_pages;
+        u32 in_bytes = 0, in_pages = 0;
         int rc;
 
-        rc = ta_set((u32)entry, &ta_value, limit, TA_NORMAL);
+        rc = ta_set((u32)entry, ta_values, limit, TA_NORMAL);
         DEVSHELL_CMD_ASSERT(rc == entry);
-        in_pages = ta_cpu_limit(entry);
+        DEVSHELL_CMD_ASSERT(ta_cpu_limit(entry, &in_pages));
 
-        rc = ta_set((u32)entry, &ta_value, limit, TA_32BIT);
+        rc = ta_set((u32)entry, ta_values, limit, TA_32BIT);
         DEVSHELL_CMD_ASSERT(rc == entry);
-        in_bytes = ta_cpu_limit(entry);
+        DEVSHELL_CMD_ASSERT(ta_cpu_limit(entry, &in_bytes));
 
         printf("Limit %#x: in pages: %#x, in bytes: %#x\n",
                limit, in_pages, in_bytes);
@@ -119,11 +161,133 @@ static void ta_limits(void)
     }
 }
 
+/* The entries that are not for the programs. The first one is the null one */
+static void ta_bad_entries(void)
+{
+    static const u32 entries[] = { 0, 1, 2, 3, 4, 5, 8191, 8192, (u32)-2 };
+
+    for (int i = 0; i < ARRAY_SIZE(entries); i++) {
+
+        const int rc1 = ta_set_value(entries[i], 0);
+        const int rc2 = ta_free(entries[i]);
+
+        printf("Entry %d: set: %d, free: %d\n", (int)entries[i], rc1, rc2);
+        DEVSHELL_CMD_ASSERT(rc1 == -EINVAL && rc2 == -EINVAL);
+    }
+}
+
+/* With an empty descriptor an entry is free again, and nobody else gets it */
+static void ta_free_entry(void)
+{
+    int entry, rc, pid;
+    u32 limit = 0;
+
+    entry = ta_set_value(TA_ANY_ENTRY, 0);
+    DEVSHELL_CMD_ASSERT(entry > 0);
+
+    rc = ta_free((u32)entry);
+    DEVSHELL_CMD_ASSERT(rc == entry);
+    DEVSHELL_CMD_ASSERT(!ta_cpu_limit(entry, &limit));
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+        rc = ta_set_value(TA_ANY_ENTRY, 1);
+        DEVSHELL_CMD_ASSERT(rc == entry);
+        DEVSHELL_CMD_ASSERT(ta_load_fs(entry) == ta_values[1]);
+        _exit(0);
+    }
+
+    ta_wait_child(pid);
+    DEVSHELL_CMD_ASSERT(!ta_cpu_limit(entry, &limit));
+
+    rc = ta_set_value(TA_ANY_ENTRY, 2);
+    DEVSHELL_CMD_ASSERT(rc == entry);
+    DEVSHELL_CMD_ASSERT(ta_load_fs(entry) == ta_values[2]);
+}
+
+/*
+ * Each of the two tasks has in the same entry a segment of its own, and does
+ * not see the entry that only the other one has.
+ */
+static void ta_fork(void)
+{
+    int to_child[2], to_parent[2];
+    int entry, other_entry, rc, pid;
+    u32 limit = 0;
+    char c = 0;
+
+    DEVSHELL_CMD_ASSERT(!pipe(to_child) && !pipe(to_parent));
+
+    entry = ta_set_value(TA_ANY_ENTRY, 0);
+    DEVSHELL_CMD_ASSERT(entry > 0);
+    DEVSHELL_CMD_ASSERT(ta_load_fs(entry) == ta_values[0]);
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        DEVSHELL_CMD_ASSERT(ta_read_fs() == ta_values[0]);
+        rc = ta_set_value((u32)entry, 1);
+        DEVSHELL_CMD_ASSERT(rc == entry);
+        other_entry = ta_set_value(TA_ANY_ENTRY, 1);
+        DEVSHELL_CMD_ASSERT(other_entry > 0);
+
+        /* Now the parent looks at its own segment, and changes it */
+        rc = write(to_parent[1], &other_entry, sizeof(other_entry));
+        DEVSHELL_CMD_ASSERT(rc == sizeof(other_entry));
+        DEVSHELL_CMD_ASSERT(read(to_child[0], &c, 1) == 1);
+        DEVSHELL_CMD_ASSERT(ta_read_fs() == ta_values[1]);
+        _exit(0);
+    }
+
+    rc = read(to_parent[0], &other_entry, sizeof(other_entry));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(other_entry));
+    DEVSHELL_CMD_ASSERT(ta_read_fs() == ta_values[0]);
+    DEVSHELL_CMD_ASSERT(!ta_cpu_limit(other_entry, &limit));
+
+    rc = ta_set_value((u32)entry, 2);
+    DEVSHELL_CMD_ASSERT(rc == entry);
+    DEVSHELL_CMD_ASSERT(write(to_child[1], &c, 1) == 1);
+
+    ta_wait_child(pid);
+    DEVSHELL_CMD_ASSERT(ta_read_fs() == ta_values[2]);
+}
+
+/* A new program has just the entry of its C library: nothing of the old one */
+static void ta_execve(void)
+{
+    static const char cmd[] = "thread_area";
+
+    DEVSHELL_CMD_ASSERT(ta_set_value(TA_ANY_ENTRY, 0) > 0);
+    DEVSHELL_CMD_ASSERT(ta_set_value(TA_ANY_ENTRY, 1) > 0);
+
+    execl(get_devshell_path(), "devshell", "-c", cmd, "new_program", NULL);
+    DEVSHELL_CMD_ASSERT(false);
+}
+
+static int ta_new_program(void)
+{
+    DEVSHELL_CMD_ASSERT(ta_set_value(TA_ANY_ENTRY, 0) > 0);
+    DEVSHELL_CMD_ASSERT(ta_set_value(TA_ANY_ENTRY, 1) > 0);
+    DEVSHELL_CMD_ASSERT(ta_set_value(TA_ANY_ENTRY, 2) == -ESRCH);
+    return 0;
+}
+
 /* Test set_thread_area() */
 int cmd_thread_area(int argc, char **argv)
 {
+    if (argc > 0 && !strcmp(argv[0], "new_program"))
+        return ta_new_program();
+
     sigh_run("No LDT", &ta_no_ldt, 0);
     sigh_run("Limits", &ta_limits, 0);
+    sigh_run("Bad entries", &ta_bad_entries, 0);
+    sigh_run("Free an entry", &ta_free_entry, 0);
+    sigh_run("fork()", &ta_fork, 0);
+    sigh_run("execve()", &ta_execve, 0);
     return 0;
 }
 

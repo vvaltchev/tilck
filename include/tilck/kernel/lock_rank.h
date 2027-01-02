@@ -217,9 +217,6 @@ enum lock_rank {
      */
     LRANK_PSS_TREE        = 7300,
 
-    /* gdt_lock (i386): the entries of the GDT. FREE with both its neighbours */
-    LRANK_GDT             = 7600,
-
     /*
      * hi_vmem_lock: the heap of the high virtual addresses. The stack of a new
      * task comes from there, with LRANK_TASKS held.
@@ -295,10 +292,10 @@ enum lock_rank {
     LRANK_SCHED           = 13000,
 
     /*
-     * The registers of the interrupt controllers, the entries of the GDT and
-     * the like: one small thing each, often a device. It's the rank of all the
-     * irq_locks that need nothing inside but the next two. A new one comes
-     * here.
+     * The registers of the interrupt controllers, the stack for the entry in
+     * the kernel and the like: one small thing each, often a device. It's the
+     * rank of all the irq_locks that need nothing inside but the next two. A
+     * new one comes here.
      */
     LRANK_IRQ_LEAF        = 14000,
 
