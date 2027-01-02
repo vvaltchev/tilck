@@ -19,8 +19,6 @@
 static void
 task_free_all_kernel_allocs(struct task *ti)
 {
-    ASSERT(!is_preemption_enabled());
-
     while (ti->kallocs_tree_root != NULL) {
 
         /* Save a pointer to the alloc object on the stack */
@@ -102,11 +100,11 @@ handle_children_of_dying_process(struct task *ti)
  * No lock protects it, because nothing is shared. The three functions below
  * are the only code that knows this type, and each of them works on the list
  * of the current task: a task adds a callback to its own list, removes one from
- * it and, in terminate_process(), calls them all. No pointer to the list or to
- * one of its objects gets out of here, so no other task can reach them, and a
- * task that is not running does not change its list. An interrupt handler runs
- * over a task that might be in the middle of one of these functions: it must
- * not call them.
+ * it and, in terminate_process(), calls them all, with the preemption enabled
+ * and with its files closed already. No pointer to the list or to one of its
+ * objects gets out of here, so no other task can reach them, and a task that is
+ * not running does not change its list. An interrupt handler runs over a task
+ * that might be in the middle of one of these functions: it must not call them.
  */
 struct on_task_exit_cb {
     struct list_node node;
@@ -217,6 +215,36 @@ leave_address_space(void)
     return mi;
 }
 
+/* The terminals that the current process, which is ending, leaves to others */
+static void
+restore_terminal_modes(struct process *pi, int term_sig)
+{
+    /*
+     * A terminal in graphics mode shows no text, not even the echo, and nobody
+     * can switch to another one with ALT + Fn. So, it's in that mode as long as
+     * the process that wanted that is alive: no matter how that ends, or how it
+     * was drawing on the screen.
+     *
+     * NOTE: that's a special Tilck-only behavior. On Linux, the terminal stays
+     * in graphics mode, and who sits in front of the machine needs the Magic
+     * SysRq keys or a remote connection to use it again.
+     */
+    if (pi->graphics_tty)
+        tty_restore_kd_text_mode(pi->graphics_tty);
+
+    if (term_sig) {
+
+        /*
+         * The process has been killed. It makes sense to perform some
+         * additional actions, in order to preserve the system in a
+         * healthy state.
+         */
+
+        if (pi->mediumraw_tty)
+            tty_set_medium_raw_mode(pi->mediumraw_tty, false);
+    }
+}
+
 /*
  * NOTE: this code ASSUMES that user processes have a _single_ thread:
  *
@@ -300,6 +328,9 @@ void terminate_process(int exit_code, int term_sig)
             destroy_address_space(mi);
 
         close_all_handles(pi);
+        call_on_task_exit_callbacks();
+        task_free_all_kernel_allocs(ti);
+        restore_terminal_modes(pi, term_sig);
     }
     disable_preemption();
 
@@ -307,9 +338,6 @@ void terminate_process(int exit_code, int term_sig)
     task_change_state(ti, TASK_STATE_ZOMBIE);
     ti->wstatus = (u16)EXITCODE(exit_code, term_sig);
     parent = get_task(pi->parent_pid);
-
-    call_on_task_exit_callbacks();
-    task_free_all_kernel_allocs(ti);
 
     if (LIKELY(ti->tid != 1)) {
 
@@ -335,31 +363,6 @@ void terminate_process(int exit_code, int term_sig)
 
     /* Wake-up all the tasks waiting on this specific task to exit */
     wake_up_tasks_waiting_on(ti, task_died);
-
-    /*
-     * A terminal in graphics mode shows no text, not even the echo, and nobody
-     * can switch to another one with ALT + Fn. So, it's in that mode as long as
-     * the process that wanted that is alive: no matter how that ends, or how it
-     * was drawing on the screen.
-     *
-     * NOTE: that's a special Tilck-only behavior. On Linux, the terminal stays
-     * in graphics mode, and who sits in front of the machine needs the Magic
-     * SysRq keys or a remote connection to use it again.
-     */
-    if (pi->graphics_tty)
-        tty_restore_kd_text_mode(pi->graphics_tty);
-
-    if (term_sig) {
-
-        /*
-         * The process has been killed. It makes sense to perform some
-         * additional actions, in order to preserve the system in a
-         * healty state.
-         */
-
-        if (pi->mediumraw_tty)
-            tty_set_medium_raw_mode(pi->mediumraw_tty, false);
-    }
 
     if (vforked) {
         unblock_parent_of_vforked_child(pi);

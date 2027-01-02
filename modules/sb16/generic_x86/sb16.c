@@ -51,9 +51,8 @@ static struct task *owner;
 
 /*
  * Guards `owner` and the callback that clears it when the owner exits: they
- * change together. The callback runs with the preemption disabled already, and
- * does not acquire this lock. The interrupt handler reads `owner` too: so, who
- * changes it does that with sb16_set_owner().
+ * change together. The interrupt handler reads `owner` too: so, who changes it
+ * does that with sb16_set_owner().
  */
 static struct preempt_lock owner_lock = STATIC_PREEMPT_LOCK(LRANK_LEAF);
 
@@ -374,8 +373,13 @@ sb16_ioctl_sound_setup(struct tilck_sound_params *user_params)
 static void
 sb16_release_on_exit(struct task *ti)
 {
-    ASSERT(!is_preemption_enabled());
-    sb16_set_owner(NULL);
+    preempt_lock_acquire(&owner_lock);
+    {
+        /* If we had two callbacks, by now another task might have the card */
+        if (owner == ti)
+            sb16_set_owner(NULL);
+    }
+    preempt_lock_release(&owner_lock);
     SB16_DBG("sb16: release ownership from TID: %d\n", ti->tid);
 }
 
