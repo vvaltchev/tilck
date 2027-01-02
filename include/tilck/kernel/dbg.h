@@ -11,6 +11,8 @@
 
 #pragma once
 #include <tilck/common/basic_defs.h>
+#include <tilck/kernel/hal_types.h>
+#include <tilck/kernel/hal.h>
 
 /* All that it takes to write on the framebuffer, with a font in PSF format */
 struct dbg_framebuffer {
@@ -38,11 +40,23 @@ void dbg_save_ram_map(void);
 /* The same for the framebuffer, if there is one. The font is not copied. */
 void dbg_save_framebuffer(const struct dbg_framebuffer *info);
 
+/*
+ * The first 4 KB of what has been written, for who has to show it on a terminal
+ * too. It's there only in a kernel with KERNEL_PANIC_DEBUGGER.
+ */
+size_t dbg_get_written_text(const char **text);
+
 #else
 
 /* Only i386 has the code in kernel/dbg/, for now */
 static inline void dbg_save_ram_map(void) { }
 static inline void dbg_save_framebuffer(const struct dbg_framebuffer *i) { }
+
+static inline size_t dbg_get_written_text(const char **text)
+{
+    *text = NULL;
+    return 0;
+}
 
 #endif
 
@@ -149,3 +163,63 @@ int world_guard(void (*func)(void *), void *arg);
 
 /* The end of the report: it turns off a VM, and stops a real machine */
 NORETURN void world_power_off(void);
+
+/*
+ * -------------------------------- The report --------------------------------
+ */
+
+/*
+ * A walk of the frames of a kernel stack, from a function to its caller. It
+ * goes on through the faults and the interrupts, with the function that was
+ * interrupted. All that it reads, it reads with dbg_read(), from `pdir`.
+ */
+struct frame_walk {
+
+    ulong pdir;
+    ulong ip;               /* where the current function is */
+    ulong fp;               /* its frame */
+    ulong trap_regs;        /* for the next step: see arch_walk_next_frame() */
+
+    /*
+     * Is `ip` the instruction itself? Otherwise, it's the one after a call: if
+     * the call doesn't return, that can be the beginning of another function.
+     */
+    bool exact_ip;
+
+    /* If a fault or an interrupt has stopped the current function there */
+    bool interrupted;
+    regs_t regs;            /* its registers */
+
+    const char *end_reason; /* why there is no next step, if it's not usual */
+};
+
+/* Goes to the next function: false means that there are no more */
+bool arch_walk_next_frame(struct frame_walk *w);
+
+/* The name of the function at w->ip, or "???", and the offset in it */
+const char *frame_walk_get_func(const struct frame_walk *w, long *off);
+
+struct panic_info {
+
+    const char *fmt;        /* what panic() has been called with */
+    const ulong *args;      /* and the words after that, good or not */
+
+    /* From who called panic(), or from the function that had a double fault */
+    struct frame_walk walk;
+    const regs_t *regs;
+};
+
+/* Writes the report, on the screen and on the serial port */
+void panic_report(const struct panic_info *info);
+
+/* Calls func(fmt, ...), with the words in `args` in place of the dots */
+typedef void (*printf_like_func)(const char *fmt, ...);
+void
+arch_call_with_args(printf_like_func func, const char *fmt, const ulong *args);
+
+const char *arch_get_fault_name(int fault_num);
+void arch_report_fault_details(const regs_t *r);
+void arch_report_regs(const regs_t *r);
+
+/* For the tests: one more part, at the end of the report */
+void panic_report_set_test_part(void (*func)(void *));

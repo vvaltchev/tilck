@@ -278,6 +278,17 @@ void printk_end_drawing(void)
     __printk_flush_ringbuf(minibuf, sizeof(minibuf));
 }
 
+bool printk_peek_ringbuf(u32 pos, char *c)
+{
+    const struct ringbuf_stat cs = printk_rbuf_stat;
+
+    if (pos >= printk_calc_used(&cs))
+        return false;
+
+    *c = printk_rbuf[(cs.read_pos + pos) % sizeof(printk_rbuf)];
+    return true;
+}
+
 void printk_flush_ringbuf(void)
 {
     preempt_lock_acquire(&drawing_lock);

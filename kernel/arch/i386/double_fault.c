@@ -10,8 +10,6 @@
 #include "gdt_int.h"
 #include "idt_int.h"
 
-extern volatile bool __in_double_fault;
-
 void double_fault_handler_asm(void);
 
 static const struct tss_entry df_tss_data = {
@@ -53,10 +51,10 @@ void register_double_fault_tss_entry(void)
                   IDT_FLAG_PRESENT | IDT_FLAG_TASK_GATE | IDT_FLAG_DPL0);
 }
 
+/* We know nothing of the kernel here: not even if there is a current task */
 void double_fault_handler(void)
 {
-    __in_double_fault = true;
-    panic("[Double fault] Kernel stack: %p", get_curr_task()->kernel_stack);
+    panic("[Double fault]");
 }
 
 /* ------------------------------------------------- */

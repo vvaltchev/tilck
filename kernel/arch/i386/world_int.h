@@ -20,3 +20,10 @@ NORETURN void world_guard_abort(int reason);
  * a bug in the few lines outside of any guard, and the end of the report.
  */
 NORETURN void world_fail(int reason, ulong eip);
+
+/*
+ * Is what world_leave() has to load good enough to run the debugger there, with
+ * the interrupt `irq`? It's just for that, and it goes away with it: see the
+ * step 3 in docs/plans/debugger-design.md. Only with KERNEL_PANIC_DEBUGGER.
+ */
+bool world_can_leave(int irq);

@@ -10,6 +10,7 @@
 .global fault_entry_points
 .global double_fault_handler_asm
 .global asm_fault_entry
+.global asm_fault_entry_ret     # for the walk of a stack: see panic.c
 
 .macro fault number
     FUNC(fault\number):
@@ -134,6 +135,7 @@ FUNC(asm_fault_entry):
     cld            # Set DF = 0, as C compilers by default assume that.
     push eax
     call fault_entry
+asm_fault_entry_ret:
 
     add esp, 8     # Discard the previousy-pushed 'eax' and kernel_resume_eip
 

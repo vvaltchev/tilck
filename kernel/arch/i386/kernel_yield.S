@@ -16,7 +16,6 @@
 .code32
 
 .global asm_save_regs_and_schedule
-.global panic_save_current_state
 .global switch_to_initial_kernel_stack
 
 # Saves the current (kernel) state as if an interrupt occurred while running
@@ -60,36 +59,6 @@ FUNC(asm_save_regs_and_schedule):
     ret
 
 END_FUNC(asm_save_regs_and_schedule)
-
-FUNC(panic_save_current_state):
-
-    push ss
-    push 0xcafebabe   # placeholder for useresp
-    pushf             # push EFLAGS
-    push cs
-    push 0xcafecafe   # placeholder for eip
-
-    push 0            # err_code
-    push -1           # int_num
-
-    save_base_regs
-    skip_push_custom_flags
-
-    push offset .kernel_yield_resume
-    mov eax, esp
-
-    mov ecx, [esp + SIZEOF_REGS]             # ecx = caller's EIP
-    mov [eax + REGS_EIP_OFF], ecx            # regs_t->eip = ecx
-
-    lea ecx, [esp + SIZEOF_REGS]
-    mov [eax + REGS_USERESP_OFF], ecx        # regs_t->useresp = ecx
-
-    push eax
-    call panic_save_current_task_state
-    add esp, SIZEOF_REGS + 4                 # +4 because the last push eax here
-    ret
-
-END_FUNC(panic_save_current_state)
 
 FUNC(switch_to_initial_kernel_stack):
 

@@ -13,6 +13,7 @@
       * [get-handle](#get-handle-handle)
       * [get-curr](#get-curr)
       * [get-currp](#get-currp)
+  * [The report of a kernel panic](#the-report-of-a-kernel-panic)
   * [Tilck's own debugger](#tilcks-own-debugger)
   * [Tilck's debug panel](#tilcks-debug-panel)
   * [Debugging Tilck's bootloader](#debugging-tilcks-bootloader)
@@ -352,14 +353,69 @@ $38 = *(struct process *) 0xc0212290 = {
 }
 ```
 
+## The report of a kernel panic
+When the kernel panics, it writes a report. On i386, that's on the screen and on the
+first serial port, on both of them, whatever the console is. On riscv64, which still has
+an older and simpler report, it's on the console. Then the machine halts. In a VM, it's
+turned off, if QEMU has the device `isa-debug-exit`, as with the test runners.
+
+This one comes from a test that writes too much on its stack, over the frames that were
+there and then after its end:
+
+```
+********************** KERNEL PANIC **********************
+panic("PAGE FAULT in attempt to %s %p from %s%s\nEIP: %p [%s + %d]\n")
+PAGE FAULT in attempt to WRITE 0xf804d000 from kernel (NON present).
+EIP: 0xc0111c0f [memset + 40]
+Page Fault [14] at [0xc0111c0f] memset + 40
+esp: 0xf804cf60, error code: 0x00000002, last page fault at: 0xf804d000
+Current task [KERNEL]: tid: 10008 [se_internal_run], kernel stack: 0xf8049000
+Interrupts: [ 14 ], preemption disabled: 1
+Backtrace:
+[0xc0104084] kernel_page_fault_panic + 174
+[0xc01040f1] handle_page_fault_int + 109
+[0xc010cea5] handle_page_fault + 92
+[0xc010b6db] handle_fault + 288
+[0xc012507f] fault_entry + 123
+[0xc0101cd5] asm_fault_entry + 55
+--- Page Fault [14] ---
+[0xc0111c0f] memset + 40
+[0xc015c561] selftest_so1 + 51
+(the next frame is not above this one: 0xf804cfc0)
+```
+
+The first line is what is written in the source, and the next one has the values. The
+backtrace begins where `panic()` has been called, and goes on through a fault or an
+interrupt: below the line with the dashes there is the function that was interrupted.
+
+On i386 the report comes also when the kernel is badly broken, because it doesn't use
+the rest of it. When something cannot be read, the report says so in its place, and goes
+on. Here, one of the arguments of the message was a bad pointer, and so was the one to the
+current task:
+
+```
+after the damage [<0x000004d2: not readable>][-123]
+Current task: 0xdead0000, not readable
+```
+
+A screen that is full doesn't scroll: the first lines are the ones that matter more, and
+all the others are on the serial port. Some boot options change what is there:
+
+  * `-panic_regs`, or `-pr`, adds the registers.
+  * `-panic_mmap`, or `-pm`, adds the memory map of the machine, at the end.
+  * `-panic_nobt`, or `-nobt`, leaves out the backtrace: in text mode, that makes room
+    for the memory map.
+  * `-panic_kb`, or `-pk`, runs a small debugger after the report: see below.
+
 ## Tilck's own debugger
 GDB needs QEMU. On a physical machine, there is a small debugger inside the kernel:
 a prompt with a few commands, on the screen or on the serial port. There are two ways
 to get there.
 
 **After a kernel panic.** Boot the kernel with the option `-panic_kb`, or `-pk`. Then,
-a panic shows its message and its backtrace as always, but the machine does not stop
-there: the last line is the prompt of the debugger. With QEMU:
+a panic shows its report as always, but the machine does not stop there: the last line
+is the prompt of the debugger. It needs a terminal, and a current task that is not
+broken: otherwise, there is just the report. With QEMU:
 
 ```
 $ ./build/run_direct_qemu -append "-pk"

@@ -37,6 +37,14 @@
 
         int snprintk(char *buf, size_t size, const char *fmt, ...);
         void printk_flush_ringbuf(void);
+
+        /*
+         * The character at `pos` in the messages that are not on a terminal
+         * yet, or false after the last one. For the report of a panic: it just
+         * reads, with no lock.
+         */
+        bool printk_peek_ringbuf(u32 pos, char *c);
+
         bool printk_begin_drawing(void);
         void printk_end_drawing(void);
 

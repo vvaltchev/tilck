@@ -18,6 +18,11 @@ static ALWAYS_INLINE bool in_irq(void)
 }
 
 #if KRN_TRACK_NESTED_INTERR
+
+    /* Only for the report of a panic: all the others call the functions */
+    extern int nested_interrupts_count;
+    extern int nested_interrupts[MAX_NESTED_INTERRUPTS];
+
     void check_not_in_irq_handler(void);
     void check_in_irq_handler(void);
     void push_nested_interrupt(int int_num);

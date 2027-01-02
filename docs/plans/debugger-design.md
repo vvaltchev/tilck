@@ -1,12 +1,14 @@
 # A panic that always reports, and a debugger that trusts nothing
 
-**Status:** a proposal, second version, written on 2027-01-01, with the owner's
-first decisions (part 13). Nothing of it is in the tree. What is there today is
-in `docs/debugging.md`, "Tilck's own debugger". Part 14 says what changed from
-the first version, and why.
+**Status:** second version, written on 2027-01-01, with the owner's first
+decisions (part 13). **Step 1 of part 12 is in the tree: the small world and the
+report of a panic, on i386.** All the rest is a proposal. What the report and
+the debugger of today look like is in `docs/debugging.md`. Part 14 says what
+changed from the first version, and why.
 
 Each claim says how it was checked:
 
+- **[done]**: it's in the tree, with a test.
 - **[seen]**: a prototype did it, in QEMU. The prototype was thrown away.
 - **[read]**: read in the code of the kernel.
 - **[manual]**: taken from the manual of the CPU or of the device, not tried.
@@ -28,9 +30,9 @@ there, the rest of the kernel is **data to read, never code to call**, and there
 is one way to read it: a **checked read**, which cannot fault.
 
 **It belongs to `panic()`, not to the debugger.** Every kernel has it, also one
-built with no debugger: about 5 KB of code and 28 KB of memory. The report of a
-panic is made of parts, the surest first. If a part faults, one line says so and
-the next part goes on.
+built with no debugger: about 6 KB of code and 15 KB of memory [done]. The
+report of a panic is made of parts, the surest first. If a part faults, one line
+says so and the next part goes on.
 
 **The debugger** is one more user of the same world, in three situations:
 
@@ -55,6 +57,10 @@ kernel inside its interrupt handler, the prompt worked by polling, `go` resumed.
 `ps` and `bt`, then `live>` and the key: part 12. **The questions:** part 13.
 
 ## 1. What goes wrong today
+
+**This part describes the kernel before step 1.** riscv64 is still like that. On
+i386, all the cases of this part have now a complete report, and each of them is
+a test in `tests/panic` [done].
 
 ### The walk of `panic()`, line by line
 
@@ -148,15 +154,14 @@ fault**: the machine resets.
 
 ### The way in: `panic()` with almost no stack
 
-Today `panic()` is an ordinary function: it begins by taking 80 or 90 bytes of
-the stack of whoever called it (counted in the binary, i386), and all that it
-calls takes more. A kernel whose stack is nearly full cannot give them. So the
-first instructions of `panic()` are a small routine in assembly, which uses no
-stack at all (not tried yet):
+An ordinary `panic()` begins by taking 80 or 90 bytes of the stack of whoever
+called it (counted in the binary, i386), and all that it calls takes more. A
+kernel whose stack is nearly full cannot give them. So the first instructions of
+`panic()` are a small routine in assembly, which uses no stack at all [done]:
 
     1. disable the interrupts
-    2. save all the registers in a fixed place in memory
-    3. load the stack pointer with the stack of the world
+    2. load the stack pointer with the stack of the world
+    3. save all the registers there, as an interrupt does
     4. go on in C, on the new stack
 
 What it needs from the old stack is what the call has put there: the arguments
@@ -164,19 +169,29 @@ and the return address, 10 to 40 bytes on i386. On riscv64 those are in
 registers, up to eight arguments, and the stack is not touched at all.
 
 The registers are the ones of the moment of the call, before anything changed
-them: that is what the report prints.
+them, the flags too: that is what the report prints. One thing is lost: whether
+the interrupts were enabled, as the only way to read that flag is through the
+stack.
+
+**Nothing in memory says where the stack is.** A word that holds its address
+could be overwritten, as any other. The address is a constant in the code. One
+word says that a report is being made, and then a panic takes another part of
+the same stack: see "A fault inside the world". It is a number that nothing else
+has, not a flag: after a wild write, it means "no report yet" [done].
 
 **The arguments** are on the old stack, and the C code needs them for the
-message. The routine copies the first bytes of the old stack, no more than what
-is left up to its end, to the new one, in the same position. So the compiler's
-own rules for a variable number of arguments go on working, on every
-architecture, with nothing to write by hand.
+message. The assembly does not copy them: near the top of a stack, the copy
+would read beyond its end, and nobody is there yet to handle that fault. The C
+code reads the old stack later, one word at a time, with the checked read, and
+stops where it ends. Then a small routine pushes the words again, and calls a C
+function with a variable number of arguments. So the compiler's own rules for
+them go on working, on every architecture, with nothing to write by hand.
 
 **An `ASSERT` needs even less.** Its text, its file and its line are constants.
 They can stay in the image, as a small record. A failed `ASSERT` puts the
 address of the record in a register and jumps: no stack at all. A debug build
-for i386 has about 1,600 of them (counted in the binary), and each one now
-pushes three arguments, so the kernel should get smaller too.
+for i386 has about 1,640 of them (counted in the binary), and each one now
+pushes three arguments.
 
 **If there is no stack left even for the call,** the call itself is a double
 fault on i386, which has its own stack already. The text of the message is lost,
@@ -206,21 +221,35 @@ Each piece has to earn its place with a case.
 
 | Piece | The case that pays for it | Size (i386) |
 |---|---|---|
-| Its own stack | A panic for a stack overflow, or on a stack that is almost full: the report needs stack too. Today there is a special path for "a double fault caused by `panic()`" [read]. | 16 KB |
-| Its own page tables | A damaged page directory [seen]. In our history: a `fork()` with no memory that freed the page tables of the parent (`4609e5736`). | 4 KB |
-| Its own IDT and fault handlers | The main one. Today a fault during the report enters the kernel's handlers, which use the current task: with a bad one, an empty screen [seen]. | 2 KB, and 0.5 KB of code |
+| Its own stack | A panic for a stack overflow, or on a stack that is almost full: the report needs stack too. Before, there was a special path for "a double fault caused by `panic()`" [read]. | 8 KB: a report takes 2.1 in a debug build |
+| Its own page tables | A damaged page directory [done]. In our history: a `fork()` with no memory that freed the page tables of the parent (`4609e5736`). | 4 KB |
+| Its own IDT and fault handlers | The main one. Without them, a fault during the report enters the kernel's handlers, which use the current task: with a bad one, an empty screen [seen]. | 256 bytes, and 0.4 KB of code: only the 32 faults, as there are no interrupts |
 | Its own GDT | Needed by the two around it. And the kernel's one is data that the switch between tasks writes, for the thread areas. | 40 bytes |
-| Its own TSS for the double fault, with its stack | A fault while the stack pointer is bad, inside the world. Without it: a reset [seen: two in a row, recovered]. | 0.2 KB and 4 KB |
-| Its own writer | A broken terminal [seen]. A panic in the middle of a drawing. A panic before the console exists. | 1.2 KB of code |
+| Its own TSS for the double fault, with its stack | A fault while the stack pointer is bad, inside the world. Without it: a reset [done: two in a row, recovered]. | 0.2 KB and 2 KB |
+| Its own writer | A broken terminal [done]. A panic in the middle of a drawing. A panic before the console exists. | 1 KB of code |
 | A copy of the map of the RAM | The checked read needs to know what is RAM, and cannot ask a kernel that may be broken. | 0.3 KB |
+
+**Its page tables map the RAM, the image of the kernel and the framebuffer.**
+Not all the area where the kernel can map RAM: only the pieces of 4 MB that have
+some. Nothing of the world has to go anywhere else, and the memory of a device
+may be there: so, if it happens, it has to be a fault.
+
+**No pointer of the kernel is followed there, not even by the message of the
+panic.** The text of the message is read with the checked read. `vsnprintk()`
+asks for each string of a `%s` to a function of the report, which makes a copy
+of it in the same way, or says that it's not readable. So a bad pointer costs
+only its own string [done]:
+
+    after the damage [<0x000004d2: not readable>][-123]
 
 What is **not** replaced, and why:
 
 - **The code of the kernel itself.** The world is code of the kernel. If that is
   overwritten, nothing can help: see part 10.
 - **`vsnprintk()`,** which formats a string into a buffer. It takes no lock and
-  allocates nothing [read]. The world uses it, under a guard when the arguments
-  come from the kernel.
+  allocates nothing [read]. It is the only one that knows the format: a second
+  piece of code that looks for the `%s` in it would have to agree with the first
+  one on each width and on each argument of two words.
 - **The table of the symbols.** It's data inside the image. An address is
   always printed before its name is looked up, and the lookup has a guard.
 
@@ -228,39 +257,70 @@ What is **not** replaced, and why:
 
 **At boot: almost nothing.** The tables are not prepared: they are rebuilt from
 constants at each entry, so nothing that happened before can have damaged them.
-Only three things are copied at boot, because they come from the firmware and
-cannot be computed again: the map of the RAM, the description of the framebuffer
-(address, size, pixel format), and where the serial port is. A few hundred
-bytes, with a checksum. The cost is a few microseconds; not measured.
+Only two things are copied at boot, because they come from the firmware and
+cannot be computed again: the map of the RAM, and the description of the
+framebuffer (address, size, bytes per pixel, font). 300 bytes, with a checksum
+[done]. To copy the map takes less than 1 µs with KVM, and 0.2 ms in pure
+emulation, where QEMU has to translate that code for its first and only run
+(measured, debug build). A third one will be the address of the serial port,
+when there are ports in memory (part 9): today it is a constant.
 
-**At each entry:** the GDT (5 entries), the IDT (256), the two TSS, the page
+**At each entry:** the GDT (5 entries), the IDT (32), the two TSS, the page
 directory (1024 entries), then the switch. Measured [seen]: to get in and out
 again takes less than 2 µs with KVM, and 12.5 µs in pure emulation.
 
-**How its own data is checked.** The three copies have a checksum, verified at
+The order matters: the kernel's page directory is read only after the world has
+loaded its own. It can be anywhere in the RAM, and a broken one may not map
+itself anymore. With the other order, the case of the damaged page directory
+passed with KVM and reset without it [done: it's how we found out].
+
+**How its own data is checked.** The two copies have a checksum, verified at
 each entry. If the map of the RAM fails it, the world falls back to the only
-range that it knows from constants: the image of the kernel. If the description
-of the framebuffer fails it, the screen is not used and the serial port is.
+range that it knows from constants: the image of the kernel. It's the same early
+in the boot, before the copy. If the description of the framebuffer fails it,
+the serial port is what is left.
+
+The font has no checksum. A damaged font is still better than no screen.
 
 ### A fault inside the world
 
 Each part of the report, and each command of the debugger, runs under a
 **guard**: a point saved before the part begins, to return to if it faults. The
-handlers of the world do only that: they put the page tables of the world back,
-and return to the guard, which prints one line [seen]:
+handlers of the world do only that: they return to the guard, and the report
+prints one line [done]:
 
-    [the message: stopped by the fault 14]
+    [the backtrace: stopped by the fault 14]
+
+As everything is read with the checked read, this line means a defect of the
+report: the tests fail when they see it.
 
 A double fault goes through the TSS of the world: another stack, the world's
-page tables, and then the same return to the guard [seen, twice in a row].
+page tables, and then the same return to the guard [done, twice in a row].
+
+**The guard is a function that calls another one:** `world_guard(func, arg)`
+returns 0 if `func` has come to its end, or why it has not. The prototype saved
+a point in the middle of a function, to jump back to it, as C's `setjmp()` does.
+That function then returns twice, and what its variables have the second time is
+a matter of what the compiler has kept in the registers. Here nothing returns
+twice: a fault ends the call, and its caller goes on as after any other call.
+The registers are saved on the stack, and one word says where. A guard can be
+inside another one: the name of each function in the backtrace has its own.
 
 A call to `panic()` from inside the world (an `ASSERT` in `vsnprintk()`, for
 example) is treated as a fault: it ends the part. **There is no panic in a
 panic anymore**: there is a part that did not finish.
 
-A fault outside of any guard is a bug in the few lines that run the parts. The
-handler prints one line with the address, and starts the prompt again. After
-three of those it halts.
+The word that says where the guard is may have been overwritten too. So it
+counts only if it points into the stack of the world, and the way in sets it to
+"no guard".
+
+A fault outside of any guard is a bug in the few lines that run the parts. One
+line with the address goes to the serial port alone, as maybe it's the screen
+that cannot be used, and the machine stops. If there is another fault there, it
+stops with no line [done, but the second fault]. When there is a prompt, it will
+start the prompt again, and stop after three of those.
+
+An NMI during the report is ignored [read]: it says nothing new.
 
 ### The other architectures
 
@@ -289,57 +349,75 @@ day of the port, and this design is a reason to make it.
 
 ### The order
 
-The surest things first, and each one on the screen before the next is tried.
+The surest things first, and each one on the screen before the next is tried
+[done, but the line 11].
 
      1. (nothing printed) interrupts off, own stack, own tables
      2. the banner, and the text of the panic as it is in the source
-     3. the message with its values                            [guard]
+     3. the message with its values, and a line if the map of the RAM is lost
      4. where: for a fault, its number, the address that was
         touched, and the function that was running
-     5. the registers
-     6. the backtrace, one line at a time                      [guard]
-     7. the current task                                       [guard]
-     8. the interrupts in progress; was the preemption disabled
-     9. the last lines of the log (from step 7 of part 12)     [guard]
-    10. the prompt, or a reboot, or a halt
+     5. the registers (with the boot option -pr)
+     6. the current task
+     7. the interrupts in progress; was the preemption disabled
+     8. the backtrace, one line at a time
+     9. the map of the memory (with the boot option -pm)
+    10. the messages that were not on a terminal yet
+    11. the last lines of the log (from step 7 of part 12)
+    12. the debugger, if there is one; or the VM is turned off; or a halt
 
-Why this order. Line 2 needs only a constant: it cannot fail, and it's often
-enough to find the `panic()` in the source. Line 3 may follow a bad pointer
-(`%s`), so it comes after. Lines 4 and 5 are registers that were saved at the
-entry, in the memory of the world. The backtrace and the task read the memory of
-the kernel, so they come last among the important ones.
+Each one of them is under a guard, also the ones that should not need it: it
+costs nothing.
 
-The first seven fit in the 25 lines of a text screen, with a backtrace of 12
-functions. The banner stays as it is today: the test runners look for it.
+Why this order. Line 2 needs only a constant, and it's often enough to find the
+`panic()` in the source. Line 3 has to look at the arguments, which can be
+anything, so it comes after. Lines 4 and 5 are registers that were saved at the
+entry, or by the handler of the fault. The backtrace is after the task and the
+interrupts because it's the only important part with no fixed length, and the
+screen does not scroll: when it's too long, it cuts only itself.
+
+Line 10 is for a panic early in the boot. There is no terminal yet, and what
+`printk()` has kept until then is all that there is to know of that boot.
+
+With a backtrace of 14 functions, all the first eight fit in the 25 lines of a
+text screen. The banner stays as it was: the test runners look for it.
 
 ### How it looks
 
-[seen], with the prefix of the prototype removed. A double fault, with the
-function that today's report misses:
+A double fault, with the function that the old report missed [done]:
 
-    ======== KERNEL PANIC ========
-    panic: "[Double fault] Kernel stack: %p"
-    message: [Double fault] Kernel stack: 0xf8049000
-    double fault of the kernel: eip 0xc0160194, esp 0xf8048f48, ebp 0xf804cf60
-    current task: tid 10008, kernel stack 0xf8049000
-    backtrace from ebp 0xf804cf60:
-      [0xc0160194] sab_stack_overflow + 9   <- where it happened
-      [0xc01601fc] run + 69
-      [0xc016064f] selftest_pw8a + 26
-      [0xc015658f] se_internal_run + 110
+    ********************** KERNEL PANIC **********************
+    panic("[Double fault]")
+    Double Fault [8] at [0xc015f5a2] do_cause_double_fault + 9
+    esp: 0xf8048f78, error code: 0x00000000, last page fault at: 0xf8048f74
+    Current task [KERNEL]: tid: 10008 [se_internal_run], kernel stack: 0xf8049000
+    Interrupts: [ ], preemption disabled: 0
+    Backtrace:
+    --- Double Fault [8] ---
+    [0xc015f5a2] do_cause_double_fault + 9
+    [0xc015f5dc] selftest_so3 + 23
+    [0xc015770c] se_internal_run + 110
 
-And with a bad string argument and a garbage current task, which today gives an
-empty screen:
+And with a bad string argument and a garbage current task, which before gave an
+empty screen [done]:
 
-    ======== KERNEL PANIC ========
-    panic: "after the sabotage [%s][%d]"
-    [the message: stopped by the fault 14]
-    current task: 0xdead0000, not readable
-    backtrace from ebp 0xf804cf40:
-      [0xc016015f] pw_do_panic + 45
-      [0xc0160201] run + 74
-      [0xc01602a7] selftest_pw10a + 26
-      [0xc015658f] se_internal_run + 110
+    ********************** KERNEL PANIC **********************
+    panic("after the damage [%s][%d]")
+    after the damage [<0x000004d2: not readable>][-123]
+    Current task: 0xdead0000, not readable
+    Interrupts: [ ], preemption disabled: 0
+    Backtrace:
+    [0xc015f76b] panic_after_damage_bad_str + 39
+    [0xc015f7b1] selftest_panic_task_str + 16
+    [0xc01576da] se_internal_run + 110
+
+**The backtrace goes on through a fault or an interrupt** [done]. The entry
+points of the kernel save the registers of what they interrupt right above the
+frame of their first C function. The walk knows the address where each entry
+point gets back the control: when it finds one, the next function is the one
+that was interrupted, and a line says by what. That is also where the line 4
+comes from, with no help from the fault handlers. Nothing is added on the path
+of an interrupt: the addresses are four labels.
 
 ### Where it goes
 
@@ -350,7 +428,11 @@ wait for the port has a limit, counted in loops.
 
 On the screen, the report starts at the top and clears each line as it writes
 it. What it does not cover stays visible: on a framebuffer that is the lower
-part, with the last things that were printed before the panic [seen].
+part, with the last things that were printed before the panic [done].
+
+When the screen is full, the report goes on only on the serial port. So, in text
+mode the map of `-pm` may not fit: `-nobt`, with no backtrace, makes room for
+it. That's until the prompt of step 3, which shows a long text page by page.
 
 ## 4. The checked read
 
@@ -372,8 +454,8 @@ a process. It returns false if any byte cannot be read. It works like this:
 
 Nothing is read until it is known to be RAM, and that includes the page tables
 themselves. So it cannot fault, whatever the address and whatever the state of
-the page tables [seen: 200,000 random addresses, about 6,200 read and the others
-refused, no fault].
+the page tables [done: 200,000 random addresses, about 6,300 read and the others
+refused, no fault; and on the host, with page tables made of random numbers].
 
 **Both nets.** The walk in software is the first. The guard of part 2 is the
 second: it catches what the first one should have refused, and then it is a bug
@@ -387,8 +469,9 @@ the one exception: the writer writes there and never reads.
 (`system_mmap.c`). The type of a region is not enough: in that map the image of
 the kernel and the ramdisk are "reserved", and the window of the video card
 under 1 MB is "available" [seen: the first version of the prototype got both
-wrong]. So the owner of the map answers, region by region, "is this RAM that
-the kernel uses?", and the world copies the answers at boot.
+wrong]. So the owner of the map answers, region by region, "is this RAM that the
+kernel uses?", and the world copies the answers at boot [done]. There is room
+for 32 ranges. What does not fit is refused, as if it were not RAM.
 
 **RAM above the range that the kernel maps** (on i386, above 896 MB): refused in
 the first version, with a message. The kernel keeps nothing of its own there.
@@ -400,7 +483,8 @@ judge the copy, use only the copy.** Never look twice at the original: in
 `live>` it can change between the two looks.
 
 - **A string:** up to a fixed length, and a byte that is not printable is shown
-  as a number. A string that does not end gets "..." at the limit.
+  as a number. A string that does not end gets "..." at the limit. [done, but
+  for the number: now it's a `?`]
 - **A struct:** one read for the whole struct. Then the copy is judged.
 - **A list:** the walk has a limit (4096 items), and a check at each step: the
   item after this one must point back to this one. If not, "the list is broken
@@ -671,21 +755,24 @@ It knows three devices, and nothing above them.
 
 - **A text screen.** Characters at a fixed address. Nothing to prepare.
 - **A framebuffer.** It draws each character with the font that is in the image
-  of the kernel, after a checksum of the font. In the world it uses its own
-  mapping of the framebuffer, at an address of its own [seen, 800x600]. In
-  `live>` it uses the mapping of the kernel.
+  of the kernel. In the world it uses its own mapping of the framebuffer, at an
+  address of its own [done: 32 bits per pixel in QEMU, 800x600, and 24 on the
+  host, in a unit test]. In `live>` it uses the mapping of the kernel. White on
+  blue: with the red and the blue swapped, as on some screens, it's white on
+  red, and so there is no need to know the format of a pixel.
 - **A serial port.** One byte at a time, by polling, with a limit on each wait.
-  If the driver has not set the speed yet (a panic at early boot), the writer
-  sets it: six writes to the port.
+  After a wait that gets to the limit, the port is not used anymore. The writer
+  sets the speed at each panic, also if the driver has done it: seven writes to
+  the port are simpler than a way to know.
 
 It holds no lock and shares no state with the terminal. So a panic in the
-middle of a drawing, or with the terminal's lock held, changes nothing [seen].
+middle of a drawing, or with the terminal's lock held, changes nothing [done].
 
-**It does not scroll.** Long output is shown page by page: after a screen,
-"-- more --" waits for a key, then the screen is cleared and the text goes on
-from the top. That is far less code than scrolling a framebuffer, and it bounds
-every command. On a serial port there are no pages: the program on the other
-side keeps everything.
+**It does not scroll.** From step 3, long output is shown page by page: after a
+screen, "-- more --" waits for a key, then the screen is cleared and the text
+goes on from the top. That is far less code than scrolling a framebuffer, and it
+bounds every command. On a serial port there are no pages: the program on the
+other side keeps everything.
 
 ### The reader
 
@@ -871,7 +958,7 @@ The design argued against, one case at a time.
 
 - **The code of the kernel is overwritten where the world lives.** All of the
   image is mapped writable, code included [read]. A wild write there is fatal.
-  The image is 1 MB out of all the RAM, and the world is 5 KB of it. To make the
+  The image is 1 MB out of all the RAM, and the world is 6 KB of it. To make the
   code read-only, the kernel would need small pages for its own image, and that
   costs something on every path.
 - **The image of the kernel is gone from the page tables in use.** Then the CPU
@@ -900,8 +987,16 @@ The design argued against, one case at a time.
 - **The copies made at boot** can be overwritten later. The checksum notices,
   and the fallbacks are poorer but safe.
 - **The stack of the world overflows.** There is no guard page under it. No
-  function of the world calls itself, so its deepest use can be measured once,
-  in the tests; and a known word at its bottom is checked after each command.
+  function of the world calls itself, so its deepest use can be measured once:
+  it was 2.1 KB out of 8. To measure again when the prompt is there.
+- **A panic in the middle of the report** needs a stack too. It takes the lower
+  half of the same one: what is above it is the guard to go back to, and all the
+  rest has no use anymore [done].
+- **`-pk` on a kernel with a broken GDT or IDT.** Today's debugger needs them,
+  and to load a broken one is a reset: the report on the screen would be lost.
+  So the world looks first at what it's going to load, and if something is wrong
+  there is just the report [done]. It's only until step 3: the prompt of the
+  world needs nothing of that.
 - **An interrupt that cannot be disabled, in the few instructions of the
   switch.** The tables are half changed. Rare, and the result is a second
   entry into `panic()`, which is treated as a part that failed.
@@ -924,6 +1019,7 @@ i386 and 480 for riscv64 and has most of the first three rows:
 | The checked read, the copy of the map | 120 | always |
 | The writer: text, framebuffer, serial | 200 | always |
 | The report | 250 | always |
+| The same four rows, as they are now on i386, 320 of them comments | 1,660 | always |
 | The reader, the prompt | 250 | panic debugger |
 | The commands, with their readers | about 1,000 | panic debugger |
 | `live>`, the key, `stop` and `go` | 250 | runtime debugger |
@@ -933,18 +1029,19 @@ About 400 lines go away: the two `panic()` of today, the special state of the
 tty and of the wait conditions in a panic, the input and output of today's
 debugger.
 
-**Bytes.** The prototype of i386, with a prompt and its test code, is 11.4 KB of
-code in a debug build [seen]; the one of riscv64 is 6 KB. My estimate for what
-every kernel pays is **5 KB of code**. Today's debugger is 5.2 KB [seen].
+**Bytes** [done, on i386]. In the smallest configuration, `minimal`, the new
+code is **6.3 KB**, and 1.7 KB of old code are gone. A release build has 13 KB
+more of code and constants, self tests included: it's made to be fast and not
+small. Today's debugger is 5.2 KB [seen].
 
-**Memory, all reserved in the image, none allocated:** the stack of the world
-16 KB, the stack for the double fault 4 KB, the page directory 4 KB, the IDT
-2 KB, the rest under 2 KB: **28 KB in every kernel.** The prototype has 32 KB
-[seen]. The stack is 16 KB because every kernel stack is; it can go down when
-its deepest use is measured. The runtime debugger adds one kernel thread.
+**Memory, all reserved in the image, none allocated** [done]: the stack of the
+world 8 KB, the stack for the double fault 2 KB, the page directory 4 KB, the
+rest under 1 KB: **15 KB in every kernel.** Until step 3, a kernel with the
+panic debugger has 4 KB more: a copy of the text of the report, to show it on
+the terminal too. The runtime debugger adds one kernel thread.
 
-**Boot time:** the three copies and their checksum, a few microseconds. One
-kernel thread more, when the runtime debugger is built.
+**Boot time:** the two copies and their checksum: see part 2. One kernel thread
+more, when the runtime debugger is built.
 
 **The hot paths:** the scheduler, the system calls and the switch between tasks
 get nothing. The timer gets one comparison, for the check of part 5. The handler
@@ -958,48 +1055,67 @@ riscv64, about 6 instructions at each trap that comes from kernel code.
 kernel has been broken on purpose. The prototype has the method, and a part of
 the cases.
 
-| Kind of failure | How a test causes it | Tried |
+| Kind of failure | How a test causes it | On i386 |
 |---|---|---|
-| Kernel stack overflow | A function with a local array as big as the stack. | [seen] |
-| Broken frame pointer | Garbage in the register, then `panic()`. | [seen] |
-| Broken stack pointer at a fault | The same for the stack pointer, then a fault. | [seen] inside the world |
-| Broken page directory | Zero its entries, but the ones of the stack in use. | [seen] |
-| Broken IDT, broken GDT | Point the CPU to a table of zeros, then `panic()`. | [seen] |
-| Terminal's lock held, in the middle of a drawing, inside `printk()`, interrupts disabled | Take the lock, set the flag, disable preemption and interrupts, then `panic()`. | [seen] |
-| Broken terminal | Garbage in the pointers to it. | [seen] |
-| No current task, or a garbage one | Set the pointer. | [seen] |
-| Bad argument in the message | `%s` with a bad pointer. | [seen] |
-| Panic in an interrupt handler | `panic()` from the handler of the keyboard, after a key sent by QEMU. | [seen] as a stop, not as a panic |
-| Panic in an NMI | QEMU's command `nmi`. | no |
-| Broken heap | Overwrite the headers of the allocator, then `panic()`. | no |
-| Panic before the console exists | A boot option that panics at a chosen point of the boot. | no |
+| Kernel stack overflow | A function with a local array as big as the stack. | [done] |
+| No stack left | `panic()` with room just for its arguments. | [done] |
+| Broken frame pointer | Garbage in the register, then `panic()`. | [done] |
+| Broken stack pointer at a fault | The same for the stack pointer, then a fault. | [done] inside the world |
+| Broken page directory | Zero its entries, but the ones of the stack in use and of the kernel. | [done] |
+| Broken IDT, broken GDT | Fill the table with zeros, then `panic()`. | [done] |
+| Terminal's lock held, in the middle of a drawing, inside `printk()`, interrupts disabled | Take the lock, set the flag, disable preemption and interrupts, then `panic()`. | [done] |
+| Broken terminal | Garbage in the pointers to it. | [done] |
+| No current task, or a garbage one | Early in the boot; set the pointer. | [done] |
+| Bad argument in the message | `%s` with a bad pointer, also in the middle of good arguments of all the sizes. | [done] |
+| Panic in the system call of a program | A system call of Tilck that runs a function of the kernel by name. | [done] |
+| Panic in an interrupt handler | `panic()` from the handler of an interrupt that nobody uses, raised with `int`. | [done] |
+| Panic in an NMI | QEMU's command `inject-nmi`, to a kernel in a loop with the interrupts disabled. | [done] |
+| Broken heap | Overwrite the metadata of the allocator, then `panic()`. | [done] |
+| Panic before the console exists | A command line that is too long: the kernel panics when it reads it, before the map of the memory, the heaps and the GDT. | [done] |
+| A defect of the report itself | Garbage in the word that says where the guard is, then a fault. | [done] |
 | A broken list, a broken tree | The readers on the host, with a fake memory. | no |
 
-Each case is a kernel self-test that ends in a panic on purpose. The runner
-needs one new thing: a test that passes when the report has the expected lines,
-and fails if the machine resets or hangs.
+Each case is a kernel self-test that ends in a panic on purpose. The runner has
+a type of test for them, `panic`: a test passes when the report has the expected
+lines, and fails if the machine resets or hangs, if there are two reports, or if
+a part of the report was stopped by a fault [done]. They are in `tests/panic`.
+All of them, each with KVM and without, take less than 2 seconds.
 
 And four more:
 
-- **Random reads:** 200,000 addresses, no fault [seen]. In every run of the
-  cases above.
-- **The guard:** a fault, then two double faults, on purpose, inside the world.
-  Each one ends its part, and the next part runs [seen].
+- **Random reads:** 200,000 addresses, no fault [done]. In every run of the
+  cases that damage something.
+- **The guard:** a fault, two double faults and a panic, on purpose, inside the
+  world. Each one ends its part, and the next part runs [done, in the same
+  runs].
 - **Stop and go:** 100,000 times, then the system is used normally [seen].
 - **With and without KVM, always.** The first prototype passed with KVM and
   failed without. It read the arguments of `panic()` from the old stack, which
   its own page tables do not map, and it worked only because the CPU still had
   the old translations cached. One kind of CPU keeps them, the other does not.
+  The real code had another mistake of the same kind, found in the same way: see
+  "When it is prepared", in part 2.
+
+What these tests do not see: the screen. The serial port is enough for the text
+of the report. The unit tests check what the writer draws, and the mapping of
+the framebuffer was checked by eye, on a screenshot of QEMU.
 
 ## 12. The steps
 
 Each one is useful alone. The first two are the ones that every kernel gets.
 
-**1. The world and the report, on i386.** The way in with no stack, for
+**1. The world and the report, on i386. [done]** The way in with no stack, for
 `panic()` and for `ASSERT`, the switch, the checked read, the writer, the report
 in parts, the cases of part 11 in the test suite. `panic()` no longer calls the
 tty, the terminal or `printk()`. Today's debugger is still reached with `-pk`,
-as today, after the report.
+after the report: only then the kernel's own tables come back, and the tty and
+the interrupts are prepared. It needs a terminal and a current task that can be
+read, or the report is all that there is.
+
+The code is in `kernel/dbg/`, for what all the architectures can share, and in
+`kernel/arch/i386/`: `world.c`, `panic.c` and the two files in assembly beside
+them. `include/tilck/kernel/dbg.h` is the place to begin. The other
+architectures don't build `kernel/dbg/` yet.
 
 **2. The same on riscv64,** and the check at the entry of the traps (part 6).
 
@@ -1039,9 +1155,10 @@ read a report move in the same step.
 options stay. The parsing of a line and the simple commands move to
 `kernel/dbg/` and are rewritten on the checked read. `fault_resumable_call()`
 stays for the rest of the kernel; the world has its own guard, because that one
-keeps its state in the current task. The two `panic()`, the marking of the tasks
-as stopped, the panic state of the tty and the handling of a fault "while in
-panic state" go away.
+keeps its state in the current task. The `panic()` of riscv64, the marking of
+the tasks as stopped, the panic state of the tty and the handling of a fault
+"while in panic state" go away with steps 2 and 3. On i386, the old `panic()` is
+gone.
 
 ## 13. The questions
 
@@ -1119,13 +1236,16 @@ of the kernel of 2027-01-01, run only in QEMU, then removed.
   standard input.
 - The sizes: `size` on the objects of the prototype, in debug builds.
 
-**Not tried:** the way into `panic()` and `ASSERT` with no stack (part 2); the
-break on a serial line and the NMI, with this prototype (the
-first design tried both, with the old debugger); `live>`, and so the taking over
-of a terminal and the counter after `go`; the first press of the key; a real
-keyboard and a real machine; the check at the trap entry of riscv64; a release
-build; the tests with a broken heap, at early boot, and of the readers on the
-host.
+**With the code in the tree** [done]: the tests in `tests/panic`, in a debug
+build, in a release build with and without the sanitizer, with the kernel
+outside of the linear mapping (`KRN32_LIN_VADDR=0`) and without the tracking of
+the nested interrupts; the unit tests `dbg_*`; the screenshots of a panic in
+text mode and on a framebuffer, and of the debugger of `-pk` after it.
+
+**Not tried:** the break on a serial line, with this prototype (the first design
+tried it, with the old debugger); `live>`, and so the taking over of a terminal
+and the counter after `go`; the first press of the key; a real keyboard and a
+real machine; the check at the trap entry of riscv64; the readers on the host.
 
 **By reading the code** [read]: the walk of `panic()`; where the recovery from
 a fault keeps its state; that the image is mapped writable; what the terminal

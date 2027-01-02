@@ -20,6 +20,8 @@
 .global context_switch
 .global context_switch_take_signals
 .global soft_interrupt_resume
+.global asm_sysenter_entry_ret  # for the walk of a stack: see panic.c
+.global asm_int80_entry_ret
 
 FUNC(sysenter_entry):
 
@@ -65,6 +67,7 @@ FUNC(sysenter_entry):
     cld            # set DF = 0, as C compilers by default assume that.
     push eax
     call syscall_entry
+asm_sysenter_entry_ret:
 
     add esp, 8     # skip the previousy-pushed 'eax' and kernel_resume_eip
 
@@ -163,6 +166,7 @@ FUNC(syscall_int80_entry):
     cld            # Set DF = 0, as C compilers by default assume that.
     push eax
     call syscall_entry
+asm_int80_entry_ret:
 
     add esp, 8     # Discard the previousy-pushed 'eax' and kernel_resume_eip
 

@@ -41,8 +41,8 @@ static ALWAYS_INLINE void dec_irq_count(void)
 
 #if KRN_TRACK_NESTED_INTERR
 
-static int nested_interrupts_count;
-static int nested_interrupts[MAX_NESTED_INTERRUPTS] =
+int nested_interrupts_count;
+int nested_interrupts[MAX_NESTED_INTERRUPTS] =
 {
     [0 ... MAX_NESTED_INTERRUPTS-1] = -1,
 };

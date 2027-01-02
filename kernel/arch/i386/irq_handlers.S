@@ -9,6 +9,7 @@
 .section .text
 .global irq_entry_points
 .global asm_irq_entry
+.global asm_irq_entry_ret       # for the walk of a stack: see panic.c
 
 # IRQs common entry point
 FUNC(asm_irq_entry):
@@ -21,6 +22,7 @@ FUNC(asm_irq_entry):
     cld            # Set DF = 0, as C compilers by default assume that.
     push eax
     call irq_entry
+asm_irq_entry_ret:
 
     add esp, 8     # Discard the previousy-pushed 'eax' and .irq_resume
 

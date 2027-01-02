@@ -258,6 +258,81 @@ ulong world_get_kernel_pdir(void)
     return kernel_cr3 & PAGE_MASK;
 }
 
+#if KERNEL_PANIC_DEBUGGER
+
+/* All the entries of the two tables have 8 bytes */
+static bool
+read_entry(const struct table_desc *desc, u32 idx, void *entry)
+{
+    const ulong off = idx * 8;
+    const ulong vaddr = (ulong)desc->vaddr + off;
+
+    return off + 7 <= desc->size_minus_one &&
+           dbg_read(world_get_kernel_pdir(), vaddr, entry, 8);
+}
+
+/* The segments of the kernel are as ours, but for what the CPU writes there */
+static bool is_kernel_segment_good(u32 idx)
+{
+    struct gdt_entry ours = world_gdt[idx];
+    struct gdt_entry e;
+
+    if (!read_entry(&kernel_gdt_desc, idx, &e))
+        return false;
+
+    ours.access |= GDT_ACCESS_ACC;
+    e.access |= GDT_ACCESS_ACC;
+    return !memcmp(&e, &ours, sizeof(e));
+}
+
+static bool is_kernel_tss_good(u32 idx, const struct tss_entry *tss)
+{
+    const u8 busy = 1 << 1;
+    struct gdt_entry e;
+    ulong base;
+
+    if (!read_entry(&kernel_gdt_desc, idx, &e))
+        return false;
+
+    base = e.base_low | (ulong)e.base_middle << 16 | (ulong)e.base_high << 24;
+    return base == (ulong)tss && (e.access & ~busy) == GDT_DESC_TYPE_TSS;
+}
+
+static bool
+is_kernel_gate_good(u32 idx, ulong handler, u16 selector, u8 type)
+{
+    struct idt_entry e;
+
+    if (!read_entry(&kernel_idt_desc, idx, &e))
+        return false;
+
+    return e.selector == selector               &&
+           e.flags == (IDT_FLAG_PRESENT | type) &&
+           (e.offset_low | (ulong)e.offset_high << 16) == handler;
+}
+
+bool world_can_leave(int irq)
+{
+    const u16 df_sel = X86_SELECTOR(GDT_IDX_DOUBLE_FAULT_TSS, TABLE_GDT, 0);
+    const ulong irq_handler = (ulong)irq_entry_points[irq];
+
+    return is_kernel_segment_good(GDT_IDX_KERNEL_CODE)                     &&
+           is_kernel_segment_good(GDT_IDX_KERNEL_DATA)                     &&
+           is_kernel_tss_good(GDT_IDX_TSS, &tss_array[TSS_MAIN])           &&
+           is_kernel_tss_good(GDT_IDX_DOUBLE_FAULT_TSS,
+                              &tss_array[TSS_DOUBLE_FAULT])                &&
+           is_kernel_gate_good(FAULT_DOUBLE_FAULT,
+                               0,
+                               df_sel,
+                               IDT_FLAG_TASK_GATE)                         &&
+           is_kernel_gate_good(32 + (u32)irq,
+                               irq_handler,
+                               X86_KERNEL_CODE_SEL,
+                               IDT_FLAG_INT_GATE);
+}
+
+#endif // #if KERNEL_PANIC_DEBUGGER
+
 /* The address of a guard is good only if it's in our stack */
 static bool is_in_guard(void)
 {

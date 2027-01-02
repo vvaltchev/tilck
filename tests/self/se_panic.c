@@ -6,7 +6,10 @@
 
 #include <tilck/kernel/self_tests.h>
 #include <tilck/kernel/paging.h>
+#include <tilck/kernel/paging_hw.h>
+#include <tilck/kernel/dbg.h>
 #include <tilck/kernel/sched.h>
+#include <tilck/kernel/term.h>
 #include <tilck/kernel/irq.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/kmalloc.h>
@@ -98,10 +101,140 @@ REGISTER_SELF_TEST(so3, se_manual, &selftest_so3)
  * are going to break, and what is tested here is panic().
  */
 
+#if defined(__i386__)
+
+static void read_random_addresses(void *unused)
+{
+    const ulong pdir = world_get_kernel_pdir();
+    u32 x = 0x12345678;
+    int done = 0;
+    u32 val;
+
+    for (int i = 0; i < 200 * 1000; i++) {
+
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+
+        if (dbg_read(pdir, x, &val, sizeof(val)))
+            done++;
+    }
+
+    dbg_printf("Reads at random addresses that succeeded: %d\n", done);
+}
+
+static void cause_fault(void *unused)
+{
+    u32 *volatile ptr = TO_PTR(0x10); /* the compiler must not see that */
+    dbg_printf("Not reached: %u\n", *ptr);
+}
+
+static void cause_double_fault(void *unused)
+{
+    asmVolatile("mov $0x1000, %esp; push %eax");
+}
+
+static void cause_panic(void *unused)
+{
+    panic("Not shown: it's in the report");
+}
+
+/* What is not in a guard ends the report: also when the guard is garbage */
+static void cause_fault_with_no_guard(void *unused)
+{
+    extern ulong world_guard_esp;
+
+    world_guard_esp = 0xdead0000;
+    cause_fault(NULL);
+}
+
+/* One more part of the report: is the small world as strong as it has to be? */
+static void check_small_world(void *unused)
+{
+    static const struct {
+        void (*func)(void *);
+        int result;
+    } checks[] = {
+        { &read_random_addresses,    0                               },
+        { &cause_fault,              GUARD_FAULT(FAULT_PAGE_FAULT)   },
+        { &cause_double_fault,       GUARD_FAULT(FAULT_DOUBLE_FAULT) },
+        { &cause_double_fault,       GUARD_FAULT(FAULT_DOUBLE_FAULT) },
+        { &cause_panic,              GUARD_PANIC                     },
+        { &cause_fault,              GUARD_FAULT(FAULT_PAGE_FAULT)   },
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(checks); i++) {
+
+        const int res = world_guard(checks[i].func, NULL);
+
+        if (res != checks[i].result) {
+            dbg_printf("Small world: check %d FAILED: %#x\n", i, res);
+            return;
+        }
+    }
+
+    dbg_printf("Small world: OK\n");
+}
+
+static void set_test_part(void)
+{
+    panic_report_set_test_part(&check_small_world);
+}
+
+#else
+
+static void set_test_part(void)
+{
+    /* Only i386 has the small world, for now */
+}
+
+#endif
+
 static NORETURN NO_INLINE void panic_after_damage(void)
 {
+    set_test_part();
     panic("after the damage [%s][%d]", "a string", -123);
 }
+
+static NORETURN NO_INLINE void panic_after_damage_bad_str(void)
+{
+    set_test_part();
+    panic("after the damage [%s][%d]", (char *)TO_PTR(1234), -123);
+}
+
+static void break_curr_task(void)
+{
+    extern struct task *__current;
+
+    disable_interrupts_forced();
+    __current = TO_PTR(0xdead0000);
+}
+
+void selftest_panic_task(void)
+{
+    break_curr_task();
+    panic_after_damage();
+}
+REGISTER_SELF_TEST(panic_task, se_manual, &selftest_panic_task)
+
+void selftest_panic_task_str(void)
+{
+    break_curr_task();
+    panic_after_damage_bad_str();
+}
+REGISTER_SELF_TEST(panic_task_str, se_manual, &selftest_panic_task_str)
+
+void selftest_panic_term(void)
+{
+    extern term *__curr_term;
+    extern const struct term_interface *__curr_term_intf;
+
+    disable_interrupts_forced();
+    __curr_term = TO_PTR(0x1234);
+    __curr_term_intf = TO_PTR(0x5678);
+    panic_after_damage();
+}
+REGISTER_SELF_TEST(panic_term, se_manual, &selftest_panic_term)
 
 /* In the middle of a drawing, and of a printk() */
 void selftest_panic_locks(void)
@@ -163,6 +296,59 @@ void selftest_panic_gdt(void)
     panic_after_damage();
 }
 REGISTER_SELF_TEST(panic_gdt, se_manual, &selftest_panic_gdt)
+
+/* Of the page directory, only the stack and the kernel's image are left */
+void selftest_panic_pdir(void)
+{
+    u32 *const pdir = (void *)get_curr_pdir();
+    const u32 stack_idx = get_stack_ptr() / (4 * MB);
+    const u32 image_idx = KERNEL_VADDR / (4 * MB);
+
+    disable_interrupts_forced();
+
+    for (u32 i = 0; i < 1024; i++) {
+        if (i != stack_idx && i != image_idx && i != image_idx + 1)
+            pdir[i] = 0;
+    }
+
+    write_cr3(read_cr3());
+    panic_after_damage();
+}
+REGISTER_SELF_TEST(panic_pdir, se_manual, &selftest_panic_pdir)
+
+/* There is room just for the arguments and for the return address */
+void selftest_panic_stack_full(void)
+{
+    const ulong stack_begin = (ulong)get_curr_task()->kernel_stack;
+
+    set_test_part();
+    disable_interrupts_forced();
+    asmVolatile("mov %0, %%esp\n\t"
+                "push %1\n\t"
+                "push %2\n\t"
+                "call panic"
+                : /* no output */
+                : "r" (stack_begin + 12), "r" (-123), "r" ("at the end: %d"));
+}
+REGISTER_SELF_TEST(panic_stack_full, se_manual, &selftest_panic_stack_full)
+
+void selftest_panic_no_guard(void)
+{
+    panic_report_set_test_part(&cause_fault_with_no_guard);
+    panic("the report will not get to its end");
+}
+REGISTER_SELF_TEST(panic_no_guard, se_manual, &selftest_panic_no_guard)
+
+/* The pointer for a `%s` can be wrong, or go to the stack of the kernel */
+void selftest_panic_strings(void)
+{
+    char buf[] = "on the stack";
+
+    set_test_part();
+    panic("strings: [%s][%lld][%s][%*d][%s]",
+          (char *)TO_PTR(1234), 1234567890123ll, buf, 5, 42, "last");
+}
+REGISTER_SELF_TEST(panic_strings, se_manual, &selftest_panic_strings)
 
 void selftest_panic_frame_ptr(void)
 {

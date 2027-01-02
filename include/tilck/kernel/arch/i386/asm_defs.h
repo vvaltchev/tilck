@@ -21,11 +21,17 @@
 #define REGS_EIP_OFF           64
 #define REGS_USERESP_OFF       76
 
+/* How many words, after the format, the message of a panic() can use */
+#define PANIC_MAX_ARGS         12
+
 /*
  * The stack of the small world of a panic. The report uses up to 2.1 KB of it,
  * in a debug build. A panic in the middle of the report uses the lower half.
  */
 #define WORLD_STACK_SIZE     8192
+
+/* The value of panic_state while the report is made: nothing else has it */
+#define PANIC_IN_REPORT      0x5ca1ab1e
 
 #define REGS_FL_SYSENTER        1
 #define REGS_FL_FPU_ENABLED     8

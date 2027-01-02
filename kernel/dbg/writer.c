@@ -11,6 +11,8 @@
  * lines are the ones that matter more.
  */
 
+#include <tilck_gen_headers/config_debug.h>
+
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/string_util.h>
@@ -30,6 +32,33 @@ static struct dbg_framebuffer fb;
 static u32 fb_checksum;
 
 static bool line_started;
+
+#if KERNEL_PANIC_DEBUGGER
+
+/*
+ * What has been written, for a terminal. It's just for panic_run_debugger(),
+ * and it goes away with it: see show_report_on_terminal().
+ */
+static char text_copy[4 * KB];
+static size_t text_copy_len;
+
+static void save_char(char c)
+{
+    if (text_copy_len < sizeof(text_copy))
+        text_copy[text_copy_len++] = c;
+}
+
+size_t dbg_get_written_text(const char **text)
+{
+    *text = text_copy;
+    return text_copy_len;
+}
+
+#else
+
+static ALWAYS_INLINE void save_char(char c) { }
+
+#endif
 
 static struct {
     volatile u16 *text;     /* the screen in text mode, or NULL */
@@ -161,6 +190,7 @@ void dbg_putc(char c)
 
     arch_dbg_serial_write(c);
     screen_putc(c);
+    save_char(c);
     line_started = c != '\n';
 }
 
