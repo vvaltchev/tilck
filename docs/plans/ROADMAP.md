@@ -211,6 +211,16 @@ Decisions that every area below is designed under.
   once, also in the middle of a system call, `sigstop.html`; and after that
   one, SA_RESTART, `syscall-restart.html`.
 
+### Debugging on the machine itself
+
+- Today: a debugger in the kernel, with a few commands, after a panic and on a
+  running system (`docs/debugging.md`, "Tilck's own debugger"); the debug panel
+  `dp` and the syscall tracer, in user space.
+- Direction, proposed and not decided: the list of the tasks with what each one
+  waits for, the backtrace of any task, and a way to get in when the system does
+  not answer. For the physical machines, where no GDB can be connected.
+- Details: `debugger-design.md`.
+
 ### The toolchain and the package manager
 
 - Today: `toolchain5`, built by the Ruby package manager.
