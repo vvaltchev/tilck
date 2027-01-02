@@ -17,6 +17,7 @@
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/fs/devfs.h>
 #include <tilck/kernel/elf_utils.h>
+#include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/paging_hw.h>
 #include <tilck/kernel/system_mmap.h>
@@ -38,14 +39,8 @@ struct debugger_cmd {
     const char *help;
 };
 
-/*
- * The text is always plain: no colors, no moves of the cursor.
- *
- * Note: no ATTR_PRINTF_LIKE here. The `print` command formats integer registers
- * with `%lx` / `%ld` / `%lu` regardless of the actual width of the value (it
- * casts via *(uN *)&val), and the attribute would flag those lines.
- */
-static void
+/* The text is always plain: no colors, no moves of the cursor */
+ATTR_PRINTF_LIKE(2) static void
 dbg_printf(struct debugger *d, const char *fmt, ...)
 {
     const u8 color = DEFAULT_COLOR16;
@@ -69,7 +64,14 @@ static void dbg_set_blocking(struct debugger *d, bool blocking)
 
 static void cmd_resolve(struct debugger *d, int argc, char **argv)
 {
-    ulong addr = find_addr_of_symbol(argv[0]);
+    ulong addr;
+
+    if (argc != 1) {
+        dbg_printf(d, "Expected a symbol\n");
+        return;
+    }
+
+    addr = find_addr_of_symbol(argv[0]);
 
     if (addr) {
         dbg_printf(d, "%p\n", TO_PTR(addr));
@@ -125,7 +127,7 @@ static void do_print_val(struct debugger *d, char type, u64 val, ulong w)
                     dbg_printf(d, "%08x ", *(u32 *)&val);
                     break;
                 case 8:
-                    dbg_printf(d, "%16lx ", *(u64 *)&val);
+                    dbg_printf(d, "%016" PRIx64 " ", *(u64 *)&val);
                     break;
             }
             break;
@@ -143,7 +145,7 @@ static void do_print_val(struct debugger *d, char type, u64 val, ulong w)
                     dbg_printf(d, "%10d ", *(s32 *)&val);
                     break;
                 case 8:
-                    dbg_printf(d, "%20ld ", *(s64 *)&val);
+                    dbg_printf(d, "%20" PRId64 " ", *(s64 *)&val);
                     break;
             }
             break;
@@ -160,18 +162,58 @@ static void do_print_val(struct debugger *d, char type, u64 val, ulong w)
                     dbg_printf(d, "%10u ", *(u32 *)&val);
                     break;
                 case 8:
-                    dbg_printf(d, "%20lu ", *(u64 *)&val);
+                    dbg_printf(d, "%20" PRIu64 " ", *(u64 *)&val);
                     break;
             }
             break;
     }
 }
 
+/*
+ * Reads a value of `len` bytes. It can be a register of a device, that wants
+ * one access, as wide as the register. No register is at an address that is not
+ * aligned.
+ */
+static void dbg_load(u64 *dest, const volatile void *va, size_t len)
+{
+    if ((ulong)va & (len - 1)) {
+        memcpy(dest, (const void *)va, len);
+        return;
+    }
+
+    switch (len) {
+        case 1:
+            *dest = *(const volatile u8 *)va;
+            break;
+        case 2:
+            *dest = *(const volatile u16 *)va;
+            break;
+        case 4:
+            *dest = *(const volatile u32 *)va;
+            break;
+        case 8:
+            *dest = *(const volatile u64 *)va;
+            break;
+    }
+}
+
+/*
+ * As dbg_load(), but the address is what somebody typed: nothing says that it
+ * can be read. So, just try: if there is a fault, the answer is no. That holds
+ * for the memory of the kernel, of the current process and of a device, after a
+ * panic too, and also if the page goes away in the middle.
+ */
+static bool dbg_try_load(u64 *dest, ulong vaddr, size_t len)
+{
+    return !fault_resumable_call(ALL_FAULTS_MASK, dbg_load, 3,
+                                 dest, TO_PTR(vaddr), len);
+}
+
 static void cmd_print(struct debugger *d, int argc, char **argv)
 {
     char type;
     u64 val;
-    int rc, error = 0;
+    int error = 0;
     ulong vaddr, w, tmp, n = 1;
 
     if (argc < 2 || argc > 3) {
@@ -244,13 +286,11 @@ static void cmd_print(struct debugger *d, int argc, char **argv)
             if (i > 0)
                 dbg_printf(d, "\n");
 
-            dbg_printf(d, "%p: ", vaddr);
+            dbg_printf(d, "%p: ", TO_PTR(vaddr));
         }
 
-        rc = virtual_read(get_curr_pdir(), (void *)vaddr, &val, w);
-
-        if (rc != (int)w) {
-            dbg_printf(d, "Read error at vaddr: %p\n", vaddr);
+        if (!dbg_try_load(&val, vaddr, w)) {
+            dbg_printf(d, "Read error at vaddr: %p\n", TO_PTR(vaddr));
             return;
         }
 
@@ -285,7 +325,12 @@ static void cmd_va2pa(struct debugger *d, int argc, char **argv)
         return;
     }
 
-    err = get_mapping2(get_curr_pdir(), TO_PTR(vaddr), &pa);
+    /* A page table can be freed at any time, but not now */
+    disable_preemption();
+    {
+        err = get_mapping2(get_curr_pdir(), TO_PTR(vaddr), &pa);
+    }
+    enable_preemption();
 
     if (err) {
         dbg_printf(d, "The vaddr %p is not mapped in the current pdir\n",

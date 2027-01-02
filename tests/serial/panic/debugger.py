@@ -51,6 +51,17 @@ line = b"help" + b" x" * 40
 type_and_expect(line + b"\r",
                 line + b"\r\nToo many words: 41, the limit is 8\r\n> ")
 
+# A word that is missing, and an address where there is nothing
+type_and_expect(b"resolve\r", b"resolve\r\nExpected a symbol\r\n> ")
+send(b"print x32 0x10\r")
+wait_for(rb"0x0*10: Read error at vaddr: 0x0*10\r\n> ")
+
+# The two halves of a 64-bit number, and then all of it
+send(b"print 2 x32 tilck_build_info\r")
+m = wait_for(rb": ([0-9a-f]{8}) ([0-9a-f]{8}) \r\n> ")
+send(b"print x64 tilck_build_info\r")
+wait_for(rb": " + m.group(2) + m.group(1) + rb" \r\n> ")
+
 for i in range(100):
     type_and_expect(b"one\r", b"one\r\n" + ANSWER % b"one")
 
