@@ -132,11 +132,6 @@ execve_final_steps(struct task *ti,
 
     if (pi->debug_cmdline)
         save_cmdline(pi, argv);
-
-    if (pi->vforked) {
-        unblock_parent_of_vforked_child(pi);
-        pi->vforked = false;
-    }
 }
 
 /*
@@ -359,12 +354,7 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
         return rc;
     }
 
-    /*
-     * From now on, we cannot fail. The flag comes first: who waits for the end
-     * of a close-on-exec pipe, to know that execve() is done, has to find it.
-     */
-    ti->pi->did_call_execve = true;
-
+    /* From now on, we cannot fail */
     if (pinfo.mi)
         destroy_address_space(pinfo.mi);   /* the one of the old program */
 

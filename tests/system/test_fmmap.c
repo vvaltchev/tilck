@@ -18,6 +18,7 @@
 #include <signal.h>
 #include <setjmp.h>
 #include <sched.h>
+#include <poll.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
@@ -1883,6 +1884,76 @@ int cmd_slowmap_exit(int argc, char **argv)
     slowmap_open(PROT_READ);
     slowexit_run(false);
     slowexit_run(true);
+    return 0;
+}
+
+/* A process that calls vfork(), and waits for its child until the end of it */
+static void slowexec_parent(int fd)
+{
+    char *argv[] = { "devshell", "-c", "execve2", "run", NULL };
+    int rc, pid, wstatus;
+
+    if (!(pid = vfork())) {
+
+        /* The last close is in the execve(), and it waits */
+        if (open("/dev/slowunmap", O_RDONLY | O_CLOEXEC) >= 0)
+            execve(get_devshell_path(), argv, shell_env);
+
+        _exit(1);
+    }
+
+    /* We go on */
+    rc = write(fd, &pid, sizeof(pid));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(pid));
+
+    rc = waitpid(pid, &wstatus, WUNTRACED);
+    DEVSHELL_CMD_ASSERT(rc == pid && WIFSTOPPED(wstatus));
+    rc = kill(pid, SIGCONT);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid && wstatus == 0);
+    exit(0);
+}
+
+/*
+ * After a vfork(), the parent goes on when the child has its own memory for the
+ * new program. What is left of the execve() is of the child alone: also if it
+ * takes a while, and if a signal stops the child there.
+ */
+int cmd_slowmap_exec(int argc, char **argv)
+{
+    struct pollfd pfd = { .events = POLLIN };
+    int rc, pid, child, fds[2];
+
+    if (slowmap_skip())
+        return 0;
+
+    slowmap_open(PROT_READ);
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fflush(stdout);
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid)
+        slowexec_parent(fds[1]);
+
+    printf("The child is in the middle of its execve()\n");
+    slowmap_wait_fault();
+    pfd.fd = fds[0];
+    rc = poll(&pfd, 1, 1000);
+    printf("    the parent goes on: %d, expected: 1\n", rc);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    rc = read(fds[0], &child, sizeof(child));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(child) && child > 0);
+
+    printf("It stops there, and then it continues\n");
+    rc = kill(child, SIGSTOP);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    slowmap_end_fault();
+    slowmap_wait_child(pid, 0, 0);
+    close(fds[0]);
+    close(fds[1]);
     return 0;
 }
 

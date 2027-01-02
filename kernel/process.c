@@ -1004,6 +1004,20 @@ int setup_process(struct elf_program_info *pinfo,
     pinfo->mi = old_mi;
     ASSERT(pi->mi->pdir == pi->pdir);
 
+    /*
+     * From now on execve() cannot fail, and a vforked child is a process as any
+     * other. Its parent can go on already: the rest of the execve() can take a
+     * while, as it closes files and a signal can stop it. By then, everybody
+     * has to find the flag, like who waits for the end of a close-on-exec pipe
+     * to know that execve() is done.
+     */
+    pi->did_call_execve = true;
+
+    if (pi->vforked) {
+        unblock_parent_of_vforked_child(pi);
+        pi->vforked = false;
+    }
+
     *ti_ref = ti;
     return 0;
 
