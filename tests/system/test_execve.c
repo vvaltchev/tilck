@@ -884,6 +884,94 @@ int cmd_execve6(int argc, char **argv)
     return 0;
 }
 
+/* How a program of execve7 ends, after its file has lost its name */
+static const char *const ex7_ends[] = { "exit", "SIGKILL", "execve" };
+
+static void
+execve7_run(const char *end)
+{
+    static const char new_path[] = EX_DIR "/new";
+    char *argv[] = { "devshell", "-c", "execve7", (char *)end, NULL };
+    const int exp_status = strcmp(end, "SIGKILL") ? 0 : SIGKILL;
+    int pid, fd, rc, wstatus, pipefd[2];
+
+    printf("A program whose file is replaced, then: %s\n", end);
+    execve1_make_elf(ex6_path);
+    execve1_make_file(new_path, "new");
+    rc = pipe(pipefd);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    pid = execve1_run(ex6_path, argv, pipefd[0]);
+    DEVSHELL_CMD_ASSERT(pid > 0);
+    fd = open(ex6_path, O_WRONLY);
+    DEVSHELL_CMD_ASSERT(fd < 0 && errno == ETXTBSY);
+    rc = truncate(ex6_path, 0);
+    DEVSHELL_CMD_ASSERT(rc < 0 && errno == ETXTBSY);
+
+    /* Now that's the name of another file, which nobody runs */
+    rc = rename(new_path, ex6_path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    execve1_check_not_busy(ex6_path);
+
+    if (exp_status == SIGKILL) {
+
+        rc = kill(pid, SIGKILL);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+    } else {
+
+        /* Let the program go on */
+        rc = write(pipefd[1], "x", 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(wstatus == exp_status);
+    close(pipefd[0]);
+    close(pipefd[1]);
+}
+
+static void
+execve7_all_ends(void *unused)
+{
+    for (int i = 0; i < ARRAY_SIZE(ex7_ends); i++)
+        execve7_run(ex7_ends[i]);
+}
+
+/*
+ * Another file takes the name of a program that runs. The program goes on with
+ * the old one, which nobody can find anymore. When the program ends, or runs
+ * another one, all the memory of both goes back.
+ */
+int cmd_execve7(int argc, char **argv)
+{
+    char *next[] = { "devshell", "-c", "execve2", "run", NULL };
+    char c;
+    int rc;
+
+    if (argc > 0) {
+
+        /* We are the program: wait for the new file */
+        rc = read(0, &c, 1);
+        DEVSHELL_CMD_ASSERT(rc == 1);
+
+        if (!strcmp(argv[0], "execve"))
+            execve(get_devshell_path(), next, shell_env);
+
+        return strcmp(argv[0], "exit");
+    }
+
+    rc = mkdir(EX_DIR, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    check_mem_given_back(&execve7_all_ends);
+
+    rc = rmdir(EX_DIR);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    return 0;
+}
+
 /*
  * A program made here, for the tests that break its ELF headers: two segments,
  * its code and its data, a page each. The code does just exit(42).
