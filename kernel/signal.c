@@ -391,8 +391,8 @@ static NORETURN void kill_curr_task(int signum)
  *     mode (so we deliver any HW-fault signal directly).
  *
  * If a custom handler is installed, setup_sig_handler() saves the
- * current `regs` and signal mask to a sigframe on the user stack and
- * rewrites `regs` to redirect user-mode resumption into the handler.
+ * current `regs`, signal mask and FPU registers to a sigframe on the user
+ * stack and rewrites `regs` to redirect user-mode resumption into the handler.
  * From then on, all the signals are blocked, as if each handler had
  * been installed with a full sa_mask, until something changes the mask:
  * rt_sigreturn, or the handler itself with sigprocmask(). There is no
@@ -482,6 +482,13 @@ bool process_signals(void *__ti, enum sig_state sig_state, void *regs)
             kill_curr_task(make_signal_deadly(ti, SIGSEGV));
         }
 
+        /*
+         * The handler can use the FPU as it likes: the registers of the code
+         * that it interrupts are on the stack. It starts with the initial state
+         * there, as a function expects, and not with what that code was doing:
+         * for example, another rounding mode.
+         */
+        reset_curr_task_fpu();
         block_all_signals(ti);
 
     } else {

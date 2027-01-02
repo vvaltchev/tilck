@@ -32,6 +32,36 @@ static char fpu_kernel_regs[CPU_XSAVE_MAX_AREA_SIZE]
  */
 static u32 fpu_regs_size = CPU_FXSAVE_AREA_SIZE;
 
+/* The beginning of the area that both FXSAVE and XSAVE use */
+struct x86_fpu_area_head {
+    u16 fcw;                     /* x87: control word */
+    u16 unused[11];
+    u32 mxcsr;                   /* SSE: control and status register */
+    u32 mxcsr_mask;              /* the bits that the CPU has in `mxcsr` */
+};
+
+STATIC_ASSERT(OFFSET_OF(struct x86_fpu_area_head, mxcsr) == 24);
+
+/* In the area of XSAVE, this comes after the part that FXSAVE uses too */
+struct x86_xsave_header {
+    u64 xstate_bv;               /* the states in the area: see XCR0 */
+    u64 reserved[7];             /* 0, in the format that we use */
+};
+
+/* The bits of MXCSR that can be set: with any other one, a load is a fault */
+static u32 mxcsr_mask;
+
+static u32 get_mxcsr_mask(void)
+{
+    const struct x86_fpu_area_head *const head = (void *)fpu_kernel_regs;
+
+    /* The first CPUs with SSE don't write the mask: this is the one of them */
+    const u32 default_mask = 0xffbf;
+
+    save_current_fpu_regs(true);
+    return head->mxcsr_mask ? head->mxcsr_mask : default_mask;
+}
+
 static bool enable_sse(void)
 {
     u32 res = fault_resumable_call(ALL_FAULTS_MASK, &asm_enable_sse, 0);
@@ -48,6 +78,7 @@ static bool enable_sse(void)
 
     const char *max_sse = "SSE 1";
     x86_cpu_features.can_use_sse = true;
+    mxcsr_mask = get_mxcsr_mask();
 
     if (x86_cpu_features.edx1.sse2) {
         x86_cpu_features.can_use_sse2 = true;
@@ -278,15 +309,6 @@ void restore_current_fpu_regs(bool in_kernel)
     restore_fpu_regs(get_curr_task(), in_kernel);
 }
 
-/* The beginning of the area that both FXSAVE and XSAVE use */
-struct x86_fpu_area_head {
-    u16 fcw;                     /* x87: control word */
-    u16 unused[11];
-    u32 mxcsr;                   /* SSE: control and status register */
-};
-
-STATIC_ASSERT(OFFSET_OF(struct x86_fpu_area_head, mxcsr) == 24);
-
 /*
  * Set the initial state of the FPU registers, the one that a new program finds:
  * all of them are 0, except for the two that control the FPU: with a 0 there,
@@ -300,6 +322,43 @@ void reset_fpu_regs(arch_task_members_t *arch_fields)
     bzero(arch_fields->fpu_regs, fpu_regs_size);
     head->fcw = 0x37f;
     head->mxcsr = 0x1f80;
+}
+
+/*
+ * Can the registers in the buffer, which come from a program, be loaded? With a
+ * value that the CPU refuses, the load is a fault of the kernel. As on Linux,
+ * these are not good:
+ *
+ *  - in MXCSR, a bit that the CPU doesn't have. XRSTOR loads it even if
+ *    `xstate_bv` says that the area does not have the state of SSE;
+ *
+ *  - in the header of XSAVE, a state that is not enabled in XCR0, and anything
+ *    but 0 in the rest. The CPU doesn't look at all of it, but it's reserved.
+ *
+ * All the other registers can have any value.
+ */
+bool can_load_fpu_regs(arch_task_members_t *arch_fields)
+{
+    const void *const fpu_regs = arch_fields->fpu_regs;
+    const struct x86_fpu_area_head *const head = fpu_regs;
+    const struct x86_xsave_header *const xsave =
+        fpu_regs + CPU_FXSAVE_AREA_SIZE;
+
+    if (head->mxcsr & ~mxcsr_mask)
+        return false;
+
+    if (!x86_cpu_features.can_use_avx)
+        return true; /* FXSAVE: there is no header */
+
+    if (xsave->xstate_bv & ~(u64)XCR0_ALL_USED)
+        return false;
+
+    for (int i = 0; i < ARRAY_SIZE(xsave->reserved); i++) {
+        if (xsave->reserved[i])
+            return false;
+    }
+
+    return true;
 }
 
 bool allocate_fpu_regs(arch_task_members_t *arch_fields)

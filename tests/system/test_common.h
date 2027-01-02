@@ -22,6 +22,7 @@ unsigned sigh_get_mask(void);
 void sigh_set_mask(unsigned mask);
 void sigh_check_mask(const char *when, unsigned expected);
 void sigh_run(const char *what, void (*func)(void), int expected);
+long sigh_syscall_on_stack(long n, long arg1, long arg2, void *sp);
 int sigh_start_sender(void);
 void sigh_stop_sender(int pid);
 

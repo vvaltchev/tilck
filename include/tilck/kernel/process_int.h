@@ -11,11 +11,14 @@ extern char *kernel_initial_stack[KERNEL_STACK_SIZE];
 
 /*
  * What the kernel leaves on the user stack when it makes a process run a signal
- * handler, and what rt_sigreturn() puts back when the handler returns.
+ * handler, and what rt_sigreturn() puts back when the handler returns. The FPU
+ * registers of the interrupted code come right after it, if that uses the FPU:
+ * `fpu_size` bytes, and then the padding up to USERMODE_STACK_ALIGN.
  */
 struct sig_frame {
     regs_t regs;                              /* the interrupted registers */
     ulong mask[K_SIGACTION_MASK_WORDS];       /* the signals blocked then */
+    ulong fpu_size;                           /* get_fpu_regs_size(), or 0 */
 };
 
 /* See the comments below in setup_sig_handler() */
@@ -31,6 +34,10 @@ struct sig_frame {
 void switch_to_initial_kernel_stack(void);
 int push_sig_frame(regs_t *r, const ulong *mask);
 int pop_sig_frame(regs_t *r, ulong *mask);
+ulong get_curr_task_fpu_size(void);
+int push_curr_task_fpu(void *user_ptr);
+int pop_curr_task_fpu(const void *user_ptr, ulong size);
+void reset_curr_task_fpu(void);
 void restore_interrupted_regs(regs_t *r, const regs_t *saved);
 void free_common_task_allocs(struct task *ti);
 void process_free_mappings_info(struct process *pi);

@@ -78,6 +78,8 @@ void dump_stacktrace(void *ebp, void *pdir) { NOT_REACHED(); }
 u32 get_fpu_regs_size(void) { return 0; }
 bool allocate_fpu_regs(void *arch_fields) { return true; }
 void reset_fpu_regs(void *arch_fields) { NOT_REACHED(); }
+bool can_load_fpu_regs(void *arch_fields) { NOT_REACHED(); return false; }
+void restore_current_fpu_regs(bool in_kernel) { NOT_REACHED(); }
 /*
  * Reachable from init_sched() -> kthread_create(&idle, ...) when the
  * scheduler gtest exercises the real init_sched(). The actual register

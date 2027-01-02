@@ -147,6 +147,16 @@ void reset_fpu_regs(arch_task_members_t *arch_fields)
     bzero(arch_fields->fpu_regs, sizeof(struct riscv_fpu_regs));
 }
 
+/*
+ * Can the registers in the buffer, which come from a program, be loaded? Yes,
+ * all the values are good for the CPU. In fcsr, a program can set the same bits
+ * with an instruction, and the CPU ignores the ones that it doesn't have.
+ */
+bool can_load_fpu_regs(arch_task_members_t *arch_fields)
+{
+    return true;
+}
+
 bool allocate_fpu_regs(arch_task_members_t *arch_fields)
 {
     ASSERT(arch_fields->fpu_regs == NULL);

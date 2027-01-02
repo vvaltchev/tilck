@@ -18,6 +18,7 @@
 #include <tilck/kernel/vdso.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/irq_lock.h>
+#include <tilck/kernel/fault_resumable.h>
 
 #if KRN_HANG_DETECTION
 /*
@@ -63,25 +64,34 @@ void save_current_task_state(regs_t *r,  bool irq)
 }
 
 
-/* Push a struct sig_frame, with `r` and `mask`, on the user stack */
+/*
+ * Push on the user stack the FPU registers of the current task, if it uses the
+ * FPU, and then a struct sig_frame, with `r` and `mask`.
+ */
 int push_sig_frame(regs_t *r, const ulong *mask)
 {
-    struct sig_frame *frame; /* user pointer */
+    struct sig_frame frame = { .regs = *r };
     ulong user_sp = regs_get_usersp(r);
     int rc;
+
+    frame.fpu_size = get_curr_task_fpu_size();
+    memcpy(frame.mask, mask, sizeof(frame.mask));
 
     /* Align the user ESP */
     user_sp &= ALIGNED_MASK(USERMODE_STACK_ALIGN);
 
-    /* Allocate space on the user stack */
-    user_sp -= sizeof(*frame);
-    frame = TO_PTR(user_sp);
+    if (frame.fpu_size) {
 
-    if ((rc = copy_to_user(&frame->regs, r, sizeof(frame->regs))))
-        return rc; /* Oops, stack overflow */
+        user_sp -= pow2_round_up_at(frame.fpu_size, USERMODE_STACK_ALIGN);
 
-    if ((rc = copy_to_user(&frame->mask, mask, sizeof(frame->mask))))
-        return rc;
+        if ((rc = push_curr_task_fpu(TO_PTR(user_sp))))
+            return rc; /* Oops, stack overflow */
+    }
+
+    user_sp -= sizeof(frame);
+
+    if ((rc = copy_to_user(TO_PTR(user_sp), &frame, sizeof(frame))))
+        return rc; /* As above */
 
     /* Now, after we saved the registers, update useresp */
     regs_set_usersp(r, user_sp);
@@ -94,11 +104,14 @@ int push_sig_frame(regs_t *r, const ulong *mask)
  */
 int pop_sig_frame(regs_t *r, ulong *mask)
 {
+    const struct sig_frame *const user_frame = TO_PTR(regs_get_usersp(r));
     struct sig_frame frame;
     int rc;
 
-    rc = copy_from_user(&frame, TO_PTR(regs_get_usersp(r)), sizeof(frame));
-    if (rc)
+    if ((rc = copy_from_user(&frame, user_frame, sizeof(frame))))
+        return rc;
+
+    if ((rc = pop_curr_task_fpu(user_frame + 1, frame.fpu_size)))
         return rc;
 
     restore_interrupted_regs(r, &frame.regs);
@@ -230,11 +243,10 @@ sys_set_tid_address(int *tidptr)
 }
 
 /*
- * setup_task_fpu() and free_task_fpu() access arch_task_members_t fields
- * (fpu_regs, fpu_in_use) that only exist on architectures where
- * arch_task_members_t is a real struct (x86, riscv). On other architectures
- * (e.g. aarch64 stubs for KERNEL_TEST) it is just a scalar, so provide trivial
- * implementations.
+ * The functions below access arch_task_members_t fields (fpu_regs, fpu_in_use)
+ * that only exist on architectures where arch_task_members_t is a real struct
+ * (x86, riscv). On other architectures (e.g. aarch64 stubs for KERNEL_TEST) it
+ * is just a scalar, so provide trivial implementations.
  */
 #if defined(arch_x86_family) || defined(__riscv)
 
@@ -341,6 +353,121 @@ free_task_fpu(struct task *ti)
     clear_fpu_fields(arch);
 }
 
+/*
+ * The next functions are for the signal handlers: see struct sig_frame. They
+ * work on the registers of the current task, which are in the FPU, and use its
+ * buffer for the copy to the user stack and from it. So, the preemption has to
+ * be disabled: a switch to another task saves the registers in that buffer.
+ */
+
+/* The size of the FPU registers to save: 0 if the task doesn't use the FPU */
+ulong
+get_curr_task_fpu_size(void)
+{
+    arch_task_members_t *const arch = get_task_arch_fields(get_curr_task());
+    return arch->fpu_in_use ? get_fpu_regs_size() : 0;
+}
+
+/* Copy the registers to the user stack: the task has to use the FPU */
+int
+push_curr_task_fpu(void *user_ptr)
+{
+    arch_task_members_t *const arch = get_task_arch_fields(get_curr_task());
+
+    ASSERT(!is_preemption_enabled());
+    ASSERT(arch->fpu_in_use);
+
+    save_curr_fpu_ctx_if_enabled();
+    return copy_to_user(user_ptr, arch->fpu_regs, get_fpu_regs_size());
+}
+
+/* If the task uses the FPU, set the initial state that a new program finds */
+void
+reset_curr_task_fpu(void)
+{
+    arch_task_members_t *const arch = get_task_arch_fields(get_curr_task());
+
+    ASSERT(!is_preemption_enabled());
+
+    if (!arch->fpu_in_use)
+        return;
+
+    reset_fpu_regs(arch);
+    hw_fpu_enable();
+    restore_current_fpu_regs(false);
+    hw_fpu_disable();
+}
+
+/*
+ * Load the registers from the user stack. There, a program can write anything,
+ * and `size` comes from there too: if this fails, the task has to die.
+ */
+int
+pop_curr_task_fpu(const void *user_ptr, ulong size)
+{
+    arch_task_members_t *const arch = get_task_arch_fields(get_curr_task());
+    int rc;
+
+    ASSERT(!is_preemption_enabled());
+
+    if (size != 0 && size != get_fpu_regs_size())
+        return -EINVAL;
+
+    /*
+     * Don't look at fpu_regs for that: with FORK_NO_COW, the task has a buffer
+     * also when it does not use the FPU, and its first FPU instruction loads
+     * what is there.
+     */
+    if (!arch->fpu_in_use)
+        return 0;
+
+    if (!size) {
+
+        /*
+         * The handler was the first one to use the FPU. The interrupted code
+         * has not used it yet: it has to find there what a new program does.
+         */
+        reset_curr_task_fpu();
+        return 0;
+    }
+
+    rc = copy_from_user(arch->fpu_regs, user_ptr, size);
+
+    if (!rc && !can_load_fpu_regs(arch))
+        rc = -EINVAL;
+
+    if (!rc) {
+
+        hw_fpu_enable();
+
+        /*
+         * No fault is expected here, after the check above. If it has missed
+         * something, that's a bug, but the one to stop is just this program.
+         */
+        if (fault_resumable_call(ALL_FAULTS_MASK,
+                                 &restore_current_fpu_regs,
+                                 1,
+                                 false))
+        {
+            rc = -EFAULT;
+        }
+
+        hw_fpu_disable();
+    }
+
+    if (rc) {
+
+        /*
+         * Until the task dies, each switch saves its registers in the buffer
+         * and loads them. But XSAVE does not write all of it: so, nothing that
+         * comes from the program can stay there.
+         */
+        reset_fpu_regs(arch);
+    }
+
+    return rc;
+}
+
 #else /* stub for archs without structured arch_task_members_t */
 
 bool
@@ -353,6 +480,30 @@ void
 free_task_fpu(struct task *ti)
 {
     /* nothing to do */
+}
+
+ulong
+get_curr_task_fpu_size(void)
+{
+    return 0;
+}
+
+int
+push_curr_task_fpu(void *user_ptr)
+{
+    return 0;
+}
+
+void
+reset_curr_task_fpu(void)
+{
+    /* nothing to do */
+}
+
+int
+pop_curr_task_fpu(const void *user_ptr, ulong size)
+{
+    return 0;
 }
 
 #endif /* defined(arch_x86_family) || defined(__riscv) */

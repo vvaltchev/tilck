@@ -45,6 +45,7 @@ static struct {
 } forge;
 
 static volatile ulong *forge_stack_end;
+static volatile ulong forge_sp;            /* the stack pointer of the child */
 
 /* True if the value looks like an address of our code */
 static bool forge_is_text_addr(ulong val)
@@ -59,6 +60,15 @@ static void forge_handler(int sig)
 {
     volatile ulong *const frame = __builtin_frame_address(0);
 
+    /*
+     * On Tilck, the frame ends at the aligned stack pointer, and its last word
+     * is the size of the FPU registers. With a bad value there, Tilck does not
+     * look at the rest. So, don't change it together with the other words.
+     */
+    volatile ulong *const fpu_size =
+        (volatile ulong *)(forge_sp & ~15ul) - 1;
+
+    /* From here, there is the frame, after some padding */
 #if defined(__i386__)
     volatile ulong *const begin = frame + 3;  /* ebp, return address, sig */
 #elif defined(__x86_64__)
@@ -77,7 +87,8 @@ static void forge_handler(int sig)
             if (forge.op == forge_random)
                 val = val * 1103515245 + 12345;
 
-            *p = val;
+            if (p != fpu_size)
+                *p = val;
         }
 
         return;
@@ -105,15 +116,17 @@ static void forge_child(void)
     signal(SIGUSR1, &forge_handler);
 
 #if defined(__i386__)
-    asmVolatile("int $0x80\n\t"
+    asmVolatile("mov %%esp, %0\n\t"
+                "int $0x80\n\t"
                 "cli\n\t"
-                :
+                : "=m" (forge_sp)
                 : "a" (SYS_kill), "b" (pid), "c" (SIGUSR1)
                 : "memory");
 #elif defined(__x86_64__)
-    asmVolatile("syscall\n\t"
+    asmVolatile("mov %%rsp, %0\n\t"
+                "syscall\n\t"
                 "cli\n\t"
-                :
+                : "=m" (forge_sp)
                 : "a" (SYS_kill), "D" (pid), "S" (SIGUSR1)
                 : "rcx", "r11", "memory");
 #elif defined(__riscv)
@@ -122,9 +135,10 @@ static void forge_child(void)
         register ulong a1 asm("a1") = SIGUSR1;
         register ulong a7 asm("a7") = SYS_kill;
 
-        asmVolatile("ecall\n\t"
+        asmVolatile("sd sp, %1\n\t"
+                    "ecall\n\t"
                     "csrr a0, sstatus\n\t"
-                    : "+r" (a0)
+                    : "+r" (a0), "=m" (forge_sp)
                     : "r" (a1), "r" (a7)
                     : "memory");
     }
@@ -1188,7 +1202,7 @@ int cmd_sigh_hold(int argc, char **argv)
 }
 
 /* Does a system call with the stack pointer set to `sp` */
-static long sigh_syscall_on_stack(long n, long arg1, long arg2, void *sp)
+long sigh_syscall_on_stack(long n, long arg1, long arg2, void *sp)
 {
 #if defined(__i386__)
 
@@ -1428,6 +1442,12 @@ static void sigh_stack_run_in_loop(void (*setup)(void))
     DEVSHELL_CMD_ASSERT(res == -SIGSEGV);
 }
 
+static void sigh_stack_use_fpu(void)
+{
+    static volatile double num = 1.5;
+    num *= 2;
+}
+
 /*
  * Test what happens if there is no room on the stack for a signal handler: the
  * process is killed by SIGSEGV, no matter what it does with that signal.
@@ -1469,10 +1489,25 @@ int cmd_sigh_stack(int argc, char **argv)
     res = sigh_stack_run(SIGSEGV, (void *)64, &sigh_stack_segv_handled);
     DEVSHELL_CMD_ASSERT(!res);
 
+    /*
+     * Nothing can be in the first page. This range includes the size that the
+     * frame has on each architecture, without the FPU registers: in that case,
+     * the address of the frame is NULL.
+     */
+    for (ulong sp = 80; sp <= 352; sp += 16) {
+        res = sigh_stack_run(SIGUSR1, TO_PTR(sp), NULL);
+        DEVSHELL_CMD_ASSERT(!res);
+    }
+
     for (int off = 0; off < 1024; off += 16)
         runs += sigh_stack_run(SIGUSR1, p + off, NULL);
 
     printf("The handler has run %d times\n", runs);
+
+    /* Now the FPU registers go there too: at times, just they have no room */
+    for (int off = 0; off < 1024; off += 64)
+        sigh_stack_run(SIGUSR1, p + off, &sigh_stack_use_fpu);
+
     res = sigh_stack_run(SIGUSR1, p + 2 * page_size - 16, NULL);
     DEVSHELL_CMD_ASSERT(res);
     return 0;
