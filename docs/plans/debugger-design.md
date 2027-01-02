@@ -492,7 +492,7 @@ appear or stops answering. The key, pressed three times, is the way out.
 **The program `debugger`** makes the system call that exists today. The session
 runs in its task, on the terminal where it was started.
 
-**The key** is Ctrl+Alt+D. Alt+SysRq does the same, where the keyboard has it:
+**The key** is Ctrl+Alt+\. Alt+SysRq does the same, where the keyboard has it:
 it sends one byte that no other key sends, 0x54 [seen in QEMU]. On a serial line
 it is a "break": the line kept low for longer than a byte, which every terminal
 program can send, and which the port reports in a register that its handler
@@ -523,52 +523,94 @@ world. **`go`** undoes it. **`quit`** ends a live session; at `stopped>` it is
 
 Nobody should need a key for this. Tilck wants to be a real-time system, and
 with the preemption disabled nobody can sleep: so such a piece of code is short,
-or it is a bug. The owner's idea is to measure it, and to panic when it takes
-more than 100 ms, for example.
+or it is a bug. On a real machine, 10 ms are an eternity: 10 million cycles at
+1 GHz. So the kernel measures it, and panics, in all the builds.
 
-His first thought was to read the CPU's cycle counter each time that the
-preemption gets disabled, and to compare it in the timer. That has a price on a
-path that runs all the time. There is a way with no price there [read]:
+**How to measure it for free** [read]. When another task has to run, the kernel
+sets a flag: "the scheduler is needed". The scheduler clears it when it runs. It
+runs at once, unless the preemption is disabled: then, it runs as soon as
+somebody enables it. So, if a tick of the timer finds the flag **already set**,
+somebody is waiting since before that tick:
 
-- When somebody else has to run, because a task has woken up or because the time
-  slice is over, the kernel sets a flag: "the scheduler is needed".
-- If the preemption is enabled, the scheduler runs at once, on the way out of
-  the interrupt. If it is disabled, it runs as soon as somebody enables it.
-  In both cases, it clears the flag.
+    at each tick:                  if (need_reschedule()) late_ticks++;
+    when the scheduler runs:       late_ticks = 0;
+    late_ticks is at the limit:    panic()
 
-So, if a tick of the timer finds the flag **already set**, the scheduler was
-needed before this tick, and it could not run. If it happens for many ticks in a
-row, the preemption has been disabled for all that time. The check goes at the
-beginning of the timer's handler:
+Nothing is added where the preemption is disabled and enabled. The reset has to
+be where the scheduler runs, and not at the next tick that finds no flag:
+otherwise, three requests that were served at once look like one that waits for
+three ticks [seen: a first prototype had this mistake].
 
-    if (need_reschedule())
-        late_ticks++;        /* asked before this tick, and still waiting */
-    else
-        late_ticks = 0;
+With a limit of 10 ms and a tick of 4, it is 3 ticks. If nobody else has to run,
+the request comes at the end of the time slice, 80 ms at most by default: so a
+hang is found within 100 ms.
 
-    if (late_ticks >= SCHED_LATE_TICKS)
-        panic("The scheduler could not run for %d ms", ...);
+**No false alarm in a virtual machine.** The owner's condition: none, also if
+the host gives no CPU to the VM for an hour. To count the ticks is not enough.
+When a VM gets the CPU back, KVM delivers the lost ticks all together, and they
+can all land in the same few microseconds with the preemption disabled. Measured
+[seen], the largest number of late ticks with the same program:
 
-- It costs nothing where the preemption is disabled and enabled, and a few
-  instructions for each tick. So it can be in the release builds too.
-- It counts ticks and not cycles. In a virtual machine that the host has stopped
-  for a while, the cycles go on, and the ticks don't: no false alarm.
-- Its precision is one tick, 4 ms. That is enough for 100 ms.
-- If nobody else has to run, the request comes at the end of the time slice,
-  which is 80 ms at most by default. So a hang is found from 100 to 180 ms after
-  it has begun.
-- A worker thread has no time slice: only another worker takes the CPU from it.
-  For it, the limit is on the ticks since it got the CPU, that the kernel counts
-  already (`slice_used`). It catches a job that never ends.
-- With the **interrupts** disabled there is no tick, and it sees nothing. On x86
+| The VM | Every tick counts | Only the ticks at their distance |
+|---|---|---|
+| KVM, with a CPU of its own | 1 | 1 |
+| KVM, with 10% of a CPU | 17 | 1 |
+| KVM, ten VMs on one CPU | 114 | 1 |
+| Emulated, with `-icount`, with 10% of a CPU | 1 | not needed |
+| Emulated, with `-icount`, six VMs on one CPU | 1 | not needed |
+| Emulated, without `-icount`, six VMs on one CPU | 3 | not measured |
+
+So it depends on who runs the VM:
+
+- **CI: the option `-icount` of QEMU, 10 ms, a panic.** All of CI's VMs are
+  emulated, the i386 ones too: the runners don't use KVM there [read]. With
+  `-icount`, the clock of the VM goes on with the instructions that it executes,
+  and not with the real time. A VM that does not run has no clock: one hour
+  without the CPU does not exist for it. So there is no false alarm by
+  construction, and a piece of code that is too long is found each time, and not
+  once in a while.
+
+- **KVM on a real machine: only the ticks at their normal distance, 50 ms, a
+  panic.** The normal distance is from half of a tick to one and a half since
+  the one before: it takes one read of the cycle counter for each tick. The
+  ticks of a burst are too near, and the one after a pause is too far: an hour
+  without the CPU counts for nothing. This is not a proof, as the first way is.
+  A host could give a VM some microseconds at each tick, always at the right
+  time, and then the count goes up. But 50 ms are 13 ticks in a row, where the
+  worst that was measured is 1, with ten VMs on one CPU.
+
+- **KVM inside of another VM, as in the cloud: a line in the log, no panic.**
+  There, a device is slow for real: each access to the serial port stops two
+  hypervisors, so to print a few lines can take a long time with the ticks at
+  their normal distance. No limit is right. The kernel cannot know that it is in
+  such a VM, but the test runner can, as its own CPU says that it is a virtual
+  one. So the runner says it to the kernel, with a boot option. Not measured.
+
+- **A real machine: 10 ms, a panic.** With the rule on the distance too: the
+  firmware can take the CPU away for some milliseconds.
+
+**A real hang in a test, in any VM:** when a test gets to its time limit, the
+runner kills the VM, and nobody knows what it was doing. Before that, it can
+send an NMI with QEMU's monitor (on x86): the kernel panics, and the log of the
+test has the whole report. It has no limit to choose and no false alarm, and it
+works with the interrupts disabled too.
+
+What is left to decide or to try:
+
+- **A worker thread** has no time slice: only another worker takes the CPU from
+  it. For it, the limit is on the ticks since it got the CPU, that the kernel
+  counts already (`slice_used`). It catches a job that never ends. Not tried.
+- **With the interrupts disabled** there is no tick, and it sees nothing. On x86
   an NMI is the only way in, as before.
+- **The speed of an emulated VM.** With `-icount` it is chosen: 1 ns for each
+  instruction makes 10 ms as long as on a real machine. The prototype used 8 ns.
+  How it changes the time of the whole test suite was not measured.
 
-**It is also a measure.** The largest value of `late_ticks` since the boot says
-how long somebody has waited for the scheduler, in the worst case: one number,
-always there, for `top` and for the tests. To set the limit, run the tests with
-a low one first, 10 ms for example, that only writes a line: that gives the list
-of the code that keeps the preemption disabled for too long. Some self-tests do
-it on purpose, and will have to say so. Nothing of this was tried.
+**It is also a measure.** The largest value since the boot says how long
+somebody has waited for the scheduler, in the worst case: one number, always
+there. To find the code that is over the limit, the first version only writes a
+line with the backtrace, and the whole test suite runs with it. Some self-tests
+keep the preemption disabled on purpose, and will have to say so.
 
 ### The time that the kernel did not see
 
@@ -1008,12 +1050,14 @@ panic state" go away.
 - **On riscv64, the entry of the traps gets the check** of the stack pointer,
   for the traps that come from kernel code: about 6 instructions (part 6). It
   can be revisited if there is a better idea.
-- **The key has a simple name,** Ctrl+Alt+D, beside Alt+SysRq that many
+- **The key has a simple name,** Ctrl+Alt+\, beside Alt+SysRq that many
   keyboards don't have.
 - **Three times with no answer is a panic,** with the debugger. Not a second way
   to freeze the kernel, as the second version of this page proposed.
 - **A hang with the preemption disabled is found by the kernel itself** (part
-  5).
+  5), with a panic in all the builds: 10 ms on a real machine, 50 ms with KVM,
+  as long as a VM that is starved never causes a false alarm. CI's options of
+  QEMU can change for that.
 - **`panic()` begins with a routine that uses no stack** (part 2).
 
 ### Open
@@ -1028,12 +1072,6 @@ panic that nobody expected is the one of a kernel that was not booted with
 *The owner will look at this one later: until then, `-pk` stays as it is. My
 recommendation: yes, when the panic debugger is built in, with a boot option to
 halt or to reboot instead, for a product.*
-
-**What should a release kernel do when the scheduler could not run for 100 ms?**
-In a debug build, a panic: it is a bug to find. In a release build, a panic
-stops a product that might recover by itself a moment later. *I recommend a line
-in the log and the counter of the largest delay, by default, and a boot option
-for the panic.*
 
 ## 14. What changed from the first design
 
