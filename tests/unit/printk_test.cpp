@@ -5,6 +5,7 @@
 #include <random>
 #include <string>
 #include <type_traits>
+#include <vector>
 #include <gtest/gtest.h>
 #include "mocking.h"
 #include "kernel_init_funcs.h"
@@ -54,6 +55,72 @@ TEST(printk, basic)
 
     /* Multi-param string */
     EXPECT_EQ(spk_wrapper("p[%s] = %d", "opt1", 1234), "p[opt1] = 1234");
+}
+
+static vector<const char *> reader_strs;    /* all that it has been asked for */
+
+static const char *fake_str_reader(const char *str)
+{
+    reader_strs.push_back(str);
+    return (ulong)str < 4096 ? "<bad>" : str;
+}
+
+static string spk_reader_wrapper(const char *fmt, ...)
+{
+    char buf[256];
+    va_list args;
+
+    reader_strs.clear();
+    va_start(args, fmt);
+    vsnprintk_with_reader(buf, sizeof(buf), fmt, args, &fake_str_reader);
+    va_end(args);
+    return buf;
+}
+
+static string spk_no_reader_wrapper(const char *fmt, ...)
+{
+    char buf[256];
+    va_list args;
+
+    va_start(args, fmt);
+    vsnprintk(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    return buf;
+}
+
+/*
+ * The reader gets the strings, and only them, whatever is between one and the
+ * next: arguments of one word or two, widths and precisions that are arguments
+ * too, and sequences that have none.
+ */
+TEST(printk, str_reader)
+{
+#define STRS_ARGS                                                     \
+    "s0", -1, 'c', "s1", 1ll << 40, 7ull, "s2", 3L, 4ul, (size_t)5,   \
+    "s3", 200, 70000, TO_PTR(0x1234), "s4", 8, "s5", 9, "s6",         \
+    3, "s7long", "s8", 5, 6, "s9"
+
+    static const char fmt[] =
+        "%s %d %c %s %lld %#llx %s %ld %lu %zu "
+        "%s %hhu %hd %p %5s %*s %-*s "
+        "%.*s %-5s %% %y %*d %s";
+
+    const string res = spk_reader_wrapper(fmt, STRS_ARGS);
+
+    EXPECT_EQ(res, spk_no_reader_wrapper(fmt, STRS_ARGS));
+    ASSERT_EQ(reader_strs.size(), 10u) << res;
+
+    for (size_t i = 0; i < reader_strs.size(); i++)
+        EXPECT_EQ(string(reader_strs[i]).substr(0, 2), "s" + to_string(i));
+
+    EXPECT_EQ(spk_reader_wrapper("[%s][%lld][%8s][%.2s][%s][%d]",
+                                 TO_PTR(1234), 1ll << 40, TO_PTR(1),
+                                 TO_PTR(2), "good", 5),
+              "[<bad>][1099511627776][   <bad>][<b][good][5]");
+
+    /* There is nothing to read there */
+    EXPECT_EQ(spk_reader_wrapper("%s", (const char *)nullptr), "(null)");
+    EXPECT_TRUE(reader_strs.empty());
 }
 
 TEST(printk, rare)

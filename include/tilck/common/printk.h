@@ -21,6 +21,20 @@
         }
 
         int vsnprintk(char *buf, size_t size, const char *fmt, va_list args);
+
+        /*
+         * As vsnprintk(), but the strings of the arguments can be anywhere, or
+         * nowhere: nothing looks at them but read_str(), that gets the pointer
+         * of each `%s` and returns what to write. For the report of a panic.
+         */
+        typedef const char *(*str_reader)(const char *str);
+        int
+        vsnprintk_with_reader(char *buf,
+                              size_t size,
+                              const char *fmt,
+                              va_list args,
+                              str_reader read_str);
+
         int snprintk(char *buf, size_t size, const char *fmt, ...);
         void printk_flush_ringbuf(void);
         bool printk_begin_drawing(void);

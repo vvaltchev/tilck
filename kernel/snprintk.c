@@ -62,6 +62,7 @@ struct snprintk_ctx {
     /* Fundamental context variables */
     const char *fmt;
     va_list args;
+    str_reader read_str;    /* see vsnprintk_with_reader(), or NULL */
     char *buf;        /* dest buffer */
     char *buf_end;    /* dest buffer's end */
 
@@ -198,6 +199,8 @@ write_string_param(struct snprintk_ctx *ctx, char fmtX)
 
     if (!str)
         str = "(null)";
+    else if (UNLIKELY(ctx->read_str != NULL))
+        str = ctx->read_str(str);
 
     return write_str(ctx, fmtX, str);
 }
@@ -462,7 +465,12 @@ out_of_dest_buffer:
     return false;
 }
 
-int vsnprintk(char *initial_buf, size_t size, const char *__fmt, va_list __args)
+int
+vsnprintk_with_reader(char *initial_buf,
+                      size_t size,
+                      const char *__fmt,
+                      va_list __args,
+                      str_reader read_str)
 {
     struct snprintk_ctx __ctx;
 
@@ -471,6 +479,7 @@ int vsnprintk(char *initial_buf, size_t size, const char *__fmt, va_list __args)
 
     snprintk_ctx_reset_state(ctx);
     ctx->fmt = __fmt;
+    ctx->read_str = read_str;
     ctx->buf = initial_buf;
     ctx->buf_end = initial_buf + size;
     va_copy(ctx->args, __args);
@@ -497,6 +506,11 @@ truncated_seq:
 out_of_dest_buffer:
     ctx->buf[ ctx->buf < ctx->buf_end ? 0 : -1 ] = 0;
     return (int)(ctx->buf - initial_buf);
+}
+
+int vsnprintk(char *buf, size_t size, const char *fmt, va_list args)
+{
+    return vsnprintk_with_reader(buf, size, fmt, args, NULL);
 }
 
 int snprintk(char *buf, size_t size, const char *fmt, ...)
