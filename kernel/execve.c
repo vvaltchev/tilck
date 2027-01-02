@@ -360,7 +360,7 @@ do_execve_int(struct execve_ctx *ctx, const char *path, const char *const *argv)
     ti->pi->did_call_execve = true;
 
     if (pinfo.mi)
-        free_mappings_info(pinfo.mi);   /* the ones of the old program */
+        destroy_address_space(pinfo.mi);   /* the one of the old program */
 
     close_cloexec_handles(ti->pi);
 

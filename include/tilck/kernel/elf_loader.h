@@ -17,9 +17,9 @@ struct elf_program_info {
     bool wrong_arch;        // The ELF is compiled for the wrong arch
     bool dyn_exec;          // The ELF is a dynamic executable (not supported)
 
-    /* The program's base-region mappings (PT_LOAD segments, stack, heap),
-     * built on the heap during the load and committed to pi->mi by
-     * setup_process(). That leaves here the ones of the old program, which the
+    /* The program's address space, with its base-region mappings (PT_LOAD
+     * segments, stack, heap), built during the load and committed to pi->mi by
+     * setup_process(). That leaves here the one of the old program, which the
      * caller has to free, or NULL. */
     struct mappings_info *mi;
 };

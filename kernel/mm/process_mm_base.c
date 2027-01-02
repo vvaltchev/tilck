@@ -227,8 +227,7 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
 /*
  * The files must not reach this address space anymore, because it's going away:
  * un-maps their pages, and takes the mappings away from the files. They are
- * still in the list of `mi`, with their references to the files. The caller
- * calls pdir_destroy() and then free_mappings_info(), which do the rest.
+ * still in the list of `mi`, with their references to the files.
  *
  * A file changes the pages of its mappings, as long as it knows them. So, a
  * mapping leaves its file when none of its pages is mapped anymore: otherwise,
@@ -242,7 +241,8 @@ int user_prepare_range(void *vaddrp, size_t len, bool write)
  * process maps the ones of its program, and to un-map them one by one would be
  * a good part of the cost of a fork() with the end of the child.
  */
-void unmap_all_file_mappings(struct mappings_info *mi)
+static void
+unmap_all_file_mappings(struct mappings_info *mi)
 {
     struct user_mapping *um;
 
@@ -291,10 +291,10 @@ mappings_info_close_exe(struct mappings_info *mi)
 
 /*
  * Frees all of it, with the mappings that are still there and the reference to
- * the file of the program. After an execve(), those might have the last
- * reference to their file: the preemption has to be enabled. After a fork()
- * that fails it's not, but they never have the last one, as the address space
- * of the parent, which this is a copy of, has its own.
+ * the file of the program. Those might have the last reference to their file,
+ * and then the preemption has to be enabled. After a fork() that fails it's
+ * not, but they never have the last one, as the address space of the parent,
+ * which this is a copy of, has its own.
  */
 void free_mappings_info(struct mappings_info *mi)
 {

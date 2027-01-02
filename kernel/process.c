@@ -1008,12 +1008,9 @@ int setup_process(struct elf_program_info *pinfo,
 
         } else {
 
-            /* The files must not reach this address space anymore */
-            unmap_all_file_mappings(pi->mi);
-            old_mi = pi->mi;
-
+            /* The old program leaves its address space: nobody is in it now */
             ASSERT(old_pdir == pi->pdir);
-            pdir_destroy(pi->pdir);
+            old_mi = pi->mi;
         }
 
         pi->pdir = pinfo->pdir;
@@ -1027,10 +1024,9 @@ int setup_process(struct elf_program_info *pinfo,
     }
 
     /*
-     * Commit the base mappings built during the ELF load to the process. The
-     * ones of the old program, if they were its own, are for the caller to free
-     * with the preemption enabled: that might close some files, and the one of
-     * the old program too.
+     * Commit the address space built during the ELF load to the process. The
+     * one of the old program, if it was its own, is for the caller to free with
+     * the preemption enabled, as it can be large: destroy_address_space().
      */
     pi->mi = pinfo->mi;
     pinfo->mi = old_mi;

@@ -107,9 +107,8 @@ struct mappings_info {
      * All of it runs with the preemption disabled, and so between two steps of
      * the others. It looks at the page tables, never at the mappings.
      *
-     * NOTE: for the moment, some of the code does not acquire aspace_lock and
-     * has just the preemption disabled, for more than one step: fork() and
-     * execve().
+     * NOTE: for the moment, fork() does not acquire aspace_lock: it has just
+     * the preemption disabled, for more than one step.
      */
     struct kmutex layout_lock;
     struct preempt_lock aspace_lock;
@@ -131,7 +130,6 @@ void free_user_mappings(struct list *mappings);
 struct user_mapping *process_get_user_mapping(void *vaddr);
 int user_load_file_page(ulong vaddr, bool write);
 int user_prepare_range(void *vaddr, size_t len, bool write);
-void unmap_all_file_mappings(struct mappings_info *mi);
 struct mappings_info *
 duplicate_mappings_info(struct mappings_info *mi, pdir_t *new_pdir);
 struct mappings_info *alloc_mappings_info(pdir_t *pdir);
