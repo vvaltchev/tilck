@@ -174,7 +174,7 @@ struct fs_handle_base {
 int vfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags);
 int vfs_munmap(struct user_mapping *um, void *vaddr, size_t len);
 void vfs_unregister_mapping(struct user_mapping *um);
-bool vfs_handle_fault(struct user_mapping *um, void *va, bool rw);
+int vfs_handle_fault(struct user_mapping *um, void *va, bool rw);
 void vfs_close(fs_handle h);
 fs_handle get_fs_handle(int fd);
 void put_fs_handle(fs_handle h);

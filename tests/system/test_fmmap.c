@@ -1721,3 +1721,63 @@ int cmd_slowmap_err(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(rc == 0);
     return 0;
 }
+
+static void fmmap27_fail_next_page(void)
+{
+    const int rc = sysenter_call2(TILCK_CMD_SYSCALL,
+                                  TILCK_CMD_CALL_FUNC_0,
+                                  "test_fail_next_page");
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+static void fmmap27_write_child(void *map)
+{
+    fm_write_byte(map, 'a');           /* the stack is ours, after this */
+    fmmap27_fail_next_page();
+    fm_write_byte((char *)map + getpagesize(), 'b');
+}
+
+/*
+ * A write to a hole of a mapped file, when there is no memory for its block. It
+ * kills the process, as the write to a page to copy does, and a system call
+ * fails. The hole is still there, and with some memory it can be written.
+ */
+int cmd_fmmap27(int argc, char **argv)
+{
+    const size_t pg = getpagesize();
+    int fd, rc, fds[2];
+    long used_mem;
+    char *map;
+
+    /* The second one tells if the functions of the kernel can be called */
+    if (!DEBUG_CHECKS || !get_kernel_used_mem(&used_mem)) {
+        printf("The kernel's allocations cannot fail here: test skipped\n");
+        return 0;
+    }
+
+    fd = fm_sparse(fm_file, 2);
+    map = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+    rc = test_sig(fmmap27_write_child, map, SIGKILL, 0, 0);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    rc = pipe(fds);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = write(fds[1], "c", 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    fmmap27_fail_next_page();
+    rc = read(fds[0], map + pg, 1);
+    DEVSHELL_CMD_ASSERT(rc < 0 && errno == ENOMEM);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map) == 'a');
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map + pg) == 0);
+
+    rc = read(fds[0], map + pg, 1);
+    DEVSHELL_CMD_ASSERT(rc == 1);
+    DEVSHELL_CMD_ASSERT(fm_read_byte(map + pg) == 'c');
+
+    close(fds[0]);
+    close(fds[1]);
+    fm_remove(fd, fm_file);
+    return 0;
+}

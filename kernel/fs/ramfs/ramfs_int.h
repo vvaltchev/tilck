@@ -145,7 +145,7 @@ static int ramfs_ioctl(fs_handle h, ulong cmd, void *argp);
 static int ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags);
 static int ramfs_munmap(struct user_mapping *um, void *vaddrp, size_t len);
 static void ramfs_unregister_mapping(struct user_mapping *um);
-static bool
+static int
 ramfs_handle_fault(struct user_mapping *um, void *vaddrp, bool rw);
 
 /* internal funcs */

@@ -160,13 +160,13 @@ int user_load_file_page(ulong vaddr, bool write)
         if (um && um->h && ((um->prot & PROT_WRITE) || !write)) {
 
             /*
-             * The file is going to map a page there, and it can't fail. If it's
-             * the first one in its page table, the table might be shared.
+             * The file is going to change a page there. If no file has mapped
+             * one in that page table before, the table might be shared.
              */
             rc = make_ptables_private(get_curr_pdir(), TO_PTR(vaddr), 1);
 
-            if (!rc && !vfs_handle_fault(um, TO_PTR(vaddr), write))
-                rc = -ENXIO;
+            if (!rc)
+                rc = vfs_handle_fault(um, TO_PTR(vaddr), write);
         }
     }
     kmutex_unlock(&mi->layout_lock);

@@ -111,13 +111,14 @@ typedef void           (*func_unregister_mapping)(struct user_mapping *);
 /*
  * Makes the page of a mapping at a virtual address usable for an access, which
  * is a write if the last parameter is true: the mapping allows that access.
- * Returns false if the file has nothing to show there.
+ * Returns 0, -ENXIO if the file has nothing to show there, or -ENOMEM if there
+ * is no memory for the page.
  *
  * What is mapped there now is not a parameter, as what the CPU found when it
  * faulted might not be true anymore: it's the function that has to look at it,
  * with the locks that guard it held. It's fine if the page is usable already.
  */
-typedef bool           (*func_handle_fault) (struct user_mapping *,
+typedef int            (*func_handle_fault) (struct user_mapping *,
                                              void *,
                                              bool);
 
@@ -240,7 +241,7 @@ struct file_ops {
     func_unregister_mapping unregister_mapping;  /* if NULL -> nothing */
     func_fsync sync;                   /* if NULL -> -EROFS or 0 */
     func_fsync datasync;               /* if NULL -> -EROFS or 0 */
-    func_handle_fault handle_fault;    /* if NULL -> false     */
+    func_handle_fault handle_fault;    /* if NULL -> -ENXIO  */
 
     /*
      * Optional, r/w/e ready funcs, for select() and poll()

@@ -1398,13 +1398,13 @@ void vfs_unregister_mapping(struct user_mapping *um)
         fops->unregister_mapping(um);
 }
 
-bool vfs_handle_fault(struct user_mapping *um, void *va, bool rw)
+int vfs_handle_fault(struct user_mapping *um, void *va, bool rw)
 {
     struct fs_handle_base *hb = um->h;
     const struct file_ops *fops = hb->fops;
 
     if (!fops->handle_fault)
-        return false;
+        return -ENXIO;
 
     return fops->handle_fault(um, va, rw);
 }

@@ -214,7 +214,7 @@ ramfs_mmap(struct user_mapping *um, pdir_t *pdir, int flags)
     return rc;
 }
 
-static bool
+static int
 ramfs_handle_fault_int(struct user_mapping *um, void *page_vaddr, bool rw)
 {
     struct ramfs_handle *const rh = um->h;
@@ -227,7 +227,7 @@ ramfs_handle_fault_int(struct user_mapping *um, void *page_vaddr, bool rw)
     ASSERT(!rw || (um->prot & PROT_WRITE));
 
     if (page >= i->fsize)
-        return false; /* Read/write past EOF */
+        return -ENXIO; /* Read/write past EOF */
 
     /* The block that the file has for this page, if any */
     block = ramfs_find_block(i, page);
@@ -236,8 +236,7 @@ ramfs_handle_fault_int(struct user_mapping *um, void *page_vaddr, bool rw)
 
         /* A write to a hole: create on-the-fly a struct ramfs_block */
         if (!(block = ramfs_new_block(page)))
-            panic("Out-of-memory: unable to alloc a ramfs_block. "
-                  "No OOM killer");
+            return -ENOMEM;
 
         /* Every mapping that shows the hole shows the block from now */
         ramfs_append_new_block(i, block);
@@ -256,24 +255,26 @@ ramfs_handle_fault_int(struct user_mapping *um, void *page_vaddr, bool rw)
     }
     preempt_lock_release(&um->mi->aspace_lock);
 
-    if (rc)
-        panic("Out-of-memory: unable to map a ramfs_block. No OOM killer");
-
-    return true;
+    /*
+     * It can fail only with no memory for a page table: so, nothing was mapped
+     * there before. A new block stays in the file, as it's what the hole was:
+     * all zeros.
+     */
+    return rc;
 }
 
-static bool
+static int
 ramfs_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
 {
     void *const page_vaddr = TO_PTR((ulong)vaddrp & PAGE_MASK);
     struct ramfs_handle *rh = um->h;
     struct ramfs_inode *i = rh->inode;
-    bool ret;
+    int rc;
 
     preempt_lock_acquire(&i->blocks_lock);
     {
-        ret = ramfs_handle_fault_int(um, page_vaddr, rw);
+        rc = ramfs_handle_fault_int(um, page_vaddr, rw);
     }
     preempt_lock_release(&i->blocks_lock);
-    return ret;
+    return rc;
 }

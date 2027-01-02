@@ -537,7 +537,7 @@ class process_mm_file : public process_mm {
 
     static process_mm_file *curr_test;
 
-    static bool handle_fault(struct user_mapping *um, void *va, bool write) {
+    static int handle_fault(struct user_mapping *um, void *va, bool write) {
 
         struct mappings_info *const mi = curr_test->pi.mi;
 
@@ -550,7 +550,7 @@ class process_mm_file : public process_mm {
             is_preemption_enabled()
         });
 
-        return curr_test->has_page;
+        return curr_test->file_rc;
     }
 
 public:
@@ -559,7 +559,7 @@ public:
     const ulong ro_area = 160 * MB;
     const ulong nowhere = 192 * MB;
 
-    bool has_page = true;            /* the answer of the file */
+    int file_rc = 0;                 /* the answer of the file */
     vector<file_fault> faults;       /* the calls of its fault function */
     struct user_mapping *rw_um = nullptr;
 
@@ -661,9 +661,12 @@ TEST_F(process_mm_file, load_errors)
     set_map_page_limit(-1);
     EXPECT_EQ(faults.size(), 0u);
 
-    has_page = false;
-    EXPECT_EQ(load(rw_area, false), -ENXIO);
-    EXPECT_EQ(faults.size(), 1u);
+    for (const int rc : { -ENXIO, -ENOMEM }) {
+        file_rc = rc;
+        faults.clear();
+        EXPECT_EQ(load(rw_area, false), rc);
+        EXPECT_EQ(faults.size(), 1u);
+    }
 }
 
 /* For a system call, it's always a bad address, but when the memory is over */
@@ -685,8 +688,12 @@ TEST_F(process_mm_file, prepare_range_errors)
     set_map_page_limit(-1);
 
     /* The first page that the file doesn't have is the end of it */
-    has_page = false;
+    file_rc = -ENXIO;
     EXPECT_EQ(prepare(rw_area, 4 * pg, false, &called), -EFAULT);
+    EXPECT_THAT(called, ElementsAre(rw_area));
+
+    file_rc = -ENOMEM;
+    EXPECT_EQ(prepare(rw_area, 4 * pg, false, &called), -ENOMEM);
     EXPECT_THAT(called, ElementsAre(rw_area));
 }
 

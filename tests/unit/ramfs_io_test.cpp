@@ -18,6 +18,8 @@ extern "C" {
     #include <tilck/kernel/process_int.h>
     #include <tilck/kernel/process_mm.h>
     #include <tilck/kernel/syscalls.h>
+
+    void set_map_page_limit(int pages);
 }
 
 using namespace std;
@@ -313,8 +315,13 @@ struct ramfs_mapper {
     }
 
     /* What the fault handler does, for an access to the n-th page */
-    bool fault(size_t n, bool write) {
+    int fault_rc(size_t n, bool write) {
         return vfs_handle_fault(um, va(n), write);
+    }
+
+    /* The same: tells if the page can be used now */
+    bool fault(size_t n, bool write) {
+        return !fault_rc(n, write);
     }
 
     /* The physical page that the n-th one shows, or 0 */
@@ -416,10 +423,52 @@ TEST_F(ramfs_mmap, fault_on_a_page_that_is_not_there)
         EXPECT_EQ(blocks(), 2);
 
         /* Past the end of the file */
-        EXPECT_FALSE(m.fault(3, false));
-        EXPECT_FALSE(m.fault(3, true));
+        EXPECT_EQ(m.fault_rc(3, false), -ENXIO);
+        EXPECT_EQ(m.fault_rc(3, true), -ENXIO);
         EXPECT_EQ(m.shown(3), 0u);
         EXPECT_EQ(blocks(), 2);
+    }
+}
+
+/* With no memory the handler fails, and what the page shows does not change */
+TEST_F(ramfs_mmap, fault_with_no_memory)
+{
+    int rc, failures = 0;
+
+    if (!DEBUG_CHECKS)
+        GTEST_SKIP() << "It needs DEBUG_CHECKS";
+
+    {
+        ramfs_mapper absent(h, 128 * MB, 1, rw_prot);
+        set_file_pages(1);
+        ramfs_mapper m(h, 64 * MB, 1, rw_prot);
+
+        /* A write to a hole: no memory for the block, or for its page */
+        while (true) {
+
+            debug_kmalloc_inject_fail(failures, 0 /* min_size */);
+
+            if (!(rc = m.fault_rc(0, true)))
+                break;
+
+            ASSERT_EQ(rc, -ENOMEM);
+            EXPECT_EQ(m.shown(0), zero_pa);
+            EXPECT_EQ(blocks(), 0);
+            failures++;
+        }
+
+        /* It's still armed: this takes the failure */
+        EXPECT_EQ(kmalloc(1), nullptr);
+        EXPECT_EQ(failures, 2);
+        EXPECT_EQ(blocks(), 1);
+
+        /* A page that is not there: no memory for its page table */
+        set_map_page_limit(0);
+        EXPECT_EQ(absent.fault_rc(0, true), -ENOMEM);
+        EXPECT_EQ(absent.shown(0), 0u);
+        set_map_page_limit(-1);
+        EXPECT_EQ(absent.fault_rc(0, true), 0);
+        EXPECT_EQ(absent.shown(0), m.shown(0));
     }
 }
 

@@ -223,7 +223,7 @@ slowmap_munmap(struct user_mapping *um, void *vaddrp, size_t len)
     return 0;
 }
 
-static bool
+static int
 slowmap_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
 {
     void *const va = TO_PTR((ulong)vaddrp & PAGE_MASK);
@@ -245,7 +245,7 @@ slowmap_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
     kmutex_unlock(&slowmap_mutex);
 
     if (rc || page >= SLOWMAP_PAGES)
-        return false;
+        return -ENXIO;
 
     if (um->prot & PROT_WRITE)
         pg_flags |= PAGING_FL_RW;
@@ -253,12 +253,15 @@ slowmap_handle_fault(struct user_mapping *um, void *vaddrp, bool rw)
     preempt_lock_acquire(&um->mi->aspace_lock);
     {
         unmap_page_permissive(pdir, va, true);
-        VERIFY(map_page(pdir, va, 0, pg_flags) == 0);
-        VERIFY(get_mapping2(pdir, va, &paddr) == 0);
-        memset(PA_TO_LIN_VA(paddr), (int)page + 1, PAGE_SIZE);
+        rc = map_page(pdir, va, 0, pg_flags);
+
+        if (!rc) {
+            VERIFY(get_mapping2(pdir, va, &paddr) == 0);
+            memset(PA_TO_LIN_VA(paddr), (int)page + 1, PAGE_SIZE);
+        }
     }
     preempt_lock_release(&um->mi->aspace_lock);
-    return true;
+    return rc;
 }
 
 static int

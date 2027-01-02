@@ -50,6 +50,12 @@ void test_fail_next_kernel_stack(void)
     debug_kmalloc_inject_fail(0, KERNEL_STACK_SIZE);
 }
 
+/* Makes the next allocation of a page fail, or of something larger */
+void test_fail_next_page(void)
+{
+    debug_kmalloc_inject_fail(0, PAGE_SIZE);
+}
+
 static int
 tilck_call_fn_0(const char *fn_name)
 {
