@@ -178,6 +178,51 @@ int cmd_trunc2(int argc, char **argv)
     return wrong != 0;
 }
 
+/*
+ * The longest path that Tilck has: 255 characters. They are two directories, as
+ * no name can have that many: the parent one has the first CWD_PARENT_LEN.
+ */
+#define CWD_PATH_SIZE            256
+#define CWD_PARENT_LEN           128
+
+static void cwd_make_longest(char *path, char *parent)
+{
+    static const char tmp_dir[] = "/tmp/";
+    int rc;
+
+    memset(path, 'a', CWD_PATH_SIZE);
+    memcpy(path, tmp_dir, sizeof(tmp_dir) - 1);
+    path[CWD_PARENT_LEN] = '/';
+    path[CWD_PATH_SIZE - 1] = 0;
+    memcpy(parent, path, CWD_PATH_SIZE);
+    parent[CWD_PARENT_LEN] = 0;
+
+    rc = mkdir(parent, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = mkdir(path, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+static void cwd_remove_longest(const char *path, const char *parent)
+{
+    int rc;
+
+    rc = chdir("/");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(path);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = rmdir(parent);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+}
+
+static void cwd_check(const char *expected)
+{
+    char buf[300];
+
+    DEVSHELL_CMD_ASSERT(getcwd(buf, sizeof(buf)) == buf);
+    DEVSHELL_CMD_ASSERT(!strcmp(buf, expected));
+}
+
 static int cwd1_sighups;
 
 static void cwd1_on_sighup(int signum)
@@ -186,30 +231,16 @@ static void cwd1_on_sighup(int signum)
 }
 
 /*
- * A current directory with the longest path that Tilck has, 255 characters. The
- * kernel must not write past its copy of the path, in the handlers of the
- * signals, nor read the path together with them.
+ * A current directory with the longest path. The kernel must not write past its
+ * copy of the path, in the handlers of the signals, nor read the path together
+ * with them.
  */
 int cmd_cwd1(int argc, char **argv)
 {
-    static const char tmp_dir[] = "/tmp/";
-    const int parent_len = 128;
-    char path[256], parent[256], buf[300];
+    char path[CWD_PATH_SIZE], parent[CWD_PATH_SIZE];
     int rc;
 
-    /* Two directories, as no name can have that many characters */
-    memset(path, 'a', sizeof(path));
-    memcpy(path, tmp_dir, sizeof(tmp_dir) - 1);
-    path[parent_len] = '/';
-    path[sizeof(path) - 1] = 0;
-    memcpy(parent, path, sizeof(path));
-    parent[parent_len] = 0;
-
-    rc = mkdir(parent, 0755);
-    DEVSHELL_CMD_ASSERT(rc == 0);
-    rc = mkdir(path, 0755);
-    DEVSHELL_CMD_ASSERT(rc == 0);
-
+    cwd_make_longest(path, parent);
     signal(SIGHUP, &cwd1_on_sighup);
     rc = chdir(path);
     DEVSHELL_CMD_ASSERT(rc == 0);
@@ -218,16 +249,65 @@ int cmd_cwd1(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(cwd1_sighups == 1);
 
     signal(SIGHUP, &cwd1_on_sighup);
-    DEVSHELL_CMD_ASSERT(getcwd(buf, sizeof(buf)) == buf);
-    DEVSHELL_CMD_ASSERT(!strcmp(buf, path));
+    cwd_check(path);
 
     signal(SIGHUP, SIG_DFL);
-    rc = chdir("/");
+    cwd_remove_longest(path, parent);
+    return 0;
+}
+
+/*
+ * chdir() with a relative path, when the current directory has a long one. What
+ * counts is the length of the result, without a '/' at its end, and not the one
+ * of the two paths together. A result that is too long changes nothing. That's
+ * on Tilck: on Linux, chdir() has no limit for the result.
+ */
+int cmd_cwd2(int argc, char **argv)
+{
+    char path[CWD_PATH_SIZE], parent[CWD_PATH_SIZE], name[CWD_PATH_SIZE];
+    int rc;
+
+    cwd_make_longest(path, parent);
+    rc = chdir(path);
     DEVSHELL_CMD_ASSERT(rc == 0);
-    rc = rmdir(path);
+    rc = chdir("..");
     DEVSHELL_CMD_ASSERT(rc == 0);
-    rc = rmdir(parent);
+    cwd_check(parent);
+
+    /* Go back there: the result has 255 characters and a '/' */
+    sprintf(name, "%s/", path + CWD_PARENT_LEN + 1);
+    rc = chdir(name);
     DEVSHELL_CMD_ASSERT(rc == 0);
+    cwd_check(path);
+    rc = chdir("../");
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    cwd_check(parent);
+
+    /* One character more than that */
+    memset(name, 'b', sizeof(name));
+    name[CWD_PATH_SIZE - CWD_PARENT_LEN - 1] = 0;
+    rc = mkdir(name, 0755);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    rc = chdir(name);
+
+    if (running_on_tilck()) {
+        DEVSHELL_CMD_ASSERT(rc == -1 && errno == ENAMETOOLONG);
+    } else {
+        DEVSHELL_CMD_ASSERT(rc == 0);
+        rc = chdir("..");
+        DEVSHELL_CMD_ASSERT(rc == 0);
+    }
+
+    /* Both the path and the directory itself are as before */
+    cwd_check(parent);
+    rc = rmdir(name);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+
+    /* That there is no such directory comes first */
+    rc = chdir(name);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == ENOENT);
+
+    cwd_remove_longest(path, parent);
     return 0;
 }
 

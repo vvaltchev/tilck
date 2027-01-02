@@ -9,23 +9,31 @@
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/fs/vfs.h>
 
-static void
+/*
+ * Sets the text of the current directory. On Tilck, as any other path, it has
+ * at most MAX_PATH - 1 characters. That's without the '/' at its end, which
+ * `path` can have or not. If it's too long, nothing changes.
+ */
+static int
 set_process_str_cwd(struct process *pi, const char *path)
 {
+    size_t pl = strlen(path);
     ASSERT(kmutex_is_curr_task_holding_lock(&pi->fslock));
 
-    size_t pl = strlen(path);
-    memcpy(pi->str_cwd, path, pl + 1);
+    if (pl > 1 && path[pl - 1] == '/')
+        pl--; /* drop the trailing slash */
 
-    if (pl > 1) {
+    if (pl >= MAX_PATH)
+        return -ENAMETOOLONG;
 
-        if (pi->str_cwd[pl - 1] == '/')
-            pl--; /* drop the trailing slash */
+    memcpy(pi->str_cwd, path, pl);
 
-        /* on the other side, pi->str_cwd has always a trailing '/' */
-        pi->str_cwd[pl] = '/';
-        pi->str_cwd[pl + 1] = 0;
-    }
+    /* on the other side, pi->str_cwd has always a trailing '/' */
+    if (pl > 1)
+        pi->str_cwd[pl++] = '/';
+
+    pi->str_cwd[pl] = 0;
+    return 0;
 }
 
 static int
@@ -97,8 +105,9 @@ int sys_chdir(const char *user_path)
     char *orig_path = curr->args_copybuf;
     char *path = curr->args_copybuf + ARGS_COPYBUF_SIZE / 2;
 
+    /* `path` has room for the current directory with any path after it */
     STATIC_ASSERT(ARRAY_SIZE(pi->str_cwd) == MAX_PATH + 1);
-    STATIC_ASSERT((ARGS_COPYBUF_SIZE / 2) >= MAX_PATH);
+    STATIC_ASSERT((ARGS_COPYBUF_SIZE / 2) >= 2 * MAX_PATH);
 
     rc = copy_str_from_user(orig_path, user_path, MAX_PATH, NULL);
 
@@ -134,7 +143,17 @@ int sys_chdir(const char *user_path)
             goto out;
         }
 
-        process_set_cwd2_nolock(&p);
+        rc = compute_abs_path(orig_path,
+                              pi->str_cwd,
+                              path,
+                              ARGS_COPYBUF_SIZE / 2);
+
+        /* The text goes first, as it can fail: then, nothing has changed */
+        if (!rc)
+            rc = set_process_str_cwd(pi, path);
+
+        if (!rc)
+            process_set_cwd2_nolock(&p);
 
         /*
          * We need to unlock and release the fs because vfs_resolve() retained
@@ -142,17 +161,6 @@ int sys_chdir(const char *user_path)
          */
         vfs_fs_shunlock(p.fs);
         release_obj(p.fs);
-
-        DEBUG_ONLY_UNSAFE(rc =)
-            compute_abs_path(orig_path, pi->str_cwd, path, MAX_PATH);
-
-        /*
-         * compute_abs_path() MUST NOT fail, because we have been already able
-         * to resolve the path.
-         */
-        ASSERT(rc == 0);
-
-        set_process_str_cwd(pi, path);
     }
 
 out:
