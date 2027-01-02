@@ -460,25 +460,30 @@ STATIC void set_lower_and_upper_kb(void)
     }
 }
 
+void mem_region_to_str(const struct mem_region *m, char *buf, size_t size)
+{
+    snprintk(buf, size,
+             "%#018" PRIx64 " - %#018" PRIx64 " (%2d, %s) [%8" PRIu64 " KB]",
+             m->addr, m->addr + m->len - 1,
+             m->type, mem_region_extra_to_str(m->extra),
+             m->len / KB);
+}
+
 void dump_memory_map(void)
 {
     struct mem_region ma;
+    char buf[96];
 
     printk("System memory map from multiboot:\n");
     printk("\n");
 
-    printk("           START                 END        ( T, Extr)\n");
+    printk("%s\n", MEM_REGION_STR_HEADER);
 
     for (int i = 0; i < get_mem_regions_count(); i++) {
 
         get_mem_region(i, &ma);
-
-        printk("%02d) %#018" PRIx64 " - %#018"
-               PRIx64 " (%2d, %s) [%8" PRIu64 " KB]\n",
-               i,
-               ma.addr, ma.addr + ma.len - 1,
-               ma.type, mem_region_extra_to_str(ma.extra),
-               ma.len / KB);
+        mem_region_to_str(&ma, buf, sizeof(buf));
+        printk("%02d) %s\n", i, buf);
     }
 
     printk("\n");

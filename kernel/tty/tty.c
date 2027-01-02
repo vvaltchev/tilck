@@ -386,7 +386,7 @@ void tty_write_kmsg(struct tty *t, const char *buf, size_t size, u8 color)
     struct io_cursor c;
 
     /* Like a program's write: from a task that can sleep, on a real tty */
-    ASSERT(!in_irq());
+    ASSERT(!in_irq() || in_panic());
     ASSERT(is_preemption_enabled());
     ASSERT(t != NULL);
     ASSERT(size <= MAX_TERM_WRITE_LEN);

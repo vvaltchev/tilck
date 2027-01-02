@@ -12,6 +12,10 @@
 #define MEM_REG_EXTRA_FRAMEBUFFER     (1 << 3)
 #define MEM_REG_EXTRA_DMA             (1 << 4)
 
+/* The columns of mem_region_to_str(), when each line begins with its number */
+#define MEM_REGION_STR_HEADER                                         \
+    "           START                 END        ( T, Extr)"
+
 struct mem_region {
 
     u64 addr;
@@ -28,6 +32,7 @@ bool linear_map_mem_region(struct mem_region *r, ulong *vbegin, ulong *vend);
 void linear_map_end(void);
 bool system_mmap_check_for_extra_ramdisk_region(void *rd);
 const char *mem_region_extra_to_str(u32 e);
+void mem_region_to_str(const struct mem_region *m, char *buf, size_t size);
 void dump_memory_map(void);
 
 static ALWAYS_INLINE int

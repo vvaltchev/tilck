@@ -1873,3 +1873,38 @@ int cmd_tty_rawkill(int argc, char **argv)
     close(fd);
     return failed;
 }
+
+/*
+ * The debugger of the kernel runs on the controlling terminal of the program
+ * that starts it. If there is none, that's an error: the debugger does not take
+ * the one that is on the screen.
+ */
+int cmd_tty_debugger(int argc, char **argv)
+{
+    int rc, err, wstatus;
+    pid_t pid;
+
+    if (!running_on_tilck()) {
+        not_on_tilck_message();
+        return 0;
+    }
+
+    pid = fork();
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid) {
+
+        if (setsid() < 0)
+            _exit(1);
+
+        rc = syscall(TILCK_CMD_SYSCALL, TILCK_CMD_DEBUGGER_TOOL, 0, 0, 0, 0);
+        err = errno;
+        printf("Debugger: rc: %d, errno: %d\n", rc, err);
+        exit(rc != -1 || err != ENXIO);
+    }
+
+    rc = waitpid(pid, &wstatus, 0);
+    DEVSHELL_CMD_ASSERT(rc == pid);
+    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && !WEXITSTATUS(wstatus));
+    return 0;
+}

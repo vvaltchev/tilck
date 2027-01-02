@@ -129,9 +129,9 @@ static void NO_INLINE leave_garbage_on_the_stack(void)
 }
 
 /*
- * The debugger opens the current terminal: if that fails, it says so and
- * ends, whatever there is on the stack. With the preemption disabled, no other
- * task takes the failure of kmalloc() that is meant for it.
+ * The debugger opens its terminal: if that fails, it just ends, whatever there
+ * is on the stack. With the preemption disabled, no other task takes the
+ * failure of kmalloc() that is meant for it.
  */
 void selftest_debugger_oom(void)
 {
@@ -151,7 +151,7 @@ void selftest_debugger_oom(void)
     }
     enable_preemption();
 
-    VERIFY(rc == -1);
+    VERIFY(rc == -ENOMEM);
     se_regular_end();
 }
 

@@ -1,6 +1,20 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
-/* The debugger of the kernel: see debugger.h */
+/*
+ * The debugger of the kernel: see debugger.h
+ *
+ * Its two modes have the same code, which does only what is fine in both:
+ *
+ *  - After a panic, the current task is alone and there is no scheduler. So, a
+ *    command allocates no memory and waits for nobody. Nothing can interrupt it
+ *    either: what is typed is looked at only between a command and the next.
+ *
+ *  - At run time, the system goes on, and a program can have its own run of the
+ *    debugger on each terminal. So, all that a run has is on its stack, and the
+ *    preemption is enabled when it waits for a line and when it writes one.
+ *
+ * Where the two differ, in_panic() tells which one this is.
+ */
 
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/color_defs.h>
@@ -43,8 +57,6 @@ struct debugger_cmd {
 ATTR_PRINTF_LIKE(2) static void
 dbg_printf(struct debugger *d, const char *fmt, ...)
 {
-    const u8 color = DEFAULT_COLOR16;
-    struct io_cursor c;
     char buf[256];
     va_list args;
     int len;
@@ -53,8 +65,17 @@ dbg_printf(struct debugger *d, const char *fmt, ...)
     len = vsnprintk(buf, sizeof(buf), fmt, args);
     va_end(args);
 
-    io_cursor_kernel(&c, buf, (size_t)len);
-    d->tty->tintf->write(d->tty->tstate, &c, &color, false);
+    tty_write_kmsg(d->tty, buf, (size_t)len, DEFAULT_COLOR16);
+}
+
+/*
+ * At run time, Ctrl+C and Ctrl+Z have to work also in the middle of a command
+ * that writes a lot: it ends, and the next read of the terminal does the rest.
+ */
+static bool dbg_is_interrupted(void)
+{
+    return !in_panic() &&
+           (pending_signals() || get_curr_task()->stop_pending);
 }
 
 static void cmd_resolve(struct debugger *d, int argc, char **argv)
@@ -82,13 +103,21 @@ static void cmd_reboot(struct debugger *d, int argc, char **argv)
 
 static void cmd_quit(struct debugger *d, int argc, char **argv)
 {
-    dbg_printf(d, "Debugger exit: leaving the system fully halted.");
     d->quit = true;
 }
 
 static void cmd_mmap(struct debugger *d, int argc, char **argv)
 {
-    dump_memory_map();
+    struct mem_region m;
+    char buf[96];
+
+    dbg_printf(d, "%s\n", MEM_REGION_STR_HEADER);
+
+    for (int i = 0; i < get_mem_regions_count(); i++) {
+        get_mem_region(i, &m);
+        mem_region_to_str(&m, buf, sizeof(buf));
+        dbg_printf(d, "%02d) %s\n", i, buf);
+    }
 }
 
 static void cmd_print_help(struct debugger *d)
@@ -281,6 +310,9 @@ static void cmd_print(struct debugger *d, int argc, char **argv)
             if (i > 0)
                 dbg_printf(d, "\n");
 
+            if (dbg_is_interrupted())
+                return;
+
             dbg_printf(d, "%p: ", TO_PTR(vaddr));
         }
 
@@ -343,7 +375,7 @@ static const struct debugger_cmd all_debug_cmds[] =
     { "print", "p", &cmd_print, "print <n> <fmt> <vaddr/sym>: reads from mem" },
     { "va2pa", NULL, &cmd_va2pa, "va2pa <vaddr>: convert a vaddr to paddr" },
     { "mmap", NULL, &cmd_mmap, "Dump system's memory map" },
-    { "quit", NULL, &cmd_quit, "quit the debugger and halt the machine" },
+    { "quit", NULL, &cmd_quit, "quit the debugger" },
     { "reboot", NULL, &cmd_reboot, "reboot the machine" },
 };
 
@@ -360,6 +392,13 @@ static void cmd_help(struct debugger *d, int argc, char **argv)
         dbg_printf(d, "%-12s %-8s %s\n",
                    cmd->name, cmd->alias ? cmd->alias : "", cmd->help);
     }
+
+    dbg_printf(d, "\n");
+
+    if (in_panic())
+        dbg_printf(d, "The kernel panicked: `quit` halts the machine.\n");
+    else
+        dbg_printf(d, "The system is running: `quit` goes back to it.\n");
 
     dbg_printf(d, "\n");
 }
@@ -425,28 +464,15 @@ static void dbg_run_line(struct debugger *d, char *line, int len)
     dbg_printf(d, "Unrecognized command '%s'\n", args[0]);
 }
 
-/*
- * The debugger runs on the current tty: it's the one on the screen, it gets the
- * input of the keyboard, and panic() has prepared it: tty_setup_for_panic().
- * The tty of the process that panicked does not matter: it can be another one,
- * or the process can have none, like after setsid().
- */
-static int
-debugger_run(void)
+/* Runs the debugger on `t`: returns 0, or the error that made it end */
+static int debugger_run(struct tty *t)
 {
-    struct debugger d = { .tty = get_curr_tty() };
+    struct debugger d = { .tty = t };
     char line[128];
     ssize_t rc;
 
-    if (!d.tty) {
-        printk("ERROR: no TTY for the debugger\n");
-        return -1;
-    }
-
-    if (devfs_kernel_create_handle_for(d.tty->devfile, &d.h)) {
-        printk("ERROR: cannot open the current TTY\n");
-        return -1;
-    }
+    if ((rc = devfs_kernel_create_handle_for(t->devfile, &d.h)))
+        return (int)rc;
 
     /* What was typed before the panic was not for the debugger */
     if (in_panic()) {
@@ -454,7 +480,8 @@ debugger_run(void)
         tty_inbuf_reset(d.tty);
     }
 
-    dbg_printf(&d, "--- Tilck's panic debugger ---\n");
+    dbg_printf(&d, "--- Tilck's %s debugger ---\n",
+               in_panic() ? "panic" : "runtime");
 
     while (!d.quit) {
 
@@ -470,21 +497,45 @@ debugger_run(void)
         }
 
         if (rc < 0)
-            break;
+            break; /* at run time, a signal: it's for the program */
+
+        if (!rc && !in_panic()) {
+            dbg_printf(&d, "\n");
+            break; /* Ctrl+D, as for any other program */
+        }
 
         dbg_run_line(&d, line, (int)rc);
     }
 
     devfs_kernel_destory_handle(d.h);
-    return -1;
+    return rc < 0 ? (int)rc : 0;
 }
 
+/*
+ * After a panic, the debugger runs on the current tty: it's the one on the
+ * screen, it gets the input of the keyboard, and panic() has prepared it: see
+ * tty_setup_for_panic(). The tty of the process that panicked does not matter:
+ * it can be another one, or the process can have none, like after setsid().
+ */
 void panic_debugger(void)
 {
-    debugger_run();
+    struct tty *const t = get_curr_tty();
+    const int rc = t ? debugger_run(t) : -ENXIO;
+
+    if (rc)
+        printk("ERROR: no terminal for the debugger: %d\n", rc);
+
+    printk("Debugger exit: leaving the system fully halted.\n");
 }
 
+/*
+ * At run time, it's the terminal of the program that asks for the debugger: the
+ * one where the user typed its name, no matter which one is on the screen. As
+ * for an open of /dev/tty, it's an error when the program has none.
+ */
 int runtime_debugger(void)
 {
-    return debugger_run();
+    struct tty *const t = get_curr_process_tty();
+
+    return t ? debugger_run(t) : -ENXIO;
 }
