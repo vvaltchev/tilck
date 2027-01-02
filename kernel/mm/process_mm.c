@@ -361,6 +361,7 @@ mmap_on_user_heap(struct process *pi,
         mi->mmap_heap_size = heap_sz * 2;
         mi->mmap_heap = new_heap;
         kmalloc_destroy_heap(h);
+        kfree2(h, kmalloc_get_heap_struct_size());
     }
 }
 
