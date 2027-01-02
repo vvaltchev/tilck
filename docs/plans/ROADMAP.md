@@ -166,6 +166,23 @@ Decisions that every area below is designed under.
   first, on a limited set of network cards.
 - Details: no plan file yet.
 
+### Security
+
+- Today: no security model, on purpose. There is only root, and every program
+  can use what the kernel has for debugging.
+- What comes first is isolation, reliability and latency (the owner,
+  2027-01-01). A program that can stop the kernel or break another program is a
+  defect of those, and it gets fixed. Who may use a facility is not a question
+  for now.
+- Direction: security becomes a project of its own only years from now, and it
+  will be very different from the one of a server OS. Tilck is a real-time OS
+  for deeply embedded systems, with no access from outside. It will run on
+  application-class systems as well, so some minimal considerations may be
+  worth it, but after networking, ssh and the like. Even then, many of the holes
+  will be closed by compile-time options: what a product doesn't need is not in
+  its kernel.
+- Details: no plan file yet.
+
 ### Drivers and hardware
 
 - Today: a flat registry of drivers with no notion of a device or of a bus
