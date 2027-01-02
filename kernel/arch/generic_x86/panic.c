@@ -8,6 +8,7 @@
 #include <tilck/common/arch/generic_x86/cpu_features.h>
 
 #include <tilck/kernel/debug_utils.h>
+#include <tilck/kernel/debugger.h>
 #include <tilck/kernel/hal.h>
 #include <tilck/kernel/process.h>
 #include <tilck/kernel/term.h>
@@ -18,7 +19,6 @@
 #include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/irq.h>
 #include <tilck/kernel/irq_lock.h>
-#include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/system_mmap.h>
 #include <tilck/kernel/worker_thread.h>
 
@@ -306,7 +306,7 @@ NORETURN void panic(const char *fmt, ...)
 
     if (kopt_panic_kb) {
         __in_panic_debugger = true;
-        sys_tilck_cmd(TILCK_CMD_DEBUGGER_TOOL, 0, 0, 0, 0);
+        panic_debugger();
     }
 
 end:

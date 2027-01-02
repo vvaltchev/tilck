@@ -64,14 +64,6 @@ STATIC_ASSERT(sizeof(struct dp_printk_event_data) ==
 #define DP_GET_CHUNKS_HARDCAP  4096
 #define DP_GET_MMAP_HARDCAP     256
 
-/*
- * Defined in dp_debugger.c. Registered as the panic-time mini-
- * debugger via TILCK_CMD_DEBUGGER_TOOL by this module's init below
- * (called from kernel/arch/.../panic.c after setting
- * __in_panic_debugger = true).
- */
-int dp_mini_debugger_tool(void);
-
 /* ---------------------------- TASKS --------------------------------- */
 
 static void dp_fill_task_info(struct task *ti, struct dp_task_info *out)
@@ -657,13 +649,9 @@ static void dp_data_register(void)
 /* ---------------------------- MODULE INIT --------------------------- */
 
 /*
- * Today the debugpanel module's job in two parts:
- *   1. The TILCK_CMD_DEBUGGER_TOOL slot — the panic-time mini
- *      debugger, invoked from the panic handler. Implementation in
- *      dp_debugger.c.
- *   2. The TILCK_CMD_DP_* data-collection sub-commands consumed by
- *      the userspace `dp` tool (the panels and ps mode). Handlers
- *      in this file; registration via dp_data_register().
+ * Today the debugpanel module's job is just the TILCK_CMD_DP_* data-
+ * collection sub-commands consumed by the userspace `dp` tool (the panels
+ * and ps mode). Handlers in this file; registration via dp_data_register().
  *
  * Slots TILCK_CMD_DEBUG_PANEL / TILCK_CMD_TRACING_TOOL /
  * TILCK_CMD_PS_TOOL (6, 7, 8) used to be registered here too; the
@@ -674,7 +662,6 @@ static void dp_data_register(void)
 static void
 debugpanel_module_init(void)
 {
-    register_tilck_cmd(TILCK_CMD_DEBUGGER_TOOL, dp_mini_debugger_tool);
     dp_data_register();
 }
 

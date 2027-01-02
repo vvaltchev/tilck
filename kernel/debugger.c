@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+/* The debugger of the kernel: see debugger.h */
+
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/color_defs.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/string_util.h>
-#include <tilck/common/syscalls.h>
 
+#include <tilck/kernel/debugger.h>
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/tty.h>
 #include <tilck/kernel/errno.h>
@@ -348,8 +350,8 @@ static int cmd_help(int argc, char **argv)
  * The tty of the process that panicked does not matter: it can be another one,
  * or the process can have none, like after setsid().
  */
-int
-dp_mini_debugger_tool(void)
+static int
+debugger_run(void)
 {
     fs_handle h;
     char buf[128];
@@ -448,4 +450,14 @@ dp_mini_debugger_tool(void)
 
     devfs_kernel_destory_handle(h);
     return rc;
+}
+
+void panic_debugger(void)
+{
+    debugger_run();
+}
+
+int runtime_debugger(void)
+{
+    return debugger_run();
 }

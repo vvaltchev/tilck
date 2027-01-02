@@ -11,6 +11,7 @@
 #include <tilck/kernel/errno.h>
 #include <tilck/kernel/gcov.h>
 #include <tilck/kernel/debug_utils.h>
+#include <tilck/kernel/debugger.h>
 
 typedef int (*tilck_cmd_func)(ulong, ulong, ulong, ulong);
 static int tilck_sys_run_selftest(const char *user_selftest);
@@ -29,7 +30,7 @@ static void *tilck_cmds[TILCK_CMD_COUNT] = {
     [TILCK_CMD_DEBUG_PANEL] = NULL,
     [TILCK_CMD_TRACING_TOOL] = NULL,
     [TILCK_CMD_PS_TOOL] = NULL,
-    [TILCK_CMD_DEBUGGER_TOOL] = NULL,
+    [TILCK_CMD_DEBUGGER_TOOL] = runtime_debugger,
     [TILCK_CMD_CALL_FUNC_0] = NULL,
     [TILCK_CMD_GET_VAR_LONG] = NULL,
     [TILCK_CMD_BUSY_WAIT] = NULL,

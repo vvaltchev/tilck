@@ -24,7 +24,7 @@ enum tilck_cmd {
     TILCK_CMD_TRACING_TOOL        = 7,    /* deprecated */
     TILCK_CMD_PS_TOOL             = 8,    /* deprecated */
 
-    TILCK_CMD_DEBUGGER_TOOL       = 9,    /* panic-time mini debugger */
+    TILCK_CMD_DEBUGGER_TOOL       = 9,    /* the debugger of the kernel */
     TILCK_CMD_CALL_FUNC_0         = 10,
     TILCK_CMD_GET_VAR_LONG        = 11,
     TILCK_CMD_BUSY_WAIT           = 12,

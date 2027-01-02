@@ -41,8 +41,8 @@ in the VMs for riscv64 there is just one serial port.
 
 In the VM of a test in `panic/`, the kernel runs its debugger after a panic: it
 has the option -pk. Such a test makes the kernel panic with the self test
-`panic`, and types to the debugger. It needs a build with the self tests and the
-debug panel: on the other ones, the runner does not list it.
+`panic`, and types to the debugger. It needs a build with the self tests: on the
+other ones, the runner does not list it.
 
 A test in `failing/`, when that directory exists, shows a defect that is known
 and not fixed yet. The runner does not list those tests, and runs one of them

@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
-#include <tilck_gen_headers/mod_debugpanel.h>
-
 #include <tilck/common/basic_defs.h>
 #include <tilck/common/printk.h>
 #include <tilck/common/string_util.h>
@@ -131,7 +129,7 @@ static void NO_INLINE leave_garbage_on_the_stack(void)
 }
 
 /*
- * The mini debugger opens the current terminal: if that fails, it says so and
+ * The debugger opens the current terminal: if that fails, it says so and
  * ends, whatever there is on the stack. With the preemption disabled, no other
  * task takes the failure of kmalloc() that is meant for it.
  */
@@ -139,8 +137,8 @@ void selftest_debugger_oom(void)
 {
     int rc;
 
-    if (!DEBUG_CHECKS || !MOD_debugpanel) {
-        printk("debugger_oom: needs DEBUG_CHECKS=1 and MOD_debugpanel=1\n");
+    if (!DEBUG_CHECKS) {
+        printk("debugger_oom: needs DEBUG_CHECKS=1 for kmalloc failures\n");
         se_regular_end();
         return;
     }
