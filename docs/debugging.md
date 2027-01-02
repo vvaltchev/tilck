@@ -13,6 +13,7 @@
       * [get-handle](#get-handle-handle)
       * [get-curr](#get-curr)
       * [get-currp](#get-currp)
+  * [Tilck's own debugger](#tilcks-own-debugger)
   * [Tilck's debug panel](#tilcks-debug-panel)
   * [Debugging Tilck's bootloader](#debugging-tilcks-bootloader)
     - [Debugging the legacy bootloader](#debugging-the-legacy-bootloader)
@@ -350,6 +351,52 @@ $38 = *(struct process *) 0xc0212290 = {
   mi                  = (null)
 }
 ```
+
+## Tilck's own debugger
+GDB needs QEMU. On a physical machine, there is a small debugger inside the kernel:
+a prompt with a few commands, on the screen or on the serial port. There are two ways
+to get there.
+
+**After a kernel panic.** Boot the kernel with the option `-panic_kb`, or `-pk`. Then,
+a panic shows its message and its backtrace as always, but the machine does not stop
+there: the last line is the prompt of the debugger. With QEMU:
+
+```
+$ ./build/run_direct_qemu -append "-pk"
+```
+
+On a real machine, the option goes where the bootloader takes the kernel's command line:
+in the one of Tilck, press `e` in the menu.
+
+**On a system that works.** Just run `debugger` from the shell. The rest of the system
+goes on, and the other programs don't notice. To go back, type `quit` or press `Ctrl+C`:
+
+```
+root@tilck:/# debugger
+--- Tilck's runtime debugger ---
+> print 2 x32 tilck_build_info
+0xc0200aa0: 74726964 61303a79
+> resolve panic
+0xc010c84e
+> quit
+root@tilck:/#
+```
+
+The commands are the same in both cases, and `help` lists them:
+
+  * `print [<n>] <fmt> <vaddr/sym>` reads `n` values from the memory, at an address or
+    at a symbol of the kernel. The format is a letter and the number of bits: `x32`,
+    `u8`, `i64`. An address that cannot be read is just an error.
+  * `resolve <sym>` shows the address of a symbol of the kernel.
+  * `va2pa <vaddr>` shows the physical address behind a virtual one.
+  * `mmap` shows the memory map of the machine.
+  * `reboot` reboots it.
+  * `quit` goes back to the shell. After a panic, there is no shell to go back to: it
+    halts the machine.
+
+Both debuggers are in the kernel by default. To leave them out, there are two build
+options: `KERNEL_PANIC_DEBUGGER` and `KERNEL_RUNTIME_DEBUGGER`. The second one depends on
+the first. In `./build/run_config`, they are in the menu "Kernel Debug".
 
 ## Tilck's debug panel
 As mentioned in the README.md file, Tilck has a nice developer-only feature called

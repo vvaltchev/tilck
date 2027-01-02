@@ -17,7 +17,9 @@ must match master byte-for-byte modulo cosmetic divergence flagged here.
   - `TILCK_CMD_DEBUG_PANEL`   → `dp_default_entry`        (full panel)
   - `TILCK_CMD_TRACING_TOOL`  → `dp_direct_tracing_mode_entry` (tracer only)
   - `TILCK_CMD_PS_TOOL`       → `dp_ps_tool`              (one-shot ps)
-  - `TILCK_CMD_DEBUGGER_TOOL` → `dp_mini_debugger_tool`   (panic only)
+  - `TILCK_CMD_DEBUGGER_TOOL` → `dp_mini_debugger_tool`   (panic only).
+    Not a part of the panel anymore: it's in `kernel/debugger.c`, and the
+    application `debugger` starts it on a running system too.
 - Top-of-screen header: `1[Options] 2[MemMap] 3[Heaps] 4[Tasks] 5[IRQs] 6[MemChunks] q[Quit]`
   - Selected screen rendered as `<index>` BR_WHITE + `[label]` REVERSE_VIDEO.
   - Numbers `1..N` jump to the matching screen.
