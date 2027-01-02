@@ -356,6 +356,31 @@ bool get_kernel_used_mem(long *val)
 }
 
 /*
+ * Runs `func` in a child, which has to end with status 0, and checks that then
+ * the kernel has no more memory in use than before, to the exact byte.
+ *
+ * All of that twice, as the first time doesn't count: this process writes to
+ * some pages that it shares with its parent, and it gets a copy of them.
+ */
+void check_mem_given_back(void (*func)(void *))
+{
+    long before = 0, after = 0;
+    int rc;
+
+    for (int i = 0; i < 2; i++) {
+
+        get_kernel_used_mem(&before);
+        rc = test_sig(func, NULL, 0, 0, 0);
+        DEVSHELL_CMD_ASSERT(rc == 0);
+
+        if (get_kernel_used_mem(&after))
+            printf("Memory still in use: %ld bytes\n", after - before);
+    }
+
+    DEVSHELL_CMD_ASSERT(after <= before);
+}
+
+/*
  * What a failed fork() allocated is freed. The kernel can allocate something
  * else meanwhile: less than a page for each failure is not the page directory
  * of a process, nor its kernel stack.

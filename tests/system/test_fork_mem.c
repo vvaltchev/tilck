@@ -8,6 +8,8 @@
  * check that the other one does not see it, or the other way around.
  */
 
+#include <tilck_gen_headers/config_mm.h>
+
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -872,5 +874,165 @@ int cmd_forkmem9(int argc, char **argv)
     }
 
     munmap(buf, FMEM_SIZE);
+    return 0;
+}
+
+/*
+ * forkmem10: a process makes children that end while it goes on, and while some
+ * of their siblings do. All of them have the same memory at first: a buffer of
+ * six page tables (on i386), most of whose pages are zeros, a small mapping
+ * next to it, and the heap. Each process writes just to a half of the buffer:
+ * so, each table and each page has from one to all of them as its users.
+ *
+ * With FORK_NO_COW each process has a copy of the whole buffer: it has to be
+ * smaller.
+ */
+#define FM10_CHILDREN                                      60
+#define FM10_ALIVE                                          4
+#define FM10_PAGES ((FORK_NO_COW ? 8 : 24) * MB / FMEM_PAGE)
+#define FM10_PART_PAGES                  (4 * MB / FMEM_PAGE)
+#define FM10_PARTS                                          2
+#define FM10_STEP                                         509
+#define FM10_SMALL_PAGES                                    8
+#define FM10_SMALL_SIZE        (FM10_SMALL_PAGES * FMEM_PAGE)
+
+struct forkmem10_mem {
+
+    char *buf;                     /* FM10_PAGES pages */
+    char *map;                     /* FM10_SMALL_PAGES pages, as the heap */
+    char *heap;
+    char buf_owner[FM10_PARTS];    /* who wrote to each part of `buf` */
+    char small_owner;              /* who wrote to `map` and to the heap */
+};
+
+static int forkmem10_part_of(size_t n)
+{
+    return n / FM10_PART_PAGES % FM10_PARTS;
+}
+
+static void forkmem10_write_part(struct forkmem10_mem *m, int part, char owner)
+{
+    for (size_t n = 0; n < FM10_PAGES; n += FM10_STEP) {
+        if (forkmem10_part_of(n) == part)
+            fmem_write_page(m->buf, n, owner);
+    }
+
+    m->buf_owner[part] = owner;
+}
+
+static void forkmem10_write_small(struct forkmem10_mem *m, char owner)
+{
+    fmem_write(m->map, 0, FM10_SMALL_PAGES, owner);
+    fmem_write(m->heap, 0, FM10_SMALL_PAGES, owner);
+    m->small_owner = owner;
+}
+
+/* The memory has what this process wrote, or its parent before the fork() */
+static void forkmem10_check(struct forkmem10_mem *m)
+{
+    const char small = m->small_owner;
+
+    for (size_t n = 0; n < FM10_PAGES; n += FM10_STEP) {
+        const char owner = m->buf_owner[forkmem10_part_of(n)];
+        DEVSHELL_CMD_ASSERT(fmem_is_page_of(m->buf, n, owner));
+        DEVSHELL_CMD_ASSERT(fmem_is_zero(m->buf, n + 1, n + 2));
+    }
+
+    DEVSHELL_CMD_ASSERT(fmem_is_of(m->map, 0, FM10_SMALL_PAGES, small));
+    DEVSHELL_CMD_ASSERT(fmem_is_of(m->heap, 0, FM10_SMALL_PAGES, small));
+}
+
+/* Changes the memory in all the ways that a process has */
+static void forkmem10_change(struct forkmem10_mem *m, int part, char owner)
+{
+    int rc;
+
+    forkmem10_check(m);
+    forkmem10_write_part(m, part, owner);
+
+    rc = munmap(m->map, FM10_SMALL_SIZE);
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    m->map = fmem_mmap(FM10_SMALL_SIZE);
+    DEVSHELL_CMD_ASSERT(fmem_is_zero(m->map, 0, FM10_SMALL_PAGES));
+
+    forkmem6_set_brk(m->heap);
+    forkmem6_set_brk(m->heap + FM10_SMALL_SIZE);
+    DEVSHELL_CMD_ASSERT(fmem_is_zero(m->heap, 0, FM10_SMALL_PAGES));
+
+    forkmem10_write_small(m, owner);
+    forkmem10_check(m);
+}
+
+static void forkmem10_child(struct forkmem10_mem *m, int i)
+{
+    /* Two times out of four, it's the part that the parent changes now */
+    forkmem10_change(m, i / FM10_PARTS % FM10_PARTS, (char)-i);
+
+    if (i % 3 == 0)
+        kill(getpid(), SIGKILL);
+
+    _exit(0);
+}
+
+/* Waits for a child. With WNOHANG, returns false if no one has ended */
+static bool forkmem10_reap(int options)
+{
+    int wstatus;
+    const int pid = waitpid(-1, &wstatus, options);
+
+    DEVSHELL_CMD_ASSERT(pid >= 0);
+
+    if (!pid)
+        return false;
+
+    DEVSHELL_CMD_ASSERT(wstatus == 0 || wstatus == SIGKILL);
+    return true;
+}
+
+static void forkmem10_family(void *unused)
+{
+    const ulong brk = (ulong)syscall(SYS_brk, 0);
+    struct forkmem10_mem m;
+    int pid, alive = 0;
+
+    m.heap = (char *)((brk + FMEM_PAGE - 1) & ~(ulong)(FMEM_PAGE - 1));
+    forkmem6_set_brk(m.heap + FM10_SMALL_SIZE);
+    m.buf = fmem_mmap(FM10_PAGES * FMEM_PAGE);
+    m.map = fmem_mmap(FM10_SMALL_SIZE);
+    forkmem10_write_small(&m, 'p');
+
+    for (int part = 0; part < FM10_PARTS; part++)
+        forkmem10_write_part(&m, part, 'p');
+
+    for (int i = 1; i <= FM10_CHILDREN; i++) {
+
+        pid = fork();
+        DEVSHELL_CMD_ASSERT(pid >= 0);
+
+        if (!pid)
+            forkmem10_child(&m, i);
+
+        alive++;
+        forkmem10_change(&m, i % FM10_PARTS, (char)i);
+
+        while (alive > 0 && forkmem10_reap(alive < FM10_ALIVE ? WNOHANG : 0))
+            alive--;
+    }
+
+    for (; alive > 0; alive--)
+        forkmem10_reap(0);
+
+    forkmem10_check(&m);
+}
+
+/*
+ * Processes that end, by themselves or by a signal, in the middle of what the
+ * others do with the same pages and page tables: fork(), writes, munmap(),
+ * mmap() and brk(). Nobody sees what somebody else writes, and at the end none
+ * of all that memory is still in use.
+ */
+int cmd_forkmem10(int argc, char **argv)
+{
+    check_mem_given_back(&forkmem10_family);
     return 0;
 }
