@@ -355,6 +355,27 @@ static void DEBUG_set_thread_area(struct user_desc *d)
                      d->useable);
 }
 
+/* With an empty descriptor, a program leaves an entry free */
+static bool is_user_desc_empty(const struct user_desc *d)
+{
+    const u32 flags = d->flags & USER_DESC_FLAGS_MASK;
+
+    if (d->base_addr || d->limit)
+        return false;
+
+    return !flags || flags == USER_DESC_FLAGS_EMPTY;
+}
+
+/*
+ * As on Linux, a thread area is a segment for data, of 32 bits, that can be
+ * used: to take it away, there is the empty descriptor.
+ */
+static bool is_user_desc_valid(const struct user_desc *d)
+{
+    const bool is_code = d->contents >= 2;
+    return d->seg_32bit && !is_code && !d->seg_not_present;
+}
+
 /*
  * A thread area belongs to the task that asks for it: nobody else sees it, and
  * it goes away with the task or with its program. See the rules of the GDT.
@@ -363,15 +384,19 @@ int sys_set_thread_area(void *arg)
 {
     struct task *const curr = get_curr_task();
     u64 *const areas = get_task_arch_fields(curr)->thread_areas;
+    struct user_desc *const ud = arg;
     struct user_desc dc;
     struct gdt_entry e = {0};
-    struct user_desc *ud = arg;
-    u32 slot;
+    u32 slot, n;
+    int rc;
 
     if (copy_from_user(&dc, ud, sizeof(struct user_desc)))
         return -EFAULT;
 
-    if (!(dc.flags == USER_DESC_FLAGS_EMPTY && !dc.base_addr && !dc.limit)) {
+    if (!is_user_desc_empty(&dc)) {
+
+        if (!is_user_desc_valid(&dc))
+            return -EINVAL;
 
         /* A limit has 20 bits: as on Linux, the other ones are ignored */
         gdt_set_entry(&e, dc.base_addr, dc.limit & GDT_LIMIT_MAX, 0, 0);
@@ -390,12 +415,6 @@ int sys_set_thread_area(void *arg)
          * the switch to this task does not have to write it again.
          */
         e.type |= GDT_ACCESS_ACC;
-
-    } else {
-
-        /* The user passed an empty descriptor: entry_number cannot be -1 */
-        if (dc.entry_number == INVALID_ENTRY_NUM)
-            return -EINVAL;
     }
 
     if (dc.entry_number == INVALID_ENTRY_NUM) {
@@ -408,7 +427,12 @@ int sys_set_thread_area(void *arg)
         if (slot == THREAD_AREAS_COUNT)
             return -ESRCH;
 
-        dc.entry_number = GDT_IDX_THREAD_AREAS + slot;
+        /* If we cannot tell the program which entry it has, nothing changes */
+        n = GDT_IDX_THREAD_AREAS + slot;
+        rc = copy_to_user(&ud->entry_number, &n, sizeof(n));
+
+        if (rc)
+            return rc;
 
     } else {
 
@@ -424,9 +448,7 @@ int sys_set_thread_area(void *arg)
         gdt_load_user_entries(curr);
     }
     enable_preemption();
-
-    /* We might have changed the entry_number */
-    return copy_to_user(ud, &dc, sizeof(struct user_desc));
+    return 0;
 }
 
 void copy_main_tss_on_regs(regs_t *ctx)

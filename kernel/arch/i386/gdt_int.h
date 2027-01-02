@@ -138,6 +138,7 @@ STATIC_ASSERT(GDT_IDX_THREAD_AREAS + THREAD_AREAS_COUNT == GDT_IDX_LDT);
 
 #define INVALID_ENTRY_NUM ((u32) -1)
 #define USER_DESC_FLAGS_EMPTY ((1 << 3) | (1 << 5))
+#define USER_DESC_FLAGS_MASK  (0x7f) /* all but the ones in `ignored` */
 
 struct user_desc {
 

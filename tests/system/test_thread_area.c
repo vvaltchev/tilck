@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
@@ -23,10 +25,14 @@
 #if defined(__i386__)
 
 #define TA_32BIT                (1u << 0)
+#define TA_EXPAND_DOWN          (1u << 1)
+#define TA_CODE                 (2u << 1)
+#define TA_CONFORMING_CODE      (3u << 1)
 #define TA_READ_ONLY            (1u << 3)
 #define TA_LIMIT_IN_PAGES       (1u << 4)
 #define TA_NOT_PRESENT          (1u << 5)
 #define TA_USEABLE              (1u << 6)
+#define TA_UNKNOWN_BITS         (~0x7fu)
 
 #define TA_NORMAL               (TA_32BIT | TA_LIMIT_IN_PAGES | TA_USEABLE)
 #define TA_EMPTY                (TA_READ_ONLY | TA_NOT_PRESENT)
@@ -161,6 +167,108 @@ static void ta_limits(void)
     }
 }
 
+/* Which descriptors are valid, and which ones are empty */
+static void ta_descriptors(void)
+{
+    static const struct {
+        u32 flags;
+        bool valid;
+    } cases[] = {
+        { TA_NORMAL | TA_READ_ONLY,         true  },
+        { TA_NORMAL | TA_EXPAND_DOWN,       true  },
+        { TA_NORMAL | TA_UNKNOWN_BITS,      true  },
+        { TA_32BIT,                         true  },
+        { TA_LIMIT_IN_PAGES | TA_USEABLE,   false },
+        { TA_NORMAL | TA_CODE,              false },
+        { TA_NORMAL | TA_CONFORMING_CODE,   false },
+        { TA_NORMAL | TA_NOT_PRESENT,       false },
+        { TA_EMPTY,                         false },
+        { 0,                                false },
+    };
+
+    static const u32 empty[] = {
+        TA_EMPTY, TA_EMPTY | TA_UNKNOWN_BITS, 0, TA_UNKNOWN_BITS,
+    };
+
+    int entry, rc;
+    u32 limit = 0;
+
+    entry = ta_set_value(TA_ANY_ENTRY, 0);
+    DEVSHELL_CMD_ASSERT(entry > 0);
+
+    for (int i = 0; i < ARRAY_SIZE(cases); i++) {
+        rc = ta_set((u32)entry, ta_values, 0xfffff, cases[i].flags);
+        printf("Flags %#x: %d\n", cases[i].flags, rc);
+        DEVSHELL_CMD_ASSERT(rc == (cases[i].valid ? entry : -EINVAL));
+        DEVSHELL_CMD_ASSERT(ta_cpu_limit(entry, &limit));
+    }
+
+    for (int i = 0; i < ARRAY_SIZE(empty); i++) {
+
+        rc = ta_set_value((u32)entry, 0);
+        DEVSHELL_CMD_ASSERT(rc == entry);
+
+        rc = ta_set((u32)entry, NULL, 0, empty[i]);
+        printf("Flags %#x, with no base and no limit: %d\n", empty[i], rc);
+        DEVSHELL_CMD_ASSERT(rc == entry);
+        DEVSHELL_CMD_ASSERT(!ta_cpu_limit(entry, &limit));
+    }
+
+    /* With -1, an empty descriptor only tells which entry is free */
+    rc = ta_free(TA_ANY_ENTRY);
+    DEVSHELL_CMD_ASSERT(rc == entry);
+}
+
+/* A segment in use cannot become one that is not present: nothing changes */
+static void ta_not_present(void)
+{
+    int entry, rc;
+
+    entry = ta_set_value(TA_ANY_ENTRY, 0);
+    DEVSHELL_CMD_ASSERT(entry > 0);
+    DEVSHELL_CMD_ASSERT(ta_load_fs(entry) == ta_values[0]);
+
+    rc = ta_set((u32)entry, ta_values, 0xfffff, TA_NORMAL | TA_NOT_PRESENT);
+    DEVSHELL_CMD_ASSERT(rc == -EINVAL);
+    DEVSHELL_CMD_ASSERT(ta_read_fs() == ta_values[0]);
+}
+
+/* The kernel writes in the struct only the number of an entry that it chose */
+static void ta_read_only_struct(void)
+{
+    static const char path[] = "/tmp/thread_area";
+    struct thread_area *map;
+    int fd, rc;
+
+    struct thread_area ta = {
+        TA_ANY_ENTRY, (ulong)&ta_values[1], 0xfffff, TA_NORMAL,
+    };
+
+    fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644);
+    DEVSHELL_CMD_ASSERT(fd >= 0);
+    unlink(path);
+
+    rc = write(fd, &ta, sizeof(ta));
+    DEVSHELL_CMD_ASSERT(rc == sizeof(ta));
+    map = mmap(NULL, PAGE_SIZE, PROT_READ, MAP_SHARED, fd, 0);
+    DEVSHELL_CMD_ASSERT(map != MAP_FAILED);
+
+    rc = syscall(SYS_set_thread_area, map);
+    DEVSHELL_CMD_ASSERT(rc == -1 && errno == EFAULT);
+
+    /* That took nothing: all the entries but the one of the C library */
+    ta.entry = (u32)ta_set_value(TA_ANY_ENTRY, 0);
+    DEVSHELL_CMD_ASSERT((int)ta.entry > 0);
+    DEVSHELL_CMD_ASSERT(ta_set_value(TA_ANY_ENTRY, 0) > 0);
+
+    rc = pwrite(fd, &ta, sizeof(ta), 0);
+    DEVSHELL_CMD_ASSERT(rc == sizeof(ta));
+
+    rc = syscall(SYS_set_thread_area, map);
+    DEVSHELL_CMD_ASSERT(!rc);
+    DEVSHELL_CMD_ASSERT(ta_load_fs((int)ta.entry) == ta_values[1]);
+}
+
 /* The entries that are not for the programs. The first one is the null one */
 static void ta_bad_entries(void)
 {
@@ -284,6 +392,9 @@ int cmd_thread_area(int argc, char **argv)
 
     sigh_run("No LDT", &ta_no_ldt, 0);
     sigh_run("Limits", &ta_limits, 0);
+    sigh_run("Descriptors", &ta_descriptors, 0);
+    sigh_run("Not present", &ta_not_present, 0);
+    sigh_run("Read-only struct", &ta_read_only_struct, 0);
     sigh_run("Bad entries", &ta_bad_entries, 0);
     sigh_run("Free an entry", &ta_free_entry, 0);
     sigh_run("fork()", &ta_fork, 0);
