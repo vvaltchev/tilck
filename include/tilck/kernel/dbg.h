@@ -12,6 +12,21 @@
 #pragma once
 #include <tilck/common/basic_defs.h>
 
+/* All that it takes to write on the framebuffer, with a font in PSF format */
+struct dbg_framebuffer {
+
+    ulong paddr;
+    u32 pitch;
+    u32 width;
+    u32 height;
+    u32 bytes_per_pixel;    /* 3 or 4 */
+
+    const u8 *glyphs;
+    u32 glyph_size;
+    u32 font_w;
+    u32 font_h;
+};
+
 #if defined(__i386__) || defined(UNIT_TEST_ENVIRONMENT)
 
 /*
@@ -20,10 +35,14 @@
  */
 void dbg_save_ram_map(void);
 
+/* The same for the framebuffer, if there is one. The font is not copied. */
+void dbg_save_framebuffer(const struct dbg_framebuffer *info);
+
 #else
 
 /* Only i386 has the code in kernel/dbg/, for now */
 static inline void dbg_save_ram_map(void) { }
+static inline void dbg_save_framebuffer(const struct dbg_framebuffer *i) { }
 
 #endif
 
@@ -67,3 +86,29 @@ bool dbg_read_str(ulong pdir, ulong vaddr, char *dest, size_t size);
  * dbg_read_phys(). Returns false if nothing is mapped there.
  */
 bool arch_dbg_walk_ptables(ulong pdir, ulong vaddr, ulong *paddr);
+
+/*
+ * The copy of the description of the framebuffer, or NULL if there is no good
+ * one: see dbg_check_ram_map().
+ */
+const struct dbg_framebuffer *dbg_get_framebuffer(void);
+
+/*
+ * To call before writing anything. The screen is the framebuffer, that is
+ * mapped at `fb_vaddr`, or the one of the text mode of a PC, at `text_vaddr`.
+ * NULL for both means no screen.
+ */
+void dbg_writer_init(void *fb_vaddr, void *text_vaddr);
+
+/* They write on the screen and on the serial port */
+void dbg_putc(char c);
+void dbg_start_line(void);      /* ends the current line, if it's not empty */
+ATTR_PRINTF_LIKE(1)
+void dbg_printf(const char *fmt, ...);
+
+/*
+ * The first serial port, by polling. The writes wait for the port, but never
+ * forever: with a port that doesn't work, they do nothing.
+ */
+void arch_dbg_serial_init(void);
+void arch_dbg_serial_write(char c);

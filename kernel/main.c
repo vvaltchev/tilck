@@ -197,16 +197,23 @@ we_are_doomed:
 
 /*
  * Separated from read_multiboot_info() because it has to run before anything
- * that can panic: it's the command line that says where to show the panic (see
- * -sercon). A panic that comes even before, just uses the default settings.
+ * that can panic: it's what says where to show the panic, with the framebuffer
+ * and the option -sercon. A panic that comes even before, just uses the default
+ * settings.
  */
 static void
-read_kernel_cmdline(void)
+read_early_multiboot_info(void)
 {
     multiboot_info_t *mbi = saved_multiboot_mbi;
 
     if (saved_multiboot_magic != MULTIBOOT_BOOTLOADER_MAGIC)
         return;             /* read_multiboot_info() will panic */
+
+    if (MOD_fb) {
+        if (mbi->flags & MULTIBOOT_INFO_FRAMEBUFFER_INFO)
+            if (mbi->framebuffer_type == MULTIBOOT_FRAMEBUFFER_TYPE_RGB)
+                set_framebuffer_info_from_mbi(mbi);
+    }
 
     if (mbi->flags & MULTIBOOT_INFO_CMDLINE)
         parse_kernel_cmdline(TO_PTR(mbi->cmdline));
@@ -263,13 +270,6 @@ read_multiboot_info(void)
             for (u32 i = 0; i < mbi->mods_count; i++)
                 system_mmap_add_ramdisk(mods[i].mod_start, mods[i].mod_end);
         }
-    }
-
-    /* Framebuffer info is essential, even if we're in panic */
-    if (MOD_fb) {
-        if (mbi->flags & MULTIBOOT_INFO_FRAMEBUFFER_INFO)
-            if (mbi->framebuffer_type == MULTIBOOT_FRAMEBUFFER_TYPE_RGB)
-                set_framebuffer_info_from_mbi(mbi);
     }
 
     /* Set system's memory map based on what was provided to us via multiboot */
@@ -381,7 +381,7 @@ kmain(u32 multiboot_magic, u32 mbi_addr)
 
     early_init_serial_ports();
     init_cpu_exception_handling();
-    read_kernel_cmdline();
+    read_early_multiboot_info();
     early_init_paging();
     early_init_kmalloc();
 

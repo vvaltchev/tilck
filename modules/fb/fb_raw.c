@@ -19,6 +19,7 @@
 #include <tilck/common/unaligned.h>
 
 #include <tilck/mods/fb_console.h>
+#include <tilck/kernel/dbg.h>
 #include <tilck/kernel/paging.h>
 #include <tilck/kernel/process_mm.h>
 #include <tilck/kernel/sched.h>
@@ -29,6 +30,9 @@
 #include <tilck/kernel/errno.h>
 
 #include "fb_int.h"
+
+extern char _binary_font8x16_psf_start[];
+extern char _binary_font16x32_psf_start[];
 
 static ulong fb_paddr;
 static u32 fb_pitch;
@@ -180,12 +184,27 @@ void set_framebuffer_info_from_mbi(multiboot_info_t *mbi)
     fb_size = fb_pitch * fb_height;
 
     fb_init_colors();
+    fb_set_font(fb_width / 8 <= KRN_FBCON_BIGFONT_THR
+                    ? _binary_font8x16_psf_start
+                    : _binary_font16x32_psf_start);
 
     append_mem_region((struct mem_region) {
         .addr = fb_paddr,
         .len = fb_size,
         .type = MULTIBOOT_MEMORY_RESERVED,
         .extra = MEM_REG_EXTRA_FRAMEBUFFER,
+    });
+
+    dbg_save_framebuffer(&(struct dbg_framebuffer) {
+        .paddr              = fb_paddr,
+        .pitch              = fb_pitch,
+        .width              = fb_width,
+        .height             = fb_height,
+        .bytes_per_pixel    = fb_bytes_per_pixel,
+        .glyphs             = font_glyph_data,
+        .glyph_size         = font_bytes_per_glyph,
+        .font_w             = font_w,
+        .font_h             = font_h,
     });
 }
 

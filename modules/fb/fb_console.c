@@ -22,9 +22,6 @@
 
 #include "fb_int.h"
 
-extern char _binary_font8x16_psf_start;
-extern char _binary_font16x32_psf_start;
-
 static bool use_optimized;
 static u32 fb_term_rows;
 static u32 fb_term_cols;
@@ -602,11 +599,6 @@ void init_fb_console(void)
 
     cursor_color = vga_rgb_colors[COLOR_BRIGHT_WHITE];
 
-    void *const font = fb_get_width() / 8 <= KRN_FBCON_BIGFONT_THR
-                                ? (void *)&_binary_font8x16_psf_start
-                                : (void *)&_binary_font16x32_psf_start;
-
-    fb_set_font(font);
     fb_map_in_kernel_space();
 
     if (KRN_FB_CONSOLE_BANNER)
