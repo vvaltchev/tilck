@@ -230,7 +230,7 @@ static void load_gdt(void)
  * firmware. Those can be others than ours, and the return from an exception
  * would look for them in our GDT.
  */
-static void load_kernel_segments(void)
+void load_kernel_segments(void)
 {
     asmVolatile("ljmp %0, $1f\n\t"
                 "1:\n\t"

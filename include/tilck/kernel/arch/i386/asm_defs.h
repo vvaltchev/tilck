@@ -21,6 +21,12 @@
 #define REGS_EIP_OFF           64
 #define REGS_USERESP_OFF       76
 
+/*
+ * The stack of the small world of a panic. The report uses up to 2.1 KB of it,
+ * in a debug build. A panic in the middle of the report uses the lower half.
+ */
+#define WORLD_STACK_SIZE     8192
+
 #define REGS_FL_SYSENTER        1
 #define REGS_FL_FPU_ENABLED     8
 

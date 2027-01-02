@@ -163,6 +163,7 @@ struct user_desc {
 };
 
 void load_ldt(u32 entry_index_in_gdt, u32 dpl);
+void load_kernel_segments(void);
 void gdt_set_kernel_entry(u32 n, ulong base, ulong lim, u8 access, u8 flags);
 void gdt_load_user_entries(struct task *ti);
 

@@ -112,3 +112,40 @@ void dbg_printf(const char *fmt, ...);
  */
 void arch_dbg_serial_init(void);
 void arch_dbg_serial_write(char c);
+
+/*
+ * ----------------------------- The small world -----------------------------
+ *
+ * After a panic, nothing of the kernel can be trusted: the stack, the page
+ * tables, the tables of the CPU, the fault handlers. So, the report is made in
+ * a small world that has its own ones, in each architecture's world.c. There,
+ * the interrupts are always disabled, and what can be reached with a pointer
+ * is the RAM in the linear mapping and the image of the kernel: for all the
+ * rest, as the kernel stacks, there is dbg_read().
+ *
+ * world_enter() goes there, and world_leave() puts back what the CPU was using.
+ * Both run with the interrupts disabled, on a stack that is in the image of the
+ * kernel: they don't change it.
+ */
+void world_enter(void);
+void world_leave(void);
+
+/* The page directory that the CPU was using before, just for dbg_read() */
+ulong world_get_kernel_pdir(void);
+
+/*
+ * Calls func(arg). If there is a fault in the middle, a double fault included,
+ * it ends there, and what comes after the call goes on. It returns 0 if the
+ * function has come to its end, and otherwise why it has not.
+ *
+ * That's how the report survives when a part of it cannot be made. A function
+ * can call this too, for a part of its own.
+ */
+int world_guard(void (*func)(void *), void *arg);
+
+#define GUARD_FAULT(num)                   (0x100 | (num))
+#define GUARD_FAULT_NUM(reason)           ((reason) & 0xff)
+#define GUARD_PANIC                                  0x200
+
+/* The end of the report: it turns off a VM, and stops a real machine */
+NORETURN void world_power_off(void);
