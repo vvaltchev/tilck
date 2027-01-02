@@ -99,12 +99,12 @@ macro(tilck_init_options_sidecar)
 endmacro()
 
 # Resolve deferred BOOL DEPENDS checks recorded by tilck_option().
-# Call exactly once, at the end of the root CMakeLists.txt, after
-# every tilck_option() invocation has run (including in sub-
-# projects that re-include option files). Dep-names can refer to
-# other tilck_option()-defined options that didn't exist when the
-# dependent was defined — e.g. the MOD_* alphabetical-glob loop
-# where MOD_acpi comes before MOD_pci.
+# Call exactly once, in the root CMakeLists.txt: after the last
+# tilck_option() that has DEPENDS, and before anybody uses the value
+# of an option. Dep-names can refer to other tilck_option()-defined
+# options that didn't exist when the dependent was defined — e.g. the
+# MOD_* alphabetical-glob loop where MOD_acpi comes before MOD_pci.
+# That's why the checks are not in tilck_option() itself.
 #
 # Semantics: Kconfig-style `depends on`. When a BOOL option is
 # enabled but one of its deps is unmet, the option is force-
@@ -152,6 +152,8 @@ macro(tilck_finalize_options_deps)
         endif()
 
     endforeach()
+
+    set_property(GLOBAL PROPERTY TILCK_OPTIONS_DEPS_FINALIZED TRUE)
 
 endmacro()
 
@@ -304,6 +306,15 @@ macro(tilck_option NAME)
     # and the sidecar carries the DEPENDS through for the generator
     # to emit.
     if ("${TO_TYPE}" STREQUAL "BOOL" AND TO_DEPENDS)
+
+        get_property(_finalized GLOBAL PROPERTY TILCK_OPTIONS_DEPS_FINALIZED)
+
+        if (_finalized)
+            message(FATAL_ERROR
+                "tilck_option(${NAME}): has DEPENDS, so it has to come before "
+                "tilck_finalize_options_deps() in the root CMakeLists.txt")
+        endif()
+
         # Pack (name, deps) into the global pending list using a
         # pipe-separator that can't occur inside option names. The
         # deps list itself stays semicolon-joined for list-rehydration

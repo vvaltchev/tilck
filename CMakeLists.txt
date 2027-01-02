@@ -952,6 +952,11 @@ foreach(modpath ${modules})
 
 endforeach()
 
+# Turn off the options whose dependencies are off. All the options that
+# have DEPENDS are defined by now, and nobody has used their values yet:
+# from here on, they are final.
+tilck_finalize_options_deps()
+
 # Create a list with the shared kernel opts, in order to dump it later.
 # Kernel-private options are printed by the kernel CMake project.
 # -------------------------------------------------------------------
@@ -2189,13 +2194,6 @@ if (CMAKE_EXPORT_COMPILE_COMMANDS)
     endif()
 
 endif()
-
-# Enforce deferred BOOL DEPENDS checks now that every tilck_option()
-# has run (including the dynamic MOD_* loop and any ExternalProject
-# sub-includes). This replaces the former CMakeLists.txt loop that
-# read modules/<mod>/module_deps and FATAL_ERROR'd directly — the
-# same constraint is now expressed via each MOD_*'s DEPENDS clause.
-tilck_finalize_options_deps()
 
 # Generate scripts/run_config's actual executable file with all paths
 # baked in. The template in scripts/templates/run_config.in uses
