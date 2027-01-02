@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 
+#include <tilck_gen_headers/config_mm.h>
+
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -16,6 +18,7 @@
 #include <sys/syscall.h>
 
 #include "devshell.h"
+#include "sysenter.h"
 #include "test_common.h"
 
 /*
@@ -560,8 +563,11 @@ int cmd_fpu_fork(int argc, char **argv)
     return 0;
 }
 
-/* Runs the same command in a new program, which has not used the FPU yet */
-static void fpu_run_new_program(char *cmd)
+/*
+ * Runs the same command in a new program, which has not used the FPU yet. The
+ * program exits with `expected`, or it's killed by that signal, if negative.
+ */
+static void fpu_run_new_program(char *cmd, int expected)
 {
     char *const argv[] = { "devshell", "-c", cmd, "child", NULL };
     int pid, rc, wstatus;
@@ -576,7 +582,10 @@ static void fpu_run_new_program(char *cmd)
 
     rc = waitpid(pid, &wstatus, 0);
     DEVSHELL_CMD_ASSERT(rc == pid);
-    DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+
+    rc = WIFSIGNALED(wstatus) ? -WTERMSIG(wstatus) : WEXITSTATUS(wstatus);
+    printf("New program: %d, expected: %d\n", rc, expected);
+    DEVSHELL_CMD_ASSERT(rc == expected);
 }
 
 static int fpu_exec_child(void)
@@ -626,6 +635,47 @@ int cmd_fpu_exec(int argc, char **argv)
     rc = waitpid(pid, &wstatus, 0);
     DEVSHELL_CMD_ASSERT(rc == pid);
     DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+    return 0;
+}
+
+static int fpu_oom_child(void)
+{
+    struct fpu_state curr;
+    int rc;
+
+    bzero(&curr, sizeof(curr));        /* the stack is ours, after this */
+    rc = sysenter_call2(TILCK_CMD_SYSCALL,
+                        TILCK_CMD_CALL_FUNC_0,
+                        "test_fail_next_fpu_regs");
+
+    DEVSHELL_CMD_ASSERT(rc == 0);
+    fpu_read_state(&curr);
+    return 0;
+}
+
+/*
+ * The first FPU instruction of a program, when there is no memory for its FPU
+ * registers. It kills the program, as the write to a page to copy does.
+ */
+int cmd_fpu_oom(int argc, char **argv)
+{
+    long used_mem;
+
+    if (argc > 0 && !strcmp(argv[0], "child"))
+        return fpu_oom_child();
+
+    /* The second one tells if the functions of the kernel can be called */
+    if (!DEBUG_CHECKS || !get_kernel_used_mem(&used_mem)) {
+        printf("The kernel's allocations cannot fail here: test skipped\n");
+        return 0;
+    }
+
+    if (FORK_NO_COW) {
+        printf("With FORK_NO_COW, each task has that memory: test skipped\n");
+        return 0;
+    }
+
+    fpu_run_new_program("fpu_oom", -SIGKILL);
     return 0;
 }
 
@@ -834,7 +884,7 @@ int cmd_fpu_sigh(int argc, char **argv)
     DEVSHELL_CMD_ASSERT(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
 
     printf("The handler is the first one to use the FPU\n");
-    fpu_run_new_program("fpu_sigh");
+    fpu_run_new_program("fpu_sigh", 0);
     return 0;
 }
 
@@ -989,7 +1039,7 @@ int cmd_fpu_frame(int argc, char **argv)
         fpu_forge_run(&sizes[i]);
 
     printf("FPU registers for a program that does not use them\n");
-    fpu_run_new_program("fpu_frame");
+    fpu_run_new_program("fpu_frame", 0);
     return 0;
 }
 
@@ -1014,6 +1064,12 @@ int cmd_fpu_fork(int argc, char **argv)
 }
 
 int cmd_fpu_exec(int argc, char **argv)
+{
+    printf("Not implemented on this architecture: skip\n");
+    return 0;
+}
+
+int cmd_fpu_oom(int argc, char **argv)
 {
     printf("Not implemented on this architecture: skip\n");
     return 0;

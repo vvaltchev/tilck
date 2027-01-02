@@ -72,6 +72,14 @@ bool user_access_resume_on_fault(regs_t *r, bool out_of_mem)
     return true;
 }
 
+void handle_user_out_of_mem(regs_t *r)
+{
+    ASSERT(regs_in_usermode(r));
+
+    printk("Out-of-memory: killing pid %d\n", get_curr_pid());
+    send_signal(get_curr_pid(), SIGKILL, SIG_FL_PROCESS | SIG_FL_FAULT);
+}
+
 void handle_cow_out_of_mem(regs_t *r)
 {
     struct task *curr = get_curr_task();
@@ -89,13 +97,9 @@ void handle_cow_out_of_mem(regs_t *r)
         NOT_REACHED();
     }
 
-    if (regs_in_usermode(r)) {
-
-        /* User-mode CoW fault under memory pressure: kill the process. */
-        printk("Out-of-memory: killing pid %d\n", get_curr_pid());
-        send_signal(get_curr_pid(), SIGKILL, SIG_FL_PROCESS | SIG_FL_FAULT);
-        return;
-    }
+    /* User-mode CoW fault under memory pressure: kill the process. */
+    if (regs_in_usermode(r))
+        return handle_user_out_of_mem(r);
 
     /* In-kernel CoW fault outside a resumable primitive == a real bug. */
     panic("Out-of-memory: can't service a CoW page [pid %d]", get_curr_pid());

@@ -40,6 +40,15 @@ u32 fault_resumable_call(u32 faults_mask, void *func, u32 nargs, ...);
 bool user_access_resume_on_fault(regs_t *r, bool out_of_mem);
 
 /*
+ * For a fault that comes from user mode, when there is no memory for what the
+ * program needs in order to go on: a page, or the buffer for its FPU registers.
+ * No system call is there to fail, so this kills the process. The handler of
+ * the fault has to return after this: the process dies on its way back to user
+ * mode, with no other instruction.
+ */
+void handle_user_out_of_mem(regs_t *r);
+
+/*
  * Policy for a CoW page fault that ran out of memory (COW_NO_MEM): recover via
  * the fault-resumable machinery when the kernel was accessing user memory
  * (copy_to_user() & friends), kill the process on a user-mode fault, or panic

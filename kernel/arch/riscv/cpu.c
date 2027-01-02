@@ -7,6 +7,7 @@
 #include <tilck/common/string_util.h>
 #include <tilck/common/utils.h>
 #include <tilck/kernel/hal.h>
+#include <tilck/kernel/fault_resumable.h>
 #include <tilck/kernel/interrupts.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/kmalloc.h>
@@ -70,9 +71,9 @@ static void handle_inst_illegal_fpu_fault(regs_t *r)
     if (arch_fields->fpu_regs)
         goto normal_illegal_fault;
 
-    if (!allocate_fpu_regs(arch_fields)) {
-        panic("Cannot allocate memory for the FPU context");
-    }
+    /* If there is no memory, the task still does not use the FPU */
+    if (!allocate_fpu_regs(arch_fields))
+        return handle_user_out_of_mem(r);
 
 #endif
 

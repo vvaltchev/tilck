@@ -433,9 +433,9 @@ handle_no_coproc_fault(regs_t *r)
 
     ASSERT(arch_fields->fpu_regs == NULL);
 
-    if (!allocate_fpu_regs(arch_fields)) {
-        panic("Cannot allocate memory for the FPU context");
-    }
+    /* If there is no memory, the task still does not use the FPU */
+    if (!allocate_fpu_regs(arch_fields))
+        return handle_user_out_of_mem(r);
 
 #endif
 

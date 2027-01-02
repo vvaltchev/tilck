@@ -8,6 +8,7 @@
 #include <tilck/kernel/syscalls.h>
 #include <tilck/kernel/modules.h>
 #include <tilck/kernel/errno.h>
+#include <tilck/kernel/hal.h>
 #include <tilck/kernel/sched.h>
 #include <tilck/kernel/kmalloc.h>
 #include <tilck/kernel/kmalloc_debug.h>
@@ -54,6 +55,15 @@ void test_fail_next_kernel_stack(void)
 void test_fail_next_page(void)
 {
     debug_kmalloc_inject_fail(0, PAGE_SIZE);
+}
+
+/*
+ * Makes the next allocation of a buffer for the FPU registers fail, or of
+ * something larger.
+ */
+void test_fail_next_fpu_regs(void)
+{
+    debug_kmalloc_inject_fail(0, get_fpu_regs_size());
 }
 
 static int
